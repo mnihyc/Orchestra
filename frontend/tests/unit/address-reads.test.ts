@@ -1,0 +1,60 @@
+/** A browser that never opened an address asks, with the document's session, exactly the reads its page then asks first. */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+
+import { me } from '../doubles/fixtures';
+import { client } from '@/api/client';
+import { queryClient } from '@/api/query';
+import { parsePageAddress } from '@/features/workbench/contentAddress';
+import { startAddressedPageReads } from '@/shell/pageFirstReads';
+
+const ID = '01950000-0000-7000-8000-0000000000aa';
+/** Every resource list and every resource page whose first read the document can ask from its address alone. */
+const ADDRESSES = [...['providers', 'agents', 'environments', 'hosts', 'machines', 'templates', 'mcp', 'mounts', 'skills', 'pools'].map((kind) => `/resources/${kind}`),
+  ...['providers', 'agents', 'environments', 'hosts', 'machines', 'templates'].map((kind) => `/resources/${kind}/${ID}`)];
+
+/** The reads the document's starter asks with the session for `address` on a device that kept nothing. */
+function starterReads(address: string): string[] {
+  const asked: string[] = [];
+  const document = new DOMParser().parseFromString('<html><head></head><body></body></html>', 'text/html');
+  const window = { fetch: (path: string) => { asked.push(path); return new Promise<Response>(() => undefined); }, document,
+    location: new URL(address, 'https://example.invalid'), AbortController, Intl, Date, TextDecoder, localStorage: { getItem: () => null } };
+  const source = readFileSync(resolve(process.cwd(), 'src/shell/startup.inline.js'), 'utf8');
+  runInNewContext(`${source}(window,plan);`, { window, plan: { entry: [], common: [], pages: [] }, URL, Request, Response, Headers, AbortController, Promise, Date, Intl });
+  const open = asked[0] ?? '';
+  return new URLSearchParams(open.slice(open.indexOf('?') + 1)).getAll('read').filter((read) => read !== '/me/bootstrap');
+}
+
+const sent: string[] = [];
+beforeAll(() => {
+  const reader = me(1, 'reader', 'Reader');
+  client.adopt({ user: reader, access_token: 'synthetic-token', access_expires_at: new Date(Date.now() + 900_000).toISOString() });
+});
+// Globals are put back before each case (`unstubGlobals`): each case answers its own.
+beforeEach(() => {
+  sent.length = 0;
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(request.url);
+    if (request.method === 'GET') sent.push(url.pathname.replace('/api/v1', '') + url.search);
+    return new Promise<Response>(() => undefined);
+  });
+});
+afterEach(() => { queryClient.clear(); localStorage.clear(); });
+
+it.each(ADDRESSES)('asks for %s what its page asks first on a device with no choices', async (address) => {
+  const target = parsePageAddress(address);
+  if (target === null) throw new Error(`${address} names no page`);
+  const lease = startAddressedPageReads(target, `tab-${address}`);
+  try {
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0));
+    await new Promise((settle) => setTimeout(settle, 20));
+    expect(starterReads(address)).toEqual(sent);
+  } finally { lease(); }
+});
+
+it('asks nothing beyond the session and the shell for an address it cannot read alone', () => {
+  for (const address of ['/settings/profile', '/', `/project/${ID}`, '/resources/providers?sort=owner']) expect(starterReads(address)).toEqual([]);
+});

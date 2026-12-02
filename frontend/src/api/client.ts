@@ -473,9 +473,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   }
 
   function isCookieRequest(request: Request): boolean {
-    const path = new URL(request.url).pathname;
-    const threadSession = `${basePath}/auth/session/thread/`;
-    return cookieRequests.includes(path) || path.startsWith(threadSession) && /^[^/]+$/.test(path.slice(threadSession.length));
+    return cookieRequests.includes(new URL(request.url).pathname);
   }
 
   function carry(request: Request, bearer: string | null): Request {
