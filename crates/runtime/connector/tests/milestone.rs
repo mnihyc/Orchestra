@@ -35,19 +35,17 @@ async fn a_scripted_turn_is_streamed_to_the_system_in_order_and_ends() {
 
     let applied = rig.applied(thread, segment);
     // Each request the turn made of its model is reported beside the items, in the same stream; so is the sandbox the
-    // session, and then the turn, were given, each before it began.
+    // session, and then the turn, were given, once the harness took each.
     assert!(applied.iter().any(|e| e.kind == "model.request"));
     let kinds: Vec<&str> = applied
         .iter()
         .map(|e| e.kind.as_str())
-        .filter(|kind| *kind != "model.request")
+        .filter(|kind| !matches!(*kind, "model.request" | "session.sandbox"))
         .collect();
     assert_eq!(
         kinds,
         [
-            "session.sandbox",
             "session.opened",
-            "session.sandbox",
             "turn.started",
             "item.started",
             "item.delta",

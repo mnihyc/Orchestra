@@ -1082,33 +1082,36 @@ async fn the_program_enrolls_takes_its_limits_holds_a_session_hosts_a_turn_and_s
         .await;
     assert!(ended);
     step(began, "the turn ended");
-    let events = controller.applied(&stream);
+    let (sandboxes, events): (Vec<_>, Vec<_>) = controller
+        .applied(&stream)
+        .into_iter()
+        .partition(|e| e.kind == "session.sandbox");
+    // The sandbox the session, and then the turn, were given is kept with each command once the harness took it, so
+    // it is reported beside the harness's own events rather than in a fixed place among them.
+    let applied_to: Vec<&serde_json::Value> =
+        sandboxes.iter().map(|e| &e.body["turn_id"]).collect();
+    assert_eq!(applied_to, [&serde_json::Value::Null, &json!(turn.turn_id)]);
     let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
-    assert!(kinds.len() >= 11, "{kinds:?}");
-    // The sandbox the session, and then the turn, were given is reported before each begins.
+    assert!(kinds.len() >= 9, "{kinds:?}");
     assert_eq!(
-        &kinds[..7],
+        &kinds[..5],
         [
-            "session.sandbox",
             "session.opened",
-            "session.sandbox",
             "turn.started",
             "model.request",
             "item.started",
             "model.request"
         ]
     );
-    assert_eq!(events[0].body["turn_id"], serde_json::Value::Null);
-    assert_eq!(events[2].body["turn_id"], json!(turn.turn_id));
     // Adjacent text deltas may be coalesced by the transport; the completed text is invariant.
     let delta_end = kinds.len() - 3;
-    assert!(!kinds[7..delta_end].is_empty());
-    assert!(kinds[7..delta_end].iter().all(|kind| *kind == "item.delta"));
+    assert!(!kinds[5..delta_end].is_empty());
+    assert!(kinds[5..delta_end].iter().all(|kind| *kind == "item.delta"));
     assert_eq!(
         &kinds[delta_end..],
         ["item.completed", "model.request", "turn.completed"]
     );
-    let reports: [orch_link_contract::events::ModelRequest; 3] = [4, 6, delta_end + 1]
+    let reports: [orch_link_contract::events::ModelRequest; 3] = [2, 4, delta_end + 1]
         .map(|index| serde_json::from_value(events[index].body.clone()).unwrap());
     for report in &reports {
         assert_eq!(report.turn_id, turn.turn_id);
