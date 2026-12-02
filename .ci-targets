@@ -1,0 +1,2 @@
+# The connector packages the platform jobs test, here on Linux, with the sandbox reports read beside the harness events.
+test -p orch-connector-core -p orch-connector
