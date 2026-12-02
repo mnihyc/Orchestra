@@ -1,0 +1,16 @@
+fmt
+clippy
+contracts
+test -p orch-api-core --test hosts
+test -p orch-api-core --test thread_opening_scopes
+test -p orch-api-core --test api_surfaces
+test -p orch-api-core --test forwarded_edge
+test -p orch-api-core --test kfix_deploy
+web typecheck
+web lint
+web test
+web build
+web-e2e tests/e2e/openings.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/first-wave-edge.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/last-place.spec.ts --retries=0 --reporter=line
