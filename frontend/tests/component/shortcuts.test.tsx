@@ -1,5 +1,5 @@
 /** A shortcut names its target as its reader may see it and leads there, says when it does not open, and moves or removes only itself; "Add shortcut…" keeps one in the place chosen. */
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -11,6 +11,8 @@ import { useDialogState } from '@/features/navigation/NodeDialogs';
 import { AddShortcutDialog } from '@/features/navigation/ShortcutDialog';
 import type { PickedPlace, PlacePickerProps } from '@/features/settings/PlacePicker';
 import { i18n, setLocale } from '@/i18n';
+import { treeWriter } from '@/realtime/stores/tree';
+import { treeNode } from '../doubles/tree-node';
 import { show } from './support';
 
 const calls = vi.hoisted(() => ({
@@ -63,6 +65,44 @@ it.each(['en', 'zh-CN'] as const)('says nothing of a target that does not open, 
   rerender(<ShortcutLink shortcut={shortcut({ state: 'deleted', item: null })} className="row" />);
   expect(screen.getByText(i18n.t('shortcuts.state.deleted'))).toBeVisible();
   expect(screen.queryByRole('link')).not.toBeInTheDocument();
+});
+
+it.each(['en', 'zh-CN'] as const)('names a deleted target by its last name, marked deleted, where its reader may know it, in %s', async (locale) => {
+  // The server gives the name a deleted target had only to a reader who would find it by that name in its trash; the
+  // row says it with the mark, and still opens nothing.
+  await setLocale(locale);
+  show(<ShortcutLink shortcut={shortcut({ state: 'deleted', item: null, last_name: 'Launch plan' })} className="row" />);
+  const row = document.querySelector('[data-shortcut="kept"]');
+  expect(screen.getByText('Launch plan')).toBeVisible();
+  expect(row?.querySelector('[data-shortcut-mark]')).toHaveTextContent(i18n.t('shortcuts.state.deleted'));
+  expect(row).toHaveAttribute('title', i18n.t('shortcuts.state.deletedNamed', { name: 'Launch plan' }));
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  // A name is never told for a target that is only unavailable to its reader, whatever is held.
+  cleanup();
+  show(<ShortcutLink shortcut={shortcut({ state: 'unavailable', item: null, last_name: 'Launch plan' })} className="row" />);
+  expect(document.body.textContent).not.toContain('Launch plan');
+  expect(screen.getByText(i18n.t('shortcuts.state.unavailable'))).toBeVisible();
+});
+
+it.each(['en', 'zh-CN'] as const)('says a thread it points to was deleted as soon as the tree has it so, by the name it had, without a reload, in %s', async (locale) => {
+  await setLocale(locale);
+  const thread = treeNode({ id: 'live-thread', kind: 'thread', parent_id: 'org', name: 'Release notes', tree_seq: 4 });
+  treeWriter.reset('org', [treeNode({ id: 'org', kind: 'org', parent_id: null, tree_seq: 1 }), thread], 4);
+  try {
+    show(<ShortcutLink shortcut={shortcut({ target: { kind: 'thread', id: 'live-thread' }, item: { ...shortcut().item!, name: 'Release notes' } })} className="row" />);
+    expect(screen.getByRole('link', { name: /Release notes/u })).toHaveAttribute('href', '/thread/live-thread');
+    // Its deletion arrives as the tree's row (the act's answer, or another person's deletion on the live feed).
+    act(() => treeWriter.apply('org', [{ ...thread, deleted: true, tree_seq: 5 }], 5));
+    const row = document.querySelector('[data-shortcut="kept"]');
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.getByText('Release notes')).toBeVisible();
+    expect(row?.querySelector('[data-shortcut-mark]')).toHaveTextContent(i18n.t('shortcuts.state.deleted'));
+    // Brought back, it opens again.
+    act(() => treeWriter.apply('org', [{ ...thread, tree_seq: 6 }], 6));
+    expect(screen.getByRole('link', { name: /Release notes/u })).toBeVisible();
+  } finally {
+    treeWriter.clear();
+  }
 });
 
 it('moves or removes the shortcut and never its target; one of the person\'s own is unstarred', async () => {

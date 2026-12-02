@@ -115,7 +115,12 @@ export function createHierarchyFeeds(socket:Pick<RealtimeSocket,'subscribe'>&Par
     } catch(error) {
       if(!current(branch,generation)||controller.signal.aborted)return;
       branch.error=error;
-      if(error instanceof ApiError&&(error.is('authz.denied')||error.is('not_found'))){branch.pages.clear();treeWriter.releaseBranch(branch.org,branch.parent);syncSource(branch.org);}
+      if(error instanceof ApiError&&(error.is('authz.denied')||error.is('not_found'))){
+        branch.pages.clear();treeWriter.releaseBranch(branch.org,branch.parent);syncSource(branch.org);
+        // A place whose contents are not found is gone (deleted, by anyone): it leaves the tree rather than standing there
+        // with Try again under it. A restore's newer row brings it back.
+        if(error.is('not_found')&&branch.parent!==branch.org)treeWriter.drop(branch.parent);
+      }
     } finally {
       if(current(branch,generation)&&branch.controller===controller){branch.controller=null;publish(branch);}
     }

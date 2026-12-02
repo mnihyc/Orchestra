@@ -1,0 +1,22 @@
+# The server parts: a deleted place's chat (realtime_chats), the deleted line (karchive_delete, node restore), a
+# subscription's own profile (binding_*), an outsider's environment (hosted_environments, environments, providers),
+# and the generated contracts, formatting and lint of the whole tree.
+test -p orch-api-core --test realtime_chats
+test -p orch-api-core --test binding_options
+test -p orch-api-core --test binding_readiness
+test -p orch-api-core --test kfix_binding
+test -p orch-api-core --test hosted_environments
+test -p orch-api-core --test environments
+test -p orch-api-core --test providers
+test -p orch-api-core --test karchive_delete
+test -p orch-api-core --test node_restore_native_scopes
+test -p orch-engine --test environments
+test -p orch-engine --test runtime_choice
+test -p orch-engine --test karchive_delete
+test -p orch-engine --lib
+test -p orch-chat
+contracts
+fmt
+clippy
+web typecheck
+web lint
