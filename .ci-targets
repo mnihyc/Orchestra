@@ -1,0 +1,8 @@
+# The generated contracts, formatting and lint of the whole tree, and the whole web side of the head (typecheck, lint
+# and the whole suite), the first run's clippy having been cut by the job's time limit.
+contracts
+fmt
+clippy
+web typecheck
+web lint
+web test
