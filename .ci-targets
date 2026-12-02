@@ -1,0 +1,5 @@
+# The whole web side of the head that no longer imports the workbench into the live connection: its typecheck, its lint
+# and the whole web suite. The server side is the same as in the previous run's head (no Rust change since).
+web typecheck
+web lint
+web test

@@ -10,6 +10,7 @@ import { apiErrorSentence, hasErrorCode } from '@/i18n/errors';
 import english from '@/i18n/en.json';
 import chinese from '@/i18n/zh-CN.json';
 import { errorText } from '@/ui/errorText';
+import { NetworkError } from '@/lib/requests';
 
 // A module-relative filesystem path also works in jsdom; Vite rewrites new URL assets to HTTP.
 const source = readFileSync(resolve(import.meta.dirname, '../../../crates/contracts/api/src/common.rs'), 'utf8');
@@ -168,4 +169,19 @@ it.each([
   expect(result.message).toBe(expected);
   expect(result.message).not.toContain('Private');
   expect(result.retryable).toBe(false);
+});
+
+it.each([
+  ['en', 'Server not answering', 'Unexpected server response'],
+  ['zh-CN', '服务器没有响应', '服务器响应无法识别'],
+] as const)('says a front\'s page for a server that does not answer as such, and any other unreadable answer as before, in %s', async (locale, down, unreadable) => {
+  await setLocale(locale);
+  const t = i18n.getFixedT(locale);
+  for (const status of [502, 503, 504]) {
+    const result = errorText(new NetworkError('malformed', status), t, { locale });
+    expect(result.message).toBe(down);
+    expect(result.retryable).toBe(true);
+  }
+  expect(errorText(new NetworkError('malformed', 200), t, { locale }).message).toBe(unreadable);
+  expect(errorText(new NetworkError('malformed', 404), t, { locale }).message).toBe(unreadable);
 });

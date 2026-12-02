@@ -34018,8 +34018,8 @@ export interface components {
             to: string;
         };
         /**
-         * @description The thread itself, or a place above it, was archived, taken out of the
-         *     archive, or brought back.
+         * @description The thread itself, or a place above it, was archived, moved to the trash,
+         *     taken out of the archive, or brought back.
          */
         MarkerNodeAct: {
             /** @description Who did it. */
@@ -34177,6 +34177,10 @@ export interface components {
             data: components["schemas"]["MarkerNodeAct"];
             /** @constant */
             marker: "archived";
+        } | {
+            data: components["schemas"]["MarkerNodeAct"];
+            /** @constant */
+            marker: "deleted";
         } | {
             data: components["schemas"]["MarkerNodeAct"];
             /** @constant */
@@ -37955,6 +37959,12 @@ export interface components {
              * @description The deletion group; `null` for a side thread that was closed.
              */
             deletion_id: string | null;
+            /**
+             * Format: int64
+             * @description How many environments at home in what was deleted went to the trash with it: their running work stopped, and
+             *     they come back with it. Given to a person's own session only, where there were any; otherwise absent.
+             */
+            environments?: number | null;
         };
         /** @description Selects kept environments in a place. */
         NodeDeletedEnvironmentListQuery: {
@@ -50809,6 +50819,11 @@ export interface components {
             id: string;
             /** @description The target as its reader sees it now; absent unless the target is open to them. */
             item: components["schemas"]["ShortcutItem"] | null;
+            /**
+             * @description For a deleted target: the name it had when it was deleted, given only to a reader who would find it by that name
+             *     in the trash where it lies; it opens nothing and grants nothing.
+             */
+            last_name?: string | null;
             /**
              * Format: uuid
              * @description The place it is kept in; `null` in the reader's own list.
