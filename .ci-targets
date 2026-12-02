@@ -1,0 +1,5 @@
+# The outsider's environment cases again (the admin case now gives the owner the template too) and the engine's
+# environments once more (its one red in the previous run, a unit failing before its connector came online, read
+# "create" for "enroll": a timing case that is green in every earlier whole run).
+test -p orch-api-core --test hosted_environments
+test -p orch-engine --test environments
