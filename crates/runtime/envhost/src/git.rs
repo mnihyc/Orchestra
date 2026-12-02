@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 
 use orch_api_contract::workspace::{GitChange, GitStatus, GitUnavailable};
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use orch_link_contract::commands::GitDiffResult;
 use orch_types::Hash;
 use tokio::io::AsyncReadExt;

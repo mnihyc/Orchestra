@@ -26867,7 +26867,8 @@
       "data_shared": "与留存数据共用同一对象",
       "data_changed": "数据已变化 · 请重新审核计划",
       "cascade_changed": "有新工作需要此主机",
-      "cascade_failed": "有恢复或移除操作未完成"
+      "cascade_failed": "有恢复或移除操作未完成",
+      "place_gone": "所在位置已删除 · 恢复该位置后才能立即清除"
     },
     "waitOperations_one": "等待 {{number}} 项恢复或移除",
     "waitOperations_other": "等待 {{number}} 项恢复或移除",

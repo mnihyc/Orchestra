@@ -30,7 +30,8 @@ use crate::units::{LABEL_PREPARE, driver_labels, is_driver_label_set};
 pub const BYTES_PER_GB: u64 = 1 << 30;
 
 /// How many bytes a GB of a storage's room is in its report: decimal, as the node, the connector and every other
-/// driver measure a storage, so that one disk reads the same whichever host reports it.
+/// driver measure a storage, so that one disk reads the same whichever host reports it. Only Unix measures one.
+#[cfg(unix)]
 const STORAGE_BYTES_PER_GB: u64 = 1_000_000_000;
 
 /// Where the volumes of a helper container are mounted, one directory for each.

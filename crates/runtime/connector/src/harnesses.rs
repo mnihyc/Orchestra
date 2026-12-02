@@ -1792,8 +1792,11 @@ impl Hosting {
         if let Some(orch_agent_contract::facts::EnvironmentDataSource::ExistingDirectory { path }) =
             &source
         {
+            // The platform cannot do it, as the facts say (existing_directory is false off Linux): unsupported, not a
+            // missing harness.
             if !orch_envhost::RUNTIME_VERIFIED {
-                return Err(unavailable(
+                return Err(CommandError::new(
+                    ErrorCode::Unsupported,
                     "this native harness cannot retain a borrowed home through process retirement on this system; it can use its own home",
                 ));
             }

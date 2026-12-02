@@ -26867,7 +26867,8 @@
       "data_shared": "Shared with data that stays",
       "data_changed": "Data changed · review a fresh plan",
       "cascade_changed": "New work needs this host",
-      "cascade_failed": "A recovery or removal did not finish"
+      "cascade_failed": "A recovery or removal did not finish",
+      "place_gone": "Its place was deleted · bring it back to purge now"
     },
     "waitOperations_one": "Waiting for {{number}} recovery or removal",
     "waitOperations_other": "Waiting for {{number}} recoveries or removals",

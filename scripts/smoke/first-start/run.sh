@@ -50,6 +50,13 @@ check "the web edge serves the same update-status directory" compose exec -T fro
 check "the updater finds an installed release on the selected disk" says 'installed already' update_sh "$TAG" --from "$A" --yes
 check "the default server directory was not created" test ! -e "$STACK/runtime/data"
 check "the default PostgreSQL directory was not created" test ! -e "$STACK/runtime/postgres/data"
+# Docker makes a missing mount point inside a directory it binds itself, owned by root: the API's container mounts the
+# installation records inside the server's directory.
+SERVICE_UID="$(sed -n 's/^ORCH_UID=//p' "$STACK/.env" | tail -n 1)"
+check "the installation records' mount point in the server's directory is the stack user's" \
+  test "$(stat -c %u "$data_disk/server/installation")" = "$SERVICE_UID"
+check "nothing in the server's or PostgreSQL's directory belongs to anyone else" \
+  test -z "$(find "$data_disk" ! -user "$SERVICE_UID" -print -quit)"
 
 check "there is no previous release yet" test ! -e "$STACK/runtime/server/previous"
 check "a dump was taken before the stack started" test -n "$(dumps)"
