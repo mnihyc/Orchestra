@@ -151,8 +151,8 @@ test('a tab without unsaved text follows the file when somebody else writes it, 
 test('what was typed and not saved is kept on the device and put back when the page is loaded again', async ({ page }) => {
   await openApp(page);
   await typeAtStart(page, '// kept for later\n');
-  // The text is kept a moment after the last key.
-  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('.unsaved.')).length)).toBe(1);
+  // The text is kept a moment after the last key (under the file drafts' own key since af07fd51e2).
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('.file-drafts.')).length)).toBe(1);
   await page.reload();
   await page.getByRole('tab', { name: /app\.ts/ }).click();
   await expect(editor(page)).toContainText('// kept for later');
@@ -278,7 +278,8 @@ test('an environment that is away shows what was opened before, from when, and c
   await filesPanel(page).getByRole('button', { name: 'Search the files', exact: true }).click();
   await filesPanel(page).getByRole('radio', { name: 'Content', exact: true }).click();
   await filesPanel(page).getByRole('textbox', { name: 'Search the files' }).fill('greet');
-  await expect(page.getByText('Searching inside files needs the environment online.')).toBeVisible();
+  // Reworded by f60d76dbc9 ("Live file search streams visible names and text through replayable continuation pages").
+  await expect(page.getByText('Live file search needs the environment online.')).toBeVisible();
 });
 
 test('a file with nothing in it opens as an empty text that can be typed in and saved', async ({ page }) => {

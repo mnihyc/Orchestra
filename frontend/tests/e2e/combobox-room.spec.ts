@@ -81,7 +81,7 @@ for (const [width, height] of SCREENS) {
       expect(made.status()).toBe(200);
     }
     const providers = await request.get(`${api}/admin/identity-providers`, { headers });
-    const provider = ((await providers.json()) as IdentityProvider[])[0];
+    const provider = ((await providers.json()) as { items: IdentityProvider[] }).items[0];
     if (provider === undefined) throw new Error('The normal native fixture has no IDP to edit');
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: 'reduce' });
