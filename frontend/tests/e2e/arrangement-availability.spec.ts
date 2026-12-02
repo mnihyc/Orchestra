@@ -46,7 +46,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     for (const width of [1280, 400]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.goto(`/thread/${MAIN}`);
-      await page.getByRole('button', { name: words.change.menu.switch, exact: true }).click();
+      // Switch stands in the thread's menu since its head is one row that never wraps (d6eb142c5f), first among the acts
+      // the head once held beside the title.
+      await page.locator('[data-thread-header] [data-thread-more]').click();
+      await page.getByRole('menuitem', { name: words.change.menu.switch, exact: true }).click();
       const form = page.getByRole('dialog').filter({ has: page.locator('[data-thread-change-pickers]') });
       // The provider is the model's: the model of the other provider is chosen, from its group of the list.
       const model = form.getByRole('button', { name: new RegExp(`^${words.composer.model.chip}`) });

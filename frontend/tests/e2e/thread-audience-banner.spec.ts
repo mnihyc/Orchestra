@@ -1,6 +1,6 @@
 /** Own bilingual click path through the one audience banner, people card and existing sharing. */
 import { expect, test } from '@playwright/test';
-import type { Entry, PermissionPage, ThreadOpening, UserRef } from '../../src/generated/api-types';
+import type { AuthThreadOpening, Entry, PermissionPage, ThreadOpening, UserRef } from '../../src/generated/api-types';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { ACME, scenario, signIn } from './support';
@@ -29,6 +29,18 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
       if (native.parameters?.composer === undefined || native.parameters.composer === null) throw new Error('The composer facts are supplied by the opening.');
       native.parameters.composer.owner_reads = audience.personal;
       await route.fulfill({ json: native });
+    });
+    // A page remembers its reads and sends them with the session at its next load; forgetting them before every load keeps
+    // the permission read below an ordinary read that this case answers, also after its reloads.
+    await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage may be unavailable */ } });
+    // A thread's address is opened by one read with the session, whose opening is the same first screen.
+    await page.route(new RegExp(`/api/v1/auth/session/thread/${ACME.mainThread}(?:\\?|$)`), async (route) => {
+      const response = await route.fetch(); expect(response.status()).toBe(200);
+      const first = await response.json() as AuthThreadOpening;
+      const native = first.opening.status === 'ready' ? first.opening.data : null;
+      if (native?.parameters?.composer === undefined || native.parameters.composer === null) throw new Error('The composer facts are supplied by the opening.');
+      native.parameters.composer.owner_reads = audience.personal;
+      await route.fulfill({ response, json: first });
     });
     await page.route(`**/api/v1/nodes/${ACME.mainThread}/permissions`, async (route) => {
       if (route.request().method() !== 'GET') { await route.fallback(); return; }

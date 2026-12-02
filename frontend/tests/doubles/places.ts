@@ -8,6 +8,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { treeNode } from './tree-node.ts';
+import { pageOf } from './collection.ts';
 
 import type {
   Access,
@@ -860,7 +861,8 @@ export class Places {
       return { status: 200, body: this.move(person, found[2] ?? '', body) };
     }
 
-    if (route === 'GET /invitations') return { status: 200, body: this.invitationList(person, query.get('org_id') ?? '') };
+    // A page of the invitations (InvitationPage), as the contract answers since the list is searched and paged.
+    if (route === 'GET /invitations') return { status: 200, body: pageOf(this.invitationList(person, query.get('org_id') ?? ''), query, (row) => `${row.email ?? ''} ${row.role ?? ''}`) };
     if (route === 'POST /invitations') return { status: 200, body: this.invite(person, body) };
     if ((found = /^DELETE \/invitations\/([^/]+)$/.exec(route))) return this.revoke(person, found[1] ?? '');
     if ((found = /^PATCH \/roles\/([^/]+)$/.exec(route))) return { status: 200, body: this.changeRole(person, found[1] ?? '', body) };

@@ -1,0 +1,13 @@
+[chromium] › e2e/layout-rules.spec.ts › layout rules 400px dark en › /org/acme/settings/groups menu part 1/2
+[chromium] › e2e/layout-rules.spec.ts › layout rules 400px dark en › /org/acme/settings/groups menu part 2/2
+[chromium] › e2e/layout-rules.spec.ts › layout rules 400px dark en › /org/acme/settings/members menu part 2/2
+[chromium] › e2e/layout-rules.spec.ts › layout rules 400px light en › /org/acme/settings/groups menu part 1/2
+[chromium] › e2e/layout-rules.spec.ts › layout rules 400px light en › /org/acme/settings/groups menu part 2/2
+[chromium] › e2e/layout-rules.spec.ts › layout rules 400px light en › /org/acme/settings/members menu part 1/2
+[chromium] › e2e/layout-rules.spec.ts › layout rules 400px light en › /org/acme/settings/members menu part 2/2
+[chromium] › e2e/layout-rules.spec.ts › layout rules 400px light zh-CN › /org/acme/settings/members menu part 1/2
+[chromium] › e2e/layout-rules.spec.ts › the layout manifest covers every route and every parameterized section without a silent skip
+[chromium] › e2e/layout-rules.spec.ts › layout rules 1440px light en › /resources/pools menu part 1/2
+[chromium] › e2e/layout-rules.spec.ts › layout rules 1440px light en › /resources/pools/00000000-0000-4000-8033-000000000001 menu part 1/2
+[chromium] › e2e/layout-rules.spec.ts › layout rules 400px dark zh-CN › /resources/pools menu part 1/2
+[chromium] › e2e/layout-rules.spec.ts › layout rules 400px dark zh-CN › /resources/pools/00000000-0000-4000-8033-000000000001 menu part 1/2
