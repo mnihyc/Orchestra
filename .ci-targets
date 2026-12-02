@@ -1,0 +1,6 @@
+# The server side of the head: an outsider's environment placed for its first owner or refused naming them
+# (hosted_environments, the API's and the engine's environments), with nothing else, so that the run ends well within
+# the job's time (the first run's whole list did not reach clippy).
+test -p orch-api-core --test hosted_environments
+test -p orch-api-core --test environments
+test -p orch-engine --test environments
