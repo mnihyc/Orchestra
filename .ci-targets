@@ -1,0 +1,5 @@
+# The base (next 1e7e0ec662) on the cases that were red on this branch, to tell its own reds from the branch's: an
+# outsider's environment, the listing's statement count, and the places' runtime policy.
+test -p orch-api-core --test hosted_environments
+test -p orch-api-core --test environments
+test -p orch-engine --test runtime_choice
