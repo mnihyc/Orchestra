@@ -1,0 +1,9 @@
+# the polish assembly: contracts, fmt, clippy, the whole web suite and the crates it touched
+contracts
+fmt
+clippy
+web typecheck
+web lint
+web test
+test -p orch-api-core --test hosted_environments --test bootstrap
+test -p orch-engine --lib
