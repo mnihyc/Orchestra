@@ -134,6 +134,10 @@ for (const locale of ['en', 'zh-CN'] as const) {
       await page.getByRole('option', { name: '简体中文', exact: true }).click();
     }
     await page.goto(`/thread/${ACME.mainThread}`);
+    // The work of a turn is one line until it is opened.
+    const work = page.locator('[data-fold="paid-image-turn"]');
+    await expect(work).toBeVisible();
+    if (await work.getAttribute('aria-expanded') === 'false') await work.click();
     const call = page.locator('[data-step="paid-image-call"]');
     await call.locator('[data-tool-row] > button[aria-expanded]').click();
     const result = call.getByRole('list', { name: words.timeline.mcp.result, exact: true });

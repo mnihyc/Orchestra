@@ -1,7 +1,7 @@
 /** Native person/history and holder/source-place workflows through the production UI and existing authorized fixture API. */
 import { randomUUID } from 'node:crypto';
 import { expect, type Locator, type Page, type Request, type Response, type TestInfo, test } from '@playwright/test';
-import type { HistoryLinePage, HolderSearchReply, Node as ApiNode, UserRef } from '../../src/generated/api-types.ts';
+import type { HistoryLinePage, HolderSearchReply, Node as ApiNode, UserSearchReply } from '../../src/generated/api-types.ts';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { steer } from './give-support.ts';
@@ -187,15 +187,18 @@ for (const mode of modes) {
       const lines = history.getByRole('list', { name: words.access.history.label, exact: true });
       await expect(lines.getByRole('listitem')).toHaveCount(HISTORY_PAGE);
       expect(histories(observed.calls)[0]?.query).toEqual({ limit: String(HISTORY_PAGE), depth: 'summary' });
+      // A people picker lists on opening and filters from one character (481e7998eb): one browse, then one settled read
+      // per text, never one per keystroke, and Enter without a chosen person reads no history.
       await input.focus(); await page.waitForTimeout(OBSERVE_MS);
       await input.fill('😀'); await page.waitForTimeout(OBSERVE_MS); await input.press('Enter');
-      expect(people(observed.calls)).toHaveLength(0); expect(histories(observed.calls)).toHaveLength(1);
+      expect(people(observed.calls).map((call) => call.query)).toEqual([{ q: '', picker: 'true' }, { q: '😀', picker: 'true' }]);
+      expect(histories(observed.calls)).toHaveLength(1);
       const lookup = responseFor(page, '/api/v1/users/search', (q) => q.get('q') === 'grace');
       await input.fill('grace');
-      const found = await json<UserRef[]>(await lookup), grace = found.find((person) => person.username === 'grace');
+      const found = (await json<UserSearchReply>(await lookup)).items, grace = found.find((person) => person.username === 'grace');
       if (grace === undefined) throw new Error('The existing authorized people lookup did not offer Grace');
       expect(first.items.every((line) => line.actor !== null && !('agent' in line.actor) && line.actor.id !== grace.id)).toBe(true);
-      expect(people(observed.calls, 'grace').map((call) => call.query)).toEqual([{ q: 'grace' }]);
+      expect(people(observed.calls, 'grace').map((call) => call.query)).toEqual([{ q: 'grace', picker: 'true' }]);
       await expect(page.getByRole('option', { name: grace.display_name, exact: true })).toBeVisible();
       expect(histories(observed.calls)).toHaveLength(1);
       await capture(page, info, mode, 'history-native-person', history);
@@ -218,7 +221,7 @@ for (const mode of modes) {
       // Another current lookup may change its hits, but never the committed history actor.
       const beforeLookup = histories(observed.calls).length;
       const other = responseFor(page, '/api/v1/users/search', (q) => q.get('q') === 'dora');
-      await input.fill('dora'); const others = await json<UserRef[]>(await other);
+      await input.fill('dora'); const others = (await json<UserSearchReply>(await other)).items;
       const dora = others.find((person) => person.username === 'dora');
       if (dora === undefined) throw new Error('The existing lookup did not offer Dora');
       await expect(page.getByRole('option', { name: dora.display_name, exact: true })).toBeVisible();
@@ -234,13 +237,13 @@ for (const mode of modes) {
       await capture(page, info, mode, 'history-lookup-recovery', history);
       const recovered = responseFor(page, '/api/v1/users/search', (q) => q.get('q') === 'margaret');
       await history.getByRole('button', { name: words.common.tryAgain, exact: true }).click();
-      const recoveredPeople = await json<UserRef[]>(await recovered);
+      const recoveredPeople = (await json<UserSearchReply>(await recovered)).items;
       const margaret = recoveredPeople.find((person) => person.username === 'margaret');
       if (margaret === undefined) throw new Error('The native retry did not offer Margaret');
       await input.focus(); await expect(page.getByRole('option', { name: margaret.display_name, exact: true })).toBeVisible();
       await input.press('Escape'); await page.waitForTimeout(OBSERVE_MS);
       await expect(input).toHaveValue(grace.display_name);
-      expect(people(observed.calls, 'margaret').map((call) => call.query)).toEqual([{ q: 'margaret' }, { q: 'margaret' }]);
+      expect(people(observed.calls, 'margaret').map((call) => call.query)).toEqual([{ q: 'margaret', picker: 'true' }, { q: 'margaret', picker: 'true' }]);
       expect(histories(observed.calls)).toHaveLength(beforeLookup);
 
       const next = responseFor(page, historyPath, (q) => q.get('cursor') === filtered.next_cursor && q.get('actor') === grace.id);
@@ -312,7 +315,8 @@ for (const mode of modes) {
       const browse = responseFor(page, '/api/v1/holders/search', (q) => q.get('list_places') === 'true' && q.get('q') === '');
       await source.click(); const offered = places(await json<HolderSearchReply>(await browse));
       expect(offered.length).toBeGreaterThan(10);
-      expect(sources(observed.calls).at(-1)?.query).toEqual({ q: '', place_id: ACME.org, org_id: ACME.org, include_work: 'false', list_places: 'true' });
+      // Holder pickers read native pages of the kinds they take (456f57dec6); a source browse takes places' roles.
+      expect(sources(observed.calls).at(-1)?.query).toEqual({ q: '', place_id: ACME.org, org_id: ACME.org, include_work: 'false', list_places: 'true', picker: 'true', kinds: 'role', limit: '50' });
       await expect(sourceList.getByRole('option')).toHaveCount(offered.length + 1);
       const lateAt = offered.findIndex((place) => place.id === ACME.cardFees), late = offered[lateAt];
       expect(lateAt).toBeGreaterThanOrEqual(10);
@@ -322,7 +326,7 @@ for (const mode of modes) {
       await sourceList.getByRole('option', { name: late.path, exact: true }).click();
       await json<HolderSearchReply>(await fromLate);
       await expect(source).toHaveValue(late.path); await expect(sourceList).toHaveCount(0);
-      expect(holders(observed.calls).at(-1)?.query).toEqual({ q: '', place_id: late.id, org_id: ACME.org, include_work: 'false', list_places: 'false' });
+      expect(holders(observed.calls).at(-1)?.query).toEqual({ q: '', place_id: late.id, org_id: ACME.org, include_work: 'false', list_places: 'false', picker: 'true', kinds: 'user,group,role,members', limit: '50' });
 
       // A selected source's own root is a read, but Current remains a local keyboard action.
       const rootPath = `/api/v1/nodes/${late.id}`, pendingRoot = await holdNext(page, rootPath);
@@ -343,7 +347,7 @@ for (const mode of modes) {
       // A still-fresh Current answer is reused; if its 15 s freshness expired, at most one exact refresh is legitimate.
       const resetReads = holders(observed.calls).slice(beforeReset);
       expect(resetReads.length).toBeLessThanOrEqual(1);
-      for (const call of resetReads) expect(call.query).toEqual({ q: '', place_id: ACME.fixLogin, org_id: ACME.org, include_work: 'false', list_places: 'false' });
+      for (const call of resetReads) expect(call.query).toEqual({ q: '', place_id: ACME.fixLogin, org_id: ACME.org, include_work: 'false', list_places: 'false', picker: 'true', kinds: 'user,group,role,members', limit: '50' });
       // The existing add-holder field requires a nonempty query. A native role
       // word searches within the selected source, without naming another place.
       await holder.fill('viewer'); await expect(holderList).toContainText('Fix login');
@@ -352,8 +356,11 @@ for (const mode of modes) {
 
       await source.click(); await expect(sourceList.getByRole('option', { name: current, exact: true })).toBeEnabled();
       const shortReads = sources(observed.calls).length, unchangedHolders = holders(observed.calls).length;
-      await source.fill('a'); await page.waitForTimeout(OBSERVE_MS); await source.press('Enter');
-      expect(sources(observed.calls)).toHaveLength(shortReads); expect(holders(observed.calls)).toHaveLength(unchangedHolders);
+      // One letter filters the source list (456f57dec6): one settled read for it, never one per keystroke, and no holder read.
+      // Enter would choose the row it lists, so the text that chooses nothing is the one with no match below.
+      await source.fill('a'); await page.waitForTimeout(OBSERVE_MS);
+      expect(sources(observed.calls).slice(shortReads).map((call) => call.query)).toEqual([{ q: 'a', org_id: ACME.org, include_work: 'false', list_places: 'true', picker: 'true', kinds: 'role', limit: '50' }]);
+      expect(holders(observed.calls)).toHaveLength(unchangedHolders);
       const missingText = 'no-such-source-people-place-regression';
       const noMatch = responseFor(page, '/api/v1/holders/search', (q) => q.get('q') === missingText && q.get('list_places') === 'true');
       await source.fill(missingText); expect(places(await json<HolderSearchReply>(await noMatch))).toEqual([]);
@@ -367,16 +374,16 @@ for (const mode of modes) {
       await source.fill('ada');
       const personal = places(await json<HolderSearchReply>(await personalSearch)).find((place) => place.locator === 'ada');
       if (personal === undefined) throw new Error('Ada’s existing authorized personal root was not found by its native address');
-      expect(sources(observed.calls, 'ada').at(-1)?.query).toEqual({ q: 'ada', org_id: ACME.org, include_work: 'false', list_places: 'true' });
+      expect(sources(observed.calls, 'ada').at(-1)?.query).toEqual({ q: 'ada', org_id: ACME.org, include_work: 'false', list_places: 'true', picker: 'true', kinds: 'role', limit: '50' });
       await expect(sourceList.getByRole('option', { name: personal.path, exact: true })).toBeVisible();
       expect(holders(observed.calls)).toHaveLength(beforeSearchHolders); expect(permissionWrites(observed.calls)).toEqual([]);
       const personalHolders = responseFor(page, '/api/v1/holders/search', (q) => q.get('place_id') === personal.id && q.get('list_places') === 'false');
       await sourceList.getByRole('option', { name: personal.path, exact: true }).click();
       await json<HolderSearchReply>(await personalHolders); await expect(source).toHaveValue(personal.path);
-      expect(holders(observed.calls).at(-1)?.query).toEqual({ q: '', place_id: personal.id, org_id: ACME.org, include_work: 'false', list_places: 'false' });
+      expect(holders(observed.calls).at(-1)?.query).toEqual({ q: '', place_id: personal.id, org_id: ACME.org, include_work: 'false', list_places: 'false', picker: 'true', kinds: 'user,group,role,members', limit: '50' });
       const personalBrowse = responseFor(page, '/api/v1/holders/search', (q) => q.get('place_id') === personal.id && q.get('list_places') === 'true');
       await source.click(); await json<HolderSearchReply>(await personalBrowse);
-      expect(sources(observed.calls).at(-1)?.query).toEqual({ q: '', place_id: personal.id, org_id: personal.id, include_work: 'false', list_places: 'true' });
+      expect(sources(observed.calls).at(-1)?.query).toEqual({ q: '', place_id: personal.id, org_id: personal.id, include_work: 'false', list_places: 'true', picker: 'true', kinds: 'role', limit: '50' });
 
       const retryText = 'acme.research.ml';
       await failNext(page, '/api/v1/holders/search', (q) => q.get('q') === retryText && q.get('list_places') === 'true');
@@ -394,8 +401,8 @@ for (const mode of modes) {
       await source.click(); await expect(sourceList.getByRole('option', { name: recovered.path, exact: true })).toBeVisible();
       await page.waitForTimeout(OBSERVE_MS);
       expect(sources(observed.calls, retryText).map((call) => call.query)).toEqual([
-        { q: retryText, org_id: ACME.org, include_work: 'false', list_places: 'true' },
-        { q: retryText, org_id: ACME.org, include_work: 'false', list_places: 'true' },
+        { q: retryText, org_id: ACME.org, include_work: 'false', list_places: 'true', picker: 'true', kinds: 'role', limit: '50' },
+        { q: retryText, org_id: ACME.org, include_work: 'false', list_places: 'true', picker: 'true', kinds: 'role', limit: '50' },
       ]);
       await source.press('Escape'); await expect(source).toHaveValue(personal.path);
 
