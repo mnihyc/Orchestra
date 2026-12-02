@@ -46,8 +46,8 @@ const now = () => new Date().toISOString();
  * (and says it is busy), and a click right behind a scroll is a click on a page that has not yet caught up with the scroll.
  */
 async function scrollConversationToTop(page: Page): Promise<void> {
-  // The thread's controls and its virtual history share the scroll of the thread's screen, which is what is busy and what is scrolled.
-  const owner = conversation(page).locator('xpath=ancestor::*[@data-screen="thread"][1]');
+  // The conversation is the one area of the thread's screen that scrolls (its header and dock stay in place): that area is what is busy and what is scrolled.
+  const owner = conversation(page).locator('xpath=ancestor::*[@data-scroll-area][1]');
   await expect(owner).not.toHaveAttribute('aria-busy', 'true');
   await owner.evaluate((element) => {
     element.scrollTop = 0;
@@ -122,7 +122,9 @@ test('a turn is drawn as its frames arrive: text in pieces, a command and its ou
   await addApproval(approval);
   await emit(MAIN, { items: [approvalItem('i-ap-1', 'ap-1', { turn: 't1', at: now() })], thread: { state: 'waiting_approval' } });
   await expect(page.getByText('Run npm install left-pad')).toBeVisible();
-  await expect(header(page).getByRole('img', { name: /^Waiting for approval: npm install left-pad\b/u })).toBeVisible();
+  // The header keeps the compact state; the dock's one live line says that something waits for the person (thread view A2, A5).
+  await expect(header(page).getByRole('img', { name: 'Waiting for approval', exact: true })).toBeVisible();
+  await expect(page.locator('[data-status-line]')).toContainText('Needs your input');
   await page.getByRole('button', { name: 'Allow once · npm install left-pad', exact: true }).click();
   // The card closes to one line that says who answered and how, and the thread works again.
   await expect(conversation(page).getByText(/Allow once by Ada Lovelace/)).toBeVisible();
@@ -188,7 +190,7 @@ test('a message sent while the agent works is queued, another is steered into th
   });
   const delivered = conversation(page).getByRole('listitem').filter({ has: page.getByText('Use the existing helper', { exact: true }) });
   await expect(delivered.getByText('Use the existing helper', { exact: true })).toBeVisible();
-  await expect(delivered.getByText('· Steered', { exact: true })).toBeVisible();
+  await expect(delivered.getByText('Steered', { exact: true })).toBeVisible();
   await expect(tray.getByText('Use the existing helper')).toHaveCount(0);
   await expect(tray.getByText('Then check the logout page too')).toBeVisible();
 
@@ -292,9 +294,11 @@ for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const)
   const controls = page.getByRole('group', { name: 'Message controls', exact: true });
   await expect(controls).toBeVisible();
   await expect(controls.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
-  const model = controls.getByRole('button', { name: /^Model and effort:/ });
+  // The model and its effort are two controls of the row (the owner's C1223/C1224): a viewer keeps both, and neither can be pressed.
+  const model = controls.getByRole('button', { name: /^Model: / });
   await expect(model).toBeDisabled();
-  await expect(model).not.toContainText('No model set');
+  await expect(model).not.toContainText(english.composer.chip.unset);
+  await expect(controls.getByRole('button', { name: /^Effort: / })).toBeDisabled();
   await controls.getByRole('button', { name: 'Send', exact: true }).hover();
   await expect(page.getByRole('tooltip')).toContainText(english.composer.row.readOnly);
   await watching.getByRole('button', { name: 'Request access', exact: true }).click();
@@ -452,11 +456,12 @@ test('a folded opening fills the conversation from its end without a wheel gestu
 test('the work of an older turn is folded into one line, which opens to its steps', async ({ page }) => {
   await playScene(MAIN, 'history');
   await open(page);
-  // The turn before the last one is one line; the last shows its steps.
-  const fold = conversation(page).getByRole('button', { name: /Read 1 file, searched 1 time/ });
+  // The work of a turn that is over is one line that says what it came to; the last turn's work is folded the same way.
+  const fold = conversation(page).getByRole('button', { name: /\b1 file read · 1 search\b/u });
   await expect(fold).toBeVisible();
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
   await expect(conversation(page).getByText('Searched for “redirect” in src')).toHaveCount(0);
-  await expect(conversation(page).getByText('Edited src/login.ts')).toBeVisible();
+  await expect(conversation(page).getByText('Edited src/login.ts')).toHaveCount(0);
   // The line is above what is in view: it is brought to the top, and then clicked.
   await scrollConversationToTop(page);
   await fold.click();
@@ -469,18 +474,24 @@ test('the work of an older turn is folded into one line, which opens to its step
 test('the model and the effort are changed from the box, and its single control updates at once', async ({ page }) => {
   await playScene(MAIN, 'history');
   await open(page);
-  const change = page.getByRole('button', { name: /^Model and effort: GPT-5\.4 \(High/ });
-  await expect(change).toHaveCount(1);
-  await change.click();
-  const card = page.getByRole('dialog', { name: 'Model and effort' });
+  // The model and its effort are two controls of the row, each with its own list (the owner's C1223/C1224).
+  const model = page.getByRole('button', { name: /^Model: GPT-5\.4$/u });
+  const effort = page.getByRole('button', { name: /^Effort: High\b/u });
+  await expect(model).toHaveCount(1);
+  await expect(effort).toHaveCount(1);
+  await effort.click();
+  await page.getByRole('dialog', { name: 'Effort', exact: true }).getByRole('menuitemradio', { name: 'Low', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^Effort: Low\b/u })).toHaveCount(1);
+  await expect(model).toHaveCount(1);
+  await model.click();
+  const card = page.getByRole('dialog', { name: 'Model', exact: true });
   await expect(card.getByText('GPT-5.4 Chat')).toBeVisible();
   await expect(card.getByText('GPT-4.1')).toBeVisible();
   await expect(card.getByText('It is switched off')).toBeVisible();
-  await card.getByRole('group', { name: 'Efforts of GPT-5.4', exact: true }).getByRole('menuitemradio', { name: 'Low', exact: true }).click();
-  await expect(page.getByRole('button', { name: /^Model and effort: GPT-5\.4 \(Low/ })).toHaveCount(1);
   // A model that takes no effort leaves the thread with none.
   await card.getByRole('menuitemradio', { name: /^GPT-5\.4 Chat/ }).click();
-  await expect(page.getByRole('button', { name: /^Model and effort: GPT-5\.4 Chat\. Change/ })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Model: GPT-5\.4 Chat$/u })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Effort: /u })).toHaveCount(0);
 });
 
 test('what was written and not sent is kept for the thread, and is in the box again when the page is opened anew', async ({ page }) => {
@@ -490,9 +501,13 @@ test('what was written and not sent is kept for the thread, and is in the box ag
   await expect.poll(async () => (await threadHeld(MAIN)).drafts.ada?.content[0]?.text, { timeout: 30_000 }).toBe('A half-written thought');
   await page.reload();
   await expect(composer(page)).toHaveValue('A half-written thought');
-  // An accepted queued input has its own delivery state and clears the draft.
+  // An accepted input has its own delivery state and clears the draft: sent to an idle thread, it stands in the conversation as
+  // the person's message, waiting for the agent to take it, and not in the queue (thread view A6).
   await composer(page).press('Enter');
-  await expect(page.getByRole('region', { name: /^Queued/ }).getByText('A half-written thought', { exact: true })).toBeVisible();
+  const sent = page.locator('[data-sent-message]').filter({ hasText: 'A half-written thought' });
+  await expect(sent).toBeVisible();
+  await expect(sent).toContainText(english.thread.sent.waiting);
+  await expect(page.getByRole('region', { name: /^Queued/ })).toHaveCount(0);
   await expect.poll(async () => (await threadHeld(MAIN)).drafts.ada, { timeout: 30_000 }).toBeUndefined();
 });
 
@@ -568,7 +583,9 @@ test('Send now changes the existing input, refuses an unsupported steer, and int
 });
 
 test('queue order and delivery change through keyboard, drag and the same native PATCH', async ({ page }) => {
-  await emit(MAIN, { inputs: [threadInput('one', 'First queued', { author: ADA, position: '1' }), threadInput('two', 'Second queued', { author: ADA, position: '2' }), threadInput('three', 'Third queued', { author: ADA, position: '3' })] });
+  // The queue holds what waits behind a turn that runs; an idle thread's first message stands in the conversation instead (thread view A6).
+  await emit(MAIN, { thread: { state: 'running' }, turns: [turn('queue-order-running', { ordinal: 1, state: 'running', inputId: 'accepted' })],
+    inputs: [threadInput('one', 'First queued', { author: ADA, position: '1' }), threadInput('two', 'Second queued', { author: ADA, position: '2' }), threadInput('three', 'Third queued', { author: ADA, position: '3' })] });
   await open(page);
   const tray = page.getByRole('region', { name: 'Queued (3)', exact: true });
   const order = () => tray.locator('[data-queued-preview]').allTextContents();
@@ -693,7 +710,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
 
 test('a pointer drop keeps the picked id while live rows change its number, and cancellation or delivery writes nothing', async ({ page }) => {
   const inputs = ['alpha', 'beta', 'delta', 'gamma'].map((id, index) => threadInput(id, id, { author: ADA, position: String(index + 1) }));
-  await emit(MAIN, { inputs }); await open(page);
+  // Every message waits behind a running turn, so all of them, the new one included, are rows of the queue (thread view A6).
+  await emit(MAIN, { thread: { state: 'running' }, turns: [turn('pointer-running', { ordinal: 1, state: 'running', inputId: 'accepted' })], inputs }); await open(page);
   const tray = page.locator('[data-queue]');
   const order = () => tray.locator('[data-queued-preview]').allTextContents();
   const moves: Promise<{ id: string; body: unknown }>[] = [];
@@ -737,7 +755,9 @@ test('a pointer reorder preserves a Stop-held message and sends only its new pre
 });
 
 test('queue previews skip a script delimiter, while Alt arrows outside its rows still walk the real tree', async ({ page }) => {
-  await emit(MAIN, { inputs: [threadInput('scripted-preview', '#!fake\n\nsay Review the redirect', { author: ADA, position: '1' })] });
+  // The message waits behind a running turn, which is where the queue shows it (thread view A6).
+  await emit(MAIN, { thread: { state: 'running' }, turns: [turn('preview-running', { ordinal: 1, state: 'running', inputId: 'accepted' })],
+    inputs: [threadInput('scripted-preview', '#!fake\n\nsay Review the redirect', { author: ADA, position: '1' })] });
   await signIn(page);
   await page.goto('/org/acme');
   // Reveal the threads and give the real tree the keyboard before testing its binding.
@@ -864,7 +884,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false }));
     const failure = page.locator('[data-main-area]').getByRole('alert').filter({ hasText: words.network.offline });
     await expect(failure).toBeVisible();
-    await expect(failure.getByRole('button')).toHaveCount(1);
+    // One act, Try again; beside the cause, the read's own attempts are told on request under Details.
+    await expect(failure.getByRole('button')).toHaveCount(2);
+    await expect(failure.getByRole('button', { name: words.common.tryAgain, exact: true })).toHaveCount(1);
+    await expect(failure.getByRole('button', { name: words.common.details, exact: true })).toHaveCount(1);
     offline = false;
     await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true }));
     const recovered = page.waitForResponse((response) => response.request().method() === 'GET'
@@ -879,9 +902,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
   test(`enters the person's available quick action by keyboard (${locale}/${theme}/${width})`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     await page.emulateMedia({ colorScheme: theme });
+    // A message names its sender where more than one person wrote in the thread (thread view: one sender, the block alone).
     await emit(MAIN, {
-      turns: [turn('keyboard-person-turn', { ordinal: 1, state: 'completed', inputId: 'keyboard-person-input' })],
-      items: [userMessage('keyboard-person', 'Please review this result', { author: GRACE, turn: 'keyboard-person-turn', inputId: 'keyboard-person-input', at: now() })],
+      turns: [turn('keyboard-ada-turn', { ordinal: 1, state: 'completed', inputId: 'keyboard-ada-input' }), turn('keyboard-person-turn', { ordinal: 2, state: 'completed', inputId: 'keyboard-person-input' })],
+      items: [userMessage('keyboard-ada', 'Run the checks first', { author: ADA, turn: 'keyboard-ada-turn', inputId: 'keyboard-ada-input', at: now() }),
+        userMessage('keyboard-person', 'Please review this result', { author: GRACE, turn: 'keyboard-person-turn', inputId: 'keyboard-person-input', at: now() })],
     });
     await open(page);
     await queueLanguage(page, locale);

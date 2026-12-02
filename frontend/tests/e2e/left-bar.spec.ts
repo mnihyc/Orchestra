@@ -47,7 +47,8 @@ const sectionOf = (page: Page, name: keyof typeof HEADINGS) => bar(page).locator
 /** A row of the tree that is a place or a thread, by the name it begins with (what follows is its kind, what it holds, and the names of its buttons). */
 const row = (page: Page, name: string): Locator => tree(page).getByRole('treeitem', { name: new RegExp(`^(Waiting for approval |Blocked |Running |Starting |Idle )?${name}( |$)`) });
 /** The row of a document, which its glyph names before its title. */
-const doc = (page: Page, title: string): Locator => tree(page).getByRole('treeitem', { name: new RegExp(`^Document(, changed since you read it)? ${title}( |$)`) });
+// The kind word of a row is lower case, as every other kind's ("org", "project", "topic"): 60018ea937.
+const doc = (page: Page, title: string): Locator => tree(page).getByRole('treeitem', { name: new RegExp(`^document(, changed since you read it)? ${title}( |$)`) });
 /** The row of a place's chat, where chats have rows of their own: the team's is called so, every other one "Chat". */
 const chatRow = (page: Page, name: 'Chat' | 'Team chat' = 'Chat'): Locator => tree(page).getByRole('treeitem', { name: new RegExp(`^${name}( |$)`) });
 /** The names the rows of the tree show, in the order they stand. */
@@ -665,7 +666,8 @@ test('the bar begins with the org’s own rows, its head is the org’s name wit
   await expect(page).toHaveURL(/\/resources\/providers$/);
   // The drawer is put away: the screen that was asked for is not left under it.
   await expect(drawer).toHaveCount(0);
-  await expect(page.getByRole('navigation', { name: 'Kinds of resources' }).getByRole('link')).toHaveText(['Providers', 'Agents', 'Machines', 'Environments', 'Templates', 'Hosts', 'MCP servers', 'Mounts', 'Skills']);
+  // Pools are a kind of resource of their own since f5fb1e71a4 (restored by e9200228f0), named last.
+  await expect(page.getByRole('navigation', { name: 'Kinds of resources' }).getByRole('link')).toHaveText(['Providers', 'Agents', 'Machines', 'Environments', 'Templates', 'Hosts', 'MCP servers', 'Mounts', 'Skills', 'Pools']);
 });
 
 test('the rail’s Resources brings the kinds of resource to the front of the left bar, each with how many its reader may see and opening to its things; the main area shows the one chosen, and the view stays in front from screen to screen', async ({ page }) => {
@@ -678,9 +680,10 @@ test('the rail’s Resources brings the kinds of resource to the front of the le
   await rail(page).getByRole('button', { name: 'Resource navigation' }).click();
   const view = page.getByRole('navigation', { name: 'Resource navigation', exact: true });
   const kinds = view.getByRole('tree', { name: 'Kinds of resource and what each holds' });
-  // Every kind there is, in the order their own screens name them, each with a number; the heading names no org.
-  await expect(kinds.getByRole('treeitem')).toHaveCount(9);
-  await expect(kinds.getByRole('treeitem')).toHaveText([/^Providers\d+$/, /^Agents\d+$/, /^Machines\d+$/, /^Environments\d+$/, /^Templates\d+$/, /^Hosts\d+$/, /^MCP servers\d+$/, /^Mounts\d+$/, /^Skills\d+$/]);
+  // Every kind there is, in the order their own screens name them, each with a number; the heading names no org. Pools are
+  // a kind of their own since f5fb1e71a4 (restored by e9200228f0).
+  await expect(kinds.getByRole('treeitem')).toHaveCount(10);
+  await expect(kinds.getByRole('treeitem')).toHaveText([/^Providers\d+$/, /^Agents\d+$/, /^Machines\d+$/, /^Environments\d+$/, /^Templates\d+$/, /^Hosts\d+$/, /^MCP servers\d+$/, /^Mounts\d+$/, /^Skills\d+$/, /^Pools\d+$/]);
   // The view is named in the bar's title row, as every view of the bar is.
   await expect(page.getByRole('region', { name: 'Left bar' }).getByRole('button', { name: 'Resource navigation', exact: true })).toBeVisible();
   await expect(view).not.toContainText('Acme');

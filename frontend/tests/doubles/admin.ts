@@ -44,6 +44,7 @@ import { SETTINGS_REGISTRY } from '../../src/generated/settings-registry.ts';
 import { id as fixtureId, MADE_AT, me as makeMe, userRef } from './fixtures.ts';
 import { type Answer, type Part, type Person, Refusal, type World } from './world.ts';
 import { harnessName, partialDescriptor } from './harness-names.ts';
+import { pageOf as searchedPage } from './collection.ts';
 
 /** What an audit line says of a thing that is there and was never deleted, which the double's lines are about. */
 const LIVE_OBJECT = { id: null, name: null, state: 'live' as const, deletion_id: null, deleted_at: null, deleted_by: null, purge_at: null, purged_at: null, can_open: false, can_inspect: false, can_restore: false };
@@ -453,11 +454,12 @@ export class AdminWorld implements Part {
 
     if (route === 'GET /admin/bundled-node/enrollment') return { status: 200, body: null };
     if (route === 'POST /admin/bundled-node/enrollment/retry') return { status: 204 };
-    if (route === 'GET /admin/hosts') return { status: 200, body: this.hosts() };
-    if (route === 'GET /admin/runtimes') return { status: 200, body: this.runtimes(query) };
+    // The growing Management tables are read a searched page at a time (HostPage, RuntimePage, AdminPluginPage, IdentityProviderPage).
+    if (route === 'GET /admin/hosts') return { status: 200, body: searchedPage(this.hosts(), query, (host) => host.name) };
+    if (route === 'GET /admin/runtimes') return { status: 200, body: searchedPage(this.runtimes(query), query, (runtime) => `${runtime.unit_name} ${runtime.kind}`) };
     if (route === 'GET /admin/storage') return { status: 200, body: this.storage() };
     if (route === 'GET /admin/pki') return { status: 200, body: this.pki() };
-    if (route === 'GET /admin/plugins') return { status: 200, body: this.plugins() };
+    if (route === 'GET /admin/plugins') return { status: 200, body: searchedPage(this.plugins(), query, (plugin) => `${plugin.name} ${plugin.kind}`) };
 
     if (route === 'GET /admin/capabilities') {
       const words=(query.get('q')??'').toLowerCase().split(/\s+/u).filter(Boolean),aliases=new Set((query.get('aliases')??'').split(','));
@@ -512,7 +514,7 @@ export class AdminWorld implements Part {
     if (route === 'POST /admin/human-check/test') {
       return { status: 200, body: this.humanCheckSecretAt === null ? { ok: false, error: 'No secret is kept for the service.' } : { ok: true, error: null } };
     }
-    if (route === 'GET /admin/identity-providers') return { status: 200, body: this.identityProviders };
+    if (route === 'GET /admin/identity-providers') return { status: 200, body: searchedPage(this.identityProviders, query, (provider) => provider.name) };
     if (route === 'POST /admin/identity-providers') return { status: 200, body: this.makeProvider(person, body, requestId) };
     if ((found = /^PATCH \/admin\/identity-providers\/([^/]+)$/.exec(route))) return { status: 200, body: this.changeProvider(person, found[1] ?? '', body, requestId) };
     if ((found = /^DELETE \/admin\/identity-providers\/([^/]+)$/.exec(route))) return this.deleteProvider(person, found[1] ?? '', requestId);

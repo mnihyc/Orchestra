@@ -70,7 +70,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       expect(height, `${kind}: ordinary detail height`).toBeLessThanOrEqual(1800);
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await expect.poll(() => [...pending].map((request) => `${request.method()} ${new URL(request.url()).pathname}`)).toEqual([]);
-      expect(reads.length, `${kind}: first-load API budget\n${reads.join('\n')}`).toBeLessThanOrEqual(8);
+      // The left bar reads each open branch of the tree and the documents of a place as pages of their own; those are the
+      // navigation's reads, not the details'.
+      const own = reads.filter((read) => !/^GET \/api\/v1\/(?:orgs\/[^/]+\/tree|nodes\/[^/]+\/document-pages)$/.test(read));
+      expect(own.length, `${kind}: first-load API budget\n${own.join('\n')}`).toBeLessThanOrEqual(8);
       expect(reads.some((read) => /\/mounts\/[^/]+\/uses|\/machines\/[^/]+\/(policy|programs|mounts|environment-data)|\/environments\/[^/]+\/(mcp|agent-reach)|\/hosts\/[^/]+\/runtimes/.test(read)), `${kind}: unopened panels make no reads`).toBe(false);
       await info.attach(`${kind}-${locale}-${theme}-${width}.png`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
     }

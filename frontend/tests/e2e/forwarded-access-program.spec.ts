@@ -1,6 +1,6 @@
 /** The forwarded program choice uses the existing model dialog and the backend's enabled choices. */
 import { expect, test } from '@playwright/test';
-import type { NodeSettingSetBody, ParameterView, ThreadParameters } from '../../src/generated/api-types';
+import type { AuthThreadOpening, NodeSettingSetBody, ParameterView, ThreadParameters } from '../../src/generated/api-types';
 import { SPEED_DEF } from '../doubles/model';
 import { language } from './ask-support';
 import { begin, MAIN } from './inspector-support';
@@ -44,6 +44,18 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       const body = await response.json() as { parameters: ThreadParameters | null };
       await route.fulfill({ response, json: { ...body, parameters: body.parameters === null ? null : project(body.parameters) } });
     });
+    // A thread page's document opens the thread inside its session read, in one request: the same projection applies there.
+    await page.route(`**/api/v1/auth/session/thread/${MAIN}`, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json() as AuthThreadOpening | null;
+      if (body === null || !('data' in body.opening)) { await route.fulfill({ response }); return; }
+      const opening = body.opening.data;
+      await route.fulfill({ response, json: { ...body, opening: { ...body.opening, data: { ...opening, parameters: opening.parameters === null ? null : project(opening.parameters) } } } });
+    });
+    // A document loaded again asks for the reads this device remembers with its session (orch.openings), past the routes above:
+    // every document of this case forgets them as it starts (the page writes them again as it unloads).
+    await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage may be unavailable */ } });
+    const reload = () => page.reload();
     await page.route((url) => url.pathname === `/api/v1/nodes/${MAIN}/settings/agent.params`, async (route) => {
       if (route.request().method() !== 'PUT') { await route.continue(); return; }
       const body = route.request().postDataJSON() as NodeSettingSetBody;
@@ -85,11 +97,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await expect.poll(() => writes).toBe(1);
     await expectOnModelRow(label(blue));
     await expect(list).toHaveCount(0);
-    await page.reload();
+    await reload();
     await expectOnModelRow(label(blue));
     expect(writes).toBe(1);
     enabled = false;
-    await page.reload();
+    await reload();
     await expect(model).toBeVisible();
     await expect(access).toHaveCount(0);
     expect(writes).toBe(1);
