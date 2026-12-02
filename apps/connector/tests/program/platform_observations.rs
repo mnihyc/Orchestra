@@ -698,7 +698,8 @@ async fn a_connected_machine_completes_a_turn_with_its_own_registered_agent_prog
         "directory":workspace, "cwd":workspace, "instruction_root_marker":false,"mounts":[],
         "model":"test-model","params":{},"approval_mode":"on_request","sandbox_mode":"read_only",
         "instructions":"","arrangement":"together","provider":{"path":"native","provider_id":provider},
-        "exec":{"executor":null,"environment_id":new_id(),"generation":1},"mcp":[],"orch_tools":[],"raw_events":false
+        "exec":{"executor":null,"environment_id":new_id(),"generation":1},"mcp":[],"orch_tools":[],
+        "output_capture_bytes":67108864,"raw_events":false
     }))?;
     issue(&controller, &SerialKey::Thread(thread), &open).await?;
     let turn_id = new_id();

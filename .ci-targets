@@ -1,0 +1,2 @@
+# The packages the platform jobs test on macOS and Windows, here on Linux.
+test -p orch-envhost -p orch-connector-core -p orch-connector
