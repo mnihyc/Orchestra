@@ -333,10 +333,31 @@ async fn prepare_creation_inner(
         minutes_idle,
         now,
     };
+    // An outsider's new environment (a system admin acting as one, or a person let make things in a place of an org he is
+    // not a member of) is its home org's first owner's from the start, and its first Make runs as theirs: it is placed on
+    // a host that owner may use, where it can run, or refused here, naming them, rather than made and never usable.
+    let first_owner =
+        orch_authz::ownership::owner_of_new(conn, principal.user(), Some(request.home))
+            .await
+            .map_err(EngineError::from)?;
+    let owners_principal = if first_owner == principal.user() {
+        None
+    } else {
+        Some(
+            Principal::load(
+                conn,
+                orch_authz::Caller::session(first_owner),
+                orch_types::Time::new(now),
+            )
+            .await
+            .map_err(EngineError::from)?,
+        )
+    };
+    let placing = owners_principal.as_ref().unwrap_or(principal);
     let selected = if let Some(target) = &target {
         crate::resource_choice::host::select(
             conn,
-            principal,
+            placing,
             &crate::resource_choice::host::Request {
                 ask: &ask,
                 target,
@@ -358,7 +379,7 @@ async fn prepare_creation_inner(
             .map(|placement| placement.place)
             .collect()
     } else {
-        places::host_places(conn, principal, &ask).await?
+        places::host_places(conn, placing, &ask).await?
     };
     if let Some(bound) = bound {
         crate::environment_creation::bound_candidates(
@@ -372,7 +393,15 @@ async fn prepare_creation_inner(
         )
         .await?;
     }
-    let chosen = places::choose(&listed, named).map_err(CreateError::NoPlace)?;
+    let chosen = match places::choose(&listed, named) {
+        Ok(chosen) => chosen,
+        Err(none) if owners_principal.is_some() => {
+            return Err(CreateError::NoPlace(
+                owner_has_no_place(conn, first_owner, none).await?,
+            ));
+        }
+        Err(none) => return Err(CreateError::NoPlace(none)),
+    };
     validate_creation_host(conn, request.home, &wanted, &own, chosen, named.is_some()).await?;
     if !preview
         && let Some(created) = &chosen.created
@@ -414,6 +443,32 @@ async fn prepare_creation_inner(
         pool_path,
         preview,
     })
+}
+
+/// Why an outsider's environment has no place, said of the first owner it would have, by name: what the hosts lack for
+/// them, or that they may use none, and what helps.
+async fn owner_has_no_place(
+    conn: &mut orch_db::Conn,
+    owner: Id,
+    none: NoHost,
+) -> Result<NoHost, EngineError> {
+    let name = threads::people(conn, &[owner])
+        .await?
+        .first()
+        .map(|person| person.display_name.clone())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "its owner".to_owned());
+    let message = if none.blockers.is_empty() {
+        format!(
+            "{name}, who owns what is made here, may use no host that can make it: give {name} Use of a host first, or make it where you are a member"
+        )
+    } else {
+        format!(
+            "{name}, who owns what is made here, cannot have it made: {}",
+            none.message
+        )
+    };
+    Ok(NoHost { message, ..none })
 }
 
 /// Insert exactly the prepared native Environment and provision after the writer's first-effect cut.

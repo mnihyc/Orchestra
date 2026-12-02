@@ -1156,6 +1156,18 @@ export function useInput(threadId: ThreadReadTarget, inputId: string): ThreadInp
   return useThreadPart(threadId, (view) => view.inputs.get(inputId));
 }
 
+/** The views held that the deletion of `placeId` closed: the place itself when it is a thread, or a thread in it. A view
+ * closed for another reason (access withdrawn) is not among them. */
+export function threadsClosedIn(placeId: string): ThreadReadTarget[] {
+  const found: ThreadReadTarget[] = [];
+  for (const view of useThreadStore.getState().byThread.values()) {
+    const thread = view.thread;
+    if (view.closed !== 'deleted' || thread === null) continue;
+    if (thread.id === placeId || thread.path.some((step) => step.id === placeId)) found.push(view.ref ?? thread.id);
+  }
+  return found;
+}
+
 /** The view of a thread outside a component. */
 export function threadViewOf(threadId: ThreadReadTarget): ThreadView {
   return useThreadStore.getState().byThread.get(threadReadCacheKey(threadId)) ?? EMPTY_VIEW;

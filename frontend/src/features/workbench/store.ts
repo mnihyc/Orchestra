@@ -11,6 +11,7 @@ import {
   move, normalize, spatialMainGroups, tabsForClose, toggleBar, type Tab,
 } from '@/features/workbench/layout';
 import { boundedClosedHistory, retainedClosedTabs, type ClosedTab, loadWorkspace, saveWorkspace, type Workspace } from '@/features/workbench/persistence';
+import { contentAddress, pageResource, parsePageAddress } from '@/features/workbench/contentAddress';
 import { viewOf } from '@/features/workbench/views';
 import type { ScreenKind } from '@/routes/-access';
 import { readViewChoice, writeViewChoice } from '@/lib/viewChoices';
@@ -320,6 +321,22 @@ export const useWorkbench = create<WorkbenchState>((set, get) => ({
 }));
 
 if (typeof window !== 'undefined') window.addEventListener('pagehide', () => useWorkbench.getState().flush());
+
+/**
+ * The tabs of these threads give up the name their view gave them while the threads were gone ("Thread unavailable"): a
+ * hidden tab's view says nothing until it is shown again, so the tree's row names it meanwhile, as an unopened tab's.
+ */
+export function nameFromTree(threadIds: ReadonlySet<string>): void {
+  if (threadIds.size === 0) return;
+  const { layout, named, setNamed } = useWorkbench.getState();
+  for (const tab of allTabs(layout)) {
+    const href = tab.view === 'page' ? contentAddress(tab) : null;
+    const target = pageResource(href === null ? null : parsePageAddress(href));
+    const held = named.get(tab.id);
+    if (target?.kind !== 'thread' || !threadIds.has(target.id) || held?.source !== 'view') continue;
+    setNamed(tab.id, { ...held, source: 'cache' });
+  }
+}
 
 /**
  * Names the tab of the calling view after what it shows at the moment: the thread in view, the file
