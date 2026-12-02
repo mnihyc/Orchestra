@@ -1,0 +1,2 @@
+# The connector program cases, after the registered agent program case got its session fields.
+test -p orch-connector --test program
