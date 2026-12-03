@@ -69,7 +69,7 @@ function NativeModePicker({ thread, readOnly = false, kind, sandbox }: { thread:
   const requirementWords = (requirement: ApprovalChoiceRequirement | null) => {
     if (requirement === null || requirement === 'auto_check') return undefined;
     const words = { native_reviewer: 'composer.approvalRequirements.reviewer', reviewer_use: 'composer.approvalRequirements.reviewerUse',
-      policy_allowance: 'composer.approvalRequirements.policy', isolated_environment: 'composer.approvalRequirements.isolation', agent_build: 'composer.approvalRequirements.build' } as const;
+      policy_allowance: 'composer.approvalRequirements.policy', agent_build: 'composer.approvalRequirements.build' } as const;
     return t(words[requirement]);
   };
   const locked = setting?.locked_by;

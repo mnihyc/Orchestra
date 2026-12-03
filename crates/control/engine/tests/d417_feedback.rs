@@ -13,7 +13,7 @@ use orch_types::Json;
 use serde_json::json;
 
 #[test]
-fn fixed_confinement_explanations_match_the_english_catalogue_and_name_the_setting_to_change() {
+fn fixed_confinement_explanations_match_the_english_catalogue_without_naming_a_setting_key() {
     let catalogue: Json = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../frontend/src/i18n/en.json"
@@ -29,8 +29,7 @@ fn fixed_confinement_explanations_match_the_english_catalogue_and_name_the_setti
         ("sandboxUnsupported", SANDBOX_UNSUPPORTED, "sandbox.mode"),
     ] {
         assert_eq!(catalogue["threadConfinement"][key].as_str(), Some(message));
-        assert!(message.contains(setting));
-        assert!(message.contains("Choose"));
+        assert!(!message.contains(setting), "{message}");
     }
 }
 

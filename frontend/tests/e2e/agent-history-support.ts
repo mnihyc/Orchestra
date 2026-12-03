@@ -10,7 +10,7 @@ export const PROGRAM_EXIT_REASON = 'Codex app-server exited with code 7: final d
 /** Native HTTP reads and live snapshots share this single fake-server observation. */
 export async function programExitProvider() {
   const setState = async (state: 'none' | 'error' | 'online' | 'unknown') => {
-    const address = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+    const address = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
     const response = await fetch(`${address}/__double/resources/provider-program-report`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: RUNS_ON.codexSubscription, state, reason: PROGRAM_EXIT_REASON }) });
     if (!response.ok) throw new Error(`The native program observation was refused: ${response.status}`);

@@ -2070,7 +2070,7 @@ impl Shared {
             .and_then(Json::as_str)
             .map(|item| record.mapper.file_changes_of(item))
             .unwrap_or_default();
-        let Some(translated) = approvals::translate(method, params, changes) else {
+        let Some(translated) = approvals::translate(method, params, changes, &record.directory) else {
             let windows = lock(&self.windows).clone();
             let ctx = Context {
                 clock: &HeardAt(at),

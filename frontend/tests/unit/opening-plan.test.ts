@@ -11,6 +11,9 @@ beforeEach(() => { localStorage.clear(); });
 it('keeps the reads a page asked in their order, without the shell read every opening carries', () => {
   expect(nextPlan(['/me/bootstrap', '/everything?kinds=provider', '/orgs/o/tree?parent_id=o', '/everything?kinds=provider'], undefined, 5))
     .toEqual({ reads: ['/everything?kinds=provider', '/orgs/o/tree?parent_id=o'], unstable: [], at: 5 });
+  // The application's own address asks its shell as the landing, chosen anew by each document from what the device remembers.
+  expect(nextPlan(['/me/landing?thread=01a23685-e6ec-75b1-85bb-d812411d02bc', '/nodes/n/permissions', '/me/landing'], undefined, 6))
+    .toEqual({ reads: ['/nodes/n/permissions'], unstable: [], at: 6 });
 });
 
 it('drops a read the page no longer asks and leaves out a read whose query changes between openings', () => {

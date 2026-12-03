@@ -1,0 +1,10 @@
+# approval rules: the shared splitter, both adapters, the engine's match
+fmt
+clippy
+contracts
+test -p orch-agent-contract --lib -- rules
+test -p orch-agent-contract --test api_copies
+test -p orch-adapter-claude-code --lib -- approvals
+test -p orch-adapter-codex --lib -- approvals
+test -p orch-engine --lib -- approval_rules
+test -p orch-engine --test approval_rules
