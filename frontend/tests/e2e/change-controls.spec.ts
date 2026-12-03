@@ -99,6 +99,9 @@ for(const width of [1440,400]) for(const theme of ['light','dark'] as const) {
       await expectOrdinaryWizardControls(dialog,'environment done');
       await dialog.getByRole('button',{name:'Done',exact:true}).click();
 
+      // The environment's header holds its name and main act; Details opens its other acts, the menu among them.
+      const details=page.locator('[data-main-area] header').first().getByRole('button',{name:'Details',exact:true});
+      if(await details.getAttribute('aria-expanded')==='false') await details.click();
       await page.getByRole('button',{name:'Actions for Sandbox'}).click();
       await page.getByRole('menuitem',{name:'Recreate…',exact:true}).click();
       dialog=wizard(page,'Recreate Sandbox');

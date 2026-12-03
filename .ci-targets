@@ -1,0 +1,11 @@
+web typecheck
+web lint
+web test
+web-e2e tests/e2e/resources.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/resources-expected.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/live-wait.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/machine-programs.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-start.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/ffix-start.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/temporary-environments.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/resources.spec.ts --retries=0 --reporter=line
