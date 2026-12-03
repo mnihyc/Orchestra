@@ -1,0 +1,4 @@
+fmt
+clippy
+test -p orch-connector --test programs_cli
+test -p orch-connector --bin orch-connector -- local::tests arguments::tests

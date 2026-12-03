@@ -76,6 +76,7 @@ import type {
 import { ACME, id as fixtureId, KIND, LATER_AT, MADE_AT, MODEL_ESTIMATE, RUNS_ON, USUAL_MODEL, userRef } from './fixtures.ts';
 import { acceptedEntry, checkEntry } from './model.ts';
 import { type Answer, type Person, Refusal, type World } from './world.ts';
+import { pageOf } from './collection.ts';
 import { hostTemplateSchema, templateSchema, templateProblems } from './template-specs.ts';
 import { EXECUTORS, MACHINE_EXECUTORS } from './executors.ts';
 import { harnessName, maybeHarnessName } from './harness-names.ts';
@@ -208,6 +209,8 @@ function policyDefinition(key: string): MachinePolicy['keys'][number]['definitio
 }
 
 interface MachineRecord {
+  /** The program's own sign-in is there: a subscription provider kept on this machine finds it and is ready when it is asked. */
+  signedIn?: boolean;
   dataDirectory?: MachineDataInventory;
   revision?: number;
   programs?:MachineProgram[];
@@ -1836,6 +1839,9 @@ export class Resources {
     const owner = progress?.owner ?? (asText(body.owner) || 'ada');
     if (progress !== undefined && asText(body.owner) !== '' && body.owner !== owner) throw new Refusal(403, 'authz.denied', 'This enrollment belongs to another person.');
     const name = asText(body.name) === '' ? 'new-machine' : asText(body.name);
+    const programs = Array.isArray(body.agent_programs)
+      ? body.agent_programs.filter(isRecord).map((program) => ({ kind: asText(program.kind), path: asText(program.path), version: asText(program.version) || 'unknown', daemon: false }))
+      : undefined;
     const record: MachineRecord = {
       id: this.next(KIND.machine),
       name,
@@ -1847,8 +1853,12 @@ export class Resources {
       connector: '0.1.0',
       lastSeen: inMs(0),
       roundTripMs: 30,
-      harnesses: [{ kind: 'codex', path: '/usr/local/bin/codex', version: '0.162.1', daemon: false }],
-      policy: shippedPolicy(),
+      harnesses: programs ?? [{ kind: 'codex', path: '/usr/local/bin/codex', version: '0.162.1', daemon: false }],
+      // The directories its connector offers for environments: what the installer's folder option made one of; and the agent
+      // programs its installer listed, which the machine then reports as its own.
+      policy: shippedPolicy({ ...(Array.isArray(body.roots) ? { 'environment.roots': body.roots } : {}),
+        ...(programs === undefined ? {} : { 'agent.harnesses': programs.map((program) => ({ kind: program.kind, path: program.path })) }) }),
+      ...(body.signed_in === undefined ? {} : { signedIn: body.signed_in === true }),
       ...(selection === undefined ? {} : { roles: selection.roles, dedicated: selection.dedicated }),
     };
     if (selection !== undefined) {
@@ -2125,9 +2135,10 @@ export class Resources {
     ];
   }
 
-  private models(person: Person, record: ProviderRecord, method: string, rest: string, body: Record<string, unknown>): Answer | null {
+  private models(person: Person, record: ProviderRecord, method: string, rest: string, body: Record<string, unknown>, query: URLSearchParams): Answer | null {
     let found: RegExpExecArray | null;
-    if (method === 'GET' && rest === '') return { status: 200, body: this.modelsOf(record.id) };
+    // A native page (ProviderModelPage), searched by routing and display name, as every growing list of the API is.
+    if (method === 'GET' && rest === '') return { status: 200, body: pageOf(this.modelsOf(record.id), query, (row) => `${row.model_name} ${row.display_name}`) };
     if (method === 'POST' && rest === '') {
       this.mustManageProvider(person, record);
       const routing = asText(body.model_name).trim();
@@ -2769,6 +2780,11 @@ export class Resources {
         this.recomputeStatus(record);
       }
       if (found[2] === 'refresh') {
+        // A program that is signed in on its machine lists its models when it is asked, as its adapter does.
+        if (record.kind === 'subscription' && record.models.length === 0 && this.machines.find((candidate) => candidate.id === record.keyMachine)?.signedIn === true) {
+          record.models.push(...this.suggestions().filter((suggestion) => suggestion.display_name !== '').slice(0, 2).map((suggestion): ModelRecord => ({ ...MODEL_ESTIMATE, id: this.next(KIND.model), model_name: suggestion.model_name, display_name: suggestion.display_name, enabled: true, source: 'suggested', groups: [], parameters: acceptedEntry(suggestion.parameters) })));
+          this.recomputeStatus(record);
+        }
         if (record.nextFactsFixture === undefined) record.facts.plan = record.facts.plan ?? null;
         else {
           applyProviderFacts(record, record.nextFactsFixture);
@@ -2800,7 +2816,7 @@ export class Resources {
     }
     if ((found = /^(GET|POST|PATCH|DELETE) \/providers\/([^/]+)\/models(\/.*)?$/.exec(route))) {
       const record = this.findProvider(person, found[2] ?? '');
-      const answer = this.models(person, record, found[1] ?? '', found[3] ?? '', body);
+      const answer = this.models(person, record, found[1] ?? '', found[3] ?? '', body, query);
       if (answer !== null) return answer;
     }
     if ((found = /^GET \/providers\/([^/]+)\/threads$/.exec(route))) return { status: 200, body: this.providerThreads(this.findProvider(person, found[1] ?? '')) };
@@ -3202,8 +3218,12 @@ export class Resources {
           || !isRecord(body.facts.field_times) || !isRecord(body.facts_state) || !isRecord(body.sources)) {
           return { status: 400, body: { detail: 'Provider facts need a known provider and a native observation.' } };
         }
+        // The facts come as a provider's view gives them, with how many models were listed and not the list
+        // (`ProviderFacts.models_count`): the list the world holds stays where an observation does not give one.
+        const { models_count: _listed, ...observed } = body.facts;
         const fixture = {
-          name: body.name, facts: body.facts, facts_state: body.facts_state, sources: body.sources,
+          name: body.name, facts: { ...observed, models: Array.isArray(body.facts.models) ? body.facts.models : provider.facts.models },
+          facts_state: body.facts_state, sources: body.sources,
         } as unknown as ProviderFactsFixture;
         if (body.on_refresh === true) provider.nextFactsFixture = fixture;
         else {
