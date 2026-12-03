@@ -25,6 +25,7 @@ orch-agent-contract.workspace = true
 orch-agent-programs.workspace = true
 orch-api-contract.workspace = true
 orch-config.workspace = true
+orch-heap.workspace = true
 orch-connector-core.workspace = true
 orch-envhost.workspace = true
 orch-executor-codex.workspace = true

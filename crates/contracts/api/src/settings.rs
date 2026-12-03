@@ -661,7 +661,6 @@ pub enum ApprovalChoiceReason {
     ReviewerUnavailable,
     ReviewerAccessRequired,
     NotAllowedHere,
-    RequiredIsolationUnavailable,
     NotSupportedByBuild,
     AutoNotProven,
     AutoCheckNeedsHost,
@@ -675,7 +674,6 @@ pub enum ApprovalChoiceRequirement {
     NativeReviewer,
     ReviewerUse,
     PolicyAllowance,
-    IsolatedEnvironment,
     AgentBuild,
     AutoCheck,
 }

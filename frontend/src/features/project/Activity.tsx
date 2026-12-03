@@ -9,15 +9,18 @@ import { useTranslation } from 'react-i18next';
 
 import { subtreeCounts } from '@/features/navigation/places';
 import { ActivityFeed } from '@/features/org/Activity';
+import { useTreeBelow } from '@/realtime/live';
 import { useOrgTree } from '@/realtime/stores/tree';
 
 export function ProjectActivity({ projectId, name, orgId }: { projectId: string; name: string; orgId: string }) {
   const { t } = useTranslation();
   const tree = useOrgTree(orgId);
+  // The folders are read for this page itself: the left bar holds only the branches it has open.
+  const below = useTreeBelow(orgId, projectId, { kind: 'project' });
   const folders = useMemo(() => subtreeCounts(tree.nodes, projectId).folders, [tree.nodes, projectId]);
   return (
     <div className="flex flex-col gap-3">
-      {folders > 0 && <p className="text-sm text-text-muted">{t('folders.takesIn', { name, count: folders })}</p>}
+      {below.complete && folders > 0 && <p className="text-sm text-text-muted">{t('folders.takesIn', { name, count: folders })}</p>}
       <ActivityFeed nodeId={projectId} chips />
     </div>
   );

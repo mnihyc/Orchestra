@@ -1,0 +1,8 @@
+fmt
+clippy
+release-checks
+test -p orch-connector --bin orch-connector -- local::tests arguments::tests
+test -p orch-connector-core --lib -- local_harnesses
+web typecheck
+web lint
+web test
