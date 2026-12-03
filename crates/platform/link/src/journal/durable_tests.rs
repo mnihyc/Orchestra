@@ -28,12 +28,12 @@ fn failed_terminal_writes_keep_started_visible_and_retry_the_first_staged_outcom
     let staged = staged.ok_or("no staged terminal write")?;
     assert!(staged.write().is_err());
     assert!(matches!(
-        journal.get(id).map(|entry| &entry.step),
+        journal.get(id).map(|entry| entry.step),
         Some(Step::Started)
     ));
     let disk = Journal::open(directory.path(), Duration::from_secs(86_400), now)?;
     assert!(matches!(
-        disk.get(id).map(|entry| &entry.step),
+        disk.get(id).map(|entry| entry.step),
         Some(Step::Started)
     ));
     let (second, retry) = journal.stage_finish(
@@ -50,12 +50,15 @@ fn failed_terminal_writes_keep_started_visible_and_retry_the_first_staged_outcom
     assert_eq!(
         journal
             .get(id)
-            .and_then(Entry::result)
-            .map(|answer| &answer.outcome),
-        Some(&Ok(original.clone()))
+            .and_then(|entry| entry.result().cloned())
+            .map(|answer| answer.outcome),
+        Some(Ok(original.clone()))
     );
     let recovered = Journal::open(directory.path(), Duration::from_secs(86_400), now)?;
-    assert_eq!(recovered.get(id).and_then(Entry::result), Some(&first));
+    assert_eq!(
+        recovered.get(id).and_then(|entry| entry.result().cloned()),
+        Some(first.clone())
+    );
     assert_eq!(
         journal.finish(id, Ok(json!({"captured":"replacement"})))?,
         first
@@ -93,5 +96,83 @@ fn active_and_staged_entries_survive_age_collection_until_their_terminal_write_i
     assert_eq!(journal.purge_except(later, &HashSet::from([second]))?, 1);
     assert!(journal.get(first).is_none());
     assert!(journal.get(second).is_some());
+    Ok(())
+}
+
+#[test]
+fn ended_commands_keep_only_an_index_in_memory_and_answer_from_their_files() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let now: Time = "2026-10-16T00:00:00Z".parse()?;
+    let mut journal = Journal::open(directory.path(), Duration::from_secs(86_400), now)?;
+    // Fifteen hundred commands whose results are fifty kibibytes each: 75 MB written.
+    let big = "x".repeat(50 * 1024);
+    let mut ids = Vec::new();
+    for number in 0..1500 {
+        let id = new_id();
+        let cmd = Cmd::new(
+            id,
+            &SerialKey::None,
+            now,
+            &SessionClose {
+                thread_id: new_id(),
+            },
+        )?;
+        journal.accept(&cmd, now)?;
+        journal.started(id)?;
+        if number % 100 == 99 {
+            // Some failed, and some are still running.
+            journal.finish(
+                id,
+                Err(CommandError::new(
+                    orch_link_contract::commands::ErrorCode::Internal,
+                    "a failure",
+                )),
+            )?;
+        } else if number % 100 != 98 {
+            journal.finish(id, Ok(json!({"number": number, "text": big})))?;
+        }
+        ids.push(id);
+    }
+    let check = |journal: &Journal| -> TestResult {
+        let held = journal.held();
+        assert_eq!(held.entries, 1500);
+        assert_eq!(
+            held.open, 15,
+            "only the commands that did not end are held whole"
+        );
+        assert!(
+            held.bytes < 512 * 1024,
+            "the index held {} bytes for 75 MB of results",
+            held.bytes
+        );
+        for (number, id) in ids.iter().enumerate() {
+            let facts = journal.facts(*id).ok_or("a command is missing")?;
+            assert_eq!(facts.kind, "session.close");
+            assert_eq!(
+                facts.phase,
+                match number % 100 {
+                    98 => Phase::Started,
+                    99 => Phase::Failed,
+                    _ => Phase::Succeeded,
+                }
+            );
+        }
+        // An ended command's result is read back from its file, whole.
+        let entry = journal.get(ids[0]).ok_or("no entry")?;
+        let result = entry.result().ok_or("no result")?;
+        assert_eq!(result.outcome, Ok(json!({"number": 0, "text": big})));
+        assert!(matches!(journal.lookup(ids[0]), Lookup::Ended));
+        assert!(matches!(journal.lookup(ids[98]), Lookup::Open(_)));
+        assert_eq!(journal.unfinished().len(), 15);
+        Ok(())
+    };
+    check(&journal)?;
+    // A journal opened again from the files gives the same index.
+    let reopened = Journal::open(directory.path(), Duration::from_secs(86_400), now)?;
+    check(&reopened)?;
+    // A result that cannot be read is an error, not an answer that nothing is written.
+    std::fs::remove_file(directory.path().join(format!("{}.json", ids[0])))?;
+    assert!(reopened.read(ids[0]).is_err());
+    assert!(reopened.knows(ids[0]));
     Ok(())
 }

@@ -23,7 +23,7 @@
 //! command wait for its result.
 
 use crate::framing::Refused;
-use crate::journal::{Entry, Journal, JournalError, Step};
+use crate::journal::{Entry, Journal, JournalError, Lookup, Phase, Step};
 use crate::session::SessionSender;
 use async_trait::async_trait;
 use orch_link_contract::backplane::DownFrame;
@@ -531,10 +531,9 @@ impl CommandServer {
     /// This reports a journal fact; it neither starts nor re-admits any command.
     #[must_use]
     pub fn succeeded(&self, id: Id, kind: CommandKind) -> bool {
-        lock(&self.inner.journal).get(id).is_some_and(|entry| {
-            entry.cmd.kind == kind.as_str()
-                && entry.result().is_some_and(|result| result.outcome.is_ok())
-        })
+        lock(&self.inner.journal)
+            .facts(id)
+            .is_some_and(|facts| facts.kind == kind.as_str() && facts.phase == Phase::Succeeded)
     }
 
     /// Tells the server which session its answers go to, and how far the
@@ -676,9 +675,8 @@ impl CommandServer {
 
     /// Read only the kind: a retained result may be much larger than a message.
     fn paged_result(&self, id: Id) -> bool {
-        lock(&self.inner.journal).get(id).is_some_and(|entry| {
-            entry
-                .cmd
+        lock(&self.inner.journal).facts(id).is_some_and(|facts| {
+            facts
                 .kind
                 .parse::<CommandKind>()
                 .is_ok_and(CommandKind::is_paged)
@@ -723,10 +721,10 @@ impl CommandServer {
         Ok(result)
     }
 
-    /// What is written about a command.
+    /// What is written about a command, read from its file when it has ended.
     #[must_use]
     pub fn entry(&self, id: Id) -> Option<Entry> {
-        lock(&self.inner.journal).get(id).cloned()
+        lock(&self.inner.journal).get(id)
     }
 
     /// Forgets what is older than the journal keeps.
@@ -763,28 +761,48 @@ impl CommandServer {
         }
         // Reserve ownership against the current journal view. Reading it before checking in_hand
         // could replay a stale Accepted entry after its original owner has already finished.
-        let known = lock(&self.inner.journal).get(id).cloned();
+        let (known, reader) = {
+            let journal = lock(&self.inner.journal);
+            (journal.lookup(id), journal.reader())
+        };
         let (cmd, written, interrupted, accepted_at) = match known {
-            Some(Entry {
-                step: Step::Done { result },
-                ..
-            }) => {
+            Lookup::Ended => {
+                // The answer is in the command's file, read with no hold on the machine's state.
                 drop(state);
                 self.send_ack(id);
-                self.send_result(result);
+                match reader.read(id) {
+                    Ok(Entry {
+                        step: Step::Done { result },
+                        ..
+                    }) => self.send_result(result),
+                    other => {
+                        tracing::error!(command = %id, "the written answer of a command could not be read: {other:?}");
+                        self.send_result(CmdRes {
+                            id,
+                            outcome: Err(CommandError::new(
+                                ErrorCode::Internal,
+                                "the written answer of the command could not be read",
+                            )),
+                        });
+                    }
+                }
                 return;
             }
-            Some(Entry {
+            Lookup::Open(Entry {
                 cmd,
                 step: Step::Started,
                 accepted_at,
             }) => (cmd, true, true, accepted_at),
-            Some(Entry {
+            Lookup::Open(Entry {
                 cmd,
                 step: Step::Accepted,
                 accepted_at,
             }) => (cmd, true, false, accepted_at),
-            None => (cmd, false, false, self.system_now()),
+            Lookup::Open(Entry {
+                step: Step::Done { .. },
+                ..
+            })
+            | Lookup::Unknown => (cmd, false, false, self.system_now()),
         };
         let transport_only = is_transport_rebind(&cmd.kind, &cmd.body);
         let cancel = CancellationToken::new();
@@ -1246,7 +1264,7 @@ impl CommandServer {
         let (owned, transport_only) = {
             let mut state = lock(&self.inner.state);
             // A live call already retired has no journal result to finalize again.
-            if !state.in_hand.contains_key(&id) && self.entry(id).is_none() {
+            if !state.in_hand.contains_key(&id) && !lock(&self.inner.journal).knows(id) {
                 return;
             }
             let hand = state.in_hand.entry(id).or_insert_with(|| InHand {
@@ -1282,14 +1300,16 @@ impl CommandServer {
             return;
         }
         let started = Instant::now();
-        let kind = self
-            .entry(id)
-            .and_then(|entry| entry.cmd.kind.parse::<CommandKind>().ok());
+        let (kind, transient) = {
+            let journal = lock(&self.inner.journal);
+            let kind = journal.facts(id).map(|facts| facts.kind);
+            (
+                kind.and_then(|kind| kind.parse::<CommandKind>().ok()),
+                kind == Some("session.background"),
+            )
+        };
         // Live session reads retain only a refusal tombstone. Redelivery asks for a fresh read with a new
         // request identity instead of replaying native commands or load from the on-disk journal.
-        let transient = self
-            .entry(id)
-            .is_some_and(|entry| entry.cmd.kind == "session.background");
         let live = transient.then(|| CmdRes {
             id,
             outcome: outcome.clone(),
@@ -1343,7 +1363,10 @@ impl CommandServer {
                 None
             } else {
                 state.cancelled_before_arrival.insert(id);
-                Some(lock(&self.inner.journal).get(id).cloned())
+                Some(match lock(&self.inner.journal).lookup(id) {
+                    Lookup::Open(entry) => Some(entry),
+                    Lookup::Unknown | Lookup::Ended => None,
+                })
             }
         };
         if let Some(entry) = missing {

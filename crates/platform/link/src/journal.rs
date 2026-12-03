@@ -11,6 +11,13 @@
 //! with what was written instead of running it a second time. Entries are
 //! kept for a day, longer than any command runs and longer than a system
 //! stays down for an update.
+//!
+//! What the journal holds in memory is small: an index with what is read on
+//! every command (its kind, when it was written down, whether it ended and
+//! whether it succeeded), and the whole entry only of a command that has not
+//! ended, which is what the machine may have to run again. The command and its
+//! result of an ended command stay in its file, and are read from it when
+//! the system asks for that command again.
 
 use orch_link_contract::commands::{Cmd, CmdRes, CommandError};
 use orch_types::{Id, Json, Time};
@@ -132,12 +139,156 @@ fn write_entry(dir: &Path, entry: &Entry) -> Result<(), JournalError> {
     Ok(())
 }
 
+/// How far a command got, as the index tells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// Written down and acknowledged; not started.
+    Accepted,
+    /// Started; no result yet.
+    Started,
+    /// Ended, and succeeded.
+    Succeeded,
+    /// Ended, and failed.
+    Failed,
+}
+
+/// What the index holds of a command: what is read on every command, without reading its file.
+#[derive(Debug, Clone, Copy)]
+pub struct Facts<'a> {
+    /// The command's kind.
+    pub kind: &'a str,
+    /// When it was written down.
+    pub accepted_at: Time,
+    /// How far it got.
+    pub phase: Phase,
+}
+
+/// What a lookup found of a command.
+#[derive(Debug)]
+pub enum Lookup {
+    /// Nothing is written about it.
+    Unknown,
+    /// It has not ended: the whole entry, as it is now.
+    Open(Entry),
+    /// It has ended: its command and result are in its file, which a [`Reader`] reads.
+    Ended,
+}
+
+/// Reads the file of an ended command, with no hold on the journal.
+#[derive(Debug, Clone)]
+pub struct Reader {
+    dir: PathBuf,
+}
+
+impl Reader {
+    /// The entry of a command, from its file.
+    pub fn read(&self, id: Id) -> Result<Entry, JournalError> {
+        read_entry(&self.dir, id)
+    }
+}
+
+/// What the journal holds in memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    /// Commands in the index.
+    pub entries: usize,
+    /// Of those, commands whose whole entry is held, since they have not ended.
+    pub open: usize,
+    /// The bytes those entries take: an index slot for each, and the written size of each open entry.
+    pub bytes: usize,
+}
+
+/// The index slot of a command that ended.
+#[derive(Debug, Clone)]
+struct Brief {
+    kind: String,
+    accepted_at: Time,
+    succeeded: bool,
+}
+
+#[derive(Debug)]
+enum Slot {
+    Open(Entry),
+    Ended(Brief),
+}
+
+impl Slot {
+    fn of(entry: Entry) -> Self {
+        match &entry.step {
+            Step::Done { result } => Self::Ended(Brief {
+                kind: entry.cmd.kind.clone(),
+                accepted_at: entry.accepted_at,
+                succeeded: result.outcome.is_ok(),
+            }),
+            Step::Accepted | Step::Started => Self::Open(entry),
+        }
+    }
+
+    fn accepted_at(&self) -> Time {
+        match self {
+            Self::Open(entry) => entry.accepted_at,
+            Self::Ended(brief) => brief.accepted_at,
+        }
+    }
+}
+
+/// An ended command's file, read only as far as the index needs it: the command's identifier and
+/// kind, when it was written down, and whether it succeeded. The rest is skipped as it is read.
+#[derive(Deserialize)]
+struct Light {
+    cmd: LightCmd,
+    accepted_at: Time,
+    step: String,
+    #[serde(default)]
+    result: Option<LightResult>,
+}
+
+#[derive(Deserialize)]
+struct LightCmd {
+    id: Id,
+    #[serde(rename = "k")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct LightResult {
+    ok: bool,
+}
+
+/// Reads one entry file for the index: an ended command in brief, any other in whole.
+fn indexed(bytes: &[u8]) -> Option<(Id, Slot)> {
+    if let Ok(light) = serde_json::from_slice::<Light>(bytes)
+        && light.step == "done"
+        && let Some(result) = light.result
+    {
+        return Some((
+            light.cmd.id,
+            Slot::Ended(Brief {
+                kind: light.cmd.kind,
+                accepted_at: light.accepted_at,
+                succeeded: result.ok,
+            }),
+        ));
+    }
+    let entry = serde_json::from_slice::<Entry>(bytes).ok()?;
+    Some((entry.cmd.id, Slot::of(entry)))
+}
+
+fn read_entry(dir: &Path, id: Id) -> Result<Entry, JournalError> {
+    let path = path_in(dir, id);
+    let bytes = std::fs::read(&path).map_err(io(&path))?;
+    serde_json::from_slice(&bytes).map_err(|error| JournalError::Io {
+        path: path.display().to_string(),
+        source: std::io::Error::other(error),
+    })
+}
+
 /// The journal of a machine.
 #[derive(Debug)]
 pub struct Journal {
     dir: PathBuf,
     keep: Duration,
-    entries: HashMap<Id, Entry>,
+    slots: HashMap<Id, Slot>,
     /// The first terminal outcome, staged but not observable until its write succeeds.
     finishing: HashMap<Id, Staged>,
     #[cfg(test)]
@@ -153,7 +304,7 @@ impl Journal {
         let mut journal = Self {
             dir: dir.to_owned(),
             keep,
-            entries: HashMap::new(),
+            slots: HashMap::new(),
             finishing: HashMap::new(),
             #[cfg(test)]
             control: None,
@@ -167,10 +318,10 @@ impl Journal {
             let Ok(bytes) = std::fs::read(&path) else {
                 continue;
             };
-            let Ok(entry) = serde_json::from_slice::<Entry>(&bytes) else {
+            let Some((id, slot)) = indexed(&bytes) else {
                 continue;
             };
-            journal.entries.insert(entry.cmd.id, entry);
+            journal.slots.insert(id, slot);
         }
         journal.purge(now)?;
         Ok(journal)
@@ -188,10 +339,92 @@ impl Journal {
         write_entry(&self.dir, entry)
     }
 
-    /// What is written about a command.
+    /// What the index holds of a command, without reading its file.
     #[must_use]
-    pub fn get(&self, id: Id) -> Option<&Entry> {
-        self.entries.get(&id)
+    pub fn facts(&self, id: Id) -> Option<Facts<'_>> {
+        Some(match self.slots.get(&id)? {
+            Slot::Open(entry) => Facts {
+                kind: &entry.cmd.kind,
+                accepted_at: entry.accepted_at,
+                phase: match entry.step {
+                    Step::Accepted => Phase::Accepted,
+                    Step::Started => Phase::Started,
+                    Step::Done { .. } => Phase::Succeeded,
+                },
+            },
+            Slot::Ended(brief) => Facts {
+                kind: &brief.kind,
+                accepted_at: brief.accepted_at,
+                phase: if brief.succeeded {
+                    Phase::Succeeded
+                } else {
+                    Phase::Failed
+                },
+            },
+        })
+    }
+
+    /// Whether anything is written about a command.
+    #[must_use]
+    pub fn knows(&self, id: Id) -> bool {
+        self.slots.contains_key(&id)
+    }
+
+    /// What a command's entry is: held whole when it has not ended, to be read from its file when it has.
+    #[must_use]
+    pub fn lookup(&self, id: Id) -> Lookup {
+        match self.slots.get(&id) {
+            None => Lookup::Unknown,
+            Some(Slot::Open(entry)) => Lookup::Open(entry.clone()),
+            Some(Slot::Ended(_)) => Lookup::Ended,
+        }
+    }
+
+    /// A reader of ended commands' files, which can be used with no hold on the journal.
+    #[must_use]
+    pub fn reader(&self) -> Reader {
+        Reader {
+            dir: self.dir.clone(),
+        }
+    }
+
+    /// What is written about a command, read from its file when it has ended. A file that cannot be
+    /// read is an error, never an answer that nothing is written.
+    pub fn read(&self, id: Id) -> Result<Option<Entry>, JournalError> {
+        match self.slots.get(&id) {
+            None => Ok(None),
+            Some(Slot::Open(entry)) => Ok(Some(entry.clone())),
+            Some(Slot::Ended(_)) => read_entry(&self.dir, id).map(Some),
+        }
+    }
+
+    /// What is written about a command; `None` when nothing is, or when its file cannot be read
+    /// ([`Journal::read`] tells those apart).
+    #[must_use]
+    pub fn get(&self, id: Id) -> Option<Entry> {
+        self.read(id).ok().flatten()
+    }
+
+    /// What the index holds in memory, for whoever must see that it stays small.
+    #[must_use]
+    pub fn held(&self) -> Held {
+        let mut open = 0;
+        let mut bytes = 0;
+        for slot in self.slots.values() {
+            bytes += size_of::<Id>() + size_of::<Slot>();
+            match slot {
+                Slot::Open(entry) => {
+                    open += 1;
+                    bytes += serde_json::to_vec(entry).map_or(0, |written| written.len());
+                }
+                Slot::Ended(brief) => bytes += brief.kind.len(),
+            }
+        }
+        Held {
+            entries: self.slots.len(),
+            open,
+            bytes,
+        }
     }
 
     /// Writes a command down, durably, before the machine says that it has
@@ -233,7 +466,7 @@ impl Journal {
     /// other's disk flushes.
     #[must_use]
     pub fn stage_accept(&self, cmd: &Cmd, now: Time) -> Option<Staged> {
-        if self.entries.contains_key(&cmd.id) {
+        if self.slots.contains_key(&cmd.id) {
             return None;
         }
         Some(Staged {
@@ -250,12 +483,20 @@ impl Journal {
 
     /// Keeps a command that [`Journal::stage_accept`] staged, once it is written down.
     pub fn keep(&mut self, entry: Entry) {
-        self.entries.entry(entry.cmd.id).or_insert(entry);
+        self.slots
+            .entry(entry.cmd.id)
+            .or_insert_with(|| Slot::of(entry));
     }
 
     /// Notes that a command started, and says what is to be written for it, if anything.
     pub fn stage_started(&mut self, id: Id) -> Result<Option<Staged>, JournalError> {
-        let entry = self.entries.get_mut(&id).ok_or(JournalError::Unknown(id))?;
+        let Some(Slot::Open(entry)) = self.slots.get_mut(&id) else {
+            return if self.slots.contains_key(&id) {
+                Ok(None)
+            } else {
+                Err(JournalError::Unknown(id))
+            };
+        };
         if entry.step != Step::Accepted {
             return Ok(None);
         }
@@ -275,11 +516,17 @@ impl Journal {
         id: Id,
         outcome: Result<Json, CommandError>,
     ) -> Result<(CmdRes, Option<Staged>), JournalError> {
-        let entry = self.entries.get(&id).ok_or(JournalError::Unknown(id))?;
-        if let Some(result) = entry.result() {
-            // The first result stands: a command ends once.
-            return Ok((result.clone(), None));
-        }
+        let entry = match self.slots.get(&id).ok_or(JournalError::Unknown(id))? {
+            Slot::Open(entry) => entry,
+            Slot::Ended(_) => {
+                // The first result stands: a command ends once. It is in the command's file.
+                let ended = read_entry(&self.dir, id)?;
+                return match ended.step {
+                    Step::Done { result } => Ok((result, None)),
+                    Step::Accepted | Step::Started => Err(JournalError::Unknown(id)),
+                };
+            }
+        };
         if let Some(staged) = self.finishing.get(&id) {
             let Step::Done { result } = &staged.entry.step else {
                 return Err(JournalError::Unknown(id));
@@ -305,7 +552,7 @@ impl Journal {
     pub fn keep_finished(&mut self, entry: Entry) {
         let id = entry.cmd.id;
         if matches!(entry.step, Step::Done { .. }) {
-            self.entries.insert(id, entry);
+            self.slots.insert(id, Slot::of(entry));
             self.finishing.remove(&id);
         }
     }
@@ -315,9 +562,12 @@ impl Journal {
     #[must_use]
     pub fn unfinished(&self) -> Vec<&Entry> {
         let mut found: Vec<&Entry> = self
-            .entries
+            .slots
             .values()
-            .filter(|entry| entry.result().is_none())
+            .filter_map(|slot| match slot {
+                Slot::Open(entry) => Some(entry),
+                Slot::Ended(_) => None,
+            })
             .collect();
         found.sort_by_key(|entry| entry.accepted_at);
         found
@@ -334,17 +584,17 @@ impl Journal {
         let keep_millis =
             i64::try_from(self.keep.as_secs()).unwrap_or(i64::MAX / SECOND_MILLIS) * SECOND_MILLIS;
         let old: Vec<Id> = self
-            .entries
+            .slots
             .iter()
-            .filter(|(id, entry)| {
+            .filter(|(id, slot)| {
                 !live.contains(*id)
                     && !self.finishing.contains_key(*id)
-                    && entry.accepted_at.unix_millis() + keep_millis <= now.unix_millis()
+                    && slot.accepted_at().unix_millis() + keep_millis <= now.unix_millis()
             })
             .map(|(id, _)| *id)
             .collect();
         for id in &old {
-            self.entries.remove(id);
+            self.slots.remove(id);
             let path = self.path_of(*id);
             match std::fs::remove_file(&path) {
                 Ok(()) => {}
@@ -358,13 +608,13 @@ impl Journal {
     /// How many commands are written.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.slots.len()
     }
 
     /// Whether nothing is written.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.slots.is_empty()
     }
 
     #[cfg(test)]

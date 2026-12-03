@@ -60,13 +60,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
         })());
       });
       await recovery.getByRole('button', { name: words.startRecovery.elsewhere, exact: true }).click();
-      const dialog = page.getByRole('dialog');
-      await expect(dialog).toBeVisible();
-      await dialog.getByRole('combobox', { name: words.change.where.label, exact: true }).click();
-      await page.getByRole('option', { name: words.changeCompact.destination.use, exact: true }).click();
-      await dialog.getByRole('combobox', { name: words.change.where.another, exact: true }).click();
-      await dialog.getByRole('combobox', { name: words.change.where.another, exact: true }).fill('Workspace');
+      // Run somewhere else asks where the thread works: its list of environments is open at once, and the choice of one opens the plan of the switch.
       await page.getByRole('option', { name: /^Workspace\b/ }).click();
+      const dialog = page.getByRole('dialog', { name: words.change.title.switch.replace('{{name}}', 'Main thread'), exact: true });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole('combobox', { name: words.change.where.another, exact: true })).toHaveValue('Workspace');
       // Explicitly choose not to copy from the failed setup in the reviewed plan.
       await dialog.getByRole('radio', { name: words.changeCompact.files.none, exact: true }).click();
       const confirm = dialog.getByRole('button', { name: words.change.confirm.switch, exact: true });
