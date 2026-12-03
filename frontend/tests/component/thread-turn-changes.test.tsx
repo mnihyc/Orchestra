@@ -1,0 +1,167 @@
+/** Every screen says the same about what a turn changed: one count, the same words, the figures of the turn and not of its last edit. */
+import type { ReactNode } from 'react';
+import { cleanup, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
+import type * as Workspace from '@/api/workspace';
+import type { WorkspaceAccess } from '@/features/files/door';
+import { accountRows, accountTotals } from '@/features/inspector/changesAccount';
+import { ChangesView } from '@/features/inspector/Changes';
+import { ChangesButton } from '@/features/thread/ChangesButton';
+import { describeWork, summarize } from '@/features/timeline/Steps';
+import { observationOf, partialReason, scopeCoverage, turnChanges, turnFilesLabel, workFilesLabel } from '@/features/timeline/turnChanges';
+import { changeTotals } from '@/features/workbench/Summaries';
+import { captureThreadRead } from '@/api/threadRead';
+import type { EnvironmentChange } from '@/generated/api-types';
+import { threadWriter } from '@/realtime/stores/thread';
+import { i18n, setLocale } from '@/i18n';
+import { AT, change, fileChange, turn } from '../doubles/thread-rows';
+import { snapshot } from '../unit/continuation-fixtures';
+import { show, skipOverflowFallback } from './support';
+
+const wire = vi.hoisted(() => ({ access: null as WorkspaceAccess | null, rows: [] as EnvironmentChange[], observed: [] as string[], file: vi.fn() }));
+skipOverflowFallback();
+vi.mock('@/features/inspector/parts', async (original) => ({ ...await original<object>(), ThreadViewFrame: ({ children }: { children: (access: WorkspaceAccess) => ReactNode }) => wire.access === null ? null : children(wire.access) }));
+vi.mock('@/features/files/FileTabs', async (original) => ({ ...await original<object>(), openFile: wire.file }));
+vi.mock('@/api/workspace', async (original) => {
+  const actual = await original<typeof Workspace>();
+  return { ...actual, changesAccountQuery: (door: Workspace.Door, all: boolean, turnId?: string) => ({ ...actual.changesAccountQuery(door, all, turnId),
+    queryFn: () => Promise.resolve({ changes: wire.rows, observed: wire.observed.filter((path) => !wire.rows.some((row) => row.path === path)) }) }) };
+});
+afterEach(async () => { cleanup(); vi.clearAllMocks(); await setLocale('en'); });
+
+// One turn as the walk of a real long turn had it: a file created with 22 lines and then edited with nothing, one edited,
+// and files a command wrote that no tool reported.
+const created = fileChange('create', { turn: 'one', at: '2026-12-03T10:00:00Z', changes: [change('slugify.js', Array.from({ length: 22 }, (_, i) => `+line ${i}`).join('\n'), { change: 'add' })] });
+const nothing = fileChange('empty-edit', { turn: 'one', at: '2026-12-03T10:01:00Z', changes: [change('slugify.js', '', { change: 'modify' })] });
+const readme = fileChange('readme', { turn: 'one', at: '2026-12-03T10:02:00Z', changes: [change('README.md', '@@ -1 +1 @@\n-old\n+new\n')] });
+const later = fileChange('later', { turn: 'two', at: '2026-12-03T11:00:00Z', changes: [change('later.ts', '@@ -1 +1 @@\n-a\n+b\n')] });
+const items = new Map([created, nothing, readme, later].map((item) => [item.id, item]));
+const order = [created.id, nothing.id, readme.id, later.id];
+const OBSERVED = ['README.md', 'slugify.js', 'csvjoin.js', 'package.json'];
+const entry = (item: typeof created): EnvironmentChange[] => item.kind === 'tool_call' && item.payload.tool.kind === 'file_change'
+  ? item.payload.tool.changes.map((one) => ({ ...one, item_id: item.id, thread_id: 'thread', at: item.updated_at })) : [];
+const account = { changes: [created, nothing, readme].flatMap(entry), observed: OBSERVED.filter((path) => !['README.md', 'slugify.js'].includes(path)) };
+
+it('counts one number for one turn on every screen: the observed files, files a command wrote among them', () => {
+  const observation = { observed: OBSERVED, complete: true };
+  const card = turnChanges(items, order, 'one', { stream: 'main', ...observation });
+  expect(card).toMatchObject({ coverage: 'observed' });
+  expect(card.files).toHaveLength(4);
+  const rows = accountRows(account.changes, account.observed);
+  const work = describeWork(summarize([created, nothing, readme]), i18n.t, { count: card.files.length, coverage: card.coverage });
+  expect(rows).toHaveLength(card.files.length);
+  expect(changeTotals(account).files).toBe(card.files.length);
+  expect(work).toContain(i18n.t('timeline.group.changed', { count: 4 }));
+  expect(turnFilesLabel(i18n.t, card)).toBe(i18n.t('thread.turnFiles.changed', { count: 4 }));
+});
+
+it('gives a path the figures of its turn, drops an empty edit, and lists a command-written file as such', () => {
+  const rows = accountRows(account.changes, account.observed);
+  const slug = rows.find((row) => row.path === 'slugify.js');
+  expect(slug).toMatchObject({ added: 22, removed: 0, byCommand: false });
+  expect(slug?.entries).toHaveLength(2);
+  expect(slug?.edits.map((one) => one.item_id)).toEqual(['create']);
+  expect(rows.filter((row) => row.byCommand).map((row) => row.path)).toEqual(['csvjoin.js', 'package.json']);
+  expect(accountTotals(rows)).toEqual({ files: 4, added: 23, removed: 1 });
+  // Two real edits of one path sum, and are two edits.
+  const twice = accountRows([...account.changes, ...entry(fileChange('again', { turn: 'one', at: '2026-12-03T10:03:00Z', changes: [change('README.md', '@@ -1 +1 @@\n-new\n+newer\n')] }))], []);
+  expect(twice.find((row) => row.path === 'README.md')).toMatchObject({ added: 2, removed: 2 });
+  expect(twice.find((row) => row.path === 'README.md')?.edits).toHaveLength(2);
+});
+
+it('says in the same words that a turn nobody observed is the tools’ count, and why a count is not whole', () => {
+  const tools = turnChanges(items, order, 'two', { stream: 'main', observed: undefined });
+  expect(tools).toMatchObject({ coverage: 'tools' });
+  expect(turnFilesLabel(i18n.t, tools)).toBe(i18n.t('thread.turnFiles.reported', { count: 1 }));
+  expect(workFilesLabel(i18n.t, tools.coverage, tools.files.length)).toBe(i18n.t('timeline.group.reported', { count: 1 }));
+  expect(scopeCoverage([{ files_changed_paths: null }, { files_changed_paths: null }])).toBe('tools');
+  expect(scopeCoverage([{ files_changed_paths: [] }, { files_changed_paths: ['a'], files_changed_complete: false }])).toBe('scoped');
+  expect(scopeCoverage([{ files_changed_paths: [] }, { files_changed_paths: ['a'] }])).toBe('observed');
+  const said = ['too_large', 'live_tree', 'off', 'timeout', 'not_ready', 'store_unavailable', 'indexing', null].map((notice) => partialReason(i18n.t, notice));
+  for (const words of said) expect(words).toContain(i18n.t('largeTree.recordingFileTools'));
+  expect(new Set(said.slice(0, 6)).size).toBe(6);
+});
+
+function threadWith(turns: ReturnType<typeof turn>[], rows: typeof created[]) {
+  const source = snapshot(), threadId = source.thread.id, read = captureThreadRead(threadId);
+  const held = rows.map((item, index) => ({ ...item, thread_id: threadId, continuation_id: source.thread.id, seq_created: index + 1, seq_updated: index + 1 }));
+  const opened = threadWriter.reset(threadId, { ...source, items: held, turns }, false, read);
+  if (opened === null) throw new Error('The thread opens');
+  return threadId;
+}
+
+it('shows the header button the turn’s number when only part of its rows are held, and the tools’ words where it was not observed', () => {
+  const done = { ...turn('one', { ordinal: 1, state: 'completed', inputId: 'input' }), files_changed_paths: OBSERVED, files_changed_complete: true };
+  const unobserved = turn('two', { ordinal: 2, state: 'completed', inputId: 'input-two' });
+  const threadId = threadWith([done, unobserved], [created, nothing, readme, later]);
+  try {
+    const view = show(<><ChangesButton threadId={threadId} turnId="one" onOpen={vi.fn()} /><ChangesButton threadId={threadId} turnId="two" onOpen={vi.fn()} /></>);
+    const [observedButton, toolsButton] = screen.getAllByRole('button');
+    expect(observedButton).toHaveAccessibleName(new RegExp(`^${i18n.t('thread.turnFiles.changed', { count: 4 })}`, 'u'));
+    expect(within(observedButton!).getByText('4')).toBeVisible();
+    expect(toolsButton).toHaveAccessibleName(new RegExp(`^${i18n.t('thread.turnFiles.reported', { count: 1 })}`, 'u'));
+    view.unmount();
+  } finally { threadWriter.evict(threadId); }
+});
+
+it('shows a dash for a turn that has not ended or changed nothing', () => {
+  const running = turn('one', { ordinal: 1, state: 'running', inputId: 'input' });
+  const threadId = threadWith([running], [created]);
+  try {
+    show(<ChangesButton threadId={threadId} turnId="one" onOpen={vi.fn()} />);
+    expect(screen.getByRole('button')).toHaveTextContent('–');
+  } finally { threadWriter.evict(threadId); }
+});
+
+function fixture() {
+  const thread = snapshot(null).thread; const environment = thread.environment;
+  if (environment === null) throw new Error('The panel needs its workspace');
+  wire.access = { thread, environment, directory: thread.directory, door: { environmentId: environment.id, threadId: thread.id }, mayView: true, mayManage: true, mayWatchProcesses: true, mayShell: true };
+  wire.rows = account.changes.map((row) => ({ ...row, thread_id: thread.id, at: AT })); wire.observed = OBSERVED;
+  return wire.access;
+}
+
+it.each(['en', 'zh-CN'] as const)('lists the same four files in the Code panel, with summed figures and the command-written rows opening the file in %s', async (locale) => {
+  await setLocale(locale); const access = fixture();
+  show(<ChangesView tab={{ id: 'turn-changes', view: 'changes', of: { thread: access.thread.id, scope: 'thread' } }} area="main" />);
+  const rows = await screen.findAllByTestId('change-row');
+  expect(rows).toHaveLength(4);
+  const slugify = rows.find((row) => within(row).queryByText('slugify.js') !== null);
+  expect(slugify).toHaveTextContent('+22');
+  expect(slugify).toHaveTextContent('−0');
+  const commands = rows.filter((row) => row.hasAttribute('data-by-command'));
+  expect(commands.map((row) => row.textContent)).toEqual([expect.stringContaining('csvjoin.js'), expect.stringContaining('package.json')]);
+  for (const row of commands) expect(row).toHaveTextContent(i18n.t('inspector.changes.byCommand'));
+  await userEvent.click(within(commands[0]!).getAllByRole('button')[0]!);
+  expect(wire.file).toHaveBeenCalledExactlyOnceWith({ environmentId: access.environment.id, threadId: access.thread.id, path: 'csvjoin.js', permanent: false });
+  expect(document.querySelector('[data-changes-count]')).toHaveTextContent(/4/u);
+});
+
+it('shows the entries of an opened path in order, an empty one not among them', async () => {
+  const access = fixture();
+  wire.rows = [...wire.rows, ...entry(fileChange('second', { turn: 'one', at: '2026-12-03T10:05:00Z', changes: [change('slugify.js', '@@ -1 +1 @@\n-line 0\n+line zero\n')] })).map((row) => ({ ...row, thread_id: access.thread.id }))];
+  show(<ChangesView tab={{ id: 'turn-changes-open', view: 'changes', of: { thread: access.thread.id, scope: 'thread' } }} area="main" />);
+  await screen.findAllByTestId('change-row');
+  const slugify = screen.getAllByTestId('change-row').find((row) => within(row).queryByText('slugify.js') !== null)!;
+  expect(slugify).toHaveTextContent(i18n.t('inspector.changes.edits', { count: 2 }));
+  await userEvent.click(within(slugify).getAllByRole('button')[0]!);
+  expect(within(slugify).getAllByTestId('change-edit')).toHaveLength(2);
+});
+
+it('counts what a sub-agent wrote in every figure of the turn, as the main agent’s edits are', () => {
+  const own = fileChange('own-edit', { turn: 'one', changes: [change('d1.txt', '@@ -0,0 +1 @@\n+one\n', { change: 'add' })] });
+  const child = { ...fileChange('child-edit', { turn: 'one', changes: [change('d2.txt', '@@ -0,0 +1 @@\n+two\n', { change: 'add' })] }), stream: 'sub-agent' };
+  const threadId = threadWith([turn('one', { ordinal: 1, state: 'completed', inputId: 'input' })], [own, child]);
+  try {
+    const held = new Map([own, child].map((item) => [item.id, item]));
+    expect(turnChanges(held, [own.id, child.id], 'one')).toMatchObject({ added: 2, removed: 0, files: [{ change: { path: 'd1.txt' } }, { change: { path: 'd2.txt' } }] });
+    show(<ChangesButton threadId={threadId} turnId="one" onOpen={vi.fn()} />);
+    expect(screen.getByRole('button')).toHaveAccessibleName(new RegExp(`^${i18n.t('thread.turnFiles.reported', { count: 2 })} · .*2`, 'u'));
+    expect(screen.getByRole('button')).toHaveTextContent('2+2−0');
+  } finally { threadWriter.evict(threadId); }
+});
+
+it('has observed no turn without its own observation fields read as none', () => {
+  expect(observationOf(undefined)).toEqual({ observed: undefined, complete: true });
+});

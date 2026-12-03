@@ -1,0 +1,53 @@
+/** Which step a decided command or file approval belongs to.
+ *
+ * The program files a request beside the step it is about without a link between them, so the two are matched the way
+ * the asker is found (`approvalAbout`): in one turn, the same command or a change of the same files. Each step takes at
+ * most one request, the nearest of the turn in the order things were made. A request that no step is found for is not
+ * carried: it stays a step of its own, so that no decision is ever lost from the conversation.
+ */
+import { approvalSnapshot } from '@/features/approvals/snapshot';
+import type { Item } from '@/generated/api-types';
+import type { ThreadView } from '@/realtime/stores/thread';
+import { approvalAbout } from './subagents';
+
+type ToolItem = Extract<Item, { kind: 'tool_call' }>;
+type ApprovalItem = Extract<Item, { kind: 'approval' }>;
+
+export interface StepApprovals {
+  /** The step of each approval that is carried by one. */
+  stepOf: ReadonlyMap<string, string>;
+  /** The approval each step carries. */
+  approvalOf: ReadonlyMap<string, ApprovalItem>;
+}
+
+const cache = new WeakMap<ReadonlyMap<string, Item>, StepApprovals>();
+
+/** The decided approvals that a step of the same turn carries, by the id of the approval and by the id of the step. */
+export function stepApprovals(view: Pick<ThreadView, 'items'>): StepApprovals {
+  const held = cache.get(view.items);
+  if (held !== undefined) return held;
+  const steps = new Map<string, ToolItem[]>();
+  const asked: ApprovalItem[] = [];
+  for (const item of view.items.values()) {
+    if (item.turn_id === null) continue;
+    if (item.kind === 'tool_call' && (item.payload.tool.kind === 'command' || item.payload.tool.kind === 'file_change')) steps.set(item.turn_id, [...(steps.get(item.turn_id) ?? []), item]);
+    else if (item.kind === 'approval' && item.status !== 'pending') asked.push(item);
+  }
+  const stepOf = new Map<string, string>();
+  const approvalOf = new Map<string, ApprovalItem>();
+  for (const item of asked.sort((a, b) => a.seq_created - b.seq_created)) {
+    const approval = approvalSnapshot(item.payload.approval, item.payload.approval_id);
+    if (approval?.kind !== 'harness' || item.turn_id === null) continue;
+    let best: ToolItem | null = null;
+    for (const step of steps.get(item.turn_id) ?? []) {
+      if (approvalOf.has(step.id) || !approvalAbout(approval.request, step)) continue;
+      if (best === null || Math.abs(step.seq_created - item.seq_created) < Math.abs(best.seq_created - item.seq_created)) best = step;
+    }
+    if (best === null) continue;
+    stepOf.set(item.id, best.id);
+    approvalOf.set(best.id, item);
+  }
+  const made = { stepOf, approvalOf };
+  cache.set(view.items, made);
+  return made;
+}
