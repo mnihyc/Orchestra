@@ -1,0 +1,3 @@
+test -p orchctl --test kfix_deploy
+test -p orch-api-core --test thread_read_tools
+test -p orch-engine --test shared_listing_pages

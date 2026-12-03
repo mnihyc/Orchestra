@@ -11,6 +11,7 @@ import { cx } from '@/ui/cx';
 import { ChoicePicker } from '@/ui/Choice';
 import { ContentBoundary } from '@/ui/ContentBoundary';
 import { useTransientLayer } from '@/ui/PromptScope';
+import { quietFocusScope } from '@/ui/focus';
 import { isInspectionTarget } from '@/ui/inspection';
 import { floatingAttachment, floatingClasses, FLOATING_GAP, FLOATING_EDGE } from '@/ui/floating';
 import { placeStyle, useLayerRoom } from '@/ui/layerRoom';
@@ -97,7 +98,13 @@ export function Popover({
           sideOffset={FLOATING_GAP}
           collisionPadding={FLOATING_EDGE}
           {...floatingAttachment}
-          {...(onOpenAutoFocus === undefined ? {} : { onOpenAutoFocus })}
+          // The focus the card moves by itself is quiet: no control label opens on it, so one Escape closes the card.
+          onOpenAutoFocus={(event) => {
+            onOpenAutoFocus?.(event);
+            if (event.defaultPrevented || !(event.target instanceof HTMLElement)) return;
+            const release = quietFocusScope(event.target);
+            queueMicrotask(release);
+          }}
           {...(onCloseAutoFocus === undefined ? {} : { onCloseAutoFocus })}
           className={cx(
             // Never taller than the room the screen has: a long content scrolls inside the card.

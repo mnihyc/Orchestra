@@ -438,7 +438,7 @@ async fn native_configuration_selects_actual_tool_membership_for_its_exact_openi
         let at = world.clock.now();
         let body = serde_json::json!({"segment_id":segment,"mcp":[{"name":"docs","server_id":native_name},{"name":"extra","server_id":supplied}],"skills":[]});
         let mut conn = world.pool.acquire().await.unwrap();
-        sqlx::query("UPDATE segments SET delivered_resources=NULL WHERE id=$1")
+        sqlx::query("UPDATE native_session_states SET delivered_resources=NULL WHERE id=$1")
             .bind(segment)
             .execute(&mut *conn)
             .await
@@ -466,12 +466,13 @@ async fn native_configuration_selects_actual_tool_membership_for_its_exact_openi
             .await
             .unwrap();
         if !observed_first {
-            let unknown: serde_json::Value =
-                sqlx::query_scalar("SELECT delivered_resources FROM segments WHERE id=$1")
-                    .bind(segment)
-                    .fetch_one(&mut *conn)
-                    .await
-                    .unwrap();
+            let unknown: serde_json::Value = sqlx::query_scalar(
+                "SELECT delivered_resources FROM native_session_states WHERE id=$1",
+            )
+            .bind(segment)
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
             assert!(
                 unknown["mcp"].is_null(),
                 "an acknowledgement without native configuration does not claim requested membership"
@@ -481,7 +482,7 @@ async fn native_configuration_selects_actual_tool_membership_for_its_exact_openi
                 .unwrap();
         }
         let delivered: serde_json::Value =
-            sqlx::query_scalar("SELECT delivered_resources FROM segments WHERE id=$1")
+            sqlx::query_scalar("SELECT delivered_resources FROM native_session_states WHERE id=$1")
                 .bind(segment)
                 .fetch_one(&mut *conn)
                 .await
@@ -511,7 +512,7 @@ async fn native_configuration_selects_actual_tool_membership_for_its_exact_openi
             .await
             .unwrap();
         let delivered: serde_json::Value =
-            sqlx::query_scalar("SELECT delivered_resources FROM segments WHERE id=$1")
+            sqlx::query_scalar("SELECT delivered_resources FROM native_session_states WHERE id=$1")
                 .bind(segment)
                 .fetch_one(&mut *conn)
                 .await
@@ -560,7 +561,7 @@ async fn native_configuration_selects_actual_tool_membership_for_its_exact_openi
             .await
             .unwrap();
         let closed: serde_json::Value =
-            sqlx::query_scalar("SELECT delivered_resources FROM segments WHERE id=$1")
+            sqlx::query_scalar("SELECT delivered_resources FROM native_session_states WHERE id=$1")
                 .bind(segment)
                 .fetch_one(&mut *conn)
                 .await
@@ -585,7 +586,7 @@ async fn changing_only_the_model_transport_keeps_the_servers_and_skills_already_
     let skill = new_id();
     let at = world.clock.now();
     let mut conn = world.pool.acquire().await.unwrap();
-    sqlx::query("UPDATE segments SET delivered_resources=NULL WHERE id=$1")
+    sqlx::query("UPDATE native_session_states SET delivered_resources=NULL WHERE id=$1")
         .bind(segment)
         .execute(&mut *conn)
         .await
@@ -608,7 +609,7 @@ async fn changing_only_the_model_transport_keeps_the_servers_and_skills_already_
         .unwrap();
     }
     let delivered: serde_json::Value =
-        sqlx::query_scalar("SELECT delivered_resources FROM segments WHERE id=$1")
+        sqlx::query_scalar("SELECT delivered_resources FROM native_session_states WHERE id=$1")
             .bind(segment)
             .fetch_one(&mut *conn)
             .await

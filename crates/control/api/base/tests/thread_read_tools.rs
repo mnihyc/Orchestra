@@ -43,11 +43,14 @@ async fn setup(enabled: bool) -> (rig::Scene, Id, Id) {
         .await
         .ok();
     if enabled {
-        scene
-            .rig
-            .world
-            .set_at(Target::Node(thread), "orch_tools.owner_reads", json!(true))
-            .await;
+        // A policy takes effect only where every place above it allows it: the system allows it, then the thread.
+        for target in [Target::System, Target::Node(thread)] {
+            scene
+                .rig
+                .world
+                .set_at(target, "orch_tools.owner_reads", json!(true))
+                .await;
+        }
     }
     let turn = rig_tool_source::active(&scene, thread).await.unwrap();
     (scene, thread, turn)

@@ -6,15 +6,17 @@
   var controller = new scope.AbortController();
   var stopped = false, sessionTaken = false;
   var session;
+  var uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   var address = !scope.location.search && /^\/thread\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i.exec(scope.location.pathname);
-  var openingPath = address ? '/api/v1/threads/' + address[1] + '/opening' : null;
+  // A conversation's own first screen: its opening is always among its first reads, and the one the page waits for.
+  var openingRead = address ? '/threads/' + address[1] + '/opening' : null;
   var isLogin = /^\/login\/?$/;
-  // Every other page asks for its shell, and for the reads this device saw the same address ask for before its first content
-  // last time (the application keeps that list: `api/openingPlan.ts`), in the one request that restores its session.
+  // Every page but sign-in asks for its shell, and for the reads this device saw the same address ask for before its first
+  // content last time (the application keeps that list: `api/openingPlan.ts`), in the one request that restores its session.
   var opened = scope.location.pathname + scope.location.search;
   // The code and styles that the same page needed before its content, in this release: fetched with the document.
   var keptFiles = [];
-  var pageReads = !address && !isLogin.test(scope.location.pathname) ? openingReads(opened) : null;
+  var pageReads = !isLogin.test(scope.location.pathname) ? openingReads(opened) : null;
   // Signing in lands in the frame, on the page this device last saw there: that code follows the form's first paint.
   var landingFiles = [], afterLogin = null;
   if (isLogin.test(scope.location.pathname)) {
@@ -24,10 +26,12 @@
     afterLogin = function () { preload(plan.common || [], true); preloadKept(landingFiles, true); };
   }
   function openingReads(at) {
-    var reads = ['/me/bootstrap'];
+    var reads = ['/me/bootstrap'], seen = null;
+    if (openingRead && at === opened) reads.push(openingRead);
     try {
       var kept = JSON.parse(scope.localStorage.getItem('orch.openings') || 'null');
-      var seen = kept && kept.plans && Object.prototype.hasOwnProperty.call(kept.plans, at) ? kept.plans[at] : null;
+      if (at === opened && opened === '/') reads[0] = entranceRead(kept);
+      seen = kept && kept.plans && Object.prototype.hasOwnProperty.call(kept.plans, at) ? kept.plans[at] : null;
       if (seen && Array.isArray(seen.reads)) {
         for (var each of seen.reads) if (typeof each === 'string' && /^\/[^/]/.test(each) && reads.indexOf(each) < 0) reads.push(each);
       }
@@ -35,7 +39,39 @@
         for (var file of seen.files) if (typeof file === 'string' && /^assets\/(?!.*\.\.)(?:[\w./-]+\.(?:js|css)|words\/[\w.-]+\.json)$/.test(file)) keptFiles.push(file);
       }
     } catch { /* A device without its storage opens with the shell alone. */ }
+    if (!seen) reads.push.apply(reads, addressReads(at));
     return reads;
+  }
+  // The application's own address goes on to the place the person was last in. Unless this device remembers a place there
+  // that is no conversation, its shell is asked as the landing (GET /me/landing): the shell with the first screen of that
+  // conversation (this device's own, else the one the server keeps), in the same answer, as signing in asks it. The
+  // application then asks the same read (`shell/bootstrap.ts`), and goes there without a read of the org or of the
+  // conversation first. A place that is no conversation keeps the shell alone, and the reads this address kept.
+  function entranceRead(kept) {
+    var place = null;
+    try {
+      if (kept && typeof kept.user === 'string') place = JSON.parse(scope.localStorage.getItem('orch.' + kept.user + '.last-place') || 'null');
+    } catch { place = null; }
+    if (!place || typeof place !== 'object') return '/me/landing';
+    var id = typeof place.node_id === 'string' && uuid.test(place.node_id)
+      && typeof place.route === 'string' && place.route.replace(/\/$/, '') === '/thread/' + place.node_id ? place.node_id : null;
+    return id ? '/me/landing?thread=' + id : '/me/bootstrap';
+  }
+  // What a page asks first when nothing is chosen yet, by its address alone: a device that kept nothing for the address (a new
+  // browser) asks it with the document as a returning one asks its kept reads. The paths and queries are those of
+  // `shell/pageFirstReads.ts` for a device without choices (the unit case `address-reads.test.ts` holds them equal); an
+  // address with a query chooses its reads in the page.
+  function addressReads(at) {
+    if (at.indexOf('?') >= 0) return [];
+    var list = /^\/resources\/(providers|agents|environments|hosts|machines|templates|mcp|mounts|skills|pools)\/?$/.exec(at);
+    if (list) {
+      var kind = { providers: 'provider', agents: 'agent', environments: 'environment', hosts: 'host', machines: 'machine', templates: 'template',
+        mcp: 'mcp_server', mounts: 'mount', skills: 'skill', pools: 'pool' }[list[1]];
+      return ['/everything?scope=mine&parent=resources&kinds=' + kind + '&resource_rows=true&resource_view=usable&sort=name&direction=asc&limit=50'];
+    }
+    var one = /^\/resources\/(providers|agents|environments|hosts|machines|templates)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i.exec(at);
+    if (one) return ['/' + one[1] + '/' + one[2] + (one[1] === 'environments' ? '/sync' : '')];
+    return [];
   }
   var loginMeta;
   if (isLogin.test(scope.location.pathname)) {
@@ -71,10 +107,32 @@
   }
   var released = false, painted = false, dispatchReady = false, frameNeeded = false, releaseScripts;
   var scriptsReady = new Promise(function (resolve) { releaseScripts = resolve; });
-  var files = [];
-  for (var page of plan.pages) {
-    if (new RegExp(page.pattern).test(scope.location.pathname)) { files.push.apply(files, page.files); break; }
+  // The code and words of the screen at an address, as the build lists them for its first wave.
+  function screenOf(path) {
+    for (var page of plan.pages) {
+      if (!new RegExp(page.pattern).test(path)) continue;
+      var words = [];
+      // The screen's own words, beyond the frame's: asked for with its code rather than once that code has run.
+      if (!isLogin.test(path)) for (var part of page.words || []) words.push('assets/words/' + deviceLocale() + '-' + part + '.json');
+      return { files: page.files.slice(), words: words };
+    }
+    return { files: [], words: [] };
   }
+  var screen = screenOf(scope.location.pathname);
+  var files = screen.files, pageWords = screen.words;
+  // The landing names the conversation the application's own address goes on to (`entranceRead`): that screen's code and
+  // words are asked for as the answer comes, rather than once the application has run, gone there and found it needs them.
+  function landOn(data) {
+    var id = data && data.thread && data.thread.status === 'ready' ? data.thread_id : null;
+    if (typeof id !== 'string' || !uuid.test(id)) return;
+    var there = screenOf('/thread/' + id);
+    if (multiplexed && !released) { files.push.apply(files, there.files); pageWords.push.apply(pageWords, there.words); return; }
+    preload(there.files); preloadKept(there.words);
+  }
+  // The frame's words are the first the application draws with, in the language the device draws in until the person's own
+  // is known (`lib/deviceAppearance.ts`): asked for as its code is (below), rather than once the application has run. The
+  // sign-in page asks for its own words.
+  var frameWords = plan.words && !isLogin.test(scope.location.pathname) ? ['assets/words/' + deviceLocale() + '-' + plan.words + '.json'] : [];
   var held = new Set();
   for (var link of scope.document.querySelectorAll('link[rel="modulepreload"]')) held.add(link.getAttribute('href'));
   // The screen's own code is asked for as the document's own scripts are: a browser holds back requests of low priority a
@@ -96,7 +154,7 @@
     if (!painted) return;
     if (frameNeeded) preload(plan.common);
     if (released) return;
-    released = true; preload(files); releaseScripts();
+    released = true; preload(files); preloadKept(frameWords); preloadKept(pageWords); releaseScripts();
   }
   function read(path, options) {
     var sentAt = Date.now();
@@ -135,6 +193,7 @@
     afterThreadContent: address ? content : undefined,
     contentShown: function () { provider.afterThreadContent = undefined; allowShell(); },
     openingAddress: opened,
+    shellRead: pageReads ? pageReads[0] : undefined,
     afterFirstContent: firstShown,
     firstContent: function () { provider.afterFirstContent = undefined; settleFirst(); releaseNavigation(); },
     openingDone: function () {
@@ -191,12 +250,17 @@
     var answered = new Promise(function (resolve, reject) { settleSession = resolve; failSession = reject; });
     asked.then(function (receipt) {
       if (!receipt.response.ok || !receipt.response.body) { settleSession(receipt); return undefined; }
+      // The browser records a body read through a stream reader as cancelled at its end, every byte having come (always with
+      // the worker in charge of the page): its network record showed the page's one request as aborted on every opening. A
+      // copy of the answer read whole keeps the request in the record until it completes; the lines are read as they come.
+      receipt.response.clone().arrayBuffer().catch(function () { return undefined; });
       var reader = receipt.response.body.getReader(), decoder = new scope.TextDecoder(), rest = '';
       var line = function (text) {
         var part;
         try { part = JSON.parse(text); } catch { return; }
         if (part && Object.prototype.hasOwnProperty.call(part, 'session')) settleSession(project(receipt, part.session));
         else if (part && typeof part.read === 'number' && settles[part.read]) {
+          if (part.read === 0 && part.status === 'ready' && /^\/me\/landing(?:\?|$)/.test(pageReads[0])) landOn(part.data);
           settles[part.read](part.status === 'ready' ? project(receipt, part.data) : project(receipt, part.problem, true, part.retry_after));
         }
       };
@@ -220,18 +284,15 @@
   try { pageHeaders['x-orch-timezone'] = scope.Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* The optional timezone hint can be unavailable. */ }
   var initial = pageReads
     ? read('/api/v1/auth/session/open?' + pageReads.map(function (path) { return 'read=' + encodeURIComponent(path); }).join('&'), { method: 'POST', headers: pageHeaders })
-    : read(address ? '/api/v1/auth/session/thread/' + address[1] : '/api/v1/auth/session', post);
+    : read('/api/v1/auth/session', post);
   var answers = pageReads ? pageLines(initial, pageReads.length) : null;
-  var compound = address ? initial.then(function (receipt) {
-    if (!receipt.response.ok) { provider.contentShown(); return { receipt: receipt, body: null }; }
-    return receipt.response.json().then(function (body) {
-      if (!body || body.opening.status !== 'ready') provider.contentShown();
-      return { receipt: receipt, body: body };
-    });
-  }) : null;
-  session = compound ? compound.then(function (part) {
-    return part.receipt.response.ok ? project(part.receipt, part.body && part.body.session) : part.receipt;
-  }) : answers ? answers.session : initial;
+  session = answers ? answers.session : initial;
+  // A conversation that cannot be shown (nobody is signed in, or its opening was refused or did not come) holds nothing back.
+  if (address && answers) {
+    Promise.all([answers.session, answers.reads[pageReads.indexOf(openingRead)]]).then(function (both) {
+      if (!both[0].response.ok || !both[1] || both[1].response.status !== 200) provider.contentShown();
+    }, function () { provider.contentShown(); });
+  }
   var grant = session.then(function (reply) {
     if (!reply.response.ok || stopped) return null;
     return reply.response.clone().json().then(function (data) {
@@ -255,22 +316,14 @@
       keep('/api/v1' + path, own, Promise.all([grant, answers.reads[index]]).then(function (both) {
         if (!both[0] || !both[1] || stopped || own.signal.aborted) return null;
         both[1].authorization = 'Bearer ' + both[0].access_token;
-        return both[1];
+        if (!address || path === openingRead) return both[1];
+        // A conversation's other reads (the shell's, its panels') are taken once it is shown, as they were asked after it.
+        return content.then(function () { return stopped || own.signal.aborted ? null : both[1]; });
       }), true);
     });
   }
-  if (compound) {
-    var openingController = new scope.AbortController();
-    keep(openingPath, openingController, compound.then(function (part) {
-      if (!part.body || stopped || openingController.signal.aborted) return null;
-      var opening = part.body.opening;
-      var reply = opening.status === 'ready' ? project(part.receipt, opening.data) : project(part.receipt, opening.problem, true, opening.retry_after);
-      reply.authorization = 'Bearer ' + part.body.session.access_token;
-      return reply;
-    }));
-    // The dispatched address already identifies the public feature code while its data is in flight.
-    release(true);
-  }
+  // The dispatched address already identifies the public feature code while its data is in flight.
+  if (address) release(true);
   var shellController = new scope.AbortController();
   if (!answers) keep('/api/v1/me/bootstrap', shellController, authenticated.then(function (headers) {
     if (!headers || stopped) return null;
@@ -307,6 +360,18 @@
     }
   }
   preloadKept(keptFiles);
+  function deviceLocale() {
+    try {
+      var kept = JSON.parse(scope.localStorage.getItem('orch.appearance') || 'null');
+      if (kept && (kept.locale === 'en' || kept.locale === 'zh-CN')) return kept.locale;
+    } catch { /* A device without its storage draws in its browser's language. */ }
+    for (var language of (scope.navigator && scope.navigator.languages) || []) {
+      if (language === 'en' || language === 'zh-CN') return language;
+      if (/^zh/i.test(language)) return 'zh-CN';
+      if (/^en/i.test(language)) return 'en';
+    }
+    return 'en';
+  }
   if (isLogin.test(scope.location.pathname)) {
     preload(files);
     if (plan.application) {
@@ -325,5 +390,22 @@
     release(false);
   }
   var navigation = scope.performance && scope.performance.getEntriesByType ? scope.performance.getEntriesByType('navigation')[0] : null;
-  if (navigation && /^(h2|h3)/.test(navigation.nextHopProtocol)) release(false);
+  var multiplexed = !!navigation && /^(h2|h3)/.test(navigation.nextHopProtocol);
+  // A document the worker answered names no protocol: its code is in the browser's cache, as the document was.
+  var answeredHere = !!navigation && navigation.nextHopProtocol === '';
+  // Over HTTP/1.1 the application's code and the frame's words are asked for at once, on connections of their own: they are
+  // the largest files before a page's first content, and asking for them once the entry had run put the entry's whole
+  // transfer before them on a first visit. A document from the network (a browser that has not opened the application in
+  // this release) asks for the frame's and the screen's code and words at once too: asked for once the session had
+  // answered and the shell had painted (or once the code had run, for the screen's words and its reads' code), they came in
+  // waves after it. Over h2 the one connection is left to the session and the entry until the shell has painted, and the
+  // rest comes with the page's code then. A returning page asks for them with the files it kept, from the browser's cache.
+  if (!multiplexed && !isLogin.test(scope.location.pathname)) {
+    if (plan.application) preload([plan.application.file]);
+    preloadKept(frameWords);
+    if (!answeredHere) { preload(plan.common || []); preload(files); preloadKept(pageWords); }
+  }
+  // Scripts run, and the code of a returning page is asked from the cache, once the shell has painted: at once where nothing
+  // shares a connection with the session (over h2, and from the cache); over HTTP/1.1 also once the session has answered.
+  if (multiplexed || answeredHere) release(false);
 })

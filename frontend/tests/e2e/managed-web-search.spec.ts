@@ -16,7 +16,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await begin('');
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-    const double = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double`;
+    const double = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double`;
     // The harness declaration and model facts feed native openings, repairs and parameter reads.
     expect((await page.request.post(`${double}/resources/report`, { data: { agent: RUNS_ON.codex, parameters: [parameter] } })).ok()).toBe(true);
     expect((await page.request.post(`${double}/model/entry`, { data: { model_name: USUAL_MODEL.name, parameters: {} } })).ok()).toBe(true);

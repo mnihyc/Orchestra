@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { AdoptPlan, Item, NativeSession } from '../../src/generated/api-types.ts';
 import { id as fixtureId, KIND, userRef } from './fixtures.ts';
 import { agentMessage, marker, userMessage } from './thread-rows.ts';
+import { pageOf } from './collection.ts';
 import { type Answer, type Part, type Person, Refusal, type World } from './world.ts';
 
 /** A session a harness holds: what lists it, the model it ran on, and what was said in it before. */
@@ -117,7 +118,7 @@ export class AdoptionWorld implements Part {
     return made ?? { status: 500 };
   }
 
-  handle = (person: Person, method: string, path: string, _query: URLSearchParams, body: Record<string, unknown>): Answer | null => {
+  handle = (person: Person, method: string, path: string, query: URLSearchParams, body: Record<string, unknown>): Answer | null => {
     const route = `${method} ${path}`;
     let found: RegExpExecArray | null;
     if ((found = /^GET \/threads\/([^/]+)\/adopt\/history$/.exec(route))) {
@@ -128,8 +129,8 @@ export class AdoptionWorld implements Part {
     }
     if ((found = /^GET \/providers\/([^/]+)\/harnesses\/([^/]+)\/sessions$/.exec(route))) {
       const listed = this.held.get(`${found[1] ?? ''}/${found[2] ?? ''}`);
-      if (listed === undefined) return { status: 200, body: [] };
-      return { status: 200, body: listed.map((held) => held.session) };
+      // A page of the sessions (NativeSessionPage), as the contract answers.
+      return { status: 200, body: pageOf((listed ?? []).map((held) => held.session), query, (session) => `${session.title ?? ''} ${session.cwd ?? ''}`) };
     }
     if ((found = /^POST \/topics\/([^/]+)\/threads\/adopt\/preview$/.exec(route))) return { status: 200, body: this.plan(person, found[1] ?? '', body) };
     if ((found = /^POST \/topics\/([^/]+)\/threads\/adopt$/.exec(route))) return this.adopt(person, found[1] ?? '', body);
