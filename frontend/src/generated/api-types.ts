@@ -14927,9 +14927,9 @@ export interface components {
          * @description Why a declared native approval choice is currently withheld.
          * @enum {string}
          */
-        ApprovalChoiceReason: "reviewer_unavailable" | "reviewer_access_required" | "not_allowed_here" | "required_isolation_unavailable" | "not_supported_by_build" | "auto_not_proven" | "auto_check_needs_host" | "auto_check_failed" | "auto_check_unavailable";
+        ApprovalChoiceReason: "reviewer_unavailable" | "reviewer_access_required" | "not_allowed_here" | "not_supported_by_build" | "auto_not_proven" | "auto_check_needs_host" | "auto_check_failed" | "auto_check_unavailable";
         /** @enum {string} */
-        ApprovalChoiceRequirement: "native_reviewer" | "reviewer_use" | "policy_allowance" | "isolated_environment" | "agent_build" | "auto_check";
+        ApprovalChoiceRequirement: "native_reviewer" | "reviewer_use" | "policy_allowance" | "agent_build" | "auto_check";
         /**
          * @description A decision. Its shape is told by the kind of the approval it decides, and
          *     what the members say; a body that does not fit that approval is refused.
@@ -34018,8 +34018,8 @@ export interface components {
             to: string;
         };
         /**
-         * @description The thread itself, or a place above it, was archived, taken out of the
-         *     archive, or brought back.
+         * @description The thread itself, or a place above it, was archived, moved to the trash,
+         *     taken out of the archive, or brought back.
          */
         MarkerNodeAct: {
             /** @description Who did it. */
@@ -34177,6 +34177,10 @@ export interface components {
             data: components["schemas"]["MarkerNodeAct"];
             /** @constant */
             marker: "archived";
+        } | {
+            data: components["schemas"]["MarkerNodeAct"];
+            /** @constant */
+            marker: "deleted";
         } | {
             data: components["schemas"]["MarkerNodeAct"];
             /** @constant */
@@ -37955,6 +37959,12 @@ export interface components {
              * @description The deletion group; `null` for a side thread that was closed.
              */
             deletion_id: string | null;
+            /**
+             * Format: int64
+             * @description How many environments at home in what was deleted went to the trash with it: their running work stopped, and
+             *     they come back with it. Given to a person's own session only, where there were any; otherwise absent.
+             */
+            environments?: number | null;
         };
         /** @description Selects kept environments in a place. */
         NodeDeletedEnvironmentListQuery: {
@@ -48803,6 +48813,11 @@ export interface components {
              * @description The runtime's identifier.
              */
             id: string;
+            /**
+             * @description Whether the place of its environment is in the Trash: the environment's page opens again once the place is
+             *     restored, and the unit is stopped or removed here meanwhile.
+             */
+            in_trash?: boolean;
             /** @description Whether it is an environment or a provider's runtime. */
             kind: components["schemas"]["UnitKind"];
             /**
@@ -50809,6 +50824,11 @@ export interface components {
             id: string;
             /** @description The target as its reader sees it now; absent unless the target is open to them. */
             item: components["schemas"]["ShortcutItem"] | null;
+            /**
+             * @description For a deleted target: the name it had when it was deleted, given only to a reader who would find it by that name
+             *     in the trash where it lies; it opens nothing and grants nothing.
+             */
+            last_name?: string | null;
             /**
              * Format: uuid
              * @description The place it is kept in; `null` in the reader's own list.
@@ -56116,7 +56136,7 @@ export interface components {
             /**
              * @description The secret, in the first answer only; `null` when the same creation is asked again with its key,
              *     since no secret is kept to be given twice. The canonical encoding is
-             *     opat_<lowercase hyphenated key UUID>_<43 base64url secret characters><6 Base62 CRC32 digits>.
+             *     `opat_<lowercase hyphenated key UUID>_<43 base64url secret characters><6 Base62 CRC32 digits>`.
              */
             token: string | null;
         };
