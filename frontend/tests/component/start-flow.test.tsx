@@ -17,6 +17,7 @@ import { NO_PICKS } from '@/features/start/choices';
 import type { StartPlan } from '@/features/start/start';
 import type { Approval, CreateThread, Project, Topic } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
+import { formatBytes } from '@/lib/format';
 
 import { agent, arrangement, environment as environmentRow, host, model, options, provider } from '../unit/start-fixtures';
 import { BEA, TOPIC } from '../unit/general-access-fixtures';
@@ -590,7 +591,7 @@ it('does not show new-environment choices or arrangements for an access request'
   expect(document.querySelector('[data-directory-sign]')).toBeNull();
 });
 
-it('does not show the previous environment’s default directory for an access request', async () => {
+it('does not offer the previous environment’s folder for an access request', async () => {
   const previous = { ...environment('e1', { isDefault: true }), directory: 'old-directory' };
   const requested = { ...environment('e2', { usable: false }), reason: 'environment_use_required' };
   state.answer = options({ environments: [previous, requested] });
@@ -598,11 +599,35 @@ it('does not show the previous environment’s default directory for an access r
   const user = userEvent.setup();
   show(<NewThreadDialog parent={parent} open onClose={() => undefined} />);
   fireEvent.click(await screen.findByRole('button', { name: i18n.t('start.options.title') }));
-  expect(screen.getByText(i18n.t('start.where.directoryIs', { directory: 'old-directory' }))).toBeVisible();
+  expect(screen.getByRole('button', { name: i18n.t('start.where.directoryTopic', { directory: 'old-directory' }) })).toBeVisible();
   await user.click(screen.getByRole('combobox', { name: i18n.t('start.where.title') }));
   await user.click(screen.getByRole('option', { name: 'Env e2' }));
-  expect(screen.queryByText(i18n.t('start.where.directoryIs', { directory: 'old-directory' }))).toBeNull();
+  expect(screen.queryByRole('button', { name: i18n.t('start.where.directoryTopic', { directory: 'old-directory' }) })).toBeNull();
   expect(screen.getByText(i18n.t('start.where.directoryHint'))).toBeVisible();
+});
+
+it('says a thread left without a folder works in the environment’s own folder, and offers the topic’s folder as one press', async () => {
+  const served = { ...environment('e1', { isDefault: true }), used: 'elsewhere' as const, directory: 'login' };
+  state.answer = options({ environments: [served] });
+  const user = userEvent.setup();
+  show(<NewThreadDialog parent={parent} open onClose={() => undefined} />);
+  fireEvent.click(await screen.findByRole('button', { name: i18n.t('start.options.title') }));
+  const field = screen.getByRole('textbox', { name: new RegExp(`^${i18n.t('start.where.directory')}`) });
+  expect(field).toHaveValue('');
+  expect(screen.getByText(i18n.t('start.where.directoryHint'))).toHaveTextContent('own folder');
+  // The sub-folder is offered, never the silent default: creating without pressing it sends no folder.
+  expect(screen.queryByText(/Left empty, it is login/)).toBeNull();
+  const offer = screen.getByRole('button', { name: i18n.t('start.where.directoryNew', { directory: 'login' }) });
+  await user.click(screen.getByRole('button', { name: i18n.t('start.create') }));
+  await waitFor(() => expect(state.start).toHaveBeenCalledOnce());
+  expect(submittedPlan()).toMatchObject({ directory: '' });
+  state.start.mockClear();
+  await user.click(offer);
+  expect(field).toHaveValue('login');
+  expect(screen.queryByRole('button', { name: i18n.t('start.where.directoryNew', { directory: 'login' }) })).toBeNull();
+  await user.click(screen.getByRole('button', { name: i18n.t('start.create') }));
+  await waitFor(() => expect(state.start).toHaveBeenCalledOnce());
+  expect(submittedPlan()).toMatchObject({ directory: 'login' });
 });
 
 it('does not submit cached options after the current read is refused', async () => {
@@ -683,7 +708,7 @@ it.each(['en', 'zh-CN'] as const)('chooses the host of a new environment from a 
   expect(environmentName.compareDocumentPosition(menu) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
   await user.type(environmentName, 'Analysis workspace');
   // Left alone it inherits the configured host; Most room is an explicit scheduler choice.
-  expect(menu).toHaveDisplayValue(i18n.t('start.where.hostDefault'));
+  expect(menu).toHaveDisplayValue(i18n.t('choiceCatalog.placement.automatic.name'));
   await user.click(menu);
   for (const name of ['Roomy host', i18n.t('start.where.hostAutoNamed', { host: 'Roomy host' })]) {
     const row = screen.getByRole('option', { name });
@@ -750,6 +775,8 @@ it.each(['en', 'zh-CN'] as const)('keeps an inherited approval replacement inspe
   show(<NewThreadDialog parent={parent} open onClose={() => undefined} />);
   const trigger = await screen.findByRole('button', { name: new RegExp(`^${i18n.t('composer.row.agentName')}`) });
   await user.click(trigger);
+  // The agent's facts wait, closed, under one line at the foot of its list.
+  await user.click(await screen.findByText(i18n.t('common.details'), { selector: '[data-pick-facts] summary' }));
   expect(await screen.findByText(i18n.t('start.approvalFacts.preferred'))).toBeVisible();
   expect(screen.getByText(i18n.t('start.approvalFacts.notDeclared'))).toBeVisible();
   expect(screen.getByRole('menuitemradio', { name: /^Agent a1/ })).toBeDisabled();
@@ -763,8 +790,14 @@ it.each(['en', 'zh-CN'] as const)('offers a host by the free space of the storag
       room: { cpu_free_millis: 700, memory_free_bytes: 16_000_000_000, observed_at: '2026-11-21T20:50:00Z' },
       storages: [{ name: 'default', default: true, capacity_gb: 249, free_gb: 31, private_views: true }] });
     const view = renderWithProviders(<HostCapacityLine host={place} />);
-    expect(view.container).toHaveTextContent(i18n.t('resourceFacts.diskFree', { free: '31', total: '249' }));
-    expect(view.container).not.toHaveTextContent(i18n.t('resourceFacts.diskFree', { free: '489', total: '1,081' }));
+    const disk = (gigabytes: string) => i18n.t('resources.amount.disk', { size: gigabytes });
+    expect(view.container).toHaveTextContent(i18n.t('resourceFacts.diskFree', { free: disk('31'), total: disk('249') }));
+    expect(view.container).not.toHaveTextContent(/489|1,081/u);
+    // One line in the words of every host picker: memory free of what the host has, each figure apart by the same mark.
+    const line = view.container.querySelector('[data-place-capacity]');
+    const memory = i18n.t('resourceFacts.memoryFree', { free: formatBytes(16_000_000_000, locale), total: formatBytes(36_929 * 1024 * 1024, locale) });
+    const separator = i18n.t('resourceFacts.separator');
+    expect(line?.textContent).toContain(`${i18n.t('placeRoom.cpu', { count: 0.7, n: '0.7' })}${separator}${memory}${separator}${i18n.t('resourceFacts.diskFree', { free: disk('31'), total: disk('249') })}${separator}`);
     view.unmount();
     const unknown = renderWithProviders(<HostCapacityLine host={{ ...place, storages: [] }} />);
     expect(unknown.container).not.toHaveTextContent(/1,081|1081/u);

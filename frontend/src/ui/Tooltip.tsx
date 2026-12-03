@@ -14,6 +14,13 @@ import { usePromptCovered, useTransientLayer } from '@/ui/PromptScope';
 import { installOverflowTooltips, OVERFLOW_REST_MS } from '@/ui/overflowTooltips';
 import { floatingAttachment, floatingClasses } from '@/ui/Popover';
 
+/** The keyboard was given back to a control by the page (a closed card, a dialog), not moved there by the person: the control
+ * may be the trigger itself or, when a button stands inside its hint's wrapper, the element that took the focus. */
+function quietlyFocused(event: { currentTarget: Element; target: EventTarget }): boolean {
+  const target = event.target instanceof Element ? event.target : null;
+  return event.currentTarget.closest(`[${AUTOMATIC_FOCUS}]`) !== null || target?.closest(`[${AUTOMATIC_FOCUS}]`) != null;
+}
+
 /** How long the pointer rests before a name appears: long enough not to flicker while it crosses a bar. */
 const REST_MS = OVERFLOW_REST_MS;
 /** Once one name is showing, the next appears at once for this long: reading along a row of buttons. */
@@ -137,7 +144,7 @@ function LabelTrigger({ content, side, align, shortcut, children, labels }: Plac
   }, [content, side, align, shortcut, labels, covered]);
   return <Slot.Root ref={attach} data-tooltip-trigger={content === '' ? undefined : ''} data-state={state.state} aria-describedby={state.description}
     onFocus={(event) => {
-      if (covered || !content || event.defaultPrevented || !event.currentTarget.contains(event.target) || event.currentTarget.closest(`[${AUTOMATIC_FOCUS}]`) !== null) return;
+      if (covered || !content || event.defaultPrevented || !event.currentTarget.contains(event.target) || quietlyFocused(event)) return;
       select(event.currentTarget); labels.events.onFocus?.(event);
     }}
     onPointerMove={(event) => {
@@ -168,7 +175,7 @@ export function Tooltip({ content, shortcut, side = 'top', align = 'center', chi
         // A portalled child card does not focus or hover its ancestor's tooltip trigger.
         onFocus={(event) => {
           handedDown.onFocus?.(event);
-          if (!event.currentTarget.contains(event.target) || event.currentTarget.closest(`[${AUTOMATIC_FOCUS}]`) !== null) event.preventDefault();
+          if (!event.currentTarget.contains(event.target) || quietlyFocused(event)) event.preventDefault();
         }}
         onPointerMove={(event) => {
           handedDown.onPointerMove?.(event);

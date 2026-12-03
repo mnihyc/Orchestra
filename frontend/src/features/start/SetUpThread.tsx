@@ -63,7 +63,6 @@ export function SetUpThread({ thread, onClose }: { thread: Thread; onClose: () =
       if (held?.choice !== intent) {
         const answer = await placeUnboundThread(thread.id, {
           use: environment,
-          ...(resolved.environment?.directory ? { directory: resolved.environment.directory } : {}),
         });
         if (answer.environment !== null) placed.current = { choice: intent, environment: answer.environment.id };
       }
@@ -101,7 +100,7 @@ export function SetUpThread({ thread, onClose }: { thread: Thread; onClose: () =
             note={resolved.environmentNote} agentHere={resolved.agentHere} />
           {failed !== null && <ErrorAlert error={failed} action={<Button size="sm" onClick={retry}>{t('common.tryAgain')}</Button>} />}
           {resolved.fresh && requesting === null && <TemporaryChoice checked={temporary} onChange={setTemporary} disabled={save.isPending} forThread />}
-          {requesting === null && !resolved.fresh && resolved.environment !== null && <WorkspaceInstructions environmentId={resolved.environment.environment.id} directory={resolved.environment.directory} />}
+          {requesting === null && !resolved.fresh && resolved.environment !== null && <WorkspaceInstructions environmentId={resolved.environment.environment.id} directory="" />}
         </section>
         {requesting === null && <ArrangementSection resolved={resolved} refreshing={refreshing} onChange={(arrangement) => { if (!save.isPending) pick({ arrangement }); }} />}
       </>}

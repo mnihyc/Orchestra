@@ -76,7 +76,9 @@ function Step({ title, mark, children }: { title: string; mark?: ReactNode; chil
 }
 
 export interface ThreadPreparation { initial?: CreateThread; onChoose: (config: CreateThread) => void }
-interface NewThreadDialogProps { parent: PlaceRef; open: boolean; onClose: () => void; draft?: StartDraft; prepare?: ThreadPreparation }
+interface NewThreadDialogProps { parent: PlaceRef; open: boolean; onClose: () => void; draft?: StartDraft; prepare?: ThreadPreparation;
+  /** An environment the dialog opens with chosen, where nothing else was drafted. */
+  environment?: string }
 
 export function NewThreadDialog(props: NewThreadDialogProps) {
   const layer = usePrompt(props.open, 'scope');
@@ -86,7 +88,7 @@ export function NewThreadDialog(props: NewThreadDialogProps) {
 function ThreadSetup(props: NewThreadDialogProps) {
   const initialProgram = props.prepare?.initial?.program;
   const [program, setProgram] = useState(initialProgram !== undefined && initialProgram !== null);
-  const [draft, setDraft] = useState<StartDraft | undefined>(props.draft);
+  const [draft, setDraft] = useState<StartDraft | undefined>(props.draft ?? (props.environment === undefined ? undefined : { picks: { ...NO_PICKS, environment: props.environment }, message: '' }));
   return program ? <ProgramThread {...props} draft={draft ?? { picks: NO_PICKS, message: '' }} onNative={(next) => { setDraft(next); setProgram(false); }} />
     : <NativeThreadSetup {...props} {...(draft === undefined ? {} : { draft })} onProgram={(next) => { setDraft(next); setProgram(true); }} />;
 }
@@ -202,7 +204,8 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
   };
 
   const whereValue = resolved === null ? null : resolved.fresh ? NEW_ENVIRONMENT : (resolved.environment?.environment.id ?? picks.environment);
-  const defaultDirectory = resolved?.environment?.directory ?? null;
+  // Left empty a thread works in the environment's own folder; the folder the server would name for this topic is only offered.
+  const suggestedDirectory = requesting === null && resolved?.environment != null ? resolved.environment.directory : '';
   const fileSourceKey=JSON.stringify([reader,parent.id,directory.trim(),resolved?.newEnvironment?.files,resolved?.newEnvironment?.template_id,options?.source]);
   const fileEdit=resolved?.fresh===true?fileEdits.get(fileSourceKey)??null:null;
   useEffect(()=>{
@@ -212,7 +215,7 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
   },[fileSourceKey,initialFileEdit,reader,resolved]);
   const optionsSummary = [
     (resolved?.arrangement === null || resolved?.arrangement === undefined) ? null : t(`choiceCatalog.arrangement.${resolved.arrangement}.name`),
-    directory.trim() === '' ? defaultDirectory === '' ? null : defaultDirectory : directory.trim(),
+    directory.trim() === '' ? null : directory.trim(),
     message.trim() === '' ? null : t('startImplicit.message', { value: message.trim() }),
     fileEdit===null?null:`AGENTS.md · ${t('start.instructions.edited')}`,
   ].filter((value): value is string => value !== null).join(t('startFlow.separator'));
@@ -278,7 +281,7 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
             <Step title={t('start.where.title')} mark={<ChoiceOriginMark origin={resolved.origins.environment} />}>
               <Where compact assessed place={parent} options={options} value={whereValue} onChange={(next) => pick({ environment: next })} machines={machines.data ?? []} homeId={place.data?.org_id ?? ''} requesting={requesting} onRequestingChange={setRequesting} onRefresh={retry}
                 newEnvironment={picks.newEnvironment} onNewEnvironmentChange={(newEnvironment) => pick({ environment: NEW_ENVIRONMENT, newEnvironment })}
-                note={resolved.environmentNote} agentHere={resolved.agentHere} />
+                note={resolved.environmentNote} agentHere={resolved.agentHere} onLeave={onClose} />
               {failed !== null && <ErrorAlert error={failed} action={<Button size="sm" onClick={retry}>{t('common.tryAgain')}</Button>} />}
               {requesting === null && resolved.fresh && <TemporaryChoice checked={temporary} onChange={setTemporary} disabled={make.pending} />}
             </Step>
@@ -303,14 +306,16 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
               <div className="flex min-w-0 flex-col gap-1"><Input
                 label={t('start.where.directory')}
                 optional
-                hint={requesting === null && resolved.environment !== null && resolved.environment.directory !== '' ? t('start.where.directoryIs', { directory: resolved.environment.directory }) : t('start.where.directoryHint')}
+                hint={t('start.where.directoryHint')}
                 value={directory}
                 onChange={(event) => setDirectory(event.target.value)}
                 autoComplete="off"
               />
+                {directory.trim() === '' && suggestedDirectory !== '' && <Button size="sm" variant="ghost" className="self-start" data-directory-suggestion
+                  onClick={() => setDirectory(suggestedDirectory)}>{t(resolved.environment?.used === 'topic' ? 'start.where.directoryTopic' : 'start.where.directoryNew', { directory: suggestedDirectory })}</Button>}
                 <DirectorySign environmentId={requesting !== null || resolved.fresh ? null : (resolved.environment?.environment.id ?? null)} directory={directory.trim()} />
               </div>
-              {requesting === null && !resolved.fresh && resolved.environment !== null && <WorkspaceInstructions environmentId={resolved.environment.environment.id} directory={directory.trim() === '' ? defaultDirectory ?? '' : directory.trim()} />}
+              {requesting === null && !resolved.fresh && resolved.environment !== null && <WorkspaceInstructions environmentId={resolved.environment.environment.id} directory={directory.trim()} />}
               {requesting===null&&resolved.fresh&&<StagedWorkspaceInstructions key={fileSourceKey} sourceKey={fileSourceKey} directory={directory.trim()} files={resolved.newEnvironment?.files} value={fileEdit} onChange={(edit)=>setFileEdits((before)=>new Map(before).set(fileSourceKey,edit))}/>}
               <RepositoryChoice source={options.source} checked={prepareSource} onChange={setPrepareSource} />
               {requesting === null && <ArrangementSection resolved={resolved} refreshing={refreshing} onChange={(type) => pick({ arrangement: type })} />}
