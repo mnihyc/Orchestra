@@ -62,6 +62,9 @@ for (const language of ['en', 'zh-CN'] as const) for (const theme of ['light', '
       const panel = page.getByTestId('parameters-panel');
       const section = panel.getByRole('region', { name: words.inspector.parameters.group.provider, exact: true });
       const row = section.locator(`[data-provider-interface="${INTERFACE}"]`);
+      // A protocol's request options stay closed under their heading until they are opened.
+      await expect(row.locator('details')).not.toHaveAttribute('open');
+      await row.locator('summary').click();
       await expect(row.getByRole('textbox', { name: 'Region', exact: true })).toHaveValue('local');
       await expect(row.getByRole('textbox', { name: 'Region', exact: true })).toBeDisabled();
       await expect(row.getByText(words.providerOptions.fixedByProvider, { exact: true })).toBeVisible();
