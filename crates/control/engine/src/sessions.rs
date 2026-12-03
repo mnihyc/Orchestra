@@ -286,7 +286,7 @@ pub fn sandbox_explanation(
         None => "this agent's own tools",
     };
     let capability = if modes.is_empty() {
-        format!("{executor} has reported no usable sandbox")
+        format!("{executor} has reported no usable tool access")
     } else if report.enforceable.len() == 1
         && report.enforceable.first() == Some(&SandboxMode::Open)
     {
@@ -308,7 +308,7 @@ pub fn sandbox_explanation(
     } else if let Some(target) = usable.iter().min().copied() {
         if report.requested < target {
             acts.push(format!(
-                "Allow {} in this place's Sandbox setting.",
+                "Allow {} in this place's Tool access setting.",
                 sandbox_name(target)
             ));
         }
@@ -320,7 +320,7 @@ pub fn sandbox_explanation(
         }
         if report.template_limit.is_some_and(|limit| limit < target) {
             acts.push(format!(
-                "Allow {} in the environment template's widest sandbox.",
+                "Allow {} in the environment template's widest tool access.",
                 sandbox_name(target)
             ));
         }
@@ -333,7 +333,7 @@ pub fn sandbox_explanation(
     }
     let reason = report.reason.as_deref().unwrap_or("");
     format!(
-        "Sandbox: {name}: {capability}. This place asks for {}; the environment allows at most {} ({source}). {reason} {}",
+        "Tool access: {name}: {capability}. This place asks for {}; the environment allows at most {} ({source}). {reason} {}",
         sandbox_name(report.requested),
         sandbox_name(report.widest),
         acts.join(" ")
@@ -343,7 +343,7 @@ pub fn sandbox_explanation(
 /// Distinguish this refusal from other binding problems before adding sandbox-specific recovery acts.
 #[must_use]
 pub fn is_sandbox_refusal(detail: &str) -> bool {
-    detail.starts_with("Sandbox: ")
+    detail.starts_with("Tool access: ")
         || detail == SANDBOX_UNSUPPORTED
         || detail.starts_with("no sandbox mode at or below ")
 }
@@ -1754,7 +1754,9 @@ mod tests {
             None,
         );
         assert!(!requested.ready);
-        assert!(sandbox_explanation("world-box", &requested).contains("place's Sandbox setting"));
+        assert!(
+            sandbox_explanation("world-box", &requested).contains("place's Tool access setting")
+        );
         let unknown = sandbox_readiness(
             SandboxMode::Open,
             Some(&modes),
@@ -1806,7 +1808,7 @@ mod tests {
         assert_eq!(refused.enforceable, [SandboxMode::Open]);
         assert_eq!(refused.reason.as_deref(), Some(reason));
         let words = sandbox_explanation("Lab workspace", &refused);
-        assert!(words.starts_with("Sandbox: Lab workspace: "), "{words}");
+        assert!(words.starts_with("Tool access: Lab workspace: "), "{words}");
         assert!(words.contains(reason), "{words}");
         assert!(
             words.contains("Allow Full access in this place's Sandbox setting."),

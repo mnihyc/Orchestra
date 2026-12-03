@@ -320,3 +320,41 @@ async fn placement_completed_projection_survives_manage_loss_and_falls_back_afte
     }
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn placement_without_a_directory_works_in_the_environments_own_folder_though_the_topic_has_a_folder_there()
+-> Proof {
+    let s = Scene::new().await;
+    let first = s.thread().await.base.id;
+    let second = s.thread().await.base.id;
+    let to = another_environment(&s, "Own folder destination", Some(s.rig.machine_id)).await;
+    // The first names a folder; the second names none and so works in the environment's own folder, as a thread
+    // made there does, and not in the folder the topic's newest thread has.
+    for (thread, directory, expected) in [
+        (first, Some("topic/folder"), "topic/folder"),
+        (second, None, ""),
+    ] {
+        let mut grants = manages(&s, thread, to);
+        grants.extend(reads(&s, thread, to, OP).await?);
+        let selected = key(&s.rig.world, s.ada.id(), grants).await?;
+        let reply = s
+            .rig
+            .world
+            .app
+            .call(ThreadEnvironmentSet, &[&thread])
+            .token(&selected.secret)
+            .body(&ThreadEnvironmentSetBody {
+                choice: EnvironmentChoice::Use(to),
+                directory: directory.map(Into::into),
+            })
+            .send_bytes()
+            .await;
+        let placed: Thread = serde_json::from_value(body(&reply)?)?;
+        assert_eq!(
+            placed.environment.ok_or("placed environment missing")?.id,
+            to
+        );
+        assert_eq!(placed.directory, expected);
+    }
+    Ok(())
+}
