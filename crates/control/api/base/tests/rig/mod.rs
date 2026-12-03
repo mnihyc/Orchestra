@@ -1245,6 +1245,15 @@ impl Rig {
     /// Waits for the machine to have run a thread's `nth` turn start (from 0), and returns it.
     pub async fn turn_start(&self, thread: Id, nth: usize) -> TurnStart {
         let mut found = None;
+        let started = Instant::now();
+        while started.elapsed() < PATIENCE - Duration::from_secs(1) && self.turn_starts(thread).get(nth).is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if self.turn_starts(thread).get(nth).is_none() {
+            let state: (String, Option<String>, Option<String>) = sqlx::query_as("SELECT state,starting_step,blocked_reason FROM threads WHERE node_id=$1").bind(thread).fetch_one(self.db.pool()).await.unwrap();
+            let commands: Vec<(String, String)> = sqlx::query_as("SELECT kind,state FROM commands ORDER BY created_at,id").fetch_all(self.db.pool()).await.unwrap();
+            eprintln!("DIAG no turn.start: thread state={state:?}; commands={commands:?}; seen={:?}", self.seen.all().iter().map(|c| c.kind()).collect::<Vec<_>>());
+        }
         eventually(&format!("turn.start number {nth}"), || {
             found = self.turn_starts(thread).get(nth).cloned();
             let done = found.is_some();

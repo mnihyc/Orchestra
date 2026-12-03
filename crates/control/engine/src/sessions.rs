@@ -652,7 +652,7 @@ impl StartSnapshot {
                 .then(|| {
                     serde_json::json!({
                         "model":self.turn.model,"effort":self.turn.effort,
-                        "params":self.adapter_params().unwrap_or_else(|_| self.turn.params.clone()),
+                        "params":harnesses::chosen_params(&self.adapter_params().unwrap_or_else(|_| self.turn.params.clone())),
                         "approval_mode":self.approval,"sandbox_mode":self.sandbox,
                     })
                 }),
@@ -1450,13 +1450,6 @@ impl Engine {
         ) else {
             return Ok(StartLoad::Unstartable(turn.id));
         };
-        if self
-            .bypass_environment(conn, environment.id, approval)
-            .await?
-            .is_some()
-        {
-            return Ok(StartLoad::Unstartable(turn.id));
-        }
         let model = resources::model(conn, provider.id, &turn.model).await?;
         let available_models = if approval == ApprovalMode::Auto {
             self.review_models(conn, &thread, provider.id, input.author_id, &settings)
