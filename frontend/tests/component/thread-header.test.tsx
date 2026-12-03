@@ -1,4 +1,4 @@
-import { executionDisplay } from '../doubles/thread-display';
+import { display, executionDisplay } from '../doubles/thread-display';
 /** The head is one row: the title, the state, Changes, Find and the way of reading; the session menu keeps every other act, and the lines that tell of the thread stand in the notes at the top of the conversation. */
 import { defaultThreadRead } from '@/realtime/threadScope';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
@@ -706,4 +706,25 @@ it('uses the main turn net diff for header counts without borrowing a child stre
   const { header } = draw({ current_turn_id: null });
   expect(within(header).getByRole('button', { name: i18n.t('thread.frame.changesCounts', { added: 4, removed: 1 }) })).toBeVisible();
   expect(header).not.toHaveTextContent('+920');
+});
+
+describe('the words of the thread head', () => {
+  it.each(['en', 'zh-CN'] as const)('says Idle for a thread whose last turn ended and waits for a message, however recently, in %s', async (locale) => {
+    await setLocale(locale);
+    const idle = i18n.t('state.idle');
+    // The server marks a turn nobody has read yet as finished; in its own head the thread is idle either way.
+    const { header } = draw({ display: display('finished', { finished_at: new Date().toISOString() }) });
+    expect(within(header).getByRole('img', { name: idle })).toBeVisible();
+    expect(header).not.toHaveTextContent(i18n.t('state.finished'));
+    cleanup();
+    const quiet = draw({ display: display('idle') });
+    expect(within(quiet.header).getByRole('img', { name: idle })).toBeVisible();
+  });
+
+  it('says what stops a thread that cannot start in the words its card uses, not the bare Blocked', () => {
+    const { header } = draw({ state: 'blocked', display: executionDisplay('blocked', { blocked_reason: 'agent_offline' }) });
+    const words = i18n.t('threadStates.blocked', { reason: i18n.t('thread.blockedWhy.agent_offline') });
+    expect(within(header).getByRole('img', { name: words })).toBeVisible();
+    expect(header).toHaveTextContent(words);
+  });
 });

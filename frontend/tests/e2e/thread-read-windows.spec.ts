@@ -51,8 +51,11 @@ test('two histories of the same item use one socket and never replace the routeâ
   expect(outputRead?.query).toContain(`continuation_id=${A}`);
 
   const beforeFind = fixture.calls.length;
-  await preview.getByRole('button', { name: 'Find in the conversation', exact: true }).click();
-  const find = preview.getByRole('search', { name: 'Find in the conversation', exact: true });
+  // The head of a pane is one row that never wraps: in this narrow pane Find has left it for the head's menu (d6eb142c5f).
+  await preview.locator('[data-thread-more]').click();
+  await page.getByRole('menuitem', { name: 'Find in the conversation', exact: true }).click();
+  // The bar the act opens is named for what it looks through, "Find in the thread" (60018ea937); the act itself is "Find in the conversation".
+  const find = preview.getByRole('search', { name: 'Find in the thread', exact: true });
   await find.getByRole('textbox').fill('retained source');
   await expect(find.getByRole('status')).toHaveText('1 of 1');
   const searches = fixture.calls.slice(beforeFind).filter((one) => one.path.endsWith('/search')).map((one) => new URLSearchParams(one.query));
