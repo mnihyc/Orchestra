@@ -93,7 +93,8 @@ test('a mode change retires only that session’s live subscriptions while its p
     expect(change).toMatchObject({ id: 1, feed: 'user', data: { what: 'admin_mode', as_admin: true } });
     expect(await first.next('resync')).toEqual({ op: 'resync', id: 1, feed: 'user' });
     const sessions = await request.get(`${api}/me/sessions`, { headers: a });
-    const rows = await sessions.json() as { id: string; current: boolean }[];
+    // The sessions are read a page at a time (SessionInfoPage).
+    const rows = (await sessions.json() as { items: { id: string; current: boolean }[] }).items;
     expect((change.data as { session_id: string }).session_id).toBe(rows.find((row) => row.current)?.id);
     peer.socket.send(JSON.stringify({ op: 'ping', n: 41 }));
     expect(await peer.next('pong')).toEqual({ op: 'pong', n: 41 });

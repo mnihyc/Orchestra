@@ -29,7 +29,7 @@ async function fixture(request: APIRequestContext, many = false) {
   let late = home;
   if (many) for (let n = 1; n <= PAGE_SIZE + 1; n += 1) late = await make(`Locator ${String(n).padStart(2, '0')}`, `locator-${n}`);
   const providers = await request.get(`${api}/admin/identity-providers`, { headers }); expect(providers.status()).toBe(200);
-  const provider = (await providers.json() as IdentityProvider[])[0];
+  const provider = (await providers.json() as { items: IdentityProvider[] }).items[0];
   if (provider === undefined) throw new Error('The normal native fixture has no IDP to edit');
   const current = many ? home : department;
   const chosen = await request.patch(`${api}/admin/identity-providers/${provider.id}`, { headers,

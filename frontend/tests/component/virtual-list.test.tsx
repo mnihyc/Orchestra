@@ -149,6 +149,36 @@ it('follows measured growth in the containing view and lets its reader stop the 
   } finally { view.unmount(); viewport.remove(); }
 });
 
+it('yields to a reader who starts up from the end until their movement has come to rest, and follows again only from the end', () => {
+  const viewport = document.createElement('div'); document.body.appendChild(viewport);
+  const slow = machine(viewport);
+  const view = render(<VirtualList viewport={viewport} count={40} keyOf={(index) => `row-${index}`} estimate={() => 50}
+    render={(index) => <p>Row {index}</p>} label="Yielding conversation" />, { container: viewport });
+  try {
+    // The opening's hold on the end is over; the list follows its end.
+    viewport.dispatchEvent(new Event('focusin'));
+    expect(viewport).not.toHaveAttribute('aria-busy'); expect(slow.distanceFromEnd()).toBe(0);
+    slow.resize(WINDOW_PX - 50); slow.frame(16); expect(slow.distanceFromEnd()).toBe(0);
+    // The reader starts up with the wheel: the first pixels are still within the slack that counts as the end.
+    act(() => { viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 })); });
+    viewport.scrollTop -= 30; viewport.dispatchEvent(new Event('scroll'));
+    expect(slow.distanceFromEnd()).toBe(30);
+    // The view changes size under them (the composer grows): nothing takes them back to the end while they move.
+    slow.resize(WINDOW_PX - 100); slow.frame(16);
+    expect(slow.distanceFromEnd()).toBe(80);
+    // Their movement comes to rest within the slack: they are at the end, and the list follows it again.
+    act(() => { viewport.dispatchEvent(new Event('scrollend')); });
+    slow.resize(WINDOW_PX - 150); slow.frame(16);
+    expect(slow.distanceFromEnd()).toBe(0);
+    // A key that goes up yields the same way, and a movement that ends away from the end is left there.
+    act(() => { viewport.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true })); });
+    viewport.scrollTop -= 400; viewport.dispatchEvent(new Event('scroll'));
+    act(() => { viewport.dispatchEvent(new Event('scrollend')); });
+    slow.resize(WINDOW_PX - 200); slow.frame(16);
+    expect(slow.distanceFromEnd()).toBe(450);
+  } finally { view.unmount(); viewport.remove(); }
+});
+
 it('says it is at its end again when the rows under a view held still come to end in it, without a scroll event', () => {
   const viewport = document.createElement('div'); document.body.appendChild(viewport);
   machine(viewport, 50);

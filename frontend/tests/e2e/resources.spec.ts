@@ -2,7 +2,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import words from '../../src/i18n/en.json' with { type: 'json' };
 
-import { PEOPLE, replySent, scenario, signIn } from './support.ts';
+import { mainArea, PEOPLE, replySent, scenario, signIn } from './support.ts';
 import { templateJson } from './template-support.ts';
 
 const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
@@ -25,6 +25,14 @@ async function asPerson(person: { login: string; password: string }, method: str
   });
   if (!response.ok) throw new Error(`${method} ${path} answered ${response.status}`);
   return response.status === 204 ? null : response.json();
+}
+
+/** Opens the Details of the resource whose page is shown: the page keeps only its first act beside the name and folds the
+ *  other acts, with the menu of every act, under Details (c6b932180c, "fold the remaining details"). */
+async function showResourceActs(page: Page, name: string): Promise<void> {
+  const header = mainArea(page).locator('header').filter({ has: page.getByRole('heading', { level: 1, name, exact: true }) });
+  const details = header.getByRole('button', { name: 'Details', exact: true });
+  if ((await details.getAttribute('aria-expanded')) !== 'true') await details.click();
 }
 
 /** How long a key is held down when the test presses it: a finger is on a key for about this long, and a stroke of no length is not one. */
@@ -307,6 +315,7 @@ test('an environment that Orch made is started, kept awake and stopped, and the 
   // While the job works the page says so; it follows it to its end without being asked.
   await expect(page.getByText('Being made').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await showResourceActs(page, 'Sandbox');
   await expect(page.getByRole('button', { name: 'Keep awake' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Keep awake' }).click();
@@ -398,6 +407,7 @@ test('a template is made, its recipe is changed, and a change made meanwhile by 
   await expect(page.getByRole('switch', { name: 'As admin: On', exact: true })).toBeChecked();
   await page.goto('/resources/templates/00000000-0000-4000-8026-000000000001?tab=danger');
   const usedName = await page.getByRole('heading', { level: 1 }).innerText();
+  await showResourceActs(page, usedName);
   await page.getByRole('button', { name: words.resources.act.menuOf.replace('{{name}}', usedName), exact: true }).click();
   const deletion = page.getByRole('menuitem', { name: words.resources.act.delete, exact: true });
   await expect(deletion).toHaveAttribute('aria-disabled', 'true');
@@ -412,7 +422,8 @@ test('a host is closed to new environments, stops what runs on it, and shows its
   // What the environments there declare is read against what the host has, and the page says how it is counted.
   await page.locator('[data-resource-details] > summary').click();
   await expect(page.getByRole('meter', { name: 'Memory' })).toBeVisible();
-  await expect(page.getByText(/A declaration reserves nothing/)).toBeVisible();
+  // The capacity's lead was reworded by 53a65218ab ("words for what is passed over"); it still says a declaration reserves nothing.
+  await expect(page.getByText(words.hosts.capacity.lead, { exact: true })).toBeVisible();
 
   await page.getByRole('tab', { name: 'Settings' }).click();
   const taking = page.getByRole('switch', { name: words.hosts.settings.takeTitle, exact: true });
