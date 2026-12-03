@@ -1,0 +1,8 @@
+fmt
+clippy
+test -p orch-heap --lib
+test -p orch-link --lib
+test -p orch-link --test commands --test handshake --test streams --test spool
+test -p orch-envhost --lib
+test -p orch-envhost --test processes --test terminal
+test -p orch-connector --test program -- soak --nocapture
