@@ -1,0 +1,13 @@
+contracts
+fmt
+clippy
+test -p orch-engine --lib -- identity_tests
+test -p orch-engine --test source -- a_large_directory_turn_has_a_changed_files_count_without_a_whole_recording
+test -p orch-engine --test turns -- native_diff
+test -p orch-api-core --test threads_read -- the_catch_up_counts_distinct_files the_outline_names_turns
+test -p orch-api-core --test workspace_looking
+test -p orch-api-core --test thread_history_pages
+test -p orch-api-core --test thread_continuation_exports
+web typecheck
+web lint
+web test

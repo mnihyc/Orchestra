@@ -1240,6 +1240,42 @@ async fn a_large_directory_turn_has_a_changed_files_count_without_a_whole_record
     let details: serde_json::Value = sqlx::query_scalar("SELECT details FROM audit_log WHERE action = 'workspace.changed_by_agent' AND node_id = $1")
         .bind(thread).fetch_one(&mut *conn).await.unwrap();
     assert_eq!(details["paths"], json!(["code.txt", "new.txt"]));
+    // The changes read's account of the turn names the files a command wrote: no tool reported them.
+    let environment: orch_types::Id =
+        sqlx::query_scalar("SELECT environment_id FROM threads WHERE node_id = $1")
+            .bind(thread)
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+    for (thread_scope, turn_scope) in [
+        (Some(thread), Some(start.turn_id)),
+        (Some(thread), None),
+        (None, None),
+    ] {
+        assert_eq!(
+            orch_db::queries::environments::workspace::observed_paths(
+                &mut conn,
+                environment,
+                thread_scope,
+                turn_scope,
+            )
+            .await
+            .unwrap(),
+            ["code.txt", "new.txt"]
+        );
+    }
+    assert!(
+        orch_db::queries::environments::workspace::observed_paths(
+            &mut conn,
+            environment,
+            Some(thread),
+            Some(orch_types::new_id()),
+        )
+        .await
+        .unwrap()
+        .is_empty(),
+        "another turn observed nothing"
+    );
     assert_eq!(world.began(CommandKind::GitStatus), 0);
     drop(conn);
     world

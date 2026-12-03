@@ -8,10 +8,10 @@
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, CircleHelp, FileDiff, FileMinus, FilePen, FilePlus, FileSymlink, Link2, MessageSquarePlus, MoreHorizontal, ExternalLink } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { changesQuery, gitStatusQuery, type Door } from '@/api/workspace';
+import { changesAccountQuery, gitStatusQuery, type Door } from '@/api/workspace';
 import { addToMessage } from '@/features/files/AddToMessage';
 import { openDifference, openFile } from '@/features/files/FileTabs';
 import type { WorkspaceAccess } from '@/features/files/door';
@@ -30,6 +30,11 @@ import { copyText } from '@/ui/clipboard';
 import { UndoChange, undoUnavailable } from '@/features/timeline/UndoChange';
 import { holds } from '@/lib/permissions';
 import { useThreadPart } from '@/realtime/stores/thread';
+import { describeStep } from '@/features/timeline/titles';
+import { filesCountLabel, partialReason, recordingNoticeOf, scopeCoverage } from '@/features/timeline/turnChanges';
+import { formatNumber } from '@/lib/format';
+import { useFormatContext } from '@/lib/appearance';
+import { accountRows, accountTotals, type AccountRow } from './changesAccount';
 import { Select } from '@/ui/Select';
 import { Tooltip } from '@/ui/Tooltip';
 import { IconButton } from '@/ui/IconButton';
@@ -55,8 +60,9 @@ export function useChangesRefresh(door: Door, seq: number, shown = true): void {
   }, [settled, client, door.environmentId, shown]);
 }
 
-function ChangeRow({ change, access, open, onToggle, layout, onLayout }: { change: EnvironmentChange; access: WorkspaceAccess; open: boolean; onToggle: () => void; layout: DiffLayout; onLayout: (layout: DiffLayout) => void }) {
+function ChangeRow({ row, access, open, onToggle, layout, onLayout }: { row: AccountRow & { latest: EnvironmentChange }; access: WorkspaceAccess; open: boolean; onToggle: () => void; layout: DiffLayout; onLayout: (layout: DiffLayout) => void }) {
   const { t } = useTranslation();
+  const change = row.latest;
   const [undoing, setUndoing] = useState(false);
   const Icon = ICONS[change.change];
   const own = change.thread_id === access.thread.id;
@@ -102,7 +108,8 @@ function ChangeRow({ change, access, open, onToggle, layout, onLayout }: { chang
           <PathLabel path={change.path} />
           {!change.binary && (
             <span className="shrink-0 text-xs tabular-nums">
-              <span className="text-success-text">{`+${change.added}`}</span> <span className="text-danger-text">{`−${change.removed}`}</span>
+              {row.edits.length > 1 && <span className="mr-1 text-text-muted">{t('inspector.changes.edits', { count: row.edits.length })}</span>}
+              <span className="text-success-text">{`+${row.added}`}</span> <span className="text-danger-text">{`−${row.removed}`}</span>
             </span>
           )}
         </button>
@@ -124,19 +131,10 @@ function ChangeRow({ change, access, open, onToggle, layout, onLayout }: { chang
         {own ? t('inspector.changes.byThis') : t('inspector.changes.byOther')}{' '}<RelativeTime at={change.at} />
       </p>
       {open && (
-        <div className="px-2 pb-2">
-          <ReviewableDiff
-            threadId={access.thread.id}
-            path={change.path}
-            itemId={change.thread_id === access.thread.id ? change.item_id : null}
-            diff={change.diff}
-            change={change.change}
-            binary={change.binary}
-            truncated={change.truncated}
-            layout={layout}
-            onLayout={onLayout}
-            label={t('files.difference.label', { name: change.path })}
-          />
+        <div className="flex flex-col gap-2 px-2 pb-2">
+          {(row.edits.length === 0 ? row.entries.slice(-1) : row.edits).map((entry, index) => (
+            <EditEntry key={`${entry.item_id}.${index}`} entry={entry} number={index + 1} named={row.edits.length > 1} access={access} layout={layout} onLayout={onLayout} />
+          ))}
         </div>
       )}
       {undoing && <UndoChange change={change} access={access} onClose={() => setUndoing(false)} />}
@@ -144,31 +142,94 @@ function ChangeRow({ change, access, open, onToggle, layout, onLayout }: { chang
   );
 }
 
+/** One edit of a path, under the name of the step that made it. */
+function EditEntry({ entry, number, named, access, layout, onLayout }: { entry: EnvironmentChange; number: number; named: boolean; access: WorkspaceAccess; layout: DiffLayout; onLayout: (layout: DiffLayout) => void }) {
+  const { t } = useTranslation();
+  const item = useThreadPart(access.thread.id, (view) => entry.thread_id === access.thread.id ? view.items.get(entry.item_id) : undefined);
+  const step = item?.kind === 'tool_call' ? describeStep(item, t).text : t('inspector.changes.edit', { number });
+  return <div data-testid="change-edit">
+    {named && <p className="pb-1 text-xs text-text-muted">{step}</p>}
+    <ReviewableDiff
+      threadId={access.thread.id}
+      path={entry.path}
+      itemId={entry.thread_id === access.thread.id ? entry.item_id : null}
+      diff={entry.diff}
+      change={entry.change}
+      binary={entry.binary}
+      truncated={entry.truncated}
+      layout={layout}
+      onLayout={onLayout}
+      label={t('files.difference.label', { name: entry.path })}
+    />
+  </div>;
+}
+
+/** A file the turns observed changed and no tool reported: written by a command, so it has no difference; the row opens the file as it is now. */
+function CommandRow({ row, access }: { row: AccountRow; access: WorkspaceAccess }) {
+  const { t } = useTranslation();
+  const open = () => openFile({ environmentId: access.door.environmentId, threadId: access.thread.id, path: row.path, permanent: false });
+  return (
+    <li className="border-b border-border last:border-b-0" data-testid="change-row" data-by-command>
+      <div className="group/row flex items-center gap-1 pr-1">
+        <button type="button" onClick={open} className="focus-inset flex min-h-(--row-height) min-w-0 flex-1 items-center gap-2 px-2 text-left text-base hover:bg-bg-muted">
+          <FilePen className="shrink-0 text-text-muted" aria-hidden />
+          <PathLabel path={row.path} />
+        </button>
+        <Menu
+          label={t('inspector.changes.menuFor', { path: row.path })}
+          trigger={
+            <button type="button" aria-label={t('inspector.changes.menuFor', { path: row.path })}
+              className="focus-inset inline-flex size-(--control-sm) shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-border hover:text-text">
+              <MoreHorizontal aria-hidden />
+            </button>
+          }
+          entries={[
+            { id: 'file', label: t('inspector.changes.openFile'), icon: <ExternalLink aria-hidden />, onSelect: open },
+            { id: 'sep', type: 'separator' },
+            { id: 'copy', label: t('files.menu.copyPath'), icon: <Link2 aria-hidden />, onSelect: () => void copyText(row.path) },
+          ]}
+        />
+      </div>
+      <p className="px-3 pb-1 text-xs text-text-muted">{t('inspector.changes.byCommand')}</p>
+    </li>
+  );
+}
+
 function RecordedChanges({ access, turnId }: { access: WorkspaceAccess; turnId?: string }) {
   const { t } = useTranslation();
+  const { locale } = useFormatContext();
   const shown = useViewShown();
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [layout, setLayout] = useState<DiffLayout>('one');
-  const query = useQuery({ ...changesQuery(access.door, turnId === undefined && all, turnId), enabled: shown });
+  const query = useQuery({ ...changesAccountQuery(access.door, turnId === undefined && all, turnId), enabled: shown });
   useChangesRefresh(access.door, access.thread.seq, shown);
+  const rows = useMemo(() => query.data === undefined ? undefined : accountRows(query.data.changes, query.data.observed), [query.data]);
+  const totals = rows === undefined ? null : accountTotals(rows);
+  // How the turns of this scope were observed decides the words of the count, as on the turn's own card.
+  const coverage = useThreadPart(access.thread.id, (view) => scopeCoverage(turnId === undefined ? view.turns.values() : [view.turns.get(turnId)].filter((held) => held !== undefined)));
+  const notice = useThreadPart(access.thread.id, (view) => recordingNoticeOf(view.turns.values()));
+  const reason = coverage === 'observed' ? '' : partialReason(t, notice);
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="changes-panel">
-      <div className="border-b border-border px-3 py-2">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-3 py-2">
         {turnId === undefined ? <Switch label={t('inspector.changes.all')} tooltip={t('inspector.changes.allAbout')} checked={all} onCheckedChange={setAll} /> : <span className="text-sm text-text-muted">{t('thread.turnFiles.thisTurn')}</span>}
+        {totals !== null && totals.files > 0 && <Tooltip content={reason}>
+          <span className="text-xs text-text-muted tabular-nums" data-changes-count>
+            {filesCountLabel(t, coverage, totals.files)}{(totals.added > 0 || totals.removed > 0) && <> · <span className="text-success-text">{`+${formatNumber(totals.added, locale)}`}</span> <span className="text-danger-text">{`−${formatNumber(totals.removed, locale)}`}</span></>}
+          </span>
+        </Tooltip>}
       </div>
       {query.error !== null && query.data === undefined ? (
         <ErrorState compact className="flex-1" error={query.error} onRetry={() => void query.refetch()} />
-      ) : query.data === undefined ? (
+      ) : rows === undefined ? (
         <SkeletonRows read={query} rows={4} />
-      ) : query.data.length === 0 ? (
+      ) : rows.length === 0 ? (
         <EmptyState compact className="flex-1" icon={<FileDiff aria-hidden />} title={all ? t('inspector.changes.noneAll') : t('inspector.changes.none')} description={t('inspector.changes.noneAbout')} />
       ) : (
         <ul className="min-h-0 flex-1 overflow-auto" aria-label={t('inspector.changes.list')}>
-          {query.data.map((change) => {
-            const key = `${change.item_id}.${change.path}`;
-            return <ChangeRow key={key} change={change} access={access} open={open === key} onToggle={() => setOpen(open === key ? null : key)} layout={layout} onLayout={setLayout} />;
-          })}
+          {rows.map((row) => row.latest === null ? <CommandRow key={`command.${row.path}`} row={row} access={access} />
+            : <ChangeRow key={`path.${row.path}`} row={{ ...row, latest: row.latest }} access={access} open={open === row.path} onToggle={() => setOpen(open === row.path ? null : row.path)} layout={layout} onLayout={setLayout} />)}
         </ul>
       )}
     </div>

@@ -14,6 +14,8 @@ for (const language of ['en', 'zh-CN'] as const) {
     await page.goto(`/project/${ACME.web}/settings?section=defaults`);
     const row = page.locator('[data-setting="agent.instructions"]');
     await expect(row).toBeVisible();
+    // Rows are mounted as they come into view: the person reaches this one by scrolling, then its control is there.
+    await row.scrollIntoViewIfNeeded();
     await row.locator('[data-setting-editor-trigger]').click();
     await expectAccessibleSettled(page, '[data-setting="agent.instructions"]');
     const proposed = language === 'en' ? 'Only this project\nKeeps two lines' : '只给这个项目\n保留第二行';

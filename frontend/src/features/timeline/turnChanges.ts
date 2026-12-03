@@ -1,5 +1,6 @@
 /** A turn's reported edits and observed end coverage, independent of their display. */
-import type { FileChange, Item } from '@/generated/api-types';
+import type { TFunction } from 'i18next';
+import type { FileChange, Item, Turn } from '@/generated/api-types';
 
 export interface TurnChanges {
   files: { change: FileChange | { path: string; change: null; old_path?: string | null }; itemId: string | null }[];
@@ -86,4 +87,47 @@ export function turnChanges(items: ReadonlyMap<string, Item>, order: readonly st
   const known = seen !== undefined && seen !== null;
   const files = known ? [...new Set(complete ? seen : [...seen, ...paths.keys()])].map((path) => paths.get(path) ?? { change: { path, change: null }, itemId: null }) : [...paths.values()];
   return { files, added, removed, reported: reported.size, coverage: known ? (complete ? 'observed' : 'scoped') : 'tools', partial: !known || !complete || files.some((file) => file.itemId === null) };
+}
+
+/** What the server observed of a turn at its end: the changed paths (absent where it did not observe) and whether they are whole. */
+export function observationOf(turn: Pick<Turn, 'files_changed_paths' | 'files_changed_complete'> | undefined): { observed: readonly string[] | null | undefined; complete: boolean } {
+  return { observed: turn?.files_changed_paths, complete: turn?.files_changed_complete !== false };
+}
+
+/** The words of a turn's count, the same on every screen: the observed number, the known one where the recording is not whole, or what file tools reported. */
+export function filesCountLabel(t: TFunction, coverage: TurnChanges['coverage'], count: number): string {
+  return t(coverage === 'observed' ? 'thread.turnFiles.changed' : coverage === 'scoped' ? 'thread.turnFiles.known' : 'thread.turnFiles.reported', { count });
+}
+
+export function turnFilesLabel(t: TFunction, changes: Pick<TurnChanges, 'coverage' | 'files'>): string {
+  return filesCountLabel(t, changes.coverage, changes.files.length);
+}
+
+/** The same count in the short form of the work line, which stands among other counts. */
+export function workFilesLabel(t: TFunction, coverage: TurnChanges['coverage'], count: number): string {
+  return t(coverage === 'observed' ? 'timeline.group.changed' : coverage === 'scoped' ? 'timeline.group.known' : 'timeline.group.reported', { count });
+}
+
+/** Why a count is not the observed one, for its tooltip: the reason the whole recording is missing, where the server named one. */
+export function partialReason(t: TFunction, notice: string | null | undefined): string {
+  const reason = notice === 'too_large' ? t('largeTree.recordingTooLarge') : notice === 'live_tree' ? t('largeTree.recordingLive')
+    : notice === 'off' || notice === 'timeout' || notice === 'not_ready' || notice === 'store_unavailable' ? t(`thread.turnFiles.reasons.${notice}`)
+      : notice === 'indexing' ? t('thread.turnFiles.reasons.not_ready') : t('thread.turnFiles.reasons.unobserved');
+  return `${t('largeTree.recordingFileTools')} · ${reason}`;
+}
+
+/** The first reason a thread's turns name for a missing recording; a turn after the first affected one does not repeat it. */
+export function recordingNoticeOf(turns: Iterable<Pick<Turn, 'recording_notice'>>): string | null {
+  for (const turn of turns) if (turn.recording_notice !== null && turn.recording_notice !== undefined) return turn.recording_notice;
+  return null;
+}
+
+/** How a set of turns' observations cover them together: all whole is observed, none is the tools', anything between is known only in part. */
+export function scopeCoverage(turns: Iterable<Pick<Turn, 'files_changed_paths' | 'files_changed_complete'>>): TurnChanges['coverage'] {
+  let observed = 0, missing = 0, partial = false;
+  for (const turn of turns) {
+    if (turn.files_changed_paths === null || turn.files_changed_paths === undefined) missing += 1;
+    else { observed += 1; if (turn.files_changed_complete === false) partial = true; }
+  }
+  return observed === 0 && missing > 0 ? 'tools' : missing > 0 || partial ? 'scoped' : 'observed';
 }
