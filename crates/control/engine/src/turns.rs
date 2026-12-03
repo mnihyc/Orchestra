@@ -619,6 +619,7 @@ impl Engine {
             crate::harnesses::preparation::Target,
         )>,
     ) -> Result<(), EngineError> {
+        eprintln!("DIAG set_step thread={thread} step={step}");
         let mut conn = self.inner.db.acquire().await?;
         let row = threads::thread(&mut conn, thread).await?;
         if row.as_ref().is_none_or(|row| {

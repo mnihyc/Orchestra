@@ -55,7 +55,9 @@ pub trait ReadTools: Send + Sync {
 pub(crate) async fn enabled(conn: &mut Conn, thread: Id) -> Result<bool, EngineError> {
     let definition = super::definition_of(keys::ORCH_TOOLS_OWNER_READS)?;
     let snapshot = Snapshot::load(conn, Place::Node(thread), Wanted::Keys(&[definition])).await?;
-    Ok(super::setting::<bool>(&snapshot, keys::ORCH_TOOLS_OWNER_READS)?.unwrap_or(false))
+    let value = super::setting::<bool>(&snapshot, keys::ORCH_TOOLS_OWNER_READS)?;
+    eprintln!("DIAG owner_reads enabled thread={thread} value={value:?}");
+    Ok(value.unwrap_or(false))
 }
 
 /// Documentation has no per-thread opt-in. Personal reads are controlled by their one option,
