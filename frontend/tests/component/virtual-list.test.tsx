@@ -277,3 +277,21 @@ it('reads an earlier page on a touch scroll at the physical top even without a s
     expect(earlier).toHaveBeenCalledOnce();
   } finally { view.unmount(); owner.remove(); }
 });
+
+it('tells the first and last row in view at every scroll, also while the rows drawn stay the same', () => {
+  const viewport = document.createElement('div'); document.body.appendChild(viewport);
+  machine(viewport, 50);
+  const said = vi.fn<(first: number, last: number) => void>();
+  const view = render(<VirtualList viewport={viewport} count={40} keyOf={(index) => `row-${index}`} estimate={() => 50} render={(index) => <p>Row {index}</p>}
+    label="Reported conversation" startAtEnd={false} onRange={said} />, { container: viewport });
+  try {
+    expect(said.mock.lastCall?.[0]).toBe(0);
+    // Three rows up the view: the rows drawn reach beyond the view, so none is drawn or dropped, and the first row in view is the fourth.
+    viewport.scrollTop = 150;
+    viewport.dispatchEvent(new Event('scroll'));
+    expect(said.mock.lastCall?.[0]).toBe(3);
+    viewport.scrollTop = 400;
+    viewport.dispatchEvent(new Event('scroll'));
+    expect(said.mock.lastCall?.[0]).toBe(8);
+  } finally { view.unmount(); viewport.remove(); }
+});

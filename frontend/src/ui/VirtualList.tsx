@@ -492,20 +492,33 @@ export function VirtualList({
 
   // Which rows are in view, for whoever asked.
   const range = virtualizer.range;
-  useLayoutEffect(() => {
-    if (range === null || onRange === undefined) return;
+  const latestRange = useRef(onRange);
+  useLayoutEffect(() => { latestRange.current = onRange; });
+  const reportRange = useCallback(() => {
+    const said = virtualizer.range;
+    if (said === null || latestRange.current === undefined) return;
     const owner = viewport === undefined ? null : scroller.current;
     const top = owner?.scrollTop ?? 0;
     const bottom = top + (owner?.clientHeight ?? 0);
     const visible = owner === null ? null : virtualizer.getVirtualItems()
       .filter((row) => row.end > top && row.start < bottom);
-    const first = visible === null ? range.startIndex : visible[0]?.index ?? 0;
-    const last = visible === null ? range.endIndex : visible.at(-1)?.index ?? -1;
-    const said = `${first}.${last}`;
-    if (said === lastRange.current) return;
-    lastRange.current = said;
-    onRange(first, last);
+    const first = visible === null ? said.startIndex : visible[0]?.index ?? 0;
+    const last = visible === null ? said.endIndex : visible.at(-1)?.index ?? -1;
+    const key = `${first}.${last}`;
+    if (key === lastRange.current) return;
+    lastRange.current = key;
+    latestRange.current(first, last);
+  }, [virtualizer, viewport, scroller]);
+  useLayoutEffect(() => {
+    if (range !== null) reportRange();
   });
+  // The rows drawn reach beyond the view, so a scroll can change the first row in view with no row drawn or dropped: it is asked
+  // again at every scroll, or the row at the top of the view would be the one it had when the list last drew.
+  useEffect(() => {
+    if (viewport === undefined || viewport === null) return;
+    viewport.addEventListener('scroll', reportRange, { passive: true });
+    return () => viewport.removeEventListener('scroll', reportRange);
+  }, [viewport, reportRange]);
 
   return (
     <div

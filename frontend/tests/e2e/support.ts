@@ -11,7 +11,7 @@ import { expectUniqueGuideEntries } from '../accessibility/guide-entries.ts';
 import { expectOneScrollerPerArea } from '../accessibility/scrolling.ts';
 import { expectOneCurrentSection } from '../accessibility/navigation.ts';
 
-export const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+export const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** The people of the fake API's team, with what each proves who they are by. */
 export const PEOPLE = {
@@ -36,6 +36,22 @@ export { ACME };
  */
 export function mainArea(page: Page): Locator {
   return page.locator('[data-main-area]:not([data-help-reading])');
+}
+
+/**
+ * Opens one of a topic's tabs as a person does: from its row, or from More at the row's end, where the tabs that do not fit
+ * wait (the chosen one then takes its place in the row). `name` is the tab's name without the count beside it.
+ */
+export async function openTopicTab(page: Page, name: string): Promise<void> {
+  const words = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const strip = mainArea(page).locator('[data-navigation-strip="tabs"]').filter({ has: page.locator('[data-tab-value="overview"]') }).first();
+  const tab = strip.getByRole('tab', { name: new RegExp(`^${words}(?:\\s*\\d+)?$`, 'u') });
+  const more = strip.locator('[data-tabs-more]');
+  // The row is drawn with the tabs that fit, and More where some wait under it.
+  await expect(tab.or(more).first()).toBeVisible();
+  if (await tab.isVisible()) { await tab.click(); return; }
+  await more.click();
+  await page.getByRole('menuitemradio', { name: new RegExp(`^${words}(?: \\(\\d+\\))?$`, 'u') }).click();
 }
 
 async function control(path: string, body: unknown = {}): Promise<unknown> {
@@ -145,8 +161,14 @@ async function recordedReply(response: Response): Promise<{ status: number; body
  * only when that opening omits them. A case that supplies its own registry or values gives them here as well as to the
  * separate readers; each supplier is called once for every opening that is read. */
 export async function supplyDefaults(page: Page, nodeId: string, supply: { registry?: () => unknown[]; settings?: () => unknown[] }): Promise<void> {
+  // A document load asks for the reads it remembers in one opening request (POST /auth/session/open?read=…), which this
+  // route never sees; every load of this page starts without that plan, so the chat opening is read where it is supplied.
+  await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage refused */ } });
   await page.route(`**/api/v1/nodes/${nodeId}/chat-opening?*`, async (route) => {
-    const response = await route.fetch(); const body: unknown = await response.json();
+    // A read still in flight when the case ends has nothing left to supply.
+    const response = await route.fetch().catch(() => null);
+    if (response === null) { await route.fallback().catch(() => undefined); return; }
+    const body: unknown = await response.json().catch(() => undefined); if (body === undefined) return;
     const defaults = typeof body === 'object' && body !== null && 'defaults' in body ? body.defaults : null;
     if (typeof defaults === 'object' && defaults !== null) {
       const opened = defaults as Record<string, unknown>;
