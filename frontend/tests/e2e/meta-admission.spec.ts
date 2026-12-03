@@ -3,7 +3,8 @@ import { expect, test, type Request, type Route } from '@playwright/test';
 import { ACME, scenario, signIn } from './support.ts';
 
 const META = '/api/v1/meta';
-const RESTORE = '/api/v1/auth/session';
+// A document at a thread's address restores its cookie session and opens that thread in one request (fda2aed91a).
+const RESTORE = `/api/v1/auth/session/thread/${ACME.mainThread}`;
 const BOOTSTRAP = '/api/v1/me/bootstrap';
 const THREAD = `/thread/${ACME.mainThread}`;
 const DRAFT = `/api/v1/threads/${ACME.mainThread}/draft`;
@@ -90,12 +91,15 @@ for (const theme of ['light', 'dark'] as const) test(`cold thread admission hold
     expect(bootstrapRequests).toEqual([]); expect(metaRequests).toEqual([]);
     const language = page.getByRole('radiogroup', { name: 'Language', exact: true });
     const appearance = page.getByRole('radiogroup', { name: 'Theme', exact: true });
-    await expect(language).toBeVisible();
-    await expect(appearance).toBeVisible();
+    // A returning device draws the shell it kept, without its private names, while its cookie is restored (e01009e5d6,
+    // a8ae461aa3, 1fef1fefd1): the sign-in frame is not shown to it, and nothing protected is painted.
+    await expect(page.locator('[data-kept-shell]')).toBeVisible();
+    await expect(language).toHaveCount(0);
+    await expect(appearance).toHaveCount(0);
     await expect(main).toHaveCount(0);
     expect(bootstrapStatuses).toEqual([]);
     expect(restoreStatuses).toEqual([]);
-    checkpoints.push('AuthFrame visible; real cookie restoration held; no independent Meta or premature bootstrap');
+    checkpoints.push('Kept shell drawn; real cookie restoration held; no independent Meta or premature bootstrap');
 
     restore.release();
     await expect.poll(() => restoreStatuses).toEqual([200]);

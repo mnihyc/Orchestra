@@ -2,8 +2,8 @@
  *
  * Run it by itself to look at the application without a real system behind it:
  *
- *     node tests/doubles/server.ts            (listens on 127.0.0.1:41871)
- *     ORCH_DEV_API=http://127.0.0.1:41871 npm run dev
+ *     node tests/doubles/server.ts            (listens on 127.0.0.1:31871)
+ *     ORCH_DEV_API=http://127.0.0.1:31871 npm run dev
  *
  * The end-to-end tests start it the same way and steer it through the requests under `/__double`,
  * which no real system has: put it into a scenario, read what it "mailed", change a tree.
@@ -24,7 +24,7 @@ import { installScreenFixture } from './screen-gate.ts';
 
 const BASE = '/api/v1';
 const HOST = '127.0.0.1';
-const PORT = Number(process.env.ORCH_DOUBLE_PORT ?? 41871);
+const PORT = Number(process.env.ORCH_DOUBLE_PORT ?? 31871);
 const TRACE_HTTP = process.env.ORCH_DOUBLE_TRACE === '1';
 let nextTrace = 0;
 let activeTraces = 0;

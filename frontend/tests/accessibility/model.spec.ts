@@ -10,7 +10,7 @@ const MAIN = ACME.mainThread;
 const CODEX = id(0x22, 2);
 const OPENAI = id(0x22, 1);
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** A model's entry written anew at the provider the threads run on, as its manager does. */
 async function writeEntry(model: string, display: string, parameters: unknown): Promise<void> {

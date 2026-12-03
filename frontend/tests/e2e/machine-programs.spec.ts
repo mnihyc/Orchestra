@@ -2,7 +2,7 @@
 import { expect,test } from '@playwright/test';
 import { RUNS_ON } from '../doubles/fixtures.ts';
 import { PEOPLE,scenario,signIn } from './support.ts';
-const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 test.beforeEach(async()=>{await scenario();});
 
 test('explicit enrollment opens one Programs workflow for agent adapters and provider sources',async({page})=>{
@@ -24,8 +24,8 @@ test('explicit enrollment opens one Programs workflow for agent adapters and pro
   await expect(page.getByRole('heading',{name:'Programs machine',level:1,exact:true})).toBeVisible();
   await page.getByRole('tab',{name:/^Registered/u}).click();
   const sections=page.getByRole('tabpanel',{name:'Registered here',exact:true}).getByRole('navigation',{name:'Registered here',exact:true}).filter({has:page.getByRole('link',{name:'Programs',exact:true,includeHidden:true})});
-  await sections.getByRole('combobox',{name:'Registered here',exact:true}).click();
-  await page.getByRole('option',{name:'Programs',exact:true}).click();
+  // The sections are a list (a strip on a phone), not a picker: Programs is one of its links.
+  await sections.getByRole('link',{name:'Programs',exact:true}).click();
   for(const [contract,name,command] of [['Agent adapter','Local agent','/opt/local-agent --stdio'],['Provider source','GPU source','/opt/gpu-source --device 0']] as const){
     await page.getByRole('combobox',{name:'Contract',exact:true}).click();
     await page.getByRole('option',{name:new RegExp(contract,'u')}).click();
