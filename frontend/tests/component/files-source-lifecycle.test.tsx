@@ -50,7 +50,7 @@ vi.mock('@/realtime/live', async (original) => {
   const { useNativeFeed } = await import('./workbench-content/fixture');
   return { ...actual, useThreadFeed: useNativeFeed, socket: {
     subscribe: calls.subscribe,
-    status: createStore<SocketStatus>(() => ({ phase: 'ready', lostAt: null, roundTripMs: null, usualRoundTripMs: null, slow: false, build: null, outdated: false })),
+    status: createStore<SocketStatus>(() => ({ phase: 'ready', lostAt: null, roundTripMs: null, usualRoundTripMs: null, slow: false, build: null, outdated: false, serverAnswers: null })),
   } };
 });
 vi.mock('@/api/workspace', async (original) => {

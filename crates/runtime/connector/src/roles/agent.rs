@@ -1812,10 +1812,9 @@ impl RoleHandler for AgentRole {
         facts.provider_home_storage =
             Some(orch_driver_contract::descriptor::EnvironmentDataStorage {
                 made_by_orch: Some(orch_driver_contract::descriptor::MadeDataKind::Directory),
-                existing_directory: cfg!(target_os = "linux"),
-                reason: (!cfg!(target_os = "linux")).then(|| {
-                    "this native harness can use its own home; retaining a borrowed home through process retirement is unavailable on this system".into()
-                }),
+                existing_directory: orch_envhost::RUNTIME_VERIFIED,
+                reason: (!orch_envhost::RUNTIME_VERIFIED)
+                    .then(|| crate::harnesses::BORROWED_HOME_UNSUPPORTED.into()),
             });
     }
 

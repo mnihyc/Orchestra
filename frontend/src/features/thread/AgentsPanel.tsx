@@ -1,6 +1,6 @@
 /** The agents of a thread: "N agents" with a dot in the header, and the panel it opens: Main first, then the sub-agents that are active, then the ones that are done. */
 import { Bot, MessageSquareText } from 'lucide-react';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { type AgentEntry, type AgentHistory, agentGroup, agentsSummary } from '@/features/thread/agents';
@@ -14,6 +14,7 @@ import { ErrorState } from '@/ui/ErrorState';
 import { Pagination } from '@/ui/Pagination';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { StatusDot } from '@/ui/StatusDot';
+import { cx } from '@/ui/cx';
 
 /** The groups of the panel, in the order they are drawn. */
 const GROUPS = ['active', 'done'] as const;
@@ -31,6 +32,27 @@ export function AgentsFace({ entries, count: total }: { entries: readonly AgentE
   );
 }
 
+/**
+ * A sub-agent's kind, the small second word of its entry. It is the first thing to give way when the line is short, and it gives way
+ * whole: a kind that does not fit is not drawn (its place stays, so that it is drawn again when there is room), never cut to a stump.
+ * The entry's tooltip and its name for a screen reader hold it.
+ */
+function Kind({ text }: { text: string }) {
+  const element = useRef<HTMLSpanElement>(null);
+  const [whole, setWhole] = useState(true);
+  useLayoutEffect(() => {
+    const span = element.current;
+    if (span === null) return;
+    const measure = () => setWhole(span.scrollWidth <= span.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(span);
+    return () => watch.disconnect();
+  }, [text]);
+  return <span ref={element} aria-hidden data-agent-kind className={cx('min-w-0 shrink-[100000] truncate text-xs text-text-muted', !whole && 'invisible')}>{text}</span>;
+}
+
 /** One entry: name, where it stands, how long, what it wrote where that was recorded; and one line of what it does or came to. */
 function Entry({ entry, now, current, onOpen, onEnd }: { entry: AgentEntry; now: number; current: boolean; onOpen: (id: string) => void; onEnd: ((task: BackgroundWork) => void) | null }) {
   const { t } = useTranslation();
@@ -40,17 +62,18 @@ function Entry({ entry, now, current, onOpen, onEnd }: { entry: AgentEntry; now:
   const took = entry.state === 'running' && entry.startedAt !== null ? Math.max(0, now - Date.parse(entry.startedAt)) : entry.durationMs;
   const state = entry.state === 'recorded' ? t('timeline.step.recordedRunning') : entry.state === 'lost' ? t('backgroundWake.states.lost') : t(`timeline.step.subagentState.${entry.state}`);
   const tools = entry.tools === null || entry.tools === 0 ? null : t('timeline.subagent.tools', { count: entry.tools, number: formatNumber(entry.tools, format.locale) });
-  const label = [entry.role, entry.name, state, entry.waiting ? t('thread.agents.dot.waiting') : null,
+  const label = [entry.name, entry.role, state, entry.waiting ? t('thread.agents.dot.waiting') : null,
     took !== null && took >= 1_000 ? formatSpan(took, format) : null, tools,
     entry.tokensOut === null ? null : t('thread.agents.tokens', { value: formatTokens(entry.tokensOut, format.locale) }), entry.line?.text ?? null].filter((part) => part !== null).join(' · ');
   return (
     <li className="flex items-start gap-1" data-agent={entry.id}>
-      <button type="button" aria-label={label} aria-current={current || undefined} onClick={() => onOpen(entry.id)}
+      <button type="button" aria-label={label} title={entry.role === null ? entry.name : `${entry.name} · ${entry.role}`} aria-current={current || undefined} onClick={() => onOpen(entry.id)}
         className="focus-inset flex min-w-0 flex-1 flex-col rounded-md px-2 py-1 text-left hover:bg-bg-muted aria-[current=true]:bg-bg-muted">
         <span className="flex min-w-0 items-center gap-2 text-sm">
           <Bot className="shrink-0 text-text-muted" aria-hidden />
-          {entry.role !== null && <span className="max-w-1/3 shrink-0 truncate font-medium text-text">{entry.role}</span>}
-          <span data-overflow-text={entry.name} className={entry.role === null ? 'min-w-0 truncate font-medium text-text' : 'min-w-0 truncate text-text'}>{entry.name}</span>
+          <span data-overflow-text={entry.name} className="min-w-0 truncate font-medium text-text">{entry.name}</span>
+          {/* The kind is the small second word, and the first thing to be cut: the task keeps its room until the kind is gone. */}
+          {entry.role !== null && <Kind text={entry.role} />}
           <span className="shrink-0 text-text-muted">{state}</span>
           {entry.waiting && <StatusDot tone="warning" label={t('thread.agents.dot.waiting')} />}
           {took !== null && took >= 1_000 && <span className="shrink-0 text-xs tabular-nums text-text-muted">{formatSpan(took, format)}</span>}
