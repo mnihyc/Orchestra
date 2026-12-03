@@ -33,14 +33,15 @@ it('omits idle turn measurements and unknown cost, and preserves a priced estima
   expect(STATUS_ITEMS.find((item) => item.id === 'thread_cost')?.read(context)).toBeNull();
 });
 
-it('keeps a paused turn’s usage breakdown and frozen working time while omitting its speed', () => {
+it('keeps a paused turn’s usage breakdown and the wait of its oldest request on the one clock while omitting its speed', () => {
   const context = statusContext();
   if (context.turn === null) throw new Error('The current turn is required');
   context.thread.state = 'waiting_approval';
   context.turn.waiting_since = '2026-10-25T00:00:07Z';
   context.now = Date.parse('2026-10-25T00:10:07Z');
   expect(STATUS_ITEMS.find((item) => item.id === 'speed')?.read(context)).toBeNull();
-  expect(STATUS_ITEMS.find((item) => item.id === 'elapsed')?.read(context)?.text).toBe('7s');
+  // The clock counts how long the oldest waiting request has waited (ten minutes), not the working time the wait froze.
+  expect(STATUS_ITEMS.find((item) => item.id === 'elapsed')?.read(context)?.text).toBe('10m');
   expect(STATUS_ITEMS.find((item) => item.id === 'usage')?.read(context)?.text).toBe('Usage');
 });
 

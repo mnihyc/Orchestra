@@ -1,0 +1,6 @@
+fmt
+clippy
+test -p orch-engine --test resource_library --test native_executor_loss --test orch_tools
+test -p orch-api-core --test thread_read_tools
+test -p orch-executor-codex --test machine_program_version
+test -p orch-executor-codex --lib
