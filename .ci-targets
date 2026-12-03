@@ -1,0 +1,5 @@
+web typecheck
+web lint
+web-e2e e2e/layout-rules-auditor.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/finder-targets.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/left-bar.spec.ts --retries=0 --reporter=line
