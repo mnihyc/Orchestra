@@ -22,6 +22,9 @@ export interface HtmlReads {
   afterNavigationContent?: Promise<void>;
   /** The address this document opened, by which its first reads are kept for the next document of it. */
   readonly openingAddress?: string;
+  /** The shell's read asked with the session: `/me/bootstrap`, or at the application's own address `/me/landing` (with the
+   * conversation this device was last in), which the first shell read of the application asks the same way. */
+  readonly shellRead?: string;
   /** The first content is on the screen: what only accompanies it may start. */
   firstContent?: () => void;
   /** The opening's reads have all been asked: an answer nobody took is not lent to a later read. */
