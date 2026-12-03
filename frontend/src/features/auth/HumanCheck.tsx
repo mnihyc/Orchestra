@@ -8,7 +8,7 @@
  * screen is as it was.
  */
 import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
 import { metaQuery } from '@/api/auth';
@@ -190,13 +190,24 @@ export function HumanCheckWidget({ check, act }: { check: HumanCheck; act: Human
 
   if (check.check === null || !check.asks(act)) return null;
   return (
-    <div className="flex flex-col gap-2" data-human-check={check.check.provider}>
-      {boxed && <div ref={container} className="min-h-[78px] max-w-full overflow-hidden" />}
+    <HumanCheckPicture provider={check.check.provider} boxed={boxed} container={container}>
       {check.line !== null && (
         <p role="status" className="text-sm text-text-muted">
           {t(`auth.humanCheck.${check.line}`)}
         </p>
       )}
+    </HumanCheckPicture>
+  );
+}
+
+/** The place of the check in a form: the box a vendor draws its widget into (where it shows itself), and the line under it.
+ * The sign-in document draws it empty where the installation asks the check, so that what comes after it does not move when the
+ * screen takes the card over (`build/login-card.ts`). */
+export function HumanCheckPicture({ provider, boxed, container, children }: { provider?: string; boxed: boolean; container?: RefObject<HTMLDivElement | null>; children?: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2" data-human-check={provider}>
+      {boxed && <div ref={container} className="min-h-[78px] max-w-full overflow-hidden" />}
+      {children}
     </div>
   );
 }

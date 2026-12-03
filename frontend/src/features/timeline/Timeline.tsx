@@ -18,7 +18,7 @@ import { client } from '@/api/client';
 import type { ThreadSync } from '@/generated/api-types';
 import { fetchItems, markRead } from '@/api/threads';
 import { captureThreadRead, isCurrentThreadRead, type ThreadReadCapture } from '@/api/threadRead';
-import { type ItemSelection, NOT_PICKING, type PromptFocus, type SelectPromptVersion, type TimelineContext, TimelineContextValue } from '@/features/timeline/context';
+import { type ItemSelection, NOT_PICKING, type PromptFocus, SHOW_WAITING_APPROVAL, type SelectPromptVersion, type TimelineContext, TimelineContextValue } from '@/features/timeline/context';
 import { ConversationRow } from '@/features/timeline/ConversationRow';
 import { usePromptFocus } from '@/features/timeline/usePromptFocus';
 import { useTimelinePreferences } from '@/features/timeline/preferences';
@@ -200,10 +200,10 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
 
   const rows = useMemo<Row[]>(
     // What the thread is doing now stands in the dock, as the one line there; the conversation ends with its last item.
-    () => buildRows(view, { detail: preferences.detail, hideHistory: preferences.hideHistory, meId, ...(revealedIds === undefined ? {} : { revealed: revealedIds }) }),
+    () => buildRows(view, { detail: preferences.detail, hideHistory: preferences.hideHistory, meId, pinned: pinApprovals && (!readOnly || kept), ...(revealedIds === undefined ? {} : { revealed: revealedIds }) }),
     // The rows depend on these parts of the view and on nothing else.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [view.order, view.items, view.retainedInputs, view.retainedCursors, view.turns, view.thread, view.read, view.hasOlder, view.hasNewer, view.openedReadSeq, view.openedSeq, preferences.detail, preferences.hideHistory, meId, revealedIds],
+    [view.order, view.items, view.retainedInputs, view.retainedCursors, view.turns, view.thread, view.read, view.hasOlder, view.hasNewer, view.openedReadSeq, view.openedSeq, preferences.detail, preferences.hideHistory, meId, revealedIds, pinApprovals, readOnly, kept],
   );
   // A new row can be expensive or suspend on its renderer. Commit Stop and the current
   // rows first, then let React render appended rows as interruptible work.
@@ -456,7 +456,15 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
     if (view.loaded === 'window' && view.hasNewer) reloadThread(read);
     list.current?.scrollToEnd();
   }, [linkKey, read, view.loaded, view.hasNewer]);
-  const reveal = useCallback((itemId: string, options?: RevealOptions) => bring(itemId, [], options?.highlight ?? true, options?.align ?? 'center'), [bring]);
+  const reveal = useCallback((itemId: string, options?: RevealOptions) => {
+    // A waiting approval has no row: it stands in the card above the composer, which shows that one.
+    const held = threadViewOf(read).items.get(itemId);
+    if (pinApprovals && held?.kind === 'approval' && held.status === 'pending') {
+      root.current?.closest('[data-screen="thread"]')?.dispatchEvent(new CustomEvent(SHOW_WAITING_APPROVAL, { detail: itemId }));
+      return;
+    }
+    bring(itemId, [], options?.highlight ?? true, options?.align ?? 'center');
+  }, [bring, pinApprovals, read]);
   useImperativeHandle(ref, () => ({ scrollToItem: reveal, scrollToEnd: jump, visibleItemIds: () => visible.current }), [reveal, jump]);
   useEffect(() => {
     if (linked === null || !linkActive || view.loaded === 'none') return;
