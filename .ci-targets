@@ -1,0 +1,10 @@
+test -p orch-engine --test background_wake_native
+test -p orch-engine --test caps
+test -p orch-engine --test d417_feedback
+test -p orch-engine --test exports
+test -p orch-engine --test forks
+test -p orch-engine --test manage_shared
+test -p orch-engine --test orch_capabilities
+test -p orch-engine --test trace_writers
+test -p orch-engine --test usage_ledger
+test -p orch-engine --test volume_carry
