@@ -13,7 +13,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import type { TFunction } from 'i18next';
-import { type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { adminSpec } from '@/ui/AdminAct';
 import { choiceOption } from '@/i18n/choices';
@@ -43,12 +43,13 @@ import { useNamedPlace } from '@/features/navigation/namedPlace';
 import { ReviewBlockers } from '@/features/project/ReviewConsequences';
 import { StopLine, stoppedWork } from '@/features/project/archiving';
 import { RetentionFacts } from '@/features/project/RetentionFacts';
-import { type PlaceRef, placePath, type SubtreeCounts, subtreeCounts } from '@/features/navigation/places';
+import { type PlaceRef, placePath, subtreeCounts } from '@/features/navigation/places';
 import type { Node, NodeArchivePlan, NodeDeletePlan, Role } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
 import { useActKey, useForm } from '@/lib/forms';
 import { formatExact } from '@/lib/time';
-import { pathTo, useTreeStore } from '@/realtime/stores/tree';
+import { useTreeBelow } from '@/realtime/live';
+import { pathTo, useOrgTree, useTreeStore } from '@/realtime/stores/tree';
 import { selectOrg } from '@/shell/org';
 import { useCurrentHeading } from '@/shell/screen';
 import { Button } from '@/ui/Button';
@@ -97,7 +98,7 @@ function RequestedDialog({ current, open, hide }: { current: NodeDialog; open: b
     case 'join':
       return <JoinDialog {...shared} />;
     case 'new-thread':
-      return <NewThreadDialog parent={current.parent} open={shared.open} onClose={shared.onClose} />;
+      return <NewThreadDialog parent={current.parent} open={shared.open} onClose={shared.onClose} {...(current.environment === undefined ? {} : { environment: current.environment })} />;
     case 'new-document':
       return <NewDocumentDialog parent={current.parent} {...shared} />;
     case 'rename':
@@ -599,28 +600,6 @@ function ArchiveDialog({ place, open, onClose }: DialogProps & { place: PlaceRef
   );
 }
 
-/** What lies under a place in the trees that are held, or `null` while none holds it. */
-function useCountsUnder(place: PlaceRef): SubtreeCounts | null {
-  const byOrg = useTreeStore((state) => state.byOrg);
-  return useMemo(() => {
-    for (const tree of byOrg.values()) if (tree.nodes.has(place.id)) return subtreeCounts(tree.nodes, place.id);
-    return null;
-  }, [byOrg, place.id]);
-}
-
-/** What a place's deletion takes with it, in words. */
-function whatGoes(counts: SubtreeCounts | null, t: TFunction): string {
-  if (counts === null) return '';
-  const parts = [
-    counts.orgs > 0 ? t('places.counts.orgs', { count: counts.orgs }) : null,
-    counts.projects > 0 ? t('places.counts.projects', { count: counts.projects }) : null,
-    counts.folders > 0 ? t('places.counts.folders', { count: counts.folders }) : null,
-    counts.topics > 0 ? t('places.counts.topics', { count: counts.topics }) : null,
-    counts.threads > 0 ? t('places.counts.threads', { count: counts.threads }) : null,
-  ].filter((part) => part !== null);
-  return parts.join(t('places.counts.join'));
-}
-
 /** What a reviewed deletion removes besides the place itself, in words, documents among it: the server's counts, which see what the tree may not hold. */
 function whatThePlanRemoves(plan: NodeDeletePlan, kind: PlaceRef['kind'], t: TFunction): string {
   const besides = (count: number, own: boolean) => Math.max(0, own ? count - 1 : count);
@@ -659,8 +638,6 @@ function DeleteDialog({ place, open, onClose }: DialogProps & { place: PlaceRef 
   const describe = useErrorText();
   const navigate = useNavigate();
   const heading = useCurrentHeading();
-  const counts = useCountsUnder(place);
-  const running = counts?.running ?? 0;
   const [role, setRole] = useState<Role>('viewer');
   const [resources, setResources] = useState<'disable' | 'to_parent'>('disable');
   const locale = useAppearance((state) => state.locale);
@@ -678,8 +655,13 @@ function DeleteDialog({ place, open, onClose }: DialogProps & { place: PlaceRef 
   });
   const [replaced, setReplaced] = useState<NodeDeletePlan | null>(null);
   const plan = replaced ?? planned.data ?? null;
-  const what = plan === null ? whatGoes(counts, t) : whatThePlanRemoves(plan, place.kind, t);
+  const what = plan === null ? '' : whatThePlanRemoves(plan, place.kind, t);
   const node = useQuery({ ...nodeQuery(place.id), enabled: open });
+  // The running threads a deletion stops are read for this dialog itself: the left bar holds only the branches it has open.
+  const orgId = open ? node.data?.org_id ?? null : null;
+  const below = useTreeBelow(orgId, place.id, { kind: 'thread' });
+  const held = useOrgTree(orgId);
+  const running = below.loaded ? subtreeCounts(held.nodes, place.id).running : 0;
   const isDepartment = deletesDepartment(place, node.data);
   const parent = useTreeStore((state) => {
     if (place.parentId === null) return null;
@@ -741,7 +723,7 @@ function DeleteDialog({ place, open, onClose }: DialogProps & { place: PlaceRef 
       <div className="flex flex-col gap-3">
         {staleCurrent(remove.error) !== null && <InlineAlert tone="warning">{t('places.delete.changed')}</InlineAlert>}
         <p>{what === '' ? t('places.delete.bodyEmpty', { name: place.name }) : t('places.delete.body', { name: place.name, what })}</p>
-        {running > 0 && <p>{t('places.delete.running', { count: running })}</p>}
+        {running > 0 && <p>{t(below.complete ? 'places.delete.running' : 'places.delete.runningAtLeast', { count: running })}</p>}
         {plan === null ? (
           <p>{t('places.delete.recoverable')}</p>
         ) : (

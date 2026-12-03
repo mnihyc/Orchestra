@@ -1,0 +1,11 @@
+contracts
+fmt
+clippy
+test -p orch-executor-orch --lib
+test -p orch-executor-orch --test mcp
+test -p orch-connector-core --test executors
+test -p orch-adapter-claude-code --lib
+test -p orch-adapter-claude-code --test on_request_edits
+test -p orch-agent-contract --lib
+test -p orch-adapter-codex --lib
+test -p orch-engine --test connected --test together

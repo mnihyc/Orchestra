@@ -11,6 +11,9 @@ export const ITEM_A = '01950000-0000-7000-8002-000000000001', ITEM_B = '01950000
 export const SHARED_ITEM = '01950000-0000-7000-8002-000000000003', COMMAND_ITEM = '01950000-0000-7000-8002-000000000004';
 export const ROOT_ITEM = '01950000-0000-7000-8002-000000000005';
 
+/** The whole output of the command in the history of a continuation: ASCII, so that its length is its byte count. */
+const wholeOutput = (continuation: string) => continuation === A ? 'Complete original output' : 'Complete frozen output';
+
 export async function versions(page: Page, existing = true, options: { windowed?: boolean; searchView?: string; shared?: boolean; failed?: boolean } = {}) {
   let active = existing && options.failed !== true ? B : A, total = existing ? 2 : 1, execution = total, sequence = 1000;
   let status: ThreadPromptVersion['status'] = options.failed === true ? 'failed' : 'ready';
@@ -43,7 +46,10 @@ export async function versions(page: Page, existing = true, options: { windowed?
       base.push(agentMessage(SHARED_ITEM, id === A ? 'Original source keeps its own text' : 'Frozen source keeps its own text'));
       const tool = command(COMMAND_ITEM, { command: 'cat report.txt', output: id === A ? 'Original output preview' : 'Frozen output preview', exit: 0 });
       if (tool.kind !== 'tool_call' || tool.payload.tool.kind !== 'command') throw new Error('Expected command fixture');
-      tool.payload.tool.output = { ...tool.payload.tool.output, total_len: 1000, truncated: true };
+      // A native output names the blob that holds its bytes and the interval of the original they cover (382f88a0fa): the whole of it here,
+      // which is what the output route below answers.
+      const whole = wholeOutput(id);
+      tool.payload.tool.output = { ...tool.payload.tool.output, total_len: whole.length, truncated: true, blob: `output-${id}`, retained: { offset: 0, len: whole.length } };
       base.push(tool, agentMessage(ROOT_ITEM, 'The main view stays at this anchor'));
     }
     if (options.windowed === true) base.push(...Array.from({ length: 220 }, (_, n) => agentMessage(`later-${id}-${n}`, `Later history item ${n}`)));
@@ -76,7 +82,7 @@ export async function versions(page: Page, existing = true, options: { windowed?
     });
     ws.onClose((code, reason) => { publishers.delete(publish); void server.close({ ...(code === undefined ? {} : { code }), ...(reason === undefined ? {} : { reason }) }); });
   });
-  await page.route(new RegExp(`/api/v1/threads/${MAIN}/(?:opening|read|items(?:/[^/?]+(?:/output)?)?|inputs(?:/[^/]+(?:/versions)?)?|continuations/[^/]+/activate)(?:\\?|$)`), async (route) => {
+  await page.route(new RegExp(`/api/v1/threads/${MAIN}/(?:opening|read|outline|items(?:/[^/?]+(?:/output)?)?|inputs(?:/[^/]+(?:/versions)?)?|continuations/[^/]+/activate)(?:\\?|$)`), async (route) => {
     const request = route.request(), url = new URL(request.url());
     const body: unknown = request.method() === 'POST' || request.method() === 'PATCH' ? request.postDataJSON() : null;
     calls.push({ method: request.method(), path: url.pathname, query: url.search, body });
@@ -96,6 +102,11 @@ export async function versions(page: Page, existing = true, options: { windowed?
       latestThread = data.sync.thread;
       await route.fulfill({ json: data }); return;
     }
+    if (url.pathname.endsWith('/outline')) {
+      // The thread screen reads its outline beside the rows, and the page takes a page of a viewed continuation only when it says which one it is of:
+      // this history has no conversation points to list, and answers with the projection asked for.
+      await route.fulfill({ json: { entries: [], next_before: null, seq: sequence, projection: scoped, ...(url.searchParams.get('selection') === 'agents' ? { total: 0 } : {}) } }); return;
+    }
     if (url.pathname.endsWith(`/inputs/${INPUT_B}`)) {
       if (request.method() === 'PATCH') revised = (body as { content: ContentPart[] }).content;
       else if (request.method() === 'DELETE') pendingState = 'cancelled';
@@ -112,7 +123,7 @@ export async function versions(page: Page, existing = true, options: { windowed?
       await route.fulfill({ json: { last_read_seq: ack.seq, projection: projection(ack.continuation_id ?? null) } }); return;
     }
     if (url.pathname.endsWith('/output')) {
-      await route.fulfill({ contentType: 'text/plain', body: scoped.viewed_continuation_id === A ? 'Complete original output' : 'Complete frozen output' }); return;
+      await route.fulfill({ contentType: 'text/plain', body: wholeOutput(scoped.viewed_continuation_id) }); return;
     }
     if (url.pathname.endsWith('/items')) {
       const all = contents(scoped.viewed_continuation_id);
