@@ -1,7 +1,7 @@
 /** Environment access groups and access-program names in the shipped frontend. */
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
-import type { BindingOptions, ProviderModel } from '../../src/generated/api-types';
+import type { BindingOptions, ProviderModelPage } from '../../src/generated/api-types';
 import { me, RUNS_ON, userRef } from '../doubles/fixtures';
 import { ACME, bodySent, PEOPLE, scenario, signIn } from './support';
 
@@ -89,7 +89,7 @@ test('the provider editor shows the vendor program name and saves the original i
   const token = (await login.json() as { access_token: string }).access_token;
   const models = await request.get(`${DOUBLE}/api/v1/providers/${RUNS_ON.codexSubscription}/models`, { headers: { Authorization: `Bearer ${token}` } });
   expect(models.ok()).toBe(true);
-  const model = (await models.json() as ProviderModel[]).find((entry) => entry.model_name === 'gpt-5.5-codex');
+  const model = (await models.json() as ProviderModelPage).items.find((entry) => entry.model_name === 'gpt-5.5-codex');
   if (model === undefined) throw new Error('The native provider fixture must contain the offered model');
   await control('/model/entry', { provider_id: RUNS_ON.codexSubscription, model_name: model.model_name, parameters: vendorIds(model.parameters) });
   await signIn(page);
@@ -115,13 +115,14 @@ test('a thread and the usage log name access programs while retaining the progra
   await control('/thread/emit', { thread: ACME.mainThread, rows: { thread: { state: 'idle', model: 'gpt-sol', model_display: 'GPT Sol (A)', effort: 'medium' } } });
   await signIn(page);
   await page.goto(`/thread/${ACME.mainThread}`);
-  await page.getByRole('button', { name: /^Model and effort: GPT Sol \(A\)/ }).click();
-  const access = page.getByRole('dialog', { name: 'Model and effort' }).getByRole('region', { name: 'Access' });
-  await access.getByRole('combobox').click();
-  await expect(page.getByRole('option', { name: 'Daybreak Blue', exact: true })).toBeVisible();
-  await expect(page.getByRole('option', { name: 'daybreakGreen', exact: true })).toBeVisible();
-  await page.getByRole('option', { name: 'Standard', exact: true }).click();
-  await expect(access.getByRole('combobox')).toContainText('Standard');
+  // Access programs have a control of their own in the row under the message box: its list names them.
+  const controls = page.locator('[data-screen="thread"]').getByRole('group', { name: 'Message controls', exact: true });
+  await controls.getByRole('button', { name: /^Access: / }).click();
+  const access = page.getByRole('menu', { name: 'Access', exact: true });
+  await expect(access.getByRole('menuitemradio', { name: 'Daybreak Blue', exact: true })).toBeVisible();
+  await expect(access.getByRole('menuitemradio', { name: 'daybreakGreen', exact: true })).toBeVisible();
+  await access.getByRole('menuitemradio', { name: 'Standard', exact: true }).click();
+  await expect(controls.getByRole('button', { name: 'Access: Standard', exact: true })).toBeVisible();
   const login = await request.post(`${DOUBLE}/api/v1/auth/login`, { data: { login: PEOPLE.ada.login, password: PEOPLE.ada.password } });
   const token = (await login.json() as { access_token: string }).access_token;
   await expect.poll(async () => {

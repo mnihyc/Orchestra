@@ -5,7 +5,7 @@ import type { AuthResult, IdentityProvider } from '../../src/generated/api-types
 import words from '../../src/i18n/en.json' with { type: 'json' };
 import { asAdmin } from './admin-mode-support.ts';
 import { change, openBlocked, wizard } from './change-support.ts';
-import { dropdownShown, expectRoomKept } from './dropdown-geometry.ts';
+import { dropdownShown, expectPickListRoomKept, expectRoomKept, pickListShown } from './dropdown-geometry.ts';
 import { PEOPLE, scenario, signIn } from './support.ts';
 
 const api = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/api/v1`;
@@ -26,6 +26,14 @@ async function walk(page: Page, field: ReturnType<Page['getByRole']>, label: str
   }
 }
 
+/** The same through the list of a chip: each row reached is wholly inside the list. */
+async function walkChipList(page: Page, trigger: ReturnType<Page['getByRole']>, list: ReturnType<Page['getByRole']>, label: string) {
+  for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'End', 'Home']) {
+    await page.keyboard.press(key);
+    expect((await pickListShown(trigger, list)).active, `${label}: the row in focus is whole after ${key}`).toBe(true);
+  }
+}
+
 for (const [width, height] of SCREENS) {
   const label = `${width}x${height}`;
 
@@ -38,15 +46,17 @@ for (const [width, height] of SCREENS) {
     await page.getByRole('button', { name: 'Switch provider…' }).click();
     const dialog = wizard(page, 'Switch “Main thread”');
     await expect(dialog).toBeVisible();
-    const pair = dialog.getByRole('combobox', { name: 'Agent and provider', exact: true });
-    await pair.click();
-    await expect(page.getByRole('option').first()).toBeVisible();
-    await expectRoomKept(pair, `${label} opened`);
+    // The provider is chosen with the model, from the dialog's Model list.
+    const model = dialog.getByRole('button', { name: /^Model: / });
+    await model.click();
+    const list = page.getByRole('dialog', { name: 'Model', exact: true });
+    await expect(list.getByRole('menuitemradio').first()).toBeVisible();
+    await expectPickListRoomKept(model, list, `${label} opened`);
     await look(page, info, `change-picker-opened-${label}`);
-    await pair.fill('Codex');
-    await expect(page.getByRole('option').first()).toBeVisible();
-    await expectRoomKept(pair, `${label} narrowed`);
-    await walk(page, pair, label);
+    await page.keyboard.type('Codex');
+    await expect(list.getByRole('menuitemradio').first()).toBeVisible();
+    await expectPickListRoomKept(model, list, `${label} narrowed`);
+    await walkChipList(page, model, list, label);
     await look(page, info, `change-picker-walked-${label}`);
   });
 
@@ -81,7 +91,7 @@ for (const [width, height] of SCREENS) {
       expect(made.status()).toBe(200);
     }
     const providers = await request.get(`${api}/admin/identity-providers`, { headers });
-    const provider = ((await providers.json()) as IdentityProvider[])[0];
+    const provider = ((await providers.json()) as { items: IdentityProvider[] }).items[0];
     if (provider === undefined) throw new Error('The normal native fixture has no IDP to edit');
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: 'reduce' });

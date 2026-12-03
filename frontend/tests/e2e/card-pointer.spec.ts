@@ -22,49 +22,59 @@ async function passTheRest(page: Page) {
   await page.evaluate((ms) => new Promise<void>((resolve) => window.setTimeout(resolve, ms)), PAST_THE_REST_MS);
 }
 
-/** Puts a thread on the screen with its Terminal view open by the same dialog a person uses, the pointer left on the option. */
+/** Where the Codex chip of an empty thread comes to stand once the Terminal view is open, at the shipped test size (1280×900). */
+const CHIP_TO_COME = { x: 376, y: 365 };
+
+/**
+ * Puts a thread on the screen with its Terminal view open by the same dialog a person uses. The pointer rests where the Codex chip
+ * will stand when the dialog is gone, and the option is chosen by the keyboard, so that the chip arrives under a pointer that did not move.
+ */
 async function chooseTerminalByMouse(page: Page) {
   await signIn(page);
   await workspace('/reset');
   await emit(ACME.mainThread, { thread: { state: 'idle', directory: 'web' } });
   await page.goto(`/thread/${ACME.mainThread}`);
-  await page.getByRole('button', { name: /^(Add a view|添加视图)$/ }).first().click();
+  const add = page.getByRole('button', { name: /^(Add a view|添加视图)$/ }).first();
+  await expect(add).toBeVisible();
+  await page.mouse.move(CHIP_TO_COME.x, CHIP_TO_COME.y);
+  await add.focus();
+  await page.keyboard.press('Enter');
   const chooser = page.getByRole('dialog', { name: /^(Views|视图)$/ });
   const option = chooser.locator('[role="option"][data-value="commands:view.open.terminal"]');
-  await option.scrollIntoViewIfNeeded();
-  await option.click();
+  await expect(option).toBeVisible();
+  await page.keyboard.type('terminal');
+  await expect(option).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
   await expect(chooser).toHaveCount(0);
 }
 
 test('a card does not open for a chip that comes under the pointer when a dialog closes, and the control beside it can be pressed', async ({ page }) => {
   // Where the chip comes to stand under the option's place depends on the screen: this is the shipped test size.
-  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.setViewportSize({ width: 1280, height: 900 });
   await scenario();
   await chooseTerminalByMouse(page);
   const chip = page.getByRole('button', { name: 'Codex', exact: true }).first();
   await underPointer(chip);
   await passTheRest(page);
   await expect(cards(page)).toHaveCount(0);
-  await page.getByRole('button', { name: 'Open a new shell', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Open a new terminal', exact: true }).first().click();
   await expect(page.locator('.xterm-rows')).toContainText('$');
 });
 
 test('the card opens when the pointer then moves on the chip, closes when it leaves, and Escape closes it as well', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.setViewportSize({ width: 1280, height: 900 });
   await scenario();
   await chooseTerminalByMouse(page);
   const chip = page.getByRole('button', { name: 'Codex', exact: true }).first();
   await underPointer(chip);
-  const at = await chip.boundingBox();
-  if (at === null) throw new Error('The chip has no box.');
   // The person moves the pointer on the chip: now it is pointed at, and its card follows.
-  await page.mouse.move(at.x + at.width / 2 + 3, at.y + at.height / 2 + 1);
+  await page.mouse.move(CHIP_TO_COME.x + 3, CHIP_TO_COME.y + 1);
   await expect(cards(page)).toHaveCount(1);
   // Leaving to anything but the card closes it after the short grace.
   await page.mouse.move(8, 8, { steps: 4 });
   await expect(cards(page)).toHaveCount(0);
   // Pointed at again, it opens again, and Escape closes it while the pointer stays.
-  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 4 });
+  await page.mouse.move(CHIP_TO_COME.x, CHIP_TO_COME.y, { steps: 4 });
   await expect(cards(page)).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(cards(page)).toHaveCount(0);

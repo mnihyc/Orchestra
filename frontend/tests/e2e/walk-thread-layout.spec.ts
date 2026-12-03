@@ -2,9 +2,9 @@
 import { expect, test } from '@playwright/test';
 import { ASK_ID, askSnapshot } from '../unit/ask-fixtures';
 import { threadDraft } from '../doubles/thread-rows';
-import type { ThreadOpening } from '../../src/generated/api-types';
+import type { ProviderModel, ThreadOpening } from '../../src/generated/api-types';
 import { fixture, language } from './ask-support';
-import { ACME, playScene, scenario } from './support';
+import { ACME, DOUBLE, emit, PEOPLE, playScene, scenario } from './support';
 
 test.use({ timezoneId: 'Asia/Singapore' });
 
@@ -18,15 +18,18 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: theme });
     const server = await fixture(page, [askSnapshot()]), t = await language(page, request, locale, theme);
     server.drafts.set(ASK_ID, threadDraft([{ type: 'text', text: 'A saved question' }]));
-    await page.route(`**/threads/${ACME.mainThread}/opening**`, async (route) => {
-      const response = await route.fetch(), opening = await response.json() as ThreadOpening;
-      const thread = opening.sync.thread;
-      if (thread.binding === null) throw new Error('This screen has an active binding');
-      await route.fulfill({ response, json: { ...opening, sync: { ...opening.sync, thread: { ...thread,
-        binding: { ...thread.binding, agent: { ...thread.binding.agent, name: 'Example coding agent' }, provider: { ...thread.binding.provider, name: 'Scripted example provider' } },
-        model_display: 'Large example model',
-      } } } });
-    });
+    // The thread's binding and model are named at length through the fake API, as the server would answer: the agent on the thread,
+    // and the model's entry at the provider it runs on (the page's own opening comes joined to its session, so it is read outside the page).
+    const login = await fetch(`${DOUBLE}/api/v1/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: PEOPLE.ada.login, password: PEOPLE.ada.password }) });
+    const authorized = { headers: { Authorization: `Bearer ${((await login.json()) as { access_token: string }).access_token}` } };
+    const { sync: { thread: held } } = await (await fetch(`${DOUBLE}/api/v1/threads/${ACME.mainThread}/opening`, authorized)).json() as ThreadOpening;
+    if (held.binding === null) throw new Error('This screen has an active binding');
+    const listed = await (await fetch(`${DOUBLE}/api/v1/providers/${held.binding.provider.id}/models`, authorized)).json() as ProviderModel[] | { items: ProviderModel[] };
+    const entry = (Array.isArray(listed) ? listed : listed.items).find((one) => one.model_name === held.model);
+    if (entry === undefined) throw new Error('The provider lists the thread\'s model');
+    const named = await fetch(`${DOUBLE}/__double/model/entry`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model_name: entry.model_name, display_name: 'Large example model', parameters: entry.parameters }) });
+    expect(named.ok).toBe(true);
+    await emit(ACME.mainThread, { thread: { binding: { ...held.binding, agent: { ...held.binding.agent, name: 'Example coding agent' } }, model_display: 'Large example model' } });
     await page.goto(`/thread/${ACME.mainThread}`);
     const thread = page.locator('[data-screen="thread"]'), controls = thread.locator('[data-composer-controls]');
     const disclosure = thread.locator('summary').filter({ hasText: t('regionalGateways.toolConnection') });
@@ -45,14 +48,15 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     await noOverlap(); await disclosure.click(); await expect(disclosure.locator('..')).toHaveAttribute('open', '');
     await noOverlap(); await thread.evaluate((element) => { element.scrollTop = 0; }); await noOverlap();
     await disclosure.click(); await noOverlap();
-    await expect(controls.getByText('Example coding agent', { exact: true })).toBeVisible();
-    await expect(controls.getByText('Scripted example provider', { exact: true })).toBeVisible();
-    await expect(controls.locator('[data-model-name]')).toHaveText('Large example model');
+    // The row names the agent and the model; the provider is said in the lists the two open (the agent's under "Does not work with …", the model's by its group).
+    await expect(controls.getByRole('button', { name: 'Agent: Example coding agent', exact: true })).toBeVisible();
+    await expect(controls.getByRole('button', { name: 'Model: Large example model', exact: true })).toBeVisible();
+    await expect(controls.locator('[data-composer-chip="model"]').getByText('Large example model', { exact: true })).toBeVisible();
     if (width === 400) {
       const binding = await controls.locator('[data-composer-control="agent"]').boundingBox(), model = await controls.locator('[data-composer-control="model"]').boundingBox();
       if (binding === null || model === null) throw new Error('The binding and model controls are visible');
       expect(model.y).toBeGreaterThanOrEqual(binding.y + binding.height - 1);
-      for (const name of ['Example coding agent', 'Scripted example provider', 'Large example model']) {
+      for (const name of ['Example coding agent', 'Large example model']) {
         const label = controls.getByText(name, { exact: true });
         expect(await label.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
       }

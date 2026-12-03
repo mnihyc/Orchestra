@@ -1,0 +1,17 @@
+web typecheck
+web lint
+web-e2e tests/e2e/model.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/model.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/change.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/combobox-room.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/change-controls.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/change.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/card-pointer.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/release-web.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-controls.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/failed-environment-recovery.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/walk-thread-layout.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/walk-settings.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/screen-review2.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/day100.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/ffix-start.spec.ts --retries=0 --reporter=line

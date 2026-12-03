@@ -15,7 +15,7 @@ import { useStore } from 'zustand';
 
 import { applyChanges, type Change, followWith, people, resourceChanges, threadMcpChanges, threadRowChanges, treeChanges, userEventChanges } from '@/api/acts';
 import { feedSequences, record } from '@/api/cache';
-import { client } from '@/api/client';
+import { client, serverAnswers } from '@/api/client';
 import { capturePeopleHint } from '@/api/peopleChanges';
 import { scheduledReads } from '@/api/readScheduler';
 import { admittedOrOffline, dispatchPersonalEvent, followPersonalSource, retakePersonalBaseline, retirePersonalEvents } from '@/realtime/personalSource';
@@ -26,6 +26,7 @@ import { adoptDocumentSummaryOpening } from '@/api/summarySnapshots';
 import { summaryReaderKey } from '@/api/summaryReader';
 import { fetchNotifications, fetchSummary } from '@/api/notifications';
 import { queryClient } from '@/api/query';
+import { sayDeleted } from '@/api/shortcuts';
 import { wantedResourceFeeds } from '@/realtime/resourceWants';
 import { sessionsQuery } from '@/api/users';
 import { fetchItem, parametersQuery } from '@/api/threads';
@@ -39,7 +40,7 @@ import { type DocumentRows, documentStateNow, documentWriter } from '@/realtime/
 import { useViewReadsReady } from '@/features/workbench/KeptQueries';
 import { useKeptModel } from '@/features/workbench/KeptModels';
 import { useViewShown } from '@/features/workbench/viewOpening';
-import { setGapHandler, threadReadOnly, threadViewOf, threadWriter } from '@/realtime/stores/thread';
+import { setGapHandler, tellThreadsReturned, threadReadOnly, threadsClosedIn, threadViewOf, threadWriter } from '@/realtime/stores/thread';
 import { treeWriter, useTreeStore } from '@/realtime/stores/tree';
 import { type Counters, onUserEvent, tellUserEvent, useUserStore, userWriter } from '@/realtime/stores/user';
 import { outsideQuery } from '@/api/away';
@@ -54,11 +55,16 @@ export const socket = createRealtimeSocket({
   renew: client.renew,
   // The session is over on the server: asking for a token finds that out, and the page follows.
   onSuspended: () => void client.renew().catch(() => undefined),
+  // While the line is down, the API's health address says when the server answers again.
+  probe: serverAnswers,
 });
 
-const hierarchy=createHierarchyFeeds(socket,(org,rows)=>{
+const hierarchy=createHierarchyFeeds(socket,(org,rows,parent)=>{
   const held=useTreeStore.getState().byOrg.get(org);
-  if(held?.loaded===true)settle(treeChanges(held.nodes,rows));
+  if(held?.loaded!==true)return;
+  // What the open branch held that its page has no more: moved, deleted, or no longer the reader's to see.
+  const now=new Set(rows.map((row)=>row.id));
+  settle(treeChanges(held.nodes,rows,[...held.branches?.get(parent)?.rows??[]].filter((id)=>!now.has(id))));
 });
 
 // A wait that only the live connection can end reads again by itself, and reads more often while the connection is not up.
@@ -334,6 +340,17 @@ function tellVisible(threadId: string): void {
   socket.visible(`thread:${threadId}`, on);
 }
 
+/**
+ * Whether a frame of a thread changed what is held of how it runs (its settings, and the composer's facts read from
+ * them): its model, its effort or its session changed, a setting was recorded in its history, or a block cleared.
+ * A block clears when something it depended on was mended, a place's setting say, which leaves no line in the thread;
+ * the composer's tool access line, read before the block, would otherwise keep saying what no longer holds.
+ */
+export function choicesChanged(earlier: Thread, now: Thread, settingRecorded: boolean): boolean {
+  return now.model !== earlier.model || now.effort !== earlier.effort || now.execution_revision !== earlier.execution_revision
+    || settingRecorded || earlier.state === 'blocked' && now.state !== 'blocked';
+}
+
 function takeThreadRows(threadId: ThreadReadTarget, data: ThreadFeedData, reset: boolean): void {
   const before = applyThreadFeedRows(threadId, data, reset);
   if (before === null) return;
@@ -351,12 +368,10 @@ function takeThreadRows(threadId: ThreadReadTarget, data: ThreadFeedData, reset:
   const now = current.thread;
   // Current workbench tabs have their own read keys and share the native choice readers.
   if (earlier !== null && now !== null && !threadReadOnly(current) && current.read?.projection?.follows_active !== false) {
-    const modelChanged = now.model !== earlier.model || now.effort !== earlier.effort
-      || now.execution_revision !== earlier.execution_revision;
     const settingRecorded = !reset && data.items?.some((item) =>
       item.kind === 'marker' && (item.payload.marker === 'setting_changed' || item.payload.marker === 'model_changed')
-      && !before.items.has(item.id) && current.items.has(item.id));
-    if (modelChanged || settingRecorded) chosen.push(...threadRowChanges(now.id));
+      && !before.items.has(item.id) && current.items.has(item.id)) === true;
+    if (choicesChanged(earlier, now, settingRecorded)) chosen.push(...threadRowChanges(now.id));
     const observed = data.items?.filter((item) => current.items.get(item.id) !== before.items.get(item.id)
       && current.items.get(item.id)?.seq_updated === item.seq_updated) ?? [];
     chosen.push(...threadMcpChanges(now, earlier, observed));
@@ -767,6 +782,16 @@ followWith({
   thread: (id) => refreshThread(id),
   document: (id) => refreshDocument(id),
   counters: () => refreshCounters(),
+  // What the reader deleted leaves the left bar at once, with what lies under it, and every shortcut to them says so.
+  placeDeleted: (id) => sayDeleted(queryClient, new Set([id, ...treeWriter.drop(id)])),
+  placeRestored: (id) => {
+    // What it holds is back in the left bar now, read again rather than waited for from the live connection; and a thread
+    // that said "Thread unavailable" because its place was deleted shows the thread again.
+    for (const orgId of useTreeStore.getState().byOrg.keys()) feeds.refresh(treeKey(orgId));
+    const closed = threadsClosedIn(id);
+    for (const ref of closed) reloadThread(ref);
+    tellThreadsReturned(new Set(closed.map((ref) => threadReadTarget(ref).threadId)));
+  },
 });
 
 // ---------------------------------------------------------------- the feeds of the resources on screen
