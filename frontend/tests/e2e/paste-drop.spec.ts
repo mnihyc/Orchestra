@@ -59,7 +59,8 @@ async function uploads(page: Page, holdNative = false) {
     }
     expect(upload.bytes.length).toBe(upload.size);
     const blob = createHash('sha256').update(upload.bytes).digest('hex'); blobs.set(blob, upload);
-    await route.fulfill({ json: { blob, size: upload.size, name: upload.name, media_type: upload.media_type } });
+    // A completed upload is answered as ready with its file (UploadSessionCompletion); a verifying one would name when to ask again.
+    await route.fulfill({ json: { state: 'ready', file: { blob, size: upload.size, name: upload.name, media_type: upload.media_type } } });
   });
   await page.route(`**/api/v1/threads/${MAIN}/attachments`, async (route) => {
     const body = route.request().postDataJSON() as { blob: string; name: string; replace?: string };

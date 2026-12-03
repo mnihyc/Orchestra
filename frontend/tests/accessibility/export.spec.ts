@@ -22,7 +22,7 @@ async function openFor(page: Page, place: string): Promise<void> {
   await page.getByRole('button', { name: `Actions for ${place}` }).first().click();
   await page.getByRole('menuitem', { name: 'Export…' }).click();
   await expect(dialog(page).getByRole('treeitem').first()).toBeVisible();
-  await expect(dialog(page).locator('#export-plan')).toContainText(/allowed here|Nothing|allows no/);
+  await expect(dialog(page).locator('#export-plan')).toContainText(/allowed here|Nothing|does not allow export/);
 }
 
 test('the dialog of a thread, with its choices and its refusal of a turn that is none', async ({ page }) => {
@@ -70,7 +70,7 @@ test('the dialog of a place past what it allows, and one that allows nothing', a
 
   await steer('/limits', { max_bytes: 0 });
   await openFor(page, 'Shop');
-  await expect(dialog(page).locator('#export-plan')).toContainText('allows no export');
+  await expect(dialog(page).locator('#export-plan')).toContainText('This place does not allow export. Ask whoever manages it.');
   await expectAccessibleSettled(page, '[role="dialog"]');
 });
 
