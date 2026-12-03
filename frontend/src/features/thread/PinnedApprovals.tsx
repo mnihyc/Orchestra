@@ -1,16 +1,18 @@
-/** Waiting decisions use their ordinary cards once, immediately above this screen's composer. */
+/** The oldest waiting decision is one compact card immediately above this screen's composer; the others wait behind it, one at a time. */
 import { useQueries } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { client } from '@/api/client';
 import { approvalQuery } from '@/api/approvals';
 import { approvalAtItem } from '@/features/approvals/current';
-import { NOT_PICKING, TimelineContextValue, type TimelineContext } from '@/features/timeline/context';
+import { NOT_PICKING, SHOW_WAITING_APPROVAL, TimelineContextValue, type TimelineContext } from '@/features/timeline/context';
 import { ApprovalCard } from '@/features/timeline/items/Approval';
 import { useTimelinePreferences } from '@/features/timeline/preferences';
 import type { Item, Thread } from '@/generated/api-types';
 import { holds } from '@/lib/permissions';
+import { IconButton } from '@/ui/IconButton';
 import { useSocketStatus } from '@/realtime/live';
 import { threadKeepsContent, threadReadOnly, threadRowFrame, useThreadPart } from '@/realtime/stores/thread';
 
@@ -29,7 +31,6 @@ export function PinnedApprovals({ threadId }: { threadId: string }) {
 }
 
 function WaitingDecisions({ thread, threadId, items, fresh }: { thread: Thread; threadId: string; items: ApprovalItem[]; fresh: boolean }) {
-  const { t } = useTranslation();
   const preferences = useTimelinePreferences(threadId);
   const socket = useSocketStatus();
   const meId = useStore(client.session, (state) => state.userId);
@@ -40,8 +41,55 @@ function WaitingDecisions({ thread, threadId, items, fresh }: { thread: Thread; 
     layout: preferences.layout, setLayout: preferences.setLayout, meId,
     canInteract: holds(thread.access, 'thread.interact'), canManage: holds(thread.access, 'thread.manage'),
     live: socket.phase === 'ready' && fresh, readOnly: false, lit: null, selection: NOT_PICKING };
-  return <TimelineContextValue.Provider value={context}><section aria-label={t('thread.pinnedApprovals')} className="flex min-w-0 flex-col gap-2" data-pinned-approvals>
-    <h2 className="sr-only">{t('approvals.barWaiting', { count: pending.length })}</h2>
-    {pending.map((item) => <div key={item.id} tabIndex={-1} data-pinned-approval={item.id}><ApprovalCard item={item} pinned /></div>)}
-  </section></TimelineContextValue.Provider>;
+  return <TimelineContextValue.Provider value={context}><Docked items={pending} /></TimelineContextValue.Provider>;
+}
+
+/** What the card may take of the conversation area: about two fifths of it, and never less than the answers and a few lines. */
+const SHARE_OF_CONVERSATION = 0.4;
+const LEAST_ROOM_PX = 240;
+
+function Docked({ items }: { items: ApprovalItem[] }) {
+  const { t } = useTranslation();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const frame = useRef<HTMLElement>(null);
+  const found = items.findIndex((item) => item.id === chosen);
+  const index = found < 0 ? 0 : found;
+  const item = items[index] ?? items[0];
+  // The conversation keeps what the card does not take: the card's share is read from the room both have together.
+  useEffect(() => {
+    const card = frame.current;
+    const area = card?.closest<HTMLElement>('[data-screen="thread"]')?.querySelector<HTMLElement>('[data-scroll-area]');
+    if (card === null || area === null || area === undefined || typeof ResizeObserver === 'undefined') return;
+    const fit = () => {
+      const room = area.clientHeight + card.offsetHeight;
+      if (room > 0) card.style.setProperty('--approval-max-height', `${Math.max(Math.round(room * SHARE_OF_CONVERSATION), LEAST_ROOM_PX)}px`);
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(area);
+    watch.observe(card);
+    return () => watch.disconnect();
+  }, []);
+  useEffect(() => {
+    const screen = frame.current?.closest('[data-screen="thread"]');
+    if (screen === null || screen === undefined) return;
+    const show = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      setChosen(id);
+      requestAnimationFrame(() => frame.current?.querySelector<HTMLElement>(`[data-pinned-approval="${CSS.escape(id)}"]`)?.focus());
+    };
+    screen.addEventListener(SHOW_WAITING_APPROVAL, show);
+    return () => screen.removeEventListener(SHOW_WAITING_APPROVAL, show);
+  }, []);
+  if (item === undefined) return null;
+  const step = (by: number) => setChosen(items[(index + by + items.length) % items.length]?.id ?? null);
+  const pager = items.length < 2 ? undefined : <span className="flex shrink-0 items-center gap-0.5" data-approval-pager>
+    <IconButton size="sm" icon={<ChevronLeft aria-hidden />} label={t('approvals.previous')} onClick={() => step(-1)} />
+    <span className="text-xs tabular-nums text-text-muted" aria-live="polite">{t('approvals.place', { at: index + 1, total: items.length })}</span>
+    <IconButton size="sm" icon={<ChevronRight aria-hidden />} label={t('approvals.next')} onClick={() => step(1)} />
+  </span>;
+  return <section ref={frame} aria-label={t('thread.pinnedApprovals')} className="flex min-w-0 flex-col" data-pinned-approvals>
+    <h2 className="sr-only">{t('approvals.barWaiting', { count: items.length })}</h2>
+    <div key={item.id} tabIndex={-1} className="flex min-h-0 flex-col" data-pinned-approval={item.id}><ApprovalCard item={item} pinned {...(pager === undefined ? {} : { pager })} /></div>
+  </section>;
 }

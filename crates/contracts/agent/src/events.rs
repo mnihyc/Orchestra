@@ -415,28 +415,34 @@ pub enum ToolPayload {
     /// A command of a shell.
     Command {
         /// The command line.
+        #[schemars(extend("x-native-private" = true))]
         command: String,
         /// Where it ran.
+        #[schemars(extend("x-native-private" = true))]
         cwd: String,
         /// How it ended; `null` while it runs.
         exit_code: Option<i64>,
         /// What it printed.
         output: OutputRef,
         /// Its process, where the harness names one.
+        #[schemars(extend("x-native-private" = true))]
         process_id: Option<String>,
         /// Whether the harness left it running and went on.
         background: bool,
         /// What it was for, where the harness says.
+        #[schemars(extend("x-native-private" = true))]
         actions: Vec<CommandAction>,
     },
     /// A change of files.
     FileChange {
         /// The changes.
+        #[schemars(extend("x-native-private" = true))]
         changes: Vec<FileChange>,
     },
     /// A read of a file.
     FileRead {
         /// The file's path: relative to the thread's directory where it lies in it, else absolute.
+        #[schemars(extend("x-native-private" = true))]
         path: String,
         /// The first line read.
         start_line: Option<i64>,
@@ -445,8 +451,10 @@ pub enum ToolPayload {
         /// How many lines the file has.
         total_lines: Option<i64>,
         /// What the agent was given: the text, or for an image its type.
+        #[schemars(extend("x-native-private" = true))]
         content: OutputRef,
         /// The type of what was read, for an image.
+        #[schemars(extend("x-native-private" = true))]
         media_type: Option<String>,
     },
     /// A search in files.
@@ -454,10 +462,13 @@ pub enum ToolPayload {
         /// What the search looks at.
         mode: FileSearchMode,
         /// The pattern.
+        #[schemars(extend("x-native-private" = true))]
         query: String,
         /// Under which directory.
+        #[schemars(extend("x-native-private" = true))]
         path: Option<String>,
         /// The first [`FILE_SEARCH_MAX_MATCHES`] matches.
+        #[schemars(extend("x-native-private" = true))]
         matches: Vec<FileSearchMatch>,
         /// How many there were.
         total: Option<i64>,
@@ -467,35 +478,45 @@ pub enum ToolPayload {
     /// A call of a tool of an MCP server.
     Mcp {
         /// The server.
+        #[schemars(extend("x-native-private" = true))]
         server: String,
         /// The tool.
+        #[schemars(extend("x-native-private" = true))]
         tool: String,
         /// What it was called with.
+        #[schemars(extend("x-native-private" = true))]
         arguments: Json,
         /// What it returned.
+        #[schemars(extend("x-native-private" = true))]
         result: Option<Json>,
         /// What went wrong.
+        #[schemars(extend("x-native-private" = true))]
         error: Option<String>,
     },
     /// A search of the web.
     WebSearch {
         /// The reported operation, absent on legacy search rows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(extend("x-native-private" = true))]
         action: Option<WebAction>,
         /// What was searched for.
+        #[schemars(extend("x-native-private" = true))]
         query: String,
         /// What was found.
+        #[schemars(extend("x-native-private" = true))]
         results: Vec<WebSearchResult>,
     },
     /// A fetch of a page.
     WebFetch {
         /// The address.
+        #[schemars(extend("x-native-private" = true))]
         url: String,
         /// The page's title.
         title: Option<String>,
         /// The HTTP status.
         status: Option<u16>,
         /// What came back.
+        #[schemars(extend("x-native-private" = true))]
         content: OutputRef,
     },
     /// An image that the agent looked at or made.
@@ -503,8 +524,10 @@ pub enum ToolPayload {
         /// The image, by its hash.
         blob: Hash,
         /// Its type.
+        #[schemars(extend("x-native-private" = true))]
         media_type: String,
         /// Its name.
+        #[schemars(extend("x-native-private" = true))]
         name: Option<String>,
         /// What it shows.
         caption: Option<String>,
@@ -515,8 +538,10 @@ pub enum ToolPayload {
     /// Work handed to a sub-agent.
     Subagent {
         /// The stream of the sub-agent's own items: `sub:<id>`.
+        #[schemars(extend("x-native-reference" = true))]
         child_stream: String,
         /// Its name.
+        #[schemars(extend("x-native-private" = true))]
         name: Option<String>,
         /// Its role.
         role: Option<String>,
@@ -531,10 +556,13 @@ pub enum ToolPayload {
     /// A tool that Orch itself gives the agent.
     Orch {
         /// Which.
+        #[schemars(extend("x-native-private" = true))]
         tool: OrchTool,
         /// What it was called with.
+        #[schemars(extend("x-native-private" = true))]
         arguments: Json,
         /// What it returned.
+        #[schemars(extend("x-native-private" = true))]
         result: Option<Json>,
         /// Structured refusal facts carried by the native result.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -543,10 +571,13 @@ pub enum ToolPayload {
     /// Anything the adapter does not recognise, kept whole.
     Other {
         /// The tool's name.
+        #[schemars(extend("x-native-private" = true))]
         name: String,
         /// What it was called with.
+        #[schemars(extend("x-native-private" = true))]
         arguments: Option<Json>,
         /// What it returned.
+        #[schemars(extend("x-native-private" = true))]
         result: Option<Json>,
     },
 }
@@ -926,6 +957,7 @@ pub struct QuestionOption {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Question {
     /// Its id, which the answers name.
+    #[schemars(extend("x-native-reference" = true))]
     pub id: String,
     /// A heading.
     pub header: String,

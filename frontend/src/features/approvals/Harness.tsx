@@ -35,15 +35,15 @@ import { Textarea } from '@/ui/Textarea';
 
 export type HarnessApproval = Extract<Approval, { kind: 'harness' }>;
 
-/** The request, in full. */
-export function RequestBody({ request }: { request: HarnessRequest }) {
+/** The request, in full. `compact`: where it runs is said on the line above it, not again under it. */
+export function RequestBody({ request, compact = false }: { request: HarnessRequest; compact?: boolean }) {
   const { t } = useTranslation();
   switch (request.request_kind) {
     case 'command':
       return (
         <div className="flex flex-col gap-2">
           <CodeBlock code={request.detail.command} lang="sh" />
-          <p className="text-sm text-text-muted">{t('approvals.in', { directory: request.detail.cwd })}</p>
+          {!compact && <p className="text-sm text-text-muted">{t('approvals.in', { directory: request.detail.cwd })}</p>}
           {request.detail.reason !== null && request.detail.reason !== '' && <p className="text-sm text-text-muted">{request.detail.reason}</p>}
         </div>
       );
@@ -298,7 +298,7 @@ export function matcherWords(matcher: ApprovalMatcher, t: TFunction): string {
 /** One button for each option the harness offers, in the order it gave them. A refusal whose words the agent reads
  * opens one line for them in place: the agent is told what to do instead. Escape there goes back to the buttons and
  * never denies. */
-export function OptionButtons({ options, disabled, pressed, reason, onChoose, target }: { target?: string; options: readonly ApprovalOption[]; disabled: boolean; pressed: string | null; reason?: string | undefined; onChoose: (option: ApprovalOption, note?: string) => void }) {
+export function OptionButtons({ options, disabled, pressed, reason, onChoose, target, compact = false }: { target?: string; compact?: boolean; options: readonly ApprovalOption[]; disabled: boolean; pressed: string | null; reason?: string | undefined; onChoose: (option: ApprovalOption, note?: string) => void }) {
   const { t } = useTranslation();
   const [noting, setNoting] = useState<ApprovalOption | null>(null);
   const [words, setWords] = useState('');
@@ -321,20 +321,20 @@ export function OptionButtons({ options, disabled, pressed, reason, onChoose, ta
   }
   return (
     <div className="flex flex-col gap-2">
-      {rules.map((rule) => (
+      {!compact && rules.map((rule) => (
         <p key={matcherWords(rule, t)} className="font-mono text-xs wrap-anywhere text-text-muted" data-approval-rule>
           {matcherWords(rule, t)}
         </p>
       ))}
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2" data-approval-answers>
       {offered.map((option) => (
         <Button
           key={option.id}
           action={option.style === 'deny' ? 'deny' : 'allow'}
           aria-label={target === undefined ? optionWords(option, t) : `${optionWords(option, t)} · ${target}`}
-          title={target === undefined ? optionWords(option, t) : `${optionWords(option, t)} · ${target}`}
+          title={compact && option.scope === 'thread' && option.rule !== null ? `${optionWords(option, t)} · ${matcherWords(option.rule, t)}` : target === undefined ? optionWords(option, t) : `${optionWords(option, t)} · ${target}`}
           variant={option.style === 'deny' ? 'danger-ghost' : 'secondary'}
-          size="md"
+          size={compact ? 'sm' : 'md'}
           pending={pressed === option.label}
           disabled={disabled}
           reason={reason}
@@ -344,7 +344,7 @@ export function OptionButtons({ options, disabled, pressed, reason, onChoose, ta
         </Button>
       ))}
       {noted !== undefined && (
-        <Button variant="ghost" size="md" disabled={disabled} reason={reason} onClick={() => { setWords(''); setNoting(noted); }}>
+        <Button variant="ghost" size={compact ? 'sm' : 'md'} disabled={disabled} reason={reason} onClick={() => { setWords(''); setNoting(noted); }}>
           {t('approvals.denyWithNote')}
         </Button>
       )}
