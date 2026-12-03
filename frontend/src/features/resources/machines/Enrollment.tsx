@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { createHostToken, createMachineToken, hostKey, machineEnrollmentInfoQuery, machineKey } from '@/api/resources';
-import { enrollmentProgressQuery } from '@/api/enrollment';
+import { ENROLLMENT_READ_AGAIN_MS, enrollmentProgressQuery } from '@/api/enrollment';
 import { InstallationGateway } from '@/features/gateways/InstallationGateway';
 import { applyRow } from '@/api/cache';
 import { onUserEvent } from '@/realtime/stores/user';
@@ -50,14 +50,30 @@ function installerWord(value: string, os: MachineOs): string {
 
 /** Commands already contain the exact choices authenticated by their token. */
 export interface InstallOptions {foreground:boolean;instance:string;node:boolean;gateway?:string;name?:string}
+
+/** The connector's data directory as the installer places it, as one word of the system's shell. */
+function dataDirectory(os: MachineOs, options: Pick<InstallOptions, 'instance'>): string {
+  const instance=/^[a-zA-Z0-9_-]+$/u.test(options.instance)?options.instance:'';
+  const root=os==='macos'?'$HOME/Library/Application Support/Orch/connector':'${XDG_DATA_HOME:-$HOME/.local/share}/orch-connector';
+  return os==='windows'?`(Join-Path $env:LOCALAPPDATA 'Orch/connector${instance===''?'':`/instances/${instance}`}')`
+    :'"'+root+(instance===''?'':'/instances/'+instance)+'"';
+}
+
+/** What starts an installed and enrolled connector (or Node) in the foreground: the installer's own last line when it placed
+ * no service, and the end of the install command when Foreground is chosen. */
+export function startCommand(os: MachineOs, options: Pick<InstallOptions, 'instance' | 'node'>): string {
+  if (options.node) return '/usr/local/bin/orch-node --config /etc/orch/orch.toml run';
+  const data = dataDirectory(os, options);
+  return os === 'windows' ? `& (Join-Path $env:LOCALAPPDATA 'Orch/orch-connector.exe') --data-dir ${data} run`
+    : `"$HOME/.local/bin/orch-connector" --data-dir ${data} run`;
+}
+
 export function commandFor(token: EnrollmentToken, os: MachineOs,options?:InstallOptions): string {
   let command=token.commands[os];
   if(options===undefined) return command;
   if(options.node && os!=='linux') return command;
   const instance=/^[a-zA-Z0-9_-]+$/u.test(options.instance)?options.instance:'';
-  const root=os==='macos'?'$HOME/Library/Application Support/Orch/connector':'${XDG_DATA_HOME:-$HOME/.local/share}/orch-connector';
-  const data=os==='windows'?`(Join-Path $env:LOCALAPPDATA 'Orch/connector${instance===''?'':`/instances/${instance}`}')`
-    :'"'+root+(instance===''?'':'/instances/'+instance)+'"';
+  const data=dataDirectory(os, options);
   if(options.foreground) command+=os==='windows'?' -NoService':' --no-service';
   if(!options.node && instance!=='') command+=(os==='windows'?' -DataDir ':' --data-dir ')+data;
   if(options.gateway!==undefined) {
@@ -73,11 +89,7 @@ export function commandFor(token: EnrollmentToken, os: MachineOs,options?:Instal
   }
   // --no-service remains an install-only switch for scripts. The screen's Foreground choice
   // completes the workflow in this same command, without requiring a second manual step.
-  if(options.foreground) {
-    if(options.node) command+=' && /usr/local/bin/orch-node --config /etc/orch/orch.toml run';
-    else if(os==='windows') command+=`; if ($?) { & (Join-Path $env:LOCALAPPDATA 'Orch/orch-connector.exe') --data-dir ${data} run }`;
-    else command+=' && "$HOME/.local/bin/orch-connector" --data-dir '+data+' run';
-  }
+  if(options.foreground) command+=os==='windows' && !options.node?`; if ($?) { ${startCommand(os, options)} }`:` && ${startCommand(os, options)}`;
   return command;
 }
 
@@ -168,6 +180,14 @@ export function AddMachineDialog({ onClose,initialKind='connector' }: { onClose:
   const registering=purpose==='subscription' && machine?.online===true?machine.id:null;
   const minutesLeft = expiresAt === null || expiresAt <= now ? 0 : Math.max(1, Math.floor((expiresAt - now) / MINUTE_MS));
   const failure = make.isError && JSON.stringify(make.variables) === stamp ? make.error : undefined;
+  // Until its machine is online the dialog reads its progress again a few seconds apart, on a clock of its own: the one
+  // live notice can be lost (see ENROLLMENT_READ_AGAIN_MS), and a query's own interval starts over at every change of the
+  // progress, each row of the machine it follows included, so it could put the read off for as long as they keep coming.
+  useEffect(() => {
+    if (receipt === undefined || connected || expired) return;
+    const timer = setInterval(() => { void refetchProgress({ cancelRefetch: false }); }, ENROLLMENT_READ_AGAIN_MS);
+    return () => clearInterval(timer);
+  }, [receipt, connected, expired, refetchProgress]);
 
   useEffect(() => {
     if (arrived === undefined || !connected || opened.current) return;
@@ -243,6 +263,9 @@ export function AddMachineDialog({ onClose,initialKind='connector' }: { onClose:
       {!valid && <p className="text-sm text-text-muted">{subscriptionIssue ?? t(node?'machines.add.chooseHome':'machines.add.chooseRole')}</p>}
       {arrived !== undefined && !connected && <InlineAlert tone="info" title={t('machines.add.arrived', { name: arrived.name })}>
         {t('machines.add.waiting')}
+        {/* A service starts it by itself; where the installer could place none, it says to start it, and so does this. */}
+        {!foreground && <span className="mt-2 flex flex-col gap-1">{t('machines.add.startIt')}
+          <CommandBox command={startCommand(node ? 'linux' : os, install)} label={t('machines.add.copy')} /></span>}
       </InlineAlert>}
     </div>
   </Dialog>;
