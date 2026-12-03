@@ -8,7 +8,7 @@ import { change, openBlocked, wizard } from './change-support.ts';
 import { dropdownShown, expectRoomKept } from './dropdown-geometry.ts';
 import { PEOPLE, scenario, signIn } from './support.ts';
 
-const api = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/api/v1`;
+const api = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/api/v1`;
 const SCREENS = [[1440, 900], [1440, 600], [400, 900], [400, 600]] as const;
 
 /** The screen as it stands, kept beside the case's output for a person to look at. */
@@ -81,7 +81,7 @@ for (const [width, height] of SCREENS) {
       expect(made.status()).toBe(200);
     }
     const providers = await request.get(`${api}/admin/identity-providers`, { headers });
-    const provider = ((await providers.json()) as IdentityProvider[])[0];
+    const provider = ((await providers.json()) as { items: IdentityProvider[] }).items[0];
     if (provider === undefined) throw new Error('The normal native fixture has no IDP to edit');
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: 'reduce' });
