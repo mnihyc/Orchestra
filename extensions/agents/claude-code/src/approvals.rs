@@ -16,6 +16,7 @@ use orch_agent_contract::events::{
     ApprovalMatcher, ApprovalOption, ApprovalRequested, HarnessRequest, HarnessRequestDetail,
     HarnessRequestKind, OptionScope, OptionStyle, Question, QuestionOption,
 };
+use orch_agent_contract::rules::{command_matcher, file_changes_matcher, prefix_words};
 use orch_agent_contract::session::{ApprovalDecision, TurnId};
 use orch_types::Json;
 use serde_json::json;
@@ -257,7 +258,7 @@ impl PermissionAsk {
                         _ => Vec::new(),
                     };
                 (
-                    allow_or_deny(None),
+                    allow_or_deny(self.file_rule(ctx)),
                     HarnessRequestDetail::FileChange { changes, reason },
                 )
             }
@@ -354,27 +355,24 @@ impl PermissionAsk {
         }
     }
 
-    /// The rule this thread may keep for a command: the commands that begin as the harness's own "don't ask again"
-    /// suggests, where this is one simple command that begins so; otherwise exactly this command. A later request
-    /// offers the same rule only where the same holds of it, so that the rule never answers a command it was not
-    /// shown for: a second command, a redirection or an expansion makes the command one to be allowed exactly.
+    /// The rule this thread may keep for a command: the prefixes of its parts where it is made only of simple commands
+    /// (a part's prefix is the harness's own "don't ask again" suggestion for it, otherwise its first word and, for a
+    /// program of sub-commands, its second), otherwise exactly this command. A later request offers the rule it has
+    /// by the same reading, and the engine answers it when every part is one the thread allowed.
     fn command_rule(&self, ctx: &ToolContext<'_>) -> Option<ApprovalMatcher> {
-        let command = self.input.get("command").and_then(Json::as_str)?.trim();
-        if command.is_empty() {
-            return None;
-        }
-        let cwd = ctx.cwd.to_owned();
-        if let Some(words) = simple_words(command)
-            && let Some(prefix) = suggested_prefix(&self.suggestions)
-            && let Some(prefix) = simple_words(&prefix)
-            && words.starts_with(&prefix)
-        {
-            return Some(ApprovalMatcher::CommandPrefix { argv: prefix, cwd });
-        }
-        Some(ApprovalMatcher::CommandExact {
-            command: command.to_owned(),
-            cwd,
-        })
+        let command = self.input.get("command").and_then(Json::as_str)?;
+        command_matcher(command, ctx.cwd, &suggested_prefixes(&self.suggestions))
+    }
+
+    /// The rule this thread may keep for a change of files: every change inside the thread's folder; none for a file
+    /// outside it, which is allowed once only.
+    fn file_rule(&self, ctx: &ToolContext<'_>) -> Option<ApprovalMatcher> {
+        let path = self
+            .input
+            .get("file_path")
+            .or_else(|| self.input.get("notebook_path"))
+            .and_then(Json::as_str)?;
+        file_changes_matcher(ctx.directory, [path])
     }
 
     /// The rule this thread may keep for a page fetch: the host of its address, by protocol and port.
@@ -476,57 +474,10 @@ fn allow_or_deny(rule: Option<ApprovalMatcher>) -> Vec<ApprovalOption> {
     options
 }
 
-/// The words of a command that is one simple command, as the shell splits them: no second command, no redirection,
-/// no expansion, no escape and no pattern, so that what it begins with is what runs. None for anything else.
-fn simple_words(command: &str) -> Option<Vec<String>> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut in_word = false;
-    let mut quote: Option<char> = None;
-    for character in command.trim().chars() {
-        if let Some(open) = quote {
-            if character == open {
-                quote = None;
-            } else if open == '"' && matches!(character, '$' | '`' | '\\') {
-                return None;
-            } else {
-                word.push(character);
-            }
-            continue;
-        }
-        match character {
-            '\'' | '"' => {
-                quote = Some(character);
-                in_word = true;
-            }
-            ' ' | '\t' => {
-                if in_word {
-                    words.push(std::mem::take(&mut word));
-                    in_word = false;
-                }
-            }
-            ';' | '&' | '|' | '<' | '>' | '(' | ')' | '{' | '}' | '$' | '`' | '\\' | '\n'
-            | '\r' | '#' | '*' | '?' | '[' | ']' | '~' | '!' => return None,
-            _ => {
-                word.push(character);
-                in_word = true;
-            }
-        }
-    }
-    if quote.is_some() {
-        return None;
-    }
-    if in_word {
-        words.push(word);
-    }
-    // A first word that assigns a variable is not the command it runs.
-    (words.first().is_some_and(|first| !first.contains('='))).then_some(words)
-}
-
-/// The command prefix of the harness's one suggested shell rule (`find:*`, `npm run test *`); none where it suggests
-/// none, several (a command of several parts), or one without a wildcard.
-fn suggested_prefix(suggestions: &[Json]) -> Option<String> {
-    let mut found = suggestions
+/// The command prefixes of the harness's suggested shell rules (`find:*`, `npm run test *`): those with a wildcard,
+/// each as its words. A rule without one names a single command and is no prefix.
+fn suggested_prefixes(suggestions: &[Json]) -> Vec<Vec<String>> {
+    suggestions
         .iter()
         .filter(|suggestion| {
             suggestion.get("type").and_then(Json::as_str) == Some("addRules")
@@ -540,16 +491,14 @@ fn suggested_prefix(suggestions: &[Json]) -> Option<String> {
                 .flatten()
         })
         .filter(|rule| rule.get("toolName").and_then(Json::as_str) == Some("Bash"))
-        .filter_map(|rule| rule.get("ruleContent").and_then(Json::as_str));
-    let content = found.next()?;
-    if found.next().is_some() {
-        return None;
-    }
-    let prefix = content
-        .strip_suffix(":*")
-        .or_else(|| content.strip_suffix(" *"))?
-        .trim();
-    (!prefix.is_empty()).then(|| prefix.to_owned())
+        .filter_map(|rule| rule.get("ruleContent").and_then(Json::as_str))
+        .filter_map(|content| {
+            content
+                .strip_suffix(":*")
+                .or_else(|| content.strip_suffix(" *"))
+        })
+        .filter_map(|prefix| prefix_words(prefix.trim()))
+        .collect()
 }
 
 fn approval_title(ask: &PermissionAsk, family: &Family, ctx: &ToolContext<'_>) -> String {
@@ -935,13 +884,7 @@ mod tests {
             (thread.style, thread.scope),
             (OptionStyle::Allow, Some(OptionScope::Thread))
         );
-        assert_eq!(
-            thread.rule,
-            Some(ApprovalMatcher::CommandPrefix {
-                argv: vec!["find".into()],
-                cwd: "/workspace/web".into()
-            })
-        );
+        assert_eq!(thread.rule, Some(parts_rule(&[&["find"]])));
         // Choosing it allows this command; the rule is Orch's to keep, never written into the harness's settings.
         let allowed = ask
             .answer(&ApprovalDecision::Option {
@@ -966,19 +909,106 @@ mod tests {
         );
     }
 
+    fn parts_rule(prefixes: &[&[&str]]) -> ApprovalMatcher {
+        ApprovalMatcher::CommandParts {
+            prefixes: prefixes
+                .iter()
+                .map(|prefix| prefix.iter().map(|word| (*word).to_owned()).collect())
+                .collect(),
+            cwd: "/workspace/web".into(),
+        }
+    }
+
+    fn rule_of(command: &str, suggestions: Json) -> Option<ApprovalMatcher> {
+        suggested("Bash", json!({ "command": command }), suggestions)
+            .approval(new_id(), &ctx())
+            .request
+            .options
+            .into_iter()
+            .find_map(|option| option.rule)
+    }
+
     #[test]
-    fn a_command_of_several_parts_or_with_expansions_is_kept_only_exactly() {
+    fn a_command_of_simple_parts_is_kept_as_the_prefixes_of_its_parts() {
+        // The real commands of a long turn: each is asked once, and the next with another file is the same rule.
+        let node = json!([{ "type": "addRules", "behavior": "allow", "destination": "session",
+            "rules": [{ "toolName": "Bash", "ruleContent": "node --test:*" }] }]);
+        let first = rule_of(
+            "cd /work/env1/walk-demo && node --test test/slugify.test.js 2>&1 | tail -20",
+            node.clone(),
+        );
+        assert_eq!(
+            first,
+            Some(parts_rule(&[&["cd"], &["node", "--test"], &["tail"]]))
+        );
+        assert_eq!(
+            rule_of(
+                "cd /work/env1/walk-demo && node --test test/wordcount.test.js 2>&1 | tail -5",
+                node
+            ),
+            first
+        );
+        assert_eq!(
+            rule_of(
+                "cd /work/env1/walk-demo && npm test 2>&1 | tail -15; echo ---; cat package.json",
+                json!([])
+            ),
+            Some(parts_rule(&[
+                &["cat"],
+                &["cd"],
+                &["echo"],
+                &["npm", "test"],
+                &["tail"]
+            ]))
+        );
+        assert_eq!(
+            rule_of("sed -i 's#a#b#' package.json", json!([])),
+            Some(parts_rule(&[&["sed"]]))
+        );
+        // No suggestion at all: the first word.
+        assert_eq!(
+            rule_of("find . -type f", json!([])),
+            Some(parts_rule(&[&["find"]]))
+        );
+    }
+
+    #[test]
+    fn a_suggestion_serves_the_part_it_begins_and_others_do_not_change_the_rest() {
+        let several = json!([{ "type": "addRules", "behavior": "allow", "destination": "session",
+            "rules": [{ "toolName": "Bash", "ruleContent": "git status:*" },
+                      { "toolName": "Bash", "ruleContent": "git log:*" },
+                      { "toolName": "Bash", "ruleContent": "cd /x" }] }]);
+        assert_eq!(
+            rule_of("git status && git log -3 | head", several),
+            Some(parts_rule(&[
+                &["git", "log"],
+                &["git", "status"],
+                &["head"]
+            ]))
+        );
+        assert_eq!(
+            rule_of(
+                "npm run test -- --watch=false",
+                json!([{ "type": "addRules", "behavior": "allow", "destination": "localSettings",
+                         "rules": [{ "toolName": "Bash", "ruleContent": "npm run test *" }] }])
+            ),
+            Some(parts_rule(&[&["npm", "run", "test"]]))
+        );
+    }
+
+    #[test]
+    fn a_command_with_a_heredoc_a_file_redirection_or_an_expansion_is_kept_only_exactly() {
         for command in [
-            "find . -type f | xargs rm",
-            "find . -delete; rm -rf ~",
-            "find \"$HOME\" -type f",
+            "cat > src/csvjoin.js <<'EOF'\nline\nEOF",
             "find . > list.txt",
+            "find \"$HOME\" -type f",
+            "find . -name $(pwd)",
+            "(cd x && make)",
             "FIND=1 find .",
+            "find *.rs",
         ] {
-            let ask = suggested("Bash", json!({ "command": command }), find_rule());
-            let approval = ask.approval(new_id(), &ctx());
             assert_eq!(
-                approval.request.options[1].rule,
+                rule_of(command, find_rule()),
                 Some(ApprovalMatcher::CommandExact {
                     command: command.into(),
                     cwd: "/workspace/web".into()
@@ -986,39 +1016,7 @@ mod tests {
                 "{command}"
             );
         }
-        // No suggestion: exactly this command; several suggested rules: exactly this command too.
-        let bare = ask("Bash", json!({ "command": "npm test" }));
-        assert_eq!(
-            bare.approval(new_id(), &ctx()).request.options[1].rule,
-            Some(ApprovalMatcher::CommandExact {
-                command: "npm test".into(),
-                cwd: "/workspace/web".into()
-            })
-        );
-        let several = suggested(
-            "Bash",
-            json!({ "command": "git status" }),
-            json!([{ "type": "addRules", "behavior": "allow", "destination": "session",
-                     "rules": [{ "toolName": "Bash", "ruleContent": "git status:*" },
-                               { "toolName": "Bash", "ruleContent": "git log:*" }] }]),
-        );
-        assert!(matches!(
-            several.approval(new_id(), &ctx()).request.options[1].rule,
-            Some(ApprovalMatcher::CommandExact { .. })
-        ));
-        let prefix = suggested(
-            "Bash",
-            json!({ "command": "npm run test -- --watch=false" }),
-            json!([{ "type": "addRules", "behavior": "allow", "destination": "localSettings",
-                     "rules": [{ "toolName": "Bash", "ruleContent": "npm run test *" }] }]),
-        );
-        assert_eq!(
-            prefix.approval(new_id(), &ctx()).request.options[1].rule,
-            Some(ApprovalMatcher::CommandPrefix {
-                argv: vec!["npm".into(), "run".into(), "test".into()],
-                cwd: "/workspace/web".into()
-            })
-        );
+        assert_eq!(rule_of("  ", json!([])), None);
     }
 
     #[test]
@@ -1044,14 +1042,50 @@ mod tests {
                 .iter()
                 .all(|option| option.rule.is_none())
         );
-        // A change of files has no rule to keep; every refusal takes the person's words for the agent.
+        // A change of files inside the thread's folder may be kept for the folder; every refusal takes the person's
+        // words for the agent.
         let edit = ask(
             "Edit",
             json!({ "file_path": "/workspace/web/a.txt", "old_string": "one", "new_string": "two" }),
         );
         let approval = edit.approval(new_id(), &ctx());
-        assert_eq!(ids(&approval), [OPTION_ALLOW_ONCE, OPTION_DENY]);
-        assert!(approval.request.options[1].note && !approval.request.options[0].note);
+        assert_eq!(
+            ids(&approval),
+            [OPTION_ALLOW_ONCE, OPTION_ALLOW_THREAD, OPTION_DENY]
+        );
+        assert_eq!(
+            approval.request.options[1].rule,
+            Some(ApprovalMatcher::FileChanges {
+                root: "/workspace/web".into()
+            })
+        );
+        assert!(approval.request.options[2].note && !approval.request.options[0].note);
+        for (tool, input) in [
+            (
+                "Write",
+                json!({ "file_path": "/workspace/web/src/new.js", "content": "x" }),
+            ),
+            (
+                "NotebookEdit",
+                json!({ "notebook_path": "/workspace/web/n.ipynb", "new_source": "x" }),
+            ),
+        ] {
+            let asked = ask(tool, input).approval(new_id(), &ctx());
+            assert_eq!(
+                asked.request.options[1].rule,
+                Some(ApprovalMatcher::FileChanges {
+                    root: "/workspace/web".into()
+                }),
+                "{tool}"
+            );
+        }
+        // Outside the folder: once only, as before.
+        let outside = ask(
+            "Write",
+            json!({ "file_path": "/workspace/other/a.txt", "content": "x" }),
+        )
+        .approval(new_id(), &ctx());
+        assert_eq!(ids(&outside), [OPTION_ALLOW_ONCE, OPTION_DENY]);
         assert_eq!(
             edit.answer(&ApprovalDecision::Option {
                 option_id: OPTION_DENY.into(),

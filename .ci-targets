@@ -1,0 +1,4 @@
+# approval rules: web part and docs
+web typecheck
+web lint
+web test -- tests/component/approval-rule-coverage.test.tsx tests/component/approval-options-note.test.tsx tests/component/thread-approvals-docked.test.tsx tests/component/thread-approval-keyboard.test.tsx tests/component/approval-rules-state.test.tsx
