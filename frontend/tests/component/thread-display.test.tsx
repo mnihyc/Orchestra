@@ -64,9 +64,11 @@ for (const theme of ['light', 'dark'] as const) for (const width of [400, 1440])
     if (shape === undefined) throw new Error('Every state needs its own shape');
     for (const slot of ['tree', 'tab', 'header', 'chip', 'row', 'card']) {
       const element = screen.getByTestId(slot);
-      const glyph = element.querySelector(`[data-work-state="${state}"] svg, .lucide-${shape}`);
+      // The head of the thread itself says idle for a turn nobody has read yet, as for any thread that waits for a message.
+      const [named, drawn] = slot === 'header' && state === 'finished' ? ['idle', SHAPES[STATES.indexOf('idle')]] : [state, shape];
+      const glyph = element.querySelector(`[data-work-state="${named}"] svg, .lucide-${drawn}`);
       expect(glyph, slot).not.toBeNull();
-      expect(element.querySelector('svg.lucide-'+shape), slot).not.toBeNull();
+      expect(element.querySelector('svg.lucide-'+drawn), slot).not.toBeNull();
       if (slot !== 'header' && slot !== 'card') expect(within(element).getByRole('img')).toHaveAttribute('aria-label');
     }
     expect(view.container.querySelectorAll('[class~="motion-safe:animate-spin"]').length).toBe(state === 'running' ? 6 : 0);

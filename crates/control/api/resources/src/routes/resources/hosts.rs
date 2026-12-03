@@ -1366,6 +1366,9 @@ async fn runtime_views(
             .into_iter()
             .map(|(_, each)| (each.id, each))
             .collect();
+    // An environment whose place is in the Trash cannot be opened until the place is restored: its row says so.
+    let trashed =
+        orch_db::queries::resources::routes::environments_in_trash(conn, &environment_ids).await?;
     let providers: HashMap<Id, ProviderRef> = provider_refs(conn, &provider_ids, &[])
         .await?
         .into_iter()
@@ -1415,6 +1418,7 @@ async fn runtime_views(
                 environment: row
                     .environment_id
                     .and_then(|id| environments.get(&id).cloned()),
+                in_trash: row.environment_id.is_some_and(|id| trashed.contains(&id)),
                 provider: row.provider_id.and_then(|id| providers.get(&id).cloned()),
                 last_active_at: row.last_active_at.map(orch_types::Time::new),
             })
