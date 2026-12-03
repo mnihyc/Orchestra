@@ -177,7 +177,9 @@ test('Recent reports cold and warm frame reads against the shared opening goals 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await signIn(page);
   await page.goto(`/thread/${ACME.mainThread}`);
-  await expect(page.locator('[data-restore-turn]')).toHaveCount(2);
+  // The recorded conversation's two turns are drawn: each turn's Restore stands before its message and on its answer's
+  // toolbar (11a118ceae), two to a turn.
+  await expect(page.locator('[data-restore-turn]')).toHaveCount(4);
   await expect(page.locator('[data-main-area]').getByRole('heading', { name: 'Main thread', exact: true })).toBeVisible();
   const counts: Record<string, string[]> = {};
   const warmSummaries: Request[] = [];
@@ -194,7 +196,7 @@ test('Recent reports cold and warm frame reads against the shared opening goals 
     phase = `${arrangement}-cold`;
     counts[phase] = [];
     await page.reload();
-    await expect(page.locator('[data-restore-turn]')).toHaveCount(2);
+    await expect(page.locator('[data-restore-turn]')).toHaveCount(4);
     await expect(page.locator('[data-main-area]').getByRole('heading', { name: 'Main thread', exact: true })).toBeVisible();
     bar = await navigation(page, 1440);
     await expect(bar.getByRole('group', { name: 'Navigation view' }).getByRole('button', { name: arrangement === 'tree' ? 'Tree' : 'Recent', exact: true })).toHaveAttribute('aria-pressed', 'true');

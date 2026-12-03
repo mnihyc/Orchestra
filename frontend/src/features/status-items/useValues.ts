@@ -42,7 +42,7 @@ export function useStatusValues(threadId: string, place: StatusPlace, activeLabe
   const sample = useResourceSample(environmentId, mayWatch);
   const hostId = environment.data?.host?.id ?? '';
   const host = useQuery({ ...hostQuery(hostId), enabled: hostNeeded && hostId !== '' });
-  const now = useRunningClock(turn !== null && thread?.state === 'running' && selected.some((entry) => entry.id === 'speed' || entry.id === 'elapsed'));
+  const now = useRunningClock(turn !== null && (thread?.state === 'running' || thread?.state === 'waiting_approval') && selected.some((entry) => entry.id === 'speed' || entry.id === 'elapsed'));
   if (thread === null) return [];
   const context: StatusContext = { ...format, t, now, thread, turn, outputCounts, tokenEstimate, provider: provider.data ?? supplied, environment: environment.data, sample, host: host.data, activeLabel, stopping };
   return selected.flatMap((entry) => {

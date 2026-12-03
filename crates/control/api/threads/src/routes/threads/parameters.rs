@@ -738,14 +738,11 @@ pub(super) async fn parameters_in(
             .app
             .engine
             .approval_choices_with_binding(
-                conn,
-                environment_id,
                 descriptor,
                 &settings.allowed_modes,
                 &review_models,
                 review_binding,
             )
-            .await
             .map_err(ApiError::internal)?,
         _ => Vec::new(),
     };
