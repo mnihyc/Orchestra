@@ -1,0 +1,13 @@
+# approval rules, whole head
+fmt
+clippy
+contracts
+test -p orch-agent-contract --lib
+test -p orch-agent-contract --test api_copies
+test -p orch-adapter-claude-code --lib
+test -p orch-adapter-codex --lib
+test -p orch-engine --lib -- approval_rules
+test -p orch-engine --test approval_rules
+web typecheck
+web lint
+web test -- tests/component/approval-rule-coverage.test.tsx tests/component/approval-options-note.test.tsx tests/component/thread-approvals-docked.test.tsx tests/component/thread-approval-keyboard.test.tsx tests/component/approval-rules-state.test.tsx
