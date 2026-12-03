@@ -97,7 +97,7 @@ function RequestedDialog({ current, open, hide }: { current: NodeDialog; open: b
     case 'join':
       return <JoinDialog {...shared} />;
     case 'new-thread':
-      return <NewThreadDialog parent={current.parent} open={shared.open} onClose={shared.onClose} />;
+      return <NewThreadDialog parent={current.parent} open={shared.open} onClose={shared.onClose} {...(current.environment === undefined ? {} : { environment: current.environment })} />;
     case 'new-document':
       return <NewDocumentDialog parent={current.parent} {...shared} />;
     case 'rename':
