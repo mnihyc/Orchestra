@@ -65,7 +65,7 @@ impl ModelsSource for Endpoints {
 }
 
 /// Catalogue mappings fill missing declarations, preserving actual supplied support and its source.
-fn enrich_with_catalogue(
+pub fn enrich_with_catalogue(
     suggestion: &mut ModelSuggestion,
     protocol: &str,
     projected: orch_provider_contract::capabilities::EndpointProjection,

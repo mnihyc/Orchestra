@@ -116228,6 +116228,13 @@
             ],
             "description": "The target as its reader sees it now; absent unless the target is open to them."
           },
+          "last_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a deleted target: the name it had when it was deleted, given only to a reader who would find it by that name\nin the trash where it lies; it opens nothing and grants nothing."
+          },
           "org_id": {
             "type": [
               "string",
@@ -118959,7 +118966,7 @@
               "string",
               "null"
             ],
-            "description": "The secret, in the first answer only; `null` when the same creation is asked again with its key,\nsince no secret is kept to be given twice. The canonical encoding is\nopat_<lowercase hyphenated key UUID>_<43 base64url secret characters><6 Base62 CRC32 digits>.",
+            "description": "The secret, in the first answer only; `null` when the same creation is asked again with its key,\nsince no secret is kept to be given twice. The canonical encoding is\n`opat_<lowercase hyphenated key UUID>_<43 base64url secret characters><6 Base62 CRC32 digits>`.",
             "x-storage-exact": true
           },
           "info": {
@@ -133170,7 +133177,6 @@
           "reviewer_unavailable",
           "reviewer_access_required",
           "not_allowed_here",
-          "required_isolation_unavailable",
           "not_supported_by_build",
           "auto_not_proven",
           "auto_check_needs_host",
@@ -133185,7 +133191,6 @@
           "native_reviewer",
           "reviewer_use",
           "policy_allowance",
-          "isolated_environment",
           "agent_build",
           "auto_check"
         ]
@@ -141718,7 +141723,7 @@
           "network_egress": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/EgressMode"
+              "$ref": "#/components/schemas/DriverEgressMode"
             },
             "description": "The egress modes proved under this class: `restricted` only where a unit of this class was seen to reach\nnothing but its proxy.",
             "default": []
@@ -141834,7 +141839,7 @@
         ],
         "description": "Everything a driver declares about itself."
       },
-      "EgressMode": {
+      "DriverEgressMode": {
         "oneOf": [
           {
             "type": "string",
@@ -144675,11 +144680,11 @@
         "type": "object",
         "properties": {
           "mode": {
-            "$ref": "#/components/schemas/EgressMode2",
+            "$ref": "#/components/schemas/EgressMode",
             "description": "The mode it has."
           },
           "required_mode": {
-            "$ref": "#/components/schemas/EgressMode2",
+            "$ref": "#/components/schemas/EgressMode",
             "description": "The mode asked of it, which a failed restriction keeps beside the mode it has."
           },
           "network_mode": {
@@ -144775,7 +144780,7 @@
         ],
         "description": "A unit's network: the mode it has and the one asked for, the other names and where they come\nfrom, the trusted endpoints, the revisions in force, whether it is ready, and the last refusal."
       },
-      "EgressMode2": {
+      "EgressMode": {
         "oneOf": [
           {
             "type": "string",
@@ -156744,6 +156749,53 @@
               "port"
             ],
             "description": "One host, by protocol and port."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "prefixes": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "description": "The words each part begins with, sorted and without duplicates."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Where it runs."
+              },
+              "type": {
+                "type": "string",
+                "const": "command_parts"
+              }
+            },
+            "required": [
+              "type",
+              "prefixes",
+              "cwd"
+            ],
+            "description": "A command made of simple parts, each by the words it begins with, run in this directory."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "root": {
+                "type": "string",
+                "description": "The folder."
+              },
+              "type": {
+                "type": "string",
+                "const": "file_changes"
+              }
+            },
+            "required": [
+              "type",
+              "root"
+            ],
+            "description": "Changes of files inside this folder."
           }
         ],
         "description": "What a rule kept for a thread answers: the requests a harness can hold to exactly this."
@@ -158831,6 +158883,14 @@
             ],
             "format": "uuid",
             "description": "The deletion group; `null` for a side thread that was closed."
+          },
+          "environments": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many environments at home in what was deleted went to the trash with it: their running work stopped, and\nthey come back with it. Given to a person's own session only, where there were any; otherwise absent."
           }
         },
         "required": [
@@ -170068,6 +170128,23 @@
             "properties": {
               "marker": {
                 "type": "string",
+                "const": "deleted"
+              },
+              "data": {
+                "$ref": "#/components/schemas/MarkerNodeAct"
+              }
+            },
+            "required": [
+              "marker",
+              "data"
+            ],
+            "description": "It, or a place above it, was moved to the trash."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "marker": {
+                "type": "string",
                 "const": "unarchived"
               },
               "data": {
@@ -172028,7 +172105,7 @@
           "node",
           "by"
         ],
-        "description": "The thread itself, or a place above it, was archived, taken out of the\narchive, or brought back."
+        "description": "The thread itself, or a place above it, was archived, moved to the trash,\ntaken out of the archive, or brought back."
       },
       "MarkerShare": {
         "type": "object",
@@ -204915,6 +204992,10 @@
               }
             ],
             "description": "The environment, for an environment's runtime."
+          },
+          "in_trash": {
+            "type": "boolean",
+            "description": "Whether the place of its environment is in the Trash: the environment's page opens again once the place is\nrestored, and the unit is stopped or removed here meanwhile."
           },
           "provider": {
             "anyOf": [

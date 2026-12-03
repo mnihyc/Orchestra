@@ -1,0 +1,4 @@
+fmt
+clippy
+test -p orch-connector --test memory_accounting -- --nocapture
+test -p orch-connector --test program -- soak --nocapture
