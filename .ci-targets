@@ -1,0 +1,12 @@
+contracts
+fmt
+clippy
+test -p orch-engine --test source
+test -p orch-api-core --test threads_read --test workspace_looking
+test -p orch-link --lib
+test -p orch-link --test streams --test spool
+test -p orch-connector-core --lib
+test -p orch-connector-core --test provider_role --test source_dispatch --test source_golden --test source_reports --test forwarding --test executors
+test -p orch-connector --test memory_accounting -- --nocapture
+test -p orch-connector --test program -- soak --nocapture
+test -p orch-adapter-codex --lib

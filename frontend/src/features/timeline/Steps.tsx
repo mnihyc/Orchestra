@@ -21,6 +21,8 @@ import { isOver } from '@/features/timeline/rows';
 import { timelineUi, useThreadUi } from '@/features/timeline/state';
 import type { ToolItem } from '@/features/timeline/titles';
 import { turnActiveMs } from '@/features/timeline/turnTime';
+import { useTurnChanges } from '@/features/timeline/TurnFiles';
+import { workFilesLabel, type TurnChanges } from '@/features/timeline/turnChanges';
 import { useFormatContext } from '@/lib/appearance';
 import { formatSpan } from '@/lib/time';
 import { type ThreadView, useThreadPart } from '@/realtime/stores/thread';
@@ -86,10 +88,12 @@ export function summarize(items: readonly (Item | undefined)[]): WorkSummary {
 }
 
 /** "29 commands · 3 files edited": what the work came to, in a few words. */
-export function describeWork(summary: WorkSummary, t: TFunction): string {
+export function describeWork(summary: WorkSummary, t: TFunction, files?: { count: number; coverage: TurnChanges['coverage'] }): string {
   const parts: string[] = [];
+  // The number of files is the turn's: observed where the server did, else what the tools reported, said so in the same words.
+  const changed = files ?? { count: summary.edits, coverage: 'tools' as const };
   if (summary.commands > 0) parts.push(t('timeline.group.commands', { count: summary.commands }));
-  if (summary.edits > 0) parts.push(t('timeline.group.edited', { count: summary.edits }));
+  if (changed.count > 0) parts.push(workFilesLabel(t, changed.coverage, changed.count));
   if (summary.reads > 0) parts.push(t('timeline.group.read', { count: summary.reads }));
   if (summary.searches > 0) parts.push(t('timeline.group.searched', { count: summary.searches }));
   if (summary.fetches > 0) parts.push(t('timeline.group.fetched', { count: summary.fetches }));
@@ -133,6 +137,7 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
   const body = useId();
   const items = useThreadPart(threadId, useShallow((view) => ids.map((id) => view.items.get(id))));
   const turn = useConversationTurn(turnId);
+  const changed = useTurnChanges(threadId, turnId);
   const agent = useThreadPart(threadId, (view) => conversation?.stream === undefined ? changedAgent(view, turn) : null);
   // A sub-agent's own conversation is opened to see its work: its steps stand open there, whole, as they come.
   const own = conversation?.stream !== undefined;
@@ -173,7 +178,10 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
         : time === null ? t('timeline.group.worked') : t('timeline.group.workedFor', { time });
   const stopper = ending === 'interrupted' ? turn?.interrupted_by ?? null : null;
   const by = stopper === null ? null : t('timeline.group.stoppedBy', { name: stopper.display_name });
-  const counts = describeWork(summarize(present), t);
+  const turnFiles = only && !own && turn !== undefined ? changed : null;
+  const counts = describeWork(summarize(present), t, turnFiles === null ? undefined : { count: turnFiles.files.length, coverage: turnFiles.coverage });
+  // Where a person was waited for, the opened group says so on one line; the time above is the time the agent worked.
+  const waited = only && turn !== undefined && turn.waited_ms >= 1000 ? formatSpan(turn.waited_ms, format) : null;
   const label = [agent, head, by, counts === '' ? null : counts].filter((part) => part !== null).join(' · ');
 
   return (
@@ -204,6 +212,7 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
           } : undefined}
           className={bounded ? 'max-h-(--work-preview-height) overflow-y-auto overscroll-contain' : undefined}
         >
+          {waited !== null && <p className="px-2 pb-1 text-xs text-text-muted" data-waited>{t('timeline.group.waitedFor', { time: waited })}</p>}
           <ol ref={list} role="list" className="flex list-none flex-col gap-1">
             {ids.map((id) => <li key={id} className="min-w-0"><ItemRow id={id} quiet /></li>)}
           </ol>
