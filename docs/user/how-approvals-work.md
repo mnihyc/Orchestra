@@ -17,7 +17,7 @@ When an agent program asks to run a command or change a file, a person who may m
 - **Ask** asks before actions that the agent program does not already trust.
 - **On request** asks when the agent program needs to, or when its rules for file access block an action.
 - **Auto** uses the reviewer of the agent program itself. An action that is allowed runs, and one that is denied does not. The review shows its model and its outcome in the thread. Auto is never the default.
-- **Bypass** lets the agent do anything in its environment without asking, and whoever chooses it answers for it. It needs another boundary that confines the agent, and a program that runs without root privileges. Questions and proposed plans still need your answer.
+- **Bypass** lets the agent act without asking, and whoever chooses it answers for it. It is offered in every environment. What the agent can reach is set by the thread's **Tool access**, up to the widest choice that the owner of the machine or the template allows. The program must run without root privileges. Questions and proposed plans still need your answer.
 
 A new thread uses the mode of its place when the chosen program offers it. Otherwise it starts with the default of the program, such as **Ask** for DeepSeek Harness. The modes the place allows, and the boundaries of the environment, still apply.
 

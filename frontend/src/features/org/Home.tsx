@@ -28,7 +28,7 @@ import { UsageSection } from '@/features/usage/Board';
 import { useUsageBoardParams } from '@/features/usage/useBoardParams';
 import { Members } from '@/features/settings/org/Members';
 import { DepartmentCard, ProjectCard } from '@/features/org/ProjectCards';
-import { OrgWork } from '@/features/org/Work';
+import { OrgWork, WORK_BELOW } from '@/features/org/Work';
 import { OrgHeaderMenu } from '@/features/org/HeaderMenu';
 import { orgPageTitle } from '@/features/org/title';
 import { useRetainedOrg } from '@/features/org/useRetainedOrg';
@@ -40,7 +40,7 @@ import { orgColor, orgInitial } from '@/features/navigation/OrgSwitcher';
 import { placeOfNode, placeStats } from '@/features/navigation/places';
 import type { Org, Project } from '@/generated/api-types';
 import { denial, holds } from '@/lib/permissions';
-import { useOrgTreeFeed } from '@/realtime/live';
+import { useOrgTreeFeed, useTreeBelow } from '@/realtime/live';
 import { useOrgTree } from '@/realtime/stores/tree';
 import { useNavigationReadsReady } from '@/shell/useThreadOpeningPaint';
 import { selectOrg } from '@/shell/org';
@@ -104,6 +104,9 @@ function Overview({ org, onTab }: { org: Org; onTab: (tab: OrgTab) => void }) {
 function OverviewRows({ org, onTab, participating }: { org: Org; onTab: (tab: OrgTab) => void; participating: boolean }) {
   const { t } = useTranslation();
   const tree = useOrgTree(org.org_id);
+  // What the cards count (work running, waiting, topics, folders) lies below them: read for this screen itself, since the left
+  // bar holds only the branches it has open. Past the pages read the counts are lower bounds.
+  const below = useTreeBelow(org.org_id, org.id);
   const children = useInfiniteQuery(childrenQuery(org.id, 'exclude', participating));
   const own = org.org_kind === 'personal';
 
@@ -157,7 +160,7 @@ function OverviewRows({ org, onTab, participating }: { org: Org; onTab: (tab: Or
         >
             <ul data-places-list aria-label={t('places.org.departments')} className={`${boxClasses} divide-y divide-border`}>
               {departments.map((department) => (
-                <li key={department.id} className="min-w-0"><DepartmentCard org={department} stats={placeStats(tree.nodes, department.id)} /></li>
+                <li key={department.id} className="min-w-0"><DepartmentCard org={department} stats={placeStats(tree.nodes, department.id)} partial={below.loaded && !below.complete} /></li>
               ))}
             </ul>
         </Section>
@@ -173,7 +176,7 @@ function OverviewRows({ org, onTab, participating }: { org: Org; onTab: (tab: Or
             </SelectedBar>}
             <ul data-places-list aria-label={t('places.org.projects')} className={`${boxClasses} divide-y divide-border`}>
               {projects.map((project) => (
-                <li key={project.id} className="min-w-0"><ProjectCard project={project} stats={placeStats(tree.nodes, project.id)}
+                <li key={project.id} className="min-w-0"><ProjectCard project={project} stats={placeStats(tree.nodes, project.id)} partial={below.loaded && !below.complete}
                   select={<RowBox name={project.name} checked={selection.isTicked(project)} onChange={(on, range) => selection.toggle(project, on, range)} />}
                   onPick={(event) => { selection.click(project, event); }} /></li>
               ))}
@@ -225,6 +228,10 @@ export function OrgHome({ slug, tab, onTab }: OrgHomeProps) {
   const navigationReady = useNavigationReadsReady();
   // The overview needs the root tree to show recent work before the sidebar starts.
   useOrgTreeFeed(tab === 'overview' || navigationReady ? org?.org_id ?? null : null);
+  // The threads of Work are read beside the overview, not after it: Work follows this same watch (one per key) once it is drawn.
+  useTreeBelow(tab === 'overview' && org !== undefined ? org.org_id : null, org?.id ?? null, WORK_BELOW);
+  // The cards below count what lies under each of them: that watch starts here too, beside the overview.
+  useTreeBelow(tab === 'overview' && org !== undefined ? org.org_id : null, org?.id ?? null);
   useScreenHeading({ title: org === undefined ? t('screens.org.title') : orgPageTitle(org, t), icon: LayoutGrid, nodeId: org?.id, views: { ready: org !== undefined, chat: org?.org_kind !== 'personal' } });
 
   const failure = query.isError ? <NodeFailure className="h-full" error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} /> : null;

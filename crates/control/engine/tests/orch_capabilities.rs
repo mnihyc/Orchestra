@@ -1164,13 +1164,10 @@ async fn an_unavailable_native_approval_mode_starts_no_turn_and_grants_no_bounda
     let offered = world
         .engine()
         .offered_approval_modes(
-            &mut conn,
-            Some(world.environment),
             &descriptor,
             &settings.allowed_modes,
             &[common::MODEL.to_owned()],
         )
-        .await
         .unwrap();
     assert!(!offered.contains(&orch_agent_contract::descriptor::ApprovalMode::Auto));
     drop(conn);
