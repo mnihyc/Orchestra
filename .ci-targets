@@ -1,0 +1,4 @@
+web-e2e tests/accessibility/thread.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-read-windows.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/environment-switch.spec.ts --retries=0 --reporter=line

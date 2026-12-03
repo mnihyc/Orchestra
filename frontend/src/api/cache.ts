@@ -156,7 +156,10 @@ function overlay(before: Record<string, unknown>, row: Record<string, unknown>):
     if (record(next.facts)) next.facts = { ...next.facts, spend: [], available_resets: null, extra_usage: null };
     if (record(next.choice_usage)) next.choice_usage = { ...next.choice_usage, performance: [] };
   }
-  return next;
+  // A row that changes nothing of what is held leaves it the very object it was: nothing is written, and a read on its way
+  // (a list read again after an act) is not taken for older than a write that said nothing new, and thrown away.
+  const kept = Object.keys(next);
+  return kept.length === Object.keys(before).length && kept.every((key) => next[key] === before[key]) ? before : next;
 }
 
 /** registered_root identifies the thread form: its workspace_root is the current native spelling,
