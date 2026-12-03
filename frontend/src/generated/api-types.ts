@@ -37955,6 +37955,12 @@ export interface components {
              * @description The deletion group; `null` for a side thread that was closed.
              */
             deletion_id: string | null;
+            /**
+             * Format: int64
+             * @description How many environments at home in what was deleted went to the trash with it: their running work stopped, and
+             *     they come back with it. Given to a person's own session only, where there were any; otherwise absent.
+             */
+            environments?: number | null;
         };
         /** @description Selects kept environments in a place. */
         NodeDeletedEnvironmentListQuery: {
@@ -48803,6 +48809,11 @@ export interface components {
              * @description The runtime's identifier.
              */
             id: string;
+            /**
+             * @description Whether the place of its environment is in the Trash: the environment's page opens again once the place is
+             *     restored, and the unit is stopped or removed here meanwhile.
+             */
+            in_trash?: boolean;
             /** @description Whether it is an environment or a provider's runtime. */
             kind: components["schemas"]["UnitKind"];
             /**
@@ -50809,6 +50820,11 @@ export interface components {
             id: string;
             /** @description The target as its reader sees it now; absent unless the target is open to them. */
             item: components["schemas"]["ShortcutItem"] | null;
+            /**
+             * @description For a deleted target: the name it had when it was deleted, given only to a reader who would find it by that name
+             *     in the trash where it lies; it opens nothing and grants nothing.
+             */
+            last_name?: string | null;
             /**
              * Format: uuid
              * @description The place it is kept in; `null` in the reader's own list.

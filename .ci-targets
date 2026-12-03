@@ -1,0 +1,7 @@
+fmt
+clippy
+test -p orch-api-core --test thread_opening_scopes
+test -p orch-api-core --test kfix_deploy
+test -p orch-api-core --test forwarded_edge
+test -p orch-api-core --test hosts
+test -p orch-api-core --test api_surfaces
