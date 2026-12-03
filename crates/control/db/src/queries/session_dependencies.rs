@@ -740,14 +740,17 @@ pub async fn record(
         return Ok(());
     }
     let Some(NativeTarget::Session(target)) = command_native_target(conn, command).await? else {
+        eprintln!("DIAG sd::record {kind} cmd={command}: no native session target, nothing recorded");
         return Ok(());
     };
     let Some(opening) = target.opening_id else {
+        eprintln!("DIAG sd::record {kind} cmd={command}: target has no opening id");
         return Ok(());
     };
     let original: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM native_opening_sources opening JOIN commands receipt ON receipt.id=$2 WHERE opening.opening_id=$1 AND opening.machine_id=receipt.machine_id AND opening.thread_id=$3 AND opening.segment_id=$4 AND opening.opening_epoch=$5)")
         .bind(opening).bind(command).bind(target.thread_id).bind(target.segment_id).bind(target.opening_epoch)
         .fetch_one(&mut *conn).await?;
+    eprintln!("DIAG sd::record {kind} cmd={command} opening={opening} original={original}");
     if !original {
         return Ok(());
     }
