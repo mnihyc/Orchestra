@@ -7,7 +7,8 @@
  * on at its answer: the line says what was done then, and the lists it changed are read again after it.
  */
 import { ReceiptAcknowledged } from '@/api/client';
-import { deleteNode, restoreNode } from '@/api/nodes';
+import { deleteNode, fetchTreePage, nodeQuery, restoreNode } from '@/api/nodes';
+import { queryClient } from '@/api/query';
 import type { PlaceRef, SubtreeCounts } from '@/features/navigation/places';
 import type { NodeDeleted } from '@/generated/api-types';
 import { newActKey } from '@/lib/requests';
@@ -48,4 +49,28 @@ export async function restorePlaces(done: TrashResult<PlaceRef, NodeDeleted>['do
 /** The running threads a deletion of these places stops: those in them and the threads among them that run. */
 export function runningIn(places: readonly PlaceRef[], countsOf: (id: string) => SubtreeCounts | null, runs: (id: string) => boolean): number {
   return places.reduce((total, place) => total + (countsOf(place.id)?.running ?? 0) + (place.kind === 'thread' && runs(place.id) ? 1 : 0), 0);
+}
+
+/** Pages of the threads below a place read to count those running: the bound the Export dialog puts on its documents. */
+const RUNNING_PAGES_MAX = 10;
+
+/**
+ * The threads running at or below a place, from the server's own list of what lies below it (the left bar holds only the
+ * branches it has open). `null` when it could not be read, so that the caller falls back on what it holds.
+ */
+export async function runningBelow(place: Pick<PlaceRef, 'id'>): Promise<number | null> {
+  try {
+    const node = await queryClient.query({ ...nodeQuery(place.id), staleTime: 60_000 });
+    let running = 0;
+    let cursor: string | undefined;
+    for (let page = 0; page < RUNNING_PAGES_MAX; page += 1) {
+      const answer = await fetchTreePage(node.org_id, { below_id: place.id, kind: 'thread', limit: 200, ...(cursor === undefined ? {} : { cursor }) });
+      running += answer.nodes.filter((row) => row.thread?.state === 'running' || row.thread?.state === 'starting').length;
+      if (answer.next_cursor === null || answer.next_cursor === undefined) break;
+      cursor = answer.next_cursor;
+    }
+    return running;
+  } catch {
+    return null;
+  }
 }

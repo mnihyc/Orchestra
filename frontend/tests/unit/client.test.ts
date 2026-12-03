@@ -44,15 +44,6 @@ function server(answer: (request: Request, seen: Request[]) => Response | Promis
   return { fetch, seen, paths: () => seen.map((request) => `${request.method} ${new URL(request.url).pathname.replace('/api/v1', '')}`) };
 }
 
-it('uses cookie discovery for the addressed thread even when this client holds a bearer', async () => {
-  const { fetch, seen } = server(() => json(200, null));
-  const client = createApiClient({ baseUrl: BASE, fetch });
-  client.adopt(grant('previous-credential'));
-  await client.api.POST('/auth/session/thread/{id}', { params: { path: { id: '01000000-0000-7000-8000-000000000001' } } });
-  expect(seen[0]?.headers.get('x-orch-csrf')).toBe('1');
-  expect(seen[0]?.headers.has('authorization')).toBe(false);
-});
-
 function htmlStart(fetch: (request: Request) => Promise<Response>, address = '/thread/one'): HtmlReads {
   const window: { __orchStartupReads?: HtmlReads; fetch: (path: string, options?: RequestInit) => Promise<Response>; location: URL; document: { querySelectorAll: () => never[] }; AbortController: typeof AbortController; Intl: typeof Intl; Date: typeof Date; TextDecoder: typeof TextDecoder } = {
     fetch: (path, options) => fetch(new Request(new URL(path, BASE), options)), location: new URL(address, BASE),
@@ -89,14 +80,17 @@ it('restores the reader and supplies the native thread opening through one docum
   const id = '01000000-0000-7000-8000-000000000001';
   const session = grant('document-credential');
   const opening = { thread: { id } };
-  const document = server(() => json(200, { session, opening: { status: 'ready', data: opening } }));
+  const document = server((request) => {
+    expect(new URL(request.url).searchParams.getAll('read')).toEqual(['/me/bootstrap', `/threads/${id}/opening`]);
+    return opened(session, { read: 1, status: 'ready', data: opening }, { read: 0, status: 'ready', data: { person: me } });
+  });
   const ordinary = server(() => problem(500, 'unexpected'));
   const startupReads = htmlStart(document.fetch, `/thread/${id}`);
   const client = createApiClient({ baseUrl: BASE, fetch: ordinary.fetch, startupReads });
   await expect(client.restore()).resolves.toBe(true);
   expect(client.accessToken()).toBe(session.access_token);
   expect(await ok(client.api.GET('/threads/{id}/opening', { params: { path: { id } } }))).toEqual(opening);
-  expect(document.paths()).toEqual([`POST /auth/session/thread/${id}`]);
+  expect(document.paths()).toEqual(['POST /auth/session/open']);
   expect(ordinary.paths()).toEqual([]);
   startupReads.cancel();
 });
