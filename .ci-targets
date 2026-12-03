@@ -1,0 +1,10 @@
+fmt
+clippy
+test -p orch-executor-orch --lib
+test -p orch-executor-orch --test mcp
+test -p orch-connector-core --lib
+test -p orch-connector-core --test executors
+test -p orch-connector-core --test harness_tools
+test -p orch-adapter-claude-code --lib
+test -p orch-adapter-claude-code --test on_request_edits
+test -p orch-adapter-claude-code --test bypass
