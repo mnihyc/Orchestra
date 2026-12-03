@@ -7,7 +7,7 @@ import { ALLOW_DENY, harnessApproval } from '../doubles/thread-rows.ts';
 import { settleAs } from './inbox-support.ts';
 import { ACME, addApproval, changeTree, expectAccessibleInBothThemes, PEOPLE, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 /** These fixture controls have no external work; fail a stalled local answer within the normal test budget. */
 const CONTROL_TIMEOUT_MS = 10_000;
 const TITLE = 'Hunt the login bug with two helpers and keep the complete result available for review';

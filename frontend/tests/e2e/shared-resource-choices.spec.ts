@@ -61,7 +61,7 @@ async function bounded(page: Page, list: Locator) {
 for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const) {
   test(`shared resource names and choices work at ${width} in ${theme}`, async ({ page, request }, info) => {
     await scenario();
-    const double = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+    const double = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
     expect((await request.post(`${double}/__double/request-feeds/fixtures`)).status()).toBe(204);
     const api = `${double}/api/v1`;
     const login = await request.post(`${api}/auth/login`, { data: { login: PEOPLE.ada.login, password: PEOPLE.ada.password } });

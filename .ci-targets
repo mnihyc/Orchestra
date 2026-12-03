@@ -1,0 +1,6 @@
+fmt
+clippy
+test -p orch-engine --test turn_environment
+test -p orch-engine --test d417_feedback
+test -p orch-engine --lib -- sessions
+test -p orch-api-core --test binding_set
