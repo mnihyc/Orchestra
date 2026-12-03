@@ -9,7 +9,7 @@ import { marker, turn } from '../doubles/thread-rows.ts';
 import { bodySent, ACME, configureThread, deny, emit, PEOPLE, playScene, scenario, signIn } from './support.ts';
 import { makeCap, writeHistory } from './usage-support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const MAIN = ACME.mainThread;
 /** The Codex subscription of the fake API: one model that offers a speed, two access programs and a larger context, none of it switched on. */
 const CODEX = id(0x22, 2);
@@ -226,7 +226,8 @@ test("a model's groups are chips: put in by typing, taken from the provider's ot
   await expect(chips.getByText('small')).toBeVisible();
   await groups.getByLabel('Put it in a group').fill('Big Group');
   await groups.getByLabel('Put it in a group').press('Enter');
-  await expect(groups.getByText('A group is named by 1 to 40 characters: letters a to z, digits 0 to 9, - and _. It must begin with a letter or a digit.')).toBeVisible();
+  // The rule as models.fault.groupName says it since 60018ea937 (that commit wrote a different sentence into this case).
+  await expect(groups.getByText('A group name has 1 to 40 characters: letters a to z, digits 0 to 9, - and _. It must begin with a letter or a digit.')).toBeVisible();
   await groups.getByLabel('Put it in a group').fill('vision');
   await groups.getByLabel('Put it in a group').press('Enter');
   await expect(chips.getByText('vision')).toBeVisible();
@@ -430,7 +431,7 @@ for (const width of [400, 1440]) {
 }
 
 test('a model picker without effort choices has one Model question and no absent control’s help', async ({ page }) => {
-  const models = await asAda('GET', `/providers/${OPENAI}/models`) as { model_name: string }[];
+  const models = (await asAda('GET', `/providers/${OPENAI}/models`) as { items: { model_name: string }[] }).items;
   for (const { model_name } of models) {
     await control('/model/entry', { provider_id: OPENAI, model_name, parameters: { context_window: 200_000, efforts: [] } });
   }

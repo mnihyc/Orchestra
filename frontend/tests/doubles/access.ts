@@ -40,6 +40,7 @@ import { ACME, id as fixtureId, userRef } from './fixtures.ts';
 import type { Resources, ThreadBinding } from './resources.ts';
 import { Requests } from './requests.ts';
 import { Shares } from './shares.ts';
+import { pageOf } from './collection.ts';
 import { type Answer, type Part, type Person, Refusal, type World } from './world.ts';
 
 const ROLES: readonly Role[] = ['viewer', 'interactor', 'developer', 'admin'];
@@ -1193,13 +1194,14 @@ export class Access implements Part {
       // `under`: with the groups of the orgs inside it as well.
       const under = query.get('under') === 'true';
       const listed = this.groups.filter(({ group }) => group.org_id === orgId || (under && this.world.places.pathTo(group.org_id).some((row) => row.id === orgId)));
-      return { status: 200, body: listed.map((entry) => this.groupLabel(entry.group.id)) };
+      // A page of the groups (GroupPage), searched by `q`, as the contract answers.
+      return { status: 200, body: pageOf(listed.map((entry) => this.groupLabel(entry.group.id)), query, (group) => `${group.name} ${group.description}`) };
     }
     if ((found = /^GET \/nodes\/([^/]+)\/groups$/.exec(route))) {
       const id = found[1] ?? ''; const row = this.world.places.rowOf(id);
       this.world.places.need(person, id, `${row?.kind ?? 'org'}.view`);
       const org = [...this.world.places.pathTo(id)].reverse().find((place) => place.kind === 'org')?.id;
-      return { status: 200, body: this.groups.filter((entry) => entry.group.org_id === org).map((entry) => this.groupLabel(entry.group.id)) };
+      return { status: 200, body: pageOf(this.groups.filter((entry) => entry.group.org_id === org).map((entry) => this.groupLabel(entry.group.id)), query, (group) => `${group.name} ${group.description}`) };
     }
     if ((found = /^(GET|PUT|DELETE) \/groups\/([^/]+)\/holders$/.exec(route))) {
       const id = found[2] ?? ''; const group = this.groupOf(id);

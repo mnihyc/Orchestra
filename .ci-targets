@@ -1,0 +1,6 @@
+web typecheck
+web lint
+web test
+web-e2e tests/e2e/craft.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/thread.spec.ts --retries=0 --reporter=line

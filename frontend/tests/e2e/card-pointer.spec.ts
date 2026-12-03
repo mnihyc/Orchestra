@@ -120,7 +120,7 @@ test('a reference chip that comes under the pointer when the list scrolls opens 
   await page.setViewportSize({ width: 1440, height: 900 });
   await scenario();
   for (let n = 0; n < 24; n += 1) await chats('/item', { thread: ACME.mainThread, kind: 'agent_message', text: `Filler line ${n} that takes a row of the thread's timeline` });
-  const item = await chats('/item', { thread: ACME.mainThread, kind: 'agent_message', text: `Read [the plan](http://127.0.0.1:${process.env.ORCH_E2E_PORT ?? '41872'}/doc/${DOCS.notes}) now` });
+  const item = await chats('/item', { thread: ACME.mainThread, kind: 'agent_message', text: `Read [the plan](http://127.0.0.1:${process.env.ORCH_E2E_PORT ?? '31872'}/doc/${DOCS.notes}) now` });
   await signIn(page);
   await page.goto(`/thread/${ACME.mainThread}`);
   const chip = page.locator(`[data-item="${String(item.id)}"]`).first().locator(`a[href="/doc/${DOCS.notes}"]`);
