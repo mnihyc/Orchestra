@@ -99,6 +99,19 @@ pub struct SessionConfiguration {
     pub workspace_configuration: Option<orch_link_contract::commands::WorkspaceConfiguration>,
 }
 
+/// The values of a turn's parameters that somebody chose, for the comparison that decides whether a process-bound
+/// harness opens its session again. The model's own window goes beside the parameters and is nobody's choice: it is
+/// learned from the harness, often during a thread's first turn, and a session that told it never opens again for it
+/// (a thread's second message used to wait for a new session and say that "a setting … changed").
+#[must_use]
+pub(crate) fn chosen_params(params: &Json) -> Json {
+    let mut chosen = params.clone();
+    if let Some(values) = chosen.as_object_mut() {
+        values.remove(orch_agent_contract::parameters::MODEL_WINDOW_KEY);
+    }
+    chosen
+}
+
 impl From<&orch_link_contract::commands::SessionOpen> for SessionConfiguration {
     fn from(open: &orch_link_contract::commands::SessionOpen) -> Self {
         Self {
@@ -123,7 +136,7 @@ impl From<&orch_link_contract::commands::SessionOpen> for SessionConfiguration {
                 .cloned(),
             restart_sensitive: open.turn_changes_require_restart.then(|| {
                 serde_json::json!({
-                    "model":open.model,"effort":open.effort,"params":open.params,
+                    "model":open.model,"effort":open.effort,"params":chosen_params(&open.params),
                     "approval_mode":open.approval_mode,"sandbox_mode":open.sandbox_mode,
                 })
             }),
@@ -2164,6 +2177,22 @@ mod tests {
         assert!(!sessions.configuration_known(segment));
         assert!(!sessions.is_open(segment, process));
         Ok(())
+    }
+
+    #[test]
+    fn the_models_own_window_is_no_choice_and_reopens_no_session() {
+        // A thread's first turn goes without the window; the harness reports it, and from the second turn it goes
+        // beside the parameters. Only what somebody chose is compared.
+        let first = serde_json::json!({"webfetch_preflight":"auto"});
+        let second = serde_json::json!({"context_window":1_000_000,"webfetch_preflight":"auto"});
+        assert_eq!(chosen_params(&first), chosen_params(&second));
+        let chosen = serde_json::json!({"context":1_000_000,"context_window":200_000,"webfetch_preflight":"auto"});
+        assert_eq!(
+            chosen_params(&chosen),
+            serde_json::json!({"context":1_000_000,"webfetch_preflight":"auto"})
+        );
+        assert_ne!(chosen_params(&chosen), chosen_params(&second), "a chosen context is a choice");
+        assert_eq!(chosen_params(&Json::Null), Json::Null);
     }
 
     #[test]
