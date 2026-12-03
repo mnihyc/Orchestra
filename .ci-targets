@@ -1,0 +1,14 @@
+web typecheck
+web lint
+web test
+web-e2e tests/e2e/admin-messages.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/admin-message-decisions.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/settings-policy-narrowing.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/driver-features.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/places.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/usage-reported-cost.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/ffix-start.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/usage.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/mount-page-hints.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/tabs-overflow.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/screen-gate.spec.ts --retries=0 --reporter=line
