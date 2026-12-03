@@ -13,6 +13,9 @@ test.beforeEach(async () => {
 });
 
 const conversation = (page: Page) => page.getByRole('log', { name: 'Conversation' });
+/** What scrolls on the thread screen: its middle part, the conversation, between the head that stays and the dock (with the
+ * composer) that stays under it. */
+const scroller = (page: Page) => page.locator('[data-screen="thread"] [data-scroll-area]').first();
 
 async function open(page: Page, person: { login: string; password: string } = PEOPLE.ada, path = `/thread/${MAIN}`): Promise<void> {
   await signIn(page, person);
@@ -25,8 +28,8 @@ test('a conversation that is over: messages, work folded and shown, a change wit
   await expect(conversation(page).getByText('The redirect now falls back to the home page when')).toBeVisible();
   await expectAccessibleInBothThemes(page);
 
-  // The work of the first turn opened too, and the whole of it at the deepest depth.
-  await conversation(page).getByRole('button', { name: /Read 1 file, searched 1 time/ }).click();
+  // The work of the first turn opened too, and the whole of it at the deepest depth: one line says how long it worked and what it did.
+  await conversation(page).getByRole('button', { name: /^Worked for .+ · 1 file read · 1 search$/ }).click();
   await expect(conversation(page).getByText('Searched for “redirect” in src')).toBeVisible();
   await expectAccessibleInBothThemes(page);
 });
@@ -35,8 +38,8 @@ test('a conversation that runs: a thought, a command with its output, text that 
   await playScene(MAIN, 'running');
   await open(page);
   await expect(page.getByRole('group', { name: 'Message controls', exact: true }).getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
-  // "Running for" belongs to the separate Processes view; the conversation owns a named live clock.
-  const elapsed = conversation(page).getByRole('button', { name: 'Elapsed time', exact: true });
+  // "Running for" belongs to the separate Processes view; the turn's named live clock is in the live line under the conversation.
+  const elapsed = page.getByRole('status', { name: 'Live line status items', exact: true }).getByRole('button', { name: 'Elapsed time', exact: true });
   await expect(elapsed).toBeVisible();
   await expect(elapsed).toHaveText(/\d/);
   await expectAccessibleInBothThemes(page);
@@ -54,7 +57,8 @@ test('a turn that failed with its error and one that was stopped', async ({ page
   await open(page);
   // A refusal is said in the reader's language from its code; the vendor's own words stay with the item.
   await expect(conversation(page).getByText('The provider refused this request.').first()).toBeVisible();
-  await expect(conversation(page).getByText(/^Stopped by Ada Lovelace/).first()).toBeVisible();
+  // A stopped turn's one line says how long it ran and who stopped it (11a118ceae).
+  await expect(conversation(page).getByRole('button', { name: /^Stopped after .+ · by Ada Lovelace$/ }).first()).toBeVisible();
   await expectAccessibleInBothThemes(page);
 });
 
@@ -107,8 +111,9 @@ test('the dialog that makes a thread, with its parts and its refusal', async ({ 
   await mainArea(page).getByRole('tab', { name: /^Threads/ }).click();
   await page.getByRole('tabpanel', { name: /^Threads/ }).getByRole('button', { name: 'New thread', exact: true }).click();
   const form = page.getByRole('dialog', { name: 'New thread in Fix login' });
-  // The provider picker exposes its selection as the editable input's value.
-  await expect(form.getByRole('combobox', { name: 'Provider' })).toHaveValue(/OpenAI key/);
+  // The provider is chosen through its model: the model control names the place's default.
+  await expect(form.getByRole('heading', { name: 'Model Topic default' })).toBeVisible();
+  await expect(form.getByRole('button', { name: /^Model: \S/ })).toBeVisible();
   await expectAccessibleInBothThemes(page, '[role="dialog"]');
 });
 
@@ -133,7 +138,7 @@ test('conversation and controls share one keyboard viewport while the history st
   await page.setViewportSize({ width: 1440, height: 1000 });
   // Six native items per turn: sixteen turns exceed the viewport but fit the 100-item opening.
   await playScene(MAIN, 'long', 96); await open(page);
-  const viewport = page.locator('[data-screen="thread"]'), log = conversation(page);
+  const viewport = scroller(page), log = conversation(page);
   await expect(log).toBeVisible();
   await expect.poll(() => viewport.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
   expect(await log.evaluate((element) => getComputedStyle(element).overflowY)).toBe('visible');
@@ -160,7 +165,7 @@ test('conversation and controls share one keyboard viewport while the history st
 for (const [rate, stall] of [[1, 300], [1, 700]] as const) test(`a reader's Home takes the shared viewport to the top and nothing takes them back down when the page is ${rate} times slow and stalled for ${stall} ms`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await playScene(MAIN, 'long', 96); await open(page);
-  const viewport = page.locator('[data-screen="thread"]'), log = conversation(page);
+  const viewport = scroller(page), log = conversation(page);
   const slow = await page.context().newCDPSession(page);
   for (let attempt = 0; attempt < 1; attempt += 1) {
     await expect(log).toBeVisible();
@@ -190,7 +195,7 @@ for (const [rate, stall] of [[1, 300], [1, 700]] as const) test(`a reader's Home
 for (const width of [1440, 400]) test(`a reader who scrolled up is shown where the new rows are: the jump stays in view and takes them to the end at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   await playScene(MAIN, 'long', 96); await open(page);
-  const viewport = page.locator('[data-screen="thread"]'), log = conversation(page);
+  const viewport = scroller(page), log = conversation(page);
   await expect(log).toBeVisible();
   const distanceFromEnd = () => viewport.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
   await expect.poll(() => viewport.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(1200);
