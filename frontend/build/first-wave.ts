@@ -1,5 +1,5 @@
 /** Preloads the frame while the verified reader selects the first vocabulary. */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { posix, resolve } from 'node:path';
@@ -30,13 +30,14 @@ const FIRST_SHELL_GZIP_BYTES = 150 * 1024;
 const THREAD_GZIP_TARGET = 192 * 1024;
 const FIRST_WORDS = 'virtual:orch-first-shell-words';
 
-/** The files of the first wave that the entry imports dynamically, by built file name. */
+/** The files of the first wave that the entry imports dynamically, by built file name: the application, the frame, the
+ * workbench's pages and the reads a page's address starts (every signed-in page but a thread's asks it at the session). */
 export function firstWaveFiles(bundle: Readonly<Record<string, BuiltChunk>>): string[] {
   return dependencyFiles(bundle, Object.values(bundle).filter((item) => {
     if (item.type !== 'chunk') return false;
     if (item.isEntry === true) return true;
     const modules = item.facadeModuleId === null || item.facadeModuleId === undefined ? item.moduleIds ?? [] : [item.facadeModuleId];
-    return modules.some((id) => /\/src\/(?:application\.tsx|shell\/Shell\.tsx|features\/workbench\/pages\.ts)(?:\?|$)/.test(id.replaceAll('\\', '/')));
+    return modules.some((id) => /\/src\/(?:application\.tsx|shell\/(?:Shell|pageFirstReads)\.tsx?|features\/workbench\/pages\.ts)(?:\?|$)/.test(id.replaceAll('\\', '/')));
   }).map((item) => item.fileName));
 }
 
@@ -57,7 +58,10 @@ function dependencyFiles(bundle: Readonly<Record<string, BuiltChunk>>, roots: re
 export interface FirstScreenPlan {
   entry: string[]; entryStyles: string[]; entryGzipBytes: number; common: string[];
   application?: { file: string; styles: string[]; initializers: string[] };
-  pages: { pattern: string; files: string[] }[];
+  /** Each screen's address, its code, and the part of its words beyond the frame's (`assets/words/<locale>-<part>.json`). */
+  pages: { pattern: string; files: string[]; words?: string[] }[];
+  /** The part of the frame's words (`assets/words/<locale>-<part>.json`): the first the application draws with. */
+  words?: string;
 }
 
 /** Recognize only imports, module markers and direct imported initializer calls, preserving call order. */
@@ -137,32 +141,62 @@ function entryTransfer(bundle: Readonly<Record<string, BuiltChunk>>, entry: read
   return { entryStyles: [...styles].sort(), entryGzipBytes: bytes };
 }
 
-/** Route component chunks and their dependencies are known before the entry runs. */
-export function firstScreenPlan(bundle: Readonly<Record<string, BuiltChunk>>): FirstScreenPlan {
+/** The routes that only send their address on to one fixed other (`beforeLoad: () => { throw redirect({ to: '/x' }) }`), by
+ * their file below `src` (`routes/settings/index.tsx`): a first visit to one asks the screen it goes on to. */
+export function staticRedirects(root: string): Map<string, string> {
+  const src = resolve(root, 'src');
+  const found = new Map<string, string>();
+  for (const entry of readdirSync(resolve(src, 'routes'), { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !/\.tsx?$/.test(entry.name)) continue;
+    const file = resolve(entry.parentPath, entry.name);
+    const target = /beforeLoad:\s*\(\)\s*=>\s*\{\s*throw redirect\(\{\s*to:\s*'(\/[^'$]*)'\s*(?:,\s*replace:\s*true\s*)?\}\);?\s*\}/.exec(readFileSync(file, 'utf8'))?.[1];
+    if (target !== undefined) found.set(posix.relative(src.replaceAll('\\', '/'), file.replaceAll('\\', '/')), target);
+  }
+  return found;
+}
+
+/** Route component chunks and their dependencies are known before the entry runs; with `routeWords` (the vocabulary's part of
+ * each route file), so are their words; a route that only goes on to a fixed address (`redirects`) takes that screen's. */
+export function firstScreenPlan(bundle: Readonly<Record<string, BuiltChunk>>, routeWords: ReadonlyMap<string, string> = new Map(),
+  redirects: ReadonlyMap<string, string> = new Map()): FirstScreenPlan {
   const roots = new Map<string, Set<string>>();
+  const words = new Map<string, Set<string>>();
+  const onward = new Map<string, string>();
   for (const item of Object.values(bundle)) {
     if (item.type !== 'chunk') continue;
     // A copied shared factory can appear in several consumers; its facade identifies the actual entry.
     for (const id of item.facadeModuleId === null || item.facadeModuleId === undefined ? item.moduleIds ?? [] : [item.facadeModuleId]) {
-      const match = /\/src\/routes\/([^?]+?)\.[jt]sx?(?:\?|$)/.exec(id.replaceAll('\\', '/'));
-      if (match?.[1] === undefined) continue;
-      const parts = match[1].split('/').filter((part) => part !== 'index');
+      const match = /\/src\/(routes\/([^?]+?)\.[jt]sx?)(?:\?|$)/.exec(id.replaceAll('\\', '/'));
+      if (match?.[1] === undefined || match[2] === undefined) continue;
+      const parts = match[2].split('/').filter((part) => part !== 'index');
       if (parts.some((part) => part.startsWith('_'))) continue;
       const path = parts.map((part) => part.startsWith('$') ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('/');
       const pattern = `^/${path}${path === '' ? '' : '/?'}$`;
       const files = roots.get(pattern) ?? new Set<string>();
       files.add(item.fileName); roots.set(pattern, files);
+      const part = routeWords.get(match[1]);
+      if (part !== undefined) words.set(pattern, (words.get(pattern) ?? new Set<string>()).add(part));
+      const target = redirects.get(match[1]);
+      if (target !== undefined) onward.set(pattern, target);
     }
+  }
+  for (const [pattern, target] of onward) {
+    const screen = [...roots.keys()].find((other) => other !== pattern && new RegExp(other).test(target));
+    if (screen === undefined) continue;
+    for (const file of roots.get(screen) ?? []) roots.get(pattern)?.add(file);
+    for (const part of words.get(screen) ?? []) words.set(pattern, (words.get(pattern) ?? new Set<string>()).add(part));
   }
   const entry = dependencyFiles(bundle, Object.values(bundle).filter((item) => item.type === 'chunk' && item.isEntry === true).map((item) => item.fileName));
   const application = applicationEntry(bundle, entry);
   return { entry, ...entryTransfer(bundle, entry),
     ...(application === undefined ? {} : { application: { file: application.file, styles: application.styles, initializers: application.initializers } }),
     common: firstWaveFiles(bundle).filter((file) => file !== application?.redundant), pages: [...roots].sort(([one], [other]) => other.length - one.length || one.localeCompare(other))
-    .map(([pattern, files]) => ({ pattern, files: dependencyFiles(bundle, [...files]) })) };
+    .map(([pattern, files]) => ({ pattern, files: dependencyFiles(bundle, [...files]), ...(words.has(pattern) ? { words: [...words.get(pattern) ?? []].sort() } : {}) })) };
 }
 
-export function firstWavePlugin(): Plugin {
+/** `wordParts` names the frame's words part first (the vocabulary plugin's `loginWordParts`); `routeWords` each route's own
+ * part (its `routeWordParts`). */
+export function firstWavePlugin(wordParts?: () => readonly string[], routeWords?: () => ReadonlyMap<string, string>): Plugin {
   let root = process.cwd();
   return {
     name: 'first-wave',
@@ -203,7 +237,7 @@ export function firstWavePlugin(): Plugin {
       handler(html, context) {
         const bundle = context.bundle as unknown as Record<string, BuiltChunk> | undefined;
         if (bundle === undefined) return html;
-        const plan = firstScreenPlan(bundle);
+        const plan = firstScreenPlan(bundle, routeWords?.(), staticRedirects(root));
         if (plan.entryGzipBytes > FIRST_SHELL_GZIP_BYTES) throw new Error(`The compressed first shell wave exceeds ${FIRST_SHELL_GZIP_BYTES} bytes (150 KiB).`);
         const program = readFileSync(resolve(root, 'src/shell/startup.inline.js'), 'utf8');
         // Keep the preload scanner from filling HTTP/1.1 connections before the inline fetch runs.
@@ -216,6 +250,8 @@ export function firstWavePlugin(): Plugin {
           return `<script type="module" nonce="__ORCH_CSP_NONCE__" data-orch-entry>await import(${JSON.stringify(src)});</script>`;
         });
         plan.entry = dependencyFiles(bundle, plan.entry);
+        const words = wordParts?.()[0];
+        if (words !== undefined && words !== '') plan.words = words;
         const starter = `<script nonce="__ORCH_CSP_NONCE__" data-orch-startup>${program}(window,${JSON.stringify(plan)});</script>`;
         const fonts = Object.values(bundle).filter((item) => item.type === 'asset'
           && /^fonts\/(?:inter|jetbrains-mono)-latin-wght-normal-[^/]+\.woff2$/.test(item.fileName))
@@ -228,11 +264,17 @@ export function firstWavePlugin(): Plugin {
   };
 }
 
-/** Pin a public copy of the finished document to this release of the browser worker. */
-export function threadShellWorkerPlugin(loginWordParts: () => readonly string[]): Plugin {
+/** The screens a returning visit opens from the worker's copy of the document: every route but sign-in, whose document
+ * (`login.html`) carries the installation's sign-in policy, as the edge's SSI puts it in. */
+export function shellScreens(bundle: Readonly<Record<string, BuiltChunk>>): string[] {
+  return firstScreenPlan(bundle).pages.map((page) => page.pattern).filter((pattern) => !new RegExp(pattern).test('/login'));
+}
+
+/** Pin a public copy of the finished document to this release of the browser worker, with the screens it opens. */
+export function shellWorkerPlugin(loginWordParts: () => readonly string[]): Plugin {
   let root = process.cwd();
   return {
-    name: 'cached-thread-document',
+    name: 'cached-document',
     apply: 'build',
     enforce: 'post',
     configResolved(config) { root = config.root; },
@@ -249,11 +291,12 @@ export function threadShellWorkerPlugin(loginWordParts: () => readonly string[])
         this.emitFile({ type: 'asset', fileName: 'login.html', source: html.replace(starter, (tag) => words + policy + tag) });
         const source = JSON.stringify(html);
         const digest = createHash('sha256').update(source).digest();
-        const fileName = `assets/thread-shell-${digest.toString('hex')}.json`;
+        const fileName = `assets/shell-${digest.toString('hex')}.json`;
         this.emitFile({ type: 'asset', fileName, source });
         const worker = readFileSync(resolve(root, 'public/sw.js'), 'utf8');
-        const asset = JSON.stringify({ url: '/' + fileName, integrity: 'sha256-' + digest.toString('base64') });
-        this.emitFile({ type: 'asset', fileName: 'sw.js', source: worker.replace('const threadShell = null;', () => `const threadShell = ${asset};`) });
+        const asset = JSON.stringify({ url: '/' + fileName, integrity: 'sha256-' + digest.toString('base64'),
+          screens: shellScreens(bundle) });
+        this.emitFile({ type: 'asset', fileName: 'sw.js', source: worker.replace('const shell = null;', () => `const shell = ${asset};`) });
       },
     },
   };
