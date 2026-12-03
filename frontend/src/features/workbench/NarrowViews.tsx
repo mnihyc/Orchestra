@@ -2,7 +2,7 @@ import { selectContentTab } from '@/features/workbench/contentNavigation';
 import { EmptyMain } from '@/features/workbench/EmptyMain';
 import { useFrameReady } from '@/shell/FrameReadiness';
 /** Phone navigation chooses the same containers in the same order, with single-view sheets for main and bottom tabs. */
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { LeaveDrawer } from '@/features/navigation/OrgSwitcher';
@@ -13,6 +13,7 @@ import { containerOf, FALLBACK_CONTAINER_ICON } from '@/features/workbench/conta
 import { allTabs, findTab, spatialMainGroups, selectContainer, type SideBarId, type Tab } from '@/features/workbench/layout';
 import { ContainerSheet } from '@/features/workbench/Narrow';
 import { useWorkbench } from '@/features/workbench/store';
+import { sheetsStartApplied, sheetsStartClosed } from '@/features/workbench/phoneSheets';
 import { onViewRevealed, revealView } from '@/features/workbench/openView';
 import { containerChoice, viewChoice } from '@/features/workbench/choiceWords';
 import { viewOf } from '@/features/workbench/views';
@@ -53,6 +54,14 @@ export function useNarrowWorkbench(pending = false, focusMode = false) {
   const group = groups.find((entry) => entry.id === focusedMainGroup) ?? groups[0];
   const primary = tabs.find((tab) => tab.id === focusedMainTab) ?? group?.tabs.find((tab) => tab.id === group.active) ?? null;
   const close = () => { setSelectedView(''); setSelectedContainer(''); };
+  // Decided once, before the first paint of this narrow layout: only a reloaded document finds its sheet open again.
+  const [startClosed] = useState(sheetsStartClosed);
+  useLayoutEffect(() => {
+    if (startClosed) { setSelectedView(''); setSelectedContainer(''); }
+    sheetsStartApplied();
+    // The start is decided by the layout's first render alone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => useWorkbench.subscribe((next, before) => {
     if (next.activeContent === before.activeContent || next.userId !== before.userId) return;
     setNavigationAt(null); setSelectedView(''); setSelectedContainer('');

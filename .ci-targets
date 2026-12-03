@@ -1,0 +1,6 @@
+web-e2e tests/e2e/ffix-start.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-start.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/ffix-start.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/start-help-switch.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/send-later.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/temporary-environments.spec.ts --retries=0 --reporter=line

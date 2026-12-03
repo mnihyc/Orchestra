@@ -15,7 +15,9 @@ for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const)
     const metadata: string[] = []; page.on('request', (request) => { if (new URL(request.url()).pathname.startsWith('/api/v1/snapshots/')) metadata.push(request.url()); });
     await page.goto(`/thread/${ACME.mainThread}`);
     await expect(page.locator('html')).toHaveAttribute('lang', locale); await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await expect(page.locator('[data-restore-turn]')).toHaveCount(2);
+    // Each recorded request keeps its checkpoint; the answer's own toolbar carries a Restore of the same turn (two per turn).
+    await expect(page.locator('[data-restore-turn]')).toHaveCount(4);
+    for (const id of ['request-one', 'request-two']) await expect(page.locator(`[data-item="${id}"] [data-restore-turn]`)).toHaveCount(1);
     for (const [id, turn] of [['request-one', 'recorded-one'], ['request-two', 'recorded-two']] as const) {
       const row = page.locator(`[data-item="${id}"]`), acts = row.locator('[data-hover-actions="person"]');
       const restore = acts.getByRole('button', { name: caption('@thread.turnActions.restoreBefore', locale), exact: true });
