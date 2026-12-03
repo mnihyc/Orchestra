@@ -1274,10 +1274,14 @@ async fn providers_from(
             let compatible = arrangements
                 .iter()
                 .any(|choice| choice.available && choice.permitted);
+            // The reason closest to success, as a thread's own choice takes it (`choose_placed`): a way that could run and
+            // is not allowed is what a person can change; only where none could run is it the first way's reason.
             let reason = agent_reason.map(str::to_owned).or_else(|| {
                 (!compatible).then(|| {
                     arrangements
-                        .first()
+                        .iter()
+                        .find(|choice| choice.available && !choice.permitted)
+                        .or_else(|| arrangements.first())
                         .and_then(|choice| choice.reason.clone())
                         .unwrap_or_else(|| "binding_incompatible".to_owned())
                 })

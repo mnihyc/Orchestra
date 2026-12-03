@@ -10,7 +10,7 @@ import { approvalsMade, askAccess, inboxHeld, notify } from './inbox-support';
 import { ACME, replySent, scenario, signIn, screenAddress } from './support';
 import { requestsOf } from './start-support';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 async function language(page: Page, locale: 'en' | 'zh-CN') {
   if (locale === 'zh-CN') {
@@ -86,18 +86,25 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     expect((await page.request.post(`${DOUBLE}/__double/request-feeds/fixtures`)).ok()).toBe(true);
     await signIn(page); await language(page, locale); await page.goto('about:blank');
     const words = locale === 'en' ? english : chinese;
-    const trees: string[] = [];
-    page.on('request', (request) => { const path = new URL(request.url()).pathname; if (/\/orgs\/[^/]+\/tree$/.test(path)) trees.push(path); });
+    // The destination picker reads its own bounded page of places (a names page, or a searched page of a single root's
+    // tree) when it opens; the left bar's tree reads only the bounded pages of its own open branches beside it.
+    const choices: string[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/v1/search/names' && url.searchParams.get('picker') === 'true'
+        || /\/orgs\/[^/]+\/tree$/.test(url.pathname) && url.searchParams.has('q')) choices.push(url.pathname + url.search);
+    });
     await page.goto(`/resources/mcp/${id(0x31, 1)}`);
     const picker = page.getByRole('combobox', { name: words.mcpSwitch.place, exact: true });
     await expect(picker).toBeVisible(); await page.waitForLoadState('networkidle');
-    const acme = `/api/v1/orgs/${ACME.org}/tree`, first = trees.filter((path) => path === acme).length;
-    expect(first).toBeLessThanOrEqual(1);
+    expect(choices).toEqual([]);
     await picker.click();
     const path = 'Acme / Research / Web / Fix login';
-    await page.getByRole('option', { name: path, exact: true }).click();
+    const place = page.getByRole('tree', { name: words.mcpSwitch.place, exact: true }).getByRole('treeitem', { name: path, exact: true });
+    await expect(place).toBeVisible();
+    await place.click();
     await expect(page.getByRole('button', { name: words.settings.place.clear.replace('{{path}}', path), exact: true })).toBeVisible();
-    expect(trees.filter((read) => read === acme)).toHaveLength(1);
+    expect(choices).toHaveLength(1);
     await info.attach('mcp-destination-choice', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
@@ -276,7 +283,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     const agent = dialog.getByRole('button', { name: new RegExp(`^${words.composer.row.agentName}`) });
     await expect(agent).toContainText('Codex');
     await agent.click();
-    await expect(page.getByRole('menuitemradio', { name: /^Codex/ })).toBeEnabled();
+    // The reported agent by its whole name: the fake world also offers the agent profile "Codex on ada-laptop".
+    await expect(page.getByRole('menuitemradio', { name: 'Codex', exact: true })).toBeEnabled();
     await page.keyboard.press('Escape');
     await expect(agent).toContainText('Codex');
     expect(judged).toContain(RUNS_ON.workspace);
