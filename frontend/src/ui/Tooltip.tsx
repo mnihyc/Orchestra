@@ -5,14 +5,29 @@
  * go on: what matters is on the screen itself.
  */
 import { Slot, Tooltip as Primitive } from 'radix-ui';
+import { flushSync } from 'react-dom';
 import { createContext, type ComponentPropsWithRef, type HTMLAttributes, type ReactNode, type Ref, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { AUTOMATIC_FOCUS } from '@/ui/focus';
+import { surfaceOpen } from '@/ui/surfaces';
 import { Kbd } from '@/ui/Kbd';
 import { ChoicePicker } from '@/ui/Choice';
 import { usePromptCovered, useTransientLayer } from '@/ui/PromptScope';
 import { installOverflowTooltips, OVERFLOW_REST_MS } from '@/ui/overflowTooltips';
 import { floatingAttachment, floatingClasses } from '@/ui/Popover';
+
+/**
+ * A tooltip is the frontmost layer and would take the first Escape: a control that holds the keyboard shows one, so a list or a dialog
+ * open beneath it needed two presses. With a list, a menu or a dialog open the Escape is the surface's: the tooltip closes and the same
+ * key goes on to the layer beneath it. With nothing open beneath, the tooltip takes its Escape as it always did.
+ */
+function handOverEscape(event: KeyboardEvent, dismiss: () => void): void {
+  if (!surfaceOpen()) return;
+  event.preventDefault();
+  flushSync(dismiss);
+  // After the tooltip's layer has left the stack, so that the surface beneath is the frontmost layer for the key.
+  setTimeout(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })), 0);
+}
 
 /** How long the pointer rests before a name appears: long enough not to flicker while it crosses a bar. */
 const REST_MS = OVERFLOW_REST_MS;
@@ -104,7 +119,7 @@ function ControlLabelHost({ labels }: { labels: ControlLabels }) {
   const { label, lifetime } = useSyncExternalStore(labels.subscribe, labels.snapshot, labels.snapshot);
   return <Primitive.Root key={lifetime}>
     <Primitive.Trigger asChild><LabelAnchor labels={labels} label={label} /></Primitive.Trigger>
-    {label !== null && <TipContent content={label.text} side={label.side} align={label.align} shortcut={label.shortcut} />}
+    {label !== null && <TipContent content={label.text} side={label.side} align={label.align} shortcut={label.shortcut} dismiss={() => labels.forget(label.report)} />}
   </Primitive.Root>;
 }
 
@@ -176,15 +191,16 @@ export function Tooltip({ content, shortcut, side = 'top', align = 'center', chi
         }}>
         {children}
       </Primitive.Trigger>
-      <TipContent content={content} side={side} align={align} shortcut={shortcut} />
+      <TipContent content={content} side={side} align={align} shortcut={shortcut} dismiss={() => changeOpen(false)} />
     </Primitive.Root>
   );
 }
 
-function TipContent({ content, side = 'top', align = 'center', shortcut }: Placement & { content: ReactNode }) {
+function TipContent({ content, side = 'top', align = 'center', shortcut, dismiss }: Placement & { content: ReactNode; dismiss: () => void }) {
   return <Primitive.Portal>
         <Primitive.Content
           data-tooltip-content=""
+          onEscapeKeyDown={(event) => handOverEscape(event, dismiss)}
           side={side}
           align={align}
           sideOffset={6}

@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next';
 import type { Environment, Host, Provider, ResourceSample, Thread, ThreadProvider, Turn } from '@/generated/api-types';
 import type { ResourceSubject } from '@/features/resource-facts/facts';
 import { providerHint } from '@/features/resource-facts/facts';
-import { turnActiveMs, turnWaiting } from '@/features/timeline/turnTime';
+import { turnActiveMs, turnClockMs, turnWaiting } from '@/features/timeline/turnTime';
 import { formatCredits } from '@/features/usage/figures';
 import { formatBytes, formatNumber, formatPercent, formatTokens } from '@/lib/format';
 import { formatSpan, type TimeContext } from '@/lib/time';
@@ -104,7 +104,7 @@ export const STATUS_ITEMS = [
   { id: 'speed', title: 'statusItems.items.speed', places: everyPlace, place: 'live', shown: false,
     read: (c: StatusContext): StatusValue | null => { const value = outputSpeed(c); return value === null ? null : { ...(value.estimated ? { hint: c.t('statusItems.textEstimateHint') } : {}), text: `${value.estimated ? '≈' : ''}${c.t('statusItems.speed', { value: formatNumber(value.speed, c.locale, { maximumFractionDigits: 1 }) })}`, details: [{ name: c.t('statusItems.source'), value: c.t(value.estimated ? 'statusItems.streamEstimate' : 'statusItems.reported') }] }; } },
   { id: 'elapsed', title: 'statusItems.items.elapsed', places: everyPlace, place: 'live', shown: true,
-    read: (c: StatusContext): StatusValue | null => { const elapsed = c.turn === null ? null : turnActiveMs(c.turn, c.now); return c.stopping !== true && stoppingSince(c.thread, c.turn) === null && currentTurn(c) && elapsed !== null ? { text: formatSpan(elapsed, c) } : null; } },
+    read: (c: StatusContext): StatusValue | null => { const elapsed = c.turn === null ? null : turnClockMs(c.turn, c.now); return c.stopping !== true && stoppingSince(c.thread, c.turn) === null && currentTurn(c) && elapsed !== null ? { text: formatSpan(elapsed, c) } : null; } },
   { id: 'usage', title: 'statusItems.items.usage', places: everyPlace, place: 'live', shown: false,
     read: usageBreakdown },
   { id: 'turn_cost', title: 'statusItems.items.turn_cost', places: everyPlace, place: 'bar', shown: false, read: (c: StatusContext) => cost(c, 'turn') },

@@ -1,7 +1,7 @@
 /** The Performance view reads the same scoped fake-world routes as Usage and Requests. */
 import { expect, test } from '@playwright/test';
 import { scenario, signIn } from './support';
-const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 test.beforeEach(async ({ request }) => { await scenario(); expect((await request.post(`${DOUBLE}/__double/usage/performance`)).ok()).toBe(true); });
 
