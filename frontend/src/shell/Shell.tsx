@@ -36,6 +36,7 @@ import { useWorkbench } from '@/features/workbench/store';
 import { type BarId, barHasViews } from '@/features/workbench/layout';
 import { Banners } from '@/shell/Banners';
 import { MobileNavigation } from '@/shell/MobileNavigation';
+import { noteWideLayout } from '@/features/workbench/phoneSheets';
 import { clearSelectedOrg } from '@/shell/org';
 import { Rail } from '@/shell/Rail';
 import { type KeyActionId, keysAct } from '@/shell/keyActions';
@@ -219,6 +220,7 @@ const ShellFrame = memo(function ShellFrame({ userId, leavingAdmin, ready }: { u
   useEffect(() => { if (admitted) viewAdmission.current?.admit(); }, [admitted, userId, readerVersion]);
   const shape = useShape();
   const beside = shape === 'wide';
+  useLayoutEffect(() => { if (shape !== 'small') noteWideLayout(); }, [shape]);
   const [shortcutList, setShortcutList] = useState(false);
   const showShortcuts = useCallback(() => setShortcutList(true), []);
   const focusMode = useWorkbench((state) => state.focusMode);
