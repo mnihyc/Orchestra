@@ -286,6 +286,10 @@ pub fn command_error(error: &AdapterError) -> CommandError {
     }
 }
 
+/// Why a borrowed home is not offered for a native harness where the runtime is not verified: what the facts declare,
+/// and what a start that asks for one is refused with.
+pub(crate) const BORROWED_HOME_UNSUPPORTED: &str = "this native harness cannot retain a borrowed home through process retirement on this system; it can use its own home";
+
 fn unavailable(detail: impl Into<String>) -> CommandError {
     CommandError::new(ErrorCode::HarnessUnavailable, detail)
 }
@@ -1792,9 +1796,11 @@ impl Hosting {
         if let Some(orch_agent_contract::facts::EnvironmentDataSource::ExistingDirectory { path }) =
             &source
         {
+            // The platform cannot do it, as the facts declare: unsupported, not a missing harness.
             if !orch_envhost::RUNTIME_VERIFIED {
-                return Err(unavailable(
-                    "this native harness cannot retain a borrowed home through process retirement on this system; it can use its own home",
+                return Err(CommandError::new(
+                    ErrorCode::Unsupported,
+                    BORROWED_HOME_UNSUPPORTED,
                 ));
             }
             let policy=services.policy.policy().ok_or_else(||unavailable("an existing harness home needs a checked runtime binding; apply the provider runtime update"))?;

@@ -1,0 +1,9 @@
+contracts
+fmt
+clippy
+test -p orch-adapter-claude-code --test on_request_edits
+test -p orch-adapter-claude-code --test bypass
+test -p orch-adapter-claude-code --lib
+test -p orch-adapter-codex --lib
+test -p orch-engine --test together
+test -p orch-engine --test connected

@@ -549,6 +549,51 @@ async fn an_arrangement_the_providers_owner_has_not_allowed_says_it_is_the_provi
     assert_eq!(agent.arrangements[0].rank, 1);
 }
 
+/// A profile other than the one a subscription keeps its sign-in with is told that the provider allows only its own
+/// profile's sign-in, by that profile's name: the reason closest to success (a way that could run, which the provider's
+/// owner does not allow), and not that the subscription is of another harness, which the first way said.
+#[tokio::test]
+async fn a_profile_other_than_a_subscriptions_own_is_told_the_provider_allows_only_its_own_profiles_sign_in()
+ {
+    let s = Scene::new().await;
+    let thread = s.thread().await.base.id;
+    offering_plain(&s, s.on.environment).await;
+    let (own_profile, closed) = another_provider(&s, "Closed", &["separated"]).await;
+    // Both profiles take a shared copy of a sign-in, as Claude Code's do; the provider's owner allows no copy.
+    let mut with_forms = rig::descriptor();
+    with_forms["credentials"] = json!({
+        "issues": [{ "form": "access_token", "custody": "shared", "lifetime_secs": 3600 }],
+        "accepts": ["access_token"]
+    });
+    sqlx::query("UPDATE agents SET descriptor = $1 WHERE id = ANY($2)")
+        .bind(&with_forms)
+        .bind(vec![own_profile, s.on.agent])
+        .execute(s.rig.db.pool())
+        .await
+        .unwrap();
+    let options = options_for(&s, &s.ada, thread).await;
+    let other = provider_of(&options, closed)
+        .agents
+        .iter()
+        .find(|each| each.agent.id == s.on.agent)
+        .expect("the scene's profile is listed with the subscription");
+    assert!(!other.usable, "{other:?}");
+    assert_eq!(
+        other.reason.as_deref(),
+        Some("arrangement_not_allowed"),
+        "{other:?}"
+    );
+    let refused = other
+        .arrangements
+        .iter()
+        .find(|choice| choice.available && !choice.permitted)
+        .expect("a way that could run");
+    assert_eq!(
+        refused.detail.as_deref(),
+        Some("Closed allows only its own profile's sign-in, Closed agent.")
+    );
+}
+
 #[tokio::test]
 async fn an_entry_that_narrows_the_arrangements_says_it_is_the_entrys_decision_to_the_person_it_names()
  {
