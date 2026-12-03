@@ -1,0 +1,5 @@
+test -p orch-engine --test resource_library
+test -p orch-engine --test orch_tools
+test -p orch-executor-codex --test machine_program_version
+test -p orch-engine --test native_executor_loss
+test -p orch-api-core --test thread_read_tools -- a_share_between docs_are_offered empty_groups sharing_confirmation sharing_requires switching_the

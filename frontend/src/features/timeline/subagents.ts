@@ -8,7 +8,7 @@
 import type { TFunction } from 'i18next';
 
 import { approvalSnapshot } from '@/features/approvals/snapshot';
-import type { Item } from '@/generated/api-types';
+import type { HarnessRequest, Item } from '@/generated/api-types';
 import type { ThreadView } from '@/realtime/stores/thread';
 import { firstSummaryLine } from './thinking';
 import { describeStep } from './titles';
@@ -75,20 +75,22 @@ export function approvalStream(view: Pick<ThreadView, 'items' | 'streams'>, item
   const approval = approvalSnapshot(item.payload.approval, item.payload.approval_id);
   if (approval?.kind !== 'harness') return null;
   const request = approval.request;
-  const about = (step: ToolItem): boolean => {
-    const tool = step.payload.tool;
-    if (request.request_kind === 'command') return tool.kind === 'command' && tool.command.trim() !== '' && tool.command === request.detail.command;
-    if (request.request_kind === 'file_change') return tool.kind === 'file_change' && request.detail.changes.some((asked) => tool.changes.some((change) => change.path === asked.path));
-    return false;
-  };
   for (const [stream, ids] of view.streams) {
     if (stream === 'main') continue;
     for (const id of ids) {
       const step = view.items.get(id);
-      if (step?.kind === 'tool_call' && step.turn_id === item.turn_id && about(step)) return stream;
+      if (step?.kind === 'tool_call' && step.turn_id === item.turn_id && approvalAbout(request, step)) return stream;
     }
   }
   return null;
+}
+
+/** Whether a step is what a command or file-change request is about: the same command, or a change of one of the same files. */
+export function approvalAbout(request: HarnessRequest, step: ToolItem): boolean {
+  const tool = step.payload.tool;
+  if (request.request_kind === 'command') return tool.kind === 'command' && tool.command.trim() !== '' && tool.command === request.detail.command;
+  if (request.request_kind === 'file_change') return tool.kind === 'file_change' && request.detail.changes.some((asked) => tool.changes.some((change) => change.path === asked.path));
+  return false;
 }
 
 /** The step that started the sub-agent whose own stream is `stream`. */
