@@ -55,8 +55,8 @@ use orch_db::queries::threads::{
     self, InputChange, InputRow, ThreadRow, TurnRow, input_state, thread_state, turn_state,
 };
 use orch_link_contract::commands::{
-    ErrorCode, FsMkdir, SerialKey, SessionMode, SessionOpenResult, TurnInterrupt, TurnStart,
-    TurnSteer,
+    ErrorCode, FsMkdir, FsStat, SerialKey, SessionMode, SessionOpenResult, TurnInterrupt,
+    TurnStart, TurnSteer,
 };
 use orch_types::{Id, Json, Time};
 use serde_json::json;
@@ -2067,7 +2067,8 @@ impl Engine {
 
     /// Makes the directory the thread works in, with those above it, in its environment: the harness is
     /// started in it (a process cannot start in a place that is not there), and the tools of a harness that
-    /// runs elsewhere run in it. A directory that is there is taken for done. A machine that does not let
+    /// runs elsewhere run in it. A directory that is there is taken for done, and nothing is sent to write it
+    /// (it is asked for first). A machine that does not let
     /// Orch write in its workspace says so, and the turn goes on: the directory may be there already, and
     /// where it is not the harness says so itself.
     async fn make_thread_directory(&self, snap: &StartSnapshot) -> Result<(), EngineError> {
@@ -2076,6 +2077,24 @@ impl Engine {
         };
         let path = sessions::workspace_path(&snap.thread.workspace_dir, &snap.settings.cwd);
         if path.is_empty() {
+            return Ok(());
+        }
+        // A directory that is there needs no write, so a machine that lets Orch write nothing still starts the
+        // thread. Only where it is not there (or the machine cannot say) is it made, as before.
+        let asked = Outgoing::new(
+            ids::thread_directory_stat(snap.turn.id),
+            machine,
+            SerialKey::Environment(snap.environment.id),
+            &FsStat {
+                access: orch_link_contract::commands::FsAccess::roots(),
+                environment_id: snap.environment.id,
+                mount: None,
+                path: path.clone(),
+            },
+        )?;
+        if let Ok(Outcome::Succeeded(found)) = self.run_noted(snap.thread.node_id, asked).await
+            && found.get("type").and_then(Json::as_str) == Some("dir")
+        {
             return Ok(());
         }
         let command = Outgoing::new(
