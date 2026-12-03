@@ -42,7 +42,8 @@ test('a reader who shares up to what they hold, and a place that keeps sharing t
   await page.reload();
   await page.getByRole('button', { name: 'Actions for Web' }).first().click();
   await page.getByRole('menuitem', { name: 'Share…' }).click();
-  await expect(dialog(page)).toContainText('Sharing in Web is with a thing’s owners');
+  // Reworded by 60018ea937 ("Correct the words of the screens"): the place keeps sharing to the owners of each item.
+  await expect(dialog(page)).toContainText('In Web, only the owners of each item can share it');
   await expectAccessibleInBothThemes(page, '[role="dialog"]');
 });
 
