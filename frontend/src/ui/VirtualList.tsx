@@ -4,10 +4,14 @@
  * conversation of thousands of items scrolls as smoothly as one of ten. It begins at the end, can
  * keep following the end while its reader is at the end, leaves the reader where they are when they
  * are not, keeps the row they were looking at in place when older rows are added above it, and tells
- * its owner when the reader comes near the start or leaves the end. The following and the keeping in
- * place are the virtualizer's own (it measures the rows and corrects the scroll position in the
- * same frame, which a position kept here from the render before cannot). What it cannot do is reach
- * the end of rows it has not measured: it goes by what it estimates, and rows that are taller than
+ * its owner when the reader comes near the start or leaves the end. The following of the end is the
+ * virtualizer's own. Keeping the reader's row in place when rows above it turn out taller or shorter
+ * than estimated is the browser's (scroll anchoring), wherever it has it: the rows stand in the normal
+ * flow between two spacers, a row above that grows moves the ones below, and the browser moves the
+ * scroll with them without ending a scroll that is under way (a Home key's or a wheel's own glide). A
+ * place written by the page ends such a scroll where it stands, which took a reader going up through a
+ * long conversation back down; that way is kept only for a browser without anchoring. What neither can
+ * do is reach the end of rows it has not measured: it goes by what it estimates, and rows that are taller than
  * that grow the list under the reader after they have arrived. So a jump to the end holds on to the end
  * for as long as the rows keep being measured (the list says it is busy while it does), and lets go at
  * the first thing the reader does. And it is not led astray by a window that is taller than all the
@@ -79,9 +83,18 @@ const SETTLE_AT_MOST_FRAMES = 240;
 const SETTLE_AT_MOST_MS = 30_000;
 /** What the reader does, with their own hand or by moving the focus, and so what ends the hold on the end. */
 const LET_GO_BY = ['wheel', 'touchstart', 'keydown', 'pointerdown', 'focusin'] as const;
+/** The reader's own movement counts as come to rest when no scroll has been reported for this long: a glide reports one every
+ *  frame, and the browser's own notice of its end (`scrollend`) is not everywhere. The same span the virtualizer waits. */
+const YIELD_REST_MS = 150;
+/** The keys that take a reader up, away from the end. */
+const UPWARD_KEYS: ReadonlySet<string> = new Set(['Home', 'PageUp', 'ArrowUp']);
+
+/** Whether the browser keeps what the reader looks at in place by itself when the rows above it change height. */
+export const NATIVE_ANCHORING = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
 
 /**
  * Whether a row that was measured, and so changed how tall the list is, is made good by writing a new place to the element.
+ * Asked only where the browser does not anchor by itself (`NATIVE_ANCHORING`).
  *
  * The library's own rule: a row measured for the first time that starts above the fold, and a row measured again that lies wholly
  * above it unless the reader is moving backward. Added here: the reader's own movement reaches the virtualizer by scroll events,
@@ -153,6 +166,14 @@ export function VirtualList({
   const lastRange = useRef('');
   /** What holds the end in view while the rows are measured, and how to let go of it. */
   const holding = useRef<(() => void) | null>(null);
+  /**
+   * The reader has begun to move the list up with their own hand or key (a wheel, Home, a finger, the scroll bar). Until that
+   * movement has come to rest nothing here writes the scroll place and the list does not count as at its end: within the slack
+   * of the end it would otherwise still be followed, and the write that keeps the end would end the browser's glide at its first
+   * step and leave the reader where they began.
+   */
+  const [yielding, setYielding] = useState(false);
+  const yieldingNow = useRef(false);
 
   const endOffset = useCallback((element: HTMLDivElement, totalSize: number) => {
     const maximum = Math.max(0, element.scrollHeight - element.clientHeight);
@@ -186,12 +207,14 @@ export function VirtualList({
     // the reader keeps what they look at, and a reader who is at the end stays there.
     anchorTo: 'end',
     followOnAppend: follow,
-    scrollEndThreshold: endSlackPx,
+    // No distance is "at the end" while the reader is moving away from it (see `yielding`).
+    scrollEndThreshold: yielding ? -1 : endSlackPx,
   });
   const total = virtualizer.getTotalSize();
   // See `compensatesMeasurement`: a measurement waits while the element and the virtualizer's belief are in different places.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item: VirtualItem, _delta: number, instance: Virtualizer<HTMLDivElement, Element>): boolean =>
-    compensatesMeasurement(
+    // The browser has already moved the scroll with the rows; a second correction would move the reader twice.
+    !NATIVE_ANCHORING && compensatesMeasurement(
       { start: item.start, end: item.end, first: !instance.itemSizeCache.has(item.key) },
       { offset: instance.scrollOffset ?? 0, adjustments: instance.scrollAdjustments, backward: instance.scrollDirection === 'backward' },
       scroller.current?.scrollTop ?? null,
@@ -348,6 +371,8 @@ export function VirtualList({
   const restoreMoved = useCallback((): boolean => {
     const element = scroller.current;
     const believed = virtualizer.scrollOffset;
+    // A reader who is moving the list is where they went, however late the list hears of it: nobody moved the view.
+    if (yieldingNow.current) return false;
     if (element === null || believed === null || believed <= 1 || element.scrollTop > 1 || element.clientHeight === 0
       || element.scrollHeight <= element.clientHeight + 1) return false;
     if (follow && atEnd.current) {
@@ -405,7 +430,7 @@ export function VirtualList({
       // And asked again when the frame comes, for the reader may have gone elsewhere by then. The rows are measured
       // by now: this is one step to the end, not a hold on it.
       frame = requestAnimationFrame(() => {
-        if (atEnd.current) element.scrollTop = endOffset(element, virtualizer.getTotalSize());
+        if (atEnd.current && !yieldingNow.current) element.scrollTop = endOffset(element, virtualizer.getTotalSize());
       });
     });
     observer.observe(element);
@@ -415,6 +440,49 @@ export function VirtualList({
       observer.disconnect();
     };
   }, [checkEnd, follow, scroller, viewport, endOffset, virtualizer]);
+
+  // The reader's own upward movement: yield to it at once, and until it has come to rest (see `yielding`).
+  useEffect(() => {
+    const element = scroller.current;
+    if (element === null || !follow) return;
+    let rest: ReturnType<typeof setTimeout> | undefined;
+    const settle = () => {
+      clearTimeout(rest); rest = undefined;
+      if (!yieldingNow.current) return;
+      yieldingNow.current = false; setYielding(false);
+      // Where the movement ended is where the reader is: at the end again, or away from it.
+      checkEnd(element);
+    };
+    const wait = () => { clearTimeout(rest); rest = setTimeout(settle, YIELD_REST_MS); };
+    const give = () => {
+      if (!yieldingNow.current) { yieldingNow.current = true; setYielding(true); }
+      wait();
+    };
+    const moved = () => { if (yieldingNow.current) wait(); };
+    // A movement that was under way when these listeners were set again still comes to rest.
+    if (yieldingNow.current) wait();
+    const wheel = (event: WheelEvent) => { if (event.deltaY < 0) give(); };
+    const key = (event: KeyboardEvent) => { if (!event.defaultPrevented && UPWARD_KEYS.has(event.key)) give(); };
+    // A finger on the list, or the pointer on the scroll bar (the element itself, not a row), is the reader's hand on it.
+    const pointer = (event: PointerEvent) => { if (event.target === element) give(); };
+    element.addEventListener('wheel', wheel, { passive: true });
+    element.addEventListener('keydown', key);
+    element.addEventListener('touchstart', give, { passive: true });
+    element.addEventListener('touchmove', give, { passive: true });
+    element.addEventListener('pointerdown', pointer, { passive: true });
+    element.addEventListener('scroll', moved, { passive: true });
+    element.addEventListener('scrollend', settle, { passive: true });
+    return () => {
+      clearTimeout(rest);
+      element.removeEventListener('wheel', wheel);
+      element.removeEventListener('keydown', key);
+      element.removeEventListener('touchstart', give);
+      element.removeEventListener('touchmove', give);
+      element.removeEventListener('pointerdown', pointer);
+      element.removeEventListener('scroll', moved);
+      element.removeEventListener('scrollend', settle);
+    };
+  }, [scroller, follow, checkEnd]);
 
   const reachedCursor = useRef<number | undefined>(undefined);
   const checkStart = useCallback((element: HTMLDivElement) => {
@@ -507,6 +575,7 @@ export function VirtualList({
     onRange(first, last);
   });
 
+  const rows = virtualizer.getVirtualItems();
   return (
     <div
       ref={content}
@@ -518,19 +587,24 @@ export function VirtualList({
       onScroll={viewport === undefined ? check : undefined}
       className={className}
     >
-      <ol role="list" className="m-0 list-none p-0" style={{ height: total, position: 'relative', width: '100%' }}>
-        {virtualizer.getVirtualItems().map((row) => (
+      {/* The rows stand in the normal flow between two spacers that hold the room of the rows not drawn (siblings of the
+          rows, never a padding of what holds them: a changed padding above the reader's row would switch the browser's
+          anchoring off for that very change). Each row keeps its own margins inside it, as when it stood alone. */}
+      <ol role="list" className="m-0 list-none p-0" style={{ position: 'relative', width: '100%' }}>
+        <li role="presentation" aria-hidden data-virtual-spacer="start" style={{ height: Math.max(0, (rows[0]?.start ?? scrollMargin + total) - scrollMargin) }} />
+        {rows.map((row) => (
           <li
             key={row.key}
             data-index={row.index}
             aria-posinset={row.index + 1}
             aria-setsize={count}
             ref={virtualizer.measureElement}
-            style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${row.start - scrollMargin}px)` }}
+            style={{ display: 'flow-root', width: '100%' }}
           >
             <RowBody render={render} index={row.index} />
           </li>
         ))}
+        <li role="presentation" aria-hidden data-virtual-spacer="end" style={{ height: rows.length === 0 ? 0 : Math.max(0, scrollMargin + total - (rows.at(-1)?.end ?? 0)) }} />
       </ol>
     </div>
   );

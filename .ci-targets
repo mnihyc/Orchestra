@@ -1,0 +1,18 @@
+web typecheck
+web lint
+web test
+web-e2e tests/accessibility/thread.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-long-session.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/walk-thread-layout.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-kinds.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-read-windows.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/workbench-grid.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/workbench-scrolling.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/reconnect.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/card-pointer.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/subagent-card-title.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/goal-mode.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/call-recovery.spec.ts --retries=0 --reporter=line
+web-e2e tests/performance/thread-scale.spec.ts --retries=0 --reporter=line
+web-e2e tests/performance/thread-accounted-scale.spec.ts --retries=0 --reporter=line

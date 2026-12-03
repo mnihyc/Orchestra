@@ -252,6 +252,9 @@ pub struct RuntimeFacts {
     pub agent_id: Option<Id>,
     /// Credential forms declared by that account's own source harness, never inferred from its client.
     pub issuer_forms: Option<Vec<CredentialForm>>,
+    /// The name of the profile that keeps a subscription's native sign-in, when it is not the profile being placed: the
+    /// one profile that may use the sign-in where its owner allows no copy of it.
+    pub issuer_name: Option<String>,
     /// Why the machine's declared forwarding service cannot run or issue a key, when it cannot.
     pub forwarder_problem: Option<String>,
     /// Why the provider's machine cannot host the harness, when it cannot.
@@ -575,9 +578,14 @@ async fn runtime_facts_in(
     } else {
         None
     };
+    let issuer_name = issuer
+        .as_ref()
+        .filter(|issuer| issuer.id != agent.id)
+        .map(|issuer| issuer.name.clone());
     Ok(RuntimeFacts {
         agent_id: Some(agent.id),
         issuer_forms,
+        issuer_name,
         forwarder_problem,
         provider_problem,
         environment_problem,
@@ -2345,6 +2353,24 @@ pub fn options(facts: &Facts<'_>, machine: Option<Vec<ArrangementType>>) -> Vec<
     options_placed(facts, &place, machine)
 }
 
+/// Why a profile other than the one that keeps a subscription's sign-in cannot use it, where the provider's owner is what
+/// stands in the way: the sign-in stays with its own profile, named, since the owner allows no copy of it for another one.
+/// Where a copy is what such a profile needs and something else refuses it, what the copy needs.
+fn own_sign_in_only(
+    facts: &Facts<'_>,
+    available: bool,
+    needs_copy: bool,
+    allowed: &Result<(), arrangement::NotAllowedBy>,
+) -> Option<String> {
+    match (&facts.runtime.issuer_name, allowed) {
+        (Some(own), Err(arrangement::NotAllowedBy::Provider)) if available => Some(format!(
+            "{} allows only its own profile's sign-in, {own}.",
+            facts.provider.name
+        )),
+        _ => needs_copy.then(|| "This native harness needs a credential copy at its selected runtime; a shared form and credential_shared permission are required.".to_owned()),
+    }
+}
+
 /// As [`options`], on a place that is handed over instead of read from the facts (see
 /// [`choose_placed`]).
 #[must_use]
@@ -2384,17 +2410,45 @@ pub fn options_placed(
     let mut listed: Vec<ArrangementOption> = all
         .into_iter()
         .map(|(kind, candidate)| {
-            let needs_copy=kind==ArrangementType::Separated && candidate.as_ref().is_ok_and(|chosen|chosen.protocol.is_none())
-                && !native_login_here(kind,facts.provider,facts.runtime.agent_id);
-            let candidate=if needs_copy {candidate.and_then(|mut chosen| {
-                chosen.form=Some(usable_forms(&provider.issues,&facts.descriptor.credentials.accepts,Some(Custody::Shared))
-                    .into_iter().next().ok_or(Incompatible::NoCredentialForm)?);
-                Ok(chosen)
-            })} else {candidate};
+            // A native harness of a profile other than the one that keeps the login works on a copy of it, with the
+            // provider or beside the tools alike (`credential_path`): the copy needs a shared form and consent to share.
+            let needs_copy = matches!(kind, ArrangementType::Separated | ArrangementType::Together)
+                && candidate
+                    .as_ref()
+                    .is_ok_and(|chosen| chosen.protocol.is_none())
+                && !native_login_here(kind, facts.provider, facts.runtime.agent_id);
+            let candidate = if needs_copy {
+                candidate.and_then(|mut chosen| {
+                    chosen.form = Some(
+                        usable_forms(
+                            &provider.issues,
+                            &facts.descriptor.credentials.accepts,
+                            Some(Custody::Shared),
+                        )
+                        .into_iter()
+                        .next()
+                        .ok_or(Incompatible::NoCredentialForm)?,
+                    );
+                    Ok(chosen)
+                })
+            } else {
+                candidate
+            };
             let problem = runtime_problem(facts, place, kind, candidate.as_ref().ok());
             let version_detail = if kind == ArrangementType::Separated && problem.is_none() {
-                program.and_then(|program| machine_programs::mismatch(facts.descriptor,&program.machine,&program.programs,reported,&program.overrides,&candidate))
-            } else { None };
+                program.and_then(|program| {
+                    machine_programs::mismatch(
+                        facts.descriptor,
+                        &program.machine,
+                        &program.programs,
+                        reported,
+                        &program.overrides,
+                        &candidate,
+                    )
+                })
+            } else {
+                None
+            };
             let (candidate, detail) = match (candidate, problem) {
                 (Ok(_), Some(detail)) => (Err(Incompatible::AgentNotOnThatMachine), Some(detail)),
                 (Err(Incompatible::AgentNotOnThatMachine), detail) => {
@@ -2402,12 +2456,36 @@ pub fn options_placed(
                 }
                 (candidate, _) => (candidate, None),
             };
-            let translated = candidate.as_ref().ok().and_then(|chosen| chosen.protocol.as_deref())
-                .is_some_and(|protocol| !facts.provider.protocols.iter().any(|direct| direct == protocol));
-            let allowed = policy.permission.allows(kind)
-                .and(if translated && !facts.settings.translation_allowed { Err(arrangement::NotAllowedBy::Policy) } else { Ok(()) })
-                .and_then(|()|if needs_copy {policy.permission.allows(ArrangementType::CredentialShared)} else {Ok(())});
+            let translated = candidate
+                .as_ref()
+                .ok()
+                .and_then(|chosen| chosen.protocol.as_deref())
+                .is_some_and(|protocol| {
+                    !facts
+                        .provider
+                        .protocols
+                        .iter()
+                        .any(|direct| direct == protocol)
+                });
+            let allowed = policy
+                .permission
+                .allows(kind)
+                .and(if translated && !facts.settings.translation_allowed {
+                    Err(arrangement::NotAllowedBy::Policy)
+                } else {
+                    Ok(())
+                })
+                .and_then(|()| {
+                    if needs_copy {
+                        policy.permission.allows(ArrangementType::CredentialShared)
+                    } else {
+                        Ok(())
+                    }
+                });
             let permitted = allowed.is_ok();
+            let detail = detail
+                .or(version_detail)
+                .or_else(|| own_sign_in_only(facts, candidate.is_ok(), needs_copy, &allowed));
             let (arrangement, cannot) = match candidate {
                 Ok(found) => (Some(found), None),
                 Err(why) => (None, Some(why)),
@@ -2423,7 +2501,7 @@ pub fn options_placed(
                         .map(|by| Incompatible::ArrangementNotAllowed { by })
                 }),
                 rank: 0,
-                detail:detail.or(version_detail).or_else(||needs_copy.then(||"This native harness needs a credential copy at its selected runtime; a shared form and credential_shared permission are required.".into())),
+                detail,
             }
         })
         .collect();
