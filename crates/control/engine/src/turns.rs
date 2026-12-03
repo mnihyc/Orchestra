@@ -721,6 +721,7 @@ impl Engine {
             if snap.segment.native_session_ref.is_some()
                 && self.agent_history_was_removed(snap.segment.id).await?
             {
+                eprintln!("DIAG lose_segment: history removed, segment {}", snap.segment.id);
                 let closed = self.close_missing_agent_history(&snap).await?;
                 if !matches!(closed, Outcome::Succeeded(_)) {
                     return self.fail_start(&snap, &closed).await;
@@ -1305,6 +1306,7 @@ impl Engine {
                         let result: SessionOpenResult = serde_json::from_value(result)?;
                         if mode == SessionMode::Resume && !recovering_history && !result.resumed {
                             // A fresh conversation confirms the same missing-session repair as a refused input.
+                            eprintln!("DIAG lose_segment: resume answered resumed=false, segment {}", snap.segment.id);
                             repairs = repairs.max(1);
                             let closed = self.close_missing_agent_history(&snap).await?;
                             if !matches!(closed, Outcome::Succeeded(_)) {
@@ -1376,6 +1378,7 @@ impl Engine {
                     {
                         // A refused input and this confirmation share one repair. The replacement
                         // still uses the next input attempt rather than spending another slot here.
+                        eprintln!("DIAG lose_segment: session not found, segment {}", snap.segment.id);
                         repairs = repairs.max(1);
                         let closed = self.close_missing_agent_history(&snap).await?;
                         if !matches!(closed, Outcome::Succeeded(_)) {

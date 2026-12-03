@@ -1078,6 +1078,91 @@ pub fn descriptor() -> Json {
     })
 }
 
+/// The commands a world scripts and records for its cases.
+const SCRIPTED_KINDS: [CommandKind; 17] = [
+    CommandKind::ProviderStart,
+    CommandKind::ProviderStop,
+    CommandKind::AgentStart,
+    CommandKind::AgentStop,
+    CommandKind::SessionOpen,
+    CommandKind::SessionOpenFenced,
+    CommandKind::TurnStart,
+    CommandKind::TurnStartFenced,
+    CommandKind::TurnSteer,
+    CommandKind::TurnInterrupt,
+    CommandKind::ApprovalResolve,
+    CommandKind::SessionClose,
+    CommandKind::SessionCloseFenced,
+    CommandKind::LeaseOpen,
+    CommandKind::LeaseClose,
+    CommandKind::OrchToolResult,
+    CommandKind::UnitAfterUp,
+];
+
+/// The commands the product sends on its own are answered as a connector answers them on a machine where there is
+/// nothing to do: a recording that is off says so, a directory is made, a history that is there is measured (and
+/// removed where removal is asked), nothing is pruned, observed or read. A case that scripts one of them replaces it.
+fn answer_housekeeping(handler: &orch_testkit::doubles::machine::ScriptedHandler) {
+    handler.on(CommandKind::AgentHistoryManage, |command| {
+        let Command::AgentHistoryManage(body) = command else {
+            return Err(CommandError::new(ErrorCode::Unsupported, "not a history command"));
+        };
+        let facts: Vec<Json> = body
+            .sources
+            .iter()
+            .map(|one| json!({"source": one.source, "bytes": 0, "removed": body.remove, "error": null}))
+            .collect();
+        Ok(CommandResult::AgentHistoryManage(
+            serde_json::from_value(json!({ "facts": facts })).unwrap(),
+        ))
+    });
+    handler.on(CommandKind::FsRecord, |_| {
+        Ok(CommandResult::FsRecord(
+            serde_json::from_value(json!({
+                "indexing": null, "state": "unavailable", "tree_ref": null, "repository_head": null,
+                "manifest_blob": null, "files": 0, "bytes": 0, "expires_at": null, "reason": "off"
+            }))
+            .unwrap(),
+        ))
+    });
+    handler.on(CommandKind::FsRecordPrune, |_| {
+        Ok(CommandResult::FsRecordPrune(
+            serde_json::from_value(json!({ "removed": 0 })).unwrap(),
+        ))
+    });
+    handler.on(CommandKind::FsMkdir, |command| {
+        let body: Json = command.body().unwrap();
+        let path = body["path"].as_str().unwrap_or_default();
+        Ok(CommandResult::FsMkdir(
+            serde_json::from_value(json!({
+                "name": path.rsplit('/').next().unwrap_or_default(), "path": path, "type": "dir",
+                "size": 0, "mtime": "2026-10-12T00:00:00.000Z", "mode": 493, "link_target": null,
+                "cached": false, "hash": null, "media_type": "inode/directory", "is_text": false
+            }))
+            .unwrap(),
+        ))
+    });
+    handler.on(CommandKind::WorkspaceObserve, |_| {
+        Ok(CommandResult::WorkspaceObserve(
+            serde_json::from_value(json!({
+                "end_patch_blob": null, "end_manifest_blob": null,
+                "changed_paths": null, "changed_paths_complete": false
+            }))
+            .unwrap(),
+        ))
+    });
+    handler.on(CommandKind::ProviderRefresh, |_| {
+        Ok(CommandResult::ProviderRefresh(
+            serde_json::from_value(json!({ "status": "ready", "facts": null })).unwrap(),
+        ))
+    });
+    handler.on(CommandKind::ProviderDiscoverModels, |_| {
+        Ok(CommandResult::ProviderDiscoverModels(
+            serde_json::from_value(json!({ "suggestions": [] })).unwrap(),
+        ))
+    });
+}
+
 /// The failures the scripted machine is to answer the next commands of a kind with.
 pub type Refusals = Mutex<HashMap<CommandKind, VecDeque<CommandError>>>;
 
@@ -1975,29 +2060,18 @@ impl World {
         let handler = &machine.handler;
         let observed = Arc::clone(seen);
         let ordered = Arc::clone(&self.ordered);
+        // The world records what it scripts; the commands the product sends on its own (the retention
+        // sweep, the recording before a turn, a directory made, a provider read, a workspace observed)
+        // are answered by the machine but are not part of what a case compares.
         handler.observe(move |command| {
+            if !SCRIPTED_KINDS.contains(&command.kind()) {
+                return;
+            }
             lock(&observed.commands).push(command.clone());
             lock(&ordered).push((machine_id, command.clone()));
         });
-        for kind in [
-            CommandKind::ProviderStart,
-            CommandKind::ProviderStop,
-            CommandKind::AgentStart,
-            CommandKind::AgentStop,
-            CommandKind::SessionOpen,
-            CommandKind::SessionOpenFenced,
-            CommandKind::TurnStart,
-            CommandKind::TurnStartFenced,
-            CommandKind::TurnSteer,
-            CommandKind::TurnInterrupt,
-            CommandKind::ApprovalResolve,
-            CommandKind::SessionClose,
-            CommandKind::SessionCloseFenced,
-            CommandKind::LeaseOpen,
-            CommandKind::LeaseClose,
-            CommandKind::OrchToolResult,
-            CommandKind::UnitAfterUp,
-        ] {
+        answer_housekeeping(handler);
+        for kind in SCRIPTED_KINDS {
             let refusals = Arc::clone(&self.refusals);
             let declared = Arc::clone(&self.declared);
             handler.on(kind, move |command| {
