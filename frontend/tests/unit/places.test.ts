@@ -449,7 +449,7 @@ describe('the small rules of making a place', () => {
   });
 
   it('finds the secret of an invitation in the whole link, in the end of it, and in the secret itself', () => {
-    expect(tokenOf('http://127.0.0.1:41872/invite/oinv_abc123?x=1')).toBe('oinv_abc123');
+    expect(tokenOf('http://127.0.0.1:31872/invite/oinv_abc123?x=1')).toBe('oinv_abc123');
     expect(tokenOf('  /invite/oinv_abc123  ')).toBe('oinv_abc123');
     expect(tokenOf('oinv_abc123')).toBe('oinv_abc123');
   });

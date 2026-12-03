@@ -55,10 +55,13 @@ export function ConnectionPart() {
   const label = !reconnecting ? t('workbench.status.connecting') : t('workbench.status.reconnecting');
 
   if (status.phase === 'idle') return null;
-  // A connection that stays down says so, and says the one thing to check: a front that does not pass the upgrade of the socket.
+  // A connection that stays down says why, as far as the page can tell: a server that does not answer (stopped or starting
+  // again), or one that answers while the socket alone does not come up, where the one thing to check is a front that does
+  // not pass the upgrade of the socket.
   if (status.phase !== 'ready' && elapsed >= RECONNECT_ELAPSED_AFTER_MS) {
-    return <StatusPart tone="warning" icon={<WifiOff size={16} aria-hidden />} hint={t('workbench.status.noLiveHint')}>
-      {t('workbench.status.noLive', { time: formatSpan(elapsed, { locale }, 'short') })}
+    const serverDown = status.serverAnswers === false;
+    return <StatusPart tone="warning" icon={<WifiOff size={16} aria-hidden />} hint={t(serverDown ? 'workbench.status.serverDownHint' : 'workbench.status.noLiveHint')}>
+      {t(serverDown ? 'workbench.status.serverDown' : 'workbench.status.noLive', { time: formatSpan(elapsed, { locale }, 'short') })}
     </StatusPart>;
   }
   if (status.phase !== 'ready') {
