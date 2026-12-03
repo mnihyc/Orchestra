@@ -96,6 +96,41 @@ async fn a_turn_on_the_machine_that_holds_the_sign_in_starts_the_harness_there_a
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_that_names_nothing_runs_the_program_in_the_workspace_on_one_machine_and_apart_on_two()
+ {
+    // The provider keeps its sign-in on the environment's machine: the program runs there, in the workspace,
+    // with no executor between it and its own tools.
+    let world = World::new().await;
+    let thread = world.thread("Placed").await;
+    assert_eq!(world.arrangement_of(thread).await, "together");
+    say(&world, thread, "Go").await;
+    world.run_turn(thread, 0, "Done").await;
+    world.wait_state(thread, "idle").await;
+    let opens = world.seen.of_kind(CommandKind::SessionOpen);
+    let Command::SessionOpen(open) = &opens[0] else {
+        panic!("a session was opened");
+    };
+    assert!(open.exec.executor.is_none(), "{:?}", open.exec.executor);
+    assert!(!open.cwd.is_empty() && open.cwd.starts_with(&open.directory));
+    // The sign-in is kept elsewhere than on the environment's machine: the program runs apart, and the
+    // environment's executor carries its tools.
+    let world = World::new().await;
+    sqlx::query("UPDATE providers SET key_machine_id = NULL WHERE id = $1")
+        .bind(world.provider)
+        .execute(world.pool.pool())
+        .await
+        .unwrap();
+    let thread = world.thread("Apart").await;
+    assert_eq!(world.arrangement_of(thread).await, "separated");
+    let mut conn = world.pool.acquire().await.unwrap();
+    let row = orch_db::queries::threads::thread(&mut conn, thread)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.executor.as_deref(), Some("orch-exec"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_use_of_a_turn_on_one_machine_is_put_down_once_from_the_totals_the_harness_reported() {
     let world = World::new().await;
     let thread = world.thread("Counted").await;
