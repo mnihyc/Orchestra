@@ -9,7 +9,7 @@ fn readiness(override_url: Option<&str>) {
         "/../../deploy/update.sh"
     ))
     .unwrap();
-    let functions = source.rsplit_once("main ").unwrap().0;
+    let functions = source.rsplit_once(UPDATE_MAIN_GUARD).unwrap().0;
     std::fs::write(root.path().join("functions.sh"), functions).unwrap();
     std::fs::create_dir_all(root.path().join("runtime/cli/current")).unwrap();
     std::fs::create_dir(root.path().join("config")).unwrap();
@@ -98,7 +98,7 @@ fn first_start_prints_the_committed_browser_address_instead_of_an_obsolete_file_
     .unwrap();
     std::fs::write(
         root.path().join("functions.sh"),
-        source.rsplit_once("main ").unwrap().0,
+        source.rsplit_once(UPDATE_MAIN_GUARD).unwrap().0,
     )
     .unwrap();
     std::fs::create_dir(root.path().join("config")).unwrap();

@@ -1078,6 +1078,27 @@ pub fn descriptor() -> Json {
     })
 }
 
+/// The commands a world scripts and records for its cases.
+const SCRIPTED_KINDS: [CommandKind; 17] = [
+    CommandKind::ProviderStart,
+    CommandKind::ProviderStop,
+    CommandKind::AgentStart,
+    CommandKind::AgentStop,
+    CommandKind::SessionOpen,
+    CommandKind::SessionOpenFenced,
+    CommandKind::TurnStart,
+    CommandKind::TurnStartFenced,
+    CommandKind::TurnSteer,
+    CommandKind::TurnInterrupt,
+    CommandKind::ApprovalResolve,
+    CommandKind::SessionClose,
+    CommandKind::SessionCloseFenced,
+    CommandKind::LeaseOpen,
+    CommandKind::LeaseClose,
+    CommandKind::OrchToolResult,
+    CommandKind::UnitAfterUp,
+];
+
 /// The failures the scripted machine is to answer the next commands of a kind with.
 pub type Refusals = Mutex<HashMap<CommandKind, VecDeque<CommandError>>>;
 
@@ -1975,29 +1996,17 @@ impl World {
         let handler = &machine.handler;
         let observed = Arc::clone(seen);
         let ordered = Arc::clone(&self.ordered);
+        // The world records what it scripts; the commands the product sends on its own (the retention
+        // sweep, the recording before a turn, a directory made, a provider read, a workspace observed)
+        // are answered by the machine but are not part of what a case compares.
         handler.observe(move |command| {
+            if !SCRIPTED_KINDS.contains(&command.kind()) {
+                return;
+            }
             lock(&observed.commands).push(command.clone());
             lock(&ordered).push((machine_id, command.clone()));
         });
-        for kind in [
-            CommandKind::ProviderStart,
-            CommandKind::ProviderStop,
-            CommandKind::AgentStart,
-            CommandKind::AgentStop,
-            CommandKind::SessionOpen,
-            CommandKind::SessionOpenFenced,
-            CommandKind::TurnStart,
-            CommandKind::TurnStartFenced,
-            CommandKind::TurnSteer,
-            CommandKind::TurnInterrupt,
-            CommandKind::ApprovalResolve,
-            CommandKind::SessionClose,
-            CommandKind::SessionCloseFenced,
-            CommandKind::LeaseOpen,
-            CommandKind::LeaseClose,
-            CommandKind::OrchToolResult,
-            CommandKind::UnitAfterUp,
-        ] {
+        for kind in SCRIPTED_KINDS {
             let refusals = Arc::clone(&self.refusals);
             let declared = Arc::clone(&self.declared);
             handler.on(kind, move |command| {

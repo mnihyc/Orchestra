@@ -12,7 +12,7 @@ fn a_failed_server_health_check_uses_the_existing_rollback_and_keeps_its_reason_
     .unwrap();
     std::fs::write(
         root.path().join("functions.sh"),
-        source.rsplit_once("main ").unwrap().0,
+        source.rsplit_once(UPDATE_MAIN_GUARD).unwrap().0,
     )
     .unwrap();
     let script = root.path().join("case.sh");
@@ -66,7 +66,7 @@ fn an_unfinished_server_update_keeps_its_job_identity_in_the_same_power_cut_jour
     .unwrap();
     std::fs::write(
         root.path().join("functions.sh"),
-        source.rsplit_once("main ").unwrap().0,
+        source.rsplit_once(UPDATE_MAIN_GUARD).unwrap().0,
     )
     .unwrap();
     std::fs::write(

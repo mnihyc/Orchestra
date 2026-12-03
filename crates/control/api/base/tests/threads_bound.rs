@@ -56,6 +56,7 @@ const SERVED: [&str; 69] = [
     "ThreadAttachmentCreate",
     "UploadCreate",
     "UploadSessionCreate",
+    "UploadSessionGet",
     "UploadSessionPut",
     "UploadSessionComplete",
     "UploadSessionDelete",
