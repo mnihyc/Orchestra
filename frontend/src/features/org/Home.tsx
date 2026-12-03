@@ -28,7 +28,7 @@ import { UsageSection } from '@/features/usage/Board';
 import { useUsageBoardParams } from '@/features/usage/useBoardParams';
 import { Members } from '@/features/settings/org/Members';
 import { DepartmentCard, ProjectCard } from '@/features/org/ProjectCards';
-import { OrgWork } from '@/features/org/Work';
+import { OrgWork, WORK_BELOW } from '@/features/org/Work';
 import { OrgHeaderMenu } from '@/features/org/HeaderMenu';
 import { orgPageTitle } from '@/features/org/title';
 import { useRetainedOrg } from '@/features/org/useRetainedOrg';
@@ -40,7 +40,7 @@ import { orgColor, orgInitial } from '@/features/navigation/OrgSwitcher';
 import { placeOfNode, placeStats } from '@/features/navigation/places';
 import type { Org, Project } from '@/generated/api-types';
 import { denial, holds } from '@/lib/permissions';
-import { useOrgTreeFeed } from '@/realtime/live';
+import { useOrgTreeFeed, useTreeBelow } from '@/realtime/live';
 import { useOrgTree } from '@/realtime/stores/tree';
 import { useNavigationReadsReady } from '@/shell/useThreadOpeningPaint';
 import { selectOrg } from '@/shell/org';
@@ -225,6 +225,8 @@ export function OrgHome({ slug, tab, onTab }: OrgHomeProps) {
   const navigationReady = useNavigationReadsReady();
   // The overview needs the root tree to show recent work before the sidebar starts.
   useOrgTreeFeed(tab === 'overview' || navigationReady ? org?.org_id ?? null : null);
+  // The threads of Work are read beside the overview, not after it: Work follows this same watch (one per key) once it is drawn.
+  useTreeBelow(tab === 'overview' && org !== undefined ? org.org_id : null, org?.id ?? null, WORK_BELOW);
   useScreenHeading({ title: org === undefined ? t('screens.org.title') : orgPageTitle(org, t), icon: LayoutGrid, nodeId: org?.id, views: { ready: org !== undefined, chat: org?.org_kind !== 'personal' } });
 
   const failure = query.isError ? <NodeFailure className="h-full" error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} /> : null;

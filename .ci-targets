@@ -1,0 +1,19 @@
+contracts
+fmt
+clippy
+test -p orch-engine --test milestone
+test -p orch-engine --test provider_on_key
+test -p orch-engine --test credentials
+test -p orch-engine --test native_executor_loss
+test -p orch-engine --test background_wake_native
+test -p orch-engine --test resource_library
+test -p orch-engine --test program_approval_defaults
+test -p orch-engine --test d417_feedback
+test -p orch-engine --test orch_capabilities
+test -p orch-engine --test source_approvals
+test -p orch-engine --test failures
+test -p orch-engine --test manage_shared
+test -p orch-engine --test usage_ledger
+test -p orch-engine --test shared_listing_pages
+test -p orch-engine --lib -- harnesses
+test -p orch-engine --test approvals
