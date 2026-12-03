@@ -4,7 +4,7 @@ import { expect, type Page, test } from '@playwright/test';
 import words from '../../src/i18n/en.json' with { type: 'json' };
 import { PEOPLE, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 async function resourceControl(path: string, body: unknown = {}): Promise<void> {
   const response = await fetch(`${DOUBLE}/__double/resources${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

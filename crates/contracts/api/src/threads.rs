@@ -2107,6 +2107,8 @@ pub enum MarkerKind {
     LimitBypassed,
     /// It, or a place above it, was archived.
     Archived,
+    /// It, or a place above it, was moved to the trash.
+    Deleted,
     /// It, or a place above it, was taken out of the archive.
     Unarchived,
     /// It, or a place above it, was brought back after deletion.
@@ -2771,8 +2773,8 @@ pub struct MarkerLimitBypassed {
     pub limits: Vec<MarkerLimit>,
 }
 
-/// The thread itself, or a place above it, was archived, taken out of the
-/// archive, or brought back.
+/// The thread itself, or a place above it, was archived, moved to the trash,
+/// taken out of the archive, or brought back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MarkerNodeAct {
     /// What the act was done to.
@@ -2942,6 +2944,8 @@ pub enum MarkerPayload {
     LimitBypassed(MarkerLimitBypassed),
     /// It, or a place above it, was archived.
     Archived(MarkerNodeAct),
+    /// It, or a place above it, was moved to the trash.
+    Deleted(MarkerNodeAct),
     /// It, or a place above it, was taken out of the archive.
     Unarchived(MarkerNodeAct),
     /// It, or a place above it, was brought back after deletion.
@@ -3022,6 +3026,7 @@ impl MarkerPayload {
             Self::SessionReopened(_) => MarkerKind::SessionReopened,
             Self::LimitBypassed(_) => MarkerKind::LimitBypassed,
             Self::Archived(_) => MarkerKind::Archived,
+            Self::Deleted(_) => MarkerKind::Deleted,
             Self::Unarchived(_) => MarkerKind::Unarchived,
             Self::Restored(_) => MarkerKind::Restored,
             Self::Shared(_) => MarkerKind::Shared,

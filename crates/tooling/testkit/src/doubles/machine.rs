@@ -155,6 +155,7 @@ impl CommandHandler for ScriptedHandler {
         command: Command,
     ) -> Result<CommandResult, CommandError> {
         let kind = command.kind();
+        eprintln!("DIAG machine handle id={} kind={:?} key={:?} deadline={:?}", context.id, kind, context.key, context.deadline);
         lock(&self.executions).push(Execution {
             id: context.id,
             kind,
