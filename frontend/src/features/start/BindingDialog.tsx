@@ -76,7 +76,9 @@ function Step({ title, mark, children }: { title: string; mark?: ReactNode; chil
 }
 
 export interface ThreadPreparation { initial?: CreateThread; onChoose: (config: CreateThread) => void }
-interface NewThreadDialogProps { parent: PlaceRef; open: boolean; onClose: () => void; draft?: StartDraft; prepare?: ThreadPreparation }
+interface NewThreadDialogProps { parent: PlaceRef; open: boolean; onClose: () => void; draft?: StartDraft; prepare?: ThreadPreparation;
+  /** An environment the dialog opens with chosen, where nothing else was drafted. */
+  environment?: string }
 
 export function NewThreadDialog(props: NewThreadDialogProps) {
   const layer = usePrompt(props.open, 'scope');
@@ -86,7 +88,7 @@ export function NewThreadDialog(props: NewThreadDialogProps) {
 function ThreadSetup(props: NewThreadDialogProps) {
   const initialProgram = props.prepare?.initial?.program;
   const [program, setProgram] = useState(initialProgram !== undefined && initialProgram !== null);
-  const [draft, setDraft] = useState<StartDraft | undefined>(props.draft);
+  const [draft, setDraft] = useState<StartDraft | undefined>(props.draft ?? (props.environment === undefined ? undefined : { picks: { ...NO_PICKS, environment: props.environment }, message: '' }));
   return program ? <ProgramThread {...props} draft={draft ?? { picks: NO_PICKS, message: '' }} onNative={(next) => { setDraft(next); setProgram(false); }} />
     : <NativeThreadSetup {...props} {...(draft === undefined ? {} : { draft })} onProgram={(next) => { setDraft(next); setProgram(true); }} />;
 }
@@ -278,7 +280,7 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
             <Step title={t('start.where.title')} mark={<ChoiceOriginMark origin={resolved.origins.environment} />}>
               <Where compact assessed place={parent} options={options} value={whereValue} onChange={(next) => pick({ environment: next })} machines={machines.data ?? []} homeId={place.data?.org_id ?? ''} requesting={requesting} onRequestingChange={setRequesting} onRefresh={retry}
                 newEnvironment={picks.newEnvironment} onNewEnvironmentChange={(newEnvironment) => pick({ environment: NEW_ENVIRONMENT, newEnvironment })}
-                note={resolved.environmentNote} agentHere={resolved.agentHere} />
+                note={resolved.environmentNote} agentHere={resolved.agentHere} onLeave={onClose} />
               {failed !== null && <ErrorAlert error={failed} action={<Button size="sm" onClick={retry}>{t('common.tryAgain')}</Button>} />}
               {requesting === null && resolved.fresh && <TemporaryChoice checked={temporary} onChange={setTemporary} disabled={make.pending} />}
             </Step>

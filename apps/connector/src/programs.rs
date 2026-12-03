@@ -131,8 +131,13 @@ async fn preview_models(plugin: &Plugin) -> (Option<Json>, Option<String>) {
         }
         let report: orch_provider_contract::source::ModelsReport =
             serde_json::from_value(answer).map_err(error)?;
-        let raw = serde_json::to_value(report.models).map_err(error)?;
-        let clean = orch_connector_core::sources::reports::models(&raw, &[]).map_err(error)?;
+        let raw = report.models.map_or(Json::Null, Json::Array);
+        let clean = orch_connector_core::sources::reports::models_owned(
+            raw,
+            &[],
+            orch_provider_contract::models::UpstreamPolicy::default().whole_limit(),
+        )
+        .map_err(error)?;
         let detail = (!clean.notes.is_empty()).then(|| {
             format!(
                 "Some model suggestions were omitted: {}",

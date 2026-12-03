@@ -291,29 +291,6 @@ async fn prove(
     spec.settings.sandbox_mode = SandboxMode::Open;
     spec.exec.executor = Some("codex-exec-server".into());
     spec.exec.generation = context.generation;
-    let adapter = &mut native.adapter;
-    let (_, opened) = world
-        .open_session_with_native(thread, segment, move |opening_id| async move {
-            spec.opening_id = opening_id;
-            let opened = adapter.open_session(spec).await.unwrap();
-            serde_json::from_value::<SessionOpenResult>(serde_json::to_value(opened).unwrap())
-                .unwrap()
-        })
-        .await;
-    let stored: String = world
-        .scalar(
-            "SELECT native_session_ref FROM segments WHERE id=$1",
-            segment,
-        )
-        .await;
-    if stored != opened.native_session_ref {
-        return Err("the Engine admission did not retain the actual native reference".into());
-    }
-    for event in native.drain() {
-        forward(world, thread, segment, &event).await?;
-    }
-    eprintln!("native loss proof stage=opened mapping=exact");
-
     let marker = native.workspace_path().join("command-started");
     let release = native.workspace_path().join("release-command");
     let after = native.workspace_path().join("command-completed");
@@ -337,11 +314,36 @@ async fn prove(
     );
     // A command error may continue the same native turn. The second scripted response
     // acknowledges its actual tool result; it never emits another tool or a native terminal frame.
+    // The engine's own opening of the session is held until the native program has opened under it.
+    let held = world.hold_session_open();
     let input = world
         .engine()
         .submit_input(&Caller::session(world.ada), thread, common::queued(&text))
         .await
         .map_err(|error| error.to_string())?;
+    let adapter = &mut native.adapter;
+    let (_, opened) = world
+        .open_session_with_native(held, thread, segment, move |opening_id| async move {
+            spec.opening_id = opening_id;
+            let opened = adapter.open_session(spec).await.unwrap();
+            serde_json::from_value::<SessionOpenResult>(serde_json::to_value(opened).unwrap())
+                .unwrap()
+        })
+        .await;
+    let stored: String = world
+        .scalar(
+            "SELECT native_session_ref FROM segments WHERE id=$1",
+            segment,
+        )
+        .await;
+    if stored != opened.native_session_ref {
+        return Err("the Engine admission did not retain the actual native reference".into());
+    }
+    for event in native.drain() {
+        forward(world, thread, segment, &event).await?;
+    }
+    eprintln!("native loss proof stage=opened mapping=exact");
+
     let start = world.turn_start(thread, 0).await;
     let turn: orch_agent_contract::session::TurnStart =
         serde_json::from_value(serde_json::to_value(&start).unwrap())
@@ -672,6 +674,17 @@ async fn retiring_a_confirmed_program_ends_its_actual_separated_turn_without_los
     context.generation = i64::from(generation);
     assert!(context.tools_dir.is_none() && context.tools.is_empty());
     connected_consumer(&world, &context).await;
+    // The machine program's version is probed within three seconds, and a container that has not run on this
+    // machine yet takes longer to answer the first time: the case lets it answer once before the connector asks.
+    let program = context.local_programs["codex"].clone();
+    let answered = std::process::Command::new(&program)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(
+        answered.status.success(),
+        "the confirmed program answers its version"
+    );
     let executors = Executors::new();
     executors
         .register(Box::new(CodexExecServer::with_config(CodexConfig {
