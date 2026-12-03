@@ -38,7 +38,7 @@ function Entry({ entry, now, current, onOpen, onEnd }: { entry: AgentEntry; now:
   const task = entry.task;
   const end = onEnd;
   const took = entry.state === 'running' && entry.startedAt !== null ? Math.max(0, now - Date.parse(entry.startedAt)) : entry.durationMs;
-  const state = entry.state === 'recorded' ? t('timeline.step.recordedRunning') : entry.state === 'lost' ? t('backgroundWake.states.lost') : t(`timeline.step.subagentState.${entry.state}`);
+  const state = entry.state === 'running' && entry.waiting ? t('thread.agents.waitingApproval') : entry.state === 'recorded' ? t('timeline.step.recordedRunning') : entry.state === 'lost' ? t('backgroundWake.states.lost') : t(`timeline.step.subagentState.${entry.state}`);
   const tools = entry.tools === null || entry.tools === 0 ? null : t('timeline.subagent.tools', { count: entry.tools, number: formatNumber(entry.tools, format.locale) });
   const label = [entry.role, entry.name, state, entry.waiting ? t('thread.agents.dot.waiting') : null,
     took !== null && took >= 1_000 ? formatSpan(took, format) : null, tools,

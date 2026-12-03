@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
 
 import { ContextChoice } from '@/features/composer/ContextChoice';
+import { ModelParameterChoice } from '@/features/composer/ModelParameterChoice';
 import { type ContextState, type SpeedOrAccess, statesOf } from '@/features/composer/modelState';
 import { AccessChoice, SpeedChoice } from '@/features/composer/SpeedAndAccess';
 import { GroupsField, GroupStrip } from '@/features/resources/providers/Groups';
@@ -117,6 +118,16 @@ const access = (entry: ModelParameters, own: Record<string, unknown> = {}) => st
 const context = (entry: ModelParameters, own: Record<string, unknown> = {}) => statesFor(entry, own).find((state): state is ContextState => state.kind === 'context')!;
 
 describe('the speed of a thread', () => {
+  it('on the control of the box is credited to whoever chose it, and pointed at says what Fast is after its value line', async () => {
+    const user = userEvent.setup();
+    show(<ModelParameterChoice state={speed(SOL, { service_tier: 'fast' })} writable chooser={{ name: 'Grace Hopper' }} rate={SOL.rate ?? null} onChoose={() => undefined} />);
+    const chip = screen.getByRole('button', { name: 'Speed: Fast' });
+    expect(chip).toHaveAccessibleDescription('Fast · chosen by Grace Hopper');
+    await user.hover(chip);
+    const tip = await screen.findByRole('tooltip');
+    expect(tip).toHaveTextContent('Fast · chosen by Grace HopperFast: quicker answers, counted at twice the rate here');
+  });
+
   it('reads Standard where the model\'s managers switched Fast on and nobody chose it, with Fast as a choice and what it costs', async () => {
     const choose = vi.fn();
     const user = userEvent.setup();

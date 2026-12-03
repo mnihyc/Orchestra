@@ -139,7 +139,7 @@ export function SegmentedControl<Value extends string>({
         }}</Choice>
       ))}
     </RadioGroup.Root>
-    {observation !== undefined && <DeviceChoiceFacts observation={observation} current={selected?.name ?? selected?.label} saved={saved?.name ?? saved?.label} />}
+    {observation !== undefined && <DeviceChoiceFacts observation={observation} current={selected?.name ?? selected?.label} saved={saved?.name ?? saved?.label} subject={label} />}
     </div>
   );
 }
