@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { WebSocket } from 'ws';
-import type { AuditEntry, AuditEntryPage, AuthResult, SessionInfo } from '../../src/generated/api-types.ts';
+import type { AuditEntry, AuditEntryPage, AuthResult, SessionInfoPage } from '../../src/generated/api-types.ts';
 import { ACME } from '../doubles/fixtures.ts';
 
 const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
@@ -64,7 +64,8 @@ test('real private HTTP, cached and admitted live readers share a native audit r
   const original = await audit(request, headers);
   expect(original).toHaveLength(1);
   const sessions = await request.get(`${api}/me/sessions`, { headers });
-  const current = (await sessions.json() as SessionInfo[]).find((row) => row.current)!;
+  // A person's sessions are a native page since 7808258de8 and d50a68335c, as every searched personal list is.
+  const current = (await sessions.json() as SessionInfoPage).items.find((row) => row.current)!;
   expect(original[0]!.details).toEqual({ place: 'system', session_id: current.id, opening_id: nonce });
   expect(original[0]).toMatchObject({ action: 'admin.opened', as_admin: true, history: false, override: false,
     node: null, object: { kind: 'document', id }, summary: 'opened a thing through administrative access', request_id: read.headers()['x-request-id'] });

@@ -79,7 +79,7 @@ test('a place that keeps sharing to its owners shows the field off for everybody
   await steer('/holders-share', { place: ACME.web, allowed: false });
   await shareAs(page, PEOPLE.dora, web, 'Web');
   await expect(field(page)).toBeDisabled();
-  await expect(dialog(page)).toContainText('Sharing in Web , only the owners of each item can share it: Ada Lovelace.');
+  await expect(dialog(page)).toContainText('In Web, only the owners of each item can share it: Ada Lovelace.');
   await dialog(page).getByRole('button', { name: 'Request access' }).click();
   const ask = page.getByRole('dialog', { name: 'Ask to share “Web”' });
   await ask.getByRole('textbox', { name: /Why do you need it/ }).fill('I lead the web work');
@@ -279,7 +279,7 @@ test('where direct chats are off, or the person is not in the org, nobody is tol
   await stage(page, 'Zoe Outsider', 'zoe');
   const tell = dialog(page).getByRole('checkbox', { name: /^Send Zoe Outsider(?: · .+)? a message with the link$/ });
   await expect(tell).toBeDisabled();
-  await expect(dialog(page)).toContainText('Zoe Outsider · @zoe : not in this organization, so there is no chat to tell them in. Copy the link and send it yourself.');
+  await expect(dialog(page)).toContainText('Zoe Outsider · @zoe: not in this organization, so there is no chat to tell them in. Copy the link and send it yourself.');
   await expect(dialog(page).getByRole('button', { name: 'Copy link' }).first()).toBeVisible();
 });
 
