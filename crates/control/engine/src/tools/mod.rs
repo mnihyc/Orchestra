@@ -478,6 +478,7 @@ impl Engine {
                 }
                 // A failed database step is an internal failure too: settle the native waiter
                 // with the same safe refusal rather than leaving it waiting for its deadline.
+                eprintln!("DIAG answer_tool_call error: {error}");
                 tracing::warn!(%error, thread = %call.thread, "a call of an orch tool failed");
                 let body = result_of(
                     call,
@@ -493,6 +494,10 @@ impl Engine {
             }
         };
         shared_measure(call, &answer);
+        eprintln!("DIAG answer_tool_call tool={:?} call_ref={} done={}", call.tool, call.call_ref, matches!(answer, Answer::Done(_)));
+        if let Answer::Refused(refusal) = &answer {
+            eprintln!("DIAG   refused code={} message={}", refusal.code.as_str(), refusal.message);
+        }
         let body = match answer {
             Answer::Done(result) => result_of(call, Ok(result)),
             Answer::Refused(refusal) => result_of(

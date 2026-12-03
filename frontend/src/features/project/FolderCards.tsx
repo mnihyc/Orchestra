@@ -16,7 +16,7 @@ import { NodeMenuButton } from '@/features/navigation/NodeMenu';
 import { PlaceLink, type PlaceStats, placeOfRow, placeStats } from '@/features/navigation/places';
 import type { AttentionFilter, TreeNode } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
-import { reloadOrgTree } from '@/realtime/live';
+import { reloadOrgTree, useTreeBelow } from '@/realtime/live';
 import { type OrgTree, useOrgTree } from '@/realtime/stores/tree';
 import { Section } from '@/shell/Page';
 import { ErrorState } from '@/ui/ErrorState';
@@ -118,6 +118,8 @@ export function FolderCards({ projectId, orgId, expected, filters }: FolderCards
   const { t } = useTranslation();
   const locale = useAppearance((state) => state.locale);
   const tree = useOrgTree(orgId);
+  // The folders and what is inside them are read for this page itself: the left bar holds only the branches it has open.
+  const below = useTreeBelow(orgId, projectId);
   const folders = useMemo(() => foldersOf(tree.nodes, projectId, filters.archived, locale), [tree.nodes, projectId, filters.archived, locale]);
   const shown = useMemo(
     () => folders.filter((row) => folderStays(row, placeStats(tree.nodes, row.id), filters)),
@@ -135,11 +137,11 @@ export function FolderCards({ projectId, orgId, expected, filters }: FolderCards
   };
 
   // Nothing to say about folders where there are none, and the tree has said so.
-  if ((tree.loaded || expected === 0) && folders.length === 0) return null;
+  if ((below.loaded || expected === 0) && folders.length === 0) return null;
   const narrowed = folders.length - shown.length;
   return (
     <Section id="project-folders" title={t('folders.title')} lead={narrowed > 0 ? t('folders.narrowed', { count: narrowed }) : undefined}>
-      {!tree.loaded && tree.error === null ? (
+      {!below.loaded && below.error === null ? (
         <ul className="rounded-lg border border-border bg-surface" aria-hidden>
           {Array.from({ length: Math.min(Math.max(expected, 1), 3) }, (_, index) => (
             <li key={index} className={CARD}>
@@ -148,8 +150,8 @@ export function FolderCards({ projectId, orgId, expected, filters }: FolderCards
             </li>
           ))}
         </ul>
-      ) : !tree.loaded ? (
-        <ErrorState compact error={tree.error} onRetry={() => reloadOrgTree(orgId)} />
+      ) : !below.loaded ? (
+        <ErrorState compact error={below.error} onRetry={() => reloadOrgTree(orgId)} />
       ) : shown.length === 0 ? (
         <EmptyState compact title={t('folders.noneMatch')} />
       ) : (

@@ -1,0 +1,1 @@
+test -p orch-api-core --test thread_read_tools -- sharing_an_image_helper --nocapture

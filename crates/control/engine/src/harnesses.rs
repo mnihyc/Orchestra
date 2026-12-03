@@ -99,6 +99,19 @@ pub struct SessionConfiguration {
     pub workspace_configuration: Option<orch_link_contract::commands::WorkspaceConfiguration>,
 }
 
+/// The values of a turn's parameters that somebody chose, for the comparison that decides whether a process-bound
+/// harness opens its session again. The model's own window goes beside the parameters and is nobody's choice: it is
+/// learned from the harness, often during a thread's first turn, and a session that told it never opens again for it
+/// (a thread's second message used to wait for a new session and say that "a setting … changed").
+#[must_use]
+pub(crate) fn chosen_params(params: &Json) -> Json {
+    let mut chosen = params.clone();
+    if let Some(values) = chosen.as_object_mut() {
+        values.remove(orch_agent_contract::parameters::MODEL_WINDOW_KEY);
+    }
+    chosen
+}
+
 impl From<&orch_link_contract::commands::SessionOpen> for SessionConfiguration {
     fn from(open: &orch_link_contract::commands::SessionOpen) -> Self {
         Self {
@@ -123,7 +136,7 @@ impl From<&orch_link_contract::commands::SessionOpen> for SessionConfiguration {
                 .cloned(),
             restart_sensitive: open.turn_changes_require_restart.then(|| {
                 serde_json::json!({
-                    "model":open.model,"effort":open.effort,"params":open.params,
+                    "model":open.model,"effort":open.effort,"params":chosen_params(&Json::Object(open.params.clone())),
                     "approval_mode":open.approval_mode,"sandbox_mode":open.sandbox_mode,
                 })
             }),
@@ -1293,6 +1306,7 @@ impl Engine {
             .bind(key.provider).bind(key.agent).bind(key.machine)
             .fetch_optional(&mut *self.inner.db.acquire().await?).await.map_err(orch_db::DbError::from)?.flatten();
         let configured = was_ready && prior_configuration.as_deref() == Some(wanted.as_str());
+        eprintln!("DIAG ensure_harness key={key:?} was_ready={was_ready} configured={configured} prior={prior_configuration:?}");
         if configured {
             return Ok(Started::Up);
         }
@@ -2164,6 +2178,26 @@ mod tests {
         assert!(!sessions.configuration_known(segment));
         assert!(!sessions.is_open(segment, process));
         Ok(())
+    }
+
+    #[test]
+    fn the_models_own_window_is_no_choice_and_reopens_no_session() {
+        // A thread's first turn goes without the window; the harness reports it, and from the second turn it goes
+        // beside the parameters. Only what somebody chose is compared.
+        let first = serde_json::json!({"webfetch_preflight":"auto"});
+        let second = serde_json::json!({"context_window":1_000_000,"webfetch_preflight":"auto"});
+        assert_eq!(chosen_params(&first), chosen_params(&second));
+        let chosen = serde_json::json!({"context":1_000_000,"context_window":200_000,"webfetch_preflight":"auto"});
+        assert_eq!(
+            chosen_params(&chosen),
+            serde_json::json!({"context":1_000_000,"webfetch_preflight":"auto"})
+        );
+        assert_ne!(
+            chosen_params(&chosen),
+            chosen_params(&second),
+            "a chosen context is a choice"
+        );
+        assert_eq!(chosen_params(&Json::Null), Json::Null);
     }
 
     #[test]

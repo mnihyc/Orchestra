@@ -1,7 +1,7 @@
 /** What the end-to-end tests of the Inbox, the approvals and the ways a person is told share: the controls of the fake API that put notifications and approvals into it and steer the ways out. */
 import type { Approval, Notification, NotificationKind } from '../../src/generated/api-types.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 async function control<Reply = unknown>(path: string, body: unknown = {}): Promise<Reply> {
   const response = await fetch(`${DOUBLE}/__double/notifications${path}`, {

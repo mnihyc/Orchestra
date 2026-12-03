@@ -619,6 +619,7 @@ impl Engine {
             crate::harnesses::preparation::Target,
         )>,
     ) -> Result<(), EngineError> {
+        eprintln!("DIAG set_step thread={thread} step={step}");
         let mut conn = self.inner.db.acquire().await?;
         let row = threads::thread(&mut conn, thread).await?;
         if row.as_ref().is_none_or(|row| {
@@ -669,7 +670,13 @@ impl Engine {
     /// again first, so it is safe to call at any time and from any process;
     /// it returns when the turn has been handed to the harness, or has failed.
     pub(crate) async fn drive_start(&self, thread_id: Id) -> Result<(), EngineError> {
-        crate::summaries::with_program_source_checks(|| self.drive_start_in_scope(thread_id)).await
+        eprintln!("DIAG drive_start called thread={thread_id}");
+        let done = crate::summaries::with_program_source_checks(|| self.drive_start_in_scope(thread_id)).await;
+        eprintln!("DIAG drive_start returned thread={thread_id} ok={}", done.is_ok());
+        if let Err(error) = &done {
+            eprintln!("DIAG   error: {error}");
+        }
+        done
     }
 
     // A repair raises `repairs` and continues the outer `'driving` loop, which starts a new range from it.
@@ -688,15 +695,30 @@ impl Engine {
             }
             // The environment first, and in parallel with the rest: one that is stopped or still being
             // made is started and waited for, the thread saying that it waits for the environment.
+            eprintln!("DIAG drive_start loop thread={thread_id}");
             match self.await_environment(thread_id).await? {
                 Awaited::Ready => {}
-                Awaited::Waiting | Awaited::Failed => return Ok(()),
+                Awaited::Waiting => {
+                    eprintln!("DIAG drive_start thread={thread_id}: environment Waiting");
+                    return Ok(());
+                }
+                Awaited::Failed => {
+                    eprintln!("DIAG drive_start thread={thread_id}: environment Failed");
+                    return Ok(());
+                }
             }
             // The provider's runtime, where it is a managed one that is not up: started and waited for,
             // the thread saying that it waits for the provider.
             match self.await_provider_runtime(thread_id).await? {
                 Awaited::Ready => {}
-                Awaited::Waiting | Awaited::Failed => return Ok(()),
+                Awaited::Waiting => {
+                    eprintln!("DIAG drive_start thread={thread_id}: provider runtime Waiting");
+                    return Ok(());
+                }
+                Awaited::Failed => {
+                    eprintln!("DIAG drive_start thread={thread_id}: provider runtime Failed");
+                    return Ok(());
+                }
             }
             let loaded = {
                 let mut conn = self.inner.db.acquire().await?;
@@ -704,7 +726,10 @@ impl Engine {
                 Box::pin(self.load_start_snapshot(&mut conn, thread_id)).await?
             };
             let mut snap = match loaded {
-                StartLoad::NoTurn => return Ok(()),
+                StartLoad::NoTurn => {
+                    eprintln!("DIAG drive_start thread={thread_id}: no turn");
+                    return Ok(());
+                }
                 StartLoad::Unstartable(turn) => {
                     return self.fail_unstartable(thread_id, turn).await;
                 }
