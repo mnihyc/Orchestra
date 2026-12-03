@@ -1,0 +1,18 @@
+web typecheck
+web lint
+web test
+web-e2e tests/e2e/finder.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/access.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/access.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/browser.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/vnc.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/browser-ticket-creation.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/display-ticket-creation.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/copy-control-alignment.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/area-chrome.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/profile.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/image-generation.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/native-web-proof.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/mcp-image-results.spec.ts --retries=0 --reporter=line
+web-e2e e2e/layout-rules.spec.ts -g "1440px light en . /(usage|help|settings/your-page|settings/interface) " --retries=0 --reporter=line
+web-e2e e2e/layout-rules.spec.ts -g "400px dark zh-CN . /(usage|help|settings/your-page) " --retries=0 --reporter=line

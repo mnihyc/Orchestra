@@ -90,7 +90,7 @@ it.each(['remembered', 'list'] as const)('shows %s choice facts inside the exist
 it.each(['tabs', 'segments', 'switch', 'menu'] as const)('keeps a failed device save beside its actual %s choice and retires it with the reader', async (control) => {
   const original = localStorage.setItem.bind(localStorage);
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key, value) => {
-    if (key === `orch.${person}.choices.topic.tab`) throw new DOMException('Synthetic refusal', 'QuotaExceededError');
+    if (key === `orch.${person}.choices.topic.tab` || key === `orch.${person}.choices.topic.enabled`) throw new DOMException('Synthetic refusal', 'QuotaExceededError');
     original(key, value);
   });
   function Choice() {
@@ -103,15 +103,19 @@ it.each(['tabs', 'segments', 'switch', 'menu'] as const)('keeps a failed device 
   }
   show(<Choice />);
   if (control === 'switch') {
+    // A choice read and saved as usual adds nothing beside its control; the failed save does, named by the control.
+    expect(screen.queryByRole('button', { name: /Details/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('switch'));
-    await userEvent.click(screen.getByRole('button', { name: i18n.t('common.details') }));
+    expect(await screen.findByText('Not saved on this device')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('clientFacts.device.detailsOf', { subject: 'Remember this view' }) }));
     expect(document.querySelector('[data-fact-disclosure-body]')).toHaveTextContent('On');
   } else {
+    if (control !== 'menu') expect(screen.queryByRole('button', { name: /Details/ })).not.toBeInTheDocument();
     if (control === 'menu') await userEvent.click(screen.getByRole('button', { name: 'View choices' }));
     await userEvent.click(screen.getByRole(control === 'tabs' ? 'tab' : control === 'menu' ? 'menuitemradio' : 'radio', { name: 'Threads' }));
     expect(await screen.findByText('Not saved on this device')).toBeVisible();
     if (control === 'menu') await userEvent.click(screen.getByRole('button', { name: 'View choices' }));
-    else await userEvent.click(screen.getByRole('button', { name: i18n.t('common.details') }));
+    else await userEvent.click(screen.getByRole('button', { name: i18n.t('clientFacts.device.detailsOf', { subject: 'View' }) }));
     expect(document.querySelector('[data-fact-disclosure-body]')).toHaveTextContent('Threads');
   }
   act(() => client.session.setState({ userId: 'replacement-picker-reader', readerVersion: (client.session.getState().readerVersion ?? 0) + 1 }));
@@ -122,9 +126,9 @@ it('preserves an unavailable saved view through an explicit address and restores
   const key = `orch.${person}.choices.topic.tab`, raw = JSON.stringify('temporarily-unavailable'); localStorage.setItem(key, raw);
   const view = show(<ObservedChoice explicit="threads" />);
   expect(screen.getByLabelText('Current view')).toHaveTextContent('Threads');
-  await userEvent.click(screen.getByRole('button', { name: i18n.t('common.details') }));
-  const body = document.querySelector('[data-fact-disclosure-body]');
-  expect(body).toHaveTextContent('Address'); expect(body).not.toHaveTextContent('temporarily-unavailable');
+  // The address chose the view: nothing went wrong, so nothing stands beside it, and the saved bytes are never shown.
+  expect(screen.queryByRole('button', { name: /Details/ })).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent('temporarily-unavailable');
   expect(localStorage.getItem(key)).toBe(raw);
   view.rerender(<ObservedChoice />);
   expect(screen.getByLabelText('Current view')).toHaveTextContent('Overview');
