@@ -3613,7 +3613,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "libc",
  "orch-agent-programs",
  "orch-api-core",
  "orch-blob-local",
@@ -3621,6 +3620,7 @@ dependencies = [
  "orch-build-support",
  "orch-config",
  "orch-db",
+ "orch-heap",
  "orch-human-check",
  "orch-identity-oidc",
  "orch-image-backends",
@@ -4740,6 +4740,7 @@ dependencies = [
  "orch-executor-codex",
  "orch-executor-contract",
  "orch-executor-orch",
+ "orch-heap",
  "orch-image-backends",
  "orch-link",
  "orch-link-contract",
@@ -5195,6 +5196,7 @@ dependencies = [
  "orch-build-support",
  "orch-config",
  "orch-gateway-core",
+ "orch-heap",
  "orch-pki",
  "orch-telemetry",
  "orch-types",
@@ -5247,6 +5249,15 @@ dependencies = [
  "tower",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "orch-heap"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -5338,6 +5349,7 @@ dependencies = [
  "orch-config",
  "orch-link-contract",
  "orch-pki",
+ "orch-telemetry",
  "orch-testkit",
  "orch-types",
  "rand 0.10.3",
@@ -5432,6 +5444,7 @@ dependencies = [
  "orch-engine",
  "orch-envhost",
  "orch-gateway-core",
+ "orch-heap",
  "orch-link",
  "orch-link-contract",
  "orch-node-core",
@@ -5943,6 +5956,7 @@ dependencies = [
 name = "orch-telemetry"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "metrics",
  "metrics-exporter-prometheus",
  "orch-types",
@@ -6028,6 +6042,7 @@ dependencies = [
  "orch-build-support",
  "orch-config",
  "orch-db",
+ "orch-heap",
  "orch-notifier-contract",
  "orch-notifier-email",
  "orch-notifier-push",

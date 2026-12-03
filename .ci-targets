@@ -1,0 +1,4 @@
+fmt
+clippy
+test -p orch-link --lib
+test -p orch-connector --test program -- soak --nocapture
