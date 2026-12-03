@@ -22,7 +22,7 @@ import { type ItemSelection, NOT_PICKING, type PromptFocus, type SelectPromptVer
 import { ConversationRow } from '@/features/timeline/ConversationRow';
 import { usePromptFocus } from '@/features/timeline/usePromptFocus';
 import { useTimelinePreferences } from '@/features/timeline/preferences';
-import { buildRows, estimateRow, isStep, type Row } from '@/features/timeline/rows';
+import { buildRows, estimateRow, isStep, type Row, rowsBelow } from '@/features/timeline/rows';
 import { timelineUi, useThreadUi } from '@/features/timeline/state';
 import { keepTimelinePosition, readTimelinePosition } from './position';
 import { reloadThread, useSocketStatus } from '@/realtime/live';
@@ -168,7 +168,7 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
   usePromptFocus(root, focusPrompt, view.order);
   const [lit, setLit] = useState<ReadonlySet<string> | null>(null);
   const later = useAfterDelay();
-  const [seen, setSeen] = useState(0);
+  const [seen, setSeen] = useState<string | null>(null);
   const [atEnd, setAtEnd] = useState(true);
   const [restored] = useState(() => readTimelinePosition(read, view.read?.selection ?? null));
   const [positionRead, setPositionRead] = useState<'waiting' | 'done' | 'failed'>(restored?.atEnd === false && restored.item !== null && linked === null ? 'waiting' : 'done');
@@ -258,9 +258,11 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
     [threadId, threadName, canInteract, canManage, preferences.detail, preferences.layout, preferences.setLayout, meId, socket.phase, lit, selection, readOnly, kept, onVersionSelect, pinApprovals, preferences.hideHistory, revealedIds],
   );
 
-  // New rows below the reader's place: counted since they were last at the end.
-  if (atEnd && seen !== rows.length) setSeen(rows.length);
-  const away = atEnd ? 0 : Math.max(0, rows.length - seen);
+  // New rows below the reader's place: the rows that stand after the last one the reader had in view at the end. Rows that came in
+  // above (older ones read in, a group that folded) are not new, and a reader who never was at the end has seen none come.
+  const lastKey = rows.at(-1)?.key ?? null;
+  if (atEnd && seen !== lastKey) setSeen(lastKey);
+  const away = atEnd ? 0 : rowsBelow(rows, seen);
   const ahead = view.loaded === 'window' && view.hasNewer;
   const rowsAway = view.loaded === 'window' ? 0 : away;
   useEffect(() => { onFollow?.({ atEnd, away: rowsAway, ahead }); }, [onFollow, atEnd, rowsAway, ahead]);

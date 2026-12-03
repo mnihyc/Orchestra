@@ -450,7 +450,7 @@ const ThreadConversation = memo(function ThreadConversation({ threadId, item, it
           <div ref={attachSpacer} aria-hidden className="shrink-0" />
         </div>
         {ready && agent === null && <MessageNavigation.Consumer>{(nav) => nav !== null && <StickyPrompt nav={nav} />}</MessageNavigation.Consumer>}
-        {ready && agent === null && (!following.atEnd || following.ahead) && <FollowButton away={following.away} onClick={() => {
+        {ready && agent === null && <FollowButton shown={!following.atEnd || following.ahead} away={following.away} onClick={() => {
           room.free();
           if (sent !== null) setReleased(sent.count);
           timeline.current?.scrollToEnd();

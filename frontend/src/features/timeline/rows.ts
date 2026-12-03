@@ -106,6 +106,8 @@ export function classifyAgentMessages(view: Pick<ThreadView, 'items' | 'order' |
         ended: true, lastAgent: last.item.seq_created, lastFinal: final.has(turnId) ? selected.seq_created : null, lastWork: lastStep.get(turnId) ?? null,
       }) ? selected.id : null;
       if (answer !== null) { answers.set(turnId, answer); visible.add(answer); }
+      // What a turn that was stopped or failed had written after its last step stays in view, where it was written.
+      else if (turn.state !== 'completed' && last.item.seq_created > (lastStep.get(turnId) ?? -1)) visible.add(last.item.id);
     } else if (last.item.seq_created > (lastStep.get(turnId) ?? -1)) visible.add(last.item.id);
   }
   return { answers, visible };
@@ -402,10 +404,31 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
   flushMarkers();
   closeRun();
 
+  // The line of a turn that was stopped or failed says how it ended, so it stands after what the turn had written, not before it.
+  for (let at = 0; at < rows.length; at += 1) {
+    const row = rows[at];
+    if (row?.kind !== 'work' || !row.last) continue;
+    const state = turns.get(row.turnId)?.state;
+    if (state !== 'interrupted' && state !== 'failed') continue;
+    let end = at + 1;
+    for (;;) {
+      const next = rows[end];
+      const said = next?.kind === 'item' ? items.get(next.id) : undefined;
+      if (said?.kind !== 'agent_message' || said.turn_id !== row.turnId) break;
+      end += 1;
+    }
+    if (end > at + 1) rows.splice(end - 1, 0, ...rows.splice(at, 1));
+  }
   // A turn whose work was cut into several groups (a message steered in between) has no one time of its own for any of them.
   const groups = new Map<string, number>();
   for (const row of rows) if (row.kind === 'work') groups.set(row.turnId, (groups.get(row.turnId) ?? 0) + 1);
   return rows.map((row) => row.kind === 'work' && groups.get(row.turnId) !== 1 ? { ...row, only: false } : row);
+}
+
+/** How many rows stand after the row `seen` (the last the reader had in view at the end): the rows that came below since. None where that row is gone. */
+export function rowsBelow(rows: readonly Pick<Row, 'key'>[], seen: string | null): number {
+  const at = seen === null ? -1 : rows.findIndex((row) => row.key === seen);
+  return at < 0 ? 0 : rows.length - 1 - at;
 }
 
 /** Every waiting input, including the first, delivering and held rows, belongs to the one queue. */
