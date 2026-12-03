@@ -821,6 +821,9 @@ impl Engine {
             }
         }
         let events = storable.as_slice();
+        for event in events {
+            eprintln!("DIAG stream {:?} machine={} kind={} seq={} opening={:?}", stream, machine, event.kind, event.seq, event.native_opening_id);
+        }
         // Direct callers obey the same order as the backplane: authority before any report effects.
         orch_db::queries::transaction_guard::lock_authority(conn).await?;
         // Ask the source before object locks, restores, tools or diagnostics, including nested host objects.
@@ -835,6 +838,7 @@ impl Engine {
         )
         .await?
         {
+            eprintln!("DIAG REFUSED by machine_reports::accepts: machine={machine} stream={stream:?}");
             tracing::warn!(%machine, stream_kind = stream.family().prefix(), count = events.len(), "a report from another machine was refused");
             return Ok(());
         }
@@ -1003,8 +1007,10 @@ impl Engine {
             orch_db::queries::session_dependencies::recorded_opening(unit.conn, segment.id).await?;
         let current =
             orch_db::queries::session_dependencies::current_opening(unit.conn, segment.id).await?;
+        eprintln!("DIAG apply_session thread={thread_id} segment={segment_id} current_opening={current:?} recorded_opening={recorded:?} thread_cur_seg={:?}", thread.current_segment_id);
         let mut decoded = Vec::with_capacity(events.len());
         for event in events {
+            eprintln!("DIAG   event kind={} seq={} native_opening_id={:?} decodes={}", event.kind, event.seq, event.native_opening_id, Event::decode(&event.kind, event.body.clone()).is_ok());
             match Event::decode(&event.kind, event.body.clone()) {
                 Ok(Event::SessionOpened(opened))
                     if Some(opened.opening_id) != current
@@ -1053,6 +1059,7 @@ impl Engine {
                 Err(_) => crate::redaction::presentation::unreadable_event(thread_id, event.seq),
             }
         }
+        eprintln!("DIAG   kept {} of {} events: {:?}", decoded.len(), events.len(), decoded.iter().map(|(e, _)| (e.kind.clone(), e.seq)).collect::<Vec<_>>());
         if decoded.is_empty() {
             return Ok(());
         }
@@ -1120,6 +1127,7 @@ impl Engine {
                 && !factual_session_event(&decoded)
                 && !matches!(decoded, Event::TurnCompleted(_) | Event::OrchToolCall(_))
             {
+                eprintln!("DIAG   set aside in serving loop: kind={} opening={:?} serving={:?}", event.kind, event.native_opening_id, serving);
                 continue;
             }
             let ended =
@@ -1797,6 +1805,7 @@ impl Engine {
         turn: &TurnRow,
         native_turn_ref: Option<&str>,
     ) -> Result<(), EngineError> {
+        eprintln!("DIAG begin_turn turn={} state={}", turn.id, turn.state);
         if turn.state != turn_state::STARTING {
             return Ok(());
         }
@@ -1812,6 +1821,7 @@ impl Engine {
         .map_err(orch_db::DbError::from)?;
         let seq = unit.stamp(thread_id).await?;
         let now = unit.now();
+        eprintln!("DIAG begin_turn selected={selected}");
         if !threads::start_running(&mut *unit.conn, turn.id, native_turn_ref, now, seq).await? {
             return Ok(());
         }
@@ -1895,7 +1905,9 @@ impl Engine {
         batch: &Batch,
         started: &TurnStarted,
     ) -> Result<(), EngineError> {
+        eprintln!("DIAG on_turn_started turn={} opening={:?}", started.turn_id, batch.source.opening_id);
         let Some(turn) = self.turn_of(unit, batch, started.turn_id).await? else {
+            eprintln!("DIAG   turn_of: none (thread/segment mismatch or unknown)");
             tracing::warn!(thread = %batch.thread_id, turn = %started.turn_id, "a harness started a turn the thread does not have");
             return Ok(());
         };
