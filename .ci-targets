@@ -1,0 +1,16 @@
+web typecheck
+web lint
+web-e2e tests/e2e/meta-admission.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/background-header.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/implicit-availability.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-audience-banner.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/forwarded-access-program.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/capability-routes.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/acp-capability-routes.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/managed-web-search.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-display.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/navigation-review.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/navigation-recent.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-display-recent.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/native-image-eligibility.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-read-windows.spec.ts --retries=0 --reporter=line

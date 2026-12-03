@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import type { Entry, PermissionPage, ThreadOpening, UserRef } from '../../src/generated/api-types';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
-import { ACME, scenario, signIn } from './support';
+import { ACME, changeOpeningRead, scenario, signIn } from './support';
 import { showWorkbenchView } from './workbench-support';
 
 const reader: UserRef = { id: '00000000-0000-4000-8001-000000000090', kind: 'human', username: 'grace', display_name: 'Grace Hopper', avatar: { text: 'GH', color: 2 } };
@@ -29,6 +29,14 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
       if (native.parameters?.composer === undefined || native.parameters.composer === null) throw new Error('The composer facts are supplied by the opening.');
       native.parameters.composer.owner_reads = audience.personal;
       await route.fulfill({ json: native });
+    });
+    // A page remembers its reads and sends them with the session at its next load; forgetting them before every load keeps
+    // the permission read below an ordinary read that this case answers, also after its reloads.
+    await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage may be unavailable */ } });
+    // A thread's address reads the opening inside the one request that opens the page: its line is the same first screen.
+    await changeOpeningRead<ThreadOpening>(page, (read) => read.split('?')[0] === `/threads/${ACME.mainThread}/opening`, (native) => {
+      if (native.parameters?.composer === undefined || native.parameters.composer === null) throw new Error('The composer facts are supplied by the opening.');
+      native.parameters.composer.owner_reads = audience.personal;
     });
     await page.route(`**/api/v1/nodes/${ACME.mainThread}/permissions`, async (route) => {
       if (route.request().method() !== 'GET') { await route.fallback(); return; }
