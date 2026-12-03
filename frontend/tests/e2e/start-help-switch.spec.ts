@@ -117,7 +117,9 @@ for (const width of [1440, 400]) for (const locale of ['en', 'zh-CN'] as const) 
       await judged;
       await expect(form.getByRole('button', { name: words.start.create, exact: true })).toBeDisabled();
       await form.getByRole('button', { name: new RegExp(`^${words.composer.row.agentName}`) }).click();
-      const profile = page.getByRole('menuitemradio', { name: /^Codex/ });
+      // The Agent list names every profile, the ones that cannot be used greyed with their reason (C1254; ac5282d505), so
+      // "Codex on ada-laptop" stands beside "Codex": the profile is named whole.
+      const profile = page.getByRole('menuitemradio', { name: 'Codex', exact: true });
       await expect(profile).toBeDisabled();
       await expect(profile).toHaveAccessibleDescription(words.start.reason.executor_missing);
       await info.attach('unavailable-new-environment', { body: await page.screenshot(), contentType: 'image/png' });
@@ -133,7 +135,10 @@ for (const width of [1440, 400]) for (const locale of ['en', 'zh-CN'] as const) 
       await openHistory(page); await language(page, locale);
       const words = locale === 'en' ? english : chinese;
       await page.goto(`/thread/${MAIN}`);
-      await page.getByRole('button', { name: words.change.menu.switch, exact: true }).click();
+      // Switch stands in the thread's menu since its head is one row that never wraps (d6eb142c5f), first among the acts
+      // the head once held beside the title.
+      await page.locator('[data-thread-header] [data-thread-more]').click();
+      await page.getByRole('menuitem', { name: words.change.menu.switch, exact: true }).click();
       const form = page.getByRole('dialog').filter({ has: page.locator('[data-thread-change-pickers]') });
       const confirm = form.getByRole('button', { name: words.change.confirm.switch, exact: true });
       await expect(confirm).toHaveAttribute('aria-disabled', 'true');
