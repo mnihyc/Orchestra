@@ -1,0 +1,12 @@
+contracts
+fmt
+clippy
+test -p orch-engine --lib -- harnesses
+test -p orch-engine --test matrix_confinement
+test -p orch-engine --test matrix_boundary
+test -p orch-engine --test approvals
+test -p orch-engine --test orch_capabilities
+test -p orch-api-core --test threads_settings
+web typecheck
+web lint
+web test
