@@ -69,7 +69,7 @@ for (const reason of ['viewer', 'locked'] as const) it(`retains the sandbox valu
   const thread = nativeThread();
   if (reason === 'locked') wire.rows[1] = nativeModeSetting('sandbox.mode', 'workspace', 1, { available_values: ['read_only', 'workspace'], writable: false, locked_by: { scope: 'org', node: { id: 'org', kind: 'org', name: 'Acme', redacted: false } } });
   show(<ConfinementPicker thread={thread} readOnly={reason === 'viewer'} />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Tool access: Workspace writes' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Tool access: Workspace' }));
   const choice = await screen.findByRole('button', { name: 'Read only' });
   await waitFor(() => expect(choice).toBeDisabled()); expect(choice).toHaveAttribute('aria-description', reason === 'viewer' ? i18n.t('composer.row.readOnly') : 'Decided by Acme');
   await userEvent.click(choice); expect(wire.write).not.toHaveBeenCalled();

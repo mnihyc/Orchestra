@@ -899,6 +899,9 @@ impl Permission {
             (None, Some(with)) => (Some(with.area()), with.level().height().unwrap_or(u8::MAX)),
             (None, None) => (None, u8::MAX),
         };
+        // Whoever may use an environment (their agent reads and writes its files) may look at its files: the Files door is
+        // never narrower than what a person's own threads reach there.
+        let user = (self == Permission::FilesView).then_some(Permission::EnvironmentUse);
         let manager = self
             .area()
             .is_door()
@@ -910,6 +913,7 @@ impl Permission {
                 Some(other.area()) == area
                     && other.level().height().is_some_and(|height| height >= above)
             })
+            .chain(user)
             .chain(manager)
     }
 
@@ -1504,7 +1508,8 @@ pub fn catalogue() -> Catalogue {
 words! {
     /// A way to place a harness, its tools and a credential that an entry
     /// may allow for work done through it. The fifth arrangement, everything
-    /// on one machine, is never chosen and so is no option.
+    /// on one machine, needs no provider owner's or entry's consent (nothing leaves a machine that already
+    /// has everything), so an entry has nothing to allow of it; `binding.allowed` and `binding.prefer` name it.
     #[derive(PartialOrd, Ord)]
     pub enum Arrangement ("arrangement type") {
         /// The harness stays with its provider, and its tools run elsewhere.
@@ -1525,8 +1530,8 @@ impl Arrangement {
     /// arrangement: a copy of it goes to the holder's environment (`credential_shared`), or the
     /// credential itself does (`handed_over`). In `separated` the harness stays with its provider
     /// and in `key_separated` the key stays with it and is only forwarded, so neither lets the
-    /// credential out. The fifth arrangement, everything on one machine, is never chosen and is no
-    /// option here; nothing leaves a machine that already has everything.
+    /// credential out. The fifth arrangement, everything on one machine, is no option here;
+    /// nothing leaves a machine that already has everything, so there is nothing for an entry to allow.
     #[must_use]
     pub const fn credential_leaves(self) -> bool {
         matches!(self, Self::CredentialShared | Self::HandedOver)
@@ -2352,8 +2357,23 @@ mod tests {
         );
         assert_eq!(
             through(P::FilesView),
-            [P::FilesManage, P::EnvironmentManage],
-            "files have no middle level, and whoever manages the environment holds both"
+            [P::FilesManage, P::EnvironmentUse, P::EnvironmentManage],
+            "files have no middle level, whoever may use the environment may look at its files, and whoever manages it holds both"
+        );
+        assert!(
+            P::EnvironmentUse.gives().any(|row| row == P::FilesView)
+                && !P::EnvironmentUse.gives().any(|row| row == P::FilesManage)
+                && !P::EnvironmentUse.gives().any(|row| row == P::TerminalView),
+            "using an environment gives its Files View and no other door"
+        );
+        assert!(
+            !through(P::FilesView).contains(&P::ThreadView)
+                && !through(P::FilesView).contains(&P::EnvironmentView),
+            "reading a thread, or looking at an environment, gives no Files View"
+        );
+        assert_eq!(
+            through(P::TerminalView),
+            [P::TerminalManage, P::EnvironmentManage]
         );
         assert_eq!(
             through(P::EnvironmentView),
@@ -2391,7 +2411,10 @@ mod tests {
         for permission in P::ALL {
             let floor = permission.with().unwrap_or(*permission);
             for higher in permission.held_through() {
-                if higher == P::EnvironmentManage && permission.area().is_door() {
+                if (higher == P::EnvironmentManage
+                    || permission == P::FilesView && higher == P::EnvironmentUse)
+                    && permission.area().is_door()
+                {
                     continue;
                 }
                 assert_eq!(higher.area(), floor.area(), "{permission} through {higher}");
@@ -2436,8 +2459,12 @@ mod tests {
         let given: Vec<_> = P::EnvironmentManage.gives().collect();
         for (view, manage) in doors {
             assert_eq!(through(manage), [P::EnvironmentManage], "{manage}");
+            let through_view = through(view);
             assert_eq!(
-                through(view),
+                through_view
+                    .into_iter()
+                    .filter(|row| *row != P::EnvironmentUse)
+                    .collect::<Vec<_>>(),
                 [manage, P::EnvironmentManage],
                 "Manage holds View, and the environment's Manage holds both"
             );
@@ -3269,7 +3296,7 @@ mod tests {
             Options::parse(P::ProviderUse, &json!({ "arrangements": ["together"] })).unwrap_err();
         assert_eq!(
             faults[0].path, "arrangements[0]",
-            "everything on one machine is never chosen"
+            "everything on one machine needs no entry's consent, so an entry cannot name it"
         );
     }
 

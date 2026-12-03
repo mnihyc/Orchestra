@@ -451,15 +451,6 @@ pub(crate) async fn add_mode_choices(
             .await
             .map_err(ApiError::internal)?
             .unwrap_or_default();
-    let environment = match &thread {
-        Some(thread) => thread.environment_id,
-        None => match node {
-            Some(node) => orch_settings::get::<Id>(conn, Place::Node(node), keys::ENV_DEFAULT_ID)
-                .await
-                .map_err(ApiError::internal)?,
-            None => None,
-        },
-    };
     let mut models = Vec::new();
     let mut review_binding: Option<(orch_agent_contract::credentials::CredentialPath, String)> =
         None;
@@ -518,8 +509,6 @@ pub(crate) async fn add_mode_choices(
             .app
             .engine
             .approval_choices_with_binding(
-                conn,
-                environment,
                 &descriptor,
                 &allowed,
                 &models,
@@ -532,7 +521,6 @@ pub(crate) async fn add_mode_choices(
                     })
                     .map(|(path, model)| (*path, model.as_str())),
             )
-            .await
             .map_err(ApiError::internal)?
         {
             if choice.available {

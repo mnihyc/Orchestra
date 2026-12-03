@@ -6,7 +6,6 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
 import type { Turn } from '@/generated/api-types';
 import { FileLink } from '@/features/files/FileLink';
 import { openTurnReview } from '@/features/inspector/reviewTarget';
@@ -19,8 +18,8 @@ import { Dialog } from '@/ui/Dialog';
 import { Tooltip } from '@/ui/Tooltip';
 import { VirtualList } from '@/ui/VirtualList';
 
-import { turnChanges, type TurnChanges } from './turnChanges';
-export { turnChanges, type TurnChanges };
+import { observationOf, partialReason, recordingNoticeOf, turnChanges, turnFilesLabel, type TurnChanges } from './turnChanges';
+export { turnChanges, turnFilesLabel, type TurnChanges };
 
 export function useTurnChanges(threadId: string, turnId: string): TurnChanges {
   const items = useThreadPart(threadId, (view) => view.items);
@@ -29,13 +28,19 @@ export function useTurnChanges(threadId: string, turnId: string): TurnChanges {
   const stream = context.threadId === threadId ? context.conversation?.stream ?? 'main' : 'main';
   const held = useThreadPart(threadId, (view) => view.turns.get(turnId));
   const turn = stream === 'main' ? (context.threadId === threadId && context.conversation !== undefined ? context.conversation.turns.get(turnId) : held) : undefined;
-  const observed = turn?.files_changed_paths;
-  const complete = turn?.files_changed_complete !== false;
-  return useMemo(() => turnChanges(items, order, turnId, { stream, observed, complete }), [items, order, turnId, stream, observed, complete]);
+  const { observed, complete, lines: written } = observationOf(turn);
+  const [added, removed] = [written?.added, written?.removed];
+  const lines = useMemo(() => added === undefined || removed === undefined ? undefined : { added, removed }, [added, removed]);
+  // The main conversation's turn counts every stream's edits, a sub-agent's among them; a sub-agent's own page counts its own.
+  const only = stream === 'main' ? undefined : stream;
+  return useMemo(() => turnChanges(items, order, turnId, { ...(only === undefined ? {} : { stream: only }), observed, complete, lines }), [items, order, turnId, only, observed, complete, lines]);
 }
 
-export function turnFilesLabel(t: TFunction, changes: TurnChanges): string {
-  return t(changes.coverage === 'observed' ? 'thread.turnFiles.changed' : changes.coverage === 'scoped' ? 'thread.turnFiles.known' : 'thread.turnFiles.reported', { count: changes.files.length });
+/** The reason a turn's count is not the observed one, for its tooltip; null where it is. */
+export function usePartialReason(threadId: string, changes: Pick<TurnChanges, 'coverage'>): string | null {
+  const { t } = useTranslation();
+  const notice = useThreadPart(threadId, (view) => recordingNoticeOf(view.turns.values()));
+  return changes.coverage === 'observed' ? null : partialReason(t, notice);
 }
 
 export function TurnFiles({ turn, changes }: { turn: Turn; changes: TurnChanges }) {
@@ -48,6 +53,7 @@ function FileDisclosure({ turn, changes }: { turn: Turn; changes: TurnChanges })
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [reviewing, setReviewing] = useState(false);
+  const reason = usePartialReason(threadId, changes);
   const count = changes.files.length;
   const large = count > 10;
   const wanted = large ? query.trim().toLocaleLowerCase() : '';
@@ -62,7 +68,9 @@ function FileDisclosure({ turn, changes }: { turn: Turn; changes: TurnChanges })
     <div className="flex min-h-(--control-md) min-w-0 items-center gap-2 pr-1 pl-3">
       <button type="button" aria-expanded={open} onClick={() => setOpen((on) => !on)} className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md text-left" data-turn-changes={turn.id}>
         {open ? <ChevronDown className="shrink-0 text-text-subtle" aria-hidden /> : <ChevronRight className="shrink-0 text-text-subtle" aria-hidden />}
-        <span className="min-w-0 truncate">{turnFilesLabel(t, changes)}{(changes.added > 0 || changes.removed > 0) && <> · {t('thread.turnFiles.toolLines', { added: changes.added, removed: changes.removed })}</>}</span>
+        <Tooltip content={reason ?? ''}>
+          <span className="min-w-0 truncate">{turnFilesLabel(t, changes)}{(changes.added > 0 || changes.removed > 0) && <> · {t('thread.turnFiles.toolLines', { added: changes.added, removed: changes.removed })}</>}</span>
+        </Tooltip>
       </button>
       {inspection === undefined && <Button size="sm" variant="ghost" onClick={() => conversation?.stream === undefined ? openTurnReview(threadId, turn.id) : setReviewing(true)}>{t('thread.turnFiles.review')}</Button>}
     </div>
