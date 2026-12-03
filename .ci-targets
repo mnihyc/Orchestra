@@ -1,0 +1,7 @@
+web typecheck
+web lint
+web test
+web-e2e tests/e2e/org-home-work.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/export.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/export.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/folders.spec.ts --retries=0 --reporter=line

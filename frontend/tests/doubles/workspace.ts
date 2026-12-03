@@ -761,7 +761,10 @@ export class WorkspaceWorld implements Part {
     const lower = text.toLowerCase();
     const found: DirEntry[] = [];
     for (const [path, node] of tree) if (path.toLowerCase().includes(lower)) found.push(this.entryOf(environment, path, node));
-    return { status: 200, body: found.slice(0, 200) };
+    // One page of the selected search, as the server answers it (`FileSearchNames`): the whole tree was looked at live, so
+    // nothing follows.
+    const now = new Date().toISOString();
+    return { status: 200, body: { as_of: now, entries: found.slice(0, 200), next_cursor: null, observed_from: now, searched: tree.size, source: 'live' } };
   }
 
   private archive(person: Person, environment: string, query: URLSearchParams): Answer {
