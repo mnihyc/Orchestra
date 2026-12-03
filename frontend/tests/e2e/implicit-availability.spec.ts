@@ -1,6 +1,6 @@
 /** Availability and automatic choices stay visible without changing the native operation. */
 import { expect, test } from '@playwright/test';
-import type { FileStat, ThreadOpening } from '../../src/generated/api-types';
+import type { AuthThreadOpening, FileStat, ThreadOpening, ThreadParameters } from '../../src/generated/api-types';
 import { language } from './ask-support';
 import { ACME, scenario } from './support';
 
@@ -56,9 +56,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
   test(`model restrictions and missing context stay explicit ${locale}/${width}/${theme}`, async ({ page, request }, info) => {
     await scenario(); await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: theme });
     const t = await language(page, request, locale, theme); let knownContext = false; let providerName = '';
-    await page.route(`**/threads/${ACME.mainThread}/opening**`, async (route) => {
-      const response = await route.fetch(); const opening = await response.json() as ThreadOpening;
-      const parameters = opening.parameters;
+    const restrictParameters = (parameters: ThreadParameters | null) => {
       if (parameters === null) throw new Error('The readable fixture includes thread parameters');
       if (parameters.provider === undefined || parameters.provider === null) throw new Error('The fixture has a readable restriction source');
       providerName = parameters.provider.name;
@@ -72,7 +70,24 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
         { key: 'cyber_access_program', def: { key: 'cyber_access_program', title: 'Access', options: { from_model: 'access_programs' }, resolved_options: [{ value: 'Daybreak Blue', label: 'Daybreak Blue' }], allows_none: false, constraint_source: 'provider', provider_constraint: { enum: ['Daybreak Blue'] } }, value: 'Daybreak Blue', source, locked_by: null, writable: true, apply: 'next_turn' },
         { key: 'context', def: { key: 'context', title: 'Context', type: 'integer', range: { min: 32_000, max: { from_model: 'context_max' } } }, value: null, source, locked_by: null, writable: true, apply: 'new_session' },
       ];
+    };
+    const restrict = (opening: ThreadOpening) => restrictParameters(opening.parameters);
+    // The Parameters view reads the thread's parameters by themselves (GET /threads/{id}/parameters), beside what the opening carries.
+    await page.route(`**/api/v1/threads/${ACME.mainThread}/parameters`, async (route) => {
+      const response = await route.fetch(); const parameters = await response.json() as ThreadParameters;
+      restrictParameters(parameters);
+      await route.fulfill({ response, json: parameters });
+    });
+    await page.route(`**/threads/${ACME.mainThread}/opening**`, async (route) => {
+      const response = await route.fetch(); const opening = await response.json() as ThreadOpening;
+      restrict(opening);
       await route.fulfill({ response, json: opening });
+    });
+    // A thread page's document opens the thread inside its session read, in one request: the same restriction applies there.
+    await page.route(`**/api/v1/auth/session/thread/${ACME.mainThread}`, async (route) => {
+      const response = await route.fetch(); const body = await response.json() as AuthThreadOpening | null;
+      if (body !== null && 'data' in body.opening) restrict(body.opening.data);
+      await route.fulfill({ response, json: body });
     });
     await page.goto(`/thread/${ACME.mainThread}`);
     // The composer row has no control for a speed, a program or a context where there is nothing to choose; the Parameters view says what the provider allows.
@@ -94,7 +109,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     await expect(inspector.getByRole('textbox', { name: t('composer.model.context.another') })).toHaveCount(0);
     await info.attach('parameters-context-unknown', { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
     if (width === 400) await page.locator('[data-workbench-bar="right"]:visible').getByRole('button', { name: t('common.close'), exact: true }).click();
-    knownContext = true; await page.reload();
+    // A document loaded again asks for the reads this device remembers with its session (orch.openings), past the routes above:
+    // the reloaded document forgets them as it starts (the page writes them again as it unloads).
+    knownContext = true;
+    await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage may be unavailable */ } });
+    await page.reload();
     await page.getByRole('button', { name: /^(Add a view|添加视图)$/, exact: true }).first().click();
     await page.getByRole('dialog', { name: /^(Views|视图)$/, exact: true }).locator('[data-value="commands:view.open.parameters"]').click();
     const known = page.getByTestId('parameters-panel');

@@ -1,0 +1,16 @@
+web typecheck
+web lint
+web-e2e tests/e2e/give.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/help.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/move-out.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/implicit-availability.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/start-help-switch.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-read-windows.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/left-bar.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/prompt-versions.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/change-controls.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/native-image-eligibility.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/remaining-read-availability.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/source-action-availability.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/start-choice-origins.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/workbench-comment-recovery.spec.ts --retries=0 --reporter=line
