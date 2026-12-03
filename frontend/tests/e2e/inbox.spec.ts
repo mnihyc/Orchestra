@@ -250,15 +250,18 @@ test('opening a thread reads what the person was told about it, and what arrives
   await signIn(page);
   await expect(rail(page).getByRole('link', { name: 'Inbox, 2 unread' })).toBeVisible();
 
+  // Showing the thread reads nothing that came before: older notices stay for the Inbox's own read controls.
   await page.goto(`/thread/${MAIN}`);
-  await expect(rail(page).getByRole('link', { name: 'Inbox, 1 unread' })).toBeVisible();
-  expect((await inboxHeld()).rows.find((row) => row.thread_id === MAIN)?.read_at).not.toBeNull();
+  await expect(page.locator('[data-thread-header]').getByRole('heading', { level: 1, name: 'Main thread' })).toBeVisible();
+  await expect(rail(page).getByRole('link', { name: 'Inbox, 2 unread' })).toBeVisible();
+  expect((await inboxHeld()).rows.find((row) => row.thread_id === MAIN)?.read_at).toBeNull();
   expect((await inboxHeld()).rows.find((row) => row.thread_id === REPRO)?.read_at).toBeNull();
 
   // What comes about this thread while it is in front of the person is read as it comes.
   await notify({ kind: 'turn.failed', title: 'Main thread: turn failed', thread_id: MAIN, node: MAIN });
-  await expect.poll(async () => (await inboxHeld()).summary.unread).toBe(1);
-  await expect(rail(page).getByRole('link', { name: 'Inbox, 1 unread' })).toBeVisible();
+  await expect.poll(async () => (await inboxHeld()).rows.find((row) => row.title === 'Main thread: turn failed')?.read_at ?? null).not.toBeNull();
+  await expect.poll(async () => (await inboxHeld()).summary.unread).toBe(2);
+  await expect(rail(page).getByRole('link', { name: 'Inbox, 2 unread' })).toBeVisible();
 });
 
 test('a frame that was lost is repaired by the next one: both rows are there and the counters are right', async ({ page }) => {

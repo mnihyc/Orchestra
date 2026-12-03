@@ -61,9 +61,9 @@ import { lazyPart } from '@/features/files/lazy';
 import { ContentBoundary } from '@/ui/ContentBoundary';
 import type { FrameServicesProps } from '@/shell/FrameServices';
 
-const FrameServices = lazyPart<FrameServicesProps>(() => import('@/shell/FrameServices'));
+const FrameServices = lazyPart<FrameServicesProps>(() => import(/* first-screen */ '@/shell/FrameServices'));
 
-const Sidebar = lazyPart<ViewProps>(() => import('@/features/navigation/Sidebar').then((module) => ({ default: module.Sidebar })));
+const Sidebar = lazyPart<ViewProps>(() => import(/* first-screen */ '@/features/navigation/Sidebar').then((module) => ({ default: module.Sidebar })));
 const SidebarActions = lazyPart<Partial<ViewMenuProps>>(() => import('@/features/navigation/Sidebar').then((module) => ({ default: module.NavigationActions })));
 
 function NavigationActions(props: Partial<ViewMenuProps>) {
