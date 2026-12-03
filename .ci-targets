@@ -1,0 +1,13 @@
+contracts
+fmt
+clippy
+test -p orch-engine --test turn_environment --test source_uniform --test d417_feedback
+test -p orch-engine --lib -- sessions
+test -p orch-api-core --test binding_set
+web typecheck
+web lint
+web test
+web build
+web-e2e tests/e2e/ffix-start.spec.ts tests/e2e/start-choice-origins.spec.ts tests/e2e/start-help-switch.spec.ts tests/e2e/thread-start.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/ffix-start.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/model.spec.ts tests/e2e/implicit-availability.spec.ts --retries=0 --reporter=line
