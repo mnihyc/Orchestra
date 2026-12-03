@@ -215,6 +215,7 @@ pub fn arrangements() -> Vec<ArrangementEntry> {
         tool_sets: None,
     };
     vec![
+        plain(ArrangementType::Together),
         ArrangementEntry {
             kind: ArrangementType::Separated,
             executor: Some(EXECUTOR.to_owned()),
@@ -223,7 +224,6 @@ pub fn arrangements() -> Vec<ArrangementEntry> {
         },
         plain(ArrangementType::KeySeparated),
         plain(ArrangementType::CredentialShared),
-        plain(ArrangementType::Together),
     ]
 }
 
