@@ -137,7 +137,7 @@ it('a new wire attempt waits for its own admission and does not share the former
 });
 
 it('preserves HTTP access when the live connection fails without pretending a source was admitted', async () => {
-  const status = createStore<SocketStatus>(() => ({ phase: 'connecting', lostAt: null, roundTripMs: null, usualRoundTripMs: null, slow: false, build: null, outdated: false }));
+  const status = createStore<SocketStatus>(() => ({ phase: 'connecting', lostAt: null, roundTripMs: null, usualRoundTripMs: null, slow: false, build: null, outdated: false, serverAnswers: null }));
   let accept!: () => void;
   const source = new Promise<void>((resolve) => { accept = resolve; });
   const waiting = admittedOrOffline(source, status);

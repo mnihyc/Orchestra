@@ -33,7 +33,9 @@ import { ItemFrame } from '@/features/timeline/ItemActions';
 import { RawCall, useRawCall } from '@/features/timeline/RawCall';
 import { timelineUi, useThreadUi } from '@/features/timeline/state';
 import { describeStep, stepFailed, type ToolItem } from '@/features/timeline/titles';
+import { StepDecision } from '@/features/timeline/items/Approval';
 import { StepState } from '@/features/timeline/items/StepState';
+import { stepApprovals } from '@/features/timeline/approvalSteps';
 import { SubagentRow } from '@/features/timeline/items/SubagentRow';
 import { CommandDisplay } from '@/features/timeline/tools/Command';
 import { FileChangeDisplay } from '@/features/timeline/tools/FileChange';
@@ -132,6 +134,8 @@ function ToolCallRowView({ item }: { item: ToolItem }) {
   const recorded = useRecordedItem(context.threadId, item);
   const thread = useThreadPart(context.threadId, (view) => view.thread);
   const ui = useThreadUi(context.threadId);
+  // What a person decided about this step's request is told here, in its opened detail, not as a card of its own.
+  const decided = useThreadPart(context.threadId, (view) => stepApprovals(view).approvalOf.get(item.id));
   const title = describeStep(item, t);
   const failed = stepFailed(item);
   const running = item.status === 'in_progress' && !recorded;
@@ -201,6 +205,7 @@ function ToolCallRowView({ item }: { item: ToolItem }) {
         {copies.feedback}
         {open && (
           <div className="ml-4 flex flex-col gap-2 border-l border-border pl-3">
+            {decided !== undefined && <StepDecision item={decided} />}
             {raw ? <RawCall item={item} /> : <Display item={item} />}
           </div>
         )}
