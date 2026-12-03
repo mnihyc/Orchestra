@@ -1,0 +1,21 @@
+test -p orchctl --test kfix_deploy
+test -p orch-api-core --test forwarded_edge
+test -p orch-api-core --test kfix_deploy
+test -p orch-api-core --test kguard_engine
+test -p orch-api-core --test audit_emitters
+test -p orch-driver-kubernetes --lib
+test -p orch-realtime-contract --test schemas
+test -p orch-agent-contract --test api_copies
+test -p orch-provider-builtins --test provider_conformance
+test -p orch-db --lib -- seeds
+test -p orch-api-core --test group_join_requests
+test -p orch-worker-core --test command_purge
+test -p orch-worker-core --test upkeep
+test -p orch-api-core --test refaccess
+test -p orch-api-core --test threads_bound
+test -p orch-api-core --test workspace_copy_scopes
+test -p orch-api-core --test thread_read_tools
+test -p orch-api-core --test threads_settings
+web typecheck
+web lint
+web test
