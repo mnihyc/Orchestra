@@ -33,6 +33,13 @@ async function insideStrip(strip: Locator) {
   })).toBe(true);
 }
 
+/** A More or Details in the chrome that folds views away. The phone strip ends with its own facts, where its view,
+ * container and bar came from (9674bcc806): a Details that opens those facts in a card and holds no view, so it is not one. */
+function foldedViews(page: Page): Locator {
+  return page.locator('[data-workbench-chrome]').getByRole('button', { name: /^(More|Details|更多|详情)$/ })
+    .and(page.locator(':not([data-narrow-containers] > span > button[aria-haspopup="dialog"]:not([data-container-choice]))'));
+}
+
 test.beforeEach(async () => { await scenario(); });
 
 for (const width of [1100, 400]) for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) {
@@ -95,7 +102,7 @@ for (const width of [1100, 400]) for (const locale of ['en', 'zh-CN'] as const) 
           expect(url.searchParams.get('range')).toBe('last_week');
         }
       }
-      await expect(page.locator('[data-workbench-chrome]').getByRole('button', { name: /^(More|Details|更多|详情)$/ })).toHaveCount(0);
+      await expect(foldedViews(page)).toHaveCount(0);
     }
     if (width === 400) await page.locator('[data-navigation-rail]').getByRole('link', { name: /^(Home|主页)$/ }).click();
     else await page.getByRole('navigation', { name: /^(Orgs and your own places|组织和个人入口)$/ }).locator('a[href="/org/acme"]').click();
@@ -111,7 +118,8 @@ for (const width of [1100, 400]) for (const locale of ['en', 'zh-CN'] as const) 
     const strip = page.locator('[data-narrow-containers]');
     const chrome = page.locator('[data-workbench-chrome]');
     if (width === 400) {
-      await expect(strip.getByRole('button')).toHaveCount(8);
+      // Eight view icons; the strip's own facts disclosure (9674bcc806) follows them and is no view.
+      await expect(strip.locator('button[data-container-choice]')).toHaveCount(8);
       const geometry = await strip.evaluate((element) => ({
         height: element.getBoundingClientRect().height,
         buttons: Array.from(element.querySelectorAll<HTMLButtonElement>('button[data-container-choice]')).map((button) => {
@@ -162,7 +170,7 @@ for (const width of [1100, 400]) for (const locale of ['en', 'zh-CN'] as const) 
     await expect(page.locator('[data-workbench-bar="right"]:visible')).toHaveAttribute('data-active-container', 'code');
     await insideStrip(strip);
     await code.click(); await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(chrome.getByRole('button', { name: /^(More|Details|更多|详情)$/ })).toHaveCount(0);
+    await expect(foldedViews(page)).toHaveCount(0);
   });
 }
 
@@ -171,7 +179,8 @@ test('eight view icons also fit one row at 360 px without scrolling or a More me
   await signIn(page); await page.goto(`/thread/${ACME.mainThread}`);
   await conversationArrangement(page, 'en');
   const strip = page.locator('[data-narrow-containers]');
-  await expect(strip.getByRole('button')).toHaveCount(8);
+  // Eight view icons; the strip's own facts disclosure (9674bcc806) follows them and is no view.
+  await expect(strip.locator('button[data-container-choice]')).toHaveCount(8);
   await insideStrip(strip);
   const size = await strip.boundingBox();
   if (size === null) throw new Error('The phone view strip is missing');
