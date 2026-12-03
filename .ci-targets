@@ -1,0 +1,7 @@
+web typecheck
+web lint
+web test
+web build
+web-e2e tests/e2e/org-home-work.spec.ts tests/e2e/change.spec.ts tests/e2e/folders.spec.ts tests/e2e/export.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/change.spec.ts tests/accessibility/folders.spec.ts tests/accessibility/export.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/ffix-start.spec.ts tests/e2e/start-choice-origins.spec.ts tests/e2e/start-help-switch.spec.ts tests/e2e/thread-start.spec.ts tests/e2e/model.spec.ts --retries=0 --reporter=line

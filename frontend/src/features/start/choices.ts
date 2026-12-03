@@ -240,6 +240,26 @@ function arrangementRows(agent: AgentRow | null): ArrangementRow[] {
     .map((entry) => ({ type: entry.type, entry, open: entry.available && entry.permitted }));
 }
 
+/** The agent can be started with this provider: the server lists it as usable and one of its arrangements can be had. */
+export function agentWorksOn(options: StartOptions, provider: ProviderRow, agentId: string | null | undefined): boolean {
+  return agentId !== null && agentId !== undefined && agentRows(provider, options).some((row) => row.id === agentId && row.startable);
+}
+
+/** The agent's program speaks the provider's model interface itself: the way it would be placed there translates nothing. */
+export function speaksNatively(options: StartOptions, provider: ProviderRow, agentId: string): boolean {
+  const agent = agentRows(provider, options).find((one) => one.id === agentId);
+  const translation = arrangementRows(agent ?? null).find((one) => one.open)?.entry.isolation.translation;
+  return translation === undefined || translation === null;
+}
+
+/** The providers an agent can be started with, the ones that can be chosen: those where its program speaks natively (no
+ * translation of the model's interface) first, a subscription before an API, then the server's order. */
+export function providersForAgent(options: StartOptions, agentId: string): ProviderRow[] {
+  const works = providerRows(options).filter((row) => row.choosable && agentWorksOn(options, row, agentId));
+  const rank = (row: ProviderRow): number => (speaksNatively(options, row, agentId) ? 0 : 2) + (row.entry.provider.kind === 'subscription' ? 0 : 1);
+  return works.map((row, at) => ({ row, at })).sort((a, b) => rank(a.row) - rank(b.row) || a.at - b.at).map(({ row }) => row);
+}
+
 /** The ways of an arrangement that the environment, not the provider or the policy, is what shuts. */
 export const ENVIRONMENT_SHUT: readonly string[] = ['executor_missing', 'agent_not_on_that_machine', 'handed_over_elsewhere', 'colocation_impossible'];
 
@@ -269,7 +289,19 @@ export function resolve(options: StartOptions, requested: Picks, mode: Mode, las
 
   const providers = providerRows(options);
   const choosable = providers.filter((row) => row.choosable);
-  const provider = defaults.locks.provider ? choosable.find((row) => row.id === defaults.provider_id) ?? null : choosable.find((row) => row.id === picks.provider) ?? choosable.find((row) => row.id === defaults.provider_id) ?? choosable.find((row) => row.id === last.provider) ?? (mode.suggest && (!mode.respectDefaults || defaults.provider_id === null) ? choosable[0] : undefined) ?? null;
+  // The agent leads where the person has not chosen the provider: the one they pick (or, where the place names no provider, the
+  // place's default agent and the one they used last with a provider that can still be chosen) is the first that some provider
+  // can run; the provider is then the one they last used it with, the place's default where that works with it, a provider whose
+  // model its program speaks natively (a subscription first), then any that runs it. A provider the person or the place chose
+  // is kept, and a default that cannot be used is never replaced behind the person's back.
+  const lastUsable = choosable.some((row) => row.id === last.provider) ? last.agent : null;
+  const leadingAgent = defaults.locks.provider || choosable.some((row) => row.id === picks.provider) ? null
+    : (picks.agent !== null ? [picks.agent] : defaults.provider_id === null ? [defaults.agent_id, lastUsable] : []).find((id) => choosable.some((row) => agentWorksOn(options, row, id))) ?? null;
+  const ledProvider = leadingAgent === null ? undefined
+    : (last.agent === leadingAgent ? choosable.find((row) => row.id === last.provider && agentWorksOn(options, row, leadingAgent)) : undefined)
+      ?? choosable.find((row) => row.id === defaults.provider_id && agentWorksOn(options, row, leadingAgent))
+      ?? providersForAgent(options, leadingAgent)[0];
+  const provider = defaults.locks.provider ? choosable.find((row) => row.id === defaults.provider_id) ?? null : ledProvider ?? choosable.find((row) => row.id === picks.provider) ?? choosable.find((row) => row.id === defaults.provider_id) ?? choosable.find((row) => row.id === last.provider) ?? (mode.suggest && (!mode.respectDefaults || defaults.provider_id === null) ? choosable[0] : undefined) ?? null;
   // Do not borrow another provider's profile/model/consent when a place default wins.
   const previous = provider?.id === last.provider ? last : NO_PICKS;
   if (provider === null) {
@@ -289,7 +321,7 @@ export function resolve(options: StartOptions, requested: Picks, mode: Mode, las
   const agent =
     provider === null
       ? null
-      : defaults.locks.agent && defaults.agent_id !== null ? startable.find((row) => row.id === defaults.agent_id) ?? null : (startable.find((row) => row.id === picks.agent) ?? startable.find((row) => row.id === defaults.agent_id) ?? startable.find((row) => row.id === previous.agent) ?? ((startable.length === 1 && !defaultBlocked) || (mode.suggest && (!mode.respectDefaults || !defaultBlocked)) ? startable[0] : undefined) ?? null);
+      : defaults.locks.agent && defaults.agent_id !== null ? startable.find((row) => row.id === defaults.agent_id) ?? null : (startable.find((row) => row.id === picks.agent) ?? startable.find((row) => row.id === defaults.agent_id) ?? startable.find((row) => row.id === leadingAgent) ?? startable.find((row) => row.id === previous.agent) ?? ((startable.length === 1 && !defaultBlocked) || (mode.suggest && (!mode.respectDefaults || !defaultBlocked)) ? startable[0] : undefined) ?? null);
   if (provider !== null && agent === null) {
     const unusable = agents.find((row) => row.isDefault && !row.startable) ?? null;
     missing.push({
