@@ -126,7 +126,7 @@ function ThreadResultBody({ threadId, item, tabId, shown, continuationId = null,
   if (view.error !== null && view.thread === null) return <ErrorState error={view.error} onRetry={() => reloadThread(read)} />;
   return <div ref={root} tabIndex={-1} className="flex h-full min-h-0 flex-col" data-result-thread={threadId}>
     <header className="flex shrink-0 items-center gap-2 border-b border-border p-2"><h2 className="min-w-0 flex-1 truncate font-semibold">{view.thread?.name}</h2><IconButton label={t('search.find.label')} icon={<Search aria-hidden />} onClick={find.show} /></header>
-    {find.bar}<div className="relative min-h-0 flex-1"><Timeline key={windowKey} ref={timeline} threadId={threadId} shown={shown} item={item ?? promptItem} empty={null} onFollow={setFollowing} onVersionSelect={onVersionSelect} focusPrompt={focusPrompt} highlightLink={prompt === undefined} />
+    {find.bar}<div className="flex min-h-0 flex-1 flex-col"><div className="relative min-h-0 flex-1"><Timeline key={windowKey} ref={timeline} threadId={threadId} shown={shown} item={item ?? promptItem} empty={null} onFollow={setFollowing} onVersionSelect={onVersionSelect} focusPrompt={focusPrompt} highlightLink={prompt === undefined} /></div>
       {(!following.atEnd || following.ahead) && <FollowButton away={following.away} onClick={() => timeline.current?.scrollToEnd()} />}
     </div>
     {view.read?.selection !== undefined && view.read.selection !== null && <div className="shrink-0 px-2 pb-2"><ContinuationNotice key={windowKey} threadId={threadId} view={view} onSelect={onVersionSelect} /></div>}
