@@ -1,0 +1,3 @@
+fmt
+test -p orch-api-core --test admin_token_inventory
+test -p orch-api-core --test admin_person_credentials

@@ -116,7 +116,8 @@ test('a fork: the plan with each of its choices opened, the options, the job, an
   const dialog = wizard(page, 'Fork “Main thread”');
   // Inline history controls replaced the old summary sentence and radio disclosure.
   await expect(dialog.getByRole('combobox', { name: 'History', exact: true })).toContainText('Carry through a turn');
-  await expect(dialog.getByRole('spinbutton', { name: 'Last turn to take' })).toHaveValue('1');
+  // The turn is chosen from the recorded turns (b40e63626b): the message forked from is turn 1, said with its words.
+  await expect(dialog.getByRole('combobox', { name: 'Last turn to take', exact: true })).toHaveValue(/^Turn 1(?: · .+)?$/u);
   await expectAccessibleInBothThemes(page);
 
   await dialog.getByRole('combobox', { name: 'History', exact: true }).click();
@@ -124,8 +125,9 @@ test('a fork: the plan with each of its choices opened, the options, the job, an
   await expectAccessibleInBothThemes(page);
   await page.keyboard.press('Escape');
 
-  await dialog.getByRole('combobox', { name: 'Provider', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Provider', exact: true })).toBeVisible();
+  // The provider is chosen with its model, from the one list the box of a thread has (34a9a31403).
+  await dialog.getByRole('button', { name: /^Model: / }).click();
+  await expect(page.getByRole('dialog', { name: 'Model', exact: true })).toBeVisible();
   await expectAccessibleInBothThemes(page);
   await page.keyboard.press('Escape');
 
@@ -188,7 +190,8 @@ test('an environment: the update, the move that is cancelled, and what is idle o
   const update = wizard(page, 'Update Sandbox');
   // The plan lists each actual version change instead of the former summary sentence.
   await expect(update.getByRole('region', { name: 'Changes', exact: true })).toContainText('Image: orch-env-base:0.1.0 → orch-env-base:0.1.1');
-  await expect(update.getByRole('region', { name: 'Changes', exact: true })).toContainText('Exec node: 0.1.0 → 0.1.1');
+  // Orch's own tools are named as such, by release (e9fb266849).
+  await expect(update.getByRole('region', { name: 'Changes', exact: true })).toContainText('Orch tools: 0.1.0 → 0.1.1');
   await expectAccessibleInBothThemes(page);
   await update.getByRole('button', { name: 'Update', exact: true }).click();
   await expect(update.getByText('Updating Sandbox')).toBeVisible();
@@ -198,7 +201,10 @@ test('an environment: the update, the move that is cancelled, and what is idle o
   await expectAccessibleInBothThemes(page);
   await update.getByRole('button', { name: 'Done' }).click();
 
-  await page.getByRole('button', { name: 'Actions for Sandbox' }).click();
+  // A resource page's header keeps its name, state and primary act in one row; its menu waits under Details (c6b932180c).
+  const sandbox = page.locator('header').filter({ has: page.getByRole('heading', { level: 1, name: 'Sandbox', exact: true }) });
+  await sandbox.getByRole('button', { name: 'Details', exact: true }).click();
+  await sandbox.getByRole('button', { name: 'Actions for Sandbox' }).click();
   await page.getByRole('menuitem', { name: 'Move to another machine…', exact: true }).click();
   const move = wizard(page, 'Move Sandbox');
   await move.getByRole('combobox', { name: 'Place', exact: true }).click();
@@ -214,7 +220,9 @@ test('an environment: the update, the move that is cancelled, and what is idle o
   await move.getByRole('button', { name: 'Close' }).last().click();
 
   await page.goto(`/resources/hosts/${HOST_ONE}`);
-  await page.getByRole('button', { name: 'Actions for host-1' }).click();
+  const host = page.locator('header').filter({ has: page.getByRole('heading', { level: 1, name: 'host-1', exact: true }) });
+  await host.getByRole('button', { name: 'Details', exact: true }).click();
+  await host.getByRole('button', { name: 'Actions for host-1' }).click();
   await page.getByRole('menuitem', { name: 'Recycle idle environments…' }).click();
   const recycle = page.getByRole('dialog', { name: 'Recycle idle on host-1' });
   await expect(recycle.getByText(/^Stops 1 environment\./)).toBeVisible();

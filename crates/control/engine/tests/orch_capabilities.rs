@@ -1200,7 +1200,7 @@ async fn an_unavailable_native_approval_mode_starts_no_turn_and_grants_no_bounda
         state
             .3
             .as_deref()
-            .is_some_and(|detail| detail.contains("approval mode") && detail.contains("Auto")),
+            .is_some_and(|detail| detail == orch_engine::sessions::AUTO_CHECK_UNAVAILABLE),
         "{state:?}"
     );
     assert_eq!(
