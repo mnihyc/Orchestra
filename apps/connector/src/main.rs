@@ -24,7 +24,7 @@ mod update;
 use std::process::ExitCode;
 
 use anyhow::Context;
-use arguments::{Args, Command, ForwardTransport, Port, PortForward, Provider};
+use arguments::{Args, Command, ForwardTransport, Port, PortForward, Programs, Provider};
 use clap::Parser;
 use orch_build_info::BuildInfo;
 use std::sync::Arc;
@@ -66,6 +66,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
                     "connector",
                     &BUILD,
                 )?;
+            let _heap = orch_heap::keep_giving_back(orch_heap::DEFAULT_PERIOD);
             let result = composition::run(args.data_dir, options.managed, BUILD).await;
             #[cfg(feature = "test-observers")]
             if result.is_ok()
@@ -145,6 +146,22 @@ async fn run(args: Args) -> anyhow::Result<()> {
         Command::Env(command) => {
             let dir = composition::data_dir_of(args.data_dir);
             println!("{}", local::env_roots(&dir, &command)?);
+            Ok(())
+        }
+        Command::Programs(options) => {
+            let dir = composition::data_dir_of(args.data_dir);
+            let found = orch_connector_core::find_local_programs(std::sync::Arc::new(
+                composition::adapters()?,
+            ))
+            .await;
+            let shipped = orch_agent_programs::Programs::builtin();
+            let title = |kind: &str| {
+                shipped
+                    .program(kind)
+                    .map_or_else(|| kind.to_owned(), |program| program.names.en().to_owned())
+            };
+            let use_found = matches!(options.command, Some(Programs::UseFound));
+            println!("{}", local::programs(&dir, use_found, &found, title)?);
             Ok(())
         }
         Command::Service(command) => {

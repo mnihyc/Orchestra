@@ -26,6 +26,9 @@ import { silentAfterMs } from '@/features/timeline/silence';
 import { thinkingLine } from '@/features/timeline/thinking';
 import { turnWaiting } from '@/features/timeline/turnTime';
 import { stoppingSince, stoppingWords, waitingSince, waitingWords } from '@/features/timeline/waiting';
+import { recordedItem } from '@/features/timeline/historical';
+import { subagentWaits } from '@/features/timeline/subagents';
+import type { Item } from '@/generated/api-types';
 import { useFormatContext } from '@/lib/appearance';
 import { formatSpan, useRunningClock } from '@/lib/time';
 import { runningTurn, useThreadPart, waitingInputs } from '@/realtime/stores/thread';
@@ -135,4 +138,34 @@ export function StatusLine({ threadId, withStop = false,blockedReasonShown=false
   // Where the screen has not given the activity, the line reads it itself.
   if (context === null) return <ThreadNowProvider threadId={threadId}><StatusLine threadId={threadId} withStop={withStop} blockedReasonShown={blockedReasonShown}/></ThreadNowProvider>;
   return <Line threadId={threadId} now={context.now} withStop={withStop} pending={context.stop.pending} blockedReasonShown={blockedReasonShown} />;
+}
+
+/**
+ * The line of a sub-agent's own conversation: how that sub-agent stands and for how long, in the words of the thread's line. Its Stop is the turn's
+ * (the program has no stop of one sub-agent), and says so while the turn runs.
+ */
+export function AgentStatusLine({ threadId, step }: { threadId: string; step: Item | undefined }) {
+  const { t } = useTranslation();
+  const format = useFormatContext();
+  const tool = step?.kind === 'tool_call' && step.payload.tool.kind === 'subagent' ? step.payload.tool : null;
+  const stream = tool?.child_stream ?? '';
+  const waiting = useThreadPart(threadId, (view) => subagentWaits(view, stream));
+  const recorded = useThreadPart(threadId, (view) => step !== undefined && (recordedItem(step, view.segments) || step.turn_id !== null && view.turns.get(step.turn_id)?.error?.code === 'turn_lost'));
+  const running = step?.kind === 'tool_call' && step.status === 'in_progress' && !recorded;
+  const clock = useRunningClock(running);
+  if (step?.kind !== 'tool_call' || tool === null) return null;
+  const took = running ? Math.max(0, clock - Date.parse(step.payload.started_at)) : step.payload.duration_ms;
+  const word = recorded && step.status === 'in_progress' ? t('timeline.step.recordedRunning') : running ? t(waiting ? 'composer.row.waitingForYou' : 'state.running')
+    : tool.state === 'failed' ? t('state.failed') : tool.state === 'interrupted' ? t('timeline.group.stopped') : t('state.done');
+  const time = took === null || took < 1_000 ? null : formatSpan(took, format);
+  return (
+    <div data-status-line data-agent-status className="flex min-w-0 items-center gap-2 py-1 text-sm text-text-muted">
+      <div role="status" className="flex min-w-0 flex-1 items-center gap-2">
+        {running && !waiting && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />}
+        <span className="min-w-0 truncate">{word}</span>
+        {time !== null && <span className="shrink-0 tabular-nums">{time}</span>}
+      </div>
+      {running && <NowStop name={t('thread.agents.stopTurn')} />}
+    </div>
+  );
 }
