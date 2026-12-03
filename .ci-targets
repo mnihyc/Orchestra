@@ -1,0 +1,5 @@
+fmt
+clippy
+test -p orch-connector --test programs_cli
+test -p orch-connector --lib -- local::tests
+test -p orch-connector-core --lib -- local_harnesses

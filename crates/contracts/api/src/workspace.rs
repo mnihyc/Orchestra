@@ -939,6 +939,9 @@ pub struct EnvironmentChange {
 pub struct EnvironmentChangeListReply {
     /// The changes.
     pub changes: Vec<EnvironmentChange>,
+    /// With the account: the paths the turns of the scope observed changed that no change above names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observed: Vec<String>,
 }
 
 /// What a search in files found.
@@ -1171,6 +1174,10 @@ pub struct EnvironmentChangeListQuery {
     /// With a thread: the changes of every thread of the environment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all: Option<bool>,
+    /// Read the scope as the turns' account: every edit of each path, oldest first, and with them the paths the
+    /// turns observed changed that no tool reported (written by a command).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<bool>,
 }
 
 /// What to look for in the files.
