@@ -61,7 +61,7 @@ async fn an_unsupported_sandbox_blocks_the_turn_with_the_actionable_setting_name
     assert!(detail.contains("This place asks for Workspace"), "{detail}");
     assert!(detail.contains("cautious default"), "{detail}");
     assert!(
-        detail.contains("Allow Full access in this place's Sandbox setting"),
+        detail.contains("Allow Full access in this place's Tool access setting"),
         "{detail}"
     );
     assert!(
