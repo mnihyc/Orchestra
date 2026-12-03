@@ -3,12 +3,13 @@ import { expect, test } from '@playwright/test';
 import { openingTimings } from './opening-timing.ts';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, stat, symlink, writeFile } from 'node:fs/promises';
 import { connect, type IncomingHttpHeaders } from 'node:http2';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { TLSSocket } from 'node:tls';
 import { promisify } from 'node:util';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { meta } from '../doubles/fixtures.ts';
 import { SETTINGS_REGISTRY } from '../../src/generated/settings-registry.ts';
 
@@ -33,6 +34,22 @@ async function root(port: number, ca: Buffer, ticket?: Buffer): Promise<{ protoc
       request.once('end', () => { const reused = socket instanceof TLSSocket && socket.isSessionReused(); session.close(); accept({ protocol, headers, body, ...(nextTicket === undefined ? {} : { ticket: nextTicket }), reused }); });
       request.end();
     });
+  });
+}
+
+/** One file of the release from the edge, asked for with the encodings a browser names, as its bytes on the wire. */
+async function built(port: number, ca: Buffer, path: string, encodings: string): Promise<{ headers: IncomingHttpHeaders; body: Buffer }> {
+  return new Promise((accept, reject) => {
+    const session = connect(`https://127.0.0.1:${port}`, { ca, servername: 'orch.test' });
+    session.once('error', (error: Error) => { session.destroy(); reject(error); });
+    const request = session.request({ ':method': 'GET', ':path': path, 'accept-encoding': encodings });
+    const chunks: Buffer[] = [];
+    let headers: IncomingHttpHeaders = {};
+    request.on('response', (value) => { headers = value; });
+    request.on('data', (value: Buffer) => { chunks.push(value); });
+    request.once('error', (error: Error) => { session.destroy(); reject(error); });
+    request.once('end', () => { session.close(); accept({ headers, body: Buffer.concat(chunks) }); });
+    request.end();
   });
 }
 
@@ -117,6 +134,32 @@ test('the stock HTTPS edge negotiates h2 and authorizes each document’s own in
     const curl = await execute('curl', ['--http2', '--cacert', certificate, '--silent', '--show-error', '--output', '/dev/null',
       '--write-out', '%{http_version}\n', `https://127.0.0.1:${port}/`]);
     expect(curl.stdout.trim()).toBe('2');
+    // Each built script and word list is sent in brotli to a browser that takes it, typed as the file it holds; in gzip to
+    // any other; and its brotli is no address of its own.
+    const assets = resolve(process.cwd(), 'dist', 'assets');
+    const largest = async (directory: string, pattern: RegExp) => {
+      const names = (await readdir(resolve(assets, directory))).filter((name) => pattern.test(name));
+      const sizes = await Promise.all(names.map(async (name) => [name, (await stat(resolve(assets, directory, name))).size] as const));
+      const name = sizes.sort((one, other) => other[1] - one[1])[0]?.[0];
+      if (name === undefined) throw new Error(`The build has no ${String(pattern)} file.`);
+      return directory === '.' ? name : `${directory}/${name}`;
+    };
+    for (const [file, type] of [[await largest('.', /^application-.+\.js$/), 'application/javascript'],
+      [await largest('words', /^en-.+\.json$/), 'application/json'], [await largest('.', /\.mjs$/), 'application/javascript']] as const) {
+      const original = await readFile(resolve(assets, file));
+      const brotli = await built(port, ca, `/assets/${file}`, 'gzip, deflate, br, zstd');
+      expect([brotli.headers[':status'], brotli.headers['content-encoding'], brotli.headers['content-type']], file).toEqual([200, 'br', type]);
+      expect(String(brotli.headers.vary)).toContain('Accept-Encoding');
+      expect(brotli.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+      expect(String(brotli.headers['content-security-policy'])).toContain("default-src 'self'");
+      expect(brotliDecompressSync(brotli.body).equals(original)).toBe(true);
+      const gzip = await built(port, ca, `/assets/${file}`, 'gzip, deflate');
+      expect([gzip.headers[':status'], gzip.headers['content-encoding'], gzip.headers['content-type']], file).toEqual([200, 'gzip', type]);
+      expect(gunzipSync(gzip.body).equals(original)).toBe(true);
+      expect(brotli.body.byteLength).toBeLessThan(gzip.body.byteLength);
+      process.stdout.write(`${file}: ${original.byteLength} bytes, ${gzip.body.byteLength} in gzip, ${brotli.body.byteLength} in brotli\n`);
+      expect((await built(port, ca, `/assets/${file}.br`, 'br')).headers[':status']).toBe(404);
+    }
     const policy = (reply: typeof first) => String(reply.headers['content-security-policy'] ?? '');
     const nonce = (reply: typeof first) => /'nonce-([a-f0-9]+)'/.exec(policy(reply))?.[1];
     expect(first.headers[':status']).toBe(200); expect(nonce(first)).toBeDefined();

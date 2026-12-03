@@ -99,6 +99,10 @@ for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const)
     await signIn(page);
     await page.goto(`/thread/${MAIN}`);
     const row = page.locator('[data-step="native-mcp-image-result"] [data-tool-row] button[aria-expanded]');
+    // A finished turn's work is one line that opens to its steps in place; the image is a step under it.
+    const fold = page.locator('[data-fold="camera-turn"]');
+    await expect(fold.or(row).first()).toBeVisible();
+    if (await fold.count() > 0 && await fold.first().getAttribute('aria-expanded') === 'false') await fold.first().click();
     await row.scrollIntoViewIfNeeded();
     if (await row.getAttribute('aria-expanded') !== 'true') await row.click();
     const open = page.getByRole('button', { name: locale === 'en' ? 'Open camera.png' : '打开 camera.png', exact: true });
@@ -156,6 +160,10 @@ for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const)
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(thumb).toBeFocused();
     const step = page.locator('[data-step="file-image"] [data-tool-row] button[aria-expanded]');
+    // A finished turn's work is one line that opens to its steps in place; the generated image is a step under it.
+    const fold = page.locator('[data-fold="file-turn"]');
+    await expect(fold.or(step).first()).toBeVisible();
+    if (await fold.count() > 0 && await fold.first().getAttribute('aria-expanded') === 'false') await fold.first().click();
     await step.scrollIntoViewIfNeeded();
     if (await step.getAttribute('aria-expanded') !== 'true') await step.click();
     const generated = page.getByRole('button', { name: locale === 'en' ? 'Open generated.png' : '打开 generated.png', exact: true });

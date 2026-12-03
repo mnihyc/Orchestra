@@ -21,8 +21,7 @@ import { Drawer } from '@/ui/Drawer';
 import { Button } from '@/ui/Button';
 import type { NarrowChoice } from '@/features/workbench/NarrowChoices';
 import { useChromeBottom } from '@/features/workbench/chrome';
-import { useDeviceChoiceGroups } from '@/ui/DeviceChoiceFacts';
-import { FactDisclosure } from '@/ui/FactDisclosure';
+import { DeviceChoiceNotice, useDeviceChoiceGroups } from '@/ui/DeviceChoiceFacts';
 
 export function useNarrowWorkbench(pending = false, focusMode = false) {
   const ready = useFrameReady();
@@ -111,7 +110,7 @@ export function useNarrowWorkbench(pending = false, focusMode = false) {
     ...barFacts.groups.map((group) => ({ ...group, key: 'phone-bar', title: t('workbench.bars.peek.title') })),
   ];
   return {
-    deviceFacts: <FactDisclosure groups={deviceGroups} fragment={viewFacts.fragment ?? tabFacts.fragment ?? containerFacts.fragment ?? barFacts.fragment} />,
+    deviceFacts: <DeviceChoiceNotice groups={deviceGroups} fragment={viewFacts.fragment ?? tabFacts.fragment ?? containerFacts.fragment ?? barFacts.fragment} subject={t('workbench.containers.label')} />,
     choices,
     primary,
     mainTabs: groups.flatMap((group) => group.tabs),
