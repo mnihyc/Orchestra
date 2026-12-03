@@ -49,6 +49,8 @@ pub enum Command {
     /// Choose the directories environments may be made in.
     #[command(subcommand)]
     Env(Env),
+    /// List the agent programs found on this computer, and name them in this machine's limits.
+    Programs(ProgramsArgs),
     /// List the tool servers the harnesses here have configured, and forget a copy kept for Orch.
     #[command(subcommand)]
     Mcp(Mcp),
@@ -225,6 +227,23 @@ pub enum Env {
     },
     /// List the directories.
     ListRoots,
+}
+
+/// `programs`.
+#[derive(Debug, ClapArgs)]
+pub struct ProgramsArgs {
+    /// What to do with them. Without one, the programs found and the programs listed are shown.
+    #[command(subcommand)]
+    pub command: Option<Programs>,
+}
+
+/// What `programs` does.
+#[derive(Debug, Subcommand)]
+pub enum Programs {
+    /// Show what is found on this computer and what this machine's limits list.
+    List,
+    /// List every program found in this machine's limits (`agent.harnesses`), the ones already listed kept as they are.
+    UseFound,
 }
 
 /// `mcp`.
@@ -507,6 +526,9 @@ mod tests {
             &["policy", "show"],
             &["env", "list-roots"],
             &["env", "add-root", "/srv/work"],
+            &["programs"],
+            &["programs", "list"],
+            &["programs", "use-found"],
             &["service", "install"],
             &["service", "status"],
             &["doctor"],

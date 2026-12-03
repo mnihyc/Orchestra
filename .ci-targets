@@ -1,0 +1,4 @@
+fmt
+clippy
+test -p orch-api-core --test request_cost -- --nocapture
+test -p orch-telemetry
