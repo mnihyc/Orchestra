@@ -14,6 +14,15 @@ async function chooseSwitchDestination(page: Page, dialog: ReturnType<typeof wiz
   await expect(pair).toHaveValue(/Codex.*OpenAI key/);
 }
 
+/** Opens the menu of every act of the resource whose page is shown. The page keeps only its first act beside the name and
+ *  folds the others, with this menu, under Details (c6b932180c, "fold the remaining details"), so Details is opened first. */
+async function openResourceActs(page: Page, name: string): Promise<void> {
+  const header = mainArea(page).locator('header').filter({ has: page.getByRole('heading', { level: 1, name, exact: true }) });
+  const details = header.getByRole('button', { name: 'Details', exact: true });
+  if ((await details.getAttribute('aria-expanded')) !== 'true') await details.click();
+  await header.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+}
+
 test.beforeEach(async () => {
   await scenario();
   await change.mode('manual');
@@ -298,10 +307,11 @@ test('an environment that is behind is brought up to date: its thread is told an
   await signIn(page);
   await page.goto(`/resources/environments/${SANDBOX}`);
   await expect(page.getByText('It is behind')).toBeVisible();
-  await page.getByRole('button', { name: 'Actions for Sandbox', exact: true }).click();
+  await openResourceActs(page, 'Sandbox');
   await page.getByRole('menuitem', { name: 'Update…', exact: true }).click();
   const dialog = wizard(page, 'Update Sandbox');
-  await expect(dialog.getByRole('region', { name: 'Changes', exact: true })).toContainText('Exec node: 0.1.0 → 0.1.1');
+  // The update of the tools Orch puts in the container is named by its kind, "Orch tools", since e9fb266849 ("Name things by their name, kind and time").
+  await expect(dialog.getByRole('region', { name: 'Changes', exact: true })).toContainText('Orch tools: 0.1.0 → 0.1.1');
   await expect(dialog.getByText('Image: orch-env-base:0.1.0 → orch-env-base:0.1.1')).toBeVisible();
   await expect(dialog.getByText('1 thread in it')).toBeVisible();
   await expect(dialog.getByText(english.change.env.lock_one, { exact: true })).toBeVisible();
@@ -328,7 +338,7 @@ test('a move of an environment to another host is cancelled before its commit: w
   await change.host({ id: BUILD_HOST, schedulable: true });
   await signIn(page);
   await page.goto(`/resources/environments/${SANDBOX}`);
-  await page.getByRole('button', { name: 'Actions for Sandbox' }).click();
+  await openResourceActs(page, 'Sandbox');
   await page.getByRole('menuitem', { name: 'Move to another machine…', exact: true }).click();
   const dialog = wizard(page, 'Move Sandbox');
   await expect(dialog).toBeVisible();
@@ -440,7 +450,7 @@ test('what is idle on a host is listed exactly as it will be stopped, and stoppe
   await change.idle({ [SANDBOX]: 120 });
   await signIn(page);
   await page.goto(`/resources/hosts/${HOST_ONE}`);
-  await page.getByRole('button', { name: 'Actions for host-1' }).click();
+  await openResourceActs(page, 'host-1');
   await page.getByRole('menuitem', { name: 'Recycle idle environments…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Recycle idle on host-1' });
   await expect(dialog.getByText(/^Stops 1 environment\. Its files stay; it starts again when a message arrives\./)).toBeVisible();
@@ -579,8 +589,9 @@ test('a composer aside with a lost reply retries its original act after navigati
   });
   try {
     await box.fill(original);
-    await page.getByRole('button', { name: 'More ways to send', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Side thread', exact: true }).click();
+    // The question on the side is asked from the box's plus menu since ac5282d505 ("goal and side question in the plus menu").
+    await page.getByRole('button', { name: 'Add to message', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Side thread…', exact: true }).click();
     const retry = page.getByRole('button', { name: 'Retry side thread', exact: true });
     await expect(retry).toBeVisible();
     await expect(box).toHaveValue(original);
