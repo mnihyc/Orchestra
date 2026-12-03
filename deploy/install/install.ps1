@@ -2,11 +2,12 @@
 #
 #   & ([scriptblock]::Create((iwr 'https://orch.example.com/api/v1/downloads/install.ps1' -UseBasicParsing))) `
 #     -Url 'https://orch.example.com' -Token 'oenr_….<pin>' [-Name NAME] [-DataDir DIR] `
-#     [-Roles 'environment,agent'] [-Delegate 'environment,agent' | -DelegatePolicy] [-Dedicated] [-NoService]
+#     [-Roles 'environment,agent'] [-Folder DIR] [-Delegate 'environment,agent' | -DelegatePolicy] [-Dedicated] [-NoService]
 #
 # It fetches the connector for this processor from the Orch system named by -Url, checks its size
 # and SHA-256 against the system's release manifest, places it in %LOCALAPPDATA%\Orch, enrolls this
-# machine with the token, hands every limit over to Orch with -DelegatePolicy, and keeps the
+# machine with the token, hands every limit over to Orch with -DelegatePolicy, makes the folder -Folder names (if it is
+# not there) and offers it as the directory environments may be made in, and keeps the
 # connector running as the Scheduled Task "Orch Connector" (at logon, started again when it fails).
 # It never needs administrator rights. Run again, it changes only what is not right yet: the same
 # connector is left in place, a bound Enroll again token replaces its retained identity, and the task is registered again and started. When it fails, it takes away what it placed
@@ -20,6 +21,7 @@ param(
     [string]$Roles = '',
     [string]$Delegate = '',
     [string]$DataDir = '',
+    [string]$Folder = '',
     [switch]$DelegatePolicy,
     [switch]$Dedicated,
     [switch]$NoService,
@@ -33,7 +35,7 @@ if ($Help) {
 为你的 Windows 账号安装 Orch 连接器并注册这台机器；无需管理员权限。
 
   .\install.ps1 -Url <系统地址> -Token <注册令牌>
-                 [-Name <名称>] [-DataDir <绝对路径>] [-Roles environment,agent]
+                 [-Name <名称>] [-DataDir <绝对路径>] [-Roles environment,agent] [-Folder <目录>]
                  [-Delegate environment,agent | -DelegatePolicy] [-Dedicated] [-NoService]
 
 程序：%LOCALAPPDATA%\Orch\orch-connector.exe；数据：%LOCALAPPDATA%\Orch\connector。
@@ -55,6 +57,7 @@ if ($Help) {
   -Name             机器在系统中的名称；省略时使用主机名
   -Gateway          automatic 或网关 ID；可交互时显示标签、区域和实测延迟；手选网关保持固定
   -Roles            environment、agent、provider，使用逗号分隔
+  -Folder           工作目录：不存在则创建，并设为环境目录（可用 %USERPROFILE% 等变量）
   -Delegate         将选中角色的设置交给 Orch；本机保留值仍然优先
   -DataDir          数据目录；指定路径的实例使用独立登录任务
   -DelegatePolicy   将所有设置交给 Orch；本机保留值仍然优先
@@ -67,7 +70,7 @@ if ($Help) {
 Installs an Orch connector for your Windows account; no administrator rights are needed.
 
   .\install.ps1 -Url <system address> -Token <enrollment token>
-                 [-Name <name>] [-DataDir <absolute path>] [-Roles environment,agent]
+                 [-Name <name>] [-DataDir <absolute path>] [-Roles environment,agent] [-Folder <dir>]
                  [-Delegate environment,agent | -DelegatePolicy] [-Dedicated] [-NoService]
 
 Program: %LOCALAPPDATA%\Orch\orch-connector.exe; data: %LOCALAPPDATA%\Orch\connector.
@@ -90,6 +93,7 @@ Uninstall without --purge keeps data and identity; nested instances block their 
   -Name             the machine's name in Orch (the host name if left out)
   -Gateway          automatic or a gateway ID; interactive setup shows labels, regions and RTT; selected gateways stay fixed
   -Roles            environment,agent,provider, separated by commas
+  -Folder           a folder to work in: made if it is not there, and offered as the directory for environments (%USERPROFILE% and the like are expanded)
   -Delegate         hand the selected roles' settings to Orch; locally kept values still win
   -DataDir          another data directory, identity and task (platform default if left out)
   -DelegatePolicy   hand every setting to Orch; locally kept values still win
@@ -253,12 +257,27 @@ try {
         }
     }
 
+    # The folder to work in: made if it is not there, then the machine's directory for environments (the connector's own
+    # command, which stores the absolute path). Nothing else of the machine's policy changes.
+    if ($Folder) {
+        $Folder = [Environment]::ExpandEnvironmentVariables($Folder)
+        try {
+            New-Item -ItemType Directory -Force -Path $Folder | Out-Null
+            & $Bin --data-dir $DataDir env add-root $Folder | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'the connector did not accept it' }
+            Say "The folder $Folder is the directory for environments on this machine"
+        } catch {
+            # The page can add a directory only where this machine's limits were handed to Orch; this command always can.
+            Say "The folder $Folder could not be made a directory for environments; to add one, run: $Bin --data-dir $DataDir env add-root <folder>"
+        }
+    }
+
     $receiptArguments = @('--data-dir', $DataDir, '__record-installation')
     if ($NamedDataDir) { $receiptArguments += '--named' }
     & $Bin @receiptArguments
     if ($LASTEXITCODE -ne 0) { throw 'the installation ownership record could not be saved' }
     if ($NoService) {
-        Say "No task was registered (-NoService). Start the connector with: & '$Bin' --data-dir '$DataDir' run"
+        Say 'No task was registered (-NoService).'
     } else {
         # One task for the platform's own data directory, and one for each other directory.
         $TaskName = 'Orch Connector'
@@ -287,7 +306,12 @@ try {
         $Placed.Task = $null
         Say "The connector runs as the Scheduled Task '$TaskName', started at every logon"
     }
-    Say "Done: this machine is connected to $Url. Its page in Orch shows it within a minute."
+    # Only a started task runs the connector: without one the machine is enrolled, and connected once it is started.
+    if ($NoService) {
+        Say "Done: this machine is enrolled with $Url and is not connected yet. Start the connector, which runs in the foreground: & '$Bin' --data-dir '$DataDir' run"
+    } else {
+        Say "Done: this machine is connected to $Url. Its page in Orch shows it within a minute."
+    }
 } catch {
     Say "error: $($_.Exception.Message)"
     if ($Placed.Task) { Unregister-ScheduledTask -TaskName $Placed.Task -Confirm:$false -ErrorAction SilentlyContinue }

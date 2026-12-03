@@ -1,0 +1,11 @@
+contracts
+fmt
+clippy
+test -p orch-api-core --lib -- transaction_guard
+test -p orch-api-core --test sign_in
+test -p orch-api-core --test human_check
+test -p orch-api-core --test token_sign_in_acts
+test -p orch-api-core --test thread_opening_scopes
+test -p orch-api-core --test bound
+test -p orch-api-core --test api_surfaces
+test -p orch-api-core --test forwarded_edge
