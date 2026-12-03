@@ -1,0 +1,39 @@
+test -p orch-driver-kubernetes --lib
+test -p orch-provider-builtins --test provider_conformance
+test -p orch-realtime-contract --test schemas
+test -p orch-api-core --test admin_token_inventory
+test -p orch-api-core --test approval_operation_scopes
+test -p orch-api-core --test background_wake_reads
+test -p orch-api-core --test forwarded_edge
+test -p orch-api-core --test threads_bound
+test -p orch-authz --test resource_properties
+test -p orch-api-core --lib
+test -p orch-api-core --test admin_person_credentials
+test -p orch-api-core --test group_join_requests
+test -p orch-api-core --test kguard_engine
+test -p orch-api-core --test agent_schedules
+test -p orch-api-core --test audit_emitters
+test -p orch-api-core --test environments
+test -p orch-api-core --test exports
+test -p orch-api-core --test imports
+test -p orch-api-core --test node_creation_operation_scopes
+test -p orch-api-core --test semantic_index
+test -p orch-api-core --test thread_terminalization
+test -p orch-api-core --test member_move_native_scopes
+test -p orch-api-core --test provider_resets
+test -p orch-api-core --test workspace_connector -- a_roots_file_grant_cannot_open_or_write_an_outside_path_or_follow_an_outside_link file_reach::an_explicit_machine_file_grant_reaches_the_native_target_and_narrowing_refuses_the_next_act
+test -p orch-api-core --test document_file_reader_scopes
+test -p orch-api-core --test everything_scale -- page_budgets::every_page_reads_the_same_bounded_rows_when_the_installation_grows_fourfold page_budgets::bound_threads_keep_the_same_page_work_when_unrelated_teams_grow_fourfold simultaneous::restoring_the_team_members_session_with_home_s_first_reads_stays_within_the_servers_share simultaneous::restoring_the_team_members_session_with_the_machine_list_stays_within_the_servers_share simultaneous::restoring_the_team_members_session_with_the_settings_first_reads_stays_within_the_servers_share simultaneous::restoring_the_team_members_session_with_the_shell_tree_and_a_resource_list_stays_within_the_servers_share
+test -p orch-api-core --test kfix_upload
+test -p orch-api-core --test runtime_updates
+test -p orch-api-core --test workspace_copy_scopes
+test -p orch-engine --test background_wake_native
+test -p orch-engine --test caps
+test -p orch-engine --test d417_feedback
+test -p orch-engine --test exports
+test -p orch-engine --test forks
+test -p orch-engine --test manage_shared
+test -p orch-engine --test orch_capabilities
+test -p orch-engine --test trace_writers
+test -p orch-engine --test usage_ledger
+test -p orch-engine --test volume_carry

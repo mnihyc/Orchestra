@@ -692,6 +692,16 @@ export async function assetBytes(url: string, signal?: AbortSignal): Promise<Uin
   return new Uint8Array(await response.arrayBuffer());
 }
 
+/** The API's own health address, which any front that serves the API passes: `ok` once the server can answer again. */
+const HEALTH_PATH = '/api/v1/health';
+
+/** Whether the API answers its health address: what a page whose live connection is down asks, cheaply, to know when the
+ * server is back. Any failure to answer is a no. */
+export async function serverAnswers(signal: AbortSignal): Promise<boolean> {
+  const response = await fetch(HEALTH_PATH, { cache: 'no-store', credentials: 'omit', signal });
+  return response.ok;
+}
+
 /** Reads the public installation observation while the authenticated API is unavailable. */
 export async function readInstallationProgress(signal?: AbortSignal): Promise<unknown> {
   const response = await fetch('/update-status', { cache: 'no-store', credentials: 'omit', ...(signal === undefined ? {} : { signal }) });
