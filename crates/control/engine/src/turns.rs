@@ -619,6 +619,7 @@ impl Engine {
             crate::harnesses::preparation::Target,
         )>,
     ) -> Result<(), EngineError> {
+        eprintln!("DIAG set_step thread={thread} step={step}");
         let mut conn = self.inner.db.acquire().await?;
         let row = threads::thread(&mut conn, thread).await?;
         if row.as_ref().is_none_or(|row| {
@@ -1082,6 +1083,7 @@ impl Engine {
             let open = !background_running
                 && native_wake.is_none()
                 && (first || reason.is_some() || renewing);
+            eprintln!("DIAG drive_start thread={thread_id} turn={} open={open} first={first} reason={:?} renewing={renewing} background_running={background_running} native_session_ref={:?}", snap.turn.id, reason, snap.segment.native_session_ref);
             if open {
                 self.set_step(thread_id, "session").await?;
                 // A session that exists already (a person began it by hand) is opened as one that was adopted
@@ -1303,6 +1305,7 @@ impl Engine {
                 match outcome {
                     Outcome::Succeeded(result) => {
                         let result: SessionOpenResult = serde_json::from_value(result)?;
+                        eprintln!("DIAG session.open answered mode={mode:?} opening_cmd={} resumed={} native_ref={}", command.id, result.resumed, result.native_session_ref);
                         if mode == SessionMode::Resume && !recovering_history && !result.resumed {
                             // A fresh conversation confirms the same missing-session repair as a refused input.
                             repairs = repairs.max(1);
@@ -2493,6 +2496,7 @@ impl Engine {
     /// The harness no longer holds the conversation of a segment: the
     /// segment ends and its successor reconstructs the conversation by the place's switch rule.
     async fn lose_segment(&self, snap: &StartSnapshot) -> Result<(), EngineError> {
+        eprintln!("DIAG lose_segment (segment given up)");
         let mut tx = self.inner.db.begin().await?;
         let finished = {
             let mut unit = Unit::new(&mut tx, self.inner.clock.now());
@@ -2623,6 +2627,7 @@ impl Engine {
         snap: &StartSnapshot,
         failure: StartFailure,
     ) -> Result<(), EngineError> {
+        eprintln!("DIAG fail_start_as thread={} turn={} code={}", snap.thread.node_id, snap.turn.id, failure.code);
         tracing::warn!(thread = %snap.thread.node_id, turn = %snap.turn.id, code = failure.code, "a turn could not be started");
         let thread_id = snap.thread.node_id;
         let mut tx = self.inner.db.begin().await?;

@@ -70,7 +70,7 @@ export function Checkbox({ label, checked, onCheckedChange, disabled = false, na
       </Primitive.Root></Tooltip>
       <Choice id={id} htmlFor={id} name={label} description={pickerDescription} help={help} presentation={presentation}
         className="flex-1" nameClassName={disabled ? 'text-text-disabled' : 'text-text'} />
-      {checked !== 'indeterminate' && deviceChoiceOf(onCheckedChange) !== undefined && <DeviceToggleFacts writer={onCheckedChange} checked={checked} />}
+      {checked !== 'indeterminate' && deviceChoiceOf(onCheckedChange) !== undefined && <DeviceToggleFacts writer={onCheckedChange} checked={checked} {...(typeof label === 'string' ? { subject: label } : {})} />}
     </div>
     </div>
   );
