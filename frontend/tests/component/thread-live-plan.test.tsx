@@ -56,3 +56,27 @@ it('does not revive a plan from an earlier turn while another turn runs', () => 
   show(<PlanLine threadId={THREAD} onJump={jump} />);
   expect(screen.queryByRole('button')).toBeNull();
 });
+
+it('counts and lists only the running turn’s tasks: new or changed ones and those still open, not those done in an earlier turn', () => {
+  const native = snapshot(null);
+  const earlier = { ...plan('plan-old', [{ text: 'Done long ago', status: 'completed' }, { text: 'Still to do', status: 'pending' }], { turn: 'old-turn' }), thread_id: THREAD, seq_created: 3, seq_updated: 3 } as Item;
+  const now = { ...item([{ text: 'Done long ago', status: 'completed' }, { text: 'Still to do', status: 'completed' }, { text: 'New this turn', status: 'in_progress' }], 12), seq_created: 6 };
+  threadWriter.reset(THREAD, { ...native, thread: { ...native.thread, id: THREAD, state: 'running', current_turn_id: 'current-turn' }, items: [earlier, { ...now }],
+    turns: [{ ...turn('old-turn', { ordinal: 1, state: 'completed', inputId: 'in-old' }), thread_id: THREAD, seq_updated: 3 }, { ...turn('current-turn', { ordinal: 2, state: 'running', inputId: 'input' }), thread_id: THREAD, seq_updated: 5 }] }, false);
+  show(<Harness />);
+  const card = screen.getByRole('region', { name: i18n.t('timeline.plan.title') });
+  expect(within(card).queryByText('Done long ago')).toBeNull();
+  expect(within(card).getByText('New this turn')).toBeVisible();
+  expect(within(card).getByText(i18n.t('timeline.plan.progress', { done: '1', total: '2' }))).toBeVisible();
+  expect(screen.getByRole('button', { name: `${i18n.t('timeline.planLine.step', { index: '2', total: '2' })}: New this turn` })).toBeVisible();
+});
+
+it('draws up to eight tasks whole and opens the rest in place', async () => {
+  const steps: PlanStep[] = Array.from({ length: 11 }, (_, at) => ({ text: `Task ${at + 1}`, status: 'pending' as const }));
+  seed(item(steps, 10));
+  show(<Harness />);
+  const card = screen.getByRole('region', { name: i18n.t('timeline.plan.title') });
+  expect(within(card).getAllByRole('listitem')).toHaveLength(8);
+  await userEvent.click(within(card).getByRole('button', { name: i18n.t('timeline.plan.showAll', { count: 11 }) }));
+  expect(within(card).getAllByRole('listitem')).toHaveLength(11);
+});

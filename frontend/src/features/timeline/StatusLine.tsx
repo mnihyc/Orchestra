@@ -100,7 +100,7 @@ function Line({ threadId, now: current, withStop, pending, blockedReasonShown }:
   else if (thread.lock !== null) line = words;
   else if (thread.state === 'waiting_approval') line = t('thread.now.needsInput');
   else if (thread.state === 'starting') {
-    const deadline = startWaitWords(thread, turn, t, format);
+    const deadline = startWaitWords(thread, turn, t);
     const step = words ?? t('thread.now.starting');
     line = deadline ?? (stalledFor >= silentAfterMs(screen?.silent_after_secs) ? t('timeline.status.startSilent', { step }) : step);
   }

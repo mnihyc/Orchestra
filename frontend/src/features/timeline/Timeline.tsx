@@ -18,11 +18,11 @@ import { client } from '@/api/client';
 import type { ThreadSync } from '@/generated/api-types';
 import { fetchItems, markRead } from '@/api/threads';
 import { captureThreadRead, isCurrentThreadRead, type ThreadReadCapture } from '@/api/threadRead';
-import { type ItemSelection, NOT_PICKING, type PromptFocus, type SelectPromptVersion, type TimelineContext, TimelineContextValue } from '@/features/timeline/context';
+import { type ItemSelection, NOT_PICKING, type PromptFocus, SHOW_WAITING_APPROVAL, type SelectPromptVersion, type TimelineContext, TimelineContextValue } from '@/features/timeline/context';
 import { ConversationRow } from '@/features/timeline/ConversationRow';
 import { usePromptFocus } from '@/features/timeline/usePromptFocus';
 import { useTimelinePreferences } from '@/features/timeline/preferences';
-import { buildRows, estimateRow, isStep, type Row } from '@/features/timeline/rows';
+import { buildRows, estimateRow, isStep, type Row, rowsBelow } from '@/features/timeline/rows';
 import { timelineUi, useThreadUi } from '@/features/timeline/state';
 import { keepTimelinePosition, readTimelinePosition } from './position';
 import { reloadThread, useSocketStatus } from '@/realtime/live';
@@ -168,7 +168,7 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
   usePromptFocus(root, focusPrompt, view.order);
   const [lit, setLit] = useState<ReadonlySet<string> | null>(null);
   const later = useAfterDelay();
-  const [seen, setSeen] = useState(0);
+  const [seen, setSeen] = useState<string | null>(null);
   const [atEnd, setAtEnd] = useState(true);
   const [restored] = useState(() => readTimelinePosition(read, view.read?.selection ?? null));
   const [positionRead, setPositionRead] = useState<'waiting' | 'done' | 'failed'>(restored?.atEnd === false && restored.item !== null && linked === null ? 'waiting' : 'done');
@@ -200,10 +200,10 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
 
   const rows = useMemo<Row[]>(
     // What the thread is doing now stands in the dock, as the one line there; the conversation ends with its last item.
-    () => buildRows(view, { detail: preferences.detail, hideHistory: preferences.hideHistory, meId, ...(revealedIds === undefined ? {} : { revealed: revealedIds }) }),
+    () => buildRows(view, { detail: preferences.detail, hideHistory: preferences.hideHistory, meId, pinned: pinApprovals && (!readOnly || kept), ...(revealedIds === undefined ? {} : { revealed: revealedIds }) }),
     // The rows depend on these parts of the view and on nothing else.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [view.order, view.items, view.retainedInputs, view.retainedCursors, view.turns, view.thread, view.read, view.hasOlder, view.hasNewer, view.openedReadSeq, view.openedSeq, preferences.detail, preferences.hideHistory, meId, revealedIds],
+    [view.order, view.items, view.retainedInputs, view.retainedCursors, view.turns, view.thread, view.read, view.hasOlder, view.hasNewer, view.openedReadSeq, view.openedSeq, preferences.detail, preferences.hideHistory, meId, revealedIds, pinApprovals, readOnly, kept],
   );
   // A new row can be expensive or suspend on its renderer. Commit Stop and the current
   // rows first, then let React render appended rows as interruptible work.
@@ -258,9 +258,11 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
     [threadId, threadName, canInteract, canManage, preferences.detail, preferences.layout, preferences.setLayout, meId, socket.phase, lit, selection, readOnly, kept, onVersionSelect, pinApprovals, preferences.hideHistory, revealedIds],
   );
 
-  // New rows below the reader's place: counted since they were last at the end.
-  if (atEnd && seen !== rows.length) setSeen(rows.length);
-  const away = atEnd ? 0 : Math.max(0, rows.length - seen);
+  // New rows below the reader's place: the rows that stand after the last one the reader had in view at the end. Rows that came in
+  // above (older ones read in, a group that folded) are not new, and a reader who never was at the end has seen none come.
+  const lastKey = rows.at(-1)?.key ?? null;
+  if (atEnd && seen !== lastKey) setSeen(lastKey);
+  const away = atEnd ? 0 : rowsBelow(rows, seen);
   const ahead = view.loaded === 'window' && view.hasNewer;
   const rowsAway = view.loaded === 'window' ? 0 : away;
   useEffect(() => { onFollow?.({ atEnd, away: rowsAway, ahead }); }, [onFollow, atEnd, rowsAway, ahead]);
@@ -456,7 +458,15 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
     if (view.loaded === 'window' && view.hasNewer) reloadThread(read);
     list.current?.scrollToEnd();
   }, [linkKey, read, view.loaded, view.hasNewer]);
-  const reveal = useCallback((itemId: string, options?: RevealOptions) => bring(itemId, [], options?.highlight ?? true, options?.align ?? 'center'), [bring]);
+  const reveal = useCallback((itemId: string, options?: RevealOptions) => {
+    // A waiting approval has no row: it stands in the card above the composer, which shows that one.
+    const held = threadViewOf(read).items.get(itemId);
+    if (pinApprovals && held?.kind === 'approval' && held.status === 'pending') {
+      root.current?.closest('[data-screen="thread"]')?.dispatchEvent(new CustomEvent(SHOW_WAITING_APPROVAL, { detail: itemId }));
+      return;
+    }
+    bring(itemId, [], options?.highlight ?? true, options?.align ?? 'center');
+  }, [bring, pinApprovals, read]);
   useImperativeHandle(ref, () => ({ scrollToItem: reveal, scrollToEnd: jump, visibleItemIds: () => visible.current }), [reveal, jump]);
   useEffect(() => {
     if (linked === null || !linkActive || view.loaded === 'none') return;
@@ -493,19 +503,35 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
     return () => clearTimeout(timer);
   }, [shown, atEnd, append, newest, read, view.loaded, view.thread?.my_last_read_seq]);
 
-  // `End` jumps to the latest.
+  // Home, End, Page Up, Page Down and Space move the conversation as they would a page, while no field, menu, dialog or list has
+  // the keyboard (the page's body has it, or the conversation itself). End also follows the newest row again.
   useEffect(() => {
+    if (!shown) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'End' || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (!['Home', 'End', 'PageUp', 'PageDown', ' '].includes(event.key) || (event.shiftKey && event.key !== ' ')) return;
       const target = event.target as HTMLElement | null;
-      if (target === null || root.current?.contains(target) !== true) return;
-      if (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-      if (target.closest('[role="log"]') === null) return;
-      jump();
+      if (target === null || root.current === null) return;
+      const bare = target === document.body || target === document.documentElement;
+      if (!bare && !root.current.contains(target)) return;
+      if (target.isContentEditable || target.closest(KEY_OWNERS) !== null) return;
+      if (bare && document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null) return;
+      const rect = root.current.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const scroll = viewport ?? list.current?.element() ?? null;
+      if (scroll === null) return;
+      event.preventDefault();
+      if (event.key === 'End') { jump(); return; }
+      const up = event.key === 'Home' || event.key === 'PageUp' || (event.key === ' ' && event.shiftKey);
+      // The list hears the reader's hand on its own element: the same word it hears from a key pressed inside it.
+      if (up) scroll.dispatchEvent(new KeyboardEvent('keydown', { key: event.key === ' ' ? 'PageUp' : event.key }));
+      const page = Math.max(40, scroll.clientHeight * 0.875);
+      if (event.key === 'Home') scroll.scrollTo({ top: 0 });
+      else scroll.scrollBy({ top: up ? -page : page });
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [jump]);
+  }, [jump, shown, viewport]);
 
   const rowKey = useCallback((index: number) => rows[index]?.key ?? String(index), [rows]);
   const estimateSize = useCallback((index: number) => {
@@ -577,7 +603,9 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
           onNearStart={loadOlder}
           onAtEnd={setAtEnd}
           follow={follow}
-          onPosition={(position) => {
+          onPosition={(position, own) => {
+            // Only the reader's own scrolling writes a place; a jump or a follow to the end only clears it.
+            if (own && !position.atEnd) return;
             const row = rows.find((row) => row.key === position.key);
             keepTimelinePosition(read, view.read?.selection ?? null, { ...position, item: rowItem(row) });
           }}
@@ -596,6 +624,9 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
     </TimelineContextValue.Provider>
   );
 }
+
+/** What uses these keys itself: a field, a button, a link, a menu, a list, a tab, a slider or a dialog. */
+const KEY_OWNERS = 'input, textarea, select, button, a[href], summary, [contenteditable="true"], [role="button"], [role="link"], [role="menu"], [role="menuitem"], [role="listbox"], [role="option"], [role="tab"], [role="slider"], [role="combobox"], [role="dialog"], [role="alertdialog"], [role="tree"], [role="grid"], [role="switch"], [role="checkbox"], [role="radio"], [role="textbox"]';
 
 /** The item a row is at: its own, or the first of those a line stands for; for the end of a turn, the message it answers. */
 function rowItem(row: Row | undefined): string | null {
