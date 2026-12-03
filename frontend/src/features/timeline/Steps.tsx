@@ -174,6 +174,8 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
   const stopper = ending === 'interrupted' ? turn?.interrupted_by ?? null : null;
   const by = stopper === null ? null : t('timeline.group.stoppedBy', { name: stopper.display_name });
   const counts = describeWork(summarize(present), t);
+  // Where a person was waited for, the opened group says so on one line; the time above is the time the agent worked.
+  const waited = only && turn !== undefined && turn.waited_ms >= 1000 ? formatSpan(turn.waited_ms, format) : null;
   const label = [agent, head, by, counts === '' ? null : counts].filter((part) => part !== null).join(' · ');
 
   return (
@@ -204,6 +206,7 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
           } : undefined}
           className={bounded ? 'max-h-(--work-preview-height) overflow-y-auto overscroll-contain' : undefined}
         >
+          {waited !== null && <p className="px-2 pb-1 text-xs text-text-muted" data-waited>{t('timeline.group.waitedFor', { time: waited })}</p>}
           <ol ref={list} role="list" className="flex list-none flex-col gap-1">
             {ids.map((id) => <li key={id} className="min-w-0"><ItemRow id={id} quiet /></li>)}
           </ol>

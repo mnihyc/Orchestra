@@ -1,6 +1,6 @@
 /** The two reach entrances share the served cut, and Management checks a release without running an update. */
 import { expect, test } from '@playwright/test';
-import type { AgentReachOverview, BackupRestoreList, InstallationRecords } from '../../src/generated/api-types';
+import type { AgentReachOverview, BackupRestoreList, InstallationRecords, ServerUpdateView } from '../../src/generated/api-types';
 import { ACME, RUNS_ON } from '../doubles/fixtures';
 import { begin, showView } from './inspector-support';
 import { signIn } from './support';
@@ -20,7 +20,8 @@ test('the environment Overview and thread Environment panel show the same per-th
   await page.route(`**/api/v1/environments/${RUNS_ON.workspace}/agent-reach`, async (route) => { await route.fulfill({ json: reach() }); });
   await signIn(page);
   await page.goto(`/resources/environments/${RUNS_ON.workspace}`);
-  await page.locator('[data-resource-details] summary').click();
+  // The Overview's Details holds the reach; Provider connections has a details block of its own beside it (247335383f).
+  await page.locator('[data-resource-details] > summary').filter({ hasText: /^Details$/u }).click();
   const overview = page.getByRole('region', { name: 'What agents here can reach', exact: true });
   await expect(overview).toContainText('DEPLOY_SECRET_NAME');
   await expect(overview).toContainText('/mnt/build-data');
@@ -49,7 +50,8 @@ test('a cut response on a phone shows missing permissions and loses old facts wh
   });
   await signIn(page);
   await page.goto(`/resources/environments/${RUNS_ON.workspace}`);
-  await page.locator('[data-resource-details] summary').click();
+  // The Overview's Details holds the reach; Provider connections has a details block of its own beside it (247335383f).
+  await page.locator('[data-resource-details] > summary').filter({ hasText: /^Details$/u }).click();
   const block = page.getByRole('region', { name: 'What agents here can reach', exact: true });
   await expect(block.getByText(/^You need .+ to see this\.$/)).toHaveCount(3);
   await expect(block).not.toContainText('DEPLOY_SECRET_NAME');
@@ -71,6 +73,15 @@ test('Management sends one explicit release check, refreshes its record through 
     const release = { checked_at: '2026-10-14T17:00:00Z', installed_version: '0.1.0', offered_version: '0.2.0', newer: true, source: 'https://releases.example/latest/download/version.json', error: null, command: './update.sh v0.2.0' };
     records = { ...records, release };
     await route.fulfill({ json: release });
+  });
+  // The offer and its command are read from the server update view, which the check refreshes with the records (bb977674aa);
+  // this installation has no bundled node to update itself with, so a command to copy is all it offers.
+  await page.route('**/api/v1/admin/server-update', async (route) => {
+    if (route.request().method() !== 'GET') { writes.push(`server-update ${route.request().method()}`); await route.fallback(); return; }
+    const offered = records.release?.offered_version ?? null;
+    const view: ServerUpdateView = { installed_version: '0.1.0', offered_version: offered, update_available: offered !== null, availability: 'no_bundled_node',
+      command: `./update.sh ${offered === null ? 'latest' : `v${offered}`}`, job: null, observation: null };
+    await route.fulfill({ json: view });
   });
   await signInForManagement(page);
   await page.goto('/admin/overview');

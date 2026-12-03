@@ -11,6 +11,7 @@
  * reading; the beginning of a thread is one line that opens into the lines it stands for.
  */
 import { approvalSnapshot } from '@/features/approvals/snapshot';
+import { stepApprovals } from './approvalSteps';
 import { isTurnAnswer } from '@/features/timeline/answers';
 import type { SendingInput } from '@/features/composer/Draft';
 import type { Item, RetainedInput, RetainedInputContinuation, ThreadInput, Turn } from '@/generated/api-types';
@@ -53,6 +54,8 @@ export interface RowOptions {
   meId: string | null;
   /** Explicit navigation reveals hidden rows; ordinary work keeps its group, which the reveal path opens. */
   revealed?: ReadonlySet<string>;
+  /** A waiting approval is answered in the card docked above the composer and has no row of its own. */
+  pinned?: boolean;
 }
 
 /** What the agent did that is not a thing it says: a tool call, thought, a plan, or an approval that has been decided. */
@@ -115,6 +118,11 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
   const { items, turns } = view;
   const grouped = options.detail === 'normal';
   const diagnostics = options.detail === 'diagnostics';
+  const withdrawnAtLoss = (item: Item): boolean => {
+    if (item.kind !== 'approval' || item.status !== 'cancelled' || item.turn_id === null) return false;
+    const turn = turns.get(item.turn_id);
+    return turn?.error?.code === 'turn_lost' && item.updated_at === turn.completed_at;
+  };
   const contentSources = new Set<string>();
   for (const item of items.values()) {
     if (item.kind !== 'approval' || item.parent_item_id === null) continue;
@@ -130,7 +138,16 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
     if (group === undefined) retained.set(input.after_item, [input]);
     else group.push(input);
   }
-  const order = view.order.filter((id) => !contentSources.has(id) || options.revealed?.has(id) === true || retained.has(id) || view.retainedCursors.has(id));
+  // A decision is told by the step it was made for, in its opened detail; the line that a person allowed an action for the
+  // thread is told there too. Neither stands in the conversation, between the lines of the work of a turn.
+  const carried = stepApprovals(view).stepOf;
+  const waitsAbove = (item: Item | undefined): boolean => item?.kind === 'approval' && options.pinned === true && item.status === 'pending';
+  const leavesNoRow = (item: Item | undefined): boolean => {
+    if (item === undefined) return false;
+    if (item.kind === 'approval') return carried.has(item.id) && !withdrawnAtLoss(item);
+    return item.kind === 'marker' && item.payload.marker === 'approval_rules_changed' && item.payload.data.action === 'allowed';
+  };
+  const order = view.order.filter((id) => !waitsAbove(items.get(id)) && (!contentSources.has(id) && !leavesNoRow(items.get(id)) || options.revealed?.has(id) === true || retained.has(id) || view.retainedCursors.has(id)));
   const rows: Row[] = [];
 
   const hiddenIds = hiddenConversationItems(view.order, items, options);
@@ -187,11 +204,6 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
   const { answers, visible: replies } = classifyAgentMessages({ ...view, order });
   const members = new Set<string>();
   const lastMember = new Map<string, string>();
-  const withdrawnAtLoss = (item: Item): boolean => {
-    if (item.kind !== 'approval' || item.status !== 'cancelled' || item.turn_id === null) return false;
-    const turn = turns.get(item.turn_id);
-    return turn?.error?.code === 'turn_lost' && item.updated_at === turn.completed_at;
-  };
   for (const id of order) {
     const item = items.get(id);
     if (item === undefined || (hiddenIds.has(id) && options.revealed?.has(id) !== true) || item.turn_id === null) continue;
@@ -258,12 +270,18 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
   const dividerAfter = view.openedReadSeq !== null && view.openedSeq !== null && view.openedReadSeq < view.openedSeq ? view.openedReadSeq : null;
   const dividerUntil = view.openedSeq ?? 0;
   let dividerPlaced = dividerAfter === null;
+  // The line never stands inside a turn: where the first thing the reader had not seen is part of one, it stands where that turn begins.
+  const unseen = (item: Item): boolean => dividerAfter !== null && item.seq_created > dividerAfter && item.seq_created <= dividerUntil && item.author?.id !== options.meId;
+  const drawnItem = (item: Item | undefined): item is Item => item !== undefined && !(hiddenIds.has(item.id) || contentSources.has(item.id)) || item !== undefined && options.revealed?.has(item.id) === true;
+  let dividerAt: string | null = null;
+  if (dividerAfter !== null) {
+    const first = order.map((id) => items.get(id)).find((item) => drawnItem(item) && unseen(item));
+    if (first !== undefined) dividerAt = first.turn_id === null ? first.id : order.map((id) => items.get(id)).find((item) => drawnItem(item) && item.turn_id === first.turn_id)?.id ?? first.id;
+  }
   const placeDivider = (item: Item) => {
-    if (dividerPlaced || dividerAfter === null) return;
-    if (item.seq_created > dividerAfter && item.seq_created <= dividerUntil && item.author?.id !== options.meId) {
-      push({ kind: 'divider', key: 'divider' });
-      dividerPlaced = true;
-    }
+    if (dividerPlaced || item.id !== dividerAt) return;
+    push({ kind: 'divider', key: 'divider' });
+    dividerPlaced = true;
   };
 
   // What a session held before it was adopted stands under one heading, where the first of it stands.

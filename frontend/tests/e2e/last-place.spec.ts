@@ -66,6 +66,25 @@ test('signing in opens the saved conversation within a second of the login answe
   expect(elapsed, await openingTimings(page)).toBeLessThanOrEqual(1000);
 });
 
+test('the application\'s own address in a new browser opens the saved conversation from the one request that restores the session', async ({ page }) => {
+  const thread = ACME.mainThread;
+  await control('/landing', { place: { node_id: thread, route: `/thread/${thread}` } });
+  // Signed in by its cookie alone: the browser has never opened a page of the application.
+  expect((await page.request.post('/api/v1/auth/login', { data: PEOPLE.ada })).status()).toBe(200);
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/')) asked.push(`${request.method()} ${url.pathname}${url.search}`);
+  });
+  await page.goto('/');
+  await page.waitForURL(new RegExp(`/thread/${thread}`));
+  await expect(page.locator('[data-thread-header]')).toBeVisible();
+  const before = [...asked];
+  // The landing came with the session: no shell of its own, no read of the org or of the conversation to choose or open it.
+  expect(before[0]).toBe('POST /api/v1/auth/session/open?read=%2Fme%2Flanding');
+  expect(before.filter((one) => /\/me\/(?:bootstrap|landing)|\/overview|\/opening/.test(one.split('?')[0] ?? ''))).toEqual([]);
+});
+
 test('a place that is gone, or can no longer be read, falls back to the org choice', async ({ page }) => {
   await control('/landing', { place: { node_id: '00000000-0000-4000-8000-ffffffffffff', route: '/topic/00000000-0000-4000-8000-ffffffffffff' } });
   await signInAnywhere(page);
