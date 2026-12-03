@@ -67,7 +67,7 @@ import { DetailControl, detailChoices } from '@/features/thread/DetailControl';
 import { isAgentHistoryRemoving, waitingWords } from '@/features/timeline/waiting';
 import { holds } from '@/lib/permissions';
 import { useRunningClock } from '@/lib/time';
-import { turnActiveMs, turnWaiting } from '@/features/timeline/turnTime';
+import { turnClockMs, turnWaiting } from '@/features/timeline/turnTime';
 import { approvalAtItem } from '@/features/approvals/current';
 import { runningTurn, threadReadOnly, threadRowFrame, threadWriter, useThreadPart } from '@/realtime/stores/thread';
 import { ActionIcon, actionName } from '@/ui/actions';
@@ -179,10 +179,13 @@ export function useThreadState(thread: Thread) {
   const stopping = useStopRequest(thread.id).pending || stoppingSince(thread, turn, acceptedStop) !== null;
   const now = useRunningClock(turn !== null && thread.state === 'running' && !turnWaiting(turn));
   const words = waitingWords(thread, t);
-  const state = threadDisplayState(thread.display);
-  const displayLabel = useThreadStateLabel(thread.display);
+  // The server says "finished" for a thread whose last turn nobody has read yet; in its own head a thread that ended its turn and waits for a message is idle.
+  const shown = threadDisplayState(thread.display);
+  const state = shown === 'finished' ? 'idle' : shown;
+  const reading = useThreadStateLabel(thread.display);
+  const displayLabel = shown === 'finished' ? t('state.idle') : reading;
   const label = stopping ? t('thread.stopping.line') : isAgentHistoryRemoving(thread) && !thread.archived ? t('agentHistory.removing') : state === 'running' && thread.state === 'running' && turn !== null && turn.started_at !== null
-    ? t('thread.header.elapsed', { state: t('state.running'), time: clock(turnActiveMs(turn, now) ?? 0) })
+    ? t('thread.header.elapsed', { state: t('state.running'), time: clock(turnClockMs(turn, now) ?? 0) })
     : displayLabel ?? t('everything.unknown');
   return { state, label, words, stopping };
 }
@@ -203,6 +206,7 @@ export function StateFact({ thread, compact = false }: { thread: Thread; compact
   if (compact) {
     const short = stopping ? t('thread.stopping.line') : isAgentHistoryRemoving(thread) && !thread.archived ? label
       : state === 'blocked' && thread.display.blocked_reason === 'unbound' ? t('thread.header.needsSetup')
+      : state === 'blocked' ? label
       : state === 'waiting_approval' ? (thread.display.waiting_inputs > 0 ? t('day100.views.needsAttention') : t(canAnswer ? 'composer.row.waitingForYou' : answerUnknown ? 'thread.header.waitingOnApproval' : 'thread.header.waitingForAnswer')) : t(`state.${state}`);
     return <Tooltip content={label}><span role="img" aria-label={label} data-state={state} className="inline-flex shrink-0"><StateChip state={state} label={short} /></span></Tooltip>;
   }

@@ -32,7 +32,9 @@ struct Entry {
     origin: Origin,
     plugin: Plugin,
     accepted: Option<Json>,
-    models: Option<Json>,
+    /// The preview of a source's models as the text of `{"models": [...]}`: it is only handed on, so no tree of it
+    /// is kept, and the entries are copied with the text shared.
+    models: Option<Arc<str>>,
     tested: Option<Json>,
     detail: Option<String>,
     needs_reload: bool,
@@ -95,7 +97,7 @@ fn source_of(entry: &Entry) -> Option<Arc<dyn orch_connector_core::sources::Prog
 
 /// The same best-effort, credential-free preview for registration, Test and configured startup.
 /// A source that needs a real provider/fields may refuse this sparse request; it stays usable.
-async fn preview_models(plugin: &Plugin) -> (Option<Json>, Option<String>) {
+async fn preview_models(plugin: &Plugin) -> (Option<Arc<str>>, Option<String>) {
     if !plugin.supports(orch_provider_contract::wire::MODELS_LIST)
         || plugin.negotiated().is_none_or(|declared| {
             !declared
@@ -131,15 +133,28 @@ async fn preview_models(plugin: &Plugin) -> (Option<Json>, Option<String>) {
         }
         let report: orch_provider_contract::source::ModelsReport =
             serde_json::from_value(answer).map_err(error)?;
-        let raw = serde_json::to_value(report.models).map_err(error)?;
-        let clean = orch_connector_core::sources::reports::models(&raw, &[]).map_err(error)?;
+        let raw = report.models.map_or(Json::Null, Json::Array);
+        let clean = orch_connector_core::sources::reports::models_owned(
+            raw,
+            &[],
+            orch_provider_contract::models::UpstreamPolicy::default().whole_limit(),
+        )
+        .map_err(error)?;
         let detail = (!clean.notes.is_empty()).then(|| {
             format!(
                 "Some model suggestions were omitted: {}",
                 clean.notes.join(", ")
             )
         });
-        Ok::<_, CommandError>((json!({"models":clean.models}), detail))
+        #[derive(serde::Serialize)]
+        struct Listing<'a> {
+            models: &'a Option<Vec<orch_agent_contract::discovery::ModelSuggestion>>,
+        }
+        let text = serde_json::to_string(&Listing {
+            models: &clean.models,
+        })
+        .map_err(error)?;
+        Ok::<_, CommandError>((Arc::<str>::from(text), detail))
     }
     .await;
     match read {
@@ -623,7 +638,10 @@ impl orch_connector_core::programs::Handler for Programs {
                     ready,
                     version: (!report.version.is_empty()).then_some(report.version),
                     descriptor,
-                    models: entry.models.clone(),
+                    models: entry
+                        .models
+                        .as_deref()
+                        .and_then(|text| serde_json::from_str(text).ok()),
                     detail,
                 }
             })

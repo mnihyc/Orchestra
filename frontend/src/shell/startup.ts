@@ -13,7 +13,8 @@ import { client } from '@/api/client';
 import { openingFor } from '@/api/openingPlan';
 import { pageHtmlReads } from '@/api/htmlReads';
 import { queryClient } from '@/api/query';
-import { meKey } from '@/api/auth';
+import { meKey, metaKey } from '@/api/auth';
+import type { Meta } from '@/generated/api-types';
 import { contentLocation, contentTab, pageResource, parseContentAddress, parsePageAddress, sameContentResource } from '@/features/workbench/contentAddress';
 import { installPageReadStarters, startPageReads, updatePageReadVisibility, type PageReadLease } from '@/features/workbench/pageReads';
 import { openContent } from '@/features/workbench/contentNavigation';
@@ -129,7 +130,13 @@ export function beginStartup(router: AnyRouter, address: string, signedInScreen:
     if (event.type === 'signed_out') { user = null; return; }
     if (event.type !== 'signed_in') return;
     const changed = user !== event.result.user.id;
-    if (changed) queryClient.clear();
+    if (changed) {
+      // What the installation says of itself (its name, its way of taking people in) is not the previous person's: the sign-in card
+      // that is still on the screen keeps it until the frame draws; only what a caller may do with it is asked again.
+      const system = queryClient.getQueryData<Meta>(metaKey);
+      queryClient.clear();
+      if (system !== undefined) queryClient.setQueryData<Meta>(metaKey, { ...system, may_create_org: false });
+    }
     queryClient.setQueryData(meKey, event.result.user);
     user = event.result.user.id;
     fanOut(user, first || changed ? address : null);
