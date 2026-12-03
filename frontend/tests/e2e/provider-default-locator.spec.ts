@@ -6,7 +6,7 @@ import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { RUNS_ON } from '../doubles/fixtures.ts';
 import { ACME, PEOPLE, deny, replySent, scenario, signIn } from './support.ts';
 
-const double = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const double = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const api = `${double}/api/v1`, KEY = 'agent.default_provider_id';
 const settingPath = `/api/v1/nodes/${ACME.web}/settings/${KEY}`;
 const currentPath = `/api/v1/providers/${RUNS_ON.openAiKey}`;
