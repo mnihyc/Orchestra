@@ -1219,13 +1219,13 @@ pub(crate) async fn check_native_at(
     pending: Option<Id>,
     principal: Option<&Principal>,
 ) -> Result<(), Stop> {
-    let permission = if matches!(
-        plan.action,
-        Action::Prepare { .. } | Action::Worktree { .. }
-    ) {
-        Permission::EnvironmentManage
-    } else {
-        Permission::FilesManage
+    let permission = match plan.action {
+        // A preparation that writes nothing (the directory is only looked at, and kept where it is there) asks what
+        // binding a thread to the environment asks: to use it. Making a directory, cloning, staging a file and a
+        // worktree change the environment, and ask to manage it.
+        Action::Prepare { .. } if !write => Permission::EnvironmentUse,
+        Action::Prepare { .. } | Action::Worktree { .. } => Permission::EnvironmentManage,
+        _ => Permission::FilesManage,
     };
     if let Some(principal) = &principal {
         let allowed = orch_authz::resources::check(

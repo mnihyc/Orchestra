@@ -66,6 +66,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
                     "connector",
                     &BUILD,
                 )?;
+            let _heap = orch_heap::keep_giving_back(orch_heap::DEFAULT_PERIOD);
             let result = composition::run(args.data_dir, options.managed, BUILD).await;
             #[cfg(feature = "test-observers")]
             if result.is_ok()
