@@ -1,0 +1,10 @@
+contracts
+fmt
+clippy
+test -p orch-engine --lib -- sessions::
+test -p orch-engine --lib -- jobs::source
+test -p orch-engine --test d417_feedback
+test -p orch-engine --test connected
+web typecheck
+web lint
+web test

@@ -263,7 +263,11 @@ pub(super) async fn materialize(
             body.prepare_source,
             worktree.is_some(),
             source.repository_url.is_some(),
-            env.status == "running",
+            orch_engine::jobs::source::directory_there(
+                &env.status,
+                &env.placement,
+                body.directory.as_deref().unwrap_or_default(),
+            ),
         );
     orch_engine::operation_scope::creator_files::bind(
         conn,
