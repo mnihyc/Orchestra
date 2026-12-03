@@ -154,7 +154,7 @@ Words that a few screens and pages use and that need one meaning each.
 | **holder** | Whoever holds a permission: a person, a group, a role at a place, everyone who sees a place, or the members of an organization. | grantee |
 | **locator** | The text typed in a holder field to name a holder, such as `dep2.sub3 developer`. | query |
 | **Use entry** | A grant on a provider that names the models, efforts, services and places that may be used. | rule, policy |
-| **agent setup** | Where an agent program runs, who runs its tools and where its sign-in stays: **Run with provider**, **Forward model calls**, **Copy sign-in access**, **Move sign-in** or **Use local sign-in**. | arrangement, mode |
+| **agent setup** | Where an agent program runs, who runs its tools and where its sign-in stays: **Run with provider**, **Forward model calls**, **Copy sign-in access**, **Move sign-in** or **Run on this machine**. | arrangement, mode |
 | **recovery rule** | A rule that says what happens when a model call fails: wait and try again, continue, fail over, or wait for a person. | retry policy |
 | **candidate** | A provider and model that a recovery rule may fail over to. Only used with call recovery. | fallback |
 | **capability** | Something an agent can use that a model or a provider supplies: web search, page fetch or image generation. | feature, tool |

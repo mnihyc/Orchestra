@@ -38,7 +38,7 @@ The setup of an agent says where it runs, who runs its tools and where its sign-
 - **Forward model calls** runs the agent in the environment and sends its model requests through Orch.
 - **Copy sign-in access** lends a copy of a token that is allowed.
 - **Move sign-in** lends the whole sign-in to one place until it is returned.
-- **Use local sign-in** uses what is already in the environment.
+- **Run on this machine** runs the agent in the workspace on the machine that is both its place and its provider, with its own tools and its own sign-in. A thread that names nothing gets it where one machine is both places.
 
 What is offered follows the consent of the owner of the provider, the policy, what the agent program declares it can do and the current facts of the machine or host.
 

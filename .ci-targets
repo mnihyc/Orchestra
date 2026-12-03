@@ -1,0 +1,20 @@
+contracts
+fmt
+clippy
+test -p orch-agent-contract --lib
+test -p orch-access-contract --lib
+test -p orch-adapter-claude-code --lib
+test -p orch-adapter-codex --lib
+test -p orch-adapter-fake --lib
+test -p orch-adapter-fake --test harness
+test -p orch-adapter-acp --lib
+test -p orch-conformance --test suites
+test -p orch-engine --test together
+test -p orch-engine --test connected
+test -p orch-api-core --test machine_program_admission
+test -p orch-api-core --test binding_options
+test -p orch-api-core --test binding_set
+test -p orch-connector-core --test agent_role
+web typecheck
+web lint
+web test
