@@ -72,9 +72,10 @@ test('a person is added to a line, shows as pending until the server answers, an
   await line(page, 'Can interact').getByRole('button', { name: 'Change Grace Hopper’s access' }).click();
   await page.getByRole('menuitem', { name: 'Take Grace Hopper out' }).click();
   const confirm = page.getByRole('alertdialog', { name: 'Take Grace Hopper out?' });
-  // Preview failures now show their actual cause and keep confirmation disabled.
+  // A failed account of whom the change reaches shows its cause and can be retried; it never holds the change up: Confirm
+  // waits only for the page, and the server's own checks at the write decide.
   await expect(confirm.getByRole('alert')).toContainText('This does not exist, was deleted, or is not open to you.');
-  await expect(confirm.getByRole('button', { name: 'Take out Grace Hopper' })).toBeDisabled();
+  await expect(confirm.getByRole('button', { name: 'Take out Grace Hopper' })).toBeEnabled();
   await expect(confirm).not.toContainText('Nobody gains or loses anything');
   await steer('/serve', { previews: true });
   await confirm.getByRole('button', { name: 'Try again', exact: true }).click();
@@ -292,7 +293,7 @@ test('an address nobody is registered with is invited to this one place, and the
   const invite = page.getByRole('dialog', { name: 'Invite to “Fix login”' });
   await expect(invite).toContainText('The invitation is for this one place.');
   await invite.getByRole('button', { name: 'Make the invitation' }).click();
-  await expect(invite).toContainText('Not sent: this org has no way to send mail');
+  await expect(invite).toContainText('Not sent: this organization has no way to send mail');
   await expect(invite.getByRole('textbox', { name: 'Link' })).toHaveValue(/\/invite\//);
 });
 
@@ -376,6 +377,9 @@ async function openFromResource(page: Page, path: string, name: string): Promise
   await page.goto(path);
   const main = page.locator('[data-main-area]');
   await expect(main.getByRole('heading', { name, exact: true, level: 1 })).toBeVisible();
+  // The header holds the name and the main act; its Details opens the other acts, the menu among them.
+  const details = main.locator('header').first().getByRole('button', { name: 'Details', exact: true });
+  if (await details.count() > 0 && await details.getAttribute('aria-expanded') === 'false') await details.click();
   await main.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
   await page.getByRole('menuitem', { name: 'Share…', exact: true }).click();
 }

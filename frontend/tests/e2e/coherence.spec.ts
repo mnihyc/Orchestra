@@ -160,9 +160,12 @@ test('a role given in the permission page and taken away in its People shows at 
   // The own-role table is removed when its last role is taken away.
   await expect(roles).toHaveCount(0);
   await expect(people.getByRole('list', { name: 'Roles held in places above', exact: true })).toBeVisible();
+  // The removal itself reads the permission page nowhere: the role's own answer updates the People.
+  expect(permissionReads).toEqual([]);
   await dialog.getByRole('tab', { name: 'This topic' }).click();
   const topicAccess = dialog.getByRole('tabpanel', { name: 'This topic', exact: true });
   await expect(topicAccess.getByRole('region', { name: 'Who has access', exact: true })).not.toContainText('Grace Hopper');
-  expect(permissionReads).toEqual([]);
+  // A page of access is revalidated once when its view is shown again (it is kept fresh only while shown), without a reload.
+  expect(permissionReads).toEqual([`/api/v1/nodes/${ACME.fixLogin}/permissions`]);
   expect(documentLoads).toEqual([]);
 });

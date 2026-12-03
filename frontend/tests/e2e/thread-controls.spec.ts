@@ -1,9 +1,9 @@
 /** The compact header and full composer row at desktop and phone widths, with native-mode choices and references that wait in the draft. */
 import { expect, type Locator, type Page, test } from '@playwright/test';
-import type { ThreadAttachmentCreateReply, ThreadOpening, UploadedBlob } from '../../src/generated/api-types';
+import type { ProviderModel, ThreadAttachmentCreateReply, ThreadOpening, UploadSessionCompletion } from '../../src/generated/api-types';
 
 import { begin } from './inspector-support.ts';
-import { ACME, bodySent, emit, PEOPLE, playScene, replySent, signIn, threadHeld } from './support.ts';
+import { ACME, bodySent, DOUBLE, emit, PEOPLE, playScene, replySent, signIn, threadHeld } from './support.ts';
 import { turn } from '../doubles/thread-rows.ts';
 
 const MAIN = ACME.mainThread;
@@ -51,8 +51,9 @@ for (const width of [1280, 1440, 390, 400]) {
     await expect(header.getByRole('button', { name: /^Model:|^Effort:|Approval mode|Show what fills the context|Edit links/ })).toHaveCount(0);
     const row = controls(page);
     const order = await row.locator('[data-composer-control]').evaluateAll((items) => items.map((item) => item.getAttribute('data-composer-control')));
-    // The sandbox is the second level of the approvals control, not a control of the row.
-    expect(order.slice(0, 4)).toEqual(['attach', 'agent', 'model', 'mode']);
+    // Where the thread works stands after the attachment, before the agent and the model. The sandbox is the second level of the
+    // approvals control, not a control of the row.
+    expect(order.slice(0, 5)).toEqual(['attach', 'where', 'agent', 'model', 'mode']);
     expect(order).not.toContain('sandbox');
     expect(order.slice(-2)).toEqual(['context', 'send']);
     await expect(row.getByRole('button', { name: /^Agent:/ })).toBeVisible();
@@ -156,12 +157,27 @@ test('at 400 px a long title is cut to one line with its whole name under the po
 
 test('at 400 px full agent and long model names stay available without enlarging Send’s row', async ({ page }) => {
   await page.setViewportSize({ width: 400, height: 900 });
-  const opening = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/v1/threads/${MAIN}/opening` && response.ok());
-  await open(page);
-  const { sync: { thread } } = await replySent(await opening) as ThreadOpening;
+  // The thread's real binding, from its opening as the API answers it (the page's own opening comes joined to its session),
+  // read outside the browser so that no session of the page is made by it.
+  const login = await fetch(`${DOUBLE}/api/v1/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ login: PEOPLE.ada.login, password: PEOPLE.ada.password }) });
+  const { access_token: token } = await login.json() as { access_token: string };
+  const authorized = { headers: { Authorization: `Bearer ${token}` } };
+  const read = await fetch(`${DOUBLE}/api/v1/threads/${MAIN}/opening`, authorized);
+  expect(read.ok).toBe(true);
+  const { sync: { thread } } = await read.json() as ThreadOpening;
   if (thread.binding === null) throw new Error('The main fixture needs its real agent binding');
   const agent = 'Scripted agent for the release review';
   const model = 'Mock Large reasoning model for release work';
+  // The model control names a model as its provider lists it: the provider lists the thread's model by the long name, with
+  // everything else of its entry as it was.
+  const listed = await (await fetch(`${DOUBLE}/api/v1/providers/${thread.binding.provider.id}/models`, authorized)).json() as ProviderModel[] | { items: ProviderModel[] };
+  const entry = (Array.isArray(listed) ? listed : listed.items).find((one) => one.model_name === thread.model);
+  if (entry === undefined) throw new Error('The provider lists the thread\'s model');
+  const named = await fetch(`${DOUBLE}/__double/model/entry`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model_name: entry.model_name, display_name: model, parameters: entry.parameters }) });
+  expect(named.ok).toBe(true);
+  await open(page);
   await emit(MAIN, { thread: { binding: { ...thread.binding, agent: { ...thread.binding.agent, name: agent } }, model_display: model, effort: 'high' } });
   const row = controls(page);
   const agentButton = row.getByRole('button', { name: `Agent: ${agent}`, exact: true });
@@ -306,7 +322,10 @@ test('a chosen document is attached as a copy and still waits for Send', async (
   await expect(picker).toHaveCount(0);
   const uploadResponse = await completed;
   expect(uploadResponse.ok()).toBe(true);
-  const uploaded = await replySent(uploadResponse) as UploadedBlob;
+  // The copy's upload is complete when it is answered as ready, with the file it made.
+  const completion = await replySent(uploadResponse) as UploadSessionCompletion;
+  if (completion.state !== 'ready') throw new Error('The copy is attached only after its upload is ready');
+  const uploaded = completion.file;
   expect(uploaded.size).toBeGreaterThan(0);
   const attachmentResponse = await reserved;
   expect(attachmentResponse.status()).toBe(200);
