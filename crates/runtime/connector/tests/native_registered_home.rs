@@ -178,8 +178,12 @@ async fn an_existing_native_login_is_read_from_its_users_home_and_a_wrong_privat
     assert_eq!(ready["facts"]["credential_verified"], true);
     assert_eq!(ready["facts"]["plan"], "pro");
     assert!(!ready["facts"]["windows"].as_array().unwrap().is_empty());
-    let models: ProviderDiscoverModels =
-        serde_json::from_value(json!({"provider_id":rig.provider})).unwrap();
+    // The whole catalogue within the system's default bound, as the system asks for it.
+    let models: ProviderDiscoverModels = serde_json::from_value(json!({
+        "max_report_bytes": orch_link_contract::commands::UpstreamPolicy::default().whole_bytes,
+        "provider_id": rig.provider
+    }))
+    .unwrap();
     let models = rig
         .succeed(&SerialKey::Provider(rig.provider), &models)
         .await;
