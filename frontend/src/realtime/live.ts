@@ -15,17 +15,18 @@ import { useStore } from 'zustand';
 
 import { applyChanges, type Change, followWith, people, resourceChanges, threadMcpChanges, threadRowChanges, treeChanges, userEventChanges } from '@/api/acts';
 import { feedSequences, record } from '@/api/cache';
-import { client } from '@/api/client';
+import { client, serverAnswers } from '@/api/client';
 import { capturePeopleHint } from '@/api/peopleChanges';
 import { scheduledReads } from '@/api/readScheduler';
 import { admittedOrOffline, dispatchPersonalEvent, followPersonalSource, retakePersonalBaseline, retirePersonalEvents } from '@/realtime/personalSource';
-import { fetchTreePage, treePageKey } from '@/api/nodes';
+import { fetchTreePage, treePageKey, type TreeSelection } from '@/api/nodes';
 import { createHierarchyFeeds, hierarchySearchKey } from '@/realtime/treeFeed';
 import { fetchDocumentSync } from '@/api/documents';
 import { adoptDocumentSummaryOpening } from '@/api/summarySnapshots';
 import { summaryReaderKey } from '@/api/summaryReader';
 import { fetchNotifications, fetchSummary } from '@/api/notifications';
 import { queryClient } from '@/api/query';
+import { sayDeleted } from '@/api/shortcuts';
 import { wantedResourceFeeds } from '@/realtime/resourceWants';
 import { sessionsQuery } from '@/api/users';
 import { fetchItem, parametersQuery } from '@/api/threads';
@@ -33,13 +34,13 @@ import { captureThreadRead } from '@/api/threadRead';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { isDefaultThreadRead, threadReadRegistryKey, threadReadTarget, type ThreadReadTarget } from '@/realtime/threadScope';
 import { applyThreadFeedRows, coordinateThreadReads, createThreadReadFeed, forgetThreadRead as forgetRead, type ThreadFeedData } from '@/realtime/threadFeed';
-import type { DocumentBlock, DocumentDiscussion, DocumentRef, Meta, Notification, PersonalRevision, Thread, ThreadParameters, UserRef } from '@/generated/api-types';
+import type { HierarchySort, NodeKind, DocumentBlock, DocumentDiscussion, DocumentRef, Meta, Notification, PersonalRevision, Thread, ThreadParameters, UserRef } from '@/generated/api-types';
 import { createRealtimeSocket, type SocketStatus, type Subscription } from '@/realtime/socket';
 import { type DocumentRows, documentStateNow, documentWriter } from '@/realtime/stores/document';
 import { useViewReadsReady } from '@/features/workbench/KeptQueries';
 import { useKeptModel } from '@/features/workbench/KeptModels';
 import { useViewShown } from '@/features/workbench/viewOpening';
-import { setGapHandler, threadReadOnly, threadViewOf, threadWriter } from '@/realtime/stores/thread';
+import { setGapHandler, tellThreadsReturned, threadReadOnly, threadsClosedIn, threadViewOf, threadWriter } from '@/realtime/stores/thread';
 import { treeWriter, useTreeStore } from '@/realtime/stores/tree';
 import { type Counters, onUserEvent, tellUserEvent, useUserStore, userWriter } from '@/realtime/stores/user';
 import { outsideQuery } from '@/api/away';
@@ -54,11 +55,16 @@ export const socket = createRealtimeSocket({
   renew: client.renew,
   // The session is over on the server: asking for a token finds that out, and the page follows.
   onSuspended: () => void client.renew().catch(() => undefined),
+  // While the line is down, the API's health address says when the server answers again.
+  probe: serverAnswers,
 });
 
-const hierarchy=createHierarchyFeeds(socket,(org,rows)=>{
+const hierarchy=createHierarchyFeeds(socket,(org,rows,parent)=>{
   const held=useTreeStore.getState().byOrg.get(org);
-  if(held?.loaded===true)settle(treeChanges(held.nodes,rows));
+  if(held?.loaded!==true)return;
+  // What the open branch held that its page has no more: moved, deleted, or no longer the reader's to see.
+  const now=new Set(rows.map((row)=>row.id));
+  settle(treeChanges(held.nodes,rows,[...held.branches?.get(parent)?.rows??[]].filter((id)=>!now.has(id))));
 });
 
 // A wait that only the live connection can end reads again by itself, and reads more often while the connection is not up.
@@ -322,6 +328,67 @@ export function useScopedTreeBranches(orgId:string|null, expanded:ReadonlySet<st
 
 export function loadMoreTree(orgId:string,parent:string):void {hierarchy.more(orgId,parent);}
 
+/** What one watch of "everything below a place" is, as the screens that share it see it. */
+export interface TreeBelow { loaded: boolean; complete: boolean; error: unknown }
+export interface TreeBelowOptions { kind?: NodeKind; sort?: HierarchySort; limit?: number; pages?: number }
+/** The pages read for one place by default: the bound the Export dialog already puts on its documents. */
+const BELOW_PAGES = 10;
+
+/** The key of the branch that holds the rows below a place: one per place, kind and order, whoever asks. */
+export const treeBelowKey = (placeId: string, options: Pick<TreeBelowOptions, 'kind' | 'sort'> = {}): string =>
+  `below:${placeId}${options.kind === undefined ? '' : `:${options.kind}`}${options.sort === undefined ? '' : `:${options.sort}`}`;
+
+const belowUsers = new Map<string, { users: number; release: () => void; asked: number; askedFrom: string | null }>();
+
+/** One watch per org and key, shared by every user of it; its rows go when the last user leaves, as a search's do. */
+function watchBelow(orgId: string, key: string, selection: TreeSelection): () => void {
+  const id = JSON.stringify([orgId, key]);
+  let entry = belowUsers.get(id);
+  if (entry === undefined) { entry = { users: 0, release: hierarchy.watch(orgId, key, selection), asked: 1, askedFrom: null }; belowUsers.set(id, entry); }
+  entry.users += 1;
+  const held = entry;
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    held.users -= 1;
+    if (held.users > 0) return;
+    belowUsers.delete(id);
+    held.release();
+    treeWriter.forgetBranch(orgId, key);
+  };
+}
+
+/**
+ * Follows everything below a place (its threads, its folders, its topics), whether or not the left bar has that place
+ * open, for as long as the calling view is shown. The rows land in the org's tree store, with the places that lead to them.
+ * It reads further pages by itself, up to `pages` (ten), and says whether it has everything or stopped at the bound.
+ */
+export function useTreeBelow(orgId: string | null, placeId: string | null, options: TreeBelowOptions = {}): TreeBelow {
+  const ready = useViewReadsReady();
+  const { kind, sort, limit, pages = BELOW_PAGES } = options;
+  const key = placeId === null ? null : treeBelowKey(placeId, { ...(kind === undefined ? {} : { kind }), ...(sort === undefined ? {} : { sort }) });
+  const active = orgId !== null && placeId !== null && key !== null && ready;
+  const branch = useTreeStore((state) => orgId === null || key === null ? undefined : state.byOrg.get(orgId)?.branches?.get(key));
+  useEffect(() => {
+    if (!active) return;
+    return watchBelow(orgId, key, { below_id: placeId, ...(kind === undefined ? {} : { kind }), ...(sort === undefined ? {} : { sort }), ...(limit === undefined ? {} : { limit }) });
+  }, [active, orgId, key, placeId, kind, sort, limit]);
+  // A first page has come when the branch carries its order; a branch that only says "pending" has not had one.
+  const loaded = branch?.orderStamp !== undefined;
+  const more = loaded && branch.cursor !== null && branch.pending !== true && (branch.error ?? null) === null;
+  useEffect(() => {
+    if (!active || !more) return;
+    const entry = belowUsers.get(JSON.stringify([orgId, key]));
+    // One page is asked once, however many views share the watch: each of them sees the same cursor.
+    if (entry === undefined || entry.asked >= pages || entry.askedFrom === branch.cursor) return;
+    entry.askedFrom = branch.cursor;
+    entry.asked += 1;
+    hierarchy.more(orgId, key);
+  }, [active, more, orgId, key, pages, branch?.cursor]);
+  return { loaded, complete: loaded && branch.cursor === null, error: branch?.error ?? null };
+}
+
 // ---------------------------------------------------------------- a thread
 
 const threadKey = (threadId: ThreadReadTarget) => threadReadRegistryKey(threadId);
@@ -332,6 +399,17 @@ const shown = new Map<string, number>();
 function tellVisible(threadId: string): void {
   const on = (shown.get(threadId) ?? 0) > 0 && typeof document !== 'undefined' && document.visibilityState === 'visible';
   socket.visible(`thread:${threadId}`, on);
+}
+
+/**
+ * Whether a frame of a thread changed what is held of how it runs (its settings, and the composer's facts read from
+ * them): its model, its effort or its session changed, a setting was recorded in its history, or a block cleared.
+ * A block clears when something it depended on was mended, a place's setting say, which leaves no line in the thread;
+ * the composer's tool access line, read before the block, would otherwise keep saying what no longer holds.
+ */
+export function choicesChanged(earlier: Thread, now: Thread, settingRecorded: boolean): boolean {
+  return now.model !== earlier.model || now.effort !== earlier.effort || now.execution_revision !== earlier.execution_revision
+    || settingRecorded || earlier.state === 'blocked' && now.state !== 'blocked';
 }
 
 function takeThreadRows(threadId: ThreadReadTarget, data: ThreadFeedData, reset: boolean): void {
@@ -351,12 +429,10 @@ function takeThreadRows(threadId: ThreadReadTarget, data: ThreadFeedData, reset:
   const now = current.thread;
   // Current workbench tabs have their own read keys and share the native choice readers.
   if (earlier !== null && now !== null && !threadReadOnly(current) && current.read?.projection?.follows_active !== false) {
-    const modelChanged = now.model !== earlier.model || now.effort !== earlier.effort
-      || now.execution_revision !== earlier.execution_revision;
     const settingRecorded = !reset && data.items?.some((item) =>
       item.kind === 'marker' && (item.payload.marker === 'setting_changed' || item.payload.marker === 'model_changed')
-      && !before.items.has(item.id) && current.items.has(item.id));
-    if (modelChanged || settingRecorded) chosen.push(...threadRowChanges(now.id));
+      && !before.items.has(item.id) && current.items.has(item.id)) === true;
+    if (choicesChanged(earlier, now, settingRecorded)) chosen.push(...threadRowChanges(now.id));
     const observed = data.items?.filter((item) => current.items.get(item.id) !== before.items.get(item.id)
       && current.items.get(item.id)?.seq_updated === item.seq_updated) ?? [];
     chosen.push(...threadMcpChanges(now, earlier, observed));
@@ -767,6 +843,16 @@ followWith({
   thread: (id) => refreshThread(id),
   document: (id) => refreshDocument(id),
   counters: () => refreshCounters(),
+  // What the reader deleted leaves the left bar at once, with what lies under it, and every shortcut to them says so.
+  placeDeleted: (id) => sayDeleted(queryClient, new Set([id, ...treeWriter.drop(id)])),
+  placeRestored: (id) => {
+    // What it holds is back in the left bar now, read again rather than waited for from the live connection; and a thread
+    // that said "Thread unavailable" because its place was deleted shows the thread again.
+    for (const orgId of useTreeStore.getState().byOrg.keys()) feeds.refresh(treeKey(orgId));
+    const closed = threadsClosedIn(id);
+    for (const ref of closed) reloadThread(ref);
+    tellThreadsReturned(new Set(closed.map((ref) => threadReadTarget(ref).threadId)));
+  },
 });
 
 // ---------------------------------------------------------------- the feeds of the resources on screen
