@@ -260,6 +260,19 @@ export class Chats implements Part {
     return row === undefined ? null : { id: row.id, kind: row.kind, name: row.name, redacted: false };
   }
 
+  /**
+   * What a chat adds to the closed rows above its place, for one reader (tree_fold.rs): it is unread for somebody who follows it
+   * and has not read to its last message, and counts the mentions of them that wait. A chat they hid says nothing.
+   */
+  foldedSignal(username: string, chatId: string): { unread: boolean; mentions: number } {
+    const held = this.states.get(`${username}:${chatId}`);
+    if (held === undefined || held.hidden) return { unread: false, mentions: 0 };
+    const rec = this.records.get(chatId);
+    if (rec === undefined) return { unread: false, mentions: 0 };
+    const follows = held.effective_level !== 'off';
+    return { unread: (follows || held.mentions_unread > 0) && rec.lastMessageSeq > held.last_read_seq, mentions: held.mentions_unread };
+  }
+
   private stateOf(username: string, chatId: string): ChatState | null {
     const held = this.states.get(`${username}:${chatId}`);
     if (held === undefined) return null;

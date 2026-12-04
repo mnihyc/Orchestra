@@ -31,10 +31,12 @@ On a fresh Linux connector, **Made by Orch** creates workspace and home director
 Linux directory environments work with the machine's ordinary policy. On macOS and Windows, go to **Machine → Policy → Native system review** to confirm the running connector build. Replacing the executable requires a fresh review. Revocation closes directory attachments and keeps their data. A registered agent program can run independently. On a reviewed Windows connector, shared-directory file operations and an existing loopback VNC server are available. Native process trees, terminals, mounts and listener forwarding have separate platform requirements. On macOS executors report the shell, installed program and sandbox modes they can actually use.
 
 The host installed with the server is marked **Server host** in the host list and overview.
-Its containers may share the server's kernel. Giving Host Use or handing over its ownership
-requires the server-host warning. `orchctl doctor --config <file> --only node` reports whether
-non-administrator accounts hold Host Use, including through higher permissions; an accepted
-sharing choice does not make the node's health check fail.
+From the first start the first administrator uses it, without **As admin**; nobody else does
+until its **Access** names them. Its containers may share the server's kernel. Giving Host Use
+or handing over its ownership requires the server-host warning.
+`orchctl doctor --config <file> --only node` reports whether non-administrator accounts hold Host
+Use, including through higher permissions; an accepted sharing choice does not make the node's
+health check fail.
 
 ## Choose a gateway
 
@@ -102,7 +104,7 @@ A service starts with the variables of its manager, not those of your shell. The
 
 1. Choose the roles whose settings Orch may manage. Settings kept locally always win. For each role, **Hand over its settings to Orch** starts off, and turning it on hands the policy of that role over. The separate **Dedicated** switch (**Full control**) declares a virtual machine or a computer that holds nothing else and can serve as the isolation boundary. That is local consent, never a permission that Orch can turn on later.
 2. Choose **Show command**, copy the command for the operating system of that computer, and run it there. The command changes with every choice, so use the complete command. Its token can be used once, is bound to your choices, and expires. Replace the command if it has expired. Choosing another home also makes a new command: use the one that is shown now.
-3. When the first connection arrives, Orch confirms it, closes the dialog and opens the page of the machine. An enrollment that was saved and is still offline keeps waiting.
+3. When the first connection arrives, Orch confirms it and opens the page of the machine. An enrollment that was saved and is still offline keeps waiting. A machine with the Environment role is asked for a **Folder for work**, `~/orch` to start with. The installer makes the folder and offers it as the directory for environments (`--folder`, or `-Folder` on Windows), and the dialog then registers one environment there, named after the machine and the folder, and offers **New thread here**. A machine with the Agent role is also asked **Use the agent programs found**, on to start with: the installer then lists the agent programs it finds on that computer (such as Claude Code) in the machine's own limits (`--programs found`, or `-Programs found` on Windows), and the dialog registers a profile for each and, once you choose **Use this sign-in**, the sign-in that program keeps there as a provider. **New thread here** then starts with that program. The same can be done later on that computer: `orch-connector programs` shows what is found and what is listed, and `orch-connector programs use-found` lists what is found.
 
 On Linux and macOS the command can hold `--roles environment,agent --delegate environment,agent --dedicated`. Windows uses `-Roles`, `-Delegate` and `-Dedicated`. `--delegate-policy` (`-DelegatePolicy`) hands every key of the policy over instead. The connector saves the roles and their sections of settings only after the enrollment is trusted. An older token without a choice of roles keeps the earlier default.
 
