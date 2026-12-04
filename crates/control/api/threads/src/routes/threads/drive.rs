@@ -194,6 +194,14 @@ async fn input_create(
     (): (),
     body: ThreadInputCreateBody,
 ) -> ApiResult<Answer<ThreadInputCreateResponse>> {
+    // The chain of the thread from its root org is read once for the whole request: sending moves no node.
+    orch_api_base::request_memo::chains_remembered(input_create_remembering(ctx, body)).await
+}
+
+async fn input_create_remembering(
+    ctx: Ctx,
+    body: ThreadInputCreateBody,
+) -> ApiResult<Answer<ThreadInputCreateResponse>> {
     let thread = ctx.id("id")?;
     let builtin = {
         let mut conn = ctx.app.db.acquire().await?;
