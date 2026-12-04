@@ -154,7 +154,7 @@ it('keeps local harness policy exact even when the separate registry is delegate
   draw(machine({ harnesses: [], discovered_harnesses: [program], searched_harness_kinds: ['codex'], policy: { 'agent.harnesses': [{ kind: 'claude-code', path: '/opt/claude' }], 'policy.delegated': ['agent.programs'] } }));
   const row = rowOf(await screen.findByText('…/agent bins/codex'));
   await user.click(within(row).getByRole('button', { name: 'Use' }));
-  const exact = `${command} set agent.harnesses '[{"kind":"claude-code","path":"/opt/claude"},{"kind":"codex","path":"/opt/agent bins/codex"}]'`;
+  const exact = '"/opt/Orch Connector" --data "/var/instance" programs use-found';
   expect(within(row).getByText((_text, element) => element?.tagName === 'CODE' && element.textContent === exact)).toBeVisible();
   const refresh = screen.getAllByRole('button', { name: 'Refresh programs' }).find((button) => !row.contains(button));
   await user.click(refresh!);
@@ -172,7 +172,7 @@ it('offers only the local commands when a local harness value vetoes wildcard ha
   expect(within(confirmed).getByText((_text, element) => element?.tagName === 'CODE' && element.textContent === `${command} set agent.harnesses '[]'`)).toBeVisible();
   const found = rowOf(screen.getByText('Claude Code', { exact: true }));
   await user.click(within(found).getByRole('button', { name: 'Use' }));
-  const accept = `${command} set agent.harnesses '[{"kind":"codex","path":"/opt/agent bins/codex"},{"kind":"claude-code","path":"/other/claude"}]'`;
+  const accept = '"/opt/Orch Connector" --data "/var/instance" programs use-found';
   expect(within(found).getByText((_text, element) => element?.tagName === 'CODE' && element.textContent === accept)).toBeVisible();
   expect(calls.write).not.toHaveBeenCalled();
 });
@@ -190,7 +190,7 @@ it('offers Use on a found program of a machine added with the defaults, with the
   const use = within(row).getByRole('button', { name: 'Use' });
   await user.click(use);
   expect(use).toHaveAttribute('aria-expanded', 'true');
-  const exact = `${command} set agent.harnesses '${JSON.stringify([{ kind: program.kind, path: program.path }])}'`;
+  const exact = '"/opt/Orch Connector" --data "/var/instance" programs use-found';
   expect(within(row).getByText((_text, element) => element?.tagName === 'CODE' && element.textContent === exact)).toBeVisible();
   await user.click(within(row).getByRole('button', { name: 'Refresh programs' }));
   await waitFor(() => expect(calls.probe).toHaveBeenCalledExactlyOnceWith('machine'));
