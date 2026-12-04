@@ -29,7 +29,8 @@ import { destinationOf } from '@/features/finder/destinations';
 import { Marked } from '@/features/finder/Marked';
 import { MODES, type Mode, parseField, SIGNS, withMode } from '@/features/finder/modes';
 import { assemble, type FinderRow, type GroupId, type Scored } from '@/features/finder/rows';
-import { closeFinder, useFinder } from '@/features/finder/store';
+import { closeFinder, takeFinderOpener, useFinder } from '@/features/finder/store';
+import { restoreFocusQuietly } from '@/ui/focus';
 import { ParticipationFilter } from '@/features/access/ParticipationFilter';
 import { FilterBar } from '@/ui/FilterBar';
 import { useAnswers, useEnv } from '@/features/finder/sources';
@@ -287,7 +288,9 @@ function Session({ open, seed, commandPrefix, ready, finish }: OpeningProps & { 
         if (viewsOnly && activated.current) event.preventDefault();
         const run = afterClose.current;
         afterClose.current = null;
-        // Otherwise the dialog restores its opener before the chosen destination takes focus.
+        // The keyboard goes back to where it was when the finder was asked for, before a chosen destination takes it.
+        const opener = takeFinderOpener();
+        if (!event.defaultPrevented && opener !== null) { event.preventDefault(); restoreFocusQuietly(opener); }
         queueMicrotask(() => { run?.(); setDismissed(true); });
       }}
       label={t(commandPrefix === null ? 'finder.title' : 'workbench.openView.choose')}

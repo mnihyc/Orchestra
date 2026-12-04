@@ -73,3 +73,16 @@ it('keeps contained work from a closed native fold without retaining any thread 
   expect(containedThreadStates(rows).get(parent.id)).toBe('running');expect(containedThreadStates(rows).get(root.id)).toBe('running');
   expect(containedThreadStates(new Map([[root.id,root],[closed.id,{...closed,folded:{...closed.folded,urgency:null}}]])).get(parent.id)).toBeUndefined();
 });
+
+it('gives a thread’s own end to its tree row before the tree’s row arrives, and never an older one', () => {
+  const row = acmeTree().find((node) => node.id === ACME.mainThread)!;
+  const running = display('running', { seq: 20, read_seq: 10 });
+  const ended = display('idle', { seq: 30, read_seq: 10 });
+  treeWriter.reset(ACME.org, [{ ...row, thread: { ...row.thread!, display: running } }], 1);
+  threadWriter.reset(row.id, { thread: { ...row, display: running, seq: 20, revision: 1 } as unknown as Thread }, false);
+  threadWriter.apply(row.id, { thread: { ...row, display: ended, seq: 30, revision: 2 } as unknown as Thread });
+  expect(useTreeStore.getState().byOrg.get(ACME.org)?.nodes.get(row.id)?.thread?.display).toBe(ended);
+  // A late thread frame that is older leaves the tree's newer state alone.
+  threadWriter.apply(row.id, { thread: { ...row, display: running, seq: 25, revision: 3 } as unknown as Thread });
+  expect(useTreeStore.getState().byOrg.get(ACME.org)?.nodes.get(row.id)?.thread?.display).toBe(ended);
+});
