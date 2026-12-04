@@ -827,6 +827,9 @@ async fn runtime_views(
         .pending_runtime_updates(conn, &runtime_ids)
         .await
         .map_err(ApiError::internal)?;
+    // An environment whose place is in the Trash cannot be opened until the place is restored: its row says so.
+    let trashed =
+        orch_db::queries::resources::routes::environments_in_trash(conn, &environment_ids).await?;
     rows.into_iter()
         .map(|row| {
             Ok(Runtime {
@@ -860,6 +863,7 @@ async fn runtime_views(
                         .find(|(_, found)| found.id == id)
                         .map(|(_, found)| found.clone())
                 }),
+                in_trash: row.environment_id.is_some_and(|id| trashed.contains(&id)),
                 provider: row.provider_id.and_then(|id| {
                     providers
                         .iter()
