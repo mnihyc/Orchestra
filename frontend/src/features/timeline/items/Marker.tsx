@@ -33,6 +33,7 @@ import {
   Sparkles,
   Square,
   Target,
+  Trash2,
   UserRound,
   Wrench,
 } from 'lucide-react';
@@ -116,6 +117,7 @@ const ICONS: Record<MarkerPayload['marker'], LucideIcon> = {
   session_reopened: RefreshCw,
   limit_bypassed: Flag,
   archived: Archive,
+  deleted: Trash2,
   unarchived: ArchiveRestore,
   restored: ArchiveRestore,
   shared: Share2,
@@ -360,6 +362,8 @@ export function markerSentence(payload: MarkerPayload, t: TFunction, context: { 
       return t('timeline.marker.limitBypassed', { by: who(payload.data.by, t), limits: payload.data.limits.map((limit) => limit.label).join(', ') });
     case 'archived':
       return t('timeline.marker.archived', { by: who(payload.data.by, t), node: payload.data.node.name ?? t('timeline.marker.aPlace') });
+    case 'deleted':
+      return t('timeline.marker.deleted', { by: who(payload.data.by, t), node: payload.data.node.name ?? t('timeline.marker.aPlace') });
     case 'unarchived':
       return t('timeline.marker.unarchived', { by: who(payload.data.by, t), node: payload.data.node.name ?? t('timeline.marker.aPlace') });
     case 'restored':

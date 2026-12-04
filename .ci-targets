@@ -1,0 +1,1 @@
+test -p orch-xtask --bin xtask -- diff_probe --nocapture

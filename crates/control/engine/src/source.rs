@@ -1260,8 +1260,16 @@ fn changed_paths(before: &Manifest, end: &Manifest) -> Changes {
         added: Some(0),
         removed: Some(0),
     };
+    let directory = |entry: Option<&&Entry>| {
+        entry.is_some_and(|entry| entry.kind == crate::manifest::EntryKind::Dir)
+    };
     for path in names {
-        match (before.get(path), end.get(path)) {
+        let (was, is) = (before.get(path), end.get(path));
+        // A directory is no changed file: a path that was and is a directory, or only ever one, is left out.
+        if (was.is_none() || directory(was)) && (is.is_none() || directory(is)) {
+            continue;
+        }
+        match (was, is) {
             (None, Some(_)) => changes.added = changes.added.map(|count| count + 1),
             (Some(_), None) => changes.removed = changes.removed.map(|count| count + 1),
             (Some(before), Some(end)) if same(before, end) => continue,
@@ -1302,6 +1310,66 @@ mod identity_tests {
             }],
         )?;
         Manifest::parse(&written.bytes)
+    }
+
+    fn entry(path: &str, kind: crate::manifest::EntryKind, hash: Option<&[u8]>) -> Entry {
+        Entry {
+            path: path.into(),
+            kind,
+            size: 1,
+            mtime_ns: 0,
+            mode: 0o600,
+            hash: hash.map(Hash::of),
+            link: None,
+        }
+    }
+
+    fn manifest_of(entries: Vec<Entry>) -> Result<Manifest, crate::manifest::ManifestError> {
+        let written = crate::manifest::build(
+            &Header {
+                v: crate::manifest::MANIFEST_VERSION,
+                root: "/work".to_owned(),
+                generated_at: orch_types::Time::new(chrono::Utc::now()),
+                generation: 1,
+                case_sensitive: true,
+            },
+            entries,
+        )?;
+        Manifest::parse(&written.bytes)
+    }
+
+    #[test]
+    fn the_observed_paths_hold_changed_files_and_no_directory()
+    -> Result<(), crate::manifest::ManifestError> {
+        use crate::manifest::EntryKind::{Dir, File};
+        let before = manifest_of(vec![
+            entry("kept", Dir, None),
+            entry("kept/same.txt", File, Some(b"1")),
+            entry("kept/edited.txt", File, Some(b"1")),
+            entry("gone", Dir, None),
+            entry("gone/old.txt", File, Some(b"1")),
+        ])?;
+        let end = manifest_of(vec![
+            entry("kept", Dir, None),
+            entry("kept/same.txt", File, Some(b"1")),
+            entry("kept/edited.txt", File, Some(b"2")),
+            entry("kept/new.txt", File, Some(b"3")),
+            entry("fresh", Dir, None),
+            entry("fresh/made.txt", File, Some(b"4")),
+        ])?;
+        let found = changed_paths(&before, &end);
+        assert_eq!(
+            found.paths,
+            vec![
+                "fresh/made.txt",
+                "gone/old.txt",
+                "kept/edited.txt",
+                "kept/new.txt"
+            ],
+            "a directory made, removed or kept is no changed file"
+        );
+        assert_eq!((found.added, found.removed), (Some(2), Some(1)));
+        Ok(())
     }
 
     #[test]

@@ -91,3 +91,60 @@ pub fn run(root: &Path, check: bool) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod diff_probe {
+    #[test]
+    #[allow(
+        clippy::unwrap_used,
+        clippy::print_stdout,
+        reason = "a temporary probe"
+    )]
+    fn the_published_document_against_the_committed_one() {
+        let routes = orch_api_contract::routes::all();
+        let document = super::openapi::document(&routes, env!("CARGO_PKG_VERSION"));
+        let mut text = serde_json::to_string_pretty(&document).unwrap();
+        text.push('\n');
+        let committed = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/openapi.json"),
+        )
+        .unwrap();
+        let (a, b): (Vec<&str>, Vec<&str>) = (text.lines().collect(), committed.lines().collect());
+        let mut shown = 0;
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() && j < b.len() && shown < 6 {
+            if a[i] == b[j] {
+                i += 1;
+                j += 1;
+                continue;
+            }
+            println!("DIFF generated line {} committed line {}", i + 1, j + 1);
+            for k in i.saturating_sub(2)..(i + 14).min(a.len()) {
+                println!("DIFF gen {}: {}", k + 1, a[k]);
+            }
+            for k in j.saturating_sub(2)..(j + 14).min(b.len()) {
+                println!("DIFF com {}: {}", k + 1, b[k]);
+            }
+            shown += 1;
+            // Resynchronise on the next line both documents share.
+            let mut found = false;
+            'search: for di in 0..60 {
+                for dj in 0..60 {
+                    if i + di + 5 < a.len()
+                        && j + dj + 5 < b.len()
+                        && a[i + di..i + di + 5] == b[j + dj..j + dj + 5]
+                    {
+                        i += di;
+                        j += dj;
+                        found = true;
+                        break 'search;
+                    }
+                }
+            }
+            if !found {
+                break;
+            }
+        }
+        println!("DIFF lines generated {} committed {}", a.len(), b.len());
+    }
+}

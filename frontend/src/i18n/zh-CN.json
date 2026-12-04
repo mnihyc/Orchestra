@@ -414,7 +414,6 @@
       "keep": "旁路会话将成为独立会话。"
     },
     "noModel": "没有模型",
-    "unnamedModel": "模型名称不可用",
     "otherEffort": "自定义推理强度",
     "modelChange": "模型：{{from}} → {{to}}",
     "reset": {
@@ -2467,15 +2466,15 @@
         "description": "读取文件，不更改文件。"
       },
       "workspace": {
-        "name": "工作区可写",
+        "name": "工作区",
         "description": "允许在工作区内写入，仍受环境上限约束。"
       },
       "workspace_write": {
-        "name": "工作区可写",
+        "name": "工作区",
         "description": "允许在工作区内写入，仍受环境上限约束。"
       },
       "open": {
-        "name": "开放",
+        "name": "完全访问",
         "description": "使用环境允许的访问范围，不加智能体程序的文件限制。"
       },
       "danger_full_access": {
@@ -5803,6 +5802,8 @@
     "noneMoved": "没有内容被移到回收站",
     "stopped_one": "{{count}} 个正在运行的会话已停止",
     "stopped_other": "{{count}} 个正在运行的会话已停止",
+    "environments_one": "{{count}} 个环境已停止",
+    "environments_other": "{{count}} 个环境已停止",
     "refused": "未移动：{{names}}",
     "because": "{{name}}（{{reason}}）",
     "show": "查看",
@@ -6550,6 +6551,15 @@
       "cancelled": "已取消",
       "lost": "已丢失"
     },
+    "step": {
+      "validate": "检查权限",
+      "apply": "准备文件",
+      "verify": "检查结果",
+      "files": "写入初始文件",
+      "commit": "收尾",
+      "other": "某一步",
+      "line": "{{step}} · {{why}}"
+    },
     "git": {
       "commit": "提交…",
       "commitDo": "提交",
@@ -6637,6 +6647,7 @@
       "held": "第一条消息会等到源代码准备好再发出。",
       "writeDisabled": "此环境或其机器不允许 Orch 在此写入文件。管理者可在环境和机器策略中启用远程写入，然后重新准备。",
       "failureReason": "准备失败。请查看任务的错误后重新准备；已有文件会保留。",
+      "failedKept": "准备失败；已有文件会保留。",
       "stopped": "未能准备好源代码。{{reason}}",
       "reasons": {
         "timeout": "源准备未能及时完成。查看任务进度，然后选择“重新准备”。",
@@ -9078,6 +9089,9 @@
     "open": "打开"
   },
   "ui": {
+    "tabs": {
+      "more": "更多"
+    },
     "sectionNav": {
       "search": "查找分区"
     },
@@ -9328,6 +9342,7 @@
     "silent": "请求停滞",
     "failed": "连接失败",
     "malformed": "服务器响应无法识别",
+    "serverDown": "服务器没有响应",
     "aborted": "请求已取消"
   },
   "egress": {
@@ -9679,7 +9694,9 @@
       "update": "正在由更新替换",
       "remove": "正在被移除"
     },
+    "reasonOwner": "其所有者",
     "reason": {
+      "owner_no_host": "在这里创建的内容归 {{owner}} 所有，而 {{owner}} 没有可以创建它的主机的使用权：请先给 {{owner}} 一台主机的使用权，或在你是成员的地方创建。",
       "own_work": "运行实例{{work}}（{{step}}）。强制停止或强制删除会先结束这项工作。",
       "other_work": "提供方牵涉的其他工作正在进行，例如环境的迁移或更新。请等它结束后再试。",
       "past_commit": "这项工作已到最后一步（{{step}}），无法再结束。请稍后再试。",
@@ -10687,7 +10704,11 @@
       "here_one": "{{count}} 人在此",
       "here_other": "{{count}} 人在此",
       "processes_one": "{{count}} 个进程",
-      "processes_other": "{{count}} 个进程"
+      "processes_other": "{{count}} 个进程",
+      "changesKnown_one": "已知改动：{{count}} 个文件 +{{added}} −{{removed}}",
+      "changesKnown_other": "已知改动：{{count}} 个文件 +{{added}} −{{removed}}",
+      "changesReported_one": "工具报告了 {{count}} 个文件 +{{added}} −{{removed}}",
+      "changesReported_other": "工具报告了 {{count}} 个文件 +{{added}} −{{removed}}"
     },
     "targets": {
       "browsers": "浏览器",
@@ -10866,6 +10887,8 @@
       "reconnecting": "正在重新连接…",
       "reconnectingHint": "页面上的内容仍然可以阅读。审批和干预需要等连接恢复，输入不受影响。",
       "noLive": "没有实时更新 · {{time}}",
+      "serverDown": "服务器没有响应 · {{time}}",
+      "serverDownHint": "服务器没有响应：它已停止或正在重新启动。服务器一响应，这个页面就会连接；页面上的内容仍然可以阅读。",
       "noLiveHint": "实时更新连接不上，所以这个页面每隔几秒重新读取一次。如果一直如此，请让运行这套系统的人检查 HTTPS 前端是否放行 /api/v1/ws 的 WebSocket 升级；orchctl doctor --url 会把它标为 edge-ws。",
       "slow": "连接变慢 · {{ms}} 毫秒",
       "slowHint": "平时约 {{ms}} 毫秒"
@@ -12108,8 +12131,6 @@
       "orgs_one": "{{count}} 个部门",
       "orgs_other": "{{count}} 个部门",
       "projects_one": "{{count}} 个项目",
-      "folders_one": "{{count}} 个文件夹",
-      "folders_other": "{{count}} 个文件夹",
       "projects_other": "{{count}} 个项目",
       "topics_one": "{{count}} 个话题",
       "topics_other": "{{count}} 个话题",
@@ -12126,6 +12147,8 @@
       "bodyEmpty": "这会删除“{{name}}”。",
       "running_one": "{{count}} 个正在运行的会话会被停止。",
       "running_other": "{{count}} 个正在运行的会话会被停止。",
+      "runningAtLeast_one": "至少 {{count}} 个正在运行的会话会被停止。",
+      "runningAtLeast_other": "至少 {{count}} 个正在运行的会话会被停止。",
       "recoverable": "它会留在回收站中，在被彻底清除之前可以恢复。",
       "until": "在 {{date}} 之前，管理 {{place}} 的人可以从回收站中恢复它；之后它会被彻底清除。",
       "untilOwners": "在 {{date}} 之前，它的所有者之一或系统管理员可以恢复它；之后它会被彻底清除。",
@@ -13635,6 +13658,7 @@
     "group": {
       "steps": "步骤",
       "workedFor": "已处理 {{time}}",
+      "waitedFor": "等待审批 {{time}}",
       "worked": "已处理",
       "failedAfter": "{{time}} 后失败",
       "failed": "失败",
@@ -13643,8 +13667,6 @@
       "stoppedBy": "由 {{name}}",
       "commands_one": "{{count}} 条命令",
       "commands_other": "{{count}} 条命令",
-      "edited_one": "编辑了 {{count}} 个文件",
-      "edited_other": "编辑了 {{count}} 个文件",
       "read_one": "读取了 {{count}} 个文件",
       "read_other": "读取了 {{count}} 个文件",
       "searched_one": "搜索了 {{count}} 次",
@@ -13654,7 +13676,13 @@
       "subagents_one": "{{count}} 个子智能体",
       "subagents_other": "{{count}} 个子智能体",
       "tools_one": "{{count}} 次其他工具调用",
-      "tools_other": "{{count}} 次其他工具调用"
+      "tools_other": "{{count}} 次其他工具调用",
+      "changed_one": "更改了 {{count}} 个文件",
+      "changed_other": "更改了 {{count}} 个文件",
+      "known_one": "已知改动：{{count}} 个文件",
+      "known_other": "已知改动：{{count}} 个文件",
+      "reported_one": "工具报告了 {{count}} 个文件",
+      "reported_other": "工具报告了 {{count}} 个文件"
     },
     "figures": {
       "title": "第 {{ordinal}} 轮",
@@ -13784,8 +13812,8 @@
       "turns_other": "完成了 {{count}} 个轮次",
       "commands_one": "运行了 {{count}} 条命令",
       "commands_other": "运行了 {{count}} 条命令",
-      "files_one": "改动了 {{count}} 个文件",
-      "files_other": "改动了 {{count}} 个文件",
+      "files_one": "工具报告了 {{count}} 个文件",
+      "files_other": "工具报告了 {{count}} 个文件",
       "approvals_one": "{{count}} 项审批等待中",
       "approvals_other": "{{count}} 项审批等待中",
       "errors_one": "{{count}} 个错误",
@@ -13856,6 +13884,7 @@
       },
       "limitBypassed": "{{by}} 让一个轮次越过了限额：{{limits}}",
       "archived": "{{by}} 归档了 {{node}}",
+      "deleted": "{{by}} 将 {{node}} 移到了回收站",
       "unarchived": "{{by}} 将 {{node}} 从归档中取出",
       "restored": "{{by}} 恢复了 {{node}}",
       "shared": "{{by}} 向智能体共享了内容",
@@ -13963,7 +13992,15 @@
     "waiting": "等待中",
     "barWaiting_one": "{{count}} 项审批等待中",
     "barWaiting_other": "{{count}} 项审批等待中",
-    "review": "查看待处理的审批",
+    "place": "第 {{at}} 项，共 {{total}} 项",
+    "previous": "上一项请求",
+    "next": "下一项请求",
+    "decided": {
+      "once": "已允许一次",
+      "thread": "已对此会话允许",
+      "session": "本次会话期间已一律允许",
+      "deniedNote": "已拒绝：{{note}}"
+    },
     "allowOnce": "允许一次",
     "allowSession": "本次会话期间一律允许",
     "allowThread": "对此会话允许",
@@ -13972,6 +14009,8 @@
     "matcher": {
       "prefix": "以 {{command}} 开头的命令，在 {{cwd}} 中",
       "exact": "正是 {{command}}，在 {{cwd}} 中",
+      "parts": "{{commands}} 命令，在 {{cwd}} 中",
+      "edits": "在 {{root}} 中的编辑",
       "host": "{{host}}，经 {{protocol}}，端口 {{port}}"
     },
     "rules": {
@@ -14222,6 +14261,7 @@
         "thread": "会话"
       },
       "lockedBy": "{{place}} 为其中的会话统一设定了这一项，在这里无法更改。",
+      "onlyValueOffered": "仅 {{provider}} 提供此值",
       "notAmongAllowedValues": "不在允许的值中",
       "speed": {
         "title": "速度",
@@ -14525,7 +14565,6 @@
       "reviewer": "审核模型不可用",
       "reviewerAccess": "需要审核模型使用权",
       "policy": "此处不允许",
-      "isolation": "所需隔离不可用",
       "build": "需要构建支持",
       "autoNotProven": "此机器上的自动审批检查尚未通过。",
       "autoCheckFailed": "此机器上的自动审批检查失败。",
@@ -14536,7 +14575,6 @@
       "reviewer": "原生权限审核模型",
       "reviewerUse": "审核模型使用权",
       "policy": "此处允许的审批方式",
-      "isolation": "驱动程序声明的隔离",
       "build": "兼容的代理程序构建"
     },
     "toolRate": {
@@ -14658,7 +14696,15 @@
       "changed_one": "更改了 {{count}} 个文件",
       "changed_other": "更改了 {{count}} 个文件",
       "known_one": "已知改动：{{count}} 个文件",
-      "known_other": "已知改动：{{count}} 个文件"
+      "known_other": "已知改动：{{count}} 个文件",
+      "reasons": {
+        "off": "此环境已关闭记录",
+        "timeout": "记录耗时过长",
+        "not_ready": "记录尚未就绪",
+        "store_unavailable": "记录存储不可用",
+        "unobserved": "本轮没有完整记录"
+      },
+      "turnNumber": "第 {{number}} 轮"
     },
     "pinnedApprovals": "等待批准",
     "now": {
@@ -14888,7 +14934,6 @@
       "more_other": "再显示 {{count}} 项"
     },
     "frame": {
-      "changesCounts": "改动：新增 {{added}} 行，删除 {{removed}} 行",
       "changesUnknown": "改动：统计尚未加载"
     },
     "sent": {
@@ -14928,6 +14973,7 @@
         "working": "工作中",
         "failed": "有一个失败了"
       },
+      "waitingApproval": "等待审批",
       "backTo": "回到 {{name}}",
       "open": "打开对话",
       "readOnly": "只读：{{name}}",
@@ -14996,6 +15042,11 @@
       "none": "目前没有你可以运行工作的提供方。需要由管理提供方的人添加一个，或授权你使用。",
       "locked": "提供方由上级固定",
       "notYours": "你无权使用；请联系 {{owner}}",
+      "setup": {
+        "signInLapsed": "登录已过期",
+        "needsSignIn": "需要先登录才能使用",
+        "needsModel": "需要先配置模型才能使用"
+      },
       "status": {
         "needs_setup": "需要先配置凭据或模型才能使用",
         "ready": "就绪",
@@ -15005,8 +15056,18 @@
         "disabled": "已关闭"
       }
     },
+    "stops": {
+      "noneEnforces": "{{machine}} 上提供的工具集都无法执行它。",
+      "useHere": "在此使用“{{mode}}”",
+      "usedHere": "工具权限：在 {{machine}} 上使用“{{mode}}”",
+      "undo": "撤销",
+      "ownFolder": "在 {{environment}} 自己的文件夹中工作",
+      "noWrites": "{{environment}} 中没有 {{folder}}，而 {{machine}} 不接受 Orch 的写入。",
+      "allowWrites": "允许在 {{machine}} 上写入"
+    },
     "agent": {
       "title": "智能体",
+      "modelChanged": "模型已改为 {{model}}：{{agent}} 需要它",
       "none": "此提供方没有你可以使用的智能体。",
       "unreported": "它的智能体程序尚未报告信息",
       "programFailed": "智能体程序已报告错误。请选择其他程序。",
@@ -15047,7 +15108,7 @@
       "envName": "环境名称",
       "use": "使用此目录",
       "directory": "环境中的目录",
-      "directoryHint": "此会话在环境中的工作位置，相对于环境根目录。留空则由服务器决定。",
+      "directoryHint": "此会话在环境中的工作位置，相对于环境根目录。留空则在环境自己的文件夹中工作。",
       "directoryChecking": "正在检查目录…",
       "directoryNotChecked": "未检查目录",
       "directoryOffline": "环境离线",
@@ -15059,7 +15120,6 @@
       "hostClosed": "不可使用",
       "hostGone": "此主机已不可用",
       "templateGone": "此模板已不可用",
-      "hostDefault": "默认主机",
       "hostDefaultNone": "没有你可以使用的主机能创建它：请选择一台，或请其所有者授予使用权限。",
       "hostDefaultNoneProvider": "你没有能运行它的主机：请选择一台主机或一个环境。",
       "manageThread": "需要会话管理权限",
@@ -15067,7 +15127,12 @@
       "review": "查看变更",
       "makeOne": "新建环境…",
       "mayNotMake": "你不能在此处新建环境。请联系管理这个位置的人。",
-      "directoryIs": "此会话在环境中的工作位置。留空则为 {{directory}}。",
+      "runsOn": "在 {{where}} 上运行；工具在 {{machine}} 上",
+      "runsOnly": "在 {{where}} 上运行",
+      "runsWith": "由 {{provider}} 运行；工具在 {{machine}} 上",
+      "runsWithOnly": "由 {{provider}} 运行",
+      "directorySuggestNew": "为此话题新建文件夹：{{directory}}",
+      "directorySuggestTopic": "此话题的文件夹：{{directory}}",
       "canUse": "可以使用",
       "askAccess": "申请使用",
       "newRow": "新建环境…",
@@ -15100,7 +15165,13 @@
       "environmentName": "环境名称",
       "environmentNameDefault": "自动命名",
       "template": "模板",
-      "templateDefault": "此位置的模板"
+      "templateDefault": "此位置的模板",
+      "noFolder": "没有可用于工作的文件夹",
+      "addFolder": "添加文件夹…",
+      "noEnvironmentYet": "还没有环境",
+      "registerHere": "登记一个…",
+      "offline": "离线",
+      "lastSeen": "最后在线"
     },
     "arrangement": {
       "asChosen": "按其位置和提供方的决定",
@@ -15443,6 +15514,7 @@
       "delete": "删除…",
       "enable": "启用",
       "disable": "停用…",
+      "disableNow": "停用",
       "start": "启动",
       "stop": "停止",
       "refresh": "刷新",
@@ -16730,12 +16802,29 @@
       "expired": "这条命令已过期。",
       "again": "生成新命令",
       "waiting": "正在等待机器连接…",
+      "startIt": "未安装服务时，请在该机器上启动它：",
       "arrived": "{{name}} 已登记",
       "arrivedOnline": "它现在已连接。",
       "connected": "机器已连接",
       "arrivedEnrolled": "它已登记，稍后即会连接。",
       "open": "打开 {{name}}",
-      "done": "完成"
+      "done": "完成",
+      "folder": "工作文件夹",
+      "folderHint": "这台计算机上允许智能体工作的位置。之后可在机器页面添加更多。",
+      "folderChecking": "已连接。正在确认它的文件夹…",
+      "folderRegistering": "正在 {{folder}} 登记环境…",
+      "folderReady": "环境 <env>{{name}}</env> 已就绪。",
+      "programs": "使用找到的智能体程序",
+      "programsChecking": "正在检查它的智能体程序…",
+      "programsNone": "在 {{machine}} 上没有找到智能体程序",
+      "checkAgain": "再次检查",
+      "programFound": "找到 {{program}}",
+      "programsProfile": "正在为 {{program}} 注册档案…",
+      "signedIn": "{{program}} 已在 {{machine}} 上登录",
+      "notSignedIn": "{{program}} 尚未在 {{machine}} 上登录：请在那台电脑上运行一次 `{{command}}` 并登录",
+      "useSignIn": "使用此登录",
+      "signInRegistering": "正在注册登录…",
+      "newThreadHere": "在此新建线程"
     },
     "tabs": {
       "label": "机器页面的各个部分",
@@ -16962,7 +17051,7 @@
       "sandbox": {
         "read_only": "只读",
         "workspace": "工作区",
-        "open": "开放"
+        "open": "完全访问"
       },
       "keys": {
         "storages": {
@@ -17147,7 +17236,7 @@
       "title": "容量",
       "cpus": "{{number}} 个处理器",
       "ram": "{{size}} 内存",
-      "disk": "{{size}} 数据盘",
+      "disk": "{{size}} 磁盘（数据目录）",
       "refresh": "在线时每 {{interval}} 更新"
     }
   },
@@ -17483,6 +17572,9 @@
       "disableTitle": "停用 {{name}}？",
       "disableConfirm": "停用 {{name}}",
       "disabled": "已停用 {{name}}",
+      "enabledAgain": "已重新启用 {{name}}",
+      "notEnabled": "未能重新启用 {{name}}",
+      "notDisabled": "未能停用 {{name}}",
       "enableSection": "启用",
       "enable": "启用",
       "deleteSection": "删除",
@@ -17524,11 +17616,6 @@
       "disabled_other": "已停用 {{count}} 个提供方",
       "deleted_one": "已删除 {{count}} 个提供方",
       "deleted_other": "已删除 {{count}} 个提供方",
-      "disableTitle_one": "停用 {{count}} 个提供方？",
-      "disableTitle_other": "停用 {{count}} 个提供方？",
-      "disableBody": "在重新启用之前，没有会话可以在它们上面开始新的轮次。正在运行的轮次会一直运行到结束。",
-      "disableConfirm_one": "停用 {{count}} 个提供方",
-      "disableConfirm_other": "停用 {{count}} 个提供方",
       "deleteTitle_one": "删除 {{count}} 个提供方？",
       "deleteTitle_other": "删除 {{count}} 个提供方？",
       "deleteConfirm_one": "删除 {{count}} 个提供方",
@@ -17888,7 +17975,7 @@
     "title": "存储",
     "lead": "此机器创建自有数据的命名位置。在环境或托管提供方的容器配置中选择这些名称。",
     "default": "{{name}}（默认）",
-    "space": "可用 {{free}} GB，共 {{capacity}} GB",
+    "free": "{{total}} 磁盘（容器数据），可用 {{free}}",
     "none": "此机器尚未报告可用的存储。"
   },
   "templates": {
@@ -18030,7 +18117,7 @@
             "description": "允许在工作区内写入。"
           },
           "open": {
-            "name": "开放",
+            "name": "完全访问",
             "description": "使用环境完整的文件权限。"
           }
         },
@@ -18494,7 +18581,7 @@
         "description": "管理者以后可请求的能力，仍受主机策略和批准约束。"
       },
       "sandbox": {
-        "title": "工具隔离",
+        "title": "工具权限",
         "description": "智能体在容器内的文件访问权限，与容器对主机的隔离分别设置。",
         "default": {
           "title": "初始工具权限",
@@ -18843,7 +18930,7 @@
       "over": "声明的比主机拥有的还多。",
       "unknown": "主机没有报告容量。",
       "measuredMemory": "已用 {{used}} · 可用 {{free}}，共 {{capacity}}",
-      "measuredStorage": "{{name}} · 可用 {{free}}，共 {{capacity}}"
+      "measuredStorage": "{{name}} · {{capacity}} 磁盘，可用 {{free}}"
     },
     "storages": {
       "title": "存储",
@@ -18892,6 +18979,7 @@
       "state": "状态",
       "driver": "驱动",
       "unowned": "没有所属者的容器",
+      "inTrash": "在回收站中",
       "active": "最近活动",
       "never": "从未",
       "actions": "操作",
@@ -18936,6 +19024,21 @@
       "grantConfirm": "授予主机使用权限",
       "grantNotice_one": "{{number}} 台随服务端安装的主机可能与服务端共用内核",
       "grantNotice_other": "{{number}} 台随服务端安装的主机可能与服务端共用内核"
+    },
+    "noneFor": {
+      "environment": {
+        "admin": "没有你可以使用的主机能创建新环境：请启用管理员模式，或在主机的“访问”中把自己加入“使用”。",
+        "adminOn": "没有你可以使用的主机能创建新环境：请在主机的“访问”中把自己加入“使用”。",
+        "owner": "没有你可以使用的主机能创建新环境：请向 <person/> 申请 {{host}} 的使用权限。",
+        "ask": "没有你可以使用的主机能创建新环境：请向主机所有者或管理员申请使用权限。"
+      },
+      "provider": {
+        "admin": "你没有能运行它的主机：请启用管理员模式，在主机的“访问”中把自己加入“使用”，或选择一个环境。",
+        "adminOn": "你没有能运行它的主机：请在主机的“访问”中把自己加入“使用”，或选择一个环境。",
+        "owner": "你没有能运行它的主机：请向 <person/> 申请 {{host}} 的使用权限，或选择一个环境。",
+        "ask": "你没有能运行它的主机：请向主机所有者或管理员申请使用权限，或选择一个环境。"
+      },
+      "access": "{{host}} · 访问"
     }
   },
   "help": {
@@ -19075,6 +19178,11 @@
         "title": "允许在 Orch 中更改它的限制",
         "what": "关闭时，机器的限制只能在机器本身上修改。打开后，管理其上登记之物的人可以修改你交出的那些项。",
         "which": "个人电脑请保持关闭。"
+      },
+      "machine-programs": {
+        "title": "找到的智能体程序",
+        "what": "安装程序会把在这台电脑上找到的智能体程序（例如 Claude Code）列入机器自己的限制，Orch 再为每个程序建立档案。只有你选择“使用此登录”时，它的登录才会成为提供方。",
+        "which": "自己的电脑请保持打开。"
       },
       "agent-pin": {
         "title": "运行的版本",
@@ -21010,7 +21118,11 @@
       "none": "这个会话还没有更改任何文件",
       "noneAll": "这里还没有会话更改过文件",
       "noneAbout": "它的工具调用写入的文件会按时间倒序出现在这里。",
-      "list": "已更改的文件"
+      "list": "已更改的文件",
+      "byCommand": "由命令更改",
+      "edits_one": "{{count}} 次编辑",
+      "edits_other": "{{count}} 次编辑",
+      "edit": "第 {{number}} 次编辑"
     },
     "git": {
       "status": {
@@ -22024,7 +22136,7 @@
     "unknownAction": "未识别的操作：{{summary}}",
     "removeEntry": "删除…",
     "home": "所属空间",
-    "recentDeletedLead": "此处仍保留且你可以查看的内容。恢复的位置保持归档，环境保持停止，对话需要单独恢复。",
+    "recentDeletedLead": "此处仍保留且你可以查看的内容。位置恢复后保持归档，其中的一切随它一起回来；环境恢复后保持停止。",
     "removalScheduled": "已安排删除{{name}}",
     "retainedApproval": "已记录的请求，在此只能查看，不能作出决定。",
     "back": "返回",
@@ -25204,7 +25316,7 @@
         "mode": {
           "title": "$t(settingRegistry.sandbox.mode.title)",
           "description": "$t(settingRegistry.sandbox.mode.description)",
-          "keywords": "沙箱 隔离 权限"
+          "keywords": "工具权限"
         }
       },
       "binding": {
@@ -25721,7 +25833,6 @@
     "offline": "离线",
     "offlineSince": "自 {{time}} 起离线",
     "full": "已满",
-    "free": "可用 {{size}}",
     "hostOffline": "主机离线",
     "idleFor": "空闲 {{time}}",
     "status": "状态",
@@ -25807,7 +25918,7 @@
     "environmentState": "环境 · {{state}}",
     "memoryFree": "{{total}} 内存，可用 {{free}}",
     "memoryTotal": "{{total}} 内存",
-    "diskFree": "{{total}} GB 磁盘，可用 {{free}} GB"
+    "diskFree": "{{total}} 磁盘，可用 {{free}}"
   },
   "statusItems": {
     "textEstimateHint": "在提供方报告用量前，根据文本长度估算",
@@ -25905,7 +26016,9 @@
     "updating": "正在更新数据库",
     "migration": "迁移 {{version}}（{{done}} / {{total}}）",
     "failed": "数据库更新失败 · 请查看服务器的更新日志",
-    "restarting": "数据库已更新 · 正在重新连接…",
+    "starting": "服务器正在启动…",
+    "restarted": "服务器已重新启动 · 正在重新连接…",
+    "updated": "数据库已更新 · 正在重新连接…",
     "rows": "{{done}} 行",
     "rowsTotal": "{{done}} / {{total}} 行"
   },
@@ -26841,7 +26954,8 @@
       "data_shared": "与留存数据共用同一对象",
       "data_changed": "数据已变化 · 请重新审核计划",
       "cascade_changed": "有新工作需要此主机",
-      "cascade_failed": "有恢复或移除操作未完成"
+      "cascade_failed": "有恢复或移除操作未完成",
+      "place_gone": "所在位置已删除 · 恢复该位置后才能立即清除"
     },
     "waitOperations_one": "等待 {{number}} 项恢复或移除",
     "waitOperations_other": "等待 {{number}} 项恢复或移除",
@@ -27828,8 +27942,8 @@
       "onFailure": "失败后询问",
       "custom": "自定义设置",
       "readOnly": "只读",
-      "workspace": "工作区写入",
-      "open": "开放模式",
+      "workspace": "工作区",
+      "open": "完全访问",
       "external": "由 Orch 之外设置",
       "networkAllowed": "允许网络访问",
       "networkBlocked": "禁止网络访问",
@@ -27924,8 +28038,6 @@
     "resultsRootPending": "暂时无法打开结果所属的组织。请稍后重试。",
     "model": "模型摘要器",
     "details": "摘要详情",
-    "hide": "隐藏摘要",
-    "show": "显示摘要",
     "inputFacts": "源条目：纳入 {{included}} 条 · 缩短 {{shortened}} 条 · 未纳入 {{omitted}} 条",
     "baseRates": "所选模型基础费率",
     "noRates": "未提供基础费率",
@@ -29350,6 +29462,7 @@
       "notSaved": "未保存到此设备",
       "unavailableChoice": "使用默认值 · 已保存的选择不可用",
       "unavailableRead": "无法读取设备存储",
+      "detailsOf": "详情：{{subject}}",
       "source": "来源",
       "current": "当前值",
       "saved": "已保存",
@@ -29470,8 +29583,6 @@
     "agentNeeded": "在此机器上启用智能体角色",
     "rolesNeeded": "在此机器上启用提供方和智能体角色",
     "notFound": "尚未报告已安装的程序",
-    "purpose": "此电脑用于",
-    "connect": "代理和工作区",
     "useInstalled": "使用已有登录"
   },
   "settingsSuggestions": {
@@ -29558,7 +29669,8 @@
     "notRemoved": "无法移除快捷方式“{{name}}”",
     "state": {
       "unavailable": "不可用",
-      "deleted": "已删除"
+      "deleted": "已删除",
+      "deletedNamed": "{{name}} · 已删除"
     },
     "of": "指向{{kind}}的快捷方式",
     "loading": "正在加载快捷方式…",
