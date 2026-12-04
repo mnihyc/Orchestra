@@ -188,7 +188,7 @@ test("a largest context below the model's own window is refused at its field, an
   await expect(context.getByText(/The largest context cannot be less/)).toHaveCount(0);
   await context.getByRole('radio', { name: 'Custom' }).click();
   await context.getByLabel('Threads start with, in tokens').fill('500000');
-  await expect(context.getByText('A thread cannot start with more context than the largest (300,000).')).toBeVisible();
+  await expect(context.getByText('A thread cannot start with more than the largest (300,000).')).toBeVisible();
   await context.getByLabel('Threads start with, in tokens').fill('280000');
   await expect(context.getByText(/A thread cannot start with more than/)).toHaveCount(0);
 
@@ -226,7 +226,7 @@ test("a model's groups are chips: put in by typing, taken from the provider's ot
   await expect(chips.getByText('small')).toBeVisible();
   await groups.getByLabel('Put it in a group').fill('Big Group');
   await groups.getByLabel('Put it in a group').press('Enter');
-  await expect(groups.getByText('A group is named by 1 to 40 characters: letters a to z, digits 0 to 9, - and _. It must begin with a letter or a digit.')).toBeVisible();
+  await expect(groups.getByText('A group is named by 1 to 40 of a to z, 0 to 9, - and _, beginning with a letter or a digit.')).toBeVisible();
   await groups.getByLabel('Put it in a group').fill('vision');
   await groups.getByLabel('Put it in a group').press('Enter');
   await expect(chips.getByText('vision')).toBeVisible();
@@ -265,7 +265,7 @@ test('the limits that cover a model are listed by its name, its family and its g
   const family = list.getByRole('listitem').filter({ hasText: 'gpt-5.5*' });
   await expect(family.getByText('Each person', { exact: true })).toBeVisible();
   await expect(family.getByText('2,000,000 tokens a day', { exact: true })).toBeVisible();
-  await expect(limits.getByText('2 limits on the whole provider cover it as well.')).toBeVisible();
+  await expect(limits.getByText('2 caps on the whole provider cover it as well.')).toBeVisible();
   await limits.getByRole('button', { name: 'Add a limit…' }).click();
   const add = page.getByRole('dialog', { name: 'Add a limit', exact: true });
   await expect(add).toBeVisible();
@@ -582,12 +582,12 @@ test('a speed, an access program and a context are chosen for the thread, each s
   await expect(speed.locator('[data-runs-with="speed"]')).toHaveText('Standard · as this model starts');
   await speed.getByRole('radio', { name: 'Fast', exact: true }).hover();
   await expect(page.locator('[data-tooltip-content]').filter({ hasText: 'Fast: quicker answers, counted at twice the rate here' })).toBeVisible();
-  await expect(speed.getByText('Takes effect from the next turn.')).not.toBeVisible();
+  await expect(speed.getByText('Takes effect from the next turn.')).toBeVisible();
   const access = card(page).getByRole('region', { name: 'Access' });
   await expect(access.locator('[data-runs-with="access"]')).toHaveText('None · as this model starts');
   const context = card(page).getByRole('region', { name: 'Context' });
   await expect(context.locator('[data-runs-with="context"]')).toHaveText('1M · as this model starts');
-  await expect(context.getByText('Takes effect in a new session.')).not.toBeVisible();
+  await expect(context.getByText('Takes effect in a new session.')).toBeVisible();
   // Where the conversation is shortened is in the adapter's words, and nobody sets it.
   await expect(context.getByText(/Codex shortens the conversation before it reaches that size/)).toBeVisible();
 

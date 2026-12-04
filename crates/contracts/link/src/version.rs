@@ -14,16 +14,22 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
 /// The WebSocket subprotocol a session is opened with.
-pub const SUBPROTOCOL: &str = "orch-link.v3";
+pub const SUBPROTOCOL: &str = "orch-link.v1";
 /// The path under which an endpoint serves everything a machine reaches.
 pub const PATH_PREFIX: &str = "/link/v1";
 /// The path of the session socket on an endpoint.
 pub const SESSION_PATH: &str = "/link/v1/session";
 
 /// The protocol version this build speaks.
-pub const PROTOCOL_VERSION: u32 = 3;
-/// Both complete control records and their original native targets and authority deadlines are required.
-pub const OLDEST_PROTOCOL_VERSION: u32 = PROTOCOL_VERSION;
+pub const PROTOCOL_VERSION: u32 = 1;
+/// The oldest protocol version a gateway of this build still speaks: the
+/// one before its own, so that a system can be updated before its
+/// connectors are. There is none before the first.
+pub const OLDEST_PROTOCOL_VERSION: u32 = if PROTOCOL_VERSION > 1 {
+    PROTOCOL_VERSION - 1
+} else {
+    1
+};
 
 /// The most bytes of one frame, text or binary. A quarter of a mebibyte:
 /// a fast link moves data in few frames, and a control frame that waits
@@ -118,8 +124,7 @@ impl ProtocolRange {
 pub struct Limits {
     /// The most bytes of one frame.
     pub max_frame_bytes: u32,
-    /// The byte allowance of an ordinary message. Paged catalogue values can span it;
-    /// every piece still fits max_frame_bytes.
+    /// The most bytes of one message: one over a frame travels in parts.
     pub max_message_bytes: u32,
     /// The credit a receiver gives a new channel.
     pub tunnel_window_bytes: u32,
@@ -492,24 +497,8 @@ mod tests {
     }
 
     #[test]
-    fn peers_must_support_both_ordered_native_targets_and_complete_control_records() {
-        assert_eq!(ProtocolRange::SUPPORTED.choose(&[1, 2]), None);
-        assert_eq!(
-            ProtocolRange::SUPPORTED.choose(&[PROTOCOL_VERSION]),
-            Some(PROTOCOL_VERSION)
-        );
-    }
-
-    #[test]
-    fn a_gateway_requires_the_protocol_that_enforces_captured_native_targets() {
-        assert!(
-            !ProtocolRange::SUPPORTED.contains(1),
-            "an earlier receiver could silently ignore a native target"
-        );
-        assert_eq!(SUBPROTOCOL, "orch-link.v3");
-        assert_eq!(PROTOCOL_VERSION, 3);
+    fn a_gateway_speaks_its_own_version_and_the_one_before() {
         assert!(ProtocolRange::SUPPORTED.contains(PROTOCOL_VERSION));
-        assert!(!ProtocolRange::SUPPORTED.contains(PROTOCOL_VERSION - 1));
         assert!(!ProtocolRange::SUPPORTED.contains(PROTOCOL_VERSION + 1));
         assert_eq!(
             ProtocolRange::SUPPORTED.choose(&[PROTOCOL_VERSION]),

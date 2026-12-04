@@ -6,17 +6,14 @@
  * instead, and offers the act that lifts it. A directory of one of their connected machines becomes an environment when it is
  * registered. Where nothing may be made, the step says so and how to ask.
  */
-import { MachineCapacityLine } from '@/features/resources/machines/MachineCapacityLine';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { FolderPlus, Laptop, Plus } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EmptyState } from '@/ui/EmptyState';
 
 import { registerEnvironment } from '@/api/environments';
-import { DirectoryControl, directoryProblem, type DirectoryControlHandle } from '@/features/directory/DirectoryControl';
-import { directoryReader } from '@/features/directory/listing';
 import { ApiError, client } from '@/api/client';
 import { startOptionsQuery } from '@/api/start';
 import { AccessRequest } from '@/features/access/AccessRequest';
@@ -26,7 +23,6 @@ import { BindingPickerScope } from '@/features/resources/PickerContext';
 import { ResourcePicker } from '@/ui/ResourcePicker';
 import type { BindingEnvironment, Machine } from '@/generated/api-types';
 import { useActKey } from '@/lib/forms';
-import { holds } from '@/lib/permissions';
 import { Button } from '@/ui/Button';
 import { ErrorAlert, MissingAccessList } from '@/ui/ErrorState';
 import { InlineAlert } from '@/ui/InlineAlert';
@@ -69,71 +65,60 @@ export interface WhereProps {
   assessed?: boolean;
 }
 
-function RegisterDirectory(props: { machines: readonly Machine[]; loading?: boolean; homeId: string; onRegistered: (environmentId: string) => void }) {
-  const reader = useStore(client.session, () => directoryReader());
-  return <DirectoryRegistration key={reader} {...props} reader={reader} />;
-}
-
-function defaultDirectoryMachine(online: readonly Machine[], userId: string | null): string {
-  if (userId === null) return '';
-  // Physical machines with a host facade report the permissions of that host.
-  const usable = online.filter((machine) => {
-    const page = machine.host ? 'host' : 'machine';
-    return machine.status === 'active' && [`${page}.view`, `${page}.use`].every((permission) =>
-      holds(machine.access, permission) && !machine.access?.admin_only?.includes(permission));
-  });
-  return usable.find((machine) => machine.owner?.id === userId)?.id ?? usable[0]?.id ?? '';
-}
-
-function DirectoryRegistration({ machines, loading = false, homeId, onRegistered, reader }: { machines: readonly Machine[]; loading?: boolean; homeId: string; onRegistered: (environmentId: string) => void; reader: string }) {
+function RegisterDirectory({ machines, loading = false, homeId, onRegistered }: { machines: readonly Machine[]; loading?: boolean; homeId: string; onRegistered: (environmentId: string) => void }) {
   const { t } = useTranslation();
-  const userId = useStore(client.session, (state) => state.userId);
   const actKey = useActKey();
   const online = machines.filter((machine) => machine.online);
   const [machineId, setMachineId] = useState('');
   const [root, setRoot] = useState('');
   const [name, setName] = useState('');
-  const [expanded, setExpanded] = useState(false);
-  const [ready, setReady] = useState(false);
-  const directory = useRef<DirectoryControlHandle | null>(null);
-  const sent = useRef(new Set<string>());
-  const chosen = expanded && machineId === '' ? defaultDirectoryMachine(online, userId) : machineId;
-  const machine = online.find((machine) => machine.id === chosen);
+  const chosen = machineId === '' ? (online[0]?.id ?? '') : machineId;
   const register = useMutation({
-    mutationFn: async (body: { machine: string; root: string; name: string }) => {
-      const key = actKey({ ...body, homeId });
-      if (directoryReader() !== reader || directory.current === null) throw new DOMException('Directory reader changed', 'AbortError');
-      // A lost write reply must reach the original idempotent receipt even if its path changed later.
-      if (!sent.current.has(key)) await directory.current.verify();
-      if (directoryReader() !== reader) throw new DOMException('Directory reader changed', 'AbortError');
-      sent.current.add(key);
-      return registerEnvironment(body.machine, { name: body.name.trim() === '' ? body.root : body.name.trim(), root: body.root, home_id: homeId }, key);
-    },
+    mutationFn: () => registerEnvironment(chosen, { name: name.trim() === '' ? root.trim() : name.trim(), root: root.trim(), home_id: homeId }, actKey({ chosen, root, name, homeId })),
     onSuccess: (environment) => {
-      if (directoryReader() !== reader) return;
       onRegistered('environment_id' in environment ? String(environment.environment_id) : environment.id);
-      setRoot(''); setName('');
+      setRoot('');
+      setName('');
     },
   });
-  const fieldFailure = register.error instanceof ApiError && register.error.faults().some((fault) => fault.path === 'root' || fault.path === 'path');
   if (loading) return <p role="status" className="text-sm text-text-muted">{t('startFlow.machinesLoading')}</p>;
-  if (machines.length === 0) return <EmptyState compact title={t('start.where.noMachines')} />;
-  return <details className="rounded-lg border border-border px-3 py-2" onToggle={(event) => setExpanded(event.currentTarget.open)}>
-    <summary className="flex cursor-default items-center gap-2 rounded-md text-sm font-medium text-text select-none"><Laptop aria-hidden /> {t('start.where.machineTitle')}</summary>
-    {expanded && <form className="mt-2 flex flex-col gap-3 pb-1" onSubmit={(event) => { event.preventDefault(); if (ready && root !== '' && chosen !== '') register.mutate({ machine: chosen, root, name }); }}>
-      {online.length === 0 ? <InlineAlert tone="warning">{t('start.where.allOffline')}</InlineAlert> : <>
-        <ResourcePicker pickerKey="thread-directory-machine" label={t('start.where.machine')} placeholder={t('start.where.chooseMachine')} value={chosen} disabled={register.isPending}
-          onValueChange={(id) => { setMachineId(id); setRoot(''); setName(''); setReady(false); register.reset(); }}
-          options={online.map((machine) => ({ value: machine.id, label: machine.name, resource: { kind: 'machine', id: machine.id, data: machine }, description: <span className="flex flex-col gap-1"><MachineCapacityLine facts={machine.facts} />{machine.owner !== null && <UserChip user={machine.owner} />}</span> }))} />
-        {machine !== undefined && <DirectoryControl key={machine.id} ref={directory} target={{ kind: 'machine', machine }} value={root}
-          onChange={(value) => { setRoot(value); if (register.error !== null) register.reset(); }} onReady={setReady} disabled={register.isPending}
-          error={fieldFailure ? directoryProblem(register.error) : undefined} />}
-        <Input label={t('start.where.envName')} optional value={name} disabled={register.isPending} onChange={(event) => { setName(event.target.value); if (register.error !== null) register.reset(); }} autoComplete="off" />
-        {register.error !== null && !fieldFailure && <ErrorAlert error={register.error} />}
-        <Button type="submit" size="sm" icon={<FolderPlus aria-hidden />} pending={register.isPending} disabled={!ready || root === '' || machine === undefined} className="self-start">{t('start.where.use')}</Button>
-      </>}
-    </form>}
-  </details>;
+  if (machines.length === 0) {
+    return <EmptyState compact title={t('start.where.noMachines')} />;
+  }
+  return (
+    <details className="rounded-lg border border-border px-3 py-2">
+      <summary className="flex cursor-default items-center gap-2 rounded-md text-sm font-medium text-text select-none">
+        <Laptop aria-hidden /> {t('start.where.machineTitle')}
+      </summary>
+      <form
+        className="mt-2 flex flex-col gap-3 pb-1"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (root.trim() !== '' && chosen !== '') register.mutate();
+        }}
+      >
+        <p className="text-sm text-text-muted">{t('start.where.machineAbout')}</p>
+        {online.length === 0 ? (
+          <InlineAlert tone="warning">{t('start.where.allOffline')}</InlineAlert>
+        ) : (
+          <>
+            <ResourcePicker pickerKey="thread-directory-machine"
+              label={t('start.where.machine')}
+              value={chosen}
+              onValueChange={setMachineId}
+              options={online.map((machine) => ({ value: machine.id, label: machine.name, resource:{kind:'machine',id:machine.id,data:machine}, description: machine.owner === null ? undefined : <UserChip user={machine.owner} /> }))}
+            />
+            <Input label={t('start.where.root')} hint={t('start.where.rootHint')} value={root} onChange={(event) => setRoot(event.target.value)} autoComplete="off" />
+            <Input label={t('start.where.envName')} optional value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" />
+            {register.error !== null && <ErrorAlert error={register.error} />}
+            <Button type="submit" size="sm" icon={<FolderPlus aria-hidden />} pending={register.isPending} disabled={root.trim() === ''} className="self-start">
+              {t('start.where.use')}
+            </Button>
+          </>
+        )}
+      </form>
+    </details>
+  );
 }
 
 /** An environment the person sees and may not start a thread in: picking it asks for its Use. */
@@ -147,9 +132,7 @@ function rowOf(row: BindingEnvironment, t: TFunction, me: string | null): PlaceR
   return {
     id: row.environment.id,
     name: row.environment.name,
-    room: row.room, running: row.environment.activity?.running_threads,
-    capacity: row.capacity,
-    on: row.environment.placement === 'connected' ? row.machine?.name ?? row.host?.name ?? null : row.host?.name ?? row.machine?.name ?? null,
+    on: row.machine?.name ?? row.host?.name ?? null,
     owner: row.environment.owner.id === me ? null : row.environment.owner,
     state: usable && row.environment.status !== 'running' ? t(`environments.status.${row.environment.status}`) : null,
     group: usable ? 'ready' : askable ? 'ask' : 'unavailable',
@@ -170,7 +153,7 @@ export function Where({ compact = false, place, options, value, onChange, machin
   const canMakeNew = canCreateEnvironment(options);
   const currentRequest = requesting === null ? null : options.environments.find((row) => row.environment.id === requesting.environment.id) ?? requesting;
   // A refusal identifies who can actually give Use; a visible resource does not imply it is requestable.
-  const access = useQuery({ ...startOptionsQuery(place.id, requesting?.environment.id ?? null), enabled: requesting !== null, retry: false });
+  const access = useQuery({ ...startOptionsQuery(place.id, requesting?.environment.id ?? null), enabled: requesting !== null, retry: false, staleTime: 0 });
   const missing = access.error instanceof ApiError ? access.error.extra('authz.denied')?.missing.filter((entry) => entry.object.id === requesting?.environment.id && entry.permissions.includes('environment.use')) ?? [] : [];
   const canAsk = missing.some((entry) => entry.closed === null && (entry.ask.length > 0 || entry.ask_more > 0));
   const available = access.data?.environments.find((row) => row.environment.id === requesting?.environment.id);
@@ -209,8 +192,7 @@ export function Where({ compact = false, place, options, value, onChange, machin
         {...(mayMake ? { newRow: { onNew: chooseNew } } : {})} fieldClassName="min-w-0 max-w-full" />
       {granted?.context === context && granted.id === value && <span role="status" className="text-sm text-text-muted">{t('startImplicit.grantedSelected')}</span>}
       {listed.length === 0 && (!mayMake || !canMakeNew) && <p className="text-sm text-text-muted">{t('start.where.noExisting')}</p>}
-      {/* With the new environment's form open, its host field says it beside the host. */}
-      {mayMake && !canMakeNew && !(fresh && onNewEnvironmentChange !== undefined) && <p role="status" className="text-sm text-text-muted">{t('start.where.noHost')}</p>}
+      {mayMake && !canMakeNew && <p role="status" className="text-sm text-text-muted">{t('start.where.noHost')}</p>}
       {!mayMake && <p className="text-sm text-text-muted">{t('start.where.mayNotMake')}</p>}
       {note !== null && <EnvironmentNoteLine note={note} standing={standing} fresh={fresh} />}
       {agentHere !== null && <AgentHereLine here={agentHere} environment={fresh ? null : selected} onChanged={() => onRefresh?.()} />}
@@ -252,6 +234,6 @@ export function WhereOptions({ place, options, onChange, machines, machinesLoadi
         </details>
       )}
       <RegisterDirectory machines={machines} loading={machinesLoading} homeId={homeId} onRegistered={(environmentId) => onChange(environmentId)} />
-      {making && <MakeEnvironmentDialog forThread home={{ id: place.id, name: place.name,kind:place.kind }} onClose={() => setMaking(false)} onMade={(environment) => onChange(environment.id)} />}
+      {making && <MakeEnvironmentDialog forThread home={{ id: place.id, name: place.name }} onClose={() => setMaking(false)} onMade={(environment) => onChange(environment.id)} />}
   </>;
 }

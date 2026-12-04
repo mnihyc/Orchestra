@@ -13,7 +13,7 @@
 //! kind nobody knows ends the session, because nothing can be made of
 //! bytes without knowing what they are.
 
-use crate::commands::{Cmd, CmdAck, CmdCancel, CmdRes, CmdSeen};
+use crate::commands::{Cmd, CmdAck, CmdCancel, CmdRes};
 use crate::session::{Auth, Bye, Hello, Ping, Pong, Ready, Reject};
 use crate::streams::{Ack, Eph, Ev, Evb, Nak, Reset};
 use crate::tunnels::{
@@ -80,10 +80,6 @@ tagged! {
     Frame {
         /// Authenticated catalogue update without changing a healthy primary.
         Gateways(crate::gateways::GatewayAdvertisement) = "gateways",
-        /// Committed scope withdrawal for this primary machine's physical sessions.
-        ToolSessionUpdate(crate::tool_sessions::ToolSessionUpdate) = "tool_session_update",
-        /// Current API control availability; losing it suspends local exchanges.
-        ToolSessionControl(crate::tool_sessions::ToolSessionControl) = "tool_session_control",
         /// Ask for placement without carrying tunnel data through the API.
         TunnelRouteAsk(crate::gateways::TunnelRouteAsk) = "tunnel_route_ask",
         /// The API's frozen carrier plan.
@@ -133,8 +129,6 @@ tagged! {
         Eph(Eph) = "eph",
         /// A command.
         Cmd(Cmd) = "cmd",
-        /// A machine received the whole command, before journalling acceptance.
-        CmdSeen(CmdSeen) = "cmd_seen",
         /// A machine's word that it has a command.
         CmdAck(CmdAck) = "cmd_ack",
         /// How a command ended.
@@ -216,8 +210,6 @@ impl Frame {
             | Self::Reset(_)
             | Self::Eph(_) => Family::Stream,
             Self::TunnelRouteAsk(_)
-            | Self::ToolSessionUpdate(_)
-            | Self::ToolSessionControl(_)
             | Self::TunnelRouteAnswer(_)
             | Self::TunnelPrepareAsk(_)
             | Self::TunnelAttach(_)
@@ -228,7 +220,6 @@ impl Frame {
             | Self::TunnelFailed(_)
             | Self::Cmd(_)
             | Self::CmdAck(_)
-            | Self::CmdSeen(_)
             | Self::CmdRes(_)
             | Self::CmdCancel(_)
             | Self::McpImportAsk(_)
@@ -459,12 +450,10 @@ pub struct PartFrame {
     /// The message this piece belongs to, by the number its sender gave it on
     /// this session.
     pub message: u32,
-    /// The logical value can span message allowances; wide offsets and lengths are used.
-    pub paged: bool,
     /// How many bytes of the message come before this piece.
-    pub offset: u64,
+    pub offset: u32,
     /// How many bytes the whole message has: the same in every piece of it.
-    pub total: u64,
+    pub total: u32,
     /// The piece: at least one byte of the message's text.
     pub payload: Bytes,
 }
@@ -472,25 +461,9 @@ pub struct PartFrame {
 impl PartFrame {
     /// The first byte of a part of a large message.
     pub const KIND: u8 = 4;
-    /// The same parts mechanism for logical values that span message allowances.
-    pub const PAGED_KIND: u8 = 5;
     /// The bytes before the piece: the kind, then the message, the offset and
     /// the total as four bytes each, highest byte first.
     pub const HEADER_BYTES: usize = 13;
-    /// Wide parts carry the message as four bytes, then the offset and total as eight each.
-    pub const PAGED_HEADER_BYTES: usize = 21;
-
-    /// Whether a binary frame is a part in either representation.
-    #[must_use]
-    pub const fn is_kind(kind: u8) -> bool {
-        kind == Self::KIND || kind == Self::PAGED_KIND
-    }
-
-    /// The payload allowance for a logical value spanning messages.
-    #[must_use]
-    pub const fn max_paged_payload(max_frame_bytes: usize) -> usize {
-        max_frame_bytes.saturating_sub(Self::PAGED_HEADER_BYTES)
-    }
 
     /// The most of a message one part carries when a frame may have
     /// `max_frame_bytes`.
@@ -499,34 +472,26 @@ impl PartFrame {
         max_frame_bytes.saturating_sub(Self::HEADER_BYTES)
     }
 
-    /// The header of an ordinary part; wide parts are written directly below.
-    fn ordinary_header(&self) -> Result<[u8; Self::HEADER_BYTES], FrameError> {
+    /// The bytes before the piece.
+    #[must_use]
+    pub fn header(&self) -> [u8; Self::HEADER_BYTES] {
         let mut header = [0u8; Self::HEADER_BYTES];
         header[0] = Self::KIND;
         header[1..5].copy_from_slice(&self.message.to_be_bytes());
-        let offset =
-            u32::try_from(self.offset).map_err(|_| FrameError::Part("needs wide offsets"))?;
-        let total =
-            u32::try_from(self.total).map_err(|_| FrameError::Part("needs a wide length"))?;
-        header[5..9].copy_from_slice(&offset.to_be_bytes());
-        header[9..].copy_from_slice(&total.to_be_bytes());
-        Ok(header)
+        header[5..9].copy_from_slice(&self.offset.to_be_bytes());
+        header[9..].copy_from_slice(&self.total.to_be_bytes());
+        header
     }
 
     /// The offset of the byte after this piece's last.
     #[must_use]
     pub fn end(&self) -> u64 {
-        self.offset.saturating_add(self.payload.len() as u64)
+        u64::from(self.offset).saturating_add(self.payload.len() as u64)
     }
 
     /// Writes the frame, which may have `max_frame_bytes` at most.
     pub fn encode(&self, max_frame_bytes: usize) -> Result<Bytes, FrameError> {
-        let header_bytes = if self.paged {
-            Self::PAGED_HEADER_BYTES
-        } else {
-            Self::HEADER_BYTES
-        };
-        let bytes = header_bytes + self.payload.len();
+        let bytes = Self::HEADER_BYTES + self.payload.len();
         if self.payload.is_empty() {
             return Err(FrameError::Empty);
         }
@@ -536,22 +501,11 @@ impl PartFrame {
                 max: max_frame_bytes,
             });
         }
-        if self
-            .offset
-            .checked_add(self.payload.len() as u64)
-            .is_none_or(|end| end > self.total)
-        {
+        if self.end() > u64::from(self.total) {
             return Err(FrameError::Part("reaches past the end of its message"));
         }
         let mut frame = BytesMut::with_capacity(bytes);
-        if self.paged {
-            frame.put_u8(Self::PAGED_KIND);
-            frame.put_u32(self.message);
-            frame.put_u64(self.offset);
-            frame.put_u64(self.total);
-        } else {
-            frame.put_slice(&self.ordinary_header()?);
-        }
+        frame.put_slice(&self.header());
         frame.put_slice(&self.payload);
         Ok(frame.freeze())
     }
@@ -561,7 +515,7 @@ impl PartFrame {
     pub fn decode(mut frame: Bytes, max_frame_bytes: usize) -> Result<Self, FrameError> {
         match frame.first() {
             None => return Err(FrameError::Truncated),
-            Some(&Self::KIND | &Self::PAGED_KIND) => {}
+            Some(&Self::KIND) => {}
             Some(&other) => return Err(FrameError::UnknownKind(other)),
         }
         if frame.len() > max_frame_bytes {
@@ -570,42 +524,23 @@ impl PartFrame {
                 max: max_frame_bytes,
             });
         }
-        let paged = frame.first() == Some(&Self::PAGED_KIND);
-        let header_bytes = if paged {
-            Self::PAGED_HEADER_BYTES
-        } else {
-            Self::HEADER_BYTES
-        };
-        if frame.len() < header_bytes {
+        if frame.len() < Self::HEADER_BYTES {
             return Err(FrameError::Truncated);
         }
-        if frame.len() == header_bytes {
+        if frame.len() == Self::HEADER_BYTES {
             return Err(FrameError::Empty);
         }
         frame.advance(1);
         let message = frame.get_u32();
-        let offset = if paged {
-            frame.get_u64()
-        } else {
-            u64::from(frame.get_u32())
-        };
-        let total = if paged {
-            frame.get_u64()
-        } else {
-            u64::from(frame.get_u32())
-        };
+        let offset = frame.get_u32();
+        let total = frame.get_u32();
         let part = Self {
             message,
-            paged,
             offset,
             total,
             payload: frame,
         };
-        if part
-            .offset
-            .checked_add(part.payload.len() as u64)
-            .is_none_or(|end| end > total)
-        {
+        if part.end() > u64::from(total) {
             return Err(FrameError::Part("reaches past the end of its message"));
         }
         Ok(part)
@@ -680,9 +615,9 @@ mod tests {
     #[test]
     fn the_frames_of_a_handshake_read_and_write_as_the_protocol_has_them() {
         let frames = [
-            json!({ "t": "hello", "protocol": { "min": crate::version::PROTOCOL_VERSION, "max": crate::version::PROTOCOL_VERSION }, "nonce": "bm9uY2U",
+            json!({ "t": "hello", "protocol": { "min": 1, "max": 1 }, "nonce": "bm9uY2U",
                     "server_time": "2026-10-08T17:04:05.000Z", "gateway_id": "compose-gateway", "tls": "mutual" }),
-            json!({ "t": "auth", "machine_id": A, "protocol_version": crate::version::PROTOCOL_VERSION, "connector_version": "0.1.0",
+            json!({ "t": "auth", "machine_id": A, "protocol_version": 1, "connector_version": "0.1.0",
                     "platform": { "os": "linux", "arch": "x86_64" }, "roles": ["agent", "environment"],
                     "sent_at": "2026-10-08T17:04:05.120Z" }),
             json!({ "t": "ready", "session_id": B, "session_token": "t0k3n", "heartbeat_secs": 20,
@@ -721,9 +656,9 @@ mod tests {
     #[test]
     fn the_frames_of_commands_read_and_write_as_the_protocol_has_them() {
         let frames = [
-            json!({ "t": "cmd", "id": A, "k": "session.close", "key": B, "deadline": "2026-10-08T17:04:35.000Z", "authority_until": null,
+            json!({ "t": "cmd", "id": A, "k": "session.close", "key": B, "deadline": "2026-10-08T17:04:35.000Z",
                     "b": { "thread_id": B } }),
-            json!({ "t": "cmd_ack", "id": A, "key_phase": "queued" }),
+            json!({ "t": "cmd_ack", "id": A }),
             json!({ "t": "cmd_res", "id": A, "ok": true, "b": {} }),
             json!({ "t": "cmd_res", "id": A, "ok": false,
                     "err": { "code": "timeout", "detail": "the harness did not answer", "retryable": true } }),
@@ -815,7 +750,6 @@ mod tests {
         let stream = format!("session:{A}:{B}");
         let events: Vec<EvbEntry> = (0..5)
             .map(|place| EvbEntry {
-                native_opening_id: None,
                 seq: 40 + place,
                 at: "2026-10-08T17:04:05.000Z".parse().unwrap(),
                 kind: "item.delta".into(),
@@ -904,7 +838,6 @@ mod tests {
     #[test]
     fn a_part_of_a_large_message_is_written_with_its_place_in_front() {
         let part = PartFrame {
-            paged: false,
             message: 7,
             offset: 0x0102_0304,
             total: 0x0A0B_0C0D,
@@ -926,10 +859,9 @@ mod tests {
         let most = PartFrame::max_payload(MAX);
         assert_eq!(most, 262_131);
         let full = PartFrame {
-            paged: false,
             message: 1,
             offset: 0,
-            total: u64::try_from(most * 2).unwrap(),
+            total: u32::try_from(most * 2).unwrap(),
             payload: Bytes::from(vec![0u8; most]),
         };
         assert_eq!(full.encode(MAX).unwrap().len(), MAX);
@@ -944,7 +876,6 @@ mod tests {
         };
         assert!(matches!(none.encode(MAX), Err(FrameError::Empty)));
         let past = PartFrame {
-            paged: false,
             message: 1,
             offset: 10,
             total: 12,
@@ -983,37 +914,6 @@ mod tests {
             ByeCode::ProtocolError,
             "a part that cannot be what it says ends the session"
         );
-    }
-
-    #[test]
-    fn a_paged_value_keeps_offsets_and_lengths_past_four_gigabytes_without_larger_frames() {
-        let part = PartFrame {
-            message: 9,
-            paged: true,
-            offset: u64::from(u32::MAX) + 1,
-            total: u64::from(u32::MAX) + 5,
-            payload: Bytes::from_static(b"data"),
-        };
-        let encoded = part.encode(MAX).unwrap();
-        assert_eq!(encoded.len(), PartFrame::PAGED_HEADER_BYTES + 4);
-        assert_eq!(encoded[0], PartFrame::PAGED_KIND);
-        assert_eq!(PartFrame::decode(encoded, MAX).unwrap(), part);
-        assert!(matches!(
-            PartFrame {
-                paged: false,
-                ..part
-            }
-            .encode(MAX),
-            Err(FrameError::Part(_))
-        ));
-        let overflow = PartFrame {
-            message: 1,
-            paged: true,
-            offset: u64::MAX,
-            total: u64::MAX,
-            payload: Bytes::from_static(b"x"),
-        };
-        assert!(matches!(overflow.encode(MAX), Err(FrameError::Part(_))));
     }
 
     #[test]

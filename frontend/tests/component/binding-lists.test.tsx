@@ -4,15 +4,14 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { type AgentChoice, AgentChip, agentAfterProvider, agentChangedWords, agentChoicesOf, type ProviderChoice, providerAccess } from '@/features/composer/BindingLists';
-import { providerModelsOf, ProviderModelChip, type ProviderModels } from '@/features/composer/ProviderModelChip';
+import { ProviderModelChip, type ProviderModels } from '@/features/composer/ProviderModelChip';
 import type { BindingOptions, ModelOption, UserRef } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { MODEL_ESTIMATE } from '../doubles/fixtures';
-import { agent as bindingAgent, arrangement, options as bindingOptions, provider as bindingProvider } from '../unit/start-fixtures';
 import { show } from './support';
 
 vi.mock('@/features/access/AccessRequest', () => ({
-  AccessRequest: ({ objectId, missing }: { objectId: string; missing: readonly { permissions: string[]; options?: unknown }[] }) => <div role="group" aria-label="request" data-object={objectId} data-permissions={missing.flatMap((entry) => entry.permissions).join()} data-options={JSON.stringify(missing[0]?.options)} />,
+  AccessRequest: ({ objectId, missing }: { objectId: string; missing: readonly { permissions: string[] }[] }) => <div role="group" aria-label="request" data-object={objectId} data-permissions={missing.flatMap((entry) => entry.permissions).join()} />,
 }));
 afterEach(async () => { cleanup(); await setLocale('en'); });
 
@@ -66,30 +65,6 @@ it('chooses the model of another provider and hands back both', async () => {
   expect(onModel).toHaveBeenCalledWith(providers[1]?.provider, providers[1]?.models[0], expect.any(Function));
 });
 
-it.each(['en', 'zh-CN'] as const)('asks for a model excluded by its entry while retaining unavailable policy rows in %s', async (locale) => {
-  await setLocale(locale);
-  const onModel = vi.fn(), user = userEvent.setup();
-  chip([{ provider: choice('p0', 'Team key'), models: [model('Model 0'),
-    { ...model('Requested model'), allowed: false, reason: 'excluded_by_entry' },
-    { ...model('Policy model'), allowed: false, reason: 'excluded_by_policy' },
-  ] }], onModel);
-  const menu = await screen.findByRole('menu', { name: i18n.t('composer.model.chip') });
-  expect(within(menu).getByText(i18n.t('composer.pick.provider.ask'))).toBeVisible();
-  const requested = within(menu).getByRole('menuitemradio', { name: /^Requested model/ });
-  expect(requested).toBeEnabled();
-  expect(within(menu).getByText(i18n.t('composer.pick.provider.off'))).toBeVisible();
-  expect(within(menu).getByRole('menuitemradio', { name: /^Policy model/ })).toBeDisabled();
-  await user.click(requested);
-  expect(await screen.findByRole('group', { name: 'request' })).toHaveAttribute('data-options', JSON.stringify({ purposes: ['work'], models: ['Requested model-routing'] }));
-  expect(onModel).not.toHaveBeenCalled();
-});
-
-it.each(['excluded_by_entry', 'excluded_by_policy'] as const)('keeps the current model checked after it becomes %s', async (reason) => {
-  chip([{ provider: choice('p0', 'Team key'), models: [{ ...model('Model 0'), allowed: false, reason }, model('Other model')] }]);
-  const menu = await screen.findByRole('menu', { name: i18n.t('composer.model.chip') });
-  expect(within(menu).getByRole('menuitemradio', { name: /^Model 0/, checked: true })).toBeVisible();
-});
-
 const agent = (id: string, name: string, change: Partial<AgentChoice> = {}): AgentChoice => ({ id, name, fits: true, usable: true, reason: null, ...change });
 
 it('lists the four agents that work with the provider and nothing more', async () => {
@@ -111,29 +86,6 @@ it('greys the agents that do not work with the provider under a header that says
   expect(slow).toBeDisabled(); expect(slow.closest('li')).toHaveTextContent(i18n.t('composer.pick.agent.why.unreported'));
 });
 
-it('keeps the native missing executor reason on the shared agent row', async () => {
-  const detail = 'Executor Builder version 2 is missing from this environment.';
-  const options = bindingOptions({ providers: [bindingProvider('p1', { agents: [bindingAgent('a1', {
-    reason: 'executor_missing', arrangements: [{ ...arrangement('separated', 1, false, 'executor_missing'), detail }],
-  })] })] });
-  show(<AgentChip choices={agentChoicesOf(options, 'p1')} value="" name="" provider="Team key" onChoose={vi.fn()} open />);
-  const row = await screen.findByRole('menuitemradio', { name: /^Agent a1/ });
-  expect(row).toBeDisabled();
-  expect(row).toHaveAccessibleDescription(detail);
-});
-
-it('lets a person inspect why the sole current agent cannot run', async () => {
-  const options = bindingOptions({ providers: [bindingProvider('p1', { agents: [bindingAgent('a1', {
-    reason: 'executor_missing', arrangements: [{ ...arrangement('separated', 1, false, 'executor_missing'), detail: 'Executor Builder version 2 is missing.' }],
-  })] })] });
-  const user = userEvent.setup();
-  show(<AgentChip choices={agentChoicesOf(options, 'p1')} value="a1" name="Agent a1" provider="Team key" onChoose={vi.fn()} />);
-  await user.click(screen.getByRole('button', { name: 'Agent: Agent a1' }));
-  const row = await screen.findByRole('menuitemradio', { name: 'Agent a1' });
-  expect(row).toBeDisabled();
-  expect(row).toHaveAccessibleDescription('Executor Builder version 2 is missing.');
-});
-
 it('says why an agent that does not work with the provider is off where that is known, and says nothing where it is not', async () => {
   const choices = [agent('a0', 'Codex'), agent('a3', 'Claude Code'), agent('a1', 'Earlier agent', { fits: false, usable: false, reason: 'disabled' }), agent('a2', 'Other agent', { fits: false, usable: false })];
   show(<AgentChip choices={choices} value="a0" name="Codex" provider="OpenAI third" onChoose={vi.fn()} open />);
@@ -151,8 +103,8 @@ it('shows a provider that runs one agent only as that agent, chosen and not to b
 
 it('changes the agent with the provider when the agent does not work with it, and says so in one line', () => {
   const options = { providers: [
-    { provider: { id: 'p1', name: 'OpenAI third', address: 'a', status: 'ready' }, usable: true, reason: null, owner, models: [], agents: [{ agent: { id: 'codex', name: 'Codex' }, usable: true, reason: null, arrangements: [arrangement('separated', 1)] }] },
-    { provider: { id: 'p2', name: 'Claude plan', address: 'b', status: 'ready' }, usable: true, reason: null, owner, models: [], agents: [{ agent: { id: 'claude', name: 'Claude Code' }, usable: true, reason: null, arrangements: [arrangement('separated', 1)] }, { agent: { id: 'codex', name: 'Codex' }, usable: true, reason: null, arrangements: [arrangement('separated', 1)] }] },
+    { provider: { id: 'p1', name: 'OpenAI third', address: 'a', status: 'ready' }, usable: true, reason: null, owner, models: [], agents: [{ agent: { id: 'codex', name: 'Codex' }, usable: true, reason: null }] },
+    { provider: { id: 'p2', name: 'Claude plan', address: 'b', status: 'ready' }, usable: true, reason: null, owner, models: [], agents: [{ agent: { id: 'claude', name: 'Claude Code' }, usable: true, reason: null }, { agent: { id: 'codex', name: 'Codex' }, usable: true, reason: null }] },
   ] } as unknown as BindingOptions;
   // Codex works with both: it is kept. Claude Code works with the second only: going to the first changes the agent.
   expect(agentAfterProvider(agentChoicesOf(options, 'p2'), 'codex')).toMatchObject({ changed: false, agent: { id: 'codex' } });
@@ -173,71 +125,3 @@ it('sorts a provider into what the person can use, ask for, or cannot have', () 
   expect(providerAccess(choice('a', 'A', { usable: false, reason: 'provider_not_allowed' }))).toBe('off');
 });
 
-it.each(['en', 'zh-CN'] as const)('keeps the current model checked when its whole provider loses Use, is disabled or disappears in %s', async (locale) => {
-  await setLocale(locale);
-  const onModel = vi.fn();
-  const open = (providers: ProviderModels[]) => <ProviderModelChip what={i18n.t('composer.model.chip')} searchLabel={i18n.t('composer.model.find')} providers={providers} open
-    current={{ provider: 'kept', model: 'Known model-routing' }} name="Known model" onModel={onModel} />;
-  const view = show(open([{ provider: choice('kept', 'Known provider'), models: [model('Known model')] }]));
-  for (const providers of [
-    [{ provider: choice('kept', 'Known provider', { usable: false, reason: 'no_use' }), models: [model('Known model')] }],
-    [{ provider: choice('kept', 'Known provider', { status: 'disabled', usable: false }), models: [] }],
-    [],
-  ]) {
-    view.rerender(open(providers));
-    const menu = await screen.findByRole('menu', { name: i18n.t('composer.model.chip') });
-    const current = within(menu).getByRole('menuitemradio', { name: 'Known model', checked: true });
-    expect(current).toBeVisible(); expect(current).toBeDisabled();
-    expect(current.closest('li')).toHaveTextContent(providers.length === 0 ? i18n.t('providerOptions.unavailable')
-      : providers[0]?.provider.status === 'disabled' ? i18n.t('composer.pick.provider.why.disabled') : i18n.t('composer.pick.provider.why.noUse'));
-    expect(within(menu).getAllByRole('menuitemradio', { checked: true })).toHaveLength(1);
-    await userEvent.click(current);
-    expect(onModel).not.toHaveBeenCalled();
-  }
-});
-
-it('keeps a known current model under its provider while its choices load', async () => {
-  const onModel = vi.fn();
-  const provider = choice('known', 'Known provider');
-  const draw = (models: ModelOption[], pending: boolean) => <ProviderModelChip what={i18n.t('composer.model.chip')} searchLabel={i18n.t('composer.model.find')}
-    providers={[{ provider, models }]} current={{ provider: provider.id, model: 'Known model-routing' }} name="Known model" onModel={onModel} open pending={pending} />;
-  const view = show(draw([], true));
-  const menu = await screen.findByRole('menu', { name: i18n.t('composer.model.chip') });
-  const current = within(menu).getByRole('menuitemradio', { name: 'Known model', checked: true });
-  expect(current).toBeDisabled();
-  expect(current.closest('li')).toHaveTextContent(i18n.t('common.loading'));
-  expect(within(menu).queryByText(i18n.t('composer.pick.provider.off'))).not.toBeInTheDocument();
-  view.rerender(draw([model('Known model')], false));
-  expect(within(menu).getByRole('menuitemradio', { name: 'Known model', checked: true })).toBeEnabled();
-  expect(within(menu).queryByText(i18n.t('common.loading'))).not.toBeInTheDocument();
-  expect(onModel).not.toHaveBeenCalled();
-});
-
-it.each(['en', 'zh-CN'] as const)('keeps expired sign-in and missing-model providers distinct in the model picker (%s)', async (language) => {
-  await setLocale(language);
-  const subscription = (id: string, setup: NonNullable<ReturnType<typeof bindingProvider>['setup']>) => {
-    const row = bindingProvider(id, { models: [] });
-    return { ...row, provider: { ...row.provider, kind: 'subscription' as const, status: 'needs_setup' as const }, setup };
-  };
-  chip(providerModelsOf({ providers: [
-    subscription('expired', { reason: 'sign_in_lapsed', can_sign_in: true }),
-    subscription('shared', { reason: 'sign_in_lapsed', can_sign_in: false }),
-    subscription('empty', { reason: 'needs_model' }),
-  ] }));
-  const menu = await screen.findByRole('menu', { name: i18n.t('composer.model.chip') });
-  const expired = within(menu).getByRole('menuitemradio', { name: /^Provider expired/u });
-  expect(expired).toBeDisabled();
-  expect(expired).toHaveTextContent(i18n.t('providers.phrase.signInLapsed'));
-  const expiredRow = expired.closest('li');
-  if (expiredRow === null) throw new Error('The expired provider needs its own row');
-  const link = within(expiredRow).getByRole('link', { name: i18n.t('resources.act.signInAgain') });
-  expect(link.getAttribute('href')).toContain('/resources/providers/expired');
-  expect(link.getAttribute('href')).toContain('tab=key');
-  const shared = within(menu).getByRole('menuitemradio', { name: /^Provider shared/u });
-  const sharedRow = shared.closest('li');
-  if (sharedRow === null) throw new Error('The shared provider needs its own row');
-  expect(shared).toHaveTextContent(i18n.t('providers.phrase.signInLapsed'));
-  expect(within(sharedRow).queryByRole('link')).not.toBeInTheDocument();
-  const empty = within(menu).getByRole('menuitemradio', { name: /^Provider empty/u });
-  expect(empty).toHaveTextContent(i18n.t('providers.phrase.needsModel'));
-});

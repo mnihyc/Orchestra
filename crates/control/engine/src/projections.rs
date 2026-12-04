@@ -297,8 +297,6 @@ pub async fn keep_item_text(
     status: &str,
     text: Option<&str>,
 ) -> Result<(), EngineError> {
-    // Fresh native snapshots use the same canonical public source as the item writer.
-    let payload = threads::storable_item_payload(payload).0;
     rows::put_item_texts(
         conn,
         &json!([{"id":id,"payload":payload,"status":status,"text":text}]),

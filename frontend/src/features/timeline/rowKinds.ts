@@ -1,18 +1,16 @@
 /** What each item of a thread is to the person reading it: part of the conversation, the agent's work, or the program's own state.
  *
  * The conversation is what people and the agent say to each other, a question or an approval that waits for a person,
- * an error, a retry notice, the compaction of the conversation, a model that was changed, and a word of the program that
- * contradicts what the person chose; it stands where it was made. The work is what the agent did in a turn: tool calls,
- * file changes, plans, reasoning, sub-agents and the approvals that have been decided; in Normal reading it is drawn as the
- * one group of its turn. Diagnostics are the harness's own state: its session status, MCP server status, collaboration
- * mode and instructions, what it merely echoes back after a person chose it, notices that apply to future turns, events
- * nobody has taught Orch to read and connection notes. Diagnostics are kept as they were and drawn only in Diagnostics
- * reading.
+ * an error, and a word of the program that contradicts what the person chose. The work is what the agent did in a
+ * turn: tool calls, file changes, plans, reasoning, sub-agents and compaction. Diagnostics are the harness's own state:
+ * its session status, MCP server status, collaboration mode and instructions, what it merely echoes back after a
+ * person chose it, notices that apply to future turns, events nobody has taught Orch to read and connection notes.
+ * Diagnostics are kept as they were and drawn only where the reader asked for them; the other two kinds are drawn by
+ * the depth of the reading.
  *
  * The kind is decided here, from the item alone, so that it can be tested by listing every kind of notice.
  */
 import type { Item } from '@/generated/api-types';
-import type { WorkDetail } from './rows';
 
 export type RowKind = 'conversation' | 'work' | 'diagnostics';
 
@@ -34,11 +32,8 @@ export function harnessReportKind(report: HarnessReport): RowKind {
   if (report.diverged) return 'conversation';
   const value = record(report.value);
   switch (report.change) {
-    case 'warning':
-    case 'turn_diff_unavailable':
-      return 'conversation';
     case 'context_compaction':
-      return 'conversation';
+      return 'work';
     case 'mcp_startup':
       return value.status === 'failed' ? 'conversation' : 'diagnostics';
     case 'managed_settings_readback':
@@ -62,6 +57,7 @@ export function markerKind(payload: MarkerItem['payload']): RowKind {
   switch (payload.marker) {
     case 'harness_changed':
       return harnessReportKind(payload.data);
+    case 'compacted':
     case 'orch_context':
       return 'work';
     default:
@@ -89,12 +85,6 @@ export function rowKind(item: Item): RowKind {
     case 'marker':
       return markerKind(item.payload);
   }
-}
-
-/** An actionable report, compaction or model change stays in the conversation when ordinary lifecycle history is hidden. */
-export function inlineMarker(item: Item): boolean {
-  return item.kind === 'marker' && (item.payload.marker === 'compacted' || item.payload.marker === 'model_changed'
-    || item.payload.marker === 'harness_changed' && harnessReportKind(item.payload.data) === 'conversation');
 }
 
 /** Reports and their paired notices share a turn, change and named server or setting. */
@@ -128,20 +118,20 @@ export function noticeKey(item: Item): string | null {
 }
 
 interface Reading {
-  detail?: WorkDetail;
+  diagnostics?: boolean;
   hideHistory?: boolean;
   revealed?: ReadonlySet<string>;
 }
 
 /** Lifecycle history follows its switch; work, actionable reports and aside destinations keep their own rules. */
 function ordinaryHistory(item: Item): boolean {
-  return item.kind === 'marker' && !inlineMarker(item) && !['harness_changed', 'orch_context', 'background_wake', 'side_started', 'side_closed'].includes(item.payload.marker);
+  return item.kind === 'marker' && !['harness_changed', 'orch_context', 'background_wake', 'side_started', 'side_closed'].includes(item.payload.marker);
 }
 
 /** Every conversation surface uses the same visibility, report pairing and completed-answer rule. */
 export function hiddenConversationItems(order: readonly string[], items: ReadonlyMap<string, Item>, reading: Reading): ReadonlySet<string> {
   const hidden = new Set<string>();
-  if (reading.detail !== 'diagnostics') {
+  if (reading.diagnostics !== true) {
     const told = new Set<string>();
     const inStream = (item: Item, key: string): string => JSON.stringify([item.thread_id, item.stream, key]);
     for (const id of order) {
@@ -155,28 +145,16 @@ export function hiddenConversationItems(order: readonly string[], items: Readonl
       const key = noticeKey(item);
       if (rowKind(item) === 'diagnostics' || key !== null && told.has(inStream(item, key))) hidden.add(id);
     }
-    // A wake's instruction to the agent (which background work finished and where its output is kept) is the agent's:
-    // the marker of the wake tells the person, so the instruction stands only in Diagnostics.
-    const woken = new Set<string>();
-    for (const id of order) {
+    // Only a completed final can replace completed commentary. A retry's equal commentary and
+    // a growing partial answer retain their chronology; Diagnostics keeps every native message.
+    const finals = new Set<string>();
+    for (let at = order.length - 1; at >= 0; at--) {
+      const id = order[at] ?? '';
       const item = items.get(id);
-      if (item?.kind === 'marker' && item.payload.marker === 'background_wake' && item.payload.data.admitted) woken.add(item.payload.data.input_id);
-    }
-    if (woken.size > 0) for (const id of order) {
-      const item = items.get(id);
-      if (item?.kind === 'user_message' && item.payload.source === 'system' && item.payload.input_id !== null && woken.has(item.payload.input_id)) hidden.add(id);
-    }
-    // Only exact adjacent completed commentary/final echoes stand once. Intervening native work
-    // and meaningful whitespace keep reports distinct; Diagnostics keeps every original message.
-    for (let at = 1; at < order.length; at++) {
-      const earlier = items.get(order[at - 1] ?? '');
-      const later = items.get(order[at] ?? '');
-      if (earlier?.kind !== 'agent_message' || later?.kind !== 'agent_message'
-        || earlier.status !== 'completed' || later.status !== 'completed'
-        || earlier.thread_id !== later.thread_id || earlier.turn_id === null || earlier.turn_id !== later.turn_id
-        || earlier.stream !== later.stream || earlier.payload.phase !== 'commentary' || later.payload.phase !== 'final') continue;
-      const said = earlier.payload.text;
-      if (said.trim().length > 0 && said === later.payload.text) hidden.add(earlier.id);
+      if (item?.kind !== 'agent_message' || item.turn_id === null || item.status !== 'completed' || item.payload.text.trim().length === 0) continue;
+      const key = JSON.stringify([item.thread_id, item.turn_id, item.stream, item.payload.text]);
+      if (item.payload.phase === 'commentary' && finals.has(key)) hidden.add(id);
+      if (item.payload.phase === 'final') finals.add(key);
     }
   }
   if (reading.hideHistory === true) for (const id of order) {

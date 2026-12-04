@@ -4,11 +4,6 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as NodesApi from '@/api/nodes';
-import { SettingRow } from '@/features/settings/SettingRow';
-import { withGroup } from '@/features/settings/settingsModel';
-import type { ResolvedSetting } from '@/generated/api-types';
-import { SETTINGS_REGISTRY } from '@/generated/settings-registry';
-import { i18n } from '@/i18n';
 import { NavigationOrderChoice } from '@/features/settings/NavigationOrderChoice';
 import { treeWriter } from '@/realtime/stores/tree';
 import { treeNode } from '../doubles/tree-node';
@@ -118,26 +113,5 @@ it('keeps the raw value one press away', async () => {
   await user.click(screen.getByRole('button', { name: 'Edit as JSON' }));
   expect(screen.getByRole('textbox')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Use the form' }));
-  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-});
-
-
-it.each(['read-only', 'locked'] as const)('shows custom navigation order by place names in a %s setting row', async (state) => {
-  const def = SETTINGS_REGISTRY.find((entry) => entry.key === 'navigation.order');
-  if (def === undefined) throw new Error('The registry must declare navigation order.');
-  treeWriter.apply('org', [], 2, [
-    { id: 'concealed-parent', name: 'Private group', kind: 'project', parent_id: 'org', owner: null, content_hidden: true, private: true },
-    { id: 'hidden-child', name: 'Private topic', kind: 'topic', parent_id: 'concealed-parent', owner: null, content_hidden: true, private: true },
-  ]);
-  const value = { by: 'custom', custom: { org: ['proj-b', 'proj-a', 'missing-place'], 'concealed-parent': ['hidden-child'] } };
-  const setting: ResolvedSetting = { key: def.key, value, own: null, source: { scope: 'org', node: null }, writable: state === 'locked', parts: [],
-    locked_by: state === 'locked' ? { scope: 'system', node: null } : null };
-  const view = show(<ul><SettingRow def={withGroup(def)} setting={setting} target={target} place={{ name: 'Acme', kind: 'org', owner: null, access: null }} /></ul>);
-  expect(await screen.findByText('Acme', { selector: 'span' })).toBeVisible();
-  expect(screen.getByText('Beta')).toBeVisible();
-  expect(screen.getByText('Alpha')).toBeVisible();
-  expect(screen.getByText('No longer exists')).toBeVisible();
-  expect(screen.getAllByText(i18n.t('access.place.hidden'))).toHaveLength(2);
-  for (const id of ['proj-b', 'proj-a', 'missing-place', 'concealed-parent', 'hidden-child']) expect(view.container).not.toHaveTextContent(id);
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
 });

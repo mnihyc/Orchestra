@@ -370,7 +370,7 @@ fn upgrade(
         return problem(
             StatusCode::BAD_REQUEST,
             "request.invalid",
-            &format!("the subprotocol {protocol} is required"),
+            "the subprotocol orch-link.v1 is required",
         );
     }
     if kind == Kind::Pinned && tls.client_certificate.is_none() {

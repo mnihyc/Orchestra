@@ -95,17 +95,15 @@ it('normal resource reuse preserves peers while new/beside clones the exact nati
   expect(findTab(state().layout, other!)).not.toBeNull();
 });
 
-it.each([1, 2, 3])('rejects obsolete layout version %s instead of importing its replaced shape', (version) => {
-  expect(parse(JSON.stringify({ ...state().layout, version }))).toBeNull();
-});
-
-it('promotes current main results without replacing identity, group selection or locator', () => {
+it.each([1, 2, 3])('migrates every valid main result in layout version %s without replacing identity, group selection or locator', (version) => {
   const one = makeTab('search-result', { kind: 'thread', id: 'thread-a', continuation: 'history-b', prompt: 'input-b', anchor: 'actual-item-b' });
   const document = makeTab('search-result', { kind: 'document', id: 'document-a', anchor: 'block-a', version: '7' });
   const chat = makeTab('search-result', { kind: 'chat', id: 'chat-a', anchor: 'message-a' });
   const placeChat = makeTab('search-result', { kind: 'place-chat', id: 'place-a', anchor: 'message-b' });
   const group = makeGroup([one, document, chat, placeChat], document.id);
-  const loaded = parse(JSON.stringify({ ...state().layout, main: group }));
+  const value = { ...state().layout, version, main: group };
+  const legacy = version === 1 ? { ...value, left: { open: false, size: 220, group: makeGroup() }, right: { open: false, size: 320, group: makeGroup() } } : value;
+  const loaded = parse(JSON.stringify(legacy));
   expect(loaded).not.toBeNull();
   expect(findTab(loaded!, document.id)?.group.id).toBe(group.id);
   expect(findTab(loaded!, document.id)?.group.active).toBe(document.id);

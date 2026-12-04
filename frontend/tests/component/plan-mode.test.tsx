@@ -22,12 +22,12 @@ vi.mock('@/api/approvals', async (original) => ({
   ...await original<typeof ApprovalsApi>(), decideApproval: answer,
 }));
 
-vi.mock('@/features/change/target', async (loadOriginal) => ({ ...await loadOriginal<object>(), openChange: vi.fn() }));
+vi.mock('@/features/change/target', () => ({ openChange: vi.fn() }));
 vi.mock('@/features/composer/ModelEffort', () => ({ ModelEffort: () => <button>Model and effort</button> }));
 vi.mock('@/features/composer/ApprovalMode', () => ({ ApprovalModePicker: () => <button>Approval mode</button>, ConfinementPicker: () => <button>Sandbox</button> }));
 vi.mock('@/features/usage/context/ContextRing', () => ({ ContextRing: () => <button>Context breakdown</button> }));
 
-const thread = { id: 'thread-plan', name: 'Plan the fix', archived: false, state: 'idle', side_of: null, lock: null, environment: null, directory: '',
+const thread = { id: 'thread-plan', name: 'Plan the fix', archived: false, state: 'idle', side_of: null, lock: null,
   owner: { display_name: 'Ada' }, binding: { agent: { id: 'agent', name: 'Scripted agent' }, provider: { id: 'provider', name: 'Team subscription' }, plan_mode: true },
   access: { permissions: ['thread.view', 'thread.manage', 'thread.interact'] },
 } as unknown as Thread;
@@ -133,15 +133,4 @@ it('keeps the Plan switch unchanged after a refused answer and displays the reas
   await userEvent.click(screen.getByRole('button', { name: 'Confirm' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('approvals.answerMismatch'));
   expect(useComposerStore.getState().planning['thread-plan']).toBe(true);
-});
-
-it.each([['en', 'First message default'], ['zh-CN', '首条消息默认']] as const)('names the first-message Plan default even when that default is off (%s)', async (locale, words) => {
-  await setLocale(locale);
-  const changed = vi.fn();
-  show(<PlanSwitch on={false} defaulted onChange={changed} />);
-  expect(screen.getByText(words, { exact: true })).toBeVisible();
-  const control = screen.getByRole('button', { name: i18n.t('composer.plan.label') });
-  expect(control).toHaveAttribute('aria-pressed', 'false');
-  await userEvent.click(control);
-  expect(changed).toHaveBeenCalledExactlyOnceWith(true);
 });

@@ -32,10 +32,6 @@ pub(super) struct Prepared {
 }
 
 impl Prepared {
-    pub(super) fn homes(&self) -> impl Iterator<Item = Id> + '_ {
-        self.rows.values().filter_map(|row| row.home_id)
-    }
-
     /// Only protected references actually returned join the final inventory source footprint.
     pub(super) fn returned_origins(&self) -> impl Iterator<Item = Id> + '_ {
         self.origins.keys().copied()

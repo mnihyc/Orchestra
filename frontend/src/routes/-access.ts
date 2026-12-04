@@ -8,7 +8,7 @@
 import { redirect } from '@tanstack/react-router';
 import { QueryObserver } from '@tanstack/react-query';
 
-import { metaKey, signOut } from '@/api/auth';
+import { signOut } from '@/api/auth';
 import { admissionMetaQuery } from '@/shell/admission';
 import { client } from '@/api/client';
 import { queryClient } from '@/api/query';
@@ -97,10 +97,7 @@ async function admissionFacts(): Promise<{ meta: Meta | null; signedIn: boolean 
   const unsubscribe = reader.subscribe(() => undefined);
   let released = false;
   const release = () => { if (!released) { released = true; unsubscribe(); } };
-  // This observer already owns the route's cancellable lifetime. An additional imperative lease
-  // would outlive a failed restoration and retain a read that no remaining frame needs.
-  const query = reader.getCurrentQuery();
-  const meta = query.state.data === undefined ? query.fetch() : Promise.resolve(query.state.data);
+  const meta = queryClient.query({ ...admissionMetaQuery, staleTime: 'static' });
   const read = { settled: false };
   void meta.then(() => { read.settled = true; }, () => { read.settled = true; });
   let signedIn: boolean;
@@ -125,10 +122,7 @@ async function admissionFacts(): Promise<{ meta: Meta | null; signedIn: boolean 
  * enter. A failure to ask is thrown as it is, and the root route shows it with a way to try again.
  */
 export async function admit(visit: Visit): Promise<void> {
-  // A public form can be used with its actual policy while the private cookie is being checked.
-  const delivered = visit.needs === 'signed_out' && /^\/login\/?$/.test(visit.pathname) && client.session.getState().status === 'unknown'
-    ? queryClient.getQueryData<Meta>(metaKey) : undefined;
-  const { meta, signedIn } = delivered?.may_create_org === false ? { meta: delivered, signedIn: false } : await admissionFacts();
+  const { meta, signedIn } = await admissionFacts();
   if (meta !== null) setSystemName(meta.name);
 
   // A system with no user has one screen, and everything leads to it.

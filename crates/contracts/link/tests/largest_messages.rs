@@ -1,29 +1,58 @@
-//! Every command has an executable carriage decision for both its request and its answer.
+//! The largest message of every kind of command, the body the system sends and the answer it receives.
 //!
-//! Fixed shapes are checked against the actual schemas. Growing shapes use the transport's
-//! byte admission, proved with serialized boundary frames instead of assumptions about the
-//! length of names, paths, identifier lists or setup data. Kinds that need more than one
-//! message are listed explicitly and bound to the production paging policy.
+//! Each kind is decided in [`largest`], a `match` without a wildcard, so that a kind added to the catalogue
+//! without a decision does not build. A decision is one of: nothing in the message can grow; what grows is names
+//! or the description of one setup; what grows is capped by a constant, and the cap is less than half of a message
+//! of the default; the program that makes the message cuts it to what the session carries; or the message can grow
+//! past the default, and the kind says in what case. A case that is open is refused where it is sent, with its
+//! size and the setting (`large_messages` of the link proves it), and is listed here so that none is found by
+//! meeting it.
+//!
+//! Sizes are the written bytes of the bound, taking a name, a path or a line as it is written: the escapes that
+//! JSON puts before control characters are not counted, because a name or a line made of them is not a use of the
+//! product.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
     reason = "a test fails by panicking"
 )]
 
-use orch_link_contract::commands::{Cmd, CmdRes, Command, CommandKind, CommandResult};
-use orch_link_contract::frames::{self, Frame, FrameError};
+use orch_api_contract::common::MAX_JSON_BYTES;
+use orch_api_contract::native::PAGE_BYTES;
+use orch_api_contract::threads::INPUT_TEXT_MAX_CHARS;
+use orch_api_contract::workspace::{
+    FILE_MATCH_TEXT_CHARS, FILE_SEARCH_LIMIT_MAX, GIT_DIFF_MAX_BYTES,
+};
+use orch_driver_contract::sources::DOCKERFILE_MAX_BYTES;
+use orch_link_contract::commands::{Command, CommandKind, CommandResult};
 use orch_link_contract::version::Limits;
-use orch_types::new_id;
-use serde_json::{Value, json};
+use orch_provider_contract::limits::REPORT_MAX_BYTES;
+use serde_json::Value;
 
-/// The mechanism whose executable contract the guard checks.
+/// What decides how large the largest message of a kind is.
 enum Largest {
-    /// Only identifiers, numbers, flags, enumerations and moments; schemas must prove it.
+    /// Identifiers, numbers, flags, enumerations and moments only: nothing in it can grow.
     ByType,
-    /// The exact serialized bytes are admitted by the transport; no name or row count is a byte bound.
-    Checked,
-    /// The logical value spans message allowances through the existing parts transport.
-    Paged(&'static str),
+    /// Text that is a name, a path, an address, a reference, a version or a line of words, and short lists of
+    /// them: kilobytes.
+    Names,
+    /// A list of identifiers, forty bytes each: some four hundred thousand of them pass the default.
+    Ids,
+    /// The description of one thing that is set up or changed (a session, a unit, an environment, a tool server,
+    /// the parameters of a model): records made from the settings a person chose and from the catalogue, tens to
+    /// hundreds of kilobytes.
+    Setup,
+    /// A constant caps what grows: `bytes` is the product the cap allows, which must be less than half of a
+    /// message, the rest being names and setup.
+    Capped { bytes: usize, by: &'static str },
+    /// The program that makes the message cuts it to what the session carries.
+    Trimmed(&'static str),
+    /// It can pass the default, in the case the text says.
+    Open(&'static str),
+}
+
+fn bytes_of(figure: i64) -> usize {
+    usize::try_from(figure).unwrap()
 }
 
 fn largest(kind: CommandKind) -> Largest {
@@ -53,15 +82,14 @@ fn largest(kind: CommandKind) -> Largest {
         | K::ProcResumeOwned
         | K::WatchSet
         | K::NodeRuntimeStart
+        | K::NodeRuntimeStop
         | K::NodeKeepEstimate
         | K::PortClose => Largest::ByType,
         K::MachineProbe
         | K::MachineUpdateNow
-        | K::NodeServerUpdate
         | K::MachinePolicySet
         | K::MachinePrograms
         | K::MachineRolesSet
-        | K::MachineGatewaySet
         | K::UnitAfterUp
         | K::PtyOpen
         | K::ScreenLook
@@ -96,7 +124,6 @@ fn largest(kind: CommandKind) -> Largest {
         | K::FsSnapshot
         | K::FsMeasure
         | K::FsMaterialize
-        | K::FsMaterializeIfAbsent
         | K::GitPrepare
         | K::GitPrepareCleanup
         | K::GitWorktree
@@ -111,6 +138,7 @@ fn largest(kind: CommandKind) -> Largest {
         | K::FsDataExport
         | K::FsDataImport
         | K::FsRestore
+        | K::WorkspaceObserve
         | K::NodeResourcesInspect
         | K::NodeResourcesRemove
         | K::NodeKeepFiles
@@ -133,22 +161,8 @@ fn largest(kind: CommandKind) -> Largest {
         | K::NodeToolConformance
         | K::NodeSkillFetch
         | K::HostPorts
-        | K::PortPublish => Largest::Checked,
-        K::NodeRuntimeStop => Largest::Paged(
-            "an absent runtime reports each original opening it has confirmed closed; their identities can span transport parts",
-        ),
-        K::PtyStatus
-        | K::FsRecordPrune
-        | K::NodeKeptSweep
-        | K::ProviderRelay
-        | K::FsRelayDescribe
-        | K::FsRelaySend
-        | K::FsRelayPrepare
-        | K::FsRelayReceive
-        | K::FsRelayVerify
-        | K::FsRelayCommit
-        | K::FsRelayAbort
-        | K::FsRelayArchiveRead => Largest::Checked,
+        | K::PortPublish => Largest::Names,
+        K::PtyStatus | K::FsRecordPrune | K::NodeKeptSweep => Largest::Ids,
         K::AgentStart
         | K::SessionOpen
         | K::SessionPrefixOpen
@@ -164,7 +178,6 @@ fn largest(kind: CommandKind) -> Largest {
         | K::McpRestart
         | K::McpImport
         | K::NodeRuntimeCreate
-        | K::NodeProgramAdmit
         | K::NodeRuntimeRemove
         | K::NodeNetworkApply
         | K::NodeMountsApply
@@ -172,157 +185,136 @@ fn largest(kind: CommandKind) -> Largest {
         | K::NodeResourcesApply
         | K::NodeRuntimeVolumesMeasure
         | K::NodeRuntimeVolumesExport
-        | K::NodeProbe => Largest::Checked,
-        K::GitDiff => Largest::Checked,
-        K::FsSearch => Largest::Checked,
-        K::TurnStart => Largest::Checked,
-        K::TurnSteer => Largest::Checked,
-        K::TurnStartFenced => Largest::Checked,
-        K::ProviderRefresh => Largest::Checked,
-        K::ProviderResetConsume => Largest::Checked,
-        K::ProviderDiscoverModels => Largest::Checked,
-        K::LeaseOpen => Largest::Checked,
-        K::SessionBackground => Largest::Checked,
-        K::NodeImageEnsure => Largest::Checked,
-        K::NodeTemplateImport => Largest::Checked,
-        K::LeaseClose => Largest::Checked,
-        K::AgentDiscoverSessions => Largest::Paged(
+        | K::NodeProbe => Largest::Setup,
+        K::GitDiff => Largest::Capped {
+            bytes: bytes_of(GIT_DIFF_MAX_BYTES),
+            by: "the text of a diff is cut at GIT_DIFF_MAX_BYTES",
+        },
+        K::FsSearch => Largest::Capped {
+            bytes: FILE_SEARCH_LIMIT_MAX as usize
+                * (4_096 + FILE_MATCH_TEXT_CHARS as usize * 4 + 256),
+            by: "at most FILE_SEARCH_LIMIT_MAX matches, each a path of at most 4,096 bytes and a line cut to FILE_MATCH_TEXT_CHARS characters",
+        },
+        K::TurnStart => Largest::Capped {
+            bytes: INPUT_TEXT_MAX_CHARS as usize * 4,
+            by: "the text of an input is at most INPUT_TEXT_MAX_CHARS characters, of at most four bytes each; the rest of the body is a setup",
+        },
+        K::TurnSteer => Largest::Capped {
+            bytes: INPUT_TEXT_MAX_CHARS as usize * 4,
+            by: "the text of an input is at most INPUT_TEXT_MAX_CHARS characters, of at most four bytes each",
+        },
+        K::TurnStartFenced => Largest::Capped {
+            bytes: INPUT_TEXT_MAX_CHARS as usize * 4,
+            by: "the text of an input is at most INPUT_TEXT_MAX_CHARS characters, of at most four bytes each; the rest of the body is a setup",
+        },
+        K::ProviderRefresh => Largest::Capped {
+            bytes: 2 * REPORT_MAX_BYTES,
+            by: "what a source reports is refused above REPORT_MAX_BYTES, and it is written once as read and once as kept",
+        },
+        K::ProviderResetConsume => Largest::Capped {
+            bytes: 2 * REPORT_MAX_BYTES,
+            by: "what a source reports is refused above REPORT_MAX_BYTES, and it is written once as read and once as kept",
+        },
+        K::ProviderDiscoverModels => Largest::Capped {
+            bytes: 2 * REPORT_MAX_BYTES,
+            by: "a models list is refused above REPORT_MAX_BYTES, and it is written once as read and once as kept",
+        },
+        K::LeaseOpen => Largest::Capped {
+            bytes: 2 * REPORT_MAX_BYTES,
+            by: "it carries the parameters of the models a list of at most REPORT_MAX_BYTES holds, with what the catalogue adds once more",
+        },
+        K::SessionBackground => Largest::Capped {
+            bytes: PAGE_BYTES,
+            by: "a page of the roster is cut at PAGE_BYTES",
+        },
+        K::NodeImageEnsure => Largest::Capped {
+            bytes: DOCKERFILE_MAX_BYTES,
+            by: "the Dockerfile of an image is at most DOCKERFILE_MAX_BYTES; the rest of the specification is names",
+        },
+        K::NodeTemplateImport => Largest::Capped {
+            bytes: 2 * MAX_JSON_BYTES,
+            by: "what a person gives is one request of at most MAX_JSON_BYTES, and the proposed specification is made from it",
+        },
+        K::LeaseClose => Largest::Trimmed(
+            "the connector keeps the usage groups that fit a message of the session it answers on and the exact totals (`fitting_close_groups`)",
+        ),
+        K::AgentDiscoverSessions => Largest::Open(
             "one row of about 300 bytes for each conversation a harness holds on the machine: a harness that holds some fifty thousand passes the default",
         ),
-        K::AgentHistoryManage => Largest::Paged(
+        K::AgentHistoryManage => Largest::Open(
             "one source in the body and one fact in the answer for each native session a person chose to measure or remove: tens of thousands of sessions pass the default",
         ),
-        K::AgentHistoryHomeCleanup => Largest::Paged(
+        K::AgentHistoryHomeCleanup => Largest::Open(
             "one row for each leftover directory of a closed home: tens of thousands of directories pass the default",
         ),
-        K::OrchToolResult => Largest::Paged(
-            "a system tool answer follows its chosen byte budget through tool_answers::fits; transport parts retain the logical result above one message allowance",
+        K::OrchToolResult => Largest::Open(
+            "the answer of one of the system's own tools: the tools that can make a long one cut it with `tool_answers::fits`, at 40,000 bytes at most, and one that does not is as long as it makes it",
         ),
-        K::ProviderComplete => Largest::Paged(
+        K::ProviderComplete => Largest::Open(
             "the text a model is asked to read grows with its context window: a window of some four million tokens passes the default (a million tokens is about four megabytes)",
         ),
-        K::ProviderGenerate => Largest::Paged(
+        K::ProviderGenerate => Largest::Open(
             "the whole dialogue of one step grows with the model's context window: a window of some four million tokens passes the default (a million tokens is about four megabytes)",
         ),
-        K::ProviderService => Largest::Paged(
+        K::ProviderService => Largest::Open(
             "a request carries its images inline: an image of some twelve megabytes, written as base64, passes the default",
         ),
-        K::ProviderEmbed => Largest::Paged(
+        K::ProviderEmbed => Largest::Open(
             "the answer holds one vector, about sixteen kilobytes for three thousand numbers, for each text of a batch: a batch of some one thousand texts passes the default",
         ),
-        K::MachineDirectoryList => Largest::Paged(
-            "one directory level keeps its captured count/byte window; native continuation and transport parts preserve larger configured pages",
+        K::FsList => Largest::Open(
+            "at most FS_LIST_MAX_ENTRIES (5,000) entries, each with a name, a path and a link target: entries of more than about 3,300 bytes each pass the default",
         ),
-        K::FsList => Largest::Paged(
-            "directory metadata keeps its serialized byte window and retained cursor; transport parts carry the logical command and result when required",
+        K::FsArchiveList => Largest::Open(
+            "at most ARCHIVE_LIST_LIMIT_MAX (5,000) entries, each a path: paths of more than about 3,300 bytes pass the default",
         ),
-        K::FsArchiveList => Largest::Paged(
-            "archive members keep their chosen byte window and the same reader across cursors; transport parts carry the logical command and result when required",
+        K::FsRestorePlan => Largest::Open(
+            "one row of about 200 bytes for every path a restore changes (a snapshot holds up to SNAPSHOT_MAX_ENTRIES, 250,000): a restore that changes some eighty thousand paths passes the default; the whole plan is kept beside the session as `plan_blob`",
         ),
-        K::WorkspaceObserve => Largest::Paged(
-            "one path per distinct journal change, including enough long paths to span message allowances; parts retain the complete observation",
-        ),
-        K::FsRestorePlan => Largest::Paged(
-            "one row for each changed restore path; large plans span the transport allowance and the complete plan remains in the content store",
-        ),
-        K::GitStatus => Largest::Paged(
+        K::GitStatus => Largest::Open(
             "at most STATUS_MAX_CHANGES (20,000) changes, each with a path: paths averaging more than about 800 bytes pass the default",
         ),
-        K::GitCommit => Largest::Paged(
+        K::GitCommit => Largest::Open(
             "one path for each change a person selected, of the at most 20,000 a status lists: paths averaging more than about 800 bytes pass the default",
         ),
-        K::GitPush => Largest::Paged(
+        K::GitPush => Largest::Open(
             "the answer holds the status of the repository, which lists at most 20,000 changes: paths averaging more than about 800 bytes pass the default",
         ),
-        K::ProcList => Largest::Paged(
+        K::ProcList => Largest::Open(
             "one row of about 400 bytes for each process of the environment: some forty thousand processes pass the default",
         ),
-        K::NodeResourcesList => Largest::Paged(
+        K::NodeResourcesList => Largest::Open(
             "one row for each object the installation owns on a host, with what depends on it: a host with some tens of thousands of objects passes the default",
         ),
     }
 }
 
-/// The same byte encoder is used by the session queue and command-result fitting. The payload
-/// fills the exact remaining wire allowance, including the envelope and JSON escaping.
-fn assert_byte_boundary(
-    mut frame: Frame,
-    limit: usize,
-    payload: impl Fn(&mut Frame) -> &mut Value,
-) {
-    let overhead = frames::encode(&frame, usize::MAX).unwrap().len();
-    *payload(&mut frame) = json!("x".repeat(limit - overhead));
-    assert_eq!(frames::encode(&frame, limit).unwrap().len(), limit);
-    let Value::String(text) = payload(&mut frame) else {
-        panic!("the boundary payload is text")
-    };
-    text.push('x');
-    assert!(
-        matches!(frames::encode(&frame, limit), Err(FrameError::TooLarge { bytes, max })
-        if bytes == limit + 1 && max == limit)
-    );
-}
-
 #[test]
-fn every_growing_kind_is_checked_at_the_exact_serialized_byte_boundary() {
+fn every_kind_of_command_fits_a_message_of_the_default_or_says_in_what_case_it_does_not() {
     let limit = Limits::default().message_bytes();
+    let mut open = Vec::new();
     for kind in CommandKind::ALL {
-        if !matches!(largest(*kind), Largest::Checked) {
-            continue;
-        }
-        // Cmd accepts neutral JSON until the catalogue decodes it; transport admission must
-        // account for every byte even if a body is later refused for a different reason.
-        let request = Frame::Cmd(Cmd {
-            native_target: None,
-            authority_until: None,
-            native_members: None,
-            native_revision: None,
-            id: new_id(),
-            kind: kind.as_str().into(),
-            key: None,
-            deadline: "2026-11-14T12:00:00.000Z".parse().unwrap(),
-            body: json!(""),
-        });
-        assert_byte_boundary(request, limit, |frame| {
-            let Frame::Cmd(cmd) = frame else {
-                panic!("a command")
-            };
-            &mut cmd.body
-        });
-        let reply = Frame::CmdRes(CmdRes::ok(new_id(), &"").unwrap());
-        assert_byte_boundary(reply, limit, |frame| {
-            let Frame::CmdRes(result) = frame else {
-                panic!("a command reply")
-            };
-            result.outcome.as_mut().unwrap()
-        });
-    }
-}
-
-#[test]
-fn every_kind_has_an_executable_carriage_decision_and_the_paged_kinds_are_named() {
-    let paged: Vec<_> = CommandKind::ALL
-        .iter()
-        .filter_map(|kind| {
-            let decision = largest(*kind);
-            assert_eq!(
-                kind.is_paged(),
-                matches!(decision, Largest::Paged(_)),
-                "{kind}"
-            );
-            match decision {
-                Largest::ByType | Largest::Checked => None,
-                Largest::Paged(case) => {
-                    assert!(!case.is_empty(), "{kind}");
-                    Some(kind.as_str())
-                }
+        match largest(*kind) {
+            Largest::ByType | Largest::Names | Largest::Ids | Largest::Setup => {}
+            Largest::Capped { bytes, by } => {
+                assert!(!by.is_empty(), "{kind}");
+                assert!(
+                    bytes * 2 <= limit,
+                    "{kind}: {by} allows {bytes} bytes, and half of a message of the default is {}",
+                    limit / 2
+                );
             }
-        })
-        .collect();
+            Largest::Trimmed(how) => assert!(!how.is_empty(), "{kind}"),
+            Largest::Open(case) => {
+                assert!(!case.is_empty(), "{kind}");
+                open.push(kind.as_str());
+            }
+        }
+    }
+    // Whoever opens another kind to the default says so here, in the same change as the kind's reason.
     assert_eq!(
-        paged,
+        open,
         [
-            "machine.directory.list",
             "agent.discover_sessions",
             "agent.history.manage",
             "agent.history.home_cleanup",
@@ -337,9 +329,7 @@ fn every_kind_has_an_executable_carriage_decision_and_the_paged_kinds_are_named(
             "git.commit",
             "git.push",
             "fs.restore.plan",
-            "workspace.observe",
             "proc.list",
-            "node.runtime.stop",
             "node.resources.list",
         ]
     );
@@ -446,57 +436,6 @@ fn a_kind_decided_by_its_type_has_nothing_in_its_body_or_its_answer_that_can_gro
             let side = if answer { "answer" } else { "body" };
             if let Some(found) = growth(&content, &root, &mut Vec::new(), side) {
                 panic!("{kind} is decided by its type, and in its {found}");
-            }
-        }
-    }
-}
-
-/// A bounded side has a direct source location as well as an executable schema proof.
-fn fixed_paged_side(kind: CommandKind, answer: bool) -> Option<String> {
-    use CommandKind as K;
-    let name = match (kind, answer) {
-        (K::AgentDiscoverSessions, false) => "AgentDiscoverSessions",
-        (K::AgentHistoryHomeCleanup, false) => "AgentHistoryHomeCleanup",
-        (K::ProcList, false) => "ProcList",
-        (K::NodeRuntimeStop, false) => "NodeRuntimeStop",
-        (K::NodeResourcesList, false) => "NodeResourcesList",
-        (K::OrchToolResult, true) => "Empty",
-        _ => return None,
-    };
-    let source = include_str!("../src/commands.rs");
-    let declaration = format!("pub struct {name}");
-    let offset = source
-        .find(&declaration)
-        .expect("the named bound is its actual source type");
-    Some(format!(
-        "crates/contracts/link/src/commands.rs:{}",
-        source[..offset].lines().count() + 1
-    ))
-}
-
-#[test]
-fn every_paged_request_and_reply_is_large_or_has_a_source_bound_checked_against_its_schema() {
-    for kind in CommandKind::ALL
-        .iter()
-        .copied()
-        .filter(|kind| kind.is_paged())
-    {
-        for answer in [false, true] {
-            let (content, root) = schema_of(kind, answer);
-            let growing = growth(&content, &root, &mut Vec::new(), "body");
-            let side = if answer { "answer" } else { "request" };
-            if let Some(source) = fixed_paged_side(kind, answer) {
-                assert!(
-                    growing.is_none(),
-                    "{kind} {side} is bounded at {source}, but {growing:?}"
-                );
-                eprintln!("{kind} {side}: bounded by its schema at {source}");
-            } else {
-                assert!(
-                    growing.is_some(),
-                    "{kind} {side} needs a source bound if its growing field was removed"
-                );
-                eprintln!("{kind} {side}: parts beyond one message, typed case for this direction");
             }
         }
     }

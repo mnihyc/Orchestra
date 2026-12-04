@@ -1,4 +1,4 @@
-/** What each item of a thread is to the reader (conversation, work or diagnostics), and what that leaves of a new thread's first turn in each way of reading. */
+/** What each item of a thread is to the reader (conversation, work or diagnostics), and what that leaves of a new thread's first turn in each depth. */
 import { describe, expect, it } from 'vitest';
 
 import type { AgentRef, Item, MarkerPayload, ProviderRef } from '@/generated/api-types';
@@ -50,8 +50,8 @@ describe('the kind of an item', () => {
     ['a plan', plan('pl', []), 'work'],
     ['a command', command('c', { command: 'ls', output: '', exit: 0 }), 'work'],
     ['an approval that was decided', { ...approvalItem('decided', 'approval-2'), status: 'approved' }, 'work'],
-    ['a conversation that was compacted', history('compacted', { marker: 'compacted', data: { duration_ms: null } }), 'conversation'],
-    ['a compaction the harness reported', report('context_compaction', { duration_ms: null }), 'conversation'],
+    ['a conversation that was compacted', history('compacted', { marker: 'compacted', data: { duration_ms: null } }), 'work'],
+    ['a compaction the harness reported', report('context_compaction', { duration_ms: null }), 'work'],
     ['the context given to the agent', history('context', { marker: 'orch_context', data: { model_input_id: 'input-1', purpose: 'input' } }), 'work'],
     // Diagnostics: the program's own state.
     ['the session status', report('session_status', { type: 'active', active_flags: [] }), 'diagnostics'],
@@ -84,14 +84,14 @@ describe('the kind of an item', () => {
   });
 });
 
-const options = (more: Partial<RowOptions> = {}): RowOptions => ({ detail: 'normal', hideHistory: false, meId: null, ...more });
+const options = (more: Partial<RowOptions> = {}): RowOptions => ({ detail: 'steps', hideHistory: false, foldOpened: new Set(), meId: null, ...more });
 
 function viewOf(items: Item[], turns = [turn('t1', { ordinal: 1, state: 'completed', inputId: 'u-input' })]) {
   const numbered = items.map((item, index) => ({ ...item, seq_created: index + 1, seq_updated: index + 1 }));
   return viewFromRows(EMPTY_VIEW, { items: numbered, turns, inputs: [], thread: null }, false);
 }
 
-const ids = (rows: Row[]): string[] => rows.flatMap((row) => row.kind === 'item' ? [row.id] : row.kind === 'markers' || row.kind === 'start' || row.kind === 'work' ? [...row.ids] : []);
+const ids = (rows: Row[]): string[] => rows.flatMap((row) => row.kind === 'item' ? [row.id] : row.kind === 'markers' || row.kind === 'start' ? [...row.ids] : []);
 
 /** What the owner saw on a new thread with one "hello", in the order it was made. */
 function firstTurn(): Item[] {
@@ -112,7 +112,7 @@ function firstTurn(): Item[] {
 }
 
 describe('the first turn of a new thread', () => {
-  it.each(['normal', 'verbose'] as const)('is the start line, the message and the answer in %s reading', (detail) => {
+  it.each(['summary', 'steps', 'everything'] as const)('is the start line, the message and the answer in %s detail', (detail) => {
     const rows = buildRows(viewOf(firstTurn()), options({ detail }));
     expect(rows.filter((row) => row.kind !== 'footer').map((row) => row.kind)).toEqual(['start', 'item', 'item']);
     expect(rows[0]).toMatchObject({ kind: 'start', ids: ['created', 'prepared', 'started'] });
@@ -120,7 +120,7 @@ describe('the first turn of a new thread', () => {
   });
 
   it('shows every line of it, the beginning one by one, when diagnostics are asked for', () => {
-    const rows = buildRows(viewOf(firstTurn()), options({ detail: 'diagnostics' }));
+    const rows = buildRows(viewOf(firstTurn()), options({ diagnostics: true }));
     expect(rows.some((row) => row.kind === 'start')).toBe(false);
     expect(ids(rows)).toEqual(firstTurn().map((item) => item.id));
   });
@@ -151,10 +151,10 @@ describe('an answer that is said twice', () => {
     expect(said(agentMessage('said', 'ready', { turn: 't1', phase: 'commentary' }), agentMessage('answer', 'ready', { turn: 't1', phase: 'final' }))).toEqual(['hello', 'answer']);
   });
 
-  it('gives the answer of the turn to the message that stays', () => {
+  it('gives its mark and name to the message that stays', () => {
     const rows = buildRows(viewOf([userMessage('hello', 'hello', { author: ADA, turn: 't1' }),
       agentMessage('said', 'ready', { turn: 't1', phase: 'commentary' }), agentMessage('answer', 'ready', { turn: 't1', phase: 'final' })]), options());
-    expect(rows.find((row) => row.kind === 'item' && row.id === 'answer')).toMatchObject({ answer: true });
+    expect(rows.find((row) => row.kind === 'item' && row.id === 'answer')).toMatchObject({ head: true });
   });
 
   it('keeps both when the texts differ, or when they are of two turns', () => {
@@ -172,12 +172,12 @@ describe('an answer that is said twice', () => {
     const items = [agentMessage('before', 'Running checks', { turn: 't1', phase: 'commentary' }),
       command('check', { command: 'check', output: 'retry', exit: 1, turn: 't1' }),
       agentMessage('retry', 'Running checks', { turn: 't1', phase: 'commentary' })];
-    expect(ids(buildRows(viewOf(items), options({ detail: diagnostics ? 'diagnostics' : 'normal' })))).toEqual(['before', 'check', 'retry']);
+    expect(ids(buildRows(viewOf(items), options({ diagnostics })))).toEqual(['before', 'check', 'retry']);
   });
 
   it('keeps both native messages available in Diagnostics when the final repeats commentary', () => {
     const items = [agentMessage('said', 'ready', { turn: 't1', phase: 'commentary' }), agentMessage('answer', 'ready', { turn: 't1', phase: 'final' })];
-    expect(ids(buildRows(viewOf(items), options({ detail: 'diagnostics' })))).toEqual(['said', 'answer']);
+    expect(ids(buildRows(viewOf(items), options({ diagnostics: true })))).toEqual(['said', 'answer']);
   });
 
   it('keeps earlier commentary stable while a later answer streams through equal partial text', () => {
@@ -185,17 +185,8 @@ describe('an answer that is said twice', () => {
     expect(said(agentMessage('said', 'ready', { turn: 't1', phase: 'commentary' }), agentMessage('answer', 'ready to continue', { turn: 't1', phase: 'final', status: 'in_progress' }))).toEqual(['hello', 'said', 'answer']);
   });
 
-  it.each([
-    [' ready', 'ready'],
-    ['ready ', 'ready'],
-    ['ready', 'ready\n'],
-    ['    code', 'code'],
-  ])('preserves meaningful whitespace when comparing completed commentary %j and final %j', (commentary, final) => {
-    expect(said(agentMessage('said', commentary, { turn: 't1', phase: 'commentary' }), agentMessage('answer', final, { turn: 't1', phase: 'final' }))).toEqual(['hello', 'said', 'answer']);
-  });
-
-  it('keeps commentary that is still arriving even when a completed final has equal text', () => {
-    expect(said(agentMessage('said', 'ready', { turn: 't1', phase: 'commentary', status: 'in_progress' }), agentMessage('answer', 'ready', { turn: 't1', phase: 'final' }))).toEqual(['hello', 'said', 'answer']);
+  it('preserves meaningful whitespace when comparing completed commentary and the final', () => {
+    expect(said(agentMessage('said', ' ready', { turn: 't1', phase: 'commentary' }), agentMessage('answer', 'ready', { turn: 't1', phase: 'final' }))).toEqual(['hello', 'said', 'answer']);
   });
 });
 
@@ -210,31 +201,12 @@ describe('a report that contradicts what the person chose', () => {
   });
 
   it('is told by both where diagnostics are asked for', () => {
-    expect(ids(buildRows(viewOf(items()), options({ detail: 'diagnostics' })))).toEqual(['hello', 'effort-differs', 'notice', 'answer']);
+    expect(ids(buildRows(viewOf(items()), options({ diagnostics: true })))).toEqual(['hello', 'effort-differs', 'notice', 'answer']);
   });
 
   it('leaves an error of the turn alone when no report stands beside it', () => {
     const lone = [userMessage('hello', 'hello', { author: ADA, turn: 't1' }), notice, agentMessage('answer', 'ready', { turn: 't1' })];
     expect(ids(buildRows(viewOf(lone), options()))).toEqual(['hello', 'notice', 'answer']);
-  });
-
-  it.each(['normal', 'verbose'] as const)('keeps actionable harness reports visible when history is hidden in %s reading', (detail) => {
-    const failures = [
-      { change: 'effort', value: 'low', more: { diverged: true }, code: 'harness_diverged' },
-      { change: 'mcp_startup', value: { status: 'failed', message: 'The server could not start' }, more: { subject: 'Source catalog' }, code: 'mcp_server_failed' },
-    ];
-    for (const failure of failures) {
-      const problem = report(failure.change, failure.value, { ...failure.more, turn_id: 't1' }, 'actionable-report');
-      const error = { ...errorItem('paired-notice', 'The program needs attention', { code: failure.code, turn: 't1' }),
-        payload: { code: failure.code, message: 'The program needs attention', retryable: false, details: { turn_id: 't1', change: failure.change, ...(failure.change === 'mcp_startup' ? { server: 'Source catalog' } : {}) } } } as Item;
-      const source = viewOf([userMessage('hello', 'hello', { author: ADA, turn: 't1' }), problem, error, agentMessage('answer', 'ready', { turn: 't1' })]);
-      expect(ids(buildRows(source, options({ detail, hideHistory: true })))).toEqual(['hello', 'actionable-report', 'answer']);
-    }
-  });
-
-  it('keeps compaction visible when ordinary thread history is hidden', () => {
-    const compacted = history('compacted', { marker: 'compacted', data: { duration_ms: null } });
-    expect(ids(buildRows(viewOf([compacted]), options({ hideHistory: true })))).toEqual(['compacted']);
   });
 
   const subjects = [
@@ -254,7 +226,7 @@ describe('a report that contradicts what the person chose', () => {
     expect(ids(rows)).toEqual(['subject-report', 'other-notice']);
     const reversed = viewOf([shown, paired('other-notice', 'second'), paired('same-notice', 'first')]);
     expect(ids(buildRows(reversed, options({ hideHistory: true })))).toEqual(['subject-report', 'other-notice']);
-    expect(ids(buildRows(reversed, options({ detail: 'diagnostics' })))).toEqual(['subject-report', 'other-notice', 'same-notice']);
+    expect(ids(buildRows(reversed, options({ diagnostics: true })))).toEqual(['subject-report', 'other-notice', 'same-notice']);
   });
 
   it.each(subjects)('keeps a %s notice when either side has no subject identity', (_label, change, code, member, value) => {
@@ -276,7 +248,7 @@ describe('a report that contradicts what the person chose', () => {
   });
 
   it.each([false, true])('keeps an actionable report when history is hidden and diagnostics is %s', (diagnostics) => {
-    expect(ids(buildRows(viewOf(items()), options({ hideHistory: true, detail: diagnostics ? 'diagnostics' : 'normal' })))).toEqual(
+    expect(ids(buildRows(viewOf(items()), options({ hideHistory: true, diagnostics })))).toEqual(
       diagnostics ? ['hello', 'effort-differs', 'notice', 'answer'] : ['hello', 'effort-differs', 'answer'],
     );
   });
@@ -285,7 +257,7 @@ describe('a report that contradicts what the person chose', () => {
     const failure = report('mcp_startup', { status: 'failed', message: 'Credentials expired' }, { turn_id: 't1', subject: 'Source catalog' }, 'mcp-failed');
     const paired = { ...errorItem('mcp-notice', 'The MCP server failed', { code: 'mcp_server_failed', turn: 't1' }),
       payload: { code: 'mcp_server_failed', message: 'The MCP server failed', retryable: false, details: { turn_id: 't1', change: 'mcp_startup', server: 'Source catalog' } } } as Item;
-    const rows = buildRows(viewOf([failure, paired, agentMessage('answer', 'ready', { turn: 't1' })]), options({ hideHistory: true, detail: diagnostics ? 'diagnostics' : 'normal' }));
+    const rows = buildRows(viewOf([failure, paired, agentMessage('answer', 'ready', { turn: 't1' })]), options({ hideHistory: true, diagnostics }));
     expect(ids(rows)).toEqual(diagnostics ? ['mcp-failed', 'mcp-notice', 'answer'] : ['mcp-failed', 'answer']);
     expect(rows.at(-1)).toMatchObject({ kind: 'footer', turnId: 't1' });
   });
@@ -309,27 +281,10 @@ describe('an explicitly requested item', () => {
     expect(ids(rows)).not.toContain('idle');
   });
 
-  it('keeps a requested work item once in its group for the shared reveal path', () => {
+  it('takes a requested work item out of its fold without drawing it twice', () => {
     const work = command('check', { command: 'check', turn: 't1', exit: 0 });
-    const rows = buildRows(viewOf([work]), options({ detail: 'normal', revealed: new Set(['check']) }));
-    expect(ids(rows)).toEqual(['check']);
-    expect(rows.find((row) => row.kind === 'work')).toMatchObject({ ids: ['check'] });
-  });
-});
-
-describe('a turn that background work woke', () => {
-  const wake = marker('woken', { marker: 'background_wake', data: { admitted: true, input_id: 'wake-input', causes: [] } } as unknown as MarkerPayload, { turn: 't1' });
-  const instruction = userMessage('instruction', 'Background task "Sleep 25 seconds" finished (exit unknown). Its output is in the item 01a2186b-d579-7524-a861-86c2121a3e8e.',
-    { author: ADA, turn: 't1', source: 'system', inputId: 'wake-input' });
-  const answer = agentMessage('answer', 'The task finished.', { turn: 't1', phase: 'final' });
-
-  it('says it was woken by its marker and keeps the instruction to the agent to Diagnostics', () => {
-    expect(ids(buildRows(viewOf([wake, instruction, answer]), options()))).not.toContain('instruction');
-    expect(ids(buildRows(viewOf([wake, instruction, answer]), options({ detail: 'diagnostics' })))).toContain('instruction');
-  });
-
-  it('keeps a system message that no wake tells of', () => {
-    const other = userMessage('other', 'The environment was restarted while this turn ran.', { author: ADA, turn: 't1', source: 'system', inputId: 'other-input' });
-    expect(ids(buildRows(viewOf([wake, other, answer]), options()))).toContain('other');
+    const rows = buildRows(viewOf([work]), options({ detail: 'summary', foldOpened: new Set(['t1']), revealed: new Set(['check']) }));
+    expect(rows.filter((row) => row.kind === 'item')).toEqual([{ kind: 'item', key: 'check', id: 'check' }]);
+    expect(rows.some((row) => row.kind === 'fold')).toBe(false);
   });
 });

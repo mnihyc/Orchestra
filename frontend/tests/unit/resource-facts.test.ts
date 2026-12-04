@@ -1,7 +1,7 @@
 /** Resource hints preserve permitted observations, configured thresholds, model groups and unknown measurements. */
 import { describe, expect, it } from 'vitest';
-import { environmentHint, fullProvider, hostHint, modelHint, providerHint, resourceHint } from '@/features/resource-facts/facts';
-import type { CapStatus, ProviderChoiceUsage, ThreadProvider } from '@/generated/api-types';
+import { environmentHint, hostHint, modelHint, providerHint, resourceHint } from '@/features/resource-facts/facts';
+import type { CapStatus, ProviderChoiceUsage } from '@/generated/api-types';
 import { i18n } from '@/i18n';
 import { detailEnvironment, detailHost } from '../component/resource-detail-fixtures';
 import { planProvider } from './provider-plan-fixtures';
@@ -23,16 +23,6 @@ it('names an agent program from its descriptor without guessing from its kind', 
 });
 
 describe('provider hints', () => {
-  it('gives a row that holds none of the models the hint of the whole provider, and is not taken for the whole provider', () => {
-    const whole = planProvider();
-    const row: ThreadProvider = { access: whole.access, address: whole.address, facts: whole.facts, facts_state: whole.facts_state, harness: whole.harness,
-      harness_kind: whole.harness_kind, id: whole.id, kind: whole.kind, models_count: 3, name: whole.name, placement: whole.placement,
-      running_threads: whole.running_threads, status: whole.status };
-    expect(providerHint(row, context())).toEqual(providerHint(whole, context()));
-    expect(fullProvider(whole)).toBe(true);
-    expect(fullProvider(row)).toBe(false);
-    expect(fullProvider({ ...whole, models_count: 3 })).toBe(false);
-  });
   it('shows the binding window and never invents an alarm band', () => {
     const provider = planProvider();
     provider.facts.windows[1]!.resets_at = '2026-10-25T12:00:00Z';
@@ -55,7 +45,7 @@ describe('provider hints', () => {
     provider.choice_usage = usage([choiceCap({ state: 'reached', period_ends_at: '2026-10-25T16:30:00Z' })]);
     expect(providerHint(provider, context())).toEqual({ text: 'At limit until 16:30', warning: true });
     provider.access.permissions = ['provider.use'];
-    expect(providerHint(provider, context())).toEqual({ text: 'Remaining usage not visible', warning: false });
+    expect(providerHint(provider, context())).toEqual({ text: 'Room not visible', warning: false });
   });
   it('uses balances and a binding running cap without inventing usage for private facts', () => {
     const provider = planProvider();
@@ -64,7 +54,7 @@ describe('provider hints', () => {
     provider.choice_usage = usage([choiceCap({ state: 'warning' })]);
     expect(providerHint(provider, context())).toEqual({ text: '3 running', warning: true });
     provider.access.permissions = ['provider.use'];
-    expect(providerHint(provider, context())).toEqual({ text: 'Remaining usage not visible', warning: false });
+    expect(providerHint(provider, context())).toEqual({ text: 'Room not visible', warning: false });
   });
 });
 
@@ -90,10 +80,8 @@ describe('host and environment hints', () => {
     expect(hostHint({ kind: 'host', host: { ...host, machine: { ...host.machine, online: false }, offline_since: '2026-10-25T14:03:00Z' } }, context())).toEqual({ text: 'Offline since 14:03', warning: true });
   });
   it('says what a host has free of what it has, measured, and never what its environments declare they need', () => {
-    // The node's own data volume (100 GB, 8 used) is not where environment volumes go: its default storage is.
-    const place = hostPlace('h1', 'Build host', { declared: { cpu_millis: 9000, memory_mb: 99_999, disk_gb: 999 },
-      storages: [{ name: 'default', default: true, capacity_gb: 249, free_gb: 31, private_views: false }] });
-    expect(hostHint({ kind: 'host', host: place.host, place }, context())).toEqual({ text: '1 running · 7 GiB free of 8 GiB memory · 31 of 249 GB disk free', warning: false });
+    const place = hostPlace('h1', 'Build host', { declared: { cpu_millis: 9000, memory_mb: 99_999, disk_gb: 999 } });
+    expect(hostHint({ kind: 'host', host: place.host, place }, context())).toEqual({ text: '1 running · 7 GiB free of 8 GiB memory · 92 of 100 GB disk free', warning: false });
     const untold = hostPlace('h1', 'Build host', { used: { cpu_percent: null, memory_mb: null, disk_gb: null } });
     expect(hostHint({ kind: 'host', host: untold.host, place: untold }, context()).text).toBe('1 running · 8 GiB memory');
     expect(hostHint({ kind: 'host', host: place.host, place }, context()).text).not.toMatch(/declared|%/u);

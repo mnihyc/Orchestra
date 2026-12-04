@@ -20,25 +20,20 @@ export function nativeCounterRows(event: Pick<UsageEvent, 'scope' | 'origin' | '
   });
 }
 
-export function useTokenFactRows(event: UsageEvent) {
+export function TokenFacts({ event }: { event: UsageEvent }) {
   const { t } = useTranslation();
   const { locale } = useFormatContext();
-  if(event.timing?.service_usage!==undefined && event.timing.service_usage!==null) return [];
+  if(event.timing?.service_usage!==undefined && event.timing.service_usage!==null) return null;
   const parts = requestInputParts(event);
   const number = (value: number | null) => value === null ? t('usagePerf.dash') : new Intl.NumberFormat(locale).format(value);
-  return [
+  return <Facts compact rows={[
     { name: t('usageRequest.uncached'), value: number(parts.uncached) },
     { name: t('usageRequest.cached'), value: number(parts.cached) },
     { name: t('usageRequest.cacheWrite'), value: number(parts.written) },
-  ];
+  ]} />;
 }
 
-export function TokenFacts({ event }: { event: UsageEvent }) {
-  const rows = useTokenFactRows(event);
-  return rows.length === 0 ? null : <Facts compact rows={rows} />;
-}
-
-export function useRequestFactRows(event: UsageEvent, details = false, speed = false) {
+export function RequestFacts({ event, details = false, speed = false }: { event: UsageEvent; details?: boolean; speed?: boolean }) {
   const { t } = useTranslation();
   const { locale } = useFormatContext();
   const timing = event.timing;
@@ -62,7 +57,7 @@ export function useRequestFactRows(event: UsageEvent, details = false, speed = f
   const number = (value: number | null | undefined) => value === null || value === undefined ? t('usagePerf.dash') : new Intl.NumberFormat(locale).format(value);
   const ownerName = event.thread_owner?.display_name;
   const service=timing?.service_usage;
-  return [
+  const rows = [
     ...(service===undefined || service===null?[]:[{name:t('usage.chip.purpose'),value:purposeLabel(event.purpose,t)},
       {name:t('usage.serviceUnits.title'),value:serviceQuantityWords(service.unit,service.quantity.state==='told'?service.quantity.value:null,t,locale)},
       ...(!details?[]:[{name:t('usage.serviceUnits.price'),value:serviceQuoteWords(service,t)},
@@ -91,9 +86,5 @@ export function useRequestFactRows(event: UsageEvent, details = false, speed = f
       { name: t('usageRequest.owner'), value: ownerName === '' ? t('usagePerf.dash') : ownerName ?? t('usagePerf.dash') },
     ]),
   ];
-}
-
-export function RequestFacts({ event, details = false, speed = false }: { event: UsageEvent; details?: boolean; speed?: boolean }) {
-  const rows = useRequestFactRows(event, details, speed);
   return rows.length === 0 ? null : <Facts compact rows={rows} />;
 }

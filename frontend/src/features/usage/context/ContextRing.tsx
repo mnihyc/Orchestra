@@ -7,7 +7,7 @@
  */
 import type { TFunction } from 'i18next';
 import { Gauge } from 'lucide-react';
-import { useState, type ComponentPropsWithRef } from 'react';
+import type { ComponentPropsWithRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ContextChoice } from '@/features/composer/ContextChoice';
@@ -26,7 +26,6 @@ import { holds } from '@/lib/permissions';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { ErrorAlert } from '@/ui/ErrorState';
-import { ReadFeedback } from '@/ui/ReadFeedback';
 import { Popover } from '@/ui/Popover';
 import { Tooltip } from '@/ui/Tooltip';
 
@@ -115,10 +114,7 @@ export interface ContextRingProps {
 export function ContextRing({ thread, side = 'bottom', open, onOpenChange, readOnly = false }: ContextRingProps) {
   const { t } = useTranslation();
   const { locale } = useFormatContext();
-  const [localOpen, setLocalOpen] = useState(false);
-  const expanded = open ?? localOpen;
-  const changeOpen = (next: boolean) => { setLocalOpen(next); onOpenChange?.(next); };
-  const runs = useRunsWith(thread, expanded);
+  const runs = useRunsWith(thread, true);
   const state = runs.states.find((one): one is ContextState => one.kind === 'context');
   // A size is chosen among the model's own window, the largest that is open and a few between.
   const sizes = state === undefined ? [] : contextChoices({ least: state.least, own: state.window, largest: state.largest });
@@ -130,15 +126,14 @@ export function ContextRing({ thread, side = 'bottom', open, onOpenChange, readO
   const off = state === undefined ? withheldOf(runs.parameters, 'context') : undefined;
   const offModel = runs.parameters?.model.options.find((option) => option.model_name === runs.parameters?.model.value);
   const offRows = off === undefined || offModel === undefined ? [] : sizeRows(offModel.parameters, locale);
+  if (used === null && !choosable && offRows.length === 0) return null;
   const writable = state !== undefined && !readOnly && state.writable && state.providerFixed !== true && runs.ready && !runs.choosing && holds(thread.access, 'thread.manage');
-  const window = state?.force ?? thread.usage?.context_window ?? offModel?.parameters.context_window ?? null;
-  const size = window !== null && window > 0 ? formatContext(window, locale) : offRows.find((row) => row.checked === true)?.name ?? '';
-  const context = used === null ? size === '' ? t('contextUsage.ring.notReported') : t('contextUsage.ring.labelWindow', { window: size })
-    : ring === null ? t('contextUsage.ring.labelUsed', { used: formatTokens(used, locale) }) : ringWords(ring, t, locale);
+  const context = used === null ? '' : ring === null ? t('contextUsage.ring.labelUsed', { used: formatTokens(used, locale) }) : ringWords(ring, t, locale);
   const reportedModel = contextModelName(thread);
   const words = reportedModel === null ? context : t('contextUsage.ring.modelLabel', { model: modelDisplayName(reportedModel, t), context });
+  const size = state === undefined ? offRows.find((row) => row.checked === true)?.name ?? '' : formatContext(state.force, locale);
   const trigger = used === null
-    ? <Tooltip content={words}><Button size="sm" variant="ghost" aria-label={size === '' ? t('contextUsage.ring.open', { label: words }) : t('composer.chip.value', { what: t('composer.model.context.title'), value: size })} icon={<Gauge aria-hidden />} data-context-ring="unmeasured" className={cx('gap-1 px-1 text-xs tabular-nums text-text-muted', off !== undefined && 'opacity-60')}>{size === '' ? t('composer.model.context.title') : size}</Button></Tooltip>
+    ? <Button size="sm" variant="ghost" aria-label={t('composer.chip.value', { what: t('composer.model.context.title'), value: size })} icon={<Gauge aria-hidden />} data-context-ring="unmeasured" className={cx('gap-1 px-1 text-xs tabular-nums text-text-muted', state === undefined && 'opacity-60')}>{size}</Button>
     : <Tooltip content={words}><RingButton ring={ring} used={used} words={words} /></Tooltip>;
   return (
     <Popover
@@ -146,16 +141,15 @@ export function ContextRing({ thread, side = 'bottom', open, onOpenChange, readO
       side={side}
       align="start"
       className="max-h-(--radix-popover-content-available-height) overflow-y-auto"
-      open={expanded}
-      onOpenChange={changeOpen}
+      {...(open === undefined ? {} : { open })}
+      {...(onOpenChange === undefined ? {} : { onOpenChange })}
       trigger={trigger}
     >
       <div className="flex flex-col gap-3">
-        <ReadFeedback reads={runs.reads} pending={runs.pending} />
         {choosable && <ContextChoice state={state} writable={writable} chooser={runs.chooser(state.key)} onChoose={(chosen) => runs.choose(state, chosen)} />}
-        {off !== undefined && offRows.length > 0 && <PickList label={t('composer.model.context.title')} groups={[{ id: 'sizes', label: null, rows: offRows }]} above={<WithheldNote thread={thread} entry={off} settings={runs.settings} />} onChoose={() => undefined} />}
+        {off !== undefined && offRows.length > 0 && <PickList label={t('composer.model.context.title')} groups={[{ id: 'sizes', label: null, rows: offRows }]} above={<WithheldNote thread={thread} entry={off} />} onChoose={() => undefined} />}
         {runs.chooseError !== null && <ErrorAlert error={runs.chooseError} />}
-        {(used !== null || !choosable) && <ContextPanel thread={thread} />}
+        {used !== null && <ContextPanel thread={thread} />}
       </div>
     </Popover>
   );

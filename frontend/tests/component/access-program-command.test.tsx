@@ -8,7 +8,7 @@ import type { Thread } from '@/generated/api-types';
 const fake = vi.hoisted(() => ({ choose: vi.fn() }));
 const state: SpeedOrAccess = { kind: 'access', key: 'access', title: 'Access', description: '', apply: 'next_turn', writable: true, lockedBy: null, place: null, from: 'start', stale: false, start: null, chosen: null, force: null, open: [{ id: 'standard', label: 'Standard' }, { id: 'daybreakBlue', label: 'Daybreak Blue' }] };
 const speed: SpeedOrAccess = { ...state, kind: 'speed', key: 'service_tier', title: 'Speed', open: [{ id: 'fast', label: 'Fast' }] };
-vi.mock('@/features/composer/runsWith', async (loadOriginal) => ({ ...await loadOriginal<object>(), useRunsWith: () => ({ states: [state, speed], choose: fake.choose }) }));
+vi.mock('@/features/composer/runsWith', () => ({ useRunsWith: () => ({ states: [state, speed], choose: fake.choose }) }));
 
 it('chooses the offered Standard program instead of clearing the program', () => {
   const thread = { binding: {}, access: { permissions: ['thread.manage'] }, owner: { display_name: 'Ada' } } as unknown as Thread;

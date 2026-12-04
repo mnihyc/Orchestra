@@ -12,7 +12,6 @@ import { formatExact } from '@/lib/time';
 import { useItem, useThreadPart } from '@/realtime/stores/thread';
 import { cx } from '@/ui/cx';
 import { useTimelineContext } from '../context';
-import { NativeHistoryInline } from '../NativeHistoryFacts';
 import { MarkerLine } from './Marker';
 
 function Part({ id }: { id: string }) {
@@ -51,9 +50,9 @@ export function StartLine({ ids }: { ids: readonly string[] }) {
         <ChevronRight className={cx('size-4 shrink-0 transition-transform', open && 'rotate-90')} aria-hidden />
       </button>
       {open && (
-        <NativeHistoryInline.Provider value><ol aria-label={t('timeline.start.open')} className="flex w-full list-none flex-col">
+        <ol aria-label={t('timeline.start.open')} className="flex w-full list-none flex-col">
           {ids.map((id) => <li key={id}><Part id={id} /></li>)}
-        </ol></NativeHistoryInline.Provider>
+        </ol>
       )}
     </div>
   );

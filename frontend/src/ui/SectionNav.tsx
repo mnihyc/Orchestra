@@ -7,11 +7,8 @@
 import { Slot } from 'radix-ui';
 import { cloneElement, createContext, type CSSProperties, type ReactElement, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useViewInstance } from '@/features/workbench/instance';
-import { useWorkbench } from '@/features/workbench/store';
 
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
-import { Input } from '@/ui/Input';
 
 import { cx } from '@/ui/cx';
 
@@ -38,14 +35,10 @@ export interface SectionNavProps {
   listFrom?: 'page' | 'group';
   /** The page has unsaved work: pressing a name that leads away asks once whether to leave it. */
   unsaved?: boolean;
-  /** Whether a long list offers its own box to narrow the names; a page whose search already finds its sections leaves it out. */
-  finder?: boolean;
 }
 
 /** Whether the list being drawn stands inside the content of another list. */
 const InsideSectionContent = createContext(false);
-
-export function useInsideSectionContent(): boolean { return useContext(InsideSectionContent); }
 
 /** The content a list of sections stands beside: any list drawn in it is a strip. */
 export function SectionContent({ children }: { children: ReactNode }) {
@@ -81,13 +74,10 @@ function useCurrentInView(nav: RefObject<HTMLElement | null>, active: boolean, c
     const item = list.querySelector<HTMLElement>('[aria-current]');
     const row = list.querySelector<HTMLElement>('ul');
     if (item === null || row === null) return;
-    // A list that shows every name has nothing to bring into view, and opening its page reads no style for it.
-    if (row.scrollWidth <= row.clientWidth && list.scrollHeight <= list.clientHeight) return;
     if (getComputedStyle(row).flexDirection.startsWith('row')) {
       if (typeof row.scrollTo !== 'function') return;
-      // A name not wholly in view is brought to the strip's start, so that the strip never begins with the cut end of another.
-      const frame = row.getBoundingClientRect(), box = item.getBoundingClientRect();
-      if (box.left < frame.left || box.right > frame.right) row.scrollTo({ left: row.scrollLeft + box.left - frame.left });
+      if (item.offsetLeft < row.scrollLeft) row.scrollTo({ left: item.offsetLeft - 8 });
+      else if (item.offsetLeft + item.offsetWidth > row.scrollLeft + row.clientWidth) row.scrollTo({ left: item.offsetLeft + item.offsetWidth - row.clientWidth + 8 });
       return;
     }
     if (typeof list.scrollTo !== 'function') return;
@@ -139,18 +129,12 @@ const BESIDE = {
   location: 'aria-[current=location]:shadow-[inset_2px_0_0_var(--accent)]',
 } as const;
 
-export function SectionNav({ label, current, items, className, presentation = 'responsive', onThisPage = false, listFrom = 'page', unsaved = false, finder = true }: SectionNavProps) {
+export function SectionNav({ label, current, items, className, presentation = 'responsive', onThisPage = false, listFrom = 'page', unsaved = false }: SectionNavProps) {
   const { t } = useTranslation();
-  const view = useViewInstance()?.id;
   const nav = useRef<HTMLElement>(null);
-  const search = useRef<HTMLInputElement>(null);
-  const [filter, setFilter] = useState({ current, query: '' });
-  if (filter.current !== current) setFilter({ current, query: '' });
-  const needle = filter.query.trim().toLocaleLowerCase();
-  const shown = items.filter((item) => needle === '' || item.label.toLocaleLowerCase().includes(needle));
   const [asking, setAsking] = useState<HTMLElement | null>(null);
   const passing = useRef(false);
-  const inside = useInsideSectionContent();
+  const inside = useContext(InsideSectionContent);
   const responsive = presentation === 'responsive';
   const strip = responsive && inside;
   const from = FROM[listFrom];
@@ -163,25 +147,12 @@ export function SectionNav({ label, current, items, className, presentation = 'r
       if (!unsaved || passing.current || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
       const link = event.target instanceof Element ? event.target.closest<HTMLElement>('a[data-section-id]') : null;
       if (link === null || link.hasAttribute('aria-current')) return;
-      event.preventDefault(); event.stopPropagation();
-      if (view === undefined) setAsking(link);
-      else {
-        const owner = useWorkbench.getState().userId;
-        void import('@/features/workbench/CloseViews').then(({ requestViewAction }) => requestViewAction([view],
-          () => { passing.current = true; try { link.click(); } finally { passing.current = false; } },
-          () => useWorkbench.getState().userId === owner && link.isConnected && nav.current?.contains(link) === true));
-      }
+      event.preventDefault(); event.stopPropagation(); setAsking(link);
     }}
-    className={cx('min-w-0 shrink-0', presentation === 'sidebar' && 'max-h-full overflow-y-auto overscroll-contain', responsive && (strip ? 'w-full' : from.nav), responsive && onThisPage && !strip && 'sticky top-0 z-(--layer-sticky) bg-surface py-1', responsive && onThisPage && !strip && from.top, className)}>
-    {finder && items.length > 10 && <Input ref={search} type="search" hideLabel label={t('ui.sectionNav.search')} placeholder={t('ui.sectionNav.search')}
-      value={filter.query} fieldClassName="sticky top-0 z-1 mb-1 min-w-0 bg-surface" onChange={(event) => setFilter({ current, query: event.target.value })}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setFilter({ current, query: '' }); }
-        if (event.key === 'ArrowDown') { event.preventDefault(); nav.current?.querySelector<HTMLElement>('a[data-section-id]')?.focus(); }
-      }} />}
-    <ul className={cx('flex min-w-0 gap-1', presentation === 'sidebar' ? 'flex-col' : responsive && onThisPage ? 'flex-row flex-wrap max-sm:flex-nowrap max-sm:overflow-x-auto' : 'flex-row overflow-x-auto', responsive && !strip && from.list)}>
-      {shown.map((item, index) => <li key={item.id} className={cx('min-w-0 max-w-full', responsive && 'shrink-0', responsive && !strip && from.item,
-        item.group !== undefined && index > 0 && shown[index - 1]?.group !== item.group && (presentation === 'sidebar' ? 'mt-3' : cx('ml-3', !strip && from.group)))}>
+    className={cx('min-w-0 shrink-0', responsive && (strip ? 'w-full' : from.nav), responsive && onThisPage && 'sticky top-0 z-(--layer-sticky) bg-surface py-1', responsive && onThisPage && !strip && from.top, className)}>
+    <ul className={cx('flex min-w-0 gap-1', presentation === 'sidebar' ? 'flex-col' : 'flex-row overflow-x-auto', responsive && !strip && from.list)}>
+      {items.map((item, index) => <li key={item.id} className={cx('min-w-0 max-w-full', responsive && 'shrink-0', responsive && !strip && from.item,
+        item.group !== undefined && index > 0 && items[index - 1]?.group !== item.group && (presentation === 'sidebar' ? 'mt-3' : cx('ml-3', !strip && from.group)))}>
         <Slot.Root data-section-id={item.id} aria-current={item.id === current ? mark : undefined}
           className={cx('focus-inset flex min-h-(--control-sm) max-w-full items-start gap-2 rounded-sm px-2 py-1 text-sm leading-5 text-text-muted hover:bg-bg-muted hover:text-text', MARKED[mark],
             presentation === 'sidebar' ? BESIDE[mark] : cx('whitespace-nowrap', UNDER[mark], responsive && !strip && from.link, responsive && !strip && from.side[mark]))}>
@@ -189,7 +160,6 @@ export function SectionNav({ label, current, items, className, presentation = 'r
         </Slot.Root>
       </li>)}
     </ul>
-    {shown.length === 0 && <p role="status" className="px-2 py-1 text-sm text-text-muted">{t('ui.combobox.empty')}</p>}
   </nav>
   <ConfirmDialog open={asking !== null} onOpenChange={(open) => { if (!open) setAsking(null); }} title={t('settingsEditors.leave.title')} confirmLabel={t('settingsEditors.leave.confirm')} danger
     onConfirm={() => { const link = asking; setAsking(null); passing.current = true; link?.click(); passing.current = false; }}>

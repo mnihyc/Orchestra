@@ -266,7 +266,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const reachLabel = words.settings.reach.openFor.replace('{{name}}', words.settingRegistry.env.idle_stop_minutes.title);
     await row.getByRole('button', { name: reachLabel, exact: true }).click();
     const details = page.getByRole('region', { name: reachLabel, exact: true });
-    await expect(details).toContainText(chinese ? '7 个会话' : '7 threads');
+    await expect(details).toContainText(chinese ? '7 个线程' : '7 threads');
     await expect(details.getByRole('link', { name: 'login', exact: true })).toHaveAttribute('href', `/topic/${ACME.fixLogin}?tab=settings&section=defaults&setting=${delay.key}`);
     expect(reachReads).toBe(1);
     expect(listReads).toBe(1);

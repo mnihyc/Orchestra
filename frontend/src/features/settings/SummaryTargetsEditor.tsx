@@ -4,15 +4,11 @@
  * A target that has no entry of its own here inherits; the first change to it writes an entry that starts from what applied before.
  */
 import type { TFunction } from 'i18next';
-import { useQuery } from '@tanstack/react-query';
 import { RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import { targetSettingsQuery, type SettingsTarget } from '@/api/settings';
-
 import { isRecord, SUMMARY_TARGETS, TARGET_NUMBERS, targetProblems, type SummaryTarget, type TargetNumber } from '@/features/settings/draftChecks';
 import { useDraftFault } from '@/features/settings/drafts';
-import type { SettingPart, SettingSource } from '@/generated/api-types';
 import { words } from '@/features/settings/settingsModel';
 import type { ValueControlProps } from '@/features/settings/ValueControl';
 import { settingChoice } from '@/i18n/choices';
@@ -40,73 +36,6 @@ export interface SummaryTargetsEditorProps extends ValueControlProps {
   defaults: unknown;
   /** The entries that places above set, which a target without an entry of its own follows. */
   inherited: unknown;
-}
-
-/** The same shared-trigger and producer fallbacks the summary engine uses for an omitted member. */
-export function SummaryTargetsSetting({ target, parts, defaults, ...props }: SummaryTargetsEditorProps & { target: SettingsTarget; parts: SettingPart[] }) {
-  const { t, i18n } = useTranslation();
-  // The Defaults page has already read the settings for this target.
-  const settings = useQuery({ ...targetSettingsQuery(target), enabled: false });
-  const triggers = settings.data?.find((row) => row.key === 'auto.triggers');
-  const shared = isRecord(triggers?.value) ? triggers.value : {};
-  const producer = settings.data?.find((row) => row.key === 'auto.summarizer');
-  const context = isRecord(producer?.value) ? numberOf(producer.value.context_tokens) : undefined;
-  const targets = SUMMARY_TARGETS.map((kind) => {
-    const interval = kind === 'thread' || triggers !== undefined && triggers.source.scope !== 'default' ? numberOf(shared.min_interval_secs) : undefined;
-    const on = kind === 'thread' && Array.isArray(shared.on) ? shared.on : undefined;
-    const fallback: Entry = { ...entryOf(defaults, kind),
-      ...(interval === undefined ? {} : { min_interval_secs: interval }),
-      ...(on === undefined ? {} : { on }),
-      ...(context === undefined ? {} : { context_tokens: context }),
-    };
-    return { kind, fallback, interval, on };
-  });
-  if (!props.readOnly) return <SummaryTargetsEditor {...props} defaults={Object.fromEntries(targets.map(({ kind, fallback }) => [kind, fallback]))} />;
-
-  const triggerSource = triggers && `${t('settingRegistry.auto.triggers.title')} · ${sourceName(triggers.source, t)}`;
-  const producerSource = producer && `${t('settingRegistry.auto.summarizer.title')} · ${sourceName(producer.source, t)}`;
-  const locale = i18n.resolvedLanguage ?? 'en';
-  return <ul aria-label={t('settingsEditors.targets.label')} className="flex min-w-0 flex-col divide-y divide-border rounded-md border border-border">
-    {targets.map(({ kind, fallback, interval, on }) => {
-      // A later place replaces the whole target entry. Missing fields then use the engine's fallbacks.
-      const part = parts.findLast((part) => !part.ignored && part.source.scope !== 'default' && entryOf(part.value, kind) !== undefined);
-      const entry = entryOf(part?.value, kind);
-      const source = (member: keyof Entry) => {
-        if (entry?.[member] !== undefined && part) return sourceName(part.source, t);
-        if (triggerSource && (member === 'min_interval_secs' && interval !== undefined || member === 'on' && on !== undefined)) return triggerSource;
-        if (producerSource && member === 'context_tokens' && context !== undefined) return producerSource;
-        return t('settings.editor.from.default');
-      };
-      const automatic = (entry?.automatic ?? fallback.automatic) === true;
-      const events = chosenEvents(entry) ?? chosenEvents(fallback) ?? [];
-      return <li key={kind} data-summary-target={kind} className="flex min-w-0 flex-col gap-1 px-3 py-2">
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="font-medium">{t(`summaryOptions.fields.${kind}`)}</span>
-          <span className="text-sm">{t(automatic ? 'settingsEditors.targets.automaticOn' : 'settingsEditors.targets.automaticOff')}</span>
-          <small className="wrap-anywhere text-text-muted">{source('automatic')}</small>
-        </div>
-        <dl className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          <div><dt className="text-text-muted">{t('settingsEditors.targets.when')}</dt>
-            <dd>{events.length === 0 ? t('settings.compact.none') : new Intl.ListFormat(locale).format(events.map((event) => settingChoice(t, TARGETS_SETTING, event)?.name ?? words(event)))}
-              <small className="block wrap-anywhere text-text-muted">{source('on')}</small></dd></div>
-          {TARGET_NUMBERS.map(([member]) => {
-            const amount = numberOf(entry?.[member]) ?? numberOf(fallback[member]);
-            return <div key={member}><dt className="text-text-muted">{t(`settingsEditors.targets.${member}`)}</dt>
-              <dd><span className="tabular-nums">{amount === undefined ? t('factDisclosure.notReported') : formatNumber(amount, locale)}</span>
-                {amount !== undefined && <small className="block wrap-anywhere text-text-muted">{source(member)}</small>}</dd></div>;
-          })}
-        </dl>
-      </li>;
-    })}
-  </ul>;
-}
-
-function sourceName(source: SettingSource, t: TFunction): string {
-  if (source.node !== null) return source.node.redacted || source.node.name === null ? t('settings.compact.hiddenSource') : source.node.name;
-  if (source.scope === 'default') return t('settings.editor.from.default');
-  if (source.scope === 'system') return t('settings.editor.from.system');
-  if (source.scope === 'environment' || source.scope === 'environment_own') return t('settings.editor.from.environment');
-  return t('settings.compact.hiddenSource');
 }
 
 /** Whether an entry says nothing that the shipped default does not already say. */
@@ -154,18 +83,9 @@ function TargetRow({ target, own, above, shipped, locale, disabled, wrong, onCha
       <div className="flex shrink-0 items-center gap-1">
         {own !== undefined && <IconButton size="sm" label={t('settingsEditors.targets.useDefault', { name })} icon={<RotateCcw aria-hidden />} disabled={disabled} onClick={() => onChange(undefined)} />}
         <Switch className="w-fit items-center gap-2" disabled={disabled} checked={automatic} onCheckedChange={(next) => write({ automatic: next })}
-          aria-label={`${name}: ${t('settingsEditors.targets.automatic')}`} label={t(automatic ? 'settingsEditors.targets.automaticOn' : 'settingsEditors.targets.automaticOff')} />
+          aria-label={`${name}: ${t('settingsEditors.targets.automatic')}`} label={t('settingsEditors.targets.automatic')} />
       </div>
     </div>
-    {!automatic && <dl className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-muted">
-      {TARGET_NUMBERS.map(([member]) => {
-        const amount = numberOf(shown?.[member]) ?? numberOf(shipped?.[member]);
-        return amount === undefined ? null : <div key={member} className="flex items-baseline gap-1">
-          <dt>{t(`settingsEditors.targets.${member}`)}</dt>
-          <dd className="m-0 tabular-nums">{formatNumber(amount, locale)}</dd>
-        </div>;
-      })}
-    </dl>}
     {automatic && <div className="flex min-w-0 flex-col gap-2">
       <div role="group" aria-label={t('settingsEditors.targets.whenFor', { name })} className="flex min-w-0 flex-wrap items-center gap-1">
         <span className="pr-1 text-sm text-text-muted">{t('settingsEditors.targets.when')}</span>
@@ -179,7 +99,7 @@ function TargetRow({ target, own, above, shipped, locale, disabled, wrong, onCha
         })}
         {ownEvents !== undefined && <button type="button" disabled={disabled} className="focus-inset rounded-sm px-2 text-sm text-text-muted underline underline-offset-2 hover:text-text" onClick={() => write({ on: undefined })}>{t('settingsEditors.targets.defaultEvents')}</button>}
       </div>
-      <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
+      <div className="grid min-w-0 grid-cols-1 gap-2 @min-[34rem]:grid-cols-3">
         {TARGET_NUMBERS.map(([member, least]) => <NumberField key={member} target={target} member={member} least={least} own={own} placeholder={numberOf(under?.[member]) ?? numberOf(shipped?.[member])}
           locale={locale} disabled={disabled} wrong={wrong.includes(member)} onChange={(next) => write(patchOf(member, next))} t={t} />)}
       </div>

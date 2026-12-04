@@ -32,19 +32,10 @@ pub(crate) fn from_machine(gateway: &Gateway, machine: Id, session: Id, frame: F
         | Frame::Eph(_)
         | Frame::Reset(_)
         | Frame::CmdAck(_)
-        | Frame::CmdSeen(_)
         | Frame::CmdRes(_)
         | Frame::McpImportAsk(_)
         | Frame::PortLocalAsk(_)
         | Frame::PortConnectionsReply(_)) => {
-            if gateway
-                .inner
-                .sessions
-                .primary_session_of(machine)
-                .is_none_or(|(current, _)| current != session)
-            {
-                return;
-            }
             if let Ok(frame) = UpFrame::try_from(frame) {
                 gateway.inner.backplane.send(BackplaneFrame::Up(Up {
                     purpose: orch_link_contract::gateways::SessionPurpose::Primary,
@@ -92,16 +83,10 @@ pub(crate) fn data_from_machine(gateway: &Gateway, machine: Id, session: Id, dat
 /// cannot carry, because it is larger than a message there may be, is told to
 /// the system, which fails the command it was at once with the reason.
 pub(crate) fn to_machine(gateway: &Gateway, down: Down) {
-    let Some((_, sender)) = gateway.inner.sessions.primary_session_of(down.machine_id) else {
+    let Some(sender) = gateway.inner.sessions.primary_sender_of(down.machine_id) else {
         return;
     };
     let Down { machine_id, frame } = down;
-    if let DownFrame::ToolSessionControl(control) = &frame {
-        gateway
-            .inner
-            .sessions
-            .tool_sync(machine_id, control.available && !control.refreshing);
-    }
     let command = match &frame {
         DownFrame::Cmd(cmd) => Some(cmd.id),
         _ => None,

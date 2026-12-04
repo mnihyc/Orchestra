@@ -10,7 +10,7 @@ import { ContextRing } from '@/features/usage/context/ContextRing';
 import { show } from './support';
 
 const fake = vi.hoisted(() => ({ choose: vi.fn(), states: [] as unknown[] }));
-vi.mock('@/features/composer/runsWith', async (loadOriginal) => ({ ...await loadOriginal<object>(), useRunsWith: () => ({ states: fake.states, ready: true, choosing: false, chooser: () => null, choose: fake.choose, chooseError: null }) }));
+vi.mock('@/features/composer/runsWith', () => ({ useRunsWith: () => ({ states: fake.states, ready: true, choosing: false, chooser: () => null, choose: fake.choose, chooseError: null }) }));
 vi.mock('@/features/usage/context/ContextPanel', () => ({ ContextPanel: () => <p>What fills the context</p> }));
 
 const state = (largest: number): ContextState => ({ kind: 'context', key: 'context', title: 'Context', description: '', apply: 'next_turn', writable: true, lockedBy: null, place: null, from: 'start', stale: false,
@@ -43,31 +43,9 @@ for (const locale of ['en', 'zh-CN'] as const) it(`holds the choice of the size 
   expect(screen.queryByText('What fills the context')).not.toBeInTheDocument();
 });
 
-it('shows the fixed model window from the beginning before any usage is reported', async () => {
+it('shows nothing before a harness reports when the model has one size only', () => {
   fake.states = [state(272_000)];
   show(<ContextRing thread={thread(false)} side="top" />);
-  expect(document.querySelector('[data-context-ring]')).toHaveTextContent('272K');
-  await userEvent.click(screen.getByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('composer.model.context.title'), value: '272K' }) }));
-  expect(screen.getByText('What fills the context')).toBeVisible();
-  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
-  expect(fake.choose).not.toHaveBeenCalled();
-});
-
-it('keeps the context affordance visible with an honest unreported state before a window is known', async () => {
-  fake.states = [];
-  show(<ContextRing thread={thread(false)} side="top" />);
-  const control = screen.getByRole('button', { name: i18n.t('contextUsage.ring.open', { label: i18n.t('contextUsage.ring.notReported') }) });
-  expect(control).toHaveTextContent(i18n.t('composer.model.context.title'));
-  await userEvent.click(control);
-  expect(screen.getByText('What fills the context')).toBeVisible();
-});
-
-it('keeps a fixed context visible and read-only before the first reported use', async () => {
-  fake.states = [state(272_000)];
-  show(<ContextRing thread={thread(false)} side="top" readOnly />);
-  const control = screen.getByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('composer.model.context.title'), value: '272K' }) });
-  await userEvent.click(control);
-  expect(screen.getByText('What fills the context')).toBeVisible();
-  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
-  expect(fake.choose).not.toHaveBeenCalled();
+  expect(document.querySelector('[data-context-ring]')).toBeNull();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });

@@ -15,19 +15,14 @@
 //! back, tells it about every session it holds.
 
 use crate::Gateway;
-use async_trait::async_trait;
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
-use orch_link::framing::{
-    LinkMeter, MessageAssembly, MessageSink, Refused, TransportError, backplane_queues, write_loop,
-};
 use orch_link::reconnect::Backoff;
 use orch_link_contract::backplane::{
     ApiHello, AuthQuery, AuthReply, BackplaneData, BackplaneFrame, GwHello, STATS_EVERY_SECS, Stats,
 };
-use orch_link_contract::frames::{self, PartFrame, Text};
+use orch_link_contract::frames::{self, Text};
 use orch_link_contract::session::CONNECT_TIMEOUT_SECS;
-use orch_link_contract::version::Limits;
 use orch_pki::tickets::TicketVerifier;
 use rustls::pki_types::ServerName;
 use std::collections::HashMap;
@@ -36,15 +31,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::time::Instant;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_util::sync::CancellationToken;
 
-/// The ordinary message allowance with its machine/session envelope. Paged values
-/// cross this socket through the same bounded parts and scheduler as machine sessions.
+/// The most bytes of a message of the backplane: the largest message of a machine, whole, with the wrapper
+/// that names the machine and the session. The limits of a session are the system's to state, and the
+/// figure of the last time it did holds until it does again.
 fn ceiling(gateway: &Gateway) -> usize {
     gateway
         .inner
@@ -243,37 +237,6 @@ impl BackplaneHandle {
 
 type Socket = tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>>;
 
-struct GatewayBackplaneSink(futures::stream::SplitSink<Socket, Message>);
-
-#[async_trait]
-impl MessageSink for GatewayBackplaneSink {
-    async fn ready(&mut self) {
-        let _ = futures::future::poll_fn(|cx| {
-            futures::Sink::poll_ready(std::pin::Pin::new(&mut self.0), cx)
-        })
-        .await;
-    }
-    async fn send(&mut self, message: orch_link::framing::Message) -> Result<(), TransportError> {
-        let message = match message {
-            orch_link::framing::Message::Text(text) => Message::text(text),
-            orch_link::framing::Message::Binary(bytes) => Message::Binary(bytes),
-        };
-        self.0
-            .send(message)
-            .await
-            .map_err(|error| TransportError::Io(error.to_string()))
-    }
-    async fn ping(&mut self) -> Result<(), TransportError> {
-        self.0
-            .send(Message::Ping(Bytes::new()))
-            .await
-            .map_err(|error| TransportError::Io(error.to_string()))
-    }
-    async fn close(&mut self) {
-        let _ = self.0.close().await;
-    }
-}
-
 fn websocket_config(ceiling: usize) -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(ceiling))
@@ -384,24 +347,13 @@ fn take_in(gateway: &Gateway, hello: ApiHello) {
             .with(|relay| relay.set_verifier(verifier)),
         Err(error) => tracing::error!(%error, "the key tickets are checked with cannot be read"),
     }
-    let changed = {
-        let mut api = gateway
-            .inner
-            .api
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        api.limits = hello.limits;
-        api.versions = hello.versions;
-        gateway.inner.sessions.take_other_limits(hello.limits)
-    };
-    for (machine, entry) in changed {
-        tracing::info!(%machine, "the system changed the session limits; the machine will reconnect");
-        gateway
-            .inner
-            .relay
-            .with(|relay| relay.session_gone(machine, entry.session_id));
-        entry.sender.end();
-    }
+    let mut api = gateway
+        .inner
+        .api
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    api.limits = hello.limits;
+    api.versions = hello.versions;
 }
 
 /// Keeps the connection to the system for as long as the gateway runs.
@@ -434,23 +386,7 @@ async fn hold(gateway: &Gateway) -> Result<(), Fault> {
     let mut socket = dial(gateway).await?;
     greet(gateway, &mut socket).await?;
     tracing::info!("the backplane is up");
-    let (sink, mut source) = socket.split();
-    let limits = gateway.session_config().limits;
-    let (transport_out, transport_queues) = backplane_queues(limits);
-    let writer_ended = CancellationToken::new();
-    let transport_closed = writer_ended.clone();
-    let transport_writer = tokio::spawn(async move {
-        let result = write_loop(
-            Box::new(GatewayBackplaneSink(sink)),
-            transport_queues,
-            LinkMeter::new(),
-            limits.frame_bytes(),
-            transport_closed.clone(),
-        )
-        .await;
-        transport_closed.cancel();
-        result
-    });
+    let (mut sink, mut source) = socket.split();
     let (out, mut queued) = mpsc::unbounded_channel();
     #[cfg(feature = "test-observers")]
     let observed = orch_link::test_observers::QueueGauge::new("gateway.backplane");
@@ -484,49 +420,44 @@ async fn hold(gateway: &Gateway) -> Result<(), Fault> {
     gateway.inner.relay.with(|relay| relay.port_control(true));
     stats.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let dead_after = Duration::from_secs(u64::from(STATS_EVERY_SECS)) * DEAD_AFTER_BEATS;
-    let mut assembly = MessageAssembly::default();
     let ended: Result<(), Fault> = loop {
-        let read_until = assembly
-            .deadline(dead_after)
-            .unwrap_or_else(|| Instant::now() + dead_after);
         tokio::select! {
             () = gateway.inner.shutdown.cancelled() => break Ok(()),
-            message = tokio::time::timeout_at(read_until, source.next()) => match message {
+            message = tokio::time::timeout(dead_after, source.next()) => match message {
                 Err(_) => break Err(Fault::Connect("the system has been silent for too long".to_owned())),
                 Ok(None | Some(Err(_) | Ok(Message::Close(_)))) => {
                     break Err(Fault::Connect("the system closed the connection".to_owned()));
                 }
-                Ok(Some(Ok(message))) => if let Err(error) = on_message(gateway, message, &mut assembly, limits) { break Err(error); },
+                Ok(Some(Ok(message))) => on_message(gateway, message),
             },
-            () = writer_ended.cancelled() => break Err(Fault::Connect("the connection failed".into())),
             outgoing = queued.recv() => {
                 let Some(outgoing) = outgoing else { break Ok(()) };
                 #[cfg(feature = "test-observers")]
                 let observed_send = observed.selected(outgoing.observed_bytes());
-                let mut lease = None;
-                let receipt = match outgoing {
-                    Outbound::Frame(frame) => transport_out.backplane(frame.as_ref()),
-                    Outbound::Data(bytes) => transport_out.data_bytes_sent(bytes).map_err(Refused::from),
+                let message = match outgoing {
+                    Outbound::Frame(frame) => match text_of(&frame, ceiling(gateway)) {
+                        Some(message) => message,
+                        None => {
+                            tracing::error!("a frame for the system could not be written, or is larger than a message of the backplane may be");
+                            continue;
+                        }
+                    },
+                    Outbound::Data(bytes) => Message::Binary(bytes),
                     Outbound::Datagram(packet) => {
-                        let data = orch_link_contract::ports::BackplanePortDatagram { machine_id:packet.machine, datagram:packet.packet.frame.clone() };
-                        let Ok(bytes) = data.encode() else { continue; };
-                        lease = Some(packet.packet);
-                        transport_out.data_bytes_sent(bytes).map_err(Refused::from)
+                        let data=orch_link_contract::ports::BackplanePortDatagram {machine_id:packet.machine,datagram:packet.packet.frame.clone()};
+                        let Ok(bytes)=data.encode() else {continue;};
+                        if sink.send(Message::Binary(bytes)).await.is_err() {break Err(Fault::Connect("the connection failed".into()));}
+                        packet.packet.delivered();
+                        #[cfg(feature = "test-observers")]
+                        observed_send.complete();
+                        continue;
                     },
                 };
-                let receipt = match receipt {
-                    Ok(receipt) => receipt,
-                    Err(error) => { tracing::error!(%error, "a frame for the system could not be queued"); continue; }
-                };
-                if lease.is_some() || cfg!(feature = "test-observers") {
-                    tokio::spawn(async move {
-                        if receipt.await.is_ok() {
-                            if let Some(packet) = lease { packet.delivered(); }
-                            #[cfg(feature = "test-observers")]
-                            observed_send.complete();
-                        }
-                    });
+                if sink.send(message).await.is_err() {
+                    break Err(Fault::Connect("the connection failed".to_owned()));
                 }
+                #[cfg(feature = "test-observers")]
+                observed_send.complete();
             }
             _ = stats.tick() => {
                 gateway.inner.sessions.sample_round_trips();
@@ -546,53 +477,13 @@ async fn hold(gateway: &Gateway) -> Result<(), Fault> {
     };
     gateway.inner.backplane.lost();
     gateway.inner.relay.with(|relay| relay.port_control(false));
-    gateway.inner.relay.with(|relay| {
-        if gateway.inner.shutdown.is_cancelled() {
-            relay.tool_gateway_stopping();
-        } else {
-            relay.tool_control(false);
-        }
-    });
-    if !gateway.inner.shutdown.is_cancelled() {
-        let control = gateway
-            .inner
-            .relay
-            .with(|relay| relay.tool_control_snapshot());
-        gateway.inner.sessions.tool_control(control);
-    }
-    writer_ended.cancel();
-    let _ = transport_writer.await;
+    let _ = sink.close().await;
     tracing::info!("the backplane is down");
     ended
 }
 
-fn on_message(
-    gateway: &Gateway,
-    message: Message,
-    assembly: &mut MessageAssembly,
-    limits: Limits,
-) -> Result<(), Fault> {
+fn on_message(gateway: &Gateway, message: Message) {
     match message {
-        Message::Binary(bytes) if bytes.first().is_some_and(|kind| PartFrame::is_kind(*kind)) => {
-            let text = assembly
-                .take_backplane(bytes, limits, Instant::now())
-                .map_err(|error| Fault::Protocol(error.to_string()))?;
-            if let Some(text) = text {
-                let frame = match frames::decode::<BackplaneFrame>(&text, usize::MAX)
-                    .map_err(|error| Fault::Protocol(error.to_string()))?
-                {
-                    Text::Known(frame) if text.len() <= ceiling(gateway) || frame.is_paged() => {
-                        frame
-                    }
-                    _ => {
-                        return Err(Fault::Protocol(
-                            "this backplane frame does not use pages".into(),
-                        ));
-                    }
-                };
-                on_frame(gateway, frame);
-            }
-        }
         Message::Text(text) => {
             match frames::decode::<BackplaneFrame>(text.as_str(), ceiling(gateway)) {
                 Ok(Text::Known(frame)) => on_frame(gateway, frame),
@@ -624,37 +515,11 @@ fn on_message(
         },
         Message::Ping(_) | Message::Pong(_) | Message::Frame(_) | Message::Close(_) => {}
     }
-    Ok(())
 }
 
 fn on_frame(gateway: &Gateway, frame: BackplaneFrame) {
     match frame {
         BackplaneFrame::AuthReply(reply) => gateway.inner.backplane.answered(reply),
-        BackplaneFrame::ToolSessionUpdate(update) => {
-            crate::routing::to_machine(
-                gateway,
-                orch_link_contract::backplane::Down {
-                    machine_id: update.machine_id,
-                    frame: orch_link_contract::backplane::DownFrame::ToolSessionUpdate(
-                        update.clone(),
-                    ),
-                },
-            );
-            gateway
-                .inner
-                .relay
-                .with(|relay| relay.on_api_frame(BackplaneFrame::ToolSessionUpdate(update)));
-        }
-        BackplaneFrame::ToolSessionControl(control) => {
-            gateway.inner.sessions.tool_control(control.clone());
-            gateway
-                .inner
-                .relay
-                .with(|relay| relay.on_api_frame(BackplaneFrame::ToolSessionControl(control)));
-        }
-        frame @ BackplaneFrame::ToolSessionReply(_) => {
-            gateway.inner.relay.with(|relay| relay.on_api_frame(frame));
-        }
         BackplaneFrame::Down(down) => crate::routing::to_machine(gateway, down),
         BackplaneFrame::Kick(kick) => gateway.inner.sessions.kick(kick.machine_id, kick.code),
         BackplaneFrame::PortConnectionsQuery(query) => {

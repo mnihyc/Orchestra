@@ -52,65 +52,6 @@ pub(super) fn reads_then_answers(s: &Scene) -> Arc<Mutex<Vec<ProviderGenerate>>>
 }
 
 #[tokio::test]
-async fn a_person_with_ask_only_provider_use_is_offered_the_model_and_receives_an_answer() {
-    let s = Scene::new().await;
-    let provider = configured_provider(&s).await;
-    let home = places::make_org(
-        &s.rig.world,
-        &s.bea,
-        "Shared provider home",
-        "shared-provider-home",
-    )
-    .await
-    .base
-    .id;
-    sqlx::query("UPDATE providers SET owner_id=$2,org_id=$3,home_id=$3 WHERE id=$1")
-        .bind(provider)
-        .bind(s.bea.id())
-        .bind(home)
-        .execute(s.rig.db.pool())
-        .await
-        .unwrap();
-    sqlx::query("UPDATE permission_entries SET removed_at=$2 WHERE object_kind='provider' AND object_id=$1 AND permission='access.own'")
-        .bind(provider).bind(s.rig.world.now()).execute(s.rig.db.pool()).await.unwrap();
-    sqlx::query("UPDATE permission_entries SET options=$3 WHERE object_kind='provider' AND object_id=$1 AND permission='provider.use' AND holder_kind='user' AND holder_id=$2")
-        .bind(provider).bind(s.cai.id()).bind(json!({"purposes":["ask"]})).execute(s.rig.db.pool()).await.unwrap();
-    let seen = recorder(&s);
-    let models = s
-        .rig
-        .world
-        .app
-        .call(AskModelsGet, &[])
-        .token(&s.cai.token)
-        .query(&AskModelsQuery {
-            root_org_id: s.tree.org.base.id,
-        })
-        .send()
-        .await
-        .ok();
-    assert_eq!(
-        models.blocked_reason, None,
-        "Ask-only use offers a usable Ask model"
-    );
-    let made = create(&s, &s.cai, None).await;
-    let receipt = send_as(
-        &s,
-        &s.cai,
-        made.conversation_id,
-        "ask-only",
-        "Answer with the provider shared for Ask.".into(),
-    )
-    .await;
-    let error: Option<Json> = sqlx::query_scalar("SELECT error FROM turns WHERE id=$1")
-        .bind(receipt.turn_id.unwrap())
-        .fetch_one(s.rig.db.pool())
-        .await
-        .unwrap();
-    assert_eq!(error, None);
-    assert_eq!(seen.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
 async fn an_organization_admin_with_as_admin_on_asks_reads_a_source_and_is_answered() {
     // EN browser: As admin on > open a topic > Ask > send a question; the model reads the topic as
     // the person and the answer comes, with its history listed and its models offered.
@@ -133,6 +74,8 @@ async fn an_organization_admin_with_as_admin_on_asks_reads_a_source_and_is_answe
         .await
         .ok();
     assert_eq!(models.blocked_reason, None, "the models are offered");
+    // A conversation begun on a page reads that page again at every step and carries its earlier steps as
+    // readable text, so this one has no page: what the model's own read gave arrives as a tool result.
     let made = create_unseeded(&s, &s.ada).await;
     let receipt = send_as(
         &s,

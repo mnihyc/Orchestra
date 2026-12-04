@@ -1,10 +1,6 @@
 /** What the browser keeps of the shell: what it holds, what it never holds, and how it is dropped. */
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createStore } from 'zustand/vanilla';
-import { act, cleanup, render } from '@testing-library/react';
-import { createElement } from 'react';
-import { client } from '@/api/client';
-import { KeptShellCover } from '@/shell/KeptShellCover';
 
 import { openContent } from '@/features/workbench/contentNavigation';
 import { findTab } from '@/features/workbench/layout';
@@ -34,24 +30,6 @@ const tree = (): OrgTree => ({
 beforeEach(() => { useWorkbench.getState().leave(); useWorkbench.getState().enter(READER, 'thread'); useCover.setState({ covering: true }); });
 afterEach(() => { clearKeptShell(); useWorkbench.getState().leave(); });
 
-it('paints no kept private name until the restored session confirms that record’s reader', () => {
-  const session = client.session.getState();
-  try {
-    client.session.setState({ status: 'unknown', userId: null });
-    const layout = useWorkbench.getState().layout;
-    const kept = buildKeptShell({ user: READER, name: 'Private reader', layout: { ...layout, left: { ...layout.left, open: true } },
-      focusedMainGroup: null, titles: new Map(), org: ORG, tree: tree(), open: new Set([PROJECT]), now: Date.now() });
-    writeKeptShell(kept);
-    const view = render(createElement(KeptShellCover));
-    expect(view.container.textContent).not.toContain('Website');
-    expect(view.container.textContent).not.toContain('Launch');
-    act(() => { client.session.setState({ status: 'signed_in', userId: 'another-reader' }); });
-    expect(view.container.textContent).not.toContain('Website');
-    act(() => { client.session.setState({ status: 'signed_in', userId: READER }); });
-    expect(view.container.textContent).toContain('Website');
-  } finally { cleanup(); client.session.setState(session); }
-});
-
 it('holds the tabs, the bars and the rows of the tree as they stood, and nothing of what any of them holds', () => {
   const id = openContent(`/thread/${THREAD}`);
   if (id === null) throw new Error('The address opens no tab');
@@ -78,46 +56,25 @@ it('leaves a place closed unless it was open, and keeps a few levels of the rows
   expect(treeRows(tree(), ORG, new Set())).toEqual([{ depth: 0, kind: 'project', name: 'Website' }]);
 });
 
-it('builds a wide organization preview with linear sibling traversal instead of copying each growing list', () => {
-  const siblings = Array.from({ length: 2_000 }, (_, index) => treeNode({ id: `wide-${index}`, kind: 'project', parent_id: ORG, name: `Project ${index}` }));
-  const wide = { ...tree(), nodes: new Map(siblings.map((node) => [node.id, node])) };
-  const array: unknown[] = [];
-  const iterate = array[Symbol.iterator];
-  const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
-  if (descriptor === undefined) throw new Error('Arrays must expose their iteration method.');
-  let visited = 0;
-  Object.defineProperty(Array.prototype, Symbol.iterator, { ...descriptor, value: function (this: unknown[]) {
-    visited += this.length;
-    return iterate.call(this);
-  } });
-  let rows: number;
-  try {
-    rows = treeRows(wide, ORG, new Set()).length;
-  } finally { Object.defineProperty(Array.prototype, Symbol.iterator, descriptor); }
-  expect(rows).toBe(60);
-  // A small output may still inspect the input once; it must never recopy earlier siblings for each row.
-  expect(visited).toBeLessThanOrEqual(siblings.length * 2);
-});
-
 it('is read as it was written, and is dropped when it is not a record of this shape or is too old', () => {
   const kept = buildKeptShell({ user: READER, name: 'Ada', layout: useWorkbench.getState().layout, focusedMainGroup: null, titles: new Map(), org: null, tree: undefined, open: null, now: 1_000 });
   writeKeptShell(kept);
-  expect(readKeptShell(READER, 2_000)).toEqual(kept);
-  expect(readKeptShell(READER, 1_000 + (KEPT_SHELL_DAYS + 1) * 86_400_000)).toBeNull();
-  expect(localStorage.getItem(`orch.${READER}.shell`)).toBeNull();
-  localStorage.setItem(`orch.${READER}.shell`, '{"v":2}');
-  expect(readKeptShell(READER)).toBeNull();
-  expect(localStorage.getItem(`orch.${READER}.shell`)).toBeNull();
+  expect(readKeptShell(2_000)).toEqual(kept);
+  expect(readKeptShell(1_000 + (KEPT_SHELL_DAYS + 1) * 86_400_000)).toBeNull();
+  expect(localStorage.getItem('orch.shell')).toBeNull();
+  localStorage.setItem('orch.shell', '{"v":2}');
+  expect(readKeptShell()).toBeNull();
+  expect(localStorage.getItem('orch.shell')).toBeNull();
 });
 
 it('is dropped, and no longer drawn, the moment the session says that nobody is signed in', () => {
   const session = createStore<{ status: string }>(() => ({ status: 'unknown' }));
   writeKeptShell(buildKeptShell({ user: READER, name: 'Ada', layout: useWorkbench.getState().layout, focusedMainGroup: null, titles: new Map(), org: null, tree: undefined, open: null, now: Date.now() }));
   const stop = forgetWhenSignedOut(session);
-  expect(readKeptShell(READER)).not.toBeNull();
+  expect(readKeptShell()).not.toBeNull();
   expect(useCover.getState().covering).toBe(true);
   session.setState({ status: 'signed_out' });
-  expect(localStorage.getItem(`orch.${READER}.shell`)).toBeNull();
+  expect(localStorage.getItem('orch.shell')).toBeNull();
   expect(useCover.getState().covering).toBe(false);
   stop();
 });

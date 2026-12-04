@@ -748,6 +748,10 @@ async fn wildcard_characters_are_literal_and_unknown_kinds_and_bad_limits_are_re
             limit: Some(0),
             ..Default::default()
         },
+        NameSearchListQuery {
+            limit: Some(51),
+            ..Default::default()
+        },
     ] {
         assert_eq!(
             world
@@ -951,134 +955,6 @@ async fn a_participant_chat_in_an_archived_org_keeps_its_readable_name_and_archi
     assert!(
         found(&room.world, &room.eve, "frozen", "chat")
             .await
-            .is_empty()
-    );
-}
-
-#[tokio::test]
-async fn a_picker_starts_with_its_own_recent_names_then_finds_every_page_from_the_first_letter() {
-    use orch_api_contract::personal::{MePickerRecentChoice, MePickerRecentCreate};
-    let world = World::new().await;
-    let ada = person(&world, "ada").await;
-    let bea = person(&world, "bea").await;
-    let org = make_org(&world, &ada, "Catalogue", "catalogue")
-        .await
-        .base
-        .id;
-    let mut projects = Vec::new();
-    for index in 0..13 {
-        projects.push(
-            make_project(&world, &ada, org, &format!("Project {index:02}"))
-                .await
-                .base
-                .id,
-        );
-    }
-    let mut ask = query("", "project");
-    ask.picker = Some(true);
-    ask.limit = Some(1);
-    let before = world
-        .app
-        .call(NameSearchList, &[])
-        .token(&ada.token)
-        .query(&ask)
-        .send()
-        .await
-        .ok();
-    let late = *projects
-        .iter()
-        .find(|id| **id != before.items[0].id)
-        .unwrap();
-    world
-        .app
-        .call(MePickerRecentCreate, &[])
-        .token(&ada.token)
-        .body(&MePickerRecentChoice {
-            kind: "project".to_owned(),
-            key: late.to_string(),
-        })
-        .send()
-        .await
-        .ok();
-    let page = world
-        .app
-        .call(NameSearchList, &[])
-        .token(&ada.token)
-        .query(&ask)
-        .send()
-        .await
-        .ok();
-    assert_eq!(
-        page.items.iter().map(|row| row.id).collect::<Vec<_>>(),
-        [late]
-    );
-    assert!(page.next_cursor.is_some());
-    // Choosing a different kind elsewhere does not invalidate this place list's order.
-    world
-        .app
-        .call(MePickerRecentCreate, &[])
-        .token(&ada.token)
-        .body(&MePickerRecentChoice {
-            kind: "model".to_owned(),
-            key: "provider/another-model".to_owned(),
-        })
-        .send()
-        .await
-        .ok();
-    let mut found = vec![late];
-    let mut next = page.next_cursor;
-    while let Some(cursor) = next {
-        ask.cursor = Some(cursor);
-        let page = world
-            .app
-            .call(NameSearchList, &[])
-            .token(&ada.token)
-            .query(&ask)
-            .send()
-            .await
-            .ok();
-        found.extend(page.items.iter().map(|row| row.id));
-        next = page.next_cursor;
-    }
-    // Org creation also supplies its real General project, which empty search must retain.
-    let general: Id = sqlx::query_scalar(
-        "SELECT id FROM nodes WHERE parent_id=$1 AND kind='project' AND name='General'",
-    )
-    .bind(org)
-    .fetch_one(&mut *world.conn().await)
-    .await
-    .unwrap();
-    let mut expected = projects.clone();
-    expected.push(general);
-    found.sort();
-    expected.sort();
-    assert_eq!(found, expected);
-    ask.cursor = None;
-    ask.q = Some("P".to_owned());
-    ask.limit = Some(100);
-    assert_eq!(
-        world
-            .app
-            .call(NameSearchList, &[])
-            .token(&ada.token)
-            .query(&ask)
-            .send()
-            .await
-            .ok()
-            .items
-            .len(),
-        13
-    );
-    assert!(
-        world
-            .app
-            .call(NameSearchList, &[])
-            .token(&bea.token)
-            .query(&ask)
-            .send()
-            .await
-            .ok()
-            .items
             .is_empty()
     );
 }

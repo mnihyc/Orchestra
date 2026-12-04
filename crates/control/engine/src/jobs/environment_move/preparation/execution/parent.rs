@@ -446,11 +446,7 @@ pub(super) async fn host_principal(
         .filter_map(|(object, _)| {
             matches!(
                 object.kind,
-                ObjectKind::Host
-                    | ObjectKind::Template
-                    | ObjectKind::Machine
-                    | ObjectKind::Mount
-                    | ObjectKind::Pool
+                ObjectKind::Host | ObjectKind::Template | ObjectKind::Machine | ObjectKind::Mount
             )
             .then_some(*object)
         })
@@ -514,11 +510,7 @@ pub(super) async fn host_principal(
     for (object, permission) in needs {
         if matches!(
             object.kind,
-            ObjectKind::Host
-                | ObjectKind::Template
-                | ObjectKind::Machine
-                | ObjectKind::Mount
-                | ObjectKind::Pool
+            ObjectKind::Host | ObjectKind::Template | ObjectKind::Machine | ObjectKind::Mount
         ) && !orch_authz::resources::check(
             conn,
             &principal,

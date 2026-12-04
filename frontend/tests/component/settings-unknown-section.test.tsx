@@ -10,7 +10,7 @@ import { ACME } from '../doubles/fixtures';
 import { World } from '../doubles/world';
 import { show } from './support';
 
-vi.mock('@/shell/org', async (loadOriginal) => ({ ...await loadOriginal<object>(), selectOrg: vi.fn() }));
+vi.mock('@/shell/org', () => ({ selectOrg: vi.fn() }));
 vi.mock('@/features/settings/org/General', () => ({ General: () => <p data-testid="general-form">General form</p> }));
 vi.mock('@/features/settings/org/Policies', () => ({ Policies: () => <p data-testid="defaults-form">Defaults form</p> }));
 const source = vi.hoisted(() => ({ world: null as World | null }));

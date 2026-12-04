@@ -45,7 +45,7 @@ async fn invitation(sso: &Sso) -> (Id, InvitationCreateReply, InvitationTerms) {
             permissions: None,
             email: None,
             max_uses: None,
-            expires_in_minutes: None,
+            expires_in_hours: None,
             note: None,
         })
         .send()

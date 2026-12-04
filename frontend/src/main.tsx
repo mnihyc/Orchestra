@@ -1,15 +1,45 @@
-/** Draw the small shell first; application services arrive after an actual painted frame. */
+/** Static application entry point.
+ *
+ * Starts the things everything else stands on: how the page looks (so that nothing is drawn in the wrong theme), the
+ * session and the code of the screen the address names (asked for at once, beside the words, since they need neither words
+ * nor a first draw), the catalogue of its reader's language (so that nothing is drawn without its words), and then the
+ * application. What starts at the session's answer is said in `shell/startup.ts`.
+ */
 import './styles/base.css';
+
+import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { FirstShell } from '@/shell/FirstShell';
-import { applyDeviceAppearance, readDeviceAppearance } from '@/lib/deviceAppearance';
+
+import { App, router } from '@/app';
+import { startI18n } from '@/i18n';
+import { startAppearance } from '@/lib/appearance';
 import { mark } from '@/lib/marks';
-import { loadApplication, preloadLoginWords } from '@/shell/applicationCode';
+import { KeptShellCover } from '@/shell/KeptShellCover';
+import { beginStartup } from '@/shell/startup';
 
 mark('start/script');
-const appearance = readDeviceAppearance();
-applyDeviceAppearance(appearance);
-preloadLoginWords(appearance.locale);
-const cover = document.createElement('div');
-document.body.append(cover);
-createRoot(cover).render(<FirstShell locale={appearance.locale} load={loadApplication} />);
+const appearance = startAppearance();
+// A screen for somebody signed in stands in the workbench, whose code is a part of its own: it is asked for now, beside
+// the words, rather than after them. The screens before sign-in never fetch it.
+const [, , found] = router.getMatchedRoutes(location.pathname);
+const signedInScreen = (found?.options.staticData?.needs ?? 'signed_in') === 'signed_in';
+if (signedInScreen) void import('@/shell/Shell');
+beginStartup(router, location.href, signedInScreen);
+// The shell as it was last kept is drawn at once, before any answer and without waiting for the words.
+if (signedInScreen) {
+  const cover = document.createElement('div');
+  document.body.append(cover);
+  createRoot(cover).render(<KeptShellCover />);
+}
+await startI18n(appearance.locale);
+mark('start/words');
+
+const root = document.getElementById('root');
+if (root === null) throw new Error('The page has no element to draw the application in');
+
+mark('start/render');
+createRoot(root).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);

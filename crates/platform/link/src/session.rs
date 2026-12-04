@@ -131,11 +131,6 @@ impl SessionSender {
         self.out.control(&frame.into())
     }
 
-    /// Sends a logical command result whose kind is carried across message allowances.
-    pub fn send_paged(&self, frame: impl Into<Frame>) -> Result<(), Refused> {
-        self.out.control_paged(&frame.into())
-    }
-
     /// Sends a frame of events.
     pub fn send_events(&self, frame: impl Into<Frame>) -> Result<(), Refused> {
         self.out.events(&frame.into())
@@ -169,8 +164,8 @@ impl SessionSender {
         self.limits.frame_bytes()
     }
 
-    /// The byte allowance of an ordinary message. Paged command kinds can span
-    /// it through the same parts writer.
+    /// The most bytes of a message of any kind: what a frame cannot hold goes
+    /// in parts, up to this.
     #[must_use]
     pub fn max_message_bytes(&self) -> usize {
         self.limits.message_bytes()

@@ -52,6 +52,8 @@ use orch_api_contract::resources::ModelParameters;
 
 use orch_api_contract::resources::ModelSuggestion;
 
+use orch_api_contract::resources::ProviderModel;
+
 use orch_api_contract::resources::is_model_group_name;
 
 use orch_db::DbError;
@@ -86,19 +88,9 @@ pub fn mount(registry: &mut Registry) {
             list,
         )
         .on_with_operation(
-            api::ProviderFactsModelsGet,
-            crate::key_operations::direct::declared,
-            facts_models,
-        )
-        .on_with_operation(
             api::ProviderModelCreate,
             crate::key_operations::direct::declared,
             create,
-        )
-        .on_with_operation(
-            api::ProviderModelDefaultsGet,
-            crate::key_operations::direct::declared,
-            defaults,
         )
         .creation(api::ProviderModelCreate, model_creation_binding())
         .on_with_operation(
@@ -106,11 +98,7 @@ pub fn mount(registry: &mut Registry) {
             crate::key_operations::direct::declared,
             update,
         )
-        .on_with_operation(
-            api::ProviderModelDelete,
-            crate::key_operations::direct::declared,
-            delete,
-        )
+        .on(api::ProviderModelDelete, delete)
         .on(api::ProviderModelSuggestionList, suggestions)
         .on_with_operation(
             api::ProviderModelSuggestionAccept,
@@ -357,80 +345,17 @@ fn parameters_json(parameters: &ModelParameters) -> ApiResult<Json> {
     serde_json::to_value(parameters).map_err(ApiError::internal)
 }
 
-#[derive(sqlx::FromRow)]
-struct ListedModel {
-    #[sqlx(flatten)]
-    row: queries::ModelRow,
-    created_at: chrono::DateTime<chrono::Utc>,
-}
-
-/// Lists saved models with server name search and a stable creation-order continuation.
-async fn list(
-    ctx: Ctx,
-    query: orch_api_contract::common::CollectionQuery,
-    (): (),
-) -> ApiResult<api::ProviderModelPage> {
+/// Lists the models of a provider.
+async fn list(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<ProviderModel>> {
     let id = ctx.id("id")?;
     let mut conn = ctx.app.db.acquire().await?;
     let principal = ctx.operation_principal(&mut conn).await?;
     provider_for(&mut conn, &principal, id, Permission::ProviderView).await?;
-    let source = format!("provider-models/{id}");
-    let after: Option<(chrono::DateTime<chrono::Utc>, orch_types::Id)> =
-        orch_api_base::collection::after(&query, &source)?;
-    let terms = orch_api_base::collection::terms(&query);
-    let rows: Vec<ListedModel> = sqlx::query_as(
-        "SELECT m.*, provider_option_layers(m.provider_id,m.groups) AS option_layers FROM provider_models m
-         WHERE m.provider_id=$1
-           AND NOT EXISTS (SELECT 1 FROM unnest($2::text[]) word WHERE position(word in lower(m.model_name||' '||m.display_name))=0)
-           AND ($3::timestamptz IS NULL OR (m.created_at,m.id)>($3,$4::uuid))
-         ORDER BY m.created_at,m.id LIMIT $5")
-        .bind(id).bind(terms).bind(after.as_ref().map(|(at,_)| *at)).bind(after.map(|(_,id)| id))
-        .bind(i64::from(orch_api_base::collection::limit(&query)?) + 1)
-        .fetch_all(&mut *conn).await.map_err(orch_db::DbError::from)?;
-    let page = orch_api_base::collection::finish(&query, &source, rows, |entry| {
-        (entry.created_at, entry.row.id)
-    })?;
-    Ok(orch_api_contract::common::Page {
-        items: page
-            .items
-            .iter()
-            .map(|entry| model_view(&entry.row))
-            .collect::<ApiResult<Vec<_>>>()?,
-        next_cursor: page.next_cursor,
-    })
-}
-
-async fn defaults(
-    ctx: Ctx,
-    query: api::ProviderModelDefaultsQuery,
-    (): (),
-) -> ApiResult<ModelParameters> {
-    let id = ctx.id("id")?;
-    clean_routing_name("model_name", &query.model_name)?;
-    let mut conn = ctx.app.db.acquire().await?;
-    let principal = ctx.operation_principal(&mut conn).await?;
-    let provider = provider_for(&mut conn, &principal, id, Permission::ProviderManage).await?;
-    let switches = add_switches(&mut conn, provider.home_id).await?;
-    Ok(catalogued(
-        &provider.facts,
-        &query.model_name,
-        &ModelParameters::default(),
-        switches,
-    ))
-}
-
-/// The models the provider's source last listed, as the provider keeps them: neither its own list (the
-/// allowlist) nor the question `suggestions` puts to the vendor. A provider's view says only how many there are,
-/// so a page that draws the list asks for it here.
-async fn facts_models(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<ModelSuggestion>> {
-    let id = ctx.id("id")?;
-    let mut conn = ctx.app.db.acquire().await?;
-    let principal = ctx.operation_principal(&mut conn).await?;
-    let row = provider_for(&mut conn, &principal, id, Permission::ProviderView).await?;
-    let Some(listed) = row.facts.get("models").filter(|listed| listed.is_array()) else {
-        return Ok(Vec::new());
-    };
-    serde_json::from_value(listed.clone()).map_err(ApiError::internal)
+    queries::models_of(&mut conn, &[id])
+        .await?
+        .iter()
+        .map(model_view)
+        .collect()
 }
 
 /// Adds a model to a provider, enabled.
@@ -461,32 +386,15 @@ async fn create(
     ) {
         return Err(exists(&ctx, existing));
     }
-    definition.parameters = match &body.parameters {
-        None => parameters_json(&catalogued(
-            &row.facts,
-            &definition.routing,
-            &ModelParameters::default(),
-            add_switches(&mut tx, row.home_id).await?,
-        ))?,
-        Some(asked) => {
-            let mut written = parameters_json(asked)?;
-            fill_catalogue_facts(&mut written, &row.facts, &definition.routing);
-            // Source offers are facts; carrying them never enables an optional choice.
-            if asked.offered.is_none() {
-                let catalogue = catalogued(
-                    &row.facts,
-                    &definition.routing,
-                    &ModelParameters::default(),
-                    AddSwitches::Nothing,
-                );
-                if let Some(offered) = catalogue.offered {
-                    written["offered"] =
-                        serde_json::to_value(offered).map_err(ApiError::internal)?;
-                }
-            }
-            written
-        }
-    };
+    // A name the provider's catalogue lists is added with what the catalogue says of it, under what was written.
+    let switches = add_switches(&mut tx, row.home_id).await?;
+    let asked = body.parameters.clone().unwrap_or_default();
+    definition.parameters = parameters_json(&catalogued(
+        &row.facts,
+        &definition.routing,
+        &asked,
+        switches,
+    ))?;
     let model = insert_native(&ctx, &mut tx, &row, &definition).await?;
     orch_db::idempotency::creation::observe(&mut tx, Some(principal.user()), MODEL_CREATION, model)
         .await?;
@@ -748,7 +656,7 @@ pub(crate) async fn models_changed(
 /// is not changed: another model is added.
 async fn update(
     ctx: Ctx,
-    query: orch_api_contract::resource_facts::ProviderModelPauseQuery,
+    query: orch_api_contract::resource_facts::ResourcePauseQuery,
     body: api::ProviderModelUpdateBody,
 ) -> ApiResult<api::ProviderModelWriteResponse> {
     let id = ctx.id("id")?;
@@ -756,12 +664,6 @@ async fn update(
     if note.is_some() && body.enabled != Some(false) {
         return Err(invalid(
             "note",
-            "is supplied only when switching the model off",
-        ));
-    }
-    if query.notify.is_some() && body.enabled != Some(false) {
-        return Err(invalid(
-            "notify",
             "is supplied only when switching the model off",
         ));
     }
@@ -785,12 +687,6 @@ async fn update(
         .await?
         .pop()
         .ok_or_else(ApiError::not_found)?;
-    sqlx::query("SELECT id FROM provider_models WHERE provider_id=$1 AND id=$2 FOR UPDATE")
-        .bind(id)
-        .bind(model_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(DbError::from)?;
     let stored = queries::model_of(&mut tx, id, model_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
@@ -805,16 +701,6 @@ async fn update(
             return Err(exists(&ctx, existing));
         }
     }
-    if let Some(expected) = &body.expected {
-        let current: api::ModelParameters =
-            serde_json::from_value(stored.parameters.clone()).map_err(ApiError::internal)?;
-        if expected.parameters != current || expected.groups != stored.groups {
-            return Err(ApiError::new(
-                ErrorCode::ConflictStaleRevision,
-                "the model options or groups were changed since this draft was opened",
-            ));
-        }
-    }
     // What the harness or the endpoint last reported stays when a manager writes what is on.
     let parameters = match &body.parameters {
         Some(parameters) => {
@@ -825,7 +711,7 @@ async fn update(
             {
                 members.insert("offered".to_owned(), offered.clone());
             }
-            fill_catalogue_facts(&mut written, &row.facts, &stored.model_name);
+            fill_window(&mut written);
             Some(written)
         }
         None => None,
@@ -864,14 +750,13 @@ async fn update(
             } else {
                 &stored.display_name
             };
-
             stopping = Some(
                 ctx.app
                     .engine
                     .stop_resource_in(
                         &mut tx,
                         orch_engine::resource_pause::ResourceStop {
-                            target: target.clone(),
+                            target,
                             name,
                             by: principal.user(),
                             note,
@@ -882,22 +767,6 @@ async fn update(
                     .await
                     .map_err(ApiError::internal)?,
             );
-            if let Some((job, _)) = &stopping {
-                super::notices::attach_model(
-                    &ctx,
-                    &mut tx,
-                    &principal,
-                    super::notices::ModelChange {
-                        provider: id,
-                        name,
-                        job: job.id,
-                        notify: query.notify.unwrap_or(false),
-                        deleted: false,
-                    },
-                    &target,
-                )
-                .await?;
-            }
         }
     }
     queries::change_model(&mut tx, id, model_id, &change, ctx.now).await?;
@@ -967,11 +836,7 @@ async fn update(
 }
 
 /// Removes a model from a provider.
-async fn delete(
-    ctx: Ctx,
-    query: orch_api_contract::resource_facts::ResourceDeleteQuery,
-    (): (),
-) -> ApiResult<()> {
+async fn delete(ctx: Ctx, (): (), (): ()) -> ApiResult<()> {
     let id = ctx.id("id")?;
     let model_id = ctx.id("model_id")?;
     // The provider's Manage is asked again in the transaction that writes.
@@ -995,14 +860,13 @@ async fn delete(
     } else {
         &stored.display_name
     };
-
     let (job, finished) = ctx
         .app
         .engine
         .stop_resource_in(
             &mut tx,
             orch_engine::resource_pause::ResourceStop {
-                target: target.clone(),
+                target,
                 name,
                 by: principal.user(),
                 note: None,
@@ -1012,20 +876,6 @@ async fn delete(
         )
         .await
         .map_err(ApiError::internal)?;
-    super::notices::attach_model(
-        &ctx,
-        &mut tx,
-        &principal,
-        super::notices::ModelChange {
-            provider: id,
-            name,
-            job: job.id,
-            notify: query.notify.unwrap_or(false),
-            deleted: true,
-        },
-        &target,
-    )
-    .await?;
     queries::delete_model(&mut tx, id, model_id).await?;
     models_changed(
         &ctx,
@@ -1074,21 +924,7 @@ async fn discover(ctx: &Ctx, row: &ProviderRow) -> ApiResult<Vec<ModelSuggestion
 }
 
 /// Lists the models that discovery suggests; nothing is added by it.
-fn unlisted_suggestions(
-    found: Vec<(usize, ModelSuggestion)>,
-    saved: &std::collections::HashSet<String>,
-) -> Vec<(usize, ModelSuggestion)> {
-    found
-        .into_iter()
-        .filter(|(_, row)| !saved.contains(&row.model_name))
-        .collect()
-}
-
-async fn suggestions(
-    ctx: Ctx,
-    query: api::ProviderModelSuggestionListQuery,
-    (): (),
-) -> ApiResult<api::ModelSuggestionPage> {
+async fn suggestions(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<ModelSuggestion>> {
     let id = ctx.id("id")?;
     let mut conn = ctx.app.db.acquire().await?;
     let row = queries::providers(&mut conn, &[id])
@@ -1096,45 +932,11 @@ async fn suggestions(
         .pop()
         .ok_or_else(ApiError::not_found)?;
     drop(conn);
-    let cached = row
-        .facts
-        .get("models")
-        .filter(|value| !value.is_null())
-        .cloned()
-        .map(serde_json::from_value::<Vec<ModelSuggestion>>)
-        .transpose()
-        .map_err(ApiError::internal)?;
-    let found = match cached.filter(|_| query.refresh != Some(true)) {
-        Some(found) => found,
-        None => discover(&ctx, &row).await?,
-    };
-    let catalogue = orch_types::Hash::of(&serde_json::to_vec(&found).map_err(ApiError::internal)?);
-    let mut found: Vec<_> = found.into_iter().enumerate().collect();
+    let found = discover(&ctx, &row).await?;
     let (mut tx, guard) = Box::pin(crate::middleware::transaction_guard::begin(&ctx)).await?;
     provider_for(&mut tx, guard.principal(), id, Permission::ProviderManage).await?;
-    let unlisted = query.unlisted.unwrap_or(false);
-    if unlisted {
-        let saved: Vec<String> =
-            sqlx::query_scalar("SELECT model_name FROM provider_models WHERE provider_id=$1")
-                .bind(id)
-                .fetch_all(&mut *tx)
-                .await
-                .map_err(DbError::from)?;
-        found = unlisted_suggestions(found, &saved.into_iter().collect());
-    }
     tx.commit().await.map_err(DbError::from)?;
-    let page = orch_api_base::collection::snapshot(
-        &query.collection(),
-        &format!("provider-model-suggestions/{id}/{unlisted}/{catalogue}"),
-        found,
-        |(position, _)| *position,
-        |(_, row)| format!("{} {}", row.model_name, row.display_name),
-        false,
-    )?;
-    Ok(orch_api_contract::common::Page {
-        items: page.items.into_iter().map(|(_, row)| row).collect(),
-        next_cursor: page.next_cursor,
-    })
+    Ok(found)
 }
 
 /// What the organization has chosen to switch on when a model is added from the catalogue.
@@ -1253,31 +1055,6 @@ fn fill_window(parameters: &mut Json) {
     }
 }
 
-/// Empty factual fields use the same catalogue as adding by name. An edit never reopens optional extras.
-fn fill_catalogue_facts(parameters: &mut Json, facts: &Json, name: &str) {
-    let reported = catalogued(
-        facts,
-        name,
-        &ModelParameters::default(),
-        AddSwitches::Nothing,
-    );
-    let opened = parameters.get("context_max").and_then(Json::as_i64);
-    if let Some(members) = parameters.as_object_mut() {
-        if members.get("context_window").is_none_or(Json::is_null)
-            && let Some(window) = reported.context_window
-            && opened.is_none_or(|largest| largest >= window)
-        {
-            members.insert("context_window".to_owned(), json!(window));
-        }
-        if members.get("efforts").is_none_or(Json::is_null)
-            && let Some(efforts) = reported.efforts
-        {
-            members.insert("efforts".to_owned(), json!(efforts));
-        }
-    }
-    fill_window(parameters);
-}
-
 /// What a model that the provider's catalogue (the list its source last gave) names is added with: what it
 /// would have been given on being accepted, under whatever the manager wrote. A catalogue that does not fit
 /// what was written is left out, so that a request that was valid before is never refused for it.
@@ -1331,12 +1108,7 @@ fn catalogued(
         .zip(merged.context_window)
         .is_some_and(|(largest, window)| largest < window)
     {
-        if asked.context_max.is_some() {
-            // A catalogue window cannot erase a maximum the manager explicitly supplied.
-            merged.context_window = asked.context_window;
-        } else {
-            merged.context_max = None;
-        }
+        merged.context_max = None;
     }
     // A start that nobody wrote is the model's own window, so long as a larger context is open above it.
     if asked.default_context.is_none() {
@@ -1495,22 +1267,6 @@ pub mod tests {
     use orch_api_contract::resources::ModelOffered;
 
     use orch_api_contract::resources::ServiceTier;
-
-    #[test]
-    fn unlisted_suggestion_pages_exclude_saved_models_before_search_and_paging() {
-        let found = vec![
-            ModelSuggestion::named("saved", Some("Saved")),
-            ModelSuggestion::named("new", Some("New")),
-        ];
-        let names = std::collections::HashSet::from(["saved".to_owned()]);
-        let remaining = unlisted_suggestions(found.into_iter().enumerate().collect(), &names);
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].1.model_name, "new");
-        assert!(
-            remaining[0].1.listed,
-            "the vendor's listed fact is unchanged"
-        );
-    }
     #[cfg(any(test, feature = "test-support"))]
     fn a_routing_name_is_taken_as_it_is_given_and_a_display_name_is_trimmed() {
         assert!(clean_routing_name("model_name", "openai/gpt-6-sol").is_ok());
@@ -1915,13 +1671,7 @@ pub mod tests {
         assert_eq!(plain.context_window, Some(272_000));
         assert_eq!(plain.context_max, Some(1_000_000));
         assert_eq!(plain.default_context, Some(272_000));
-        assert_eq!(
-            plain.service_tiers,
-            Some(vec![api::ServiceTier {
-                id: "fast".to_owned(),
-                label: "Fast".to_owned(),
-            }])
-        );
+        assert_eq!(plain.service_tiers, Some(vec![tier("fast")]));
         assert_eq!(plain.access_programs, Some(vec!["early".to_owned()]));
         assert!(check_parameters(&plain).is_ok());
 

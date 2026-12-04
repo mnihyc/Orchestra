@@ -84,19 +84,12 @@ pub(super) async fn context(
         };
     // This is the ordinary context decision, before its independently scoped choice
     // lists. A key never silently substitutes a different configured primary context.
-    let work = principal.ordinary(conn).await.map_err(ApiError::internal)?;
     let existing = match query.environment_id {
-        Some(environment) => Some(chosen_environment(conn, &work, environment, id).await?),
+        Some(environment) => Some(chosen_environment(conn, principal, environment, id).await?),
         None if !query.environment_new && environment_default == EnvironmentDefault::Shared => {
-            let candidates = environment_candidates(
-                conn,
-                principal,
-                &work,
-                id,
-                Permission::EnvironmentUse,
-                None,
-            )
-            .await?;
+            let candidates =
+                environment_candidates(conn, principal, id, Permission::EnvironmentUse, None)
+                    .await?;
             match setting::<Id>(conn, Place::Node(id), keys::ENV_DEFAULT_ID)
                 .await
                 .map_err(ApiError::internal)?
@@ -114,7 +107,7 @@ pub(super) async fn context(
                         )
                         .is_none()
                     }) {
-                        Some(chosen_environment(conn, &work, environment, id).await?)
+                        Some(chosen_environment(conn, principal, environment, id).await?)
                     } else {
                         None
                     }

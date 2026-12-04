@@ -54,7 +54,6 @@ impl Selected for Models {
     type Query = api::AskModelsQuery;
     type Value = api::AskModelsReply;
     type Reply = api::AskModelsReply;
-    const MOVES: native::Moves = native::Moves::Repeat;
     const DECLARATION: &'static Declaration<Source> = &SOURCES;
     const WATCH_ORDINARY: bool = true;
 
@@ -249,11 +248,11 @@ pub(crate) async fn check_preference(
     if let Some(reason) = choices.blocked_reason {
         return Err(blocked(reason));
     }
-    if !choices
-        .models
-        .iter()
-        .any(|choice| choice.allowed && choice.selection.backend == model.backend)
-    {
+    if !choices.models.iter().any(|choice| {
+        choice.allowed
+            && choice.selection.provider_id == model.provider_id
+            && choice.selection.model == model.model
+    }) {
         return Err(ApiError::invalid(
             "model",
             "This model cannot be used from this organization's Ask list. Choose another model.",

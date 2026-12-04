@@ -47,13 +47,8 @@ function read(number: number): Promise<Read> {
 /** Exercise an already-started native supplier, the supported fallback whose
  * cancellation/reader behavior must survive the new cold aggregate owner. */
 function nativeAdmission() {
-  const frame = new QueryObserver(queryClient, { ...metaQuery, staleTime: Infinity });
-  const detach = frame.subscribe(() => undefined);
-  const pending = frame.getCurrentQuery().promise;
-  if (pending !== undefined) void observed(pending);
-  const admission = observed(admit(visit));
-  detach();
-  return admission;
+  void observed(queryClient.query({ ...metaQuery, staleTime: 'static' }));
+  return observed(admit(visit));
 }
 function observeFrame() {
   const observer = new QueryObserver(queryClient, metaQuery);

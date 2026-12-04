@@ -1,20 +1,18 @@
-/** The next turn's controls beside its message: attachments, location, binding, model, effort, speed and access program, permission mode, context and delivery, each a compact control of its own. */
+/** The next turn's controls beside its message: attachments, binding, model, effort, speed and access program, permission mode, context and delivery, each a compact control of its own. */
 import { useCompactControls } from '@/features/workbench/Narrow';
 import { cx } from '@/ui/cx';
 import { type ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ApprovalModePicker, ConfinementPicker } from '@/features/composer/ApprovalMode';
-import { GoneLine } from '@/features/composer/GoneLine';
 import { forceLabel, type SpeedOrAccess } from '@/features/composer/modelState';
 import { ModelEffort } from '@/features/composer/ModelEffort';
 import { useRunsWith } from '@/features/composer/runsWith';
 import { effortDisplayName, modelDisplayName } from '@/features/models/names';
 import { ThreadAgentChip } from '@/features/composer/ThreadAgent';
-import { WhereChip } from '@/features/thread/WhereChip';
-import { ThreadSetupDialog } from '@/features/start/ThreadSetupDialog';
+import { SetUpThread } from '@/features/start/SetUpThread';
 import { ContextRing } from '@/features/usage/context/ContextRing';
-import type { Thread, ThreadGone } from '@/generated/api-types';
+import type { Thread } from '@/generated/api-types';
 import { holds } from '@/lib/permissions';
 import { Button } from '@/ui/Button';
 import { Tooltip } from '@/ui/Tooltip';
@@ -32,19 +30,13 @@ export interface ComposerControlsProps {
   plan?: ReactNode;
   /** One compact missing-access line inside the same controls row. */
   access?: ReactNode;
-  /** What the thread runs with that is gone: said in the same one-line place, where no access line stands. */
-  gone?: readonly ThreadGone[];
-  /** Opens the model list, for the gone line's choice of another provider or model. */
-  onChooseModel?: () => void;
   /** Where the box opens the context's list by a command of its own. */
   contextOpen?: boolean;
   onContextOpenChange?: (open: boolean) => void;
 }
 
-const NOTHING_GONE: readonly ThreadGone[] = [];
-
 /** Compact controls wrap within their pane; full values stay on focus/hover and delivery stays together. */
-export function ComposerControls({ thread, readOnly = false, attachment, model, notices, delivery, plan, access, gone = NOTHING_GONE, onChooseModel, contextOpen, onContextOpenChange }: ComposerControlsProps) {
+export function ComposerControls({ thread, readOnly = false, attachment, model, notices, delivery, plan, access, contextOpen, onContextOpenChange }: ComposerControlsProps) {
   const compact = useCompactControls();
   const { t } = useTranslation();
   const [settingUp, setSettingUp] = useState(false);
@@ -58,14 +50,12 @@ export function ComposerControls({ thread, readOnly = false, attachment, model, 
     <span className="inline-flex shrink-0 self-start" data-composer-control="attach">{attachment}</span>
     <Tooltip content={t('ask.threadProgramDescription')}><span tabIndex={0} className="min-w-0 text-sm text-text-muted" data-composer-control="program">{t('ask.threadProgram')}</span></Tooltip>
     {model}
-    <div className="ml-auto flex shrink-0 items-center gap-2" data-composer-delivery>{notices}<span data-composer-control="context"><ContextRing thread={thread} side="top" readOnly={!mayDrive} /></span><span data-composer-control="send">{delivery}</span></div>
+    <div className="ml-auto flex shrink-0 items-center gap-2" data-composer-delivery>{notices}<span data-composer-control="send">{delivery}</span></div>
   </ComposerControlRow>;
-  const line = access ?? (gone.length > 0 ? <GoneLine thread={thread} gone={gone} canChange={canBind && onChooseModel !== undefined} reason={bindingReason} onChooseModel={() => onChooseModel?.()} /> : undefined);
   return <><ComposerControlRow label={t('composer.row.label')}>
-    {line !== undefined && <div className="min-w-0 basis-full">{line}</div>}
-    <div className="flex min-w-0 flex-[1_1_auto] items-start gap-1 has-[[data-composer-chip=access]]:flex-wrap @max-sm/composer:basis-full @max-sm/composer:flex-wrap">
+    {access !== undefined && <div className="min-w-0 basis-full">{access}</div>}
+    <div className="flex min-w-0 flex-[1_1_auto] items-start gap-1 @max-sm/composer:basis-full @max-sm/composer:flex-wrap">
       <span className="inline-flex shrink-0 self-start" data-composer-control="attach">{attachment}</span>
-      <span className="inline-flex min-w-0 max-w-full" data-composer-control="where"><WhereChip thread={thread} /></span>
       <span className="inline-flex min-w-0 max-w-full" data-composer-control="agent"><ThreadAgentChip thread={thread} canBind={canBind} reason={bindingReason} onSetUp={() => setSettingUp(true)} /></span>
       <span className="min-w-0 max-w-full flex-[1_1_auto] @max-sm/composer:basis-full" data-composer-control="model">{model ?? <ModelEffort thread={thread} variant="composer" compact readOnly={!mayDrive} />}</span>
     </div>
@@ -76,7 +66,7 @@ export function ComposerControls({ thread, readOnly = false, attachment, model, 
       <span className="@max-sm/composer:[&_[data-context-ring]>span]:hidden [&_[data-context-ring]]:min-h-(--control-sm)" data-composer-control="context"><ContextRing thread={thread} side="top" readOnly={!mayDrive} {...(contextOpen === undefined ? {} : { open: contextOpen })} {...(onContextOpenChange === undefined ? {} : { onOpenChange: onContextOpenChange })} /></span>
       <span data-composer-control="send">{delivery ?? <Button size="sm" variant="primary" disabled>{t(thread.state === 'running' || thread.state === 'waiting_approval' ? 'composer.stop' : 'composer.send')}</Button>}</span>
     </div>
-  </ComposerControlRow>{settingUp && canBind && <ThreadSetupDialog thread={thread} onClose={() => setSettingUp(false)} />}</>;
+  </ComposerControlRow>{settingUp && canBind && <SetUpThread thread={thread} onClose={() => setSettingUp(false)} />}</>;
 }
 
 /** An explicitly read-only inspection keeps its existing notice. */
@@ -94,12 +84,13 @@ function StaticChip({ what, value, control, title }: { what: string; value: stri
 
 /**
  * What a thread runs with, where it has no box of its own to show it: an archived thread, and one that is read at an earlier
- * point of its history. The same things in the same order as the box's controls (location, agent, model, effort, speed and
+ * point of its history. The same things in the same order as the box's controls (agent, model, effort, speed and
  * access program, then the context figure), none of them to be changed. The provider is the model's, told on hover.
  */
 export function ThreadRunsLine({ thread }: { thread: Thread }) {
   const { t } = useTranslation();
   const runs = useRunsWith(thread, false);
+  if (thread.binding === null) return null;
   const parameters = runs.parameters;
   const model = parameters?.model.options.find((option) => option.model_name === (parameters.model.value ?? thread.model));
   const effort = parameters?.effort.value ?? thread.effort;
@@ -109,9 +100,8 @@ export function ThreadRunsLine({ thread }: { thread: Thread }) {
   const accessWords = access === undefined ? null : forceLabel(access);
   const name = thread.model === null ? '' : modelDisplayName(model?.display_name ?? thread.model_display);
   return <div role="group" aria-label={t('composer.row.runsWith')} className="flex min-w-0 flex-wrap items-center gap-1" data-runs-line>
-    <WhereChip thread={thread} readOnly />
-    {thread.binding !== null && <StaticChip what={t('composer.row.agentName')} value={thread.binding.agent.name} control="agent" />}
-    {name !== '' && <StaticChip what={t('composer.model.chip')} value={name} control="model" {...(thread.binding === null ? {} : { title: thread.binding.provider.name })} />}
+    <StaticChip what={t('composer.row.agentName')} value={thread.binding.agent.name} control="agent" />
+    {name !== '' && <StaticChip what={t('composer.model.chip')} value={name} control="model" title={thread.binding.provider.name} />}
     {effort !== null && <StaticChip what={t('composer.effort.title')} value={effortDisplayName(effort, t)} control="effort" />}
     {speedWords !== null && <StaticChip what={t('composer.model.speed.title')} value={speedWords} control="speed" />}
     {accessWords !== null && <StaticChip what={t('composer.model.access.title')} value={accessWords} control="access" />}
