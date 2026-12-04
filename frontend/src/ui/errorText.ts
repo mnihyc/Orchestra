@@ -56,7 +56,11 @@ function reasonSentence(error: ApiError, t: TFunction, locale: string): string |
   const doing = typeof work === 'string' && hasErrorSentence(`errors.reasonWork.${work}`, locale) ? t(`errors.reasonWork.${work}` as TranslationKey) : '';
   const phases = work === 'remove' ? 'providers.runtime.removalPhase' : 'providers.runtime.phase';
   const where = typeof step !== 'string' ? '' : hasErrorSentence(`${phases}.${step}`, locale) ? t(`${phases}.${step}` as TranslationKey) : step;
-  return t(`errors.reason.${reason}` as TranslationKey, { work: doing, step: where });
+  // The person a refusal names as the one it is for (the first owner of what an outsider makes), by the name they go by.
+  const named: unknown = error.problem.owner;
+  const owner = typeof named === 'object' && named !== null && 'display_name' in named && typeof named.display_name === 'string' && named.display_name !== ''
+    ? named.display_name : t('errors.reasonOwner');
+  return t(`errors.reason.${reason}` as TranslationKey, { work: doing, step: where, owner });
 }
 
 /** The API names the refusal and the catalogue gives its sentence in the reader's language. */
@@ -84,6 +88,9 @@ function upstreamSentence(details: unknown, t: TFunction, context: {locale:strin
     default: return null;
   }
 }
+
+/** What a front answers with its own page when the server behind it does not answer: bad gateway, unavailable, timeout. */
+const SERVER_DOWN_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 
 /** Puts an error into words. `t` is the catalogue; the time of a "try again at" is said in `context`. */
 export function errorText(
@@ -114,7 +121,10 @@ export function errorText(
   }
   if (error instanceof NetworkError) {
     const details = networkFailureDetails(error);
-    let message = t(`network.${error.failure}`);
+    // A front's own page in place of the API's answer, saying that the server behind it does not answer (stopped,
+    // restarting or overloaded), is said so rather than as an answer that could not be read.
+    const serverDown = error.failure === 'malformed' && error.status !== null && SERVER_DOWN_STATUSES.has(error.status);
+    let message = t(serverDown ? 'network.serverDown' : `network.${error.failure}`);
     if (details !== null && error.failure === 'silent') {
       const duration = details.limitMs < 1_000 ? formatNumber(details.limitMs, context.locale, { style: 'unit', unit: 'millisecond', unitDisplay: 'narrow' }) : formatSpan(details.limitMs, context);
       message = t(details.responseStarted ? 'ui.error.silenceBody' : 'ui.error.silenceResponse', { duration });
