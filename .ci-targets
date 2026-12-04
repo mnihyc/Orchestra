@@ -1,0 +1,2 @@
+test -p orch-notifier-email
+test -p orch-driver-kubernetes --lib

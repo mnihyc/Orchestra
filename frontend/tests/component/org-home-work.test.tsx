@@ -80,7 +80,12 @@ vi.mock('@/api/auth', async (original) => ({ ...await original<typeof Auth>(),
 vi.mock('@/api/personal', async (original) => ({ ...await original<typeof Personal>(),
   meStateQuery: { queryKey: ['me-state'], staleTime: Infinity, initialData: () => calls.personalState, queryFn: () => Promise.resolve(calls.personalState) },
 }));
-vi.mock('@/realtime/live', async (original) => ({ ...await original<typeof Live>(), useOrgTreeFeed: calls.followTree, reloadOrgTree: calls.retryTree }));
+vi.mock('@/realtime/live', async (original) => {
+  const { useOrgTree: held } = await import('@/realtime/stores/tree');
+  // What lies below the org is read by its own watch; here the held tree stands for what that watch brought.
+  const useTreeBelow = (orgId: string | null) => { const tree = held(orgId); return { loaded: tree.loaded, complete: tree.loaded, error: tree.error }; };
+  return { ...await original<typeof Live>(), useOrgTreeFeed: calls.followTree, reloadOrgTree: calls.retryTree, useTreeBelow };
+});
 vi.mock('@/shell/screen', async (original) => ({ ...await original<typeof Screen>(), useScreenHeading: () => undefined }));
 vi.mock('@/shell/org', async (loadOriginal) => ({ ...await loadOriginal<object>(), selectOrg: () => undefined }));
 vi.mock('@tanstack/react-router', async (original) => ({ ...await original<typeof Router>(),

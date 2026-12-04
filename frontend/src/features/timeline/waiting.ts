@@ -204,7 +204,7 @@ export function waitingWords(thread: Thread | null, t: TFunction): string | null
     if (isAgentHistoryRemoving(thread)) return t('agentHistory.removing');
     // A held tool access says what the program itself reported, as the line before sending did.
     const readiness = thread.blocked.sandbox;
-    const raw = readiness===null || readiness===undefined?thread.blocked.detail ?? '':[sandboxWords(readiness,t),readiness.sandbox.reason].filter((part)=>part!==null && part!=='').join(' ');
+    const raw = readiness===null || readiness===undefined?thread.blocked.detail ?? '':sandboxWords(readiness,t);
     const detail = raw === '' ? '' : t('thread.blocked.withDetail', { detail: blockedDetail(raw,t,thread.blocked.reason === 'source_failed' ? thread.source : null) });
     const common = { detail, provider, agent, model: thread.model_display ?? thread.model ?? '', machine: thread.environment?.name ?? '' };
     switch (thread.blocked.reason) {
@@ -220,6 +220,8 @@ export function waitingWords(thread: Thread | null, t: TFunction): string | null
         // Held for the second step of the people who sent what waits: their setup is the way on.
         if (raw === 'second_step_required') return t('thread.blocked.secondStep');
         if (isMachineProgramVersionMismatch(raw)) return blockedDetail(raw, t);
+        // A tool access that cannot be had is said in its own two sentences, not as an agent setup fault.
+        if (readiness !== null && readiness !== undefined) return raw;
         return confinementDetail(raw, t) ?? t('thread.blocked.binding_invalid', common);
       case 'provider_exhausted':
         return t('thread.blocked.provider_exhausted', common);
