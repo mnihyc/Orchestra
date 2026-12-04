@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use anyhow::Context;
+use orch_connector_core::LocalProgram;
 use orch_connector_core::enrollment::{DataDir, roles_of};
 use orch_connector_core::policy::PolicyStore;
 use orch_link_contract::enrollment::Trust;
@@ -242,6 +243,74 @@ pub fn env_roots(dir: &Path, command: &Env) -> anyhow::Result<String> {
     })
 }
 
+/// `programs` and `programs use-found`: the agent programs `found` on this computer next to the ones the machine's
+/// limits list (`agent.harnesses`). With `use_found` every kind that is found and not yet listed is listed at the
+/// first path found for it; a kind that is listed is left as it is, with whatever the machine's manager decided for
+/// it. A program is named by `title` and its version, one line each; nothing found is said as such. Finding a program
+/// is no failure, and the answer is the lines as they stand.
+pub fn programs(
+    dir: &Path,
+    use_found: bool,
+    found: &[LocalProgram],
+    title: impl Fn(&str) -> String,
+) -> anyhow::Result<String> {
+    let data = enrolled(dir)?;
+    // The file's own contents: what the environment overrides is not to be written into it.
+    let config = data.config(|_| None).context("reading config.toml")?;
+    let store = PolicyStore::connected(config, Some(data.config_path()))?;
+    let Some(policy) = store.policy() else {
+        anyhow::bail!("this machine has no limits of its own");
+    };
+    let mut listed = policy.agent_harnesses;
+    let mut lines = Vec::new();
+    let mut changed = false;
+    let mut seen: Vec<&str> = Vec::new();
+    for program in found {
+        // The first path found for a kind is the one that is offered.
+        if seen.contains(&program.kind.as_str()) {
+            continue;
+        }
+        seen.push(&program.kind);
+        let name = if program.version == "unknown" {
+            title(&program.kind)
+        } else {
+            format!("{} {}", title(&program.kind), program.version)
+        };
+        let state = match listed.iter().find(|entry| entry.kind == program.kind) {
+            Some(entry) if entry.path == program.path => "listed".to_owned(),
+            Some(entry) => format!("not listed ({} is listed at {})", program.kind, entry.path),
+            None if use_found => {
+                listed.push(orch_link_contract::policy::PolicyHarness {
+                    kind: program.kind.clone(),
+                    path: program.path.clone(),
+                    confirmation: None,
+                });
+                changed = true;
+                "listed".to_owned()
+            }
+            None => "found, not listed".to_owned(),
+        };
+        lines.push(format!("{name} at {}: {state}", program.path));
+    }
+    if changed {
+        let value = serde_json::to_value(&listed).context("writing the list of programs")?;
+        store.set_here(PolicyKey::AgentHarnesses, &value)?;
+    }
+    if lines.is_empty() {
+        lines.push("none found".to_owned());
+    }
+    for entry in &listed {
+        if !seen.contains(&entry.kind.as_str()) {
+            lines.push(format!(
+                "{} at {}: listed, not found by the search",
+                title(&entry.kind),
+                entry.path
+            ));
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
 /// The most a key may have of bytes: what the system itself takes of a secret, so that a key kept here
 /// is one the system could have been given.
 const KEY_MAX_BYTES: usize = 65_536;
@@ -431,6 +500,65 @@ mod tests {
         assert!(
             env_roots(data.path(), &Env::RemoveRoot { dir: absolute }).is_err(),
             "what is not listed cannot be removed"
+        );
+    }
+
+    #[test]
+    fn found_programs_are_listed_once_and_what_is_listed_is_kept_as_it_is() {
+        let data = tempfile::tempdir().unwrap();
+        let identity = data.path().join("identity");
+        std::fs::create_dir_all(&identity).unwrap();
+        std::fs::write(identity.join(orch_pki::enrollment::KEY_FILE), b"").unwrap();
+        std::fs::write(
+            identity.join(orch_connector_core::enrollment::RECORD_FILE),
+            b"",
+        )
+        .unwrap();
+        let program = |kind: &str, path: &str, version: &str| LocalProgram {
+            kind: kind.into(),
+            path: path.into(),
+            version: version.into(),
+        };
+        let title = |kind: &str| match kind {
+            "claude_code" => "Claude Code".to_owned(),
+            other => other.to_owned(),
+        };
+        let found = [
+            program("claude_code", "/home/a/.local/bin/claude", "2.1.9"),
+            program("claude_code", "/usr/local/bin/claude", "2.0.0"),
+            program("codex", "/usr/bin/codex", "unknown"),
+        ];
+        let none = programs(data.path(), false, &[], title).unwrap();
+        assert_eq!(none, "none found");
+        let shown = programs(data.path(), false, &found, title).unwrap();
+        assert_eq!(
+            shown,
+            "Claude Code 2.1.9 at /home/a/.local/bin/claude: found, not listed\n\
+             codex at /usr/bin/codex: found, not listed"
+        );
+        let listed = programs(data.path(), true, &found, title).unwrap();
+        assert_eq!(
+            listed,
+            "Claude Code 2.1.9 at /home/a/.local/bin/claude: listed\n\
+             codex at /usr/bin/codex: listed"
+        );
+        // Run again: the same answer, and nothing is listed twice.
+        assert_eq!(programs(data.path(), true, &found, title).unwrap(), listed);
+        assert_eq!(programs(data.path(), false, &found, title).unwrap(), listed);
+        // A kind that is listed elsewhere is not replaced.
+        let moved = [program("codex", "/opt/codex", "1.0.0")];
+        let said = programs(data.path(), true, &moved, title).unwrap();
+        assert!(
+            said.contains(
+                "codex 1.0.0 at /opt/codex: not listed (codex is listed at /usr/bin/codex)"
+            ),
+            "{said}"
+        );
+        assert!(
+            said.contains(
+                "Claude Code at /home/a/.local/bin/claude: listed, not found by the search"
+            ),
+            "{said}"
         );
     }
 }

@@ -67,7 +67,7 @@ import { DetailControl, detailChoices } from '@/features/thread/DetailControl';
 import { isAgentHistoryRemoving, waitingWords } from '@/features/timeline/waiting';
 import { holds } from '@/lib/permissions';
 import { useRunningClock } from '@/lib/time';
-import { turnActiveMs, turnWaiting } from '@/features/timeline/turnTime';
+import { turnClockMs, turnWaiting } from '@/features/timeline/turnTime';
 import { approvalAtItem } from '@/features/approvals/current';
 import { runningTurn, threadReadOnly, threadRowFrame, threadWriter, useThreadPart } from '@/realtime/stores/thread';
 import { ActionIcon, actionName } from '@/ui/actions';
@@ -179,10 +179,13 @@ export function useThreadState(thread: Thread) {
   const stopping = useStopRequest(thread.id).pending || stoppingSince(thread, turn, acceptedStop) !== null;
   const now = useRunningClock(turn !== null && thread.state === 'running' && !turnWaiting(turn));
   const words = waitingWords(thread, t);
-  const state = threadDisplayState(thread.display);
-  const displayLabel = useThreadStateLabel(thread.display);
+  // The server says "finished" for a thread whose last turn nobody has read yet; in its own head a thread that ended its turn and waits for a message is idle.
+  const shown = threadDisplayState(thread.display);
+  const state = shown === 'finished' ? 'idle' : shown;
+  const reading = useThreadStateLabel(thread.display);
+  const displayLabel = shown === 'finished' ? t('state.idle') : reading;
   const label = stopping ? t('thread.stopping.line') : isAgentHistoryRemoving(thread) && !thread.archived ? t('agentHistory.removing') : state === 'running' && thread.state === 'running' && turn !== null && turn.started_at !== null
-    ? t('thread.header.elapsed', { state: t('state.running'), time: clock(turnActiveMs(turn, now) ?? 0) })
+    ? t('thread.header.elapsed', { state: t('state.running'), time: clock(turnClockMs(turn, now) ?? 0) })
     : displayLabel ?? t('everything.unknown');
   return { state, label, words, stopping };
 }
@@ -203,6 +206,7 @@ export function StateFact({ thread, compact = false }: { thread: Thread; compact
   if (compact) {
     const short = stopping ? t('thread.stopping.line') : isAgentHistoryRemoving(thread) && !thread.archived ? label
       : state === 'blocked' && thread.display.blocked_reason === 'unbound' ? t('thread.header.needsSetup')
+      : state === 'blocked' ? label
       : state === 'waiting_approval' ? (thread.display.waiting_inputs > 0 ? t('day100.views.needsAttention') : t(canAnswer ? 'composer.row.waitingForYou' : answerUnknown ? 'thread.header.waitingOnApproval' : 'thread.header.waitingForAnswer')) : t(`state.${state}`);
     return <Tooltip content={label}><span role="img" aria-label={label} data-state={state} className="inline-flex shrink-0"><StateChip state={state} label={short} /></span></Tooltip>;
   }
@@ -217,7 +221,7 @@ export function StateFact({ thread, compact = false }: { thread: Thread; compact
 }
 
 /** What may leave the row, in the order it stays: the last leaves first. The agents stay longest: watching them is what the row is most often for. */
-export const HEADER_FOLDS = ['agents', 'messages-nav', 'messages', 'changes', 'find', 'view', 'help'] as const;
+export const HEADER_FOLDS = ['agents', 'messages-nav', 'messages', 'find', 'view', 'help'] as const;
 const FOLDABLE = HEADER_FOLDS;
 
 /** The sub-agent shown in place of the main conversation: its step, its name and the way back. */
@@ -300,7 +304,6 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
   const runningScope = JSON.stringify([thread.id, opening === undefined ? 'outside' : opening, meId, readerVersion, readOnly]);
   const preferences = useTimelinePreferences(thread.id);
   const presence = useThreadPart(thread.id, (view) => view.presence);
-  const turns = useThreadPart(thread.id, (view) => view.turns);
   const segments = useThreadPart(thread.id, (view) => view.segments);
   const importedHistory = useMemo(() => segments.some((segment) => segment.agent === null && segment.import_fidelity !== null), [segments]);
   const [settingUp, setSettingUp] = useState<string | null>(null);
@@ -336,10 +339,9 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
     });
   };
   const runningEntry = { id: 'running', label: t('running.title'), onSelect: openRunning };
-  const changesTurn = thread.current_turn_id ?? [...turns.values()].reduce<{ ordinal: number; id: string } | null>((held, turn) => held === null || turn.ordinal > held.ordinal ? turn : held, null)?.id;
   const changesKeys = useActionKeys('thread-changes');
   const changesBlocked = thread.environment === null ? t('inspector.frame.noEnvironment') : !thread.environment_permissions.includes('files.view') ? t('files.permission.view') : false;
-  const openChanges = () => openThreadChanges(thread.id, changesTurn);
+  const openChanges = () => openThreadChanges(thread.id);
   const changesEntry: MenuEntry = { id: 'changes', label: t('views.changes.title'), ...(changesKeys === undefined ? {} : { shortcut: changesKeys }),
     disabled: changesBlocked, onSelect: openChanges };
   const [sidesOpen, setSidesOpen] = useState(false);
@@ -487,7 +489,7 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
             onMain={() => { setAgentsOpen(false); onAgent?.(null); }} onOpen={(step) => { setAgentsOpen(false); onAgent?.(step); }} />
         </Popover>
       </span>}
-      {changesBlocked === false && <span data-fold="changes" hidden={folded.has('changes')} className="inline-flex shrink-0 items-center"><ChangesButton threadId={thread.id} turnId={changesTurn ?? null} onOpen={openChanges} /></span>}
+      {changesBlocked === false && <span data-fold-fixed className="inline-flex shrink-0 items-center"><ChangesButton threadId={thread.id} onOpen={openChanges} /></span>}
       <span data-fold="find" hidden={folded.has('find')} className="inline-flex shrink-0 items-center"><IconButton size="sm" icon={<Search aria-hidden />} label={t('search.find.command')} onClick={() => openFind(thread.id, instance?.id)} /></span>
       <span data-fold="view" hidden={folded.has('view')} className="inline-flex shrink-0 items-center"><DetailControl preferences={preferences} /></span>
       <span data-fold-fixed className="inline-flex shrink-0 items-center"><Menu label={actionName('actions', thread.name)} align="end" content={<OpenThreadMenu thread={thread} nav={agent === null ? nav : null} entries={menuEntries} />} trigger={<IconButton ref={actionsButton} data-thread-more size="sm" label={actionName('actions', thread.name)} icon={<Ellipsis aria-hidden />} />} /></span>
