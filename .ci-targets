@@ -1,0 +1,2 @@
+test -p orch-engine --test adopted_history --test agent_history --test approval_rules --test background --test background_wake_native --test caps --test connected --test creator_source_authority --test d417_feedback --test document_folders --test environment_moves --test exports
+test -p orch-engine --lib --bins --examples -- --test-threads=3
