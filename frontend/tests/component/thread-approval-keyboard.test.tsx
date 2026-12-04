@@ -39,7 +39,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const { approval, container } = draw(commandRequest(), width);
     const card = screen.getByRole('region', { name: COMMAND });
     expect(within(card).getByText(REASON)).toBeVisible(); expect(within(card).getByText(i18n.t('approvals.in', { directory: CWD }))).toBeVisible();
-    expect(container.querySelector('[data-approval-rule]')).toHaveTextContent(i18n.t('approvals.matcher.exact', { command: COMMAND, cwd: CWD }));
+    // The rule the thread button would keep is said in that button's own tooltip, not in a paragraph.
+    expect(container.querySelector('[data-approval-rule]')).toBeNull();
+    expect(within(card).getByRole('button', { name: answerName('allowThread') })).toHaveAttribute('title', `${i18n.t('approvals.allowThread')} · ${i18n.t('approvals.matcher.exact', { command: COMMAND, cwd: CWD })}`);
     const names = ['allowOnce', 'allowThread', 'deny'] as const;
     expect(within(card).getAllByRole('button').filter((button) => button.dataset.action === 'allow' || button.dataset.action === 'deny').map((button) => button.getAttribute('aria-label'))).toEqual(names.map((choice) => answerName(choice)));
     expect(within(card).queryByRole('button', { name: `${i18n.t('approvals.allowSession')} · ${COMMAND}` })).toBeNull();

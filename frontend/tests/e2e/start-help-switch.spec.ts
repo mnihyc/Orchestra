@@ -36,13 +36,15 @@ for (const width of [1440, 400]) for (const locale of ['en', 'zh-CN'] as const) 
       const form = page.getByRole('dialog', { name: words.start.title.replace('{{parent}}', 'Fix login'), exact: true });
       await expect(form).toBeVisible();
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      // The model (whose provider is its group), the agent and its effort are controls of the box's kind; where it runs sits beside More environments and General access.
-      await expect(form.getByRole('combobox')).toHaveCount(3);
+      // The model (whose provider is its group), its effort and the agent are chip buttons of the box's kind (ac5282d505); the two comboboxes are where it runs and General access.
+      await expect(form.getByRole('combobox')).toHaveCount(2);
       await expect(form.getByRole('combobox', { name: words.start.where.title, exact: true })).toBeVisible();
       for (const label of [words.start.model.model, words.composer.row.agentName]) {
         await expect(form.getByRole('button', { name: new RegExp(`^${label}`) })).toBeVisible();
       }
-      await expect(form.getByRole('textbox')).toHaveCount(0);
+      // The name comes first in the dialog (6028d09f97); no other text field is there until Options is opened.
+      await expect(form.getByRole('textbox')).toHaveCount(1);
+      await expect(form.getByRole('textbox', { name: new RegExp(`^${words.start.options.name}`) })).toBeVisible();
       // Where it runs is one field; a new environment is its first row, not a second control.
       await expect(form.getByRole('radiogroup')).toHaveCount(0);
       await expectOrdinaryWizardControls(form, 'four initial choices');
@@ -117,7 +119,9 @@ for (const width of [1440, 400]) for (const locale of ['en', 'zh-CN'] as const) 
       await judged;
       await expect(form.getByRole('button', { name: words.start.create, exact: true })).toBeDisabled();
       await form.getByRole('button', { name: new RegExp(`^${words.composer.row.agentName}`) }).click();
-      const profile = page.getByRole('menuitemradio', { name: /^Codex/ });
+      // The Agent list names every profile, the ones that cannot be used greyed with their reason (C1254; ac5282d505), so
+      // "Codex on ada-laptop" stands beside "Codex": the profile is named whole.
+      const profile = page.getByRole('menuitemradio', { name: 'Codex', exact: true });
       await expect(profile).toBeDisabled();
       await expect(profile).toHaveAccessibleDescription(words.start.reason.executor_missing);
       await info.attach('unavailable-new-environment', { body: await page.screenshot(), contentType: 'image/png' });
@@ -133,7 +137,10 @@ for (const width of [1440, 400]) for (const locale of ['en', 'zh-CN'] as const) 
       await openHistory(page); await language(page, locale);
       const words = locale === 'en' ? english : chinese;
       await page.goto(`/thread/${MAIN}`);
-      await page.getByRole('button', { name: words.change.menu.switch, exact: true }).click();
+      // Switch stands in the thread's menu since its head is one row that never wraps (d6eb142c5f), first among the acts
+      // the head once held beside the title.
+      await page.locator('[data-thread-header] [data-thread-more]').click();
+      await page.getByRole('menuitem', { name: words.change.menu.switch, exact: true }).click();
       const form = page.getByRole('dialog').filter({ has: page.locator('[data-thread-change-pickers]') });
       const confirm = form.getByRole('button', { name: words.change.confirm.switch, exact: true });
       await expect(confirm).toHaveAttribute('aria-disabled', 'true');

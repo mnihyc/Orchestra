@@ -264,6 +264,12 @@ pub async fn begin(ctx: &Ctx) -> ApiResult<(Tx, Guard)> {
         ctx.app.db.begin().await?
     };
     let guard = check(ctx, &mut tx).await?;
+    if !ctx.snapshot_read() {
+        // The guard has armed the authority watch: from here the attempt's own reads of authority are remembered
+        // (for a request that opted in) until a write of what they are read from; what an earlier attempt
+        // remembered is not carried into this one.
+        tx.remember_attempt();
+    }
     Ok((tx, guard))
 }
 
