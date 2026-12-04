@@ -50,7 +50,7 @@ test('a project that holds folders as a list, as a board and as Activity, and a 
   await expectAccessibleInBothThemes(page);
 });
 
-test('the dialogs of folders, open: a new folder, the list of where to move, a plan with people and a lock, and a move that is stopped', async ({ page }) => {
+test('the dialogs of folders, open: a new folder, the list of where to move, a move that is ready at once, and a move that is stopped', async ({ page }) => {
   await open(page, `/project/${ACME.checkout}`);
 
   await page.getByRole('button', { name: 'Actions for Checkout', exact: true }).last().click();
@@ -70,12 +70,12 @@ test('the dialogs of folders, open: a new folder, the list of where to move, a p
   await expect(move.getByRole('radio', { name: 'Payments' })).toBeVisible();
   await expectAccessibleInBothThemes(page, '[role="dialog"]');
   await move.getByRole('radio', { name: 'Payments' }).check();
-  await expect(move.getByText('Cart rewrite moves from Checkout to Payments.')).toBeVisible();
-  await expect(move.getByText('a lock at Checkout decides it')).toBeVisible();
+  // Inside one organization a move says nothing about access, roles or settings: Move is ready at once, naming where.
+  await expect(move.getByRole('button', { name: 'Move Cart rewrite to Payments' })).not.toHaveAttribute('aria-disabled', 'true');
   await expectAccessibleInBothThemes(page);
   await page.keyboard.press('Escape');
 
-  // A move that the plan says cannot be: the folders under Shop go eight deep, and Infra is one more.
+  // A move the tree refuses: the folders under Shop go eight deep, and Infra is one more.
   let above = ACME.payments;
   const chain = ['Level 4', 'Level 5', 'Level 6', 'Level 7', 'Level 8'].map((name) => {
     const made = { id: randomUUID(), kind: 'project', name, parent_id: above };
@@ -88,7 +88,9 @@ test('the dialogs of folders, open: a new folder, the list of where to move, a p
   await page.getByRole('menuitem', { name: 'Move to…' }).click();
   const stopped = page.getByRole('dialog', { name: /^Move the project Infra, in / });
   await stopped.getByRole('radio', { name: 'Level 8' }).check();
-  await expect(stopped.getByText('Folders cannot be nested any deeper here.')).toBeVisible();
+  // The move itself is refused, in words, and the dialog stays with what stopped it.
+  await stopped.getByRole('button', { name: /^Move Infra to / }).click();
+  await expect(stopped.getByRole('alert')).toContainText('Folders cannot be nested any deeper here.');
   await expectAccessibleInBothThemes(page);
 });
 

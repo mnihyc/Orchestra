@@ -1,0 +1,2 @@
+test -p orch-db --test commit_epochs
+test -p orch-authz --lib
