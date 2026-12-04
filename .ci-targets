@@ -1,0 +1,4 @@
+test -p orch-api-core --test host_get_scopes
+test -p orch-api-core --test provider_harness
+test -p orch-api-core --test thread_terminalization
+test -p orch-api-core --test member_move_native_scopes
