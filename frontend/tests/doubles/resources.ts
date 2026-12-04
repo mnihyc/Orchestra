@@ -76,6 +76,7 @@ import type {
 import { ACME, id as fixtureId, KIND, LATER_AT, MADE_AT, MODEL_ESTIMATE, RUNS_ON, USUAL_MODEL, userRef } from './fixtures.ts';
 import { acceptedEntry, checkEntry } from './model.ts';
 import { type Answer, type Person, Refusal, type World } from './world.ts';
+import { pageOf } from './collection.ts';
 import { hostTemplateSchema, templateSchema, templateProblems } from './template-specs.ts';
 import { EXECUTORS, MACHINE_EXECUTORS } from './executors.ts';
 import { harnessName, maybeHarnessName } from './harness-names.ts';
@@ -208,6 +209,10 @@ function policyDefinition(key: string): MachinePolicy['keys'][number]['definitio
 }
 
 interface MachineRecord {
+  /** The program's own sign-in is there: a subscription provider kept on this machine finds it and is ready when it is asked. */
+  signedIn?: boolean;
+  /** The signed-in program lists no model at all. */
+  noModel?: boolean;
   dataDirectory?: MachineDataInventory;
   revision?: number;
   programs?:MachineProgram[];
@@ -241,6 +246,8 @@ interface EnrollmentSelection { kind: 'connector' | 'node'; roles: string[]; del
 type ProviderFactsFixture = Pick<Provider, 'name' | 'facts_state' | 'sources'> & { facts: RecordedFacts };
 
 interface ProviderRecord {
+  /** The program's machine has answered about the sign-in: the first read after the provider was made finds it. */
+  observed?: boolean;
   modelGroupOptions?: NonNullable<Provider['model_group_options']>;
   serviceCatalogue?: NonNullable<Provider['service_catalogue']>;
   serviceOfferings?: NonNullable<Provider['service_offerings']>;
@@ -1377,7 +1384,7 @@ export class Resources {
       sources,
       facts_overridden: [],
       last_reset: null,
-      facts_at: record.planUsage?.at ?? (record.facts.plan === null ? null : new Date(this.born - 5 * 60_000).toISOString()),
+      facts_at: record.planUsage?.at ?? (record.observed === true ? new Date().toISOString() : record.facts.plan === null ? null : new Date(this.born - 5 * 60_000).toISOString()),
       facts_requested_at: record.facts.plan === null ? null : record.planUsage?.at ?? new Date(this.born - 5 * 60_000).toISOString(),
       models_count: record.models.length,
       models: record.models,
@@ -1836,6 +1843,9 @@ export class Resources {
     const owner = progress?.owner ?? (asText(body.owner) || 'ada');
     if (progress !== undefined && asText(body.owner) !== '' && body.owner !== owner) throw new Refusal(403, 'authz.denied', 'This enrollment belongs to another person.');
     const name = asText(body.name) === '' ? 'new-machine' : asText(body.name);
+    const programs = Array.isArray(body.agent_programs)
+      ? body.agent_programs.filter(isRecord).map((program) => ({ kind: asText(program.kind), path: asText(program.path), version: asText(program.version) || 'unknown', daemon: false }))
+      : undefined;
     const record: MachineRecord = {
       id: this.next(KIND.machine),
       name,
@@ -1847,8 +1857,14 @@ export class Resources {
       connector: '0.1.0',
       lastSeen: inMs(0),
       roundTripMs: 30,
-      harnesses: [{ kind: 'codex', path: '/usr/local/bin/codex', version: '0.162.1', daemon: false }],
-      policy: shippedPolicy(),
+      harnesses: programs ?? [{ kind: 'codex', path: '/usr/local/bin/codex', version: '0.162.1', daemon: false }],
+      // The directories its connector offers for environments: what the installer's folder option made one of; and the agent
+      // programs its installer listed, which the machine then reports as its own.
+      policy: shippedPolicy({ ...(Array.isArray(body.roots) ? { 'environment.roots': body.roots } : {}),
+        ...(typeof body.max_sandbox === 'string' ? { 'agent.max_sandbox': body.max_sandbox } : {}),
+        ...(programs === undefined ? {} : { 'agent.harnesses': programs.map((program) => ({ kind: program.kind, path: program.path })) }) }),
+      ...(body.signed_in === undefined ? {} : { signedIn: body.signed_in === true }),
+      ...(body.no_model === true ? { noModel: true } : {}),
       ...(selection === undefined ? {} : { roles: selection.roles, dedicated: selection.dedicated }),
     };
     if (selection !== undefined) {
@@ -2125,9 +2141,10 @@ export class Resources {
     ];
   }
 
-  private models(person: Person, record: ProviderRecord, method: string, rest: string, body: Record<string, unknown>): Answer | null {
+  private models(person: Person, record: ProviderRecord, method: string, rest: string, body: Record<string, unknown>, query: URLSearchParams): Answer | null {
     let found: RegExpExecArray | null;
-    if (method === 'GET' && rest === '') return { status: 200, body: this.modelsOf(record.id) };
+    // A native page (ProviderModelPage), searched by routing and display name, as every growing list of the API is.
+    if (method === 'GET' && rest === '') return { status: 200, body: pageOf(this.modelsOf(record.id), query, (row) => `${row.model_name} ${row.display_name}`) };
     if (method === 'POST' && rest === '') {
       this.mustManageProvider(person, record);
       const routing = asText(body.model_name).trim();
@@ -2147,8 +2164,12 @@ export class Resources {
     if (method === 'GET' && rest === '/suggestions') {
       this.mustManageProvider(person, record);
       if (record.kind === 'api' && record.machine === null) throw new Refusal(503, 'provider.unavailable', 'the provider has no machine to ask');
+      // A program signed in on its machine lists its models; one that is not cannot be asked.
+      const keeper = this.machines.find((candidate) => candidate.id === record.keyMachine);
+      if (record.kind === 'subscription' && keeper?.signedIn === false) throw new Refusal(503, 'provider.unavailable', 'the program is not signed in');
+      if (record.kind === 'subscription' && keeper?.noModel === true) return { status: 200, body: pageOf([], query, () => '') };
       const known = new Set(record.models.map((model) => model.model_name));
-      return { status: 200, body: this.suggestions().filter((suggestion) => !known.has(suggestion.model_name)) };
+      return { status: 200, body: pageOf(this.suggestions().filter((suggestion) => !known.has(suggestion.model_name)), query, (row) => row.model_name) };
     }
     if (method === 'POST' && rest === '/suggestions/accept') {
       this.mustManageProvider(person, record);
@@ -2753,7 +2774,10 @@ export class Resources {
     }
     if ((found = /^(GET|PATCH|DELETE) \/providers\/([^/]+)$/.exec(route))) {
       const record = this.findProvider(person, found[2] ?? '');
-      if (found[1] === 'GET') return { status: 200, body: this.provider(person, record,true) };
+      if (found[1] === 'GET') {
+        if (record.kind === 'subscription' && this.machines.find((candidate) => candidate.id === record.keyMachine)?.signedIn !== undefined) record.observed = true;
+        return { status: 200, body: this.provider(person, record,true) };
+      }
       if (found[1] === 'PATCH') return { status: 200, body: this.changeProvider(person, record, body) };
       this.mustManageProvider(person, record);
       if (this.threadsOn(record.id).length > 0) throw new Refusal(409, 'resource.in_use', 'threads are bound to this provider');
@@ -2800,7 +2824,7 @@ export class Resources {
     }
     if ((found = /^(GET|POST|PATCH|DELETE) \/providers\/([^/]+)\/models(\/.*)?$/.exec(route))) {
       const record = this.findProvider(person, found[2] ?? '');
-      const answer = this.models(person, record, found[1] ?? '', found[3] ?? '', body);
+      const answer = this.models(person, record, found[1] ?? '', found[3] ?? '', body, query);
       if (answer !== null) return answer;
     }
     if ((found = /^GET \/providers\/([^/]+)\/threads$/.exec(route))) return { status: 200, body: this.providerThreads(this.findProvider(person, found[1] ?? '')) };
@@ -3202,8 +3226,12 @@ export class Resources {
           || !isRecord(body.facts.field_times) || !isRecord(body.facts_state) || !isRecord(body.sources)) {
           return { status: 400, body: { detail: 'Provider facts need a known provider and a native observation.' } };
         }
+        // The facts come as a provider's view gives them, with how many models were listed and not the list
+        // (`ProviderFacts.models_count`): the list the world holds stays where an observation does not give one.
+        const { models_count: _listed, ...observed } = body.facts;
         const fixture = {
-          name: body.name, facts: body.facts, facts_state: body.facts_state, sources: body.sources,
+          name: body.name, facts: { ...observed, models: Array.isArray(body.facts.models) ? body.facts.models : provider.facts.models },
+          facts_state: body.facts_state, sources: body.sources,
         } as unknown as ProviderFactsFixture;
         if (body.on_refresh === true) provider.nextFactsFixture = fixture;
         else {

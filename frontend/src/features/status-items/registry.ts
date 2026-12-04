@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next';
 import type { Environment, Host, Provider, ResourceSample, Thread, ThreadProvider, Turn } from '@/generated/api-types';
 import type { ResourceSubject } from '@/features/resource-facts/facts';
 import { providerHint } from '@/features/resource-facts/facts';
-import { turnActiveMs, turnWaiting } from '@/features/timeline/turnTime';
+import { turnActiveMs, turnClockMs, turnWaiting } from '@/features/timeline/turnTime';
 import { formatCredits } from '@/features/usage/figures';
 import { formatBytes, formatNumber, formatPercent, formatTokens } from '@/lib/format';
 import { formatSpan, type TimeContext } from '@/lib/time';
@@ -36,6 +36,8 @@ export interface StatusContext extends TimeContext {
   host: Host | undefined;
   activeLabel?: string | undefined;
   stopping?: boolean;
+  /** What the program last said of the provider's usage in this thread: a standing warning, a refusal, or nothing to note. */
+  usageReport?: 'warning' | 'rejected' | null;
 }
 const currentTurn = (context: StatusContext) => context.turn !== null && context.thread.current_turn_id === context.turn.id && context.thread.state !== 'idle' && !context.thread.archived;
 export const generating = (context: StatusContext) => context.stopping !== true && stoppingSince(context.thread, context.turn) === null && currentTurn(context) && context.turn !== null && context.thread.state === 'running'
@@ -104,7 +106,7 @@ export const STATUS_ITEMS = [
   { id: 'speed', title: 'statusItems.items.speed', places: everyPlace, place: 'live', shown: false,
     read: (c: StatusContext): StatusValue | null => { const value = outputSpeed(c); return value === null ? null : { ...(value.estimated ? { hint: c.t('statusItems.textEstimateHint') } : {}), text: `${value.estimated ? '≈' : ''}${c.t('statusItems.speed', { value: formatNumber(value.speed, c.locale, { maximumFractionDigits: 1 }) })}`, details: [{ name: c.t('statusItems.source'), value: c.t(value.estimated ? 'statusItems.streamEstimate' : 'statusItems.reported') }] }; } },
   { id: 'elapsed', title: 'statusItems.items.elapsed', places: everyPlace, place: 'live', shown: true,
-    read: (c: StatusContext): StatusValue | null => { const elapsed = c.turn === null ? null : turnActiveMs(c.turn, c.now); return c.stopping !== true && stoppingSince(c.thread, c.turn) === null && currentTurn(c) && elapsed !== null ? { text: formatSpan(elapsed, c) } : null; } },
+    read: (c: StatusContext): StatusValue | null => { const elapsed = c.turn === null ? null : turnClockMs(c.turn, c.now); return c.stopping !== true && stoppingSince(c.thread, c.turn) === null && currentTurn(c) && elapsed !== null ? { text: formatSpan(elapsed, c) } : null; } },
   { id: 'usage', title: 'statusItems.items.usage', places: everyPlace, place: 'live', shown: false,
     read: usageBreakdown },
   { id: 'turn_cost', title: 'statusItems.items.turn_cost', places: everyPlace, place: 'bar', shown: false, read: (c: StatusContext) => cost(c, 'turn') },
@@ -112,7 +114,7 @@ export const STATUS_ITEMS = [
   { id: 'context', title: 'statusItems.items.context', places: everyPlace, place: 'bar', shown: false,
     read: contextFill },
   { id: 'provider_window', title: 'statusItems.items.provider_window', places: everyPlace, place: 'bar', shown: true,
-    read: (c: StatusContext): StatusValue | null => { if (c.provider === undefined) return null; const hint = providerHint(c.provider, c, 'window'); return hint.text === '' ? null : { text: hint.text, warning: hint.warning, subject: { kind: 'provider', provider: c.provider } }; } },
+    read: (c: StatusContext): StatusValue | null => { if (c.provider === undefined) return null; const hint = providerHint(c.provider, c, 'window'); if (hint.text === '') return null; const told = c.usageReport ?? null; return { text: hint.text, warning: hint.warning || told !== null, ...(told === null ? {} : { hint: c.t(told === 'rejected' ? 'statusItems.usageRejected' : 'statusItems.usageWarning') }), subject: { kind: 'provider', provider: c.provider } }; } },
   { id: 'provider_running', title: 'statusItems.items.provider_running', places: everyPlace, place: 'bar', shown: false,
     read: (c: StatusContext): StatusValue | null => !c.provider?.access.permissions.includes('provider.view') ? null : { text: c.t('resourceFacts.running', { count: c.provider.running_threads, value: formatNumber(c.provider.running_threads, c.locale) }), subject: { kind: 'provider', provider: c.provider } } },
   { id: 'environment_cpu', title: 'statusItems.items.environment_cpu', places: everyPlace, place: 'bar', shown: false,
