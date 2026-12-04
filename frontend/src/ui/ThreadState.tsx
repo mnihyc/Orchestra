@@ -15,6 +15,7 @@ import { containedThreadStates } from '@/lib/threadDisplay';
 export { THREAD_URGENCY, isThreadUrgency } from '@/lib/threadDisplay';
 import { StateChip, StateIcon, type StateIconProps } from '@/ui/StateChip';
 import { Tooltip } from '@/ui/Tooltip';
+import { useBackgroundWorking, withBackgroundWork } from '@/features/thread/backgroundWorking';
 import { cx } from '@/ui/cx';
 
 /** The display state is supplied by the server; missing metadata never infers private work. */
@@ -24,7 +25,7 @@ export const threadDisplayState = (display: ThreadDisplay | null | undefined): T
 const SECOND_MS = 1_000;
 
 /** A short localized fragment with only the safe particulars the server supplied. */
-export function threadStateLabel(display: ThreadDisplay, t: TFunction, context: TimeContext, now: number | null): string {
+export function threadStateLabel(display: ThreadDisplay, t: TFunction, context: TimeContext, now: number | null, toolAccess = false): string {
   const recovery = display.recovery;
   if (recovery !== undefined && recovery !== null) {
     const kind = t(`calls.kinds.${recovery.failure_kind}`);
@@ -51,12 +52,14 @@ export function threadStateLabel(display: ThreadDisplay, t: TFunction, context: 
   if (display.state === 'waiting_approval' && display.waiting_inputs > 0) return t('threadStates.waitingInputs', { count: display.waiting_inputs, figure: formatNumber(display.waiting_inputs, context.locale) });
   if (display.state === 'waiting_approval' && display.waiting_for_answer) return t('thread.header.waitingForAnswer');
   if (display.state === 'blocked' && display.blocked_reason === 'unbound') return t('thread.header.needsSetup');
+  if (display.state === 'blocked' && display.blocked_reason === 'binding_invalid' && toolAccess) return t('threadStates.blocked', { reason: t('thread.blockedWhy.tool_access') });
   if (display.state === 'blocked' && display.blocked_reason !== null) return t('threadStates.blocked', { reason: t(`thread.blockedWhy.${display.blocked_reason}`) });
   if (display.state === 'finished' && display.finished_at !== null && now !== null) return t('threadStates.finished', { time: formatRelative(display.finished_at, context, now) });
   return t(`state.${display.state}`);
 }
 
-export function useThreadStateLabel(display: ThreadDisplay | null | undefined): string | undefined {
+/** `toolAccess`: the thread is blocked because its tool access cannot be had, which its head names instead of the agent setup. */
+export function useThreadStateLabel(display: ThreadDisplay | null | undefined, toolAccess = false): string | undefined {
   const { t } = useTranslation();
   const context = useFormatContext();
   const now = useNow();
@@ -64,7 +67,7 @@ export function useThreadStateLabel(display: ThreadDisplay | null | undefined): 
   const countdown = display?.state === 'queued' && recovery !== undefined && recovery !== null && recovery.due_at !== null;
   const seconds = useRunningClock(countdown);
   const serverNow = useServerNow(seconds);
-  return display === null || display === undefined ? '—' : threadStateLabel(display, t, context, countdown ? serverNow : now);
+  return display === null || display === undefined ? '—' : threadStateLabel(display, t, context, countdown ? serverNow : now, toolAccess);
 }
 
 /** An old or incomplete row is not evidence that its work is idle. */
@@ -85,20 +88,28 @@ export function threadIconFacts(thread: { id: string; org_id?:string; path?:read
   return { id: thread.id, display: thread.display,...(rootId===undefined?{}:{rootId}) };
 }
 
-type Props = Omit<StateIconProps, 'state'> & { display: ThreadDisplay | null | undefined };
+type Props = Omit<StateIconProps, 'state'> & { display: ThreadDisplay | null | undefined; threadId?: string | undefined };
 
 /** A reference without a state payload stays a kind glyph. A known visible thread uses null while
  * its observation is missing; it never invents idle work or consults a private cached row. */
-export function ThreadStateIcon({ display, label, className, glyphRef }: Props) {
+export function ThreadStateIcon({ display: told, threadId, label, className, glyphRef }: Props) {
+  const { t } = useTranslation();
+  // A thread held on this page whose turn ended with background work still running is drawn as working, as its head says.
+  const working = useBackgroundWorking(threadId ?? '');
+  const display = withBackgroundWork(told, working);
   const words = useThreadStateLabel(display);
   if (display === undefined) return <MessageSquareText ref={glyphRef} aria-hidden className={cx('size-4 shrink-0 text-text-muted', className)} />;
   if (display === null) return <UnreportedThreadState className={className} />;
-  return <StateIcon state={display.state} label={label ?? words} className={className} glyphRef={glyphRef} />;
+  return <StateIcon state={display.state} label={working !== null && display !== told ? t('thread.header.workingInBackground') : label ?? words} className={className} glyphRef={glyphRef} />;
 }
 
 /** The same presentation with its readable words where there is room. */
-export function ThreadStateChip({ display, className }: Pick<Props, 'display' | 'className'>) {
-  const label = useThreadStateLabel(display);
+export function ThreadStateChip({ display: told, threadId, className }: Pick<Props, 'display' | 'className' | 'threadId'>) {
+  const { t } = useTranslation();
+  const working = useBackgroundWorking(threadId ?? '');
+  const display = withBackgroundWork(told, working);
+  const words = useThreadStateLabel(display);
+  const label = working !== null && display !== told ? t('thread.header.workingInBackground') : words;
   if (display === null || display === undefined) return <UnreportedThreadState className={className} />;
   return <StateChip state={display.state} {...(label === undefined ? {} : { label })} {...(className === undefined ? {} : { className })} />;
 }

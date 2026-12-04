@@ -296,7 +296,7 @@ export function NodeRow({ item, where, end, endTitle, extraEntries }: { item: Ex
         onDrop={drop.onDrop}
       >
         <span className="flex size-4 shrink-0 items-center justify-center text-text-subtle">
-          {isThread ? <ThreadStateIcon display={node.thread?.display} /> : <NodeIcon kind={kind} color={node.color} own={node.custom_color} done={done} />}
+          {isThread ? <ThreadStateIcon display={node.thread?.display} threadId={node.id} /> : <NodeIcon kind={kind} color={node.color} own={node.custom_color} done={done} />}
         </span>
         <span className={cx('truncate', unread && 'font-semibold text-text', done && !unread && QUIET_NAME)}>{node.name}</span>
         {where !== undefined && <RowPlace value={where} />}

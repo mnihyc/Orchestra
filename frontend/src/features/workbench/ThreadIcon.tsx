@@ -37,5 +37,5 @@ export function LiveThreadStateIcon({display,threadId,rootId,className,glyphRef}
   const observed=native===undefined||refused?null:currentThreadDisplay(held??undefined,currentThreadDisplay(native,currentThreadDisplay(row?.thread?.display,display??undefined)))??null;
   const label=useThreadStateLabel(observed);
   const snapshot=observed!==null&&(page?.live!=='current'||phase!=='ready'||metadata.error!==null);
-  return <ThreadStateIcon display={observed} label={snapshot?t('threadStates.lastReported',{state:label}):undefined} className={className} glyphRef={glyphRef}/>;
+  return <ThreadStateIcon display={observed} threadId={threadId} label={snapshot?t('threadStates.lastReported',{state:label}):undefined} className={className} glyphRef={glyphRef}/>;
 }

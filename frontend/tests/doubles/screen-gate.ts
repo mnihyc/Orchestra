@@ -2,10 +2,10 @@
 import { backgroundRoster, backgroundWake, backgroundWork, wakeCause } from './background-wake.ts';
 import { ACME, id, RUNS_ON, userRef } from './fixtures.ts';
 import { catalogue, connector, tunnel } from './gateways.ts';
-import { agentMessage, command, marker, threadInput, toolCall, turn } from './thread-rows.ts';
+import { agentMessage, change, command, fileChange, marker, threadInput, toolCall, turn, userMessage } from './thread-rows.ts';
 import { Refusal, type World } from './world.ts';
 
-export const SCREEN_FIXTURES = ['background-running', 'background-finished', 'background-off', 'background-lost', 'background-held',
+export const SCREEN_FIXTURES = ['background-running', 'background-run-woken', 'background-finished', 'background-off', 'background-lost', 'background-held',
   'gateways-catalogue', 'gateways-edit', 'gateway-automatic', 'gateway-offline', 'gateway-unreported', 'tunnel-attached', 'tunnel-unavailable',
   'agent-share-ladders', 'agent-access-ladders', 'thread-options-allowed', 'thread-options-fixed', 'provider-search-models', 'provider-search-editor'] as const;
 export type ScreenFixture = (typeof SCREEN_FIXTURES)[number];
@@ -58,6 +58,7 @@ export function installScreenFixture(world: World, name: unknown): void {
     world.threads.emit(ACME.mainThread, { thread: { state: 'idle', model: 'screen-model', model_display: 'Screen model', effort: 'medium' } });
     return;
   }
+  if (name === 'background-run-woken') { installWokenRun(world, person); return; }
   const thread = ACME.mainThread, origin = id(0x84, 1), inputId = id(0x84, 2);
   const commandId = id(0x84, 3), childId = id(0x84, 4);
   const lost = name === 'background-lost', finished = name === 'background-finished', held = name === 'background-held';
@@ -87,4 +88,49 @@ export function installScreenFixture(world: World, name: unknown): void {
         ...(held ? [] : [agentMessage(id(0x84, 8), 'The background work is ready to review.', { turn: wakeTurn })])],
     });
   }
+}
+
+/**
+ * One message that started work, a turn that ended with two sub-agents still working, and the two turns their finishing woke:
+ * the run of the order "background runs". Every turn changes a file; the wake turns say what woke them.
+ */
+function installWokenRun(world: World, person: NonNullable<ReturnType<World['people']['get']>>): void {
+  const thread = ACME.mainThread;
+  const ids = { first: id(0x85, 1), firstInput: id(0x85, 2), second: id(0x85, 3), secondInput: id(0x85, 4), third: id(0x85, 5), thirdInput: id(0x85, 6) };
+  const slug = id(0x85, 10), word = id(0x85, 11);
+  const at = (seconds: number) => new Date(Date.parse('2026-12-04T06:00:00Z') + seconds * 1000).toISOString();
+  const cause = (label: string, native: string) => wakeCause({ id: native, kind: 'subagent', label, origin_turn: ids.first, native_item_ref: native });
+  // What the environment records of each turn's edits: the Changes panel reads them by turn.
+  const edits = (item: string, path: string, line: string, seconds: number) => ({ added: 2, at: at(seconds), binary: false, change: 'add' as const, diff: `@@ -0,0 +1,2 @@\n+${line}\n+export default 1;`,
+    item_id: item, old_path: null, path, removed: 0, thread_id: thread, truncated: false });
+  world.workspace.changes.set(RUNS_ON.workspace, [...(world.workspace.changes.get(RUNS_ON.workspace) ?? []),
+    edits(id(0x85, 22), 'src/slugify.js', 'export const slug = 1;', 20), edits(id(0x85, 26), 'src/wordcount.js', 'export const words = 2;', 102)]);
+  world.threads.configure(thread, { reset: true });
+  world.threads.emit(thread, {
+    thread: { state: 'idle', background: backgroundWake({ tasks: [], held_completions: 0 }), current_turn_id: null },
+    inputs: [
+      { ...threadInput(ids.secondInput, 'Continue after background work.', { position: '2', source: 'system', author: userRef(person.me) }), state: 'delivered', turn_id: ids.second },
+      { ...threadInput(ids.thirdInput, 'Continue after background work.', { position: '3', source: 'system', author: userRef(person.me) }), state: 'delivered', turn_id: ids.third },
+    ],
+    turns: [
+      turn(ids.first, { ordinal: 1, state: 'completed', inputId: ids.firstInput, startedAt: at(0), completedAt: at(31) }),
+      turn(ids.second, { ordinal: 2, state: 'completed', inputId: ids.secondInput, startedAt: at(100), completedAt: at(104) }),
+      turn(ids.third, { ordinal: 3, state: 'completed', inputId: ids.thirdInput, startedAt: at(150), completedAt: at(155) }),
+    ],
+    items: [
+      userMessage(id(0x85, 20), 'Build slugify and wordcount in parallel, then report.', { author: userRef(person.me), turn: ids.first, inputId: ids.firstInput }),
+      toolCall(slug, { kind: 'subagent', name: 'Build slugify', child_stream: 'sub:slugify', role: 'general-purpose', prompt: 'Build slugify.', state: 'completed' }, { turn: ids.first, title: 'Build slugify', status: 'completed' }),
+      toolCall(word, { kind: 'subagent', name: 'Build wordcount', child_stream: 'sub:wordcount', role: 'general-purpose', prompt: 'Build wordcount.', state: 'completed' }, { turn: ids.first, title: 'Build wordcount', status: 'completed' }),
+      command(id(0x85, 21), { turn: ids.first, command: 'node --test', output: 'ok', exit: 0 }),
+      fileChange(id(0x85, 22), { turn: ids.first, changes: [change('src/slugify.js', '@@ -0,0 +1,2 @@\n+export const slug = 1;\n+export default slug;', { change: 'add' })] }),
+      agentMessage(id(0x85, 23), 'Both sub-agents are working; I will pick this up when they finish.', { turn: ids.first }),
+      marker(id(0x85, 24), { marker: 'background_wake', data: { admitted: true, input_id: ids.secondInput, causes: [cause('Build slugify', 'slug')] } }, { turn: ids.second }),
+      command(id(0x85, 25), { turn: ids.second, command: 'cat src/slugify.js', output: 'x', exit: 0 }),
+      fileChange(id(0x85, 26), { turn: ids.second, changes: [change('src/wordcount.js', '@@ -0,0 +1,2 @@\n+export const words = 2;\n+export default words;', { change: 'add' })] }),
+      agentMessage(id(0x85, 27), 'slugify is done; wordcount is still being checked.', { turn: ids.second }),
+      marker(id(0x85, 28), { marker: 'background_wake', data: { admitted: true, input_id: ids.thirdInput, causes: [cause('Build wordcount', 'word')] } }, { turn: ids.third }),
+      command(id(0x85, 29), { turn: ids.third, command: 'node --test src', output: '16 tests', exit: 0 }),
+      agentMessage(id(0x85, 30), 'All three modules are written; 16 tests pass.', { turn: ids.third }),
+    ],
+  });
 }
