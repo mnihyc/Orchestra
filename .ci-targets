@@ -1,0 +1,3 @@
+test -p orch-adapter-claude-code --test interface --test upgrade_compatibility
+test -p orch-api-core --test resource_resume
+test -p orch-adapter-codex --test upgrade_controls

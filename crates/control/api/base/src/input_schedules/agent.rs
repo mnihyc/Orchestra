@@ -581,6 +581,7 @@ async fn dispatch(app: &App, call: &CallContext) -> ApiResult<Json> {
                 // Validate current ordinary input acceptance without queueing or issuing native work.
                 let mut trial = tx.begin().await.map_err(DbError::from)?;
                 let validation = validate(app, &mut trial, &row).await;
+                orch_db::pool::discard_attempt();
                 trial.rollback().await.map_err(DbError::from)?;
                 validation?;
                 orch_engine::tools::source::check_call(&mut tx, call)

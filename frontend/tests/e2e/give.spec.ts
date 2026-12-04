@@ -79,7 +79,7 @@ test('a place that keeps sharing to its owners shows the field off for everybody
   await steer('/holders-share', { place: ACME.web, allowed: false });
   await shareAs(page, PEOPLE.dora, web, 'Web');
   await expect(field(page)).toBeDisabled();
-  await expect(dialog(page)).toContainText('Sharing in Web , only the owners of each item can share it: Ada Lovelace.');
+  await expect(dialog(page)).toContainText('In Web, only the owners of each item can share it: Ada Lovelace.');
   await dialog(page).getByRole('button', { name: 'Request access' }).click();
   const ask = page.getByRole('dialog', { name: 'Ask to share “Web”' });
   await ask.getByRole('textbox', { name: /Why do you need it/ }).fill('I lead the web work');
@@ -132,6 +132,9 @@ test('the people behind a role open in its access row, with their level and rout
   const holder = dialog(page).getByRole('button', { name: 'Developers of Acme > Research > Web', exact: true });
   await expect(holder).toContainText('4');
   const row = dialog(page).getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Developers of Acme > Research > Web', exact: true }) });
+  // The field that adds people has the keyboard on opening and offers its recent choices over the rows (456f57dec6): it is put away first.
+  await dialog(page).getByRole('heading', { name: /^Access to / }).click();
+  await expect(page.getByRole('listbox')).toHaveCount(0);
   await holder.click();
   for (const name of ['Ada Lovelace', 'Dora Developer', 'Grace Hopper']) await expect(row).toContainText(name);
   await expect(row).toContainText('Can interact via Developers of Acme > Research > Web');
@@ -279,7 +282,7 @@ test('where direct chats are off, or the person is not in the org, nobody is tol
   await stage(page, 'Zoe Outsider', 'zoe');
   const tell = dialog(page).getByRole('checkbox', { name: /^Send Zoe Outsider(?: · .+)? a message with the link$/ });
   await expect(tell).toBeDisabled();
-  await expect(dialog(page)).toContainText('Zoe Outsider · @zoe : not in this organization, so there is no chat to tell them in. Copy the link and send it yourself.');
+  await expect(dialog(page)).toContainText('Zoe Outsider · @zoe: not in this organization, so there is no chat to tell them in. Copy the link and send it yourself.');
   await expect(dialog(page).getByRole('button', { name: 'Copy link' }).first()).toBeVisible();
 });
 
