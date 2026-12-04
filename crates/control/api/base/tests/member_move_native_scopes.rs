@@ -393,9 +393,9 @@ async fn member_move_preview_retains_the_producing_role_association_and_read_aut
                 json!(first)
             );
         } else if mode == "expire" {
-            assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+            assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{mode}");
         } else {
-            assert_eq!(reply.status, StatusCode::FORBIDDEN);
+            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{mode}");
         }
         if mode == "role-place" {
             assert_eq!(

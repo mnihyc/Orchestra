@@ -49,6 +49,10 @@ pub enum Command {
     /// Choose the directories environments may be made in.
     #[command(subcommand)]
     Env(Env),
+    /// List the agent programs found on this computer, and name them in this machine's limits.
+    Programs(ProgramsArgs),
+    /// Show or set how widely the agents may use their tools on this computer (`agent.max_sandbox`).
+    ToolAccess(ToolAccessArgs),
     /// List the tool servers the harnesses here have configured, and forget a copy kept for Orch.
     #[command(subcommand)]
     Mcp(Mcp),
@@ -225,6 +229,43 @@ pub enum Env {
     },
     /// List the directories.
     ListRoots,
+}
+
+/// `tool-access`.
+#[derive(Debug, ClapArgs)]
+pub struct ToolAccessArgs {
+    /// `keep`: as strict as every listed program can keep on this computer; `workspace` or `full`: as asked.
+    /// Without one, what is set is shown.
+    #[arg(value_enum)]
+    pub mode: Option<ToolAccessMode>,
+}
+
+/// The wideness of tool access a person asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ToolAccessMode {
+    /// Workspace where every listed program can enforce it here, Full access otherwise.
+    Keep,
+    /// The agents' tools stay in their workspace.
+    Workspace,
+    /// The agents' tools are not confined by the program (the environment's own protection stands).
+    Full,
+}
+
+/// `programs`.
+#[derive(Debug, ClapArgs)]
+pub struct ProgramsArgs {
+    /// What to do with them. Without one, the programs found and the programs listed are shown.
+    #[command(subcommand)]
+    pub command: Option<Programs>,
+}
+
+/// What `programs` does.
+#[derive(Debug, Subcommand)]
+pub enum Programs {
+    /// Show what is found on this computer and what this machine's limits list.
+    List,
+    /// List every program found in this machine's limits (`agent.harnesses`), the ones already listed kept as they are.
+    UseFound,
 }
 
 /// `mcp`.
@@ -507,6 +548,13 @@ mod tests {
             &["policy", "show"],
             &["env", "list-roots"],
             &["env", "add-root", "/srv/work"],
+            &["tool-access"],
+            &["tool-access", "keep"],
+            &["tool-access", "workspace"],
+            &["tool-access", "full"],
+            &["programs"],
+            &["programs", "list"],
+            &["programs", "use-found"],
             &["service", "install"],
             &["service", "status"],
             &["doctor"],
