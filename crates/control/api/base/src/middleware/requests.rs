@@ -36,8 +36,6 @@ pub struct ApiError {
     pub retry_after: Option<u64>,
     /// Trusted database failure category, never inferred from an HTTP status or serialized.
     database_retry: bool,
-    /// One field refusal whose native content the handler has authorized for this reader.
-    native_field: Option<FieldFault>,
 }
 
 /// What a handler returns.
@@ -62,18 +60,6 @@ impl ApiError {
         Problem::invalid_at(path, message).into()
     }
 
-    /// Keeps a native field refusal after the handler has checked the original reader's current
-    /// authority to read it. The public envelope still uses the ordinary catalogue words.
-    #[must_use]
-    pub fn native_invalid(path: &str, message: &str) -> Self {
-        let mut error = Self::invalid(path, message);
-        error.native_field = Some(FieldFault {
-            path: path.to_owned(),
-            message: message.to_owned(),
-        });
-        error
-    }
-
     /// A failure nobody foresaw: logged with its cause, answered without.
     #[must_use]
     pub fn internal(cause: impl std::fmt::Display) -> Self {
@@ -95,7 +81,7 @@ impl ApiError {
     }
 
     /// A failure of the engine. A commit refused because what it decided under changed meanwhile is the
-    /// caller's to send again (`conflict.concurrent_change`); anything else is a failure
+    /// caller's to send again, as any write's is (`conflict.stale_revision`); anything else is a failure
     /// nobody foresaw. A database fault of another kind stays the engine's: it is not the request's fault.
     #[must_use]
     pub fn engine(error: orch_engine::EngineError) -> Self {
@@ -157,13 +143,6 @@ impl ApiError {
         self
     }
 
-    /// Attach a native end only after an exact retained browser-session credential match.
-    #[must_use]
-    pub fn session_ended(mut self, fact: orch_api_contract::common::SessionEnd) -> Self {
-        self.problem.session_end = Some(Box::new(fact));
-        self
-    }
-
     /// Says when the caller may try again.
     #[must_use]
     pub fn retry_after(mut self, seconds: u64) -> Self {
@@ -187,7 +166,6 @@ impl ApiError {
             "the operation could not be completed",
         ));
         self.problem.status = status;
-        self.native_field = None;
         self
     }
 
@@ -207,9 +185,6 @@ impl ApiError {
         let mut response = (status, body).into_response();
         let headers = response.headers_mut();
         headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
-        if problem.session_end.is_some() {
-            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        }
         if let Ok(value) = HeaderValue::from_str(request_id) {
             headers.insert(REQUEST_ID_HEADER, value);
         }
@@ -227,18 +202,7 @@ impl ApiError {
         {
             wait.occurrence_id = request_id.to_owned();
         }
-        // A replaced field or content-free envelope cannot borrow the old native field's authority.
-        // This provenance is private to the server; a deserialized Problem never supplies it.
-        let native_field = self.native_field.take().filter(|field| {
-            self.code() == ErrorCode::RequestInvalid
-                && !field.message.trim().is_empty()
-                && serde_json::to_value([field])
-                    .is_ok_and(|original| self.problem.extra.get("errors") == Some(&original))
-        });
         words::prepare(&mut self.problem);
-        if let Some(field) = native_field {
-            *self.problem = (*self.problem).clone().with("errors", [field]);
-        }
         (*self.problem, self.retry_after)
     }
 }
@@ -267,7 +231,6 @@ impl From<Problem> for ApiError {
             problem: Box::new(problem),
             retry_after: None,
             database_retry: false,
-            native_field: None,
         }
     }
 }
@@ -286,8 +249,8 @@ impl From<DbError> for ApiError {
             }
             DbError::Retry => {
                 let mut error = Self::new(
-                    ErrorCode::ConflictConcurrentChange,
-                    "a concurrent change interrupted this operation; try again",
+                    ErrorCode::ConflictStaleRevision,
+                    "it was changed at the same moment; try again",
                 );
                 error.database_retry = true;
                 error
@@ -392,18 +355,9 @@ pub mod check_tests {
             ErrorCode::ConflictStaleRevision,
             "an explicit business revision conflict",
         );
-        assert_ne!(
-            conflict.code(),
-            revision.code(),
-            "a database race says nothing about a revision the caller supplied"
-        );
-        assert_eq!(conflict.code().as_str(), "conflict.concurrent_change");
+        assert_eq!(conflict.code(), revision.code());
         assert!(conflict.is_database_retry());
         assert!(!revision.is_database_retry());
-        assert!(
-            !ApiError::from((*conflict.problem).clone()).is_database_retry(),
-            "a serialized error code cannot authorize a server-side replay"
-        );
     }
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
@@ -414,8 +368,7 @@ pub mod check_tests {
     #[cfg(any(test, feature = "test-support"))]
     fn an_engine_commit_that_lost_a_race_is_the_callers_to_send_again_and_nothing_else_is() {
         let lost = ApiError::engine(orch_engine::EngineError::Db(DbError::Retry));
-        assert_ne!(lost.problem.code, ErrorCode::ConflictStaleRevision);
-        assert_eq!(lost.problem.code.as_str(), "conflict.concurrent_change");
+        assert_eq!(lost.problem.code, ErrorCode::ConflictStaleRevision);
         assert_eq!(lost, ApiError::from(DbError::Retry));
         let broken = ApiError::engine(orch_engine::EngineError::Db(DbError::Check {
             table: "jobs".to_owned(),

@@ -8,7 +8,6 @@ import { queryClient } from '@/api/query';
 import { i18n, setLocale } from '@/i18n';
 import type { ThreadParameters } from '@/generated/api-types';
 import { StatusPlace } from '@/features/status-items/StatusPlace';
-import { ContextRing } from '@/features/usage/context/ContextRing';
 import { StatusLine } from '@/features/timeline/StatusLine';
 import { Plan } from '@/features/timeline/items/Plan';
 import { NOT_PICKING, TimelineContextValue, type TimelineContext } from '@/features/timeline/context';
@@ -110,18 +109,4 @@ it('keeps live usage as a breakdown without a summed request figure or reads on 
   expect(screen.getByText('Cached input')).toBeVisible();
   expect(server.reads).not.toHaveBeenCalled();
   view.unmount(); threadWriter.evict(thread.id); cache.clear();
-});
-
-it.each(['en','zh-CN'] as const)('keeps the default context figure in the composer and leaves its extra status placement a deliberate choice in %s',async(locale)=>{
-  await setLocale(locale);useWorkbench.setState({statusItems:defaultStatus()});
-  const context=statusContext(),thread=context.thread;
-  thread.usage={input_tokens:100_000,cached_input_tokens:0,output_tokens:0,reasoning_tokens:0,total_tokens:100_000,context_used:100_000,context_window:200_000,compact_at:null,updated_at:'2026-10-25T00:00:10Z'};
-  threadWriter.reset(thread.id,{thread,turns:context.turn===null?[]:[context.turn]},false);
-  const view=show(<><ContextRing thread={thread}/><StatusPlace place="bar" threadId={thread.id}/></>);
-  try {
-    expect(view.container.querySelectorAll('[data-context-ring]')).toHaveLength(1);
-    expect(view.container.querySelector('[data-status-item="context"]')).toBeNull();
-    act(()=>useWorkbench.setState({statusItems:showStatus(defaultStatus(),'context','bar',true)}));
-    expect(view.container.querySelector('[data-status-item="context"]')).not.toBeNull();
-  }finally{view.unmount();threadWriter.evict(thread.id);}
 });

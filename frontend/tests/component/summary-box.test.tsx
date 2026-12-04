@@ -63,18 +63,6 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(screen.queryByText('The review is ready')).not.toBeInTheDocument();
   });
 
-  it(`shows a safe recorded model without inventing a provider identity or opening its card (${locale})`, async () => {
-    await setLocale(locale);
-    show(<SummaryBox readerKey="preview-reader" target={target} summary={snapshot({ producer: { kind: 'model', providerId: null,
-      model: { model_name: 'recorded-route', display_name: 'Recorded model', parameters: {} } } })} onAsk={vi.fn()} />);
-    const name = screen.getByText('Recorded model', { exact: true });
-    expect(name).toBeVisible();
-    expect(name.closest('button, a')).toBeNull();
-    await userEvent.hover(name);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('recorded-route');
-  });
-
   it(`shows an empty updating state without inventing a paragraph (${locale})`, async () => {
     await setLocale(locale);
     const view = show(<SummaryBox readerKey="preview-reader" target={target} summary={snapshot({ state: 'updating', text: null })} onRefresh={vi.fn()} onAsk={vi.fn()} />);
@@ -103,7 +91,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
     const onConfigure = vi.fn();
     const onRefresh = vi.fn();
     show(<SummaryBox readerKey="preview-reader" target={target} summary={snapshot({ state: 'no_summarizer', producer: null, text })} onRefresh={onRefresh} onConfigure={onConfigure} onAsk={onAsk} />);
-    expect(screen.queryByText(i18n.t('summaryBox.state.no_summarizer'))).not.toBeInTheDocument();
+    expect(screen.getByText(i18n.t('summaryBox.state.no_summarizer'))).toBeVisible();
     expect(screen.queryByRole('button', { name: i18n.t('summaryBox.refresh') })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: i18n.t('summaryBox.ask') }));
     expect(onAsk).toHaveBeenCalledExactlyOnceWith({ target, summary: text });
@@ -287,11 +275,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(view.container.querySelector('section')).not.toHaveAttribute('data-summary-state', 'failed');
     expect(screen.queryByText(i18n.t('summaryBox.state.failed'))).not.toBeInTheDocument();
     const said = i18n.t(line);
-    expect(screen.getByText(said)).toBeVisible();
-    if (kind === 'chat') {
-      expect(screen.getByText(locale === 'en' ? 'Nothing new' : '暂无新内容')).toBeVisible();
-      expect(screen.getAllByText(i18n.t('summaryBox.catchUp'), { exact: false })).toHaveLength(1);
-    }
+    expect(screen.getByText(kind === 'chat' ? i18n.t('summaryBox.subjectState', { subject: i18n.t('summaryBox.catchUp'), state: said }) : said)).toBeVisible();
     if (text !== null) expect(screen.getByText(text)).toBeVisible();
     expect(view.container.querySelector('section')).not.toHaveAttribute('data-summary-state', 'fresh');
     expect(screen.queryByText(i18n.t('errors.provider.unavailable'))).not.toBeInTheDocument();
@@ -340,24 +324,3 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(onAsk).toHaveBeenCalledExactlyOnceWith({ target: chat, summary: 'The second reader’s catch-up' });
   });
 }
-
-it.each(['en', 'zh-CN'] as const)('folds a place summary that has nothing yet into one closed row, and opens it as soon as it has words (%s)', async (locale) => {
-  await setLocale(locale);
-  const page: SummaryTarget = { kind: 'topic', reference: '/topic/login' };
-  const empty = snapshot({ state: 'empty', text: null, producer: null });
-  const view = show(<SummaryBox readerKey="fold-reader" target={page} summary={empty} onRefresh={vi.fn<() => Promise<void>>().mockResolvedValue(undefined)} onAsk={vi.fn()} foldWhenEmpty />);
-  // One row, closed: its title and that it has nothing yet; its acts and its empty line wait inside.
-  const fold = view.container.querySelector('details[data-summary-fold]');
-  if (!(fold instanceof HTMLDetailsElement)) throw new Error('The empty summary is not folded');
-  expect(fold.open).toBe(false);
-  expect(fold.querySelector('summary')).toHaveTextContent(i18n.t('summaryBox.title'));
-  expect(fold.querySelector('summary')).toHaveTextContent(i18n.t('summaryBox.empty'));
-  expect(screen.queryByRole('button', { name: i18n.t('summaryBox.ask') })).not.toBeVisible();
-  await userEvent.click(fold.querySelector('summary')!);
-  expect(fold.open).toBe(true);
-  expect(screen.getByRole('button', { name: i18n.t('summaryBox.ask') })).toBeVisible();
-  // A summary with words is shown as it always was, open.
-  view.rerender(<SummaryBox readerKey="fold-reader" target={page} summary={snapshot({ revision: '2' })} onRefresh={vi.fn<() => Promise<void>>().mockResolvedValue(undefined)} onAsk={vi.fn()} foldWhenEmpty />);
-  expect(view.container.querySelector('details[data-summary-fold]')).toBeNull();
-  expect(screen.getByText('The review is ready')).toBeVisible();
-});

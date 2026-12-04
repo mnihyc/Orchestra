@@ -1,7 +1,5 @@
 /** One shell read primes the existing caches before any of its descendants can request them. */
 import { queryIsCurrent, supersededRead } from '@/api/reads';
-import { takeSignInLanding, holdLanding, rememberedThread } from '@/api/landingOpening';
-import { devicePlace } from '@/features/navigation/lastPlace';
 import { READ_NOW } from '@/api/freshness';
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -15,12 +13,12 @@ import { applyChanges } from '@/api/acts';
 import { api, client, ok } from '@/api/client';
 import { capturePeopleHint, repairPeople } from '@/api/peopleChanges';
 import { scheduledReads } from '@/api/readScheduler';
-import { ensurePersonalSource, personalSourceJoined, personalSourceRevision } from '@/realtime/live';
+import { ensurePersonalSource, personalSourceJoined } from '@/realtime/live';
 import { holdPersonalEvents, personalBaselineReader } from '@/realtime/personalSource';
 import { queryClient } from '@/api/query';
 import { nodeKey, orgBySlugKey, orgsKey } from '@/api/nodes';
 import { favoritesKey, meStateKey } from '@/api/personal';
-import type { MeBootstrapReply, PersonalRevision } from '@/generated/api-types';
+import type { MeBootstrapReply } from '@/generated/api-types';
 import { statesWriter, useChatStates } from '@/realtime/stores/chat';
 import { useUserStore, userWriter } from '@/realtime/stores/user';
 import { landingOrg, savedOrg } from '@/features/onboarding/state';
@@ -82,7 +80,6 @@ function matchesHeld(cache: QueryClient, data: MeBootstrapReply): boolean {
   const chats = useChatStates.getState();
   // Keep this exhaustive so adding an aggregate member requires choosing its comparison here too.
   const same: Record<keyof MeBootstrapReply, boolean> = {
-    personal_revision: true,
     meta: sameValue(cache.getQueryData(metaKey), data.meta),
     person: sameValue(cache.getQueryData(meKey), data.person),
     state: sameValue(cache.getQueryData(meStateKey), data.state),
@@ -133,20 +130,16 @@ function afterIdle(ms: number): Promise<void> {
 
 /**
  * The person's own feed carries no replay, so a read made beside its join can predate it: a change made in the moments between
- * the server's read and acceptance of the feed was told to nobody. The committed change cut before selection is compared with
- * the admitted source: if the baseline already covers it, there is nothing to read again. An uncovered change is repaired once
- * in the background; dependent views repair only when their held projection actually changed.
+ * the server's read and the server's acceptance of the feed was told to nobody. Once the feed has joined, the read is made
+ * again once, in the background. It costs one request and changes nothing when nothing was missed; if what the person holds is
+ * not what the later read says, the later read is taken, and the reads of reach on screen are read again as after a reconnect.
  * Events that arrive while the check is out are held and applied after it, as for any baseline.
  */
-async function checkAfterJoin(cache: QueryClient, userId: string, readerVersion: number | undefined, joining: Promise<void>, baseline: PersonalRevision): Promise<void> {
+async function checkAfterJoin(cache: QueryClient, userId: string, readerVersion: number | undefined, joining: Promise<void>): Promise<void> {
   await joining;
   // Never accepted (the live connection is down): no cut was missed, and the first join that happens retakes the baseline.
   if (!personalSourceJoined()) return;
   const same = () => client.session.getState().userId === userId && client.session.getState().readerVersion === readerVersion;
-  if (!same()) return;
-  const admitted = personalSourceRevision();
-  if (admitted !== null && admitted.personal <= baseline.personal && admitted.inbox <= baseline.inbox
-    && admitted.meta <= baseline.meta && admitted.authority <= baseline.authority) return;
   const away = new AbortController();
   const stop = client.session.subscribe(() => { if (!same()) away.abort(); });
   try {
@@ -185,22 +178,6 @@ export function shellCheckQuery(cache: QueryClient, userId: string, readerVersio
   };
 }
 
-/** Only the first shell after signing in at the application's entrance carries the saved destination. */
-async function readShell(userId: string, reader: number | undefined): Promise<MeBootstrapReply> {
-  if (takeSignInLanding(userId)) {
-    const local = devicePlace();
-    const thread = rememberedThread(local);
-    if (local === null || thread !== null) {
-      const reply = await ok(api.GET('/me/landing', { params: { query: { thread } } }));
-      const session = client.session.getState();
-      if (reply.shell.person.id !== userId || session.userId !== userId || session.readerVersion !== reader) throw supersededRead();
-      if (location.pathname === '/' || /^\/login\/?$/.test(location.pathname)) holdLanding(reply, reader);
-      return reply.shell;
-    }
-  }
-  return ok(api.GET('/me/bootstrap'));
-}
-
 /**
  * The first read of a page: made at once, beside the join of the person's own feed and not after it. The feed joins now; the
  * read does not wait for it. Events that arrive while the read is out are held and applied after it is published.
@@ -210,12 +187,12 @@ async function readBesideJoin(cache: QueryClient, userId: string, readerVersion:
   const release = holdPersonalEvents();
   let data: MeBootstrapReply;
   try {
-    data = await readShell(userId, readerVersion);
+    data = await ok(api.GET('/me/bootstrap'));
     if (data.person.id !== userId || client.session.getState().userId !== userId || client.session.getState().readerVersion !== readerVersion) throw supersededRead();
     hydrateShell(cache, data);
     mark('start/shell-answered');
   } finally { release(); }
-  void checkAfterJoin(cache, userId, readerVersion, joining, data.personal_revision);
+  void checkAfterJoin(cache, userId, readerVersion, joining);
   return data;
 }
 
@@ -231,7 +208,7 @@ export function shellBootstrapQuery(cache: QueryClient, userId: string) {
         const data = await scheduledReads.run(shellBootstrapKey(userId), async (current) => {
           const release = holdPersonalEvents();
           try {
-            const data = await readShell(userId, readerVersion);
+            const data = await ok(api.GET('/me/bootstrap'));
             if (data.person.id !== userId || client.session.getState().userId !== userId || client.session.getState().readerVersion !== readerVersion) throw supersededRead();
             if (!current()) return null;
             hydrateShell(cache, data);

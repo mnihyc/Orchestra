@@ -46,7 +46,6 @@ import { useFileActions, whyNoWrite } from '../files/FileMenu';
 import { NO_SEARCH, SearchBox, SearchResults, type SearchState } from '../files/SearchInFiles';
 
 import { liveIndexReason } from '../files/indexWords';
-import { PathBar } from '../files/PathBar';
 export { liveIndexReasonKey } from '../files/indexWords';
 
 interface RetainedSource {
@@ -138,7 +137,6 @@ function FilesPanelContents({ access, environment, failed, binding, paused }: {
   const [admitted, setAdmitted] = useState(!paused);
   if (!paused && !admitted) setAdmitted(true);
   const [root, setRoot] = useState(access.directory);
-  const [pathError, setPathError] = useState<unknown>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [focused, setFocused] = useState<string | null>(null);
   const [dropDirectory, setDropDirectory] = useState<string | null>(null);
@@ -146,7 +144,7 @@ function FilesPanelContents({ access, environment, failed, binding, paused }: {
   const [search, setSearch] = useState<SearchState>(NO_SEARCH);
   const [searchOpen, setSearchOpen] = useState(false);
   const searching = searchOpen && search.text.trim() !== '';
-  const { tree, directories, expanded, capacity } = useDirectoryTree(door, root, binding, admitted && pathError === null);
+  const { tree, directories, expanded, capacity } = useDirectoryTree(door, root, binding, admitted);
   const anchor = useRef<string | null>(null);
   const rowsNow = useRef<readonly FileRow[]>([]);
   const acceptRows = useCallback((rows: readonly FileRow[]) => {
@@ -170,7 +168,6 @@ function FilesPanelContents({ access, environment, failed, binding, paused }: {
   const actions = useFileActions({
     access: paused ? { ...access, mayView: false, mayManage: false, mayWatchProcesses: false, mayShell: false } : access,
     environment,
-    policy: directory?.facts?.policy,
     open,
     collapseAll: () => tree.collapse(),
     search: (under) => { setSearch({ ...NO_SEARCH, mode: 'content', under }); setSearchOpen(true); },
@@ -206,7 +203,6 @@ function FilesPanelContents({ access, environment, failed, binding, paused }: {
 
   const openFolder = (path: string) => {
     if (!current.current) return;
-    setPathError(null);
     setSearch(NO_SEARCH);
     setSearchOpen(false);
     setRoot(path); setSelected(new Set()); setFocused(null); anchor.current = null;
@@ -224,22 +220,22 @@ function FilesPanelContents({ access, environment, failed, binding, paused }: {
     [actions.entriesFor, t],
   );
 
-  const why = whyNoWrite(access, environment, t, directory?.facts?.policy);
+  const why = whyNoWrite(access, environment, t);
   const others = environment === undefined ? 0 : environment.threads.filter((one) => one.thread.id !== door.threadId).length + environment.threads_hidden;
   const liveOnly = environment?.index === 'live';
   const cached = directory?.source === 'cached';
   const asOf = directory?.asOf ?? null;
-  const heading = root === '' ? access.environment.name : t('files.panel.heading', { directory: root.endsWith('/') ? root : `${root}/`, environment: access.environment.name });
+  const heading = root === '' ? access.environment.name : t('files.panel.heading', { directory: `${root}/`, environment: access.environment.name });
   const showSearch = () => { setSearchOpen(true); };
   const panelEntries: MenuEntry[] = [
     ...actions.emptyEntries(folderOfFocus()).map((entry) => entry.id === 'refresh' ? { id: 'refresh', label: t('files.panel.refresh'), icon: <RefreshCw aria-hidden />, onSelect: refresh } : entry),
     { id: 'search', label: t('files.search.label'), icon: <Search aria-hidden />, onSelect: showSearch },
-    ...(root === '' || parentOf(root) === root ? [] : [{ id: 'up', label: t('files.panel.up'), icon: <ArrowUp aria-hidden />, onSelect: () => openFolder(parentOf(root)) }]),
+    ...(root === '' ? [] : [{ id: 'up', label: t('files.panel.up'), icon: <ArrowUp aria-hidden />, onSelect: () => openFolder(parentOf(root)) }]),
     ...(root === access.directory ? [] : [{ id: 'thread-directory', label: t('files.panel.backToDirectory'), icon: <FolderIcon aria-hidden />, onSelect: () => openFolder(access.directory) }]),
   ];
 
   if (environment === undefined && failed !== null && failed !== undefined) return <ErrorState compact error={failed} />;
-
+  if (directory?.watch === 'refused') return <ErrorState compact error={directory.error} />;
 
   const folderUnderPointer = (target: EventTarget): string | null => {
     if (!(target instanceof HTMLElement) || target.closest('[data-testid="file-tree"]') === null) return null;
@@ -294,9 +290,6 @@ function FilesPanelContents({ access, environment, failed, binding, paused }: {
         <IconButton size="sm" label={t('files.search.label')} icon={<Search aria-hidden />} pressed={searchOpen} onClick={() => searchOpen ? setSearchOpen(false) : showSearch()} />
         <Menu label={t('files.menu.labelEmpty')} entries={panelEntries} trigger={<IconButton size="sm" label={t('files.menu.labelEmpty')} icon={<MoreHorizontal aria-hidden />} />} />
       </div>
-      {environment !== undefined && <PathBar key={root} door={door} environment={environment} path={root} disabled={paused}
-        navigate={openFolder} openFile={(path) => { if (current.current) openFile({ environmentId: door.environmentId, threadId: door.threadId ?? '', path, permanent: false }); }}
-        refuse={(path, error) => { if (current.current) { setRoot(path); setPathError(error); setSelected(new Set()); setFocused(null); } }} />}
       {cached && (
         <Banner tone="warning">
           {asOf === null ? t('files.panel.cachedNoTime') : t('files.panel.cached', { time: formatDateTime(asOf, format) })}
@@ -312,7 +305,7 @@ function FilesPanelContents({ access, environment, failed, binding, paused }: {
           ? <Button size="sm" variant="ghost" onClick={() => openFolder(capacity.path)}>{t('files.pages.openHere')}</Button>
           : <Button size="sm" variant="ghost" onClick={() => tree.navigate(root, 'restart')}>{t('common.tryAgain')}</Button>}
       </div>}
-      {pathError !== null || directory?.watch === 'refused' ? <ErrorState compact className="flex-1" error={pathError ?? directory?.error} /> : searching ? (!paused &&
+      {searching ? (!paused &&
         <SearchResults
           door={door}
           state={search}

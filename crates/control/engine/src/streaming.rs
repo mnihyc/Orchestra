@@ -51,21 +51,8 @@ pub(crate) async fn hold(
         return Ok(false);
     }
     let data = &delta.data;
-    let inserted=sqlx::query("INSERT INTO item_stream_parts(item_id,field,part_offset,part_len,data,source_segment) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING")
-        .bind(item).bind(field).bind(delta.offset).bind(delta.len).bind(data.as_bytes()).bind(segment).execute(&mut *conn).await.map_err(DbError::from)?.rows_affected() > 0;
-    if inserted {
-        let count =
-            i64::try_from(data.bytes().filter(|byte| *byte == 0).count()).unwrap_or(i64::MAX);
-        if count != 0 {
-            sqlx::query("UPDATE items SET text_replacements=text_replacements+$2 WHERE id=$1")
-                .bind(item)
-                .bind(count)
-                .execute(conn)
-                .await
-                .map_err(DbError::from)?;
-        }
-    }
-    Ok(inserted)
+    Ok(sqlx::query("INSERT INTO item_stream_parts(item_id,field,part_offset,part_len,data,source_segment) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING")
+        .bind(item).bind(field).bind(delta.offset).bind(delta.len).bind(data.as_bytes()).bind(segment).execute(conn).await.map_err(DbError::from)?.rows_affected() > 0)
 }
 
 /// How long `field` of an item's payload is, in the field's unit: code points of its text or summary, bytes of a
@@ -168,41 +155,6 @@ impl Engine {
     }
 
     async fn write_held_item(&self, unit: &mut Unit<'_>, id: Id) -> Result<(), EngineError> {
-        let checkpoint = unit.event_checkpoint();
-        sqlx::query("SAVEPOINT streamed_item")
-            .execute(&mut *unit.conn)
-            .await
-            .map_err(DbError::from)?;
-        match self.write_held_item_in(unit, id).await {
-            Ok(()) => {
-                sqlx::query("RELEASE SAVEPOINT streamed_item")
-                    .execute(&mut *unit.conn)
-                    .await
-                    .map_err(DbError::from)?;
-                Ok(())
-            }
-            Err(error) if error.data_code().is_some() => {
-                let code = error.data_code().unwrap_or("22000").to_owned();
-                sqlx::query("ROLLBACK TO SAVEPOINT streamed_item")
-                    .execute(&mut *unit.conn)
-                    .await
-                    .map_err(DbError::from)?;
-                sqlx::query("RELEASE SAVEPOINT streamed_item")
-                    .execute(&mut *unit.conn)
-                    .await
-                    .map_err(DbError::from)?;
-                unit.restore_event(checkpoint);
-                if let Some(item) = threads::item(unit.conn, id).await? {
-                    self.record_item_storage_gap(unit, &item, &code, None)
-                        .await?;
-                }
-                Ok(())
-            }
-            Err(error) => Err(error),
-        }
-    }
-
-    async fn write_held_item_in(&self, unit: &mut Unit<'_>, id: Id) -> Result<(), EngineError> {
         let Some(item) = threads::item(unit.conn, id).await? else {
             return Ok(());
         };
@@ -235,16 +187,6 @@ impl Engine {
             part.len += len;
         }
         let mut payload = item.payload.clone();
-        if let Some(source) = threads::output_inline_source(unit.conn, id).await? {
-            payload["tool"]["output"]["inline"] =
-                Json::String(String::from_utf8(source).map_err(EngineError::unreadable)?);
-            if let Some(output) = payload
-                .pointer_mut("/tool/output")
-                .and_then(Json::as_object_mut)
-            {
-                output.remove("inline_source_len");
-            }
-        }
         for (name, part) in fields {
             let field = field_of(&name)?;
             let now = length_of(&payload, field);
@@ -276,7 +218,7 @@ impl Engine {
         if payload != item.payload {
             let seq = unit.stamp(item.thread_id).await?;
             let at = unit.now();
-            threads::change_streamed_item(
+            threads::change_item(
                 unit.conn,
                 id,
                 &ItemChange {
@@ -311,8 +253,6 @@ impl Engine {
 
     /// Restores pending pieces on startup, then coalesces due items without a process-local cache.
     pub(crate) async fn write_held_text(&self) {
-        let mut scanning: Option<crate::database_retry::Episode> = None;
-        let mut retries: BTreeMap<Id, crate::database_retry::Episode> = BTreeMap::new();
         let every = self.inner.config.stream_flush;
         let tick = if every.is_zero() {
             self.inner.config.sweep_every
@@ -328,103 +268,28 @@ impl Engine {
                 every
             };
             first = false;
-            let due = if scanning.as_ref().is_some_and(|episode| !episode.ready()) {
-                None
-            } else {
-                Some(async {
+            let due = async {
                 let mut conn = self.db().acquire().await?;
                 let items:Vec<(Id,Id)> = sqlx::query_as("SELECT DISTINCT i.id,i.thread_id FROM item_stream_parts p JOIN items i ON i.id=p.item_id WHERE p.captured_at <= now() - ($1::bigint * interval '1 millisecond') UNION SELECT DISTINCT i.id,i.thread_id FROM item_redaction_holds h JOIN items i ON i.id=h.item_id WHERE i.status<>'in_progress' AND (i.turn_id IS NULL OR EXISTS(SELECT 1 FROM turns t WHERE t.id=i.turn_id AND (t.native_end_confirmed OR t.error->>'code'='session_lost'))) ORDER BY 2,1")
                     .bind(i64::try_from(wait.as_millis()).unwrap_or(i64::MAX)).fetch_all(&mut *conn).await.map_err(DbError::from)?;
                 Ok::<_,EngineError>(items)
-            }.await)
-            };
+            }.await;
             match due {
-                Some(Ok(items)) => {
-                    if scanning
-                        .as_ref()
-                        .is_none_or(|episode| !episode.is_rejected())
-                    {
-                        scanning = None;
-                    }
-                    let pending: BTreeSet<_> = items.iter().map(|(item, _)| *item).collect();
-                    retries.retain(|item, _| pending.contains(item));
+                Ok(items) => {
                     for (item, thread) in items {
-                        if retries.get(&item).is_some_and(|episode| !episode.ready()) {
-                            continue;
-                        }
                         if let Err(error) = self.write_alone(item, thread).await {
-                            let episode = match retries.entry(item) {
-                                std::collections::btree_map::Entry::Occupied(entry) => {
-                                    entry.into_mut()
-                                }
-                                std::collections::btree_map::Entry::Vacant(entry) => {
-                                    let policy =
-                                        crate::database_retry::Policy::load(self.db()).await;
-                                    entry.insert(policy.episode())
-                                }
-                            };
-                            if let Some(code) = error.data_code() {
-                                let report = episode.failed().1;
-                                episode.reject();
-                                if let Some(failures) = report {
-                                    tracing::error!(%item,sqlstate=code,failures,"the item and its safe gap were refused by storage; its retained pieces are kept for changed work");
-                                }
-                                continue;
-                            }
-                            let (_, report) = episode.failed();
-                            if let Some(failures) = report {
-                                tracing::warn!(%item,failures,"streamed text is waiting for database recovery");
-                            }
-                        } else {
-                            retries.remove(&item);
+                            tracing::warn!(%error, "durable streamed text could not be coalesced; it will be retried");
                         }
                     }
                 }
-                Some(Err(error)) => {
-                    if scanning.is_none() {
-                        scanning = Some(
-                            crate::database_retry::Policy::load(self.db())
-                                .await
-                                .episode(),
-                        );
-                    }
-                    if let Some(episode) = scanning.as_mut() {
-                        if let Some(code) = error.data_code() {
-                            let report = episode.failed().1;
-                            episode.reject();
-                            if let Some(failures) = report {
-                                tracing::error!(
-                                    sqlstate = code,
-                                    failures,
-                                    "the streamed text scan was refused; changed work is needed before it is reconsidered"
-                                );
-                            }
-                            continue;
-                        }
-                        let (pause, report) = episode.failed();
-                        if let Some(failures) = report {
-                            tracing::warn!(
-                                failures,
-                                "the streamed text scan is waiting for database recovery"
-                            );
-                        }
-                        if !crate::database_retry::wait(pause, &self.inner.stopped).await {
-                            return;
-                        }
-                    }
+                Err(error) => {
+                    tracing::warn!(%error, "durable streamed text could not be read; it will be retried")
                 }
-                None => {}
             }
             if stopping {
                 return;
             }
-            tokio::select! {
-                () = tokio::time::sleep(tick) => {},
-                () = self.inner.signal.notified() => {
-                    if let Some(episode)=scanning.as_mut().filter(|episode|episode.is_rejected()) {episode.reconsider();}
-                },
-                () = self.inner.stopped.cancelled() => {},
-            }
+            tokio::select! { () = tokio::time::sleep(tick) => {}, () = self.inner.signal.notified() => {} }
         }
     }
 

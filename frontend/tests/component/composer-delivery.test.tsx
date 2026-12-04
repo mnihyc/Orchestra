@@ -1,10 +1,8 @@
 /** The one split action stops a running turn independently of its draft and sends only the delivery the person chooses. */
-import { act, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as ThreadsApi from '@/api/threads';
-import { threadWriter } from '@/realtime/stores/thread';
-import { snapshot } from '../unit/continuation-fixtures';
 import type * as ThreadState from '@/realtime/stores/thread';
 import { defaultThreadRead } from '@/realtime/threadScope';
 import { DeliveryControl } from '@/features/composer/DeliveryControl';
@@ -25,8 +23,8 @@ function Harness({ active = true, empty = false, mayDrive = true, live = true, n
     onSchedule={schedule ? calls.schedule : undefined} scheduleUnavailable={false} />;
 }
 
-beforeEach(() => { threadWriter.evict('thread-1'); calls.send.mockClear(); calls.aside.mockClear(); calls.schedule.mockClear(); calls.interrupt.mockReset(); calls.apply.mockClear(); calls.interrupt.mockResolvedValue({ state: 'stopped', requested_at: new Date().toISOString(), turn: { id: 'turn-1', state: 'interrupted' } }); });
-afterEach(async () => { threadWriter.evict('thread-1'); await setLocale('en'); });
+beforeEach(() => { calls.send.mockClear(); calls.aside.mockClear(); calls.schedule.mockClear(); calls.interrupt.mockReset(); calls.apply.mockClear(); calls.interrupt.mockResolvedValue({ state: 'stopped', requested_at: new Date().toISOString(), turn: { id: 'turn-1', state: 'interrupted' } }); });
+afterEach(async () => { await setLocale('en'); });
 
 describe('the message delivery action', () => {
   it.each(['en', 'zh-CN'] as const)('keeps Send later available while the running turn is still being read in %s', async (locale) => {
@@ -82,8 +80,7 @@ describe('the message delivery action', () => {
 
   it.each(['en', 'zh-CN'] as const)('keeps Stopping visible after a start without a turn is accepted in %s', async (locale) => {
     await setLocale(locale);
-    const requested = new Date().toISOString();
-    calls.interrupt.mockResolvedValue({ state: 'stopping', requested_at: requested, turn: null, stopping: { version: 1, requested_at: requested, pending: true, thread_seq: 1, state_seq: 1 } });
+    calls.interrupt.mockResolvedValue({ state: 'stopping', requested_at: new Date().toISOString(), turn: null });
     const view = show(<Harness active={false} starting />);
     await userEvent.click(screen.getByRole('button', { name: i18n.t('composer.stop') }));
     await waitFor(() => expect(calls.interrupt).toHaveBeenCalledExactlyOnceWith(defaultThreadRead('thread-1'), null));
@@ -92,9 +89,6 @@ describe('the message delivery action', () => {
     await userEvent.click(stopping);
     expect(calls.interrupt).toHaveBeenCalledTimes(1);
     view.rerender(<Harness active={false} />);
-    expect(screen.getByRole('button', { name: i18n.t('composer.stopping') })).toBeVisible();
-    act(() => { threadWriter.reset('thread-1', { thread: { ...snapshot(null).thread, id: 'thread-1', seq: 2, state: 'idle', current_turn_id: null,
-      stopping: { version: 2, requested_at: requested, pending: false, thread_seq: 2, state_seq: 2 } } }, false); });
     expect(screen.getByRole('button', { name: i18n.t('composer.send') })).toBeEnabled();
   });
 

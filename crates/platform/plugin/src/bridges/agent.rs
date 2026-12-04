@@ -214,7 +214,6 @@ impl Observer for Registry {
         for sink in sinks {
             let _ = sink
                 .emit(AdapterEvent::Status(HarnessStatus {
-                    home: None,
                     status: HarnessState::Offline,
                     detail: Some(reason.to_owned()),
                     harness_version: None,

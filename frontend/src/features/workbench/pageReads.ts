@@ -11,7 +11,7 @@ import { contentLocation, pageHref, pageResource, parsePageAddress } from './con
 import { findTab, type Layout, type Tab } from './layout';
 import type { PageTarget } from './pageTargets';
 
-export type PageReadLease = (() => void) & { shown?: (shown: boolean) => void; took?: () => boolean };
+export type PageReadLease = (() => void) & { shown?: (shown: boolean) => void };
 
 export interface PageReadStarters {
   /** Follows a thread for the tab that will show it. What is returned lets go of it. */
@@ -21,7 +21,7 @@ export interface PageReadStarters {
 }
 
 let starters: PageReadStarters = {};
-/** A tab owns its initial reads and any dependent parts still admitting beside its body. */
+/** What each tab has started that its screen has not yet taken over. */
 const started = new Map<string, { address: string; release: PageReadLease; shown: boolean }>();
 /** Only bodies still owned by the retained host may skip their first-read starter on Back. */
 const mounted = new Map<string, string>();
@@ -56,20 +56,8 @@ export function startPageReads(tab: Tab): void {
   held?.release();
   if (mounted.get(tab.id) === address) return;
   mounted.delete(tab.id);
-  const leases = [resource?.kind === 'thread' ? starters.thread?.(resource.id, tab.id) : undefined,
-    starters.page?.(target, tab.id)].filter((lease): lease is PageReadLease => lease !== undefined);
-  if (leases.length === 0) return;
-  let taken = false, retained = false;
-  const release = Object.assign(() => { for (const lease of leases) lease(); }, {
-    took: () => {
-      if (!taken) {
-        taken = true;
-        for (const lease of leases) { const keep = lease.took?.() === true; retained = keep || retained; }
-      }
-      return retained;
-    },
-    shown: (shown: boolean) => { for (const lease of leases) lease.shown?.(shown); },
-  });
+  const release = resource?.kind === 'thread' ? starters.thread?.(resource.id, tab.id) : starters.page?.(target, tab.id);
+  if (release === undefined) return;
   started.set(tab.id, { address, release, shown: true });
 }
 
@@ -97,18 +85,17 @@ export function pageCanReadBeforeShell(tab: Tab): boolean {
   const location = contentLocation(tab);
   if (location?.view !== 'page') return false;
   const target = parsePageAddress(location.href);
-  if (target?.route === '/admin/$section/' && target.params.section === 'storage') return true;
   return target !== null && target.route !== '/' && target.route !== '/workbench/' && !target.pathname.startsWith('/admin')
     && !target.pathname.startsWith('/settings') && target.search.tab !== 'settings' && !target.pathname.includes('/settings');
 }
 
-/** The body takes over its readers; dependent parts keep their tab's visibility and disposal. */
+/** The screen of the tab has its own use of what was started: the hold of the tab is not needed any more. */
 export function pageTookReads(tab: Tab): void {
   const request = reading(tab);
   const pending = started.get(tab.id);
   // A delayed effect from the former address cannot retire its replacement's supplier.
   if (pending !== undefined && pending.address !== request?.address) return;
-  if (pending?.release.took?.() !== true) { pending?.release(); started.delete(tab.id); }
+  pending?.release(); started.delete(tab.id);
   if (request !== null) mounted.set(tab.id, request.address);
 }
 

@@ -65,8 +65,6 @@ url.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
-orch-node-core.workspace = true
-orch-translator-responses-messages.workspace = true
 orch-plugin.workspace = true
 axum.workspace = true
 orch-adapter-claude-code.workspace = true

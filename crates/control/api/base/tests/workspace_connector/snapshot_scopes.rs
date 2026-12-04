@@ -136,7 +136,6 @@ async fn native_recorded() -> (Cluster, Id) {
             site.machine,
             &SerialKey::Environment(site.environment),
             &FsRecord {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: site.environment,
                 snapshot_id: id,
                 directory: "web".into(),

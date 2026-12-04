@@ -149,16 +149,18 @@ pub async fn live(conn: &mut Conn, thread: Id) -> Result<Option<GoalRow>, DbErro
 
 /// The goal a thread shows: the one under way, else the latest ended goal unless it was cleared.
 pub async fn current(conn: &mut Conn, thread: Id) -> Result<Option<GoalRow>, DbError> {
-    if super::read_facts::with_opening(conn, |facts| {
-        facts
-            .details
-            .as_ref()
-            .is_some_and(|row| row.node_id == thread && !row.has_goals)
-    }) == Some(true)
-    {
-        return Ok(None);
+    if let Some(goal) = live(conn, thread).await? {
+        return Ok(Some(goal));
     }
-    Ok(current_of(conn, &[thread]).await?.pop())
+    let sql = format!(
+        "{GOAL_SELECT} WHERE thread_id = $1 AND status IN ('met','stopped','cleared')
+          ORDER BY set_at DESC, id DESC LIMIT 1"
+    );
+    let goal: Option<GoalRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(thread)
+        .fetch_optional(conn)
+        .await?;
+    Ok(goal.filter(|goal| goal.status != status::CLEARED))
 }
 
 /// The goals of the threads `threads`, as each thread shows them, in one read. Each requested thread probes its live
@@ -634,8 +636,6 @@ pub struct ReportRow {
     pub checked_by: Option<String>,
     /// The helper's reason, or why it could not check.
     pub reason: Option<String>,
-    /// Captured native helper admission/result; never supplied by an agent report.
-    pub helper: Option<Json>,
     /// When it was made.
     pub created_at: DateTime<Utc>,
     /// When Orch decided what it came to.
@@ -643,7 +643,7 @@ pub struct ReportRow {
 }
 
 const REPORT_SELECT: &str = "SELECT r.id, r.goal_id, r.thread_id, r.turn_id, t.ordinal AS turn_ordinal, r.status, r.evidence,
-    r.next, r.outcome, r.checked_by, r.reason, r.helper, r.created_at, r.decided_at
+    r.next, r.outcome, r.checked_by, r.reason, r.created_at, r.decided_at
     FROM thread_goal_reports r LEFT JOIN turns t ON t.id = r.turn_id";
 
 /// A report to keep.

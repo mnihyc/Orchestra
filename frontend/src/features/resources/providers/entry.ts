@@ -13,7 +13,7 @@ import { ApiError } from '@/api/client';
 import { isGroupName, GROUP_NAME_LONGEST, GROUPS_MOST } from '@/features/models/patterns';
 import { readTokens } from '@/features/models/context';
 import { formatNumber } from '@/lib/format';
-import type { ModelParameters, ModelPurpose, Rate, ServiceTier } from '@/generated/api-types';
+import type { ModelParameters, Rate, ServiceTier } from '@/generated/api-types';
 
 /** Where a thread on a model starts, in a context: with all that is open, with the model's own window, or with a number. */
 export type ContextStart = 'all' | 'window' | 'number';
@@ -28,7 +28,6 @@ export interface StepForm {
 }
 
 export interface EntryForm {
-  purposes: ModelPurpose[] | null;
   requestOptions: string;
   efforts: string;
   defaultEffort: string;
@@ -83,7 +82,6 @@ export function formOf(parameters: ModelParameters, groups: readonly string[] = 
   const rate = parameters.rate;
   const start = startOf(parameters);
   return {
-    purposes: parameters.purposes ?? null,
     requestOptions: parameters.request_options === undefined || parameters.request_options === null ? '' : JSON.stringify(parameters.request_options, null, 2),
     efforts: (parameters.efforts ?? []).join(', '),
     defaultEffort: parameters.default_effort ?? '',
@@ -205,7 +203,6 @@ function rateOf(form: EntryForm): Rate | undefined {
 
 /** The members of an entry that the form owns; whatever else the entry holds (what discovery offered) is kept as it was. */
 const OWNED = [
-  'purposes',
   'efforts',
   'default_effort',
   'input_images',
@@ -234,7 +231,6 @@ export function parametersOf(form: EntryForm, base: ModelParameters, windowFallb
   const optionSchemas = requestOptions(form.requestOptions);
   return {
     ...kept,
-    ...(form.purposes === null ? {} : { purposes: [...form.purposes] }),
     ...(optionSchemas === undefined ? {} : { request_options: optionSchemas }),
     ...(efforts.length === 0 ? {} : { efforts }),
     ...(efforts.includes(form.defaultEffort) ? { default_effort: form.defaultEffort } : {}),

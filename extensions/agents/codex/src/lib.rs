@@ -29,7 +29,6 @@
 #![forbid(unsafe_code)]
 
 pub mod approvals;
-mod copied_token;
 pub mod descriptor;
 pub mod discovery;
 pub mod events;
@@ -44,7 +43,6 @@ mod native_web;
 pub mod parameters;
 pub mod performance;
 pub mod process;
-mod program_work;
 pub mod protocol;
 pub mod provider;
 pub mod review;
@@ -161,7 +159,6 @@ struct Running {
     kill: Arc<Notify>,
     pump: JoinHandle<()>,
     catalogue: Option<Arc<model_catalogue::Catalogue>>,
-    identity: Option<model_catalogue::Identity>,
     events: Arc<model_processes::ProcessEvents>,
 }
 
@@ -179,11 +176,9 @@ pub struct CodexAdapter {
     patience: Patience,
     running: Option<Running>,
     model_processes: HashMap<model_catalogue::Identity, Running>,
-    unit_work: HashMap<ThreadId, program_work::Context>,
     /// Exact lanes observed idle when the native client unsubscribed them.
     prefix_sources: std::collections::HashSet<orch_agent_contract::history::NativePrefixSource>,
     history_inventory: Option<(Id, Arc<native_history::Inventory>)>,
-    copied_credential: Option<(Id, Id, copied_token::Token)>,
 }
 
 impl std::fmt::Debug for CodexAdapter {
@@ -291,10 +286,8 @@ impl CodexAdapter {
             patience: Patience::default(),
             running: None,
             model_processes: HashMap::new(),
-            unit_work: HashMap::new(),
             prefix_sources: Default::default(),
             history_inventory: None,
-            copied_credential: None,
         }
     }
 
@@ -340,7 +333,7 @@ impl CodexAdapter {
     // -- starting and stopping -----------------------------------------------------------------------
 
     async fn launch(&self, start: AgentStart, sink: EventSink) -> Result<Running, AdapterError> {
-        self.launch_model(start, model_processes::ProcessEvents::new(sink), None, None)
+        self.launch_model(start, model_processes::ProcessEvents::new(sink), None)
             .await
     }
 
@@ -353,13 +346,8 @@ impl CodexAdapter {
         start: AgentStart,
         events: Arc<model_processes::ProcessEvents>,
         catalogue: Option<Arc<model_catalogue::Catalogue>>,
-        unit: Option<program_work::UnitProcess>,
     ) -> Result<Running, AdapterError> {
-        let identity = unit
-            .as_ref()
-            .map(|unit| unit.identity)
-            .or_else(|| catalogue.as_ref().map(|catalogue| catalogue.identity));
-        let sink = events.sink_for(identity);
+        let sink = events.sink_for(catalogue.as_ref().map(|catalogue| catalogue.identity));
         if start.profile.attach_mode() == AttachMode::Daemon {
             return Err(AdapterError::Unsupported(
                 "attaching to a daemon: this adapter starts the harness itself and talks to it over its standard streams"
@@ -623,10 +611,7 @@ impl CodexAdapter {
             background_control,
             sink: sink.clone(),
             clock: Arc::clone(&self.clock),
-            outputs: OutputStore::new(
-                unit.as_ref()
-                    .map_or_else(|| outputs_home.join("outputs"), |unit| unit.output.clone()),
-            ),
+            outputs: OutputStore::new(outputs_home.join("outputs")),
             rpc,
             raw,
             version: version.clone(),
@@ -653,11 +638,7 @@ impl CodexAdapter {
             shared.login.noted(method, expires_at);
             shared.login.issued(provider::read_issued_at(home));
         }
-        if let Some(unit) = unit {
-            shared.set_program_io(unit.io);
-        }
         let pump = tokio::spawn(runtime::pump(Arc::clone(&shared), incoming));
-
         let _ = sink
             .emit(AdapterEvent::Status(
                 shared.status(HarnessState::Online, None),
@@ -680,7 +661,6 @@ impl CodexAdapter {
             kill,
             pump,
             catalogue,
-            identity,
             events,
         })
     }
@@ -698,14 +678,14 @@ impl CodexAdapter {
             stopping.push(Self::stop_running(running));
         }
         let _ = futures::future::join_all(stopping).await;
-        for (_, unit) in self.unit_work.drain() {
-            let _ = unit.io.retire().await;
-        }
     }
 
     async fn stop_running(running: Running) {
         let events = Arc::clone(&running.events);
-        let identity = running.identity;
+        let identity = running
+            .catalogue
+            .as_ref()
+            .map(|catalogue| catalogue.identity);
         running.shared.stopping();
         running.shared.rpc().finish();
         if running.shared.exit_message(STOP_GRACE).await.is_none() {
@@ -831,9 +811,7 @@ impl CodexAdapter {
         if spec.settings.approval_mode == orch_agent_contract::descriptor::ApprovalMode::Auto
             && !descriptor::auto_proven()
         {
-            return Err(AdapterError::Unsupported(
-                "Auto is unavailable until its reviewer model has passed its check".to_owned(),
-            ));
+            return Err(AdapterError::Unsupported("Auto is unavailable until its reviewer model has passed the integrator's real trial".to_owned()));
         }
         let path = match &spec.provider {
             ProviderAccess::Native { .. } => {
@@ -853,9 +831,7 @@ impl CodexAdapter {
         let review_support = descriptor::capabilities().approval_reviewer;
         // The workspace's own configuration, looked for where the harness would read it: not on a machine the
         // tools run on elsewhere, whose files here are not the project's.
-        let look = if spec.exec.executor.is_none()
-            && !self.unit_work.contains_key(&spec.settings.thread_id)
-        {
+        let look = if spec.exec.executor.is_none() {
             sessions::validate_instruction_files(
                 &spec.settings.workspace_root,
                 &spec.settings.cwd,
@@ -868,21 +844,6 @@ impl CodexAdapter {
         let identity = self.prepare_model_process(&spec).await?;
         let (shared, running) = self.live_model(identity)?;
         let rpc = shared.rpc().clone();
-        if matches!(spec.provider, ProviderAccess::Shared { .. }) && !shared.has_current_copy() {
-            let _ = shared
-                .sink()
-                .session(
-                    spec.settings.thread_id,
-                    spec.settings.segment_id,
-                    SessionEvent::CredentialNeeded(orch_agent_contract::events::CredentialNeeded {
-                        reason: orch_agent_contract::credentials::CredentialNeed::Missing,
-                    }),
-                )
-                .await;
-            return Err(AdapterError::CredentialUnusable(
-                "The session needs a current access-token copy.".into(),
-            ));
-        }
         let mode = spec.settings.mode;
         if matches!(mode, SessionMode::Resume | SessionMode::Adopt)
             && let Some(native) = spec.settings.native_session_ref.as_deref()
@@ -934,30 +895,11 @@ impl CodexAdapter {
             }
             SessionMode::New | SessionMode::Resume | SessionMode::Adopt => {}
         }
-        // Managed homes and remote executors use only the delivered set. A local person's program
-        // retains its native definitions; a shared name keeps that definition without mixing transports.
+        // A session is held to the servers it is given: the others the harness would load are switched off.
         let place = (spec.exec.executor.is_none())
             .then_some((spec.settings.directory.as_str(), spec.settings.cwd.as_str()));
-        let (mut switched_off, pin_mismatches, instruction_config) =
+        let (switched_off, pin_mismatches, instruction_config) =
             discovery::session_configuration(&rpc, place).await?;
-        let mut native_mcp = std::collections::BTreeSet::new();
-        if !running.managed && spec.exec.executor.is_none() {
-            if spec
-                .settings
-                .workspace_configuration
-                .as_ref()
-                .is_some_and(|answer| {
-                    answer.answer == orch_agent_contract::session::ConfigTrust::KeepOut
-                })
-            {
-                let own = discovery::servers_to_switch_off(&rpc, None).await?;
-                native_mcp.extend(own.into_keys());
-                switched_off.retain(|name, _| !native_mcp.contains(name));
-            } else {
-                native_mcp.extend(switched_off.keys().cloned());
-                switched_off.clear();
-            }
-        }
         let instruction_config = if spec.exec.executor.is_none() {
             instruction_config.with_workspace(
                 &spec.settings.workspace_root,
@@ -1003,7 +945,6 @@ impl CodexAdapter {
         };
         let context = OpenContext {
             switched_off,
-            native_mcp,
             default_provider: running.default_provider.clone(),
             fork_through,
             projects: look.projects,
@@ -1070,15 +1011,6 @@ impl CodexAdapter {
                 ));
             }
         }
-        let supplied_mcp: Vec<_> = plan
-            .params
-            .pointer("/config/mcp_servers")
-            .and_then(Json::as_object)
-            .into_iter()
-            .flatten()
-            .filter(|(_, value)| value.get("enabled") != Some(&Json::Bool(false)))
-            .map(|(name, _)| name.clone())
-            .collect();
         let expected_native_settings = events::native_settings_snapshot(&plan.params);
         let opened = rpc.call(plan.method, plan.params).await.map_err(map_rpc)?;
         if (!spec.settings.instruction_root_marker
@@ -1139,7 +1071,6 @@ impl CodexAdapter {
         let resumed = matches!(mode, SessionMode::Resume | SessionMode::Adopt);
         let settings = &spec.settings;
         let mut mapper = Mapper::new(MapperConfig {
-            opening_id: spec.opening_id,
             output_capture_bytes: settings.output_capture_bytes,
             thread_id: settings.thread_id,
             segment_id: settings.segment_id,
@@ -1168,14 +1099,10 @@ impl CodexAdapter {
                 .is_some_and(|support| support.session_model_paths.contains(&path)),
         )
         .with_background_control(shared.background_control())
-        .with_mcp_definitions(context.native_mcp.clone(), &supplied_mcp)
-        .with_opening_command(spec.opening_command)
         .with_expected_native_settings(expected_native_settings)
         .with_observed_native_settings(&opened);
-        let mut pin_reports = mapper.mcp_configuration(shared.clock().time());
-        pin_reports.extend(
-            mapper.managed_configuration_mismatches(&pin_mismatches, shared.clock().time()),
-        );
+        let pin_reports =
+            mapper.managed_configuration_mismatches(&pin_mismatches, shared.clock().time());
         let record = SessionRecord {
             mapper,
             directory: settings.directory.clone(),
@@ -1201,7 +1128,6 @@ impl CodexAdapter {
                 record,
                 settings.raw_events,
                 SessionEvent::SessionOpened(SessionOpenedEvent {
-                    opening_id: spec.opening_id,
                     native_session_ref: native.clone(),
                     resumed,
                 }),
@@ -1221,7 +1147,6 @@ impl CodexAdapter {
             instruction_config.max_bytes,
         );
         let opened = SessionOpened {
-            mcp: Some(supplied_mcp),
             native_session_ref: native,
             resumed,
             import_report: report,
@@ -1275,11 +1200,10 @@ impl CodexAdapter {
         if digest.is_some() && digest == reload.digest {
             return Ok(());
         }
-        let (native, instructions_notice, planning) = shared.with_session(thread, |record| {
+        let (native, instructions_notice) = shared.with_session(thread, |record| {
             (
                 record.mapper.native_thread().to_owned(),
                 record.instructions_notice.clone(),
-                record.planning,
             )
         })?;
         let mut spec = *reload.spec;
@@ -1301,7 +1225,6 @@ impl CodexAdapter {
         // existing deferred-change notice has already been shown, rather than inventing another.
         shared.with_session(thread, |record| {
             record.instructions_notice = instructions_notice;
-            record.planning = planning;
         })?;
         shared
             .report(
@@ -1317,10 +1240,7 @@ impl CodexAdapter {
             orch_api_contract::threads::SessionReopenReason::ProgramReloads
         };
         let marker = orch_agent_contract::events::MarkerPayload::SessionReopened(
-            orch_api_contract::threads::MarkerSessionReopened {
-                reason,
-                outcome: None,
-            },
+            orch_api_contract::threads::MarkerSessionReopened { reason },
         );
         let revision = digest
             .map(|digest| digest.to_string())
@@ -1360,7 +1280,6 @@ impl CodexAdapter {
             (
                 record.mapper.native_thread().to_owned(),
                 MapperConfig {
-                    opening_id: record.mapper.opening_id(),
                     output_capture_bytes: record.mapper.output_capture_bytes(),
                     thread_id: record.mapper.thread_id(),
                     segment_id: record.mapper.segment_id(),
@@ -1651,31 +1570,14 @@ impl AgentAdapter for CodexAdapter {
         {
             return Ok(running.started.clone());
         }
-        let copied = self
-            .copied_credential
-            .clone()
-            .filter(|(provider, agent, token)| {
-                *provider == start.provider_id
-                    && *agent == start.agent_id
-                    && token.expires > self.clock.time()
-            });
-        self.copied_credential = copied.clone();
         self.teardown().await;
         let running = self.launch(start, sink).await?;
         let started = running.started.clone();
         self.running = Some(running);
-        if let Some((_, _, token)) = copied {
-            let (shared, _) = self.live()?;
-            if let Err(error) = shared.install_copy(token).await {
-                self.teardown().await;
-                return Err(error);
-            }
-        }
         Ok(started)
     }
 
     async fn stop(&mut self) -> Result<(), AdapterError> {
-        self.copied_credential = None;
         self.teardown().await;
         Ok(())
     }
@@ -1687,9 +1589,6 @@ impl AgentAdapter for CodexAdapter {
 
     async fn open_session(&mut self, spec: SessionSpec) -> Result<SessionOpened, AdapterError> {
         validate_session_open(&spec)?;
-        if self.unit_work.contains_key(&spec.settings.thread_id) {
-            self.close_session(spec.settings.thread_id).await?;
-        }
         let mode = spec.settings.mode;
         let thread = spec.settings.thread_id;
         let opened = self.open(spec, None, None).await?;
@@ -1703,14 +1602,6 @@ impl AgentAdapter for CodexAdapter {
             }
         }
         Ok(opened)
-    }
-
-    async fn open_program_session(
-        &mut self,
-        spec: SessionSpec,
-        io: Arc<dyn orch_agent_contract::program_work::ProgramIo>,
-    ) -> Result<SessionOpened, AdapterError> {
-        self.open_unit(spec, io).await
     }
 
     async fn inspect_input_prefix(
@@ -1921,41 +1812,21 @@ impl AgentAdapter for CodexAdapter {
                     native_session_ref: native,
                 });
         }
-        if let Some(unit) = self.unit_work.remove(&thread) {
-            if let Some(running) = self.model_processes.remove(&unit.identity) {
-                Self::stop_running(running).await;
-            }
-            unit.io.retire().await?;
-        }
         Ok(())
     }
 
-    async fn start_turn(&mut self, mut turn: TurnStart) -> Result<(), AdapterError> {
-        let isolated = self.unit_work.contains_key(&turn.thread_id);
-        if let Some(unit) = self.unit_work.get_mut(&turn.thread_id) {
-            if unit.turn.is_some_and(|id| id != turn.turn_id) {
-                return Err(AdapterError::SessionNotFound(
-                    "the completed isolated context does not belong to this new input".into(),
-                ));
-            }
-            unit.turn = Some(turn.turn_id);
-            turn.approval_mode = orch_agent_contract::descriptor::ApprovalMode::Ask;
-            turn.sandbox_mode = orch_agent_contract::descriptor::SandboxMode::ReadOnly;
-        }
+    async fn start_turn(&mut self, turn: TurnStart) -> Result<(), AdapterError> {
         if turn.approval_mode == orch_agent_contract::descriptor::ApprovalMode::Auto
             && !descriptor::auto_proven()
         {
-            return Err(AdapterError::Unsupported(
-                "Auto is unavailable until its reviewer model has passed its check".to_owned(),
-            ));
+            return Err(AdapterError::Unsupported("Auto is unavailable until its reviewer model has passed the integrator's real trial".to_owned()));
         }
         self.refresh_instruction_files(&turn).await?;
         let (shared, _) = self.live_session(turn.thread_id)?;
-        shared.require_current_copy(turn.thread_id).await?;
         shared.with_session(turn.thread_id, |record| {
             // A configuration that appeared since the session was opened, an agent's own included, is refused
             // until somebody who manages the environment has answered for it.
-            if record.remote.is_none() && !isolated {
+            if record.remote.is_none() {
                 sessions::validate_instruction_files(
                     &record.workspace_root,
                     &record.cwd,
@@ -1998,16 +1869,6 @@ impl AgentAdapter for CodexAdapter {
         }
         let mut input = vec![json!({ "type": "text", "text": turn.text, "text_elements": [] })];
         for image in &turn.images {
-            if self.unit_work.contains_key(&turn.thread_id) {
-                match program_work::input_image(image) {
-                    Ok(image) => input.push(image),
-                    Err(error) => {
-                        abandon(&shared);
-                        return Err(error);
-                    }
-                }
-                continue;
-            }
             let Some(path) = &image.path else {
                 abandon(&shared);
                 return Err(invalid(
@@ -2080,10 +1941,6 @@ impl AgentAdapter for CodexAdapter {
     }
 
     async fn steer(&mut self, steer: TurnSteer) -> Result<(), AdapterError> {
-        if self.unit_work.contains_key(&steer.thread_id) {
-            return Err(AdapterError::Unsupported(
-            "the capability owns its frozen input; stop it before starting independent helper work".into()));
-        }
         let (shared, harness) = self.live_session(steer.thread_id)?;
         let (native, running) = shared.with_session(steer.thread_id, |record| {
             (
@@ -2097,10 +1954,6 @@ impl AgentAdapter for CodexAdapter {
         let _ = turn;
         let mut input = vec![json!({ "type": "text", "text": steer.text, "text_elements": [] })];
         for image in &steer.images {
-            if self.unit_work.contains_key(&steer.thread_id) {
-                input.push(program_work::input_image(image)?);
-                continue;
-            }
             let path = image.path.as_ref().ok_or_else(|| {
                 invalid("an image comes as a file the connector put on this machine")
             })?;
@@ -2200,15 +2053,13 @@ impl AgentAdapter for CodexAdapter {
 
     async fn recover_turn(
         &mut self,
-        source: orch_agent_contract::history::RecoverySource,
+        source: orch_agent_contract::history::NativePrefixSource,
         turn_id: Id,
         native_turn_ref: Option<String>,
         directory: String,
         _cwd: String,
         output_capture_bytes: u64,
     ) -> Result<bool, AdapterError> {
-        let opening_id = source.opening_id;
-        let source = source.session;
         let (shared, _) = self.live()?;
         let ctx = Context {
             clock: shared.clock().as_ref(),
@@ -2216,7 +2067,6 @@ impl AgentAdapter for CodexAdapter {
             windows: None,
         };
         let config = MapperConfig {
-            opening_id,
             thread_id: source.thread_id,
             segment_id: source.segment_id,
             native_thread: source.native_session_ref,
@@ -2229,7 +2079,7 @@ impl AgentAdapter for CodexAdapter {
             turn_id,
             native_turn_ref,
             &ctx,
-            &shared.sink().for_opening(opening_id),
+            shared.sink(),
         )
         .await
     }
@@ -2331,8 +2181,6 @@ impl AgentAdapter for CodexAdapter {
                     .get("loginId")
                     .and_then(Json::as_str)
                     .unwrap_or_default();
-                self.copied_credential = None;
-                shared.forget_copy().await;
                 shared
                     .login
                     .started(login_id, provider::method::DEVICE_CODE);
@@ -2399,7 +2247,6 @@ impl AgentAdapter for CodexAdapter {
                     return Err(error);
                 }
                 let _ = running;
-                self.copied_credential = None;
                 self.after_import(provider::method::AUTH_FILE).await
             }
             provider::method::ACCESS_TOKEN => {
@@ -2452,7 +2299,6 @@ impl AgentAdapter for CodexAdapter {
                         .await;
                     return Err(error);
                 }
-                self.copied_credential = None;
                 self.after_import(provider::method::ACCESS_TOKEN).await
             }
             other => Err(AdapterError::Other {
@@ -2494,8 +2340,6 @@ impl AgentAdapter for CodexAdapter {
             .call("account/logout", json!({}))
             .await
             .map_err(map_rpc)?;
-        self.copied_credential = None;
-        shared.forget_copy().await;
         shared.login.signed_out();
         let _ = shared
             .sink()
@@ -2517,27 +2361,6 @@ impl AgentAdapter for CodexAdapter {
             shared.clock().as_ref(),
         )
         .await
-    }
-
-    async fn issue_credential(
-        &mut self,
-        form: &str,
-    ) -> Result<orch_agent_contract::credentials::IssuedCredential, AdapterError> {
-        let (shared, running) = self.live()?;
-        let home = running.home.as_deref().ok_or(AdapterError::LoginRequired)?;
-        copied_token::issue(shared.rpc(), home, self.clock.as_ref(), form).await
-    }
-
-    async fn set_credential(
-        &mut self,
-        credential: orch_agent_contract::credentials::GivenCredential,
-    ) -> Result<(), AdapterError> {
-        let token = copied_token::Token::given(credential, self.clock.time())?;
-        let (shared, running) = self.live()?;
-        let purpose = (running.start.provider_id, running.start.agent_id);
-        shared.install_copy(token.clone()).await?;
-        self.copied_credential = Some((purpose.0, purpose.1, token));
-        Ok(())
     }
 
     async fn renew_provider_credential(&mut self) -> Result<ProviderFacts, AdapterError> {

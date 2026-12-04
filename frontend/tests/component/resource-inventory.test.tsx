@@ -31,7 +31,7 @@ let failRefresh = false;
 let withSharing = false;
 
 function host(id: string, name: string, native = false): Host {
-  return { bundled_with_server: false, ...unjudgedProvenance(), id, name, address: `team.${id}`, owner, org_id: null, home: null,
+  return { ...unjudgedProvenance(), id, name, address: `team.${id}`, owner, org_id: null, home: null,
     machine: { id: `machine-${id}`, name, online: true, platform_os: 'linux', placement: 'managed' },
     labels: [], drivers: [{ name: 'docker', title: 'Docker', creates: ['environment'], runtime_classes: [] }],
     ports: null, ports_revision: 0, ports_proposal: null, capacity: { cpu_millis: 4000, memory_mb: 8192, disk_gb: 100 },

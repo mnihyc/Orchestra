@@ -69,17 +69,6 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(change).toHaveBeenCalledWith(plain.value, plain);
   });
 
-  it(`names an Ask-only share where its ordinary work choice is withheld (${locale})`, async () => {
-    await setLocale(locale); const first = entry(), change = vi.fn(), t = i18n.getFixedT(locale);
-    const refused = { ...first, option: { ...first.option, allowed: false, reason: 'shared_for_ask_only' as const } };
-    show(<ModelEffort open choice={{ label: t('composer.model.chip'), value: null, entries: [refused], onChange: change }} />);
-    const row = screen.getByRole('menuitemradio', { name: refused.option.display_name });
-    expect(row).toBeDisabled();
-    expect(row.closest('li')).toHaveTextContent(locale === 'en' ? 'Shared for Ask only' : '仅共享给 Ask');
-    expect(row.closest('li')).not.toHaveTextContent('shared_for_ask_only');
-    fireEvent.click(row); expect(change).not.toHaveBeenCalled();
-  });
-
   it(`keeps a refused model's native reason and never chooses it (${locale})`, async () => {
     await setLocale(locale); const first = entry(), change = vi.fn(), t = i18n.getFixedT(locale);
     const reason = t('ask.modelExclusion_no_use');

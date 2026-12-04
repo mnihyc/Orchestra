@@ -55,6 +55,9 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 
 use std::sync::Arc;
+/// Only the newest row is needed to mark the boundary, including after retention removed older rows.
+const BOUNDARY_ROWS: i64 = 1;
+
 /// The boundary before a delivery's raw frames were applied.
 pub struct Boundary {
     thread: Id,
@@ -81,7 +84,10 @@ pub async fn before(
     {
         return Ok(None);
     }
-    let n = orch_db::queries::raw_events::last_change(conn, *segment_id).await?;
+    let n = orch_db::queries::raw_events::newest(conn, *segment_id, None, BOUNDARY_ROWS)
+        .await?
+        .first()
+        .map_or(0, |row| row.n);
     Ok(Some(Boundary {
         thread: *thread_id,
         segment: *segment_id,
@@ -97,35 +103,34 @@ pub async fn after(db: &Db, boundary: Option<Boundary>, delivery: &Delivery) -> 
         else {
             return Ok(());
         };
-        let through =
-            orch_db::queries::raw_events::last_change(&mut conn, boundary.segment).await?;
-        let mut after = boundary.n;
+        let mut frames = Vec::new();
+        let mut before = None;
         loop {
-            let page = orch_engine::raw_events::changed(
+            let page = orch_engine::raw_events::page(
                 &mut conn,
                 &thread,
                 boundary.segment,
-                after,
-                through,
+                before,
                 orch_engine::raw_events::PAGE_MAX,
             )
             .await
             .map_err(Fail::other)?;
-            if page.is_empty() {
-                break;
-            }
-            after = page.last().map_or(after, |(revision, _)| *revision);
-            publish(
-                db,
-                boundary.thread,
-                boundary.segment,
-                page.into_iter().map(|(_, event)| event),
-            )
-            .await?;
-            if after >= through {
+            let done =
+                !page.has_older || page.events.last().is_none_or(|frame| frame.n <= boundary.n);
+            before = page.events.last().map(|frame| frame.n);
+            frames.extend(page.events.into_iter().filter(|frame| frame.n > boundary.n));
+            if done {
                 break;
             }
         }
+        drop(conn);
+        publish(
+            db,
+            boundary.thread,
+            boundary.segment,
+            frames.into_iter().rev(),
+        )
+        .await?;
     }
     if let Stream::Provider { provider_id: id } = &delivery.stream {
         for event in &delivery.events {
@@ -341,7 +346,6 @@ pub(crate) async fn begin(
     st.thread_projection = Some(projection.clone());
     st.raw_after = after;
     let frame = ServerFrame::Subscribed(SubscribedFrame {
-        personal_revision: None,
         raw: Some(RawSubscription {
             segment_id: segment,
             after,

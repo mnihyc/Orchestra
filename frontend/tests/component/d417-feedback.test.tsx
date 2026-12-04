@@ -53,19 +53,6 @@ for (const language of ['en','zh-CN'] as const) describe('resource feedback in '
     expect(sourceLine(t,source)).toBe(t('source.prepare.existing',{directory:t('source.prepare.workspace')}));
     expect(sourceLine(t,source)).not.toContain('/');
   });
-  it('keeps the Auto verification cause in its blocked state line without calling it unsupported',()=>{
-    for(const [cause, translated] of language === 'en' ? [
-      ['Not proven on this machine yet.', 'Auto: Not proven on this machine yet.'],
-      ['Failed its check on this machine.', 'Auto: Failed its check on this machine.'],
-    ] : [
-      ['Not proven on this machine yet.', '自动：尚未在此机器上验证。'],
-      ['Failed its check on this machine.', '自动：未通过此机器上的检查。'],
-    ]) {
-      const line=blockedDetail(`Auto: ${cause}`,t);
-      expect(line).toBe(translated);
-      expect(line).not.toContain(t('threadConfinement.approvalUnsupported'));
-    }
-  });
   it('keeps the agent startup cause in a localized recovery and translates retained approval enum names',()=>{
     const cause='llm-pi-ai: provider "orch" has no compatible protocol';
     const shown=blockedDetail(`harness_unavailable: ${cause}`,t);
@@ -119,7 +106,7 @@ it('tells equal provider names apart in the actual inline start picker and sends
   const project:Project={...root,kind:'project',id:'project',name:'Web',parent_id:root.id,topic_count:0,project_count:0};
   const a=provider('a'),b=provider('b');
   a.provider.name=b.provider.name='Scripted model';a.provider.address='acme.ada.scripted';b.provider.address='beta.grace.scripted';
-  const answer=options({providers:[a,b],defaults:{provider_id:null,agent_id:null,model_name:null,effort:null,locks: { provider: false, agent: false, model: false, effort: false }}});
+  const answer=options({providers:[a,b],defaults:{provider_id:null,agent_id:null,model_name:null,effort:null,locked:false}});
   providerRead.mockResolvedValue([
     planProvider({id:'a',name:'Scripted model',home:{id:'acme',kind:'org',name:'Acme',redacted:false},org_id:'acme'}),
     planProvider({id:'b',name:'Scripted model',home:{id:'beta',kind:'org',name:'Beta',redacted:false},org_id:'beta'}),
@@ -145,7 +132,7 @@ it('tells equal provider names apart in the actual inline start picker and sends
 it('does not read provider origins when the offered names are unique',async()=>{
   const root=org('org','acme','Acme',userRef(me(1,'ada','Ada')));
   const project:Project={...root,kind:'project',id:'project',name:'Web',parent_id:root.id,topic_count:0,project_count:0};
-  const answer=options({defaults:{provider_id:null,agent_id:null,model_name:null,effort:null,locks: { provider: false, agent: false, model: false, effort: false }}});
+  const answer=options({defaults:{provider_id:null,agent_id:null,model_name:null,effort:null,locked:false}});
   show(<MissingDefault place={placeOfNode(project)} node={project} options={answer} resolved={resolve(answer,NO_PICKS,{suggest:false})} picks={NO_PICKS}
     onPick={vi.fn()} scopes={[]} keepAt={null} onKeepAt={vi.fn()} onChange={vi.fn()} />);
   await userEvent.click(screen.getByRole('button',{name:new RegExp('^'+i18n.t('start.model.model'))}));
@@ -160,7 +147,7 @@ for (const language of ['en','zh-CN'] as const) it('names the offered profile’
   const first=agent('a1');
   const named={harness:{kind:'research-agent',name:'Research assistant',names:{'zh-CN':'研究助理'}}};
   const offered={...first,agent:{...first.agent,...named,name:'Reviewer',harness_kind:'research-agent'}};
-  const answer=options({providers:[provider('p1',{agents:[offered,agent('a2')]})],defaults:{provider_id:'p1',agent_id:null,model_name:'m1',effort:null,locks: { provider: false, agent: false, model: false, effort: false }}});
+  const answer=options({providers:[provider('p1',{agents:[offered,agent('a2')]})],defaults:{provider_id:'p1',agent_id:null,model_name:'m1',effort:null,locked:false}});
   show(<MissingDefault place={placeOfNode(project)} node={project} options={answer} resolved={resolve(answer,NO_PICKS,{suggest:false})} picks={NO_PICKS}
     onPick={vi.fn()} scopes={[]} keepAt={null} onKeepAt={vi.fn()} onChange={vi.fn()} />);
   await userEvent.click(screen.getByRole('button',{name:new RegExp('^'+i18n.t('composer.row.agentName'))}));
@@ -174,7 +161,7 @@ it('keeps a colliding-name picker unavailable until readable origins arrive and 
   const root=org('org','acme','Acme',userRef(me(1,'ada','Ada')));
   const project:Project={...root,kind:'project',id:'project',name:'Web',parent_id:root.id,topic_count:0,project_count:0};
   const a=provider('a'),b=provider('b');a.provider.name=b.provider.name='Shared';
-  const answer=options({providers:[a,b],defaults:{provider_id:null,agent_id:null,model_name:null,effort:null,locks: { provider: false, agent: false, model: false, effort: false }}});
+  const answer=options({providers:[a,b],defaults:{provider_id:null,agent_id:null,model_name:null,effort:null,locked:false}});
   providerRead.mockRejectedValueOnce(new Error('Origin read refused'));
   const onPick=vi.fn();
   show(<MissingDefault place={placeOfNode(project)} node={project} options={answer} resolved={resolve(answer,NO_PICKS,{suggest:false})} picks={NO_PICKS}

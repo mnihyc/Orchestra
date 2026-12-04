@@ -39,15 +39,14 @@ export interface Selection<Id> {
 export function useSelection<Id extends string>(order: readonly Id[]): Selection<Id> {
   const [picked, setPicked] = useState<ReadonlySet<Id> | null>(null);
   const [last, setLast] = useState<Id | null>(null);
-  const selectedOrder = picked === null && last === null ? null : order;
 
   const toggle = useCallback(
     (id: Id, range: boolean) => {
       setPicked((before) => {
         const next = new Set(before ?? []);
-        if (range && last !== null && selectedOrder !== null) {
+        if (range && last !== null) {
           const on = !(before?.has(id) ?? false);
-          for (const between_ of between(selectedOrder, last, id)) {
+          for (const between_ of between(order, last, id)) {
             if (on) next.add(between_);
             else next.delete(between_);
           }
@@ -57,13 +56,13 @@ export function useSelection<Id extends string>(order: readonly Id[]): Selection
       });
       setLast(id);
     },
-    [last, selectedOrder],
+    [last, order],
   );
 
   return useMemo(
     () => ({
       active: picked !== null,
-      ids: picked === null || selectedOrder === null ? [] : selectedOrder.filter((id) => picked.has(id)),
+      ids: order.filter((id) => picked?.has(id) ?? false),
       has: (id) => picked?.has(id) ?? false,
       toggle,
       start: (id) => {
@@ -80,7 +79,7 @@ export function useSelection<Id extends string>(order: readonly Id[]): Selection
         setLast(null);
       },
     }),
-    [picked, selectedOrder, toggle],
+    [picked, order, toggle],
   );
 }
 

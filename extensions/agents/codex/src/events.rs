@@ -392,8 +392,6 @@ pub fn native_settings_snapshot(asked: &Json) -> BTreeMap<String, Json> {
 /// What the mapper is told about the session it follows.
 #[derive(Debug, Clone)]
 pub struct MapperConfig {
-    /// The physical opening that owns every asynchronous lifecycle report.
-    pub opening_id: Id,
     /// The resolved session allowance for retained native output.
     pub output_capture_bytes: u64,
     /// The thread of Orch.
@@ -518,11 +516,9 @@ struct ViewOrigin {
 pub struct Mapper {
     background_control: bool,
     observation_epoch: Id,
-    opening_command: Option<Id>,
     unrecognized_sequence: u64,
     warning_sequence: u64,
     native_settings: native_settings::NativeSettings,
-    mcp_definitions: BTreeMap<String, &'static str>,
     hook_runs: HashMap<(String, String), hooks::HookRun>,
     completed_reviews: std::collections::HashSet<(String, String)>,
     requests: crate::performance::Requests,
@@ -644,11 +640,9 @@ impl Mapper {
         Self {
             background_control: false,
             observation_epoch: orch_types::new_id(),
-            opening_command: None,
             unrecognized_sequence: 0,
             warning_sequence: 0,
             native_settings: native_settings::NativeSettings::default(),
-            mcp_definitions: BTreeMap::new(),
             hook_runs: HashMap::new(),
             completed_reviews: std::collections::HashSet::new(),
             requests: crate::performance::Requests::default(),
@@ -881,43 +875,6 @@ impl Mapper {
         events
     }
 
-    /// Retains only the supplied definition sources, without a command, address or secret.
-    #[must_use]
-    pub fn with_mcp_definitions(
-        mut self,
-        native: std::collections::BTreeSet<String>,
-        supplied: &[String],
-    ) -> Self {
-        self.mcp_definitions = native.into_iter().map(|name| (name, "native")).collect();
-        self.mcp_definitions
-            .extend(supplied.iter().map(|name| (name.clone(), "orch")));
-        self
-    }
-
-    /// Associates native configuration with the command whose real launch selected it.
-    #[must_use]
-    pub fn with_opening_command(mut self, command: Option<Id>) -> Self {
-        self.opening_command = command;
-        self
-    }
-
-    /// Each opening identifies its configuration even when no server has reported a state yet.
-    pub fn mcp_configuration(&mut self, at: Time) -> Vec<SessionEvent> {
-        let mut out = Vec::new();
-        let value = json!({"epoch":self.observation_epoch,"opening_command":self.opening_command,"servers":self.mcp_definitions.iter().map(|(name, source)|json!({"name":name,"definition_source":source})).collect::<Vec<_>>()});
-        if let Some((serial, data)) = self.native_settings.state(
-            &self.config.native_thread,
-            "mcp_configuration",
-            None,
-            value,
-            None,
-            at,
-        ) {
-            self.emit_harness_change(serial, MAIN_STREAM, None, data, None, &mut out);
-        }
-        out
-    }
-
     /// Snapshot only native configuration fields, never input, instructions or transport credentials.
     #[must_use]
     pub fn with_expected_native_settings(mut self, asked: BTreeMap<String, Json>) -> Self {
@@ -1129,7 +1086,7 @@ impl Mapper {
                 return;
             }
             let words = params.get("error").and_then(Json::as_str);
-            let value = json!({"status":status,"message":words,"failure_reason":params.get("failureReason").and_then(Json::as_str),"definition_source":self.mcp_definitions.get(name).copied().unwrap_or("native"),"epoch":self.observation_epoch});
+            let value = json!({"status":status,"message":words,"failure_reason":params.get("failureReason").and_then(Json::as_str)});
             let error = (status == "failed").then(|| ErrorPayload {
                 details: None,
                 window: None,
@@ -1188,8 +1145,6 @@ impl Mapper {
             self.pending_turn = None;
             // Unloaded is not evidence that native tools or child processes ended.
             out.push(SessionEvent::SessionLost(SessionLost {
-                expected: false,
-                opening_id: self.config.opening_id,
                 uncertain: false,
                 reason: "Codex closed the session while a turn was running.".into(),
             }));
@@ -1321,12 +1276,6 @@ impl Mapper {
     #[must_use]
     pub fn last_failure_row(&self) -> Option<&'static str> {
         self.last_failure_row
-    }
-
-    /// The physical opening of this mapper, retained by a replay before it starts asynchronous reads.
-    #[must_use]
-    pub fn opening_id(&self) -> Id {
-        self.config.opening_id
     }
 
     /// The thread of Orch.
@@ -1640,7 +1589,7 @@ impl Mapper {
         out
     }
 
-    pub(crate) fn observe_request(
+    fn observe_request(
         &mut self,
         method: &str,
         params: &Json,
@@ -3870,7 +3819,6 @@ impl Mapper {
                     Some(tool) => ToolPayload::Orch {
                         tool,
                         arguments: arguments.clone(),
-                        rate_limit: orch_agent_contract::events::tool_rate_limit(result.as_ref()),
                         result: result.clone(),
                     },
                     None => ToolPayload::Mcp {
@@ -4192,8 +4140,6 @@ impl Mapper {
         self.turn = None;
         self.pending_turn = None;
         out.push(SessionEvent::SessionLost(SessionLost {
-            expected: false,
-            opening_id: self.config.opening_id,
             uncertain: false,
             reason: reason.to_owned(),
         }));
@@ -4216,85 +4162,7 @@ fn child_state(status: &str) -> Option<SubagentState> {
 /// A raw frame of the harness's protocol, for the session's diagnostics.
 #[must_use]
 pub fn raw_frame(direction: &str, payload: &Json) -> SessionEvent {
-    use orch_agent_contract::events::NativeTraceText;
-    let method = payload
-        .get("method")
-        .and_then(Json::as_str)
-        .unwrap_or_default();
-    let item = payload
-        .pointer("/params/itemId")
-        .and_then(Json::as_str)
-        .or_else(|| payload.pointer("/params/item/id").and_then(Json::as_str));
-    let field = match method {
-        "item/agentMessage/delta" | "item/plan/delta" => Some("text"),
-        "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => Some("summary"),
-        "item/commandExecution/outputDelta" => Some("output"),
-        _ => None,
-    };
-    let mut spans = Vec::new();
-    if let (Some(item), Some(field)) = (item, field) {
-        spans.push(NativeTraceText {
-            start: false,
-            stream: format!("{item}:{field}"),
-            pointer: Some("/params/delta".into()),
-            end: false,
-        });
-    }
-    if matches!(method, "item/started" | "item/completed")
-        && let Some(item) = item
-    {
-        for (field, path) in [
-            ("text", "/params/item/text"),
-            ("summary", "/params/item/summary"),
-            ("output", "/params/item/aggregatedOutput"),
-        ] {
-            let pointer = payload
-                .pointer(path)
-                .and_then(Json::as_str)
-                .map(|_| path.to_owned());
-            spans.push(NativeTraceText {
-                start: method == "item/started" || pointer.is_some(),
-                stream: format!("{item}:{field}"),
-                pointer,
-                end: method == "item/completed",
-            });
-        }
-    }
-    let opaque_initial_summary = method == "item/started"
-        && payload
-            .pointer("/params/item/summary")
-            .and_then(Json::as_array)
-            .is_some_and(|items| !items.is_empty());
-    let complete = !opaque_initial_summary
-        && (direction == "out"
-            || payload.get("id").is_some() && method.is_empty()
-            || field.is_some()
-            || matches!(
-                method,
-                "item/started"
-                    | "item/completed"
-                    | "turn/started"
-                    | "turn/completed"
-                    | "thread/started"
-                    | "thread/closed"
-                    | "thread/name/updated"
-                    | "thread/status/changed"
-                    | "thread/settings/updated"
-                    | "thread/tokenUsage/updated"
-                    | "turn/plan/updated"
-                    | "turn/diff/updated"
-                    | "model/rerouted"
-                    | "error"
-                    | "warning"
-                    | "thread/compacted"
-                    | "item/fileChange/patchUpdated"
-                    | "item/reasoning/summaryPartAdded"
-                    | "hook/started"
-                    | "hook/completed"
-            ));
     SessionEvent::RawFrame(RawFrame {
-        text: spans,
-        text_complete: complete,
         direction: direction.to_owned(),
         payload: payload.clone(),
     })
@@ -4481,7 +4349,7 @@ fn generated_image_blob(
 /// The picture a tool item points to, kept as a blob of its own, with the type its name says. `None` when
 /// the file is not on this machine or is not a picture of a kind the mapper knows.
 fn image_blob(path: &str, outputs: &OutputStore) -> Option<(Hash, String)> {
-    if path.is_empty() || !outputs.native_paths_allowed() {
+    if path.is_empty() {
         return None;
     }
     let media_type = match Path::new(path)
@@ -4757,18 +4625,6 @@ mod tests {
     const THREAD: &str = "thr_main";
     const TURN: &str = "turn_1";
 
-    #[test]
-    fn an_isolated_native_image_path_never_reads_a_file_on_the_connector() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("private.png");
-        std::fs::write(&path, b"private connector bytes").unwrap();
-        let outputs = OutputStore::new(dir.path().join("outputs"));
-        assert!(image_blob(path.to_str().unwrap(), &outputs).is_some());
-        outputs.deny_native_paths();
-        assert!(image_blob(path.to_str().unwrap(), &outputs).is_none());
-        assert!(generated_image_blob(&json!({"savedPath":path,"result":""}), &outputs).is_none());
-    }
-
     fn id(n: u8) -> Id {
         format!("0199abcd-1234-7000-8000-0000000000{n:02}")
             .parse()
@@ -4788,7 +4644,6 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             Self {
                 mapper: Mapper::new(MapperConfig {
-                    opening_id: orch_types::new_id(),
                     output_capture_bytes: 67_108_864,
                     thread_id: id(1),
                     segment_id: id(2),
@@ -5092,7 +4947,6 @@ mod tests {
         let replayed = replay(
             &[json!({"id":TURN, "status":"completed", "items":[item]})],
             MapperConfig {
-                opening_id: orch_types::new_id(),
                 output_capture_bytes: 67_108_864,
                 thread_id: id(1),
                 segment_id: id(2),
@@ -6535,56 +6389,6 @@ mod tests {
     }
 
     #[test]
-    fn native_server_reports_say_which_definition_the_local_program_uses() {
-        let mut rig = Rig::new();
-        rig.mapper = rig.mapper.with_mcp_definitions(
-            ["docs".to_owned()].into_iter().collect(),
-            &["extra".to_owned()],
-        );
-        rig.begin();
-        let events = rig.feed(
-            "mcpServer/startupStatus/updated",
-            json!({"threadId":THREAD,"name":"docs","status":"ready"}),
-        );
-        assert!(events.iter().any(|event| matches!(event, SessionEvent::ItemCompleted(item) if item.payload["data"]["value"]["definition_source"]=="native")));
-        let events = rig.feed(
-            "mcpServer/startupStatus/updated",
-            json!({"threadId":THREAD,"name":"extra","status":"ready"}),
-        );
-        assert!(events.iter().any(|event| matches!(event, SessionEvent::ItemCompleted(item) if item.payload["data"]["value"]["definition_source"]=="orch")));
-    }
-
-    #[test]
-    fn a_connection_report_belongs_to_the_configuration_of_its_actual_opening() {
-        let mut rig = Rig::new();
-        let opening = orch_types::new_id();
-        rig.mapper = rig.mapper.with_opening_command(Some(opening));
-        rig.mapper = rig.mapper.with_mcp_definitions(
-            ["docs".to_owned()].into_iter().collect(),
-            &["orch".to_owned()],
-        );
-        let setup = rig.mapper.mcp_configuration(rig.clock.time());
-        assert!(setup.iter().any(|event|matches!(event,SessionEvent::ItemCompleted(item) if item.payload["data"]["value"]["opening_command"]==json!(opening))));
-        let epoch = setup
-            .iter()
-            .find_map(|event| match event {
-                SessionEvent::ItemCompleted(item)
-                    if item.payload["data"]["change"] == "mcp_configuration" =>
-                {
-                    Some(item.payload["data"]["value"]["epoch"].clone())
-                }
-                _ => None,
-            })
-            .expect("the actual opening names its MCP configuration");
-        rig.begin();
-        let events = rig.feed(
-            "mcpServer/startupStatus/updated",
-            json!({"threadId":THREAD,"name":"orch","status":"ready"}),
-        );
-        assert!(events.iter().any(|event| matches!(event,SessionEvent::ItemCompleted(item) if item.payload["data"]["value"]["epoch"]==epoch && item.payload["data"]["value"]["definition_source"]=="orch")));
-    }
-
-    #[test]
     fn native_settings_updates_keep_five_actual_values_scope_and_requested_expectations() {
         let mut rig = Rig::new();
         let asked = json!({"model":"chosen-model","effort":"high","approvalPolicy":"on-request","approvalsReviewer":"user","sandboxPolicy":{"type":"workspaceWrite","writableRoots":["/workspace"],"networkAccess":false},"collaborationMode":{"mode":"default","settings":{"model":"chosen-model","reasoning_effort":"high","developer_instructions":"never-copy-this-instruction"}},"config":{"private":"never-copy-this-config"}});
@@ -7671,7 +7475,6 @@ mod tests {
                 command("c1", "completed", json!("9"), json!("ok\n"), json!(0)),
             ] })];
         let config = MapperConfig {
-            opening_id: orch_types::new_id(),
             output_capture_bytes: 67_108_864,
             thread_id: id(1),
             segment_id: id(2),
@@ -7707,7 +7510,6 @@ mod tests {
             replay(
                 &running,
                 MapperConfig {
-                    opening_id: orch_types::new_id(),
                     output_capture_bytes: 67_108_864,
                     thread_id: id(1),
                     segment_id: id(2),
@@ -7734,7 +7536,6 @@ mod tests {
             })
             .collect();
         let config = MapperConfig {
-            opening_id: orch_types::new_id(),
             output_capture_bytes: 67_108_864,
             thread_id: id(1),
             segment_id: id(2),
@@ -7784,7 +7585,6 @@ mod tests {
         ];
         let source_before = serde_json::to_vec(&turns).unwrap();
         let config = MapperConfig {
-            opening_id: orch_types::new_id(),
             output_capture_bytes: 67_108_864,
             thread_id: id(1),
             segment_id: id(2),
@@ -7893,7 +7693,6 @@ mod tests {
             windows: None,
         };
         let config = MapperConfig {
-            opening_id: orch_types::new_id(),
             output_capture_bytes: 67_108_864,
             thread_id: id(1),
             segment_id: id(2),

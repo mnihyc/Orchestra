@@ -11,7 +11,7 @@ import { providerDefaultKey } from '@/api/defaultsOpening';
 import type * as Client from '@/api/client';
 import { ApiError, client } from '@/api/client';
 import { ProviderDefaultChoice } from '@/features/settings/ProviderChoice';
-import type { EverythingRow, EverythingRowPage, Provider, Pool } from '@/generated/api-types';
+import type { EverythingRow, EverythingRowPage, Provider } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { Dialog } from '@/ui/Dialog';
 import { TooltipProvider } from '@/ui/Tooltip';
@@ -148,17 +148,13 @@ it('browses thirteen usable rows, follows an empty native page, deduplicates and
   expect(choices().getByRole('option', { name: current.name })).toHaveAttribute('aria-disabled', 'true');
   await user.tab(); expect(screen.getByRole('button', { name: i18n.t('resourceGroups.collapse', { name: home.name }) })).toHaveFocus();
   await user.tab(); expect(screen.getByRole('link', { name: home.name })).toHaveFocus();
-  // A picker's group header holds no act of the lists (Make pool, Sharing policy): the next stop is the list's More.
-  expect(screen.queryByRole('button', { name: i18n.t('pools.makeFrom', { name: home.name }) })).toBeNull();
-  expect(screen.queryByRole('button', { name: i18n.t('resourceGroups.sharingOf', { name: home.name }) })).toBeNull();
+  await user.tab(); expect(screen.getByRole('button', { name: i18n.t('resourceGroups.sharingOf', { name: home.name }) })).toHaveFocus();
   await user.tab(); expect(screen.getByRole('button', { name: i18n.t('ui.pagination.more') })).toHaveFocus();
   await user.keyboard('{Enter}'); await waitFor(() => expect(reads()).toHaveLength(2));
   await waitFor(() => expect(field()).toHaveFocus()); expect(choices().getAllByRole('option')).toHaveLength(14);
   await user.tab(); expect(screen.getByRole('button', { name: i18n.t('resourceGroups.collapse', { name: home.name }) })).toHaveFocus();
   await user.tab(); expect(screen.getByRole('link', { name: home.name })).toHaveFocus();
-  // A picker's group header holds no act of the lists (Make pool, Sharing policy): the next stop is the list's More.
-  expect(screen.queryByRole('button', { name: i18n.t('pools.makeFrom', { name: home.name }) })).toBeNull();
-  expect(screen.queryByRole('button', { name: i18n.t('resourceGroups.sharingOf', { name: home.name }) })).toBeNull();
+  await user.tab(); expect(screen.getByRole('button', { name: i18n.t('resourceGroups.sharingOf', { name: home.name }) })).toHaveFocus();
   await user.tab(); expect(screen.getByRole('button', { name: i18n.t('ui.pagination.more') })).toHaveFocus();
   await user.keyboard('{Enter}'); await waitFor(() => expect(choices().getAllByRole('option')).toHaveLength(15));
   expect(screen.queryByRole('button', { name: i18n.t('ui.pagination.more') })).not.toBeInTheDocument();
@@ -331,18 +327,4 @@ it('never fills a redacted provider home from the cached place names used for di
   const user = userEvent.setup(); draw(<Harness />); await user.click(field()); await waitFor(() => expect(choices().getAllByRole('option')).toHaveLength(2));
   expect(choices().getByRole('option', { name: /Provider home/u })).toBeVisible();
   expect(screen.queryByText(/Private cached home/u)).not.toBeInTheDocument(); expect(screen.queryByText(home.id)).not.toBeInTheDocument(); untouched();
-});
-
-it('offers a provider pool in the same native paged field as a single provider',async()=>{
-  const pool:Pool={id:id(98,1),name:'Build providers',description:'',address:'',kind:'provider',enabled:true,policy:{type:'ordered'},lend_members:false,revision:1,owner,home:null,settings:[],target:{type:'pool',kind:'provider',id:id(98,1)},grouping:{home:null,home_path:[],origin_machine:null,availability:[]},access:{permissions:['pool.view','pool.use'],administers:false,through:[]}};
-  const chosen=vi.fn();
-  const row=inventoryRow({id:pool.id,name:pool.name,kind:'pool',parent_id:'resources',my_access:'take_part',resource:{kind:'pool',value:pool}});
-  calls.read.mockImplementation((path)=>Promise.resolve(path==='/providers/{id}'?current:path==='/pools/{id}'?pool:{items:[entry(current),row],next_cursor:null}));
-  draw(<ProviderDefaultChoice shape={{type:'id'}} value="" label={label} showLabel onChange={calls.changed} pools={{id:null,onSelect:chosen}} />);
-  await userEvent.click(field());
-  expect(await screen.findByRole('option',{name:current.name})).toBeVisible();
-  await userEvent.click(await screen.findByRole('option',{name:pool.name}));
-  expect(chosen).toHaveBeenCalledExactlyOnceWith(pool.id);
-  expect(calls.changed).not.toHaveBeenCalled();
-  expect(reads()[0]?.[1]?.params?.query?.kinds).toBe('pool,provider');
 });

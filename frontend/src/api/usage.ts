@@ -9,7 +9,6 @@
  * A cap that is made carries the key of the act, so that a second attempt after a lost answer makes nothing
  * twice; a change names the revision the person saw.
  */
-import { readAllPages } from '@/api/collection';
 import { supersededRead } from '@/api/reads';
 import { scheduledReads, suppliedRead } from '@/api/readScheduler';
 import { ADMIN_QUERY } from '@/api/queryAuthority';
@@ -342,7 +341,7 @@ export function refreshRates(queryClient: QueryClient): Promise<void> {
 export const orgGroupsQuery = (orgId: string) =>
   queryOptions({
     queryKey: ['org-groups', orgId] as const,
-    queryFn: ({ signal }): Promise<Group[]> => readAllPages((cursor) => ok(api.GET('/orgs/{id}/groups', { params: { path: { id: orgId }, query: { ...(cursor === null ? {} : { cursor }) } }, signal })), signal),
+    queryFn: ({ signal }): Promise<Group[]> => ok(api.GET('/orgs/{id}/groups', { params: { path: { id: orgId } }, signal })),
   });
 
 /** Everything that bounds work at a place, with the caller's share of what is counted per person. */

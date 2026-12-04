@@ -11,7 +11,7 @@ import type { Item } from '@/generated/api-types';
 import { turnChanges } from '@/features/timeline/turnChanges';
 import { useFormatContext } from '@/lib/appearance';
 import { formatNumber } from '@/lib/format';
-import { threadRowFrame, useThreadPart } from '@/realtime/stores/thread';
+import { useThreadPart } from '@/realtime/stores/thread';
 import { Button } from '@/ui/Button';
 import { Tooltip } from '@/ui/Tooltip';
 
@@ -23,14 +23,14 @@ export interface LineCounts {
 
 /** What this turn's file changes added and removed, and how many distinct paths were changed. */
 export function turnLineCounts(items: ReadonlyMap<string, Item>, order: readonly string[], turnId: string): LineCounts {
-  const changes = turnChanges(items, order, turnId, { stream: 'main' });
+  const changes = turnChanges(new Map([...items].filter(([, item]) => item.stream === 'main')), order, turnId);
   return { files: changes.files.length, added: changes.added, removed: changes.removed };
 }
 
 export function ChangesButton({ threadId, turnId, onOpen }: { threadId: string; turnId: string | null; onOpen: () => void }) {
   const { t } = useTranslation();
   const { locale } = useFormatContext();
-  const items = useThreadPart(threadId, (view) => threadRowFrame(view).items);
+  const items = useThreadPart(threadId, (view) => view.items);
   const order = useThreadPart(threadId, (view) => view.order);
   const turn = useThreadPart(threadId, (view) => turnId === null ? undefined : view.turns.get(turnId));
   const hasOlder = useThreadPart(threadId, (view) => view.hasOlder);

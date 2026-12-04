@@ -5,19 +5,13 @@ import { partitionWaiting } from '@/features/thread/sentMessages';
 import type { Thread, ThreadInput } from '@/generated/api-types';
 import { EMPTY_VIEW, type ThreadView } from '@/realtime/stores/thread';
 import { me, userRef } from '../doubles/fixtures';
-import { threadInput, turn } from '../doubles/thread-rows';
+import { threadInput } from '../doubles/thread-rows';
 import { snapshot } from './continuation-fixtures';
 
 const ADA = userRef(me(1, 'ada', 'Ada'));
 
 function viewOf(state: Thread['state'], inputs: ThreadInput[]): ThreadView {
   return { ...EMPTY_VIEW, thread: { ...snapshot().thread, state }, inputs: new Map(inputs.map((input) => [input.id, input])) };
-}
-
-/** A thread whose current turn is still going through its start steps for `inputId`, while the thread already says it runs. */
-function startingFor(inputId: string, inputs: ThreadInput[]): ThreadView {
-  const starting = turn('turn-start', { ordinal: 1, state: 'starting', inputId });
-  return { ...viewOf('running', inputs), thread: { ...snapshot().thread, state: 'running', current_turn_id: starting.id }, turns: new Map([[starting.id, starting]]) };
 }
 const sending = (clientId: string, state: SendingInput['state'] = 'sending'): SendingInput => ({ clientId, content: [{ type: 'text', text: `Words of ${clientId}` }], delivery: 'queue', state, at: '2026-10-01T10:00:00.000Z' });
 
@@ -27,15 +21,6 @@ describe('the messages that wait', () => {
     const waiting = partitionWaiting(viewOf(state, [first]), []);
     expect(waiting.message).toMatchObject({ key: 'first', content: first.content });
     expect(waiting.queued).toEqual([]);
-  });
-
-  it.each(['files', 'files_ready'])('keeps a message whose files are made ready for its turn (%s) in the conversation, not in the queue', (detail) => {
-    for (const state of ['pending', 'delivering'] as const) {
-      const asked = threadInput('asked', 'Start two sub-agents', { author: ADA, position: '1', detail, state });
-      const waiting = partitionWaiting(viewOf('starting', [asked]), []);
-      expect(waiting.message).toMatchObject({ key: 'asked' });
-      expect(waiting.queued).toEqual([]);
-    }
   });
 
   it('keeps a message that waits behind a turn that runs in the queue', () => {
@@ -78,40 +63,5 @@ describe('the messages that wait', () => {
       expect(waiting.message).toBeNull();
       expect(waiting.queued).toEqual([input]);
     }
-  });
-
-  it('keeps the message in the conversation while its turn goes through its start steps, even where the thread already says it runs', () => {
-    const asked = { ...threadInput('asked', 'Start two sub-agents', { author: ADA, position: '1' }), state: 'delivering' as const };
-    const behind = threadInput('behind', 'Then the tests', { author: ADA, position: '2' });
-    const waiting = partitionWaiting(startingFor('asked', [asked, behind]), []);
-    expect(waiting.message).toMatchObject({ key: 'asked', content: asked.content });
-    expect(waiting.queued.map((input) => input.id)).toEqual(['behind']);
-  });
-
-  it('draws the message a starting turn takes even where it is not first in the queue', () => {
-    const before = { ...threadInput('before', 'Held by a stop', { author: ADA, position: '1' }), queue_held: true };
-    const taken = threadInput('taken', 'Run now', { author: ADA, position: '2' });
-    const waiting = partitionWaiting(startingFor('taken', [before, taken]), []);
-    expect(waiting.message?.key).toBe('taken');
-    expect(waiting.queued.map((input) => input.id)).toEqual(['before']);
-  });
-
-  it('keeps what waits behind a starting turn whose message is already in the conversation in the queue', () => {
-    const behind = threadInput('behind', 'Then the tests', { author: ADA, position: '1' });
-    const view = startingFor('delivered', [behind]);
-    for (const state of ['running', 'starting'] as const) {
-      const waiting = partitionWaiting({ ...view, thread: { ...view.thread!, state } }, []);
-      expect(waiting.message).toBeNull();
-      expect(waiting.queued).toEqual([behind]);
-    }
-  });
-
-  it('keeps the queue for a turn that has started its work', () => {
-    const behind = threadInput('behind', 'Then the tests', { author: ADA, position: '1' });
-    const view = startingFor('other', [behind]);
-    const running = { ...view.turns.get('turn-start')!, state: 'running' as const };
-    const waiting = partitionWaiting({ ...view, turns: new Map([[running.id, running]]) }, []);
-    expect(waiting.message).toBeNull();
-    expect(waiting.queued).toEqual([behind]);
   });
 });

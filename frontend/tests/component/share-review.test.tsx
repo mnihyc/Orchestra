@@ -28,7 +28,7 @@ function preview(): SharePreview {
 }
 const targets = ['First', 'Refused', 'Lost'].map((id) => ({ kind: 'topic' as const, id, name: id }));
 async function review() {
-  await screen.findAllByText('They will be added here.');
+  await screen.findAllByText('They will be named here.');
   await userEvent.type(screen.getByRole('combobox', { name: 'Add people, groups or roles' }), 'Vera');
   await userEvent.click(await screen.findByRole('option', { name: 'Vera Rubin' }));
   await userEvent.click(screen.getByRole('button', { name: 'Review shares' }));
@@ -65,7 +65,7 @@ it('reviews policy, existing access and gains first; sends frozen revisions and 
   await userEvent.click(lost.getByRole('button', { name: 'Read current state' }));
   expect(await lost.findByText(/Current permission page/)).toBeVisible();
   expect(lost.queryByText(/revision/i)).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Undo what succeeded' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Undo successful rows' }));
   await waitFor(() => expect(mocks.change).toHaveBeenCalledTimes(4));
   expect(mocks.change.mock.calls[3]).toEqual([targets[0], { expected_revision: 8, rows: [{ permission: 'topic.view', remove: ['new-entry'], update: [] }] }]);
 });

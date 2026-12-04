@@ -21,8 +21,5 @@ serde_json.workspace = true
 thiserror.workspace = true
 url.workspace = true
 
-[dev-dependencies]
-orch-types = { workspace = true, features = ["test-observers"] }
-
 [lints]
 workspace = true

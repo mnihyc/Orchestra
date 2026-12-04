@@ -13,18 +13,12 @@ use orch_types::{Id, Json};
 
 const APPROVAL_SELECT: &str = "SELECT id, kind, state, node_id, object_kind, object_id, thread_id, turn_id, item_id,
         environment_id, requester_user_id, requester_thread_id, title, request, required_permission, approver_node_id,
-        approver_scope, batch_id, native_ref, decided_by, decided_at, decision, decision_delivery, decision_delivery_sync, expires_at, requested_expires_at, created_at, updated_at
+        approver_scope, batch_id, native_ref, decided_by, decided_at, decision, expires_at, requested_expires_at, created_at, updated_at
    FROM approvals";
 
 /// Something that waits for a decision, or was decided.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct ApprovalRow {
-    /// Native delivery observation, independent of the recorded decision.
-    #[sqlx(default)]
-    pub decision_delivery: Option<Json>,
-    /// The ordinary settlement worker still owes readers a stamped replacement.
-    #[sqlx(default)]
-    pub decision_delivery_sync: bool,
     /// Its identifier.
     pub id: Id,
     /// `harness`, `capability` or `access`.
@@ -52,7 +46,6 @@ pub struct ApprovalRow {
     /// A line to show for it.
     pub title: String,
     /// What it asks.
-    #[sqlx(try_from = "crate::storage::ExactJson")]
     pub request: Json,
     /// The permission that decides it.
     pub required_permission: String,
@@ -63,14 +56,12 @@ pub struct ApprovalRow {
     /// For access: the requests one person sent together.
     pub batch_id: Option<Id>,
     /// The harness's name for the request.
-    #[sqlx(try_from = "crate::storage::OptionalText")]
     pub native_ref: Option<String>,
     /// Who decided it; none with `approved` is a decision by policy.
     pub decided_by: Option<Id>,
     /// When.
     pub decided_at: Option<DateTime<Utc>>,
     /// What was decided.
-    #[sqlx(try_from = "crate::storage::OptionalJson")]
     pub decision: Option<Json>,
     /// When it runs out.
     pub expires_at: Option<DateTime<Utc>>,
@@ -137,7 +128,7 @@ pub async fn insert_source(
     new: &NewSourceApproval<'_>,
 ) -> Result<ApprovalRow, DbError> {
     sqlx::query("INSERT INTO approvals(id,kind,state,node_id,object_kind,object_id,thread_id,turn_id,requester_user_id,requester_thread_id,title,request,required_permission,created_at,updated_at) VALUES($1,$2,'pending',$3,CASE WHEN $2='plan' THEN 'item' ELSE 'input' END,$4,$3,$5,$6,CASE WHEN $6::uuid IS NULL THEN $3 ELSE NULL END,$7,$8,$9,$10,$10) ON CONFLICT DO NOTHING")
-        .bind(new.id).bind(new.kind).bind(new.thread).bind(new.source).bind(new.turn).bind(new.requester).bind(new.title).bind(orch_types::storable::encode_exact(new.request)).bind(new.permission).bind(new.at).execute(&mut *conn).await?;
+        .bind(new.id).bind(new.kind).bind(new.thread).bind(new.source).bind(new.turn).bind(new.requester).bind(new.title).bind(new.request).bind(new.permission).bind(new.at).execute(&mut *conn).await?;
     let sql = format!(
         "{APPROVAL_SELECT} WHERE kind=$1 AND object_id=$2 AND state='pending' ORDER BY created_at,id LIMIT 1"
     );
@@ -192,8 +183,6 @@ pub struct NewHarnessApproval<'a> {
     pub title: &'a str,
     /// What the harness asks.
     pub request: &'a Json,
-    /// Encrypted native operands, never part of an approval reader.
-    pub native_request: Option<&'a [u8]>,
     /// When.
     pub at: DateTime<Utc>,
 }
@@ -210,7 +199,7 @@ async fn warn_of_a_reference_from_another_turn(
         "SELECT turn_id FROM approvals WHERE thread_id = $1 AND kind = 'harness' AND native_ref = $2 LIMIT 1",
     )
     .bind(new.thread_id)
-    .bind(orch_types::storable::encode_key(new.native_ref))
+    .bind(new.native_ref)
     .fetch_optional(&mut *conn)
     .await?;
     if let Some(turn) = earlier
@@ -220,6 +209,7 @@ async fn warn_of_a_reference_from_another_turn(
             thread_id = %new.thread_id,
             turn_id = %new.turn_id,
             earlier_turn_id = ?turn,
+            native_ref = new.native_ref,
             "a request of the harness has the reference of one from another turn of the thread and was dropped: nobody is asked"
         );
     }
@@ -237,8 +227,8 @@ pub async fn insert_harness_approval(
 ) -> Result<Option<ApprovalRow>, DbError> {
     let made: Option<Id> = sqlx::query_scalar(
         "INSERT INTO approvals (id, kind, state, node_id, thread_id, turn_id, title, request, required_permission,
-                                native_ref, created_at, updated_at, native_request)
-         SELECT $1, 'harness', 'pending', $2, $2, $3, $4, $5, $6, $7, $8, $8, $9
+                                native_ref, created_at, updated_at)
+         SELECT $1, 'harness', 'pending', $2, $2, $3, $4, $5, $6, $7, $8, $8
           WHERE NOT EXISTS (SELECT 1 FROM approvals WHERE thread_id = $2 AND kind = 'harness' AND native_ref = $7)
          RETURNING id",
     )
@@ -246,11 +236,10 @@ pub async fn insert_harness_approval(
         .bind(new.thread_id)
         .bind(new.turn_id)
         .bind(new.title)
-        .bind(orch_types::storable::encode_exact(new.request))
+        .bind(new.request)
         .bind(HARNESS_REQUIRED_PERMISSION)
-        .bind(orch_types::storable::encode_key(new.native_ref))
+        .bind(new.native_ref)
         .bind(new.at)
-        .bind(new.native_request)
         .fetch_optional(&mut *conn)
         .await?;
     match made {
@@ -320,7 +309,7 @@ pub async fn harness_approval_by_ref(
         format!("{APPROVAL_SELECT} WHERE thread_id = $1 AND kind = 'harness' AND native_ref = $2");
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(thread)
-        .bind(orch_types::storable::encode_key(native_ref))
+        .bind(native_ref)
         .fetch_optional(conn)
         .await?)
 }
@@ -347,20 +336,18 @@ pub async fn decide(
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
     let done = sqlx::query(
-        "UPDATE approvals SET state = $2, decided_by = $3, decision = $4, decided_at = $5, updated_at = $5,
-            decision_delivery=CASE WHEN kind='harness' AND native_ref IS NOT NULL THEN jsonb_build_object('recipient_kind','native_harness','state','pending','last_attempt_at',NULL,'problem',NULL) ELSE NULL END,
-            decision_delivery_sync=kind='harness' AND native_ref IS NOT NULL
+        "UPDATE approvals SET state = $2, decided_by = $3, decision = $4, decided_at = $5, updated_at = $5
           WHERE id = $1 AND state = 'pending'",
     )
     .bind(id)
     .bind(state)
     .bind(decided_by)
-    .bind(orch_types::storable::encode_exact(decision))
+    .bind(decision)
     .bind(at)
     .execute(&mut *conn)
     .await?;
     if done.rows_affected() == 1 {
-        super::notifications::inbox::defer_approval_settlement(conn, id, at).await?;
+        super::notifications::inbox::settle_approval(conn, id, at).await?;
     }
     Ok(done.rows_affected() == 1)
 }
@@ -372,38 +359,31 @@ pub async fn record_harness_decision(
     id: Id,
     state: &str,
     by: Id,
-    decision: (&Json, Option<&[u8]>),
+    decision: &Json,
     binding: &Json,
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
-    let changed = sqlx::query(
+    Ok(sqlx::query(
         "UPDATE approvals SET state=$2, decided_by=$3, decision=$4, decision_settlement=$5,
-                              decided_at=$6, updated_at=$6, native_decision=$7,
-                              decision_delivery=jsonb_build_object('recipient_kind','native_harness','state','pending','last_attempt_at',NULL,'problem',NULL),
-                              decision_delivery_sync=true
+                              decided_at=$6, updated_at=$6
           WHERE id=$1 AND kind='harness' AND state='pending'",
     )
     .bind(id)
     .bind(state)
     .bind(by)
-    .bind(orch_types::storable::encode_exact(decision.0))
+    .bind(decision)
     .bind(binding)
     .bind(at)
-    .bind(decision.1)
-    .execute(&mut *conn)
+    .execute(conn)
     .await?
     .rows_affected()
-        == 1;
-    if changed {
-        super::notifications::inbox::defer_approval_settlement(conn, id, at).await?;
-    }
-    Ok(changed)
+        == 1)
 }
 
 /// Threads with recorded decisions whose thread effects have not committed yet.
 pub async fn unsettled_threads(conn: &mut Conn, limit: i64) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT thread_id FROM approvals WHERE (decision_settlement IS NOT NULL OR decision_delivery_sync)
+        "SELECT thread_id FROM approvals WHERE decision_settlement IS NOT NULL
           AND thread_id IS NOT NULL GROUP BY thread_id ORDER BY min(decided_at),thread_id LIMIT $1",
     )
     .bind(limit)
@@ -414,7 +394,7 @@ pub async fn unsettled_threads(conn: &mut Conn, limit: i64) -> Result<Vec<Id>, D
 /// Recorded decisions of one thread, including a decision the harness could not receive.
 pub async fn unsettled_of_thread(conn: &mut Conn, thread: Id) -> Result<Vec<ApprovalRow>, DbError> {
     let sql = format!(
-        "{APPROVAL_SELECT} WHERE thread_id=$1 AND (decision_settlement IS NOT NULL OR decision_delivery_sync) ORDER BY decided_at,id"
+        "{APPROVAL_SELECT} WHERE thread_id=$1 AND decision_settlement IS NOT NULL ORDER BY decided_at,id"
     );
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(thread)
@@ -463,7 +443,7 @@ pub async fn cancel_undelivered(
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
     let done = sqlx::query(
-        "UPDATE approvals SET state = 'cancelled', updated_at = $2 WHERE id = $1 AND state IN ('approved', 'answered', 'denied') AND decision_delivered_at IS NULL",
+        "UPDATE approvals SET state = 'cancelled', updated_at = $2 WHERE id = $1 AND state IN ('approved', 'answered', 'denied')",
     )
     .bind(id)
     .bind(at)
@@ -513,70 +493,22 @@ pub async fn count_pending_of_thread(conn: &mut Conn, thread: Id) -> Result<i64,
     .await?)
 }
 
-/// A committed decision stays due until its native command succeeds, regardless of outage duration.
-pub async fn decisions_to_deliver(
+/// The approvals that were decided and not yet handed to their harness: what
+/// a restart between the decision and the command leaves.
+pub async fn decided_since(
     conn: &mut Conn,
-    thread: Option<Id>,
+    after: DateTime<Utc>,
     limit: i64,
 ) -> Result<Vec<ApprovalRow>, DbError> {
     let sql = format!(
-        "{APPROVAL_SELECT} WHERE kind='harness' AND state IN ('approved','answered','denied')
-           AND thread_id IS NOT NULL AND native_ref IS NOT NULL AND decision IS NOT NULL
-           AND EXISTS(SELECT 1 FROM threads WHERE threads.node_id=approvals.thread_id)
-           AND decision_delivered_at IS NULL AND ($1::uuid IS NULL OR thread_id=$1)
-           ORDER BY decided_at,id LIMIT $2"
+        "{APPROVAL_SELECT} WHERE kind = 'harness' AND state IN ('approved', 'answered', 'denied') AND decided_at > $1
+           ORDER BY decided_at LIMIT $2"
     );
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(thread)
+        .bind(after)
         .bind(limit)
         .fetch_all(conn)
         .await?)
-}
-
-/// A native acknowledgement completes delivery without taking the thread or any recipient row.
-pub async fn decision_delivered(conn: &mut Conn, id: Id, at: DateTime<Utc>) -> Result<(), DbError> {
-    sqlx::query("UPDATE approvals SET decision_delivered_at=$2, decision_delivery_sync=true,
-        decision_delivery=COALESCE(decision_delivery,jsonb_build_object('recipient_kind','native_harness','last_attempt_at',NULL)) || jsonb_build_object('state','applied','problem',NULL)
-        WHERE id=$1 AND decision_delivered_at IS NULL")
-        .bind(id).bind(at).execute(conn).await?;
-    Ok(())
-}
-
-/// Captures a real new command attempt; observing a retained command does not move this time.
-pub async fn decision_attempted(conn: &mut Conn, id: Id, at: DateTime<Utc>) -> Result<(), DbError> {
-    sqlx::query("UPDATE approvals SET decision_delivery_sync=true,
-        decision_delivery=COALESCE(decision_delivery,jsonb_build_object('recipient_kind','native_harness','problem',NULL)) || jsonb_build_object('state','pending','last_attempt_at',$2::timestamptz)
-        WHERE id=$1 AND decision_delivered_at IS NULL")
-        .bind(id).bind(at).execute(conn).await?;
-    Ok(())
-}
-
-/// Unknown native delivery never rewrites the person's accepted decision.
-pub async fn decision_delivery_problem(
-    conn: &mut Conn,
-    id: Id,
-    problem: &str,
-    final_attempt: bool,
-) -> Result<(), DbError> {
-    sqlx::query("UPDATE approvals SET decision_delivery_sync=true,
-        decision_delivery=COALESCE(decision_delivery,jsonb_build_object('recipient_kind','native_harness','last_attempt_at',NULL)) || jsonb_build_object('state',CASE WHEN $3 THEN 'unknown' ELSE 'pending' END,'problem',$2::text)
-        WHERE id=$1 AND decision_delivered_at IS NULL")
-        .bind(id).bind(problem).bind(final_attempt).execute(conn).await?;
-    Ok(())
-}
-
-pub async fn finish_delivery_publication(conn: &mut Conn, id: Id) -> Result<(), DbError> {
-    sqlx::query("UPDATE approvals SET decision_delivery_sync=false WHERE id=$1")
-        .bind(id)
-        .execute(conn)
-        .await?;
-    Ok(())
-}
-
-/// Refreshes existing recipients' caches; this does not write an Inbox or unread row.
-pub async fn delivery_readers(conn: &mut Conn, id: Id) -> Result<Vec<Id>, DbError> {
-    Ok(sqlx::query_scalar("SELECT user_id FROM notifications WHERE approval_id=$1 UNION SELECT decided_by FROM approvals WHERE id=$1 AND decided_by IS NOT NULL")
-        .bind(id).fetch_all(conn).await?)
 }
 
 // ---------------------------------------------------------------- what the routes of approvals read
@@ -742,7 +674,7 @@ pub mod capability {
         .bind(new.turn_id)
         .bind(new.environment_id)
         .bind(new.title)
-        .bind(orch_types::storable::encode_exact(new.request))
+        .bind(new.request)
         .bind(new.approver_scope)
         .bind(new.expires_at)
         .bind(new.at)
@@ -923,7 +855,7 @@ pub mod access {
         .bind(new.thread_id)
         .bind(new.requester)
         .bind(new.title)
-        .bind(orch_types::storable::encode_exact(new.request))
+        .bind(new.request)
         .bind(new.required_permission)
         .bind(new.batch_id)
         .bind(new.expires_at)
@@ -1019,7 +951,7 @@ pub async fn link_content_source(
     )
     .bind(thread)
     .bind(turn)
-    .bind(orch_types::storable::encode_key(native_ref))
+    .bind(native_ref)
     .bind(source)
     .bind(at)
     .bind(seq)
@@ -1045,7 +977,7 @@ pub async fn content_source_turn(
     )
     .bind(thread)
     .bind(segment)
-    .bind(orch_types::storable::encode_key(native_ref))
+    .bind(native_ref)
     .fetch_all(conn)
     .await?;
     Ok(match turns.as_slice() {

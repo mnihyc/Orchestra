@@ -7,13 +7,13 @@ summary: Save a complete message for a chosen future time, under your access and
 
 # Send a message later
 
-Write in a thread, open the Send menu and choose **Send later…**. The same entry is present while a turn runs. The sheet keeps the whole message, files, references and selected command of the agent program. Opening it sends nothing.
+Write in a thread, open the Send menu and choose **Send later…**. The same entry is present while a turn runs. The sheet keeps the whole message, files, references and selected native command. Opening it sends nothing.
 
 ## Choose when and where
 
 **Once** starts with empty date and time fields. Choose a future date, time and the shown time zone. If a clock repeats that minute, choose which occurrence you mean. **Repeat** offers Daily or Weekly, an explicit local time and a time zone; Weekly also needs at least one weekday. The next occurrence is shown in that zone. A repeating time skipped by a clock change is skipped; a repeated hour runs once at its earlier occurrence.
 
-Choose **This thread** or **New thread each time**. New threads can follow **Topic defaults** at execution, or use the creation choices under **Configure…**. Configuring prepares choices only. Saving the schedule starts no thread or turn now and reserves no future credits.
+Choose **This thread** or **New thread each time**. New threads can follow **Topic defaults** at execution, or use the existing creation choices under **Configure…**. Configuring prepares choices only. Saving the schedule starts no thread or turn now and reserves no future credits.
 
 The schedule runs as its author, with that person’s access, usable model and limits checked again when due. A stopped thread’s older held queue remains held while the new scheduled input follows its ordinary input rules.
 

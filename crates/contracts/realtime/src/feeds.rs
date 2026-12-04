@@ -20,7 +20,7 @@ use orch_api_contract::common::SubscriptionLevel;
 use orch_api_contract::environment::{Environment, EnvironmentSyncJob};
 use orch_api_contract::everything::EverythingResource;
 use orch_api_contract::nodes::{Topic, TreeNode};
-use orch_api_contract::personal::{ChatState, Draft, PersonalStateKey, SubscriptionSource};
+use orch_api_contract::personal::{ChatState, Draft, PersonalStateKey};
 use orch_api_contract::processes::{ProcessInfo, ResourceSample};
 use orch_api_contract::resources::LoginState;
 use orch_api_contract::threads::{Item, RawEvent, Segment, Thread, ThreadInput, Turn};
@@ -474,12 +474,6 @@ impl JsonSchema for Feed {
 /// only when rows of its kind changed.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadData {
-    /// Cancelled authored inputs entering the conversation, under the same current read projection.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retained_inputs: Option<Vec<orch_api_contract::threads::RetainedInput>>,
-    /// Continuations for retained groups that exceed this cut's response allowance.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retained_inputs_next: Option<Vec<orch_api_contract::threads::RetainedInputContinuation>>,
     /// Exact read projection; a different follow-active scope requires replacement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projection: Option<orch_api_contract::threads::ThreadContinuationProjection>,
@@ -713,10 +707,6 @@ pub enum UserEvent {
         node_id: Id,
         /// The level; `null` when they took their choice back.
         level: Option<SubscriptionLevel>,
-        /// The existing automatic or explicit origin; absent when the row was removed.
-        source: Option<SubscriptionSource>,
-        /// The current nearest own level, projected at delivery after the subject's View check.
-        effective_level: Option<SubscriptionLevel>,
     },
     /// This person's invitation to create an org changed; reread Meta as this caller.
     OrgCreation,
@@ -797,8 +787,6 @@ pub enum UserEvent {
         channel_id: Id,
     },
     /// What the interface keeps for them was changed on another device.
-    ModelRecents,
-    /// A private interface preference changed on another device.
     State {
         /// Which part of it.
         key: PersonalStateKey,
@@ -1027,8 +1015,6 @@ pub struct RawData {
 /// What an `event` frame carries, by the feed it is of.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EventData {
-    /// Accepted Stop state advances independently of the ordinary thread cursor.
-    ThreadStopping(orch_api_contract::threads::ThreadStopping),
     /// Current person-authorized document-directory or entry metadata.
     DocumentTree(crate::document_tree::DocumentTreeData),
     /// A job's current visible progress/result.
@@ -1084,7 +1070,6 @@ impl EventData {
             Feed::Usage(scope) if scope.ends_with(":health") => read(data).map(Self::UsageHealth),
             Feed::Usage(_) => read(data).map(Self::Usage),
             Feed::User => read(data).map(Self::User),
-            Feed::Thread(_) => read(data).map(Self::ThreadStopping),
             Feed::Chat(_) | Feed::Doc(_) => read(data).map(Self::Typing),
             Feed::EnvStats(_) => read(data).map(Self::Stats),
             Feed::EnvProcs(_) => read(data).map(Self::Procs),
@@ -1098,7 +1083,7 @@ impl EventData {
             Feed::ThreadBackground(_) => read(data).map(Self::Background),
             Feed::Resource { .. } => read(data).map(Self::Resource),
             Feed::ProviderRow(_) => read(data).map(Self::ProviderRow),
-            Feed::Topic(_) | Feed::Org(_) | Feed::Env(_) => {
+            Feed::Thread(_) | Feed::Topic(_) | Feed::Org(_) | Feed::Env(_) => {
                 Err(DataError::NotCarried(feed.to_string()))
             }
         }
@@ -1107,7 +1092,6 @@ impl EventData {
     /// The data as the JSON object an `event` frame carries.
     pub fn to_object(&self) -> Result<Map<String, Json>, DataError> {
         match self {
-            Self::ThreadStopping(data) => object_of(data),
             Self::DocumentTree(data) => object_of(data),
             Self::Job(data) => object_of(data),
             Self::Fork(data) => object_of(data),
@@ -1773,12 +1757,8 @@ mod tests {
     fn what_a_person_changed_elsewhere_reads_and_writes_as_the_protocol_has_it() {
         let events = [
             json!({ "what": "read_state", "thread_id": A, "last_read_seq": 412 }),
-            json!({ "what": "subscription", "node_id": A, "level": null, "source": null, "effective_level": null }),
-            json!({ "what": "subscription", "node_id": A, "level": null, "source": null, "effective_level": "important" }),
-            json!({ "what": "subscription", "node_id": A, "level": "all", "source": "auto", "effective_level": "all" }),
-            json!({ "what": "subscription", "node_id": A, "level": "all", "source": "manual", "effective_level": "all" }),
-            json!({ "what": "subscription", "node_id": A, "level": "important", "source": "manual", "effective_level": "important" }),
-            json!({ "what": "subscription", "node_id": A, "level": "off", "source": "manual", "effective_level": "off" }),
+            json!({ "what": "subscription", "node_id": A, "level": null }),
+            json!({ "what": "subscription", "node_id": A, "level": "important" }),
             json!({ "what": "favorites" }),
             json!({ "what": "document_state", "document_id": A, "discussion_level": "all" }),
             json!({ "what": "document_state", "document_id": A, "discussion_level": "involved" }),
@@ -1950,17 +1930,8 @@ mod tests {
         }
         assert!(matches!(
             EventData::decode(&Feed::Thread(id()), json!({})),
-            Err(DataError::Shape(_))
+            Err(DataError::NotCarried(_))
         ));
-    }
-
-    #[test]
-    fn accepted_stopping_reaches_a_thread_without_an_ordinary_sequence_change() {
-        let value =
-            json!({"version":1,"requested_at":AT,"pending":true,"thread_seq":42,"state_seq":40});
-        let read = EventData::decode(&Feed::Thread(id()), value.clone()).unwrap();
-        assert!(matches!(read, EventData::ThreadStopping(_)));
-        assert_eq!(Json::Object(read.to_object().unwrap()), value);
     }
 
     #[test]

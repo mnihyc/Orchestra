@@ -536,9 +536,6 @@ pub enum ToolPayload {
         arguments: Json,
         /// What it returned.
         result: Option<Json>,
-        /// Structured refusal facts carried by the native result.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        rate_limit: Option<Box<orch_api_contract::threads::ToolRateLimit>>,
     },
     /// Anything the adapter does not recognise, kept whole.
     Other {
@@ -549,25 +546,6 @@ pub enum ToolPayload {
         /// What it returned.
         result: Option<Json>,
     },
-}
-
-/// Typed facts from an Orch error envelope or its native MCP structured result, never from prose.
-#[must_use]
-pub fn tool_rate_limit(
-    result: Option<&Json>,
-) -> Option<Box<orch_api_contract::threads::ToolRateLimit>> {
-    let value = result?;
-    if value.get("isError").and_then(Json::as_bool) == Some(false) {
-        return None;
-    }
-    let value = value.get("structuredContent").unwrap_or(value);
-    let error = value.get("error")?;
-    if error.get("code")?.as_str()? != "rate_limited" {
-        return None;
-    }
-    serde_json::from_value(error.get("rate_limit")?.clone())
-        .ok()
-        .map(Box::new)
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -907,10 +885,6 @@ pub struct ApprovalOption {
     /// For scope `thread`: the matcher the adapter verifies on later requests; none otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<ApprovalMatcher>,
-    /// Whether the agent reads the words a person gives with this answer: a refusal that tells it what to do
-    /// instead. An answer that does not take them offers no place for them.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub note: bool,
 }
 
 /// One choice of a question.
@@ -1054,8 +1028,6 @@ pub struct BlobRef {
 /// [`crate::session::SessionOpened`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionOpenedEvent {
-    /// The physical opening that produced this report.
-    pub opening_id: Id,
     /// The harness's id for the session.
     pub native_session_ref: String,
     /// Whether it continues one that existed.
@@ -1079,10 +1051,6 @@ pub struct SessionTitle {
 /// The session is gone; the next turn reopens it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionLost {
-    /// A planned idle retirement keeps the conversation without recording an error.
-    pub expected: bool,
-    /// The physical opening that produced this report.
-    pub opening_id: Id,
     /// The native outcome is unavailable, rather than confirmed lost. Preserve admitted work without retry.
     pub uncertain: bool,
     /// Why.
@@ -1462,27 +1430,7 @@ pub struct CredentialNeeded {
 
 /// A frame of the harness's own protocol, kept for diagnosis.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct NativeTraceText {
-    /// A native declaration that this field begins with a fresh complete context.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub start: bool,
-    /// Adapter-owned semantic stream, independent of the frame's spelling.
-    pub stream: String,
-    /// JSON pointer to this fragment; absent for an explicit end with no text.
-    pub pointer: Option<String>,
-    /// The native protocol ended this text stream.
-    pub end: bool,
-}
-
-/// A frame with explicit text continuity supplied by the protocol adapter.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RawFrame {
-    /// Declared incremental text spans. Unclassified text is hidden conservatively when masking is on.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub text: Vec<NativeTraceText>,
-    /// All other text in this frame is complete, rather than an unclassified fragment.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub text_complete: bool,
     /// Which way it went, as the adapter names it.
     pub direction: String,
     /// The frame.
@@ -1626,10 +1574,10 @@ mod tests {
     #[test]
     fn every_kind_of_event_of_the_catalogue_reads_and_writes_as_the_spec_shows_it() {
         let events = [
-            json!({ "kind": "session.opened", "body": { "opening_id":id(3),"native_session_ref": "thr_1", "resumed": false } }),
+            json!({ "kind": "session.opened", "body": { "native_session_ref": "thr_1", "resumed": false } }),
             json!({ "kind": "session.instructions", "body": { "sources": [] } }),
             json!({ "kind": "session.title", "body": { "title": "Fix the login redirect" } }),
-            json!({ "kind": "session.lost", "body": { "uncertain":false, "expected":false,"opening_id":id(3),"reason": "the harness process exited" } }),
+            json!({ "kind": "session.lost", "body": { "uncertain":false, "reason": "the harness process exited" } }),
             json!({ "kind": "session.background_tasks", "body": { "self_waking": true, "tasks": [], "native_wake": null } }),
             json!({ "kind": "turn.started", "body": { "turn_id": id(1), "native_turn_ref": "turn_9" } }),
             json!({ "kind": "item.started", "body": {

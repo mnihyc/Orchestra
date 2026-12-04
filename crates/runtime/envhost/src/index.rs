@@ -737,9 +737,6 @@ impl Index {
                 DirEntryKind::Dir => Kind::Dir,
                 DirEntryKind::Symlink => Kind::Symlink,
                 DirEntryKind::Other => Kind::Other,
-                DirEntryKind::PermissionDenied
-                | DirEntryKind::Vanished
-                | DirEntryKind::Unreadable => continue,
             };
             inner.remember(
                 entry.path.clone(),

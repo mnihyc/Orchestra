@@ -21,12 +21,11 @@ use orch_access_contract::key_scope::KeyIdentityKind as I;
 use orch_access_contract::key_scope::KeyTargetKind::{Identity, Object};
 use orch_access_contract::permissions::ObjectKind as K;
 
-pub use orch_access_contract::permissions::{FileReach, FileReachFacts};
 use orch_types::{Hash, Id, Json, Time};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::common::Page;
+use crate::common::{Page, PageQuery};
 use crate::environment::{EnvironmentRef, ThroughThreadQuery};
 use crate::forks::FilesSource;
 use crate::nodes::JobState;
@@ -133,9 +132,6 @@ pub enum JobWaiting {
 /// Live activity accompanying a job's counters without changing its durable state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct JobActivity {
-    /// The actual native execution budget, captured where that same timer is enforced.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub captured_deadline: Option<JobWorkDeadline>,
     /// What the controller knows this work is waiting for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_for: Option<JobWaiting>,
@@ -147,64 +143,6 @@ pub struct JobActivity {
     pub directories_done: Option<i64>,
     /// Cancellation was requested and machine cleanup has not finished.
     pub stopping: bool,
-}
-
-/// The only origins used by system-scoped work allowances.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkPolicyOrigin {
-    /// The settings registry's value.
-    Default,
-    /// An explicit system row.
-    System,
-}
-
-/// The existing system keys that govern native work and count timing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub enum JobWorkPolicyKey {
-    /// Active observer grace.
-    #[serde(rename = "jobs.measurement_keepalive_secs")]
-    MeasurementKeepalive,
-    /// Reuse validity at assessment.
-    #[serde(rename = "jobs.measurement_valid_secs")]
-    MeasurementValidity,
-    /// Native count execution allowance.
-    #[serde(rename = "jobs.measurement_timeout_secs")]
-    MeasurementTimeout,
-    /// Time without progress on a repository clone.
-    #[serde(rename = "source.clone_idle_secs")]
-    CloneIdle,
-    /// Native file work execution allowance.
-    #[serde(rename = "jobs.io_timeout_secs")]
-    IoTimeout,
-}
-
-/// The public system setting actually used, without private values or ancestor names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct JobWorkPolicy {
-    /// Its public registry key.
-    pub key: JobWorkPolicyKey,
-    /// The exact layer which supplied this allowance.
-    pub origin: WorkPolicyOrigin,
-    /// The stored row's revision, or null for the registry default.
-    pub revision: Option<orch_types::Revision>,
-}
-
-/// The connector's actual execution timer, distinct from the command's admission deadline.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct JobWorkDeadline {
-    /// The native invocation which owns this budget; never a display label.
-    pub command: Id,
-    /// Its actual phase.
-    pub phase: String,
-    /// When execution was accepted by the enforcing dispatcher.
-    pub accepted_at: Time,
-    /// The instant corresponding to the same native monotonic deadline.
-    pub at: Time,
-    /// The accepted allowance, not today's setting.
-    pub seconds: u64,
-    /// Captured settings provenance, or null when it was not reported.
-    pub policy: Option<JobWorkPolicy>,
 }
 
 /// Why a job failed.
@@ -223,24 +161,6 @@ pub struct JobError {
 /// A job: work that takes a while and is carried out apart from the request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Job {
-    /// A completed change's retained handoff input and result, under this job's current read authority.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub handoff_result: Option<crate::summary_facts::HandoffResult>,
-    /// The actual placement decision retained even when a later phase failed or was cancelled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub calculation: Option<Box<crate::environment::PlacementCalculation>>,
-    /// The retained notes decision of this change, without borrowing today's proposal or private directory names.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_outcome: Option<crate::forks::MemoryOutcome>,
-    /// The current native count assessment and observer grace, never calculated by the browser.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub measurement_timing: Option<crate::forks::MeasurementTiming>,
-    /// A completed fork or switch's captured history transport and coverage.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub history_coverage: Option<crate::forks::HistoryCoverage>,
-    /// Captured retry and lease facts under this job's current read authority.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lifecycle_wait: Option<JobLifecycleWait>,
     /// A model recovery awaited by this workflow, with its known due time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_recovery: Option<crate::calls::CallRecovery>,
@@ -277,43 +197,6 @@ pub struct Job {
     pub finished_at: Option<Time>,
 }
 
-/// An operational time is unknown, inapplicable or recorded; eligibility never promises execution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum JobWaitTime {
-    /// This record did not capture the instant.
-    Unreported,
-    /// This job is not waiting on that kind of boundary.
-    NotApplicable,
-    /// The boundary captured by the actual operational decision.
-    At {
-        /// The recorded boundary, never a guaranteed execution time.
-        at: Time,
-    },
-}
-
-/// What an accepted cleanup or retry currently waits on, separate from progress counters.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct JobLifecycleWait {
-    /// The actual phase, or cleanup after an accepted abort.
-    pub phase: String,
-    /// The retry boundary retained by the deciding operation.
-    pub retry_eligible_at: JobWaitTime,
-    /// The current runner lease's recoverable boundary.
-    pub lease_recoverable_at: JobWaitTime,
-    /// When the latest retained attempt was claimed or ended in a retry.
-    pub last_attempt_at: JobWaitTime,
-    /// The ordinary public failure wording; never a runner's private diagnostic.
-    pub reason: Option<String>,
-    /// The public failure catalogue key, for the reader's language.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason_code: Option<String>,
-    /// Whether the current claim recovers an earlier execution, when captured.
-    pub recovering: Option<bool>,
-    /// When these retry or lease facts were last recorded; null if not reported.
-    pub observed_at: Option<Time>,
-}
-
 /// What `result` is on the job that takes a snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SnapshotJobResult {
@@ -336,26 +219,9 @@ pub enum DirEntryKind {
     Symlink,
     /// Anything else.
     Other,
-    /// The name was listed, but the native account has no permission to read it.
-    PermissionDenied,
-    /// The name disappeared before it could be described or its page delivered.
-    Vanished,
-    /// The machine could not read this entry for another filesystem reason.
-    Unreadable,
 }
 
-impl DirEntryKind {
-    /// Whether the directory reports only the name, path and reason.
-    #[must_use]
-    pub fn is_unavailable(self) -> bool {
-        matches!(
-            self,
-            Self::PermissionDenied | Self::Vanished | Self::Unreadable
-        )
-    }
-}
-
-/// One entry of a directory. For an unavailable name only the name, path and type describe the entry.
+/// One entry of a directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DirEntry {
     /// Its name.
@@ -387,8 +253,6 @@ pub enum FileSourceKind {
     Mount,
     /// An owned data root copied whole, without workspace exclusions.
     OwnedData,
-    /// An intentional native path outside the attached roots.
-    Machine,
 }
 
 /// The source whose rules contributed; rule contents are never disclosed.
@@ -584,24 +448,13 @@ pub struct FileStat {
     pub is_text: bool,
 }
 
-/// A completed rename or move, including any source entries a cross-filesystem copy kept safe.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FileRenameResult {
-    /// The destination as it stands after the move.
-    #[serde(flatten)]
-    pub stat: FileStat,
-    /// Entries observed left at the source, including containing directories. Unreadable
-    /// subtrees count once. Zero means none were observed; a later writer can create more.
-    pub kept_entries: u64,
-}
-
 /// Where a request to have a file brought to the blob store stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FetchStatus {
-    /// That exact version can be read from the selected live source or retained cache.
+    /// That exact version is in the blob store.
     Ready,
-    /// The environment is describing the version or supplying the selected cache.
+    /// The environment was asked to upload it.
     Fetching,
     /// It cannot be had.
     Unavailable,
@@ -611,8 +464,6 @@ pub enum FetchStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FetchUnavailable {
-    /// A relayed file needs its source environment online; no server copy is selected.
-    Offline,
     /// The environment is offline and the file is not cached.
     OfflineNotCached,
     /// The ignore rules leave it out.
@@ -623,7 +474,7 @@ pub enum FetchUnavailable {
     NotFound,
 }
 
-/// Whether the selected file version is known and can be read.
+/// Where a file's way into the blob store stands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FetchState {
     /// Where it stands.
@@ -967,9 +818,6 @@ pub enum FileListSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnvironmentFileListQuery {
-    /// Optional case-insensitive child-name prefix for one-level completion.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prefix: Option<String>,
     /// The thread the caller works beside. It gives nothing: what is needed is held on the environment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<Id>,
@@ -1085,9 +933,6 @@ pub struct EnvironmentUploadWriteBody {
     pub expected_hash: Option<String>,
     /// The batch that groups this actual write with its other files in History.
     pub upload_batch: Id,
-    /// The verified native upload session, or omission for a retained private blob source.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relay: Option<Id>,
 }
 
 /// How a browser upload batch or one of its files ended.
@@ -1582,7 +1427,7 @@ crate::endpoints! {
     EnvironmentFileMkdir: POST "/environments/{id}/files/mkdir", Permission("files.manage"), query ThroughThreadQuery, json FilePathBody, json FileMkdirResponse, 200,
         operation Op::receipt(&Op::returning(Write, &[Object(K::Environment)], Target::PermissionObject));
     /// Renames a file or a directory, which is also how one is moved.
-    EnvironmentFileRename: POST "/environments/{id}/files/rename", Permission("files.manage"), query ThroughThreadQuery, json FileFromToBody, json FileRenameResult, 200,
+    EnvironmentFileRename: POST "/environments/{id}/files/rename", Permission("files.manage"), query ThroughThreadQuery, json FileFromToBody, json FileStat, 200,
         operation Op::single(Write, &[Object(K::Environment)], Target::PermissionObject);
     /// Copies a file, or a directory with what is in it.
     EnvironmentFileCopy: POST "/environments/{id}/files/copy", Permission("files.manage"), query ThroughThreadQuery, json FileFromToBody, json FileCopyResponse, 200,
@@ -1615,13 +1460,13 @@ crate::endpoints! {
     /// Reads the unified diff of a repository in the workspace, as plain text.
     EnvironmentGitDiffGet: GET "/environments/{id}/git/diff", Permission("files.view"), query EnvironmentGitDiffGetQuery, none, raw, 200;
     /// Lists the snapshots of a thread, newest first.
-    ThreadSnapshotList: GET "/threads/{id}/snapshots", Rule("files.view on the thread's environment"), query crate::common::CollectionQuery, none, json Page<Snapshot>, 200,
+    ThreadSnapshotList: GET "/threads/{id}/snapshots", Rule("files.view on the thread's environment"), query PageQuery, none, json Page<Snapshot>, 200,
         operation Op::facets(&[
             Facet::required(Read, &[Object(K::Environment)], Target::ResolvedCollection("snapshot_governors")),
             Facet::required(Read, &[Object(K::Environment)], Target::ResolvedCollection("snapshot_origins")),
         ]);
     /// Whole-workspace exports kept by this reader, or inspected in browser administration.
-    EnvironmentSnapshotList: GET "/environments/{id}/snapshots", Rule("files.view and snapshot custody"), query crate::common::CollectionQuery, none, json Page<Snapshot>, 200,
+    EnvironmentSnapshotList: GET "/environments/{id}/snapshots", Rule("files.view and snapshot custody"), query PageQuery, none, json Page<Snapshot>, 200,
         operation Op::facets(&[Facet::required(Read, &[Object(K::Environment)], Target::Path("id"))]);
     /// Starts taking a snapshot of a thread's directory as a job whose result names the snapshot.
     ThreadSnapshotCreate: POST "/threads/{id}/snapshots", Rule("files.manage on the thread's environment"), none, json ThreadSnapshotCreateBody, json SnapshotStartResponse, 202,

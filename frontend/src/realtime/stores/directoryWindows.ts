@@ -273,13 +273,6 @@ export class DirectoryWindows {
   }
   private start(dir: Directory): void {
     const install = this.id(), id = dir.id; dir.install = install;
-    if (dir.path.startsWith('/') || dir.path.startsWith('\\\\') || /^[a-z]:/i.test(dir.path) && (dir.path[2] === '/' || dir.path[2] === '\\')) {
-      dir.subscription = null;
-      dir.seq = null; dir.sealed = false;
-      dir.state = { ...dir.state, watch: undefined, watchError: null };
-      this.save(dir);
-      return;
-    }
     dir.seq = null; dir.sealed = false; dir.state = { ...dir.state, watch: 'connecting', watchError: null };
     dir.subscription = this.dependencies.subscribe(directoryFeed(dir.door, dir.path), {
       since: () => this.directory(id)?.seq ?? null, onFrame: (frame) => this.frame(id, install, frame),

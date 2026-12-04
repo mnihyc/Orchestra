@@ -6,13 +6,12 @@ import { ApiError } from '@/api/client';
 import { FileAttachment, FileChip } from '@/features/files/FileChip';
 import { FileDetails } from '@/features/files/FileDetails';
 import { FilePreview } from '@/features/files/FilePreview';
-import { Unavailable } from '@/features/files/Unavailable';
 import { blobSource, documentSource, sourceBytes, workspaceSource, type FilePreview as Preview } from '@/features/files/source';
 import { FileChip as ChatFileChip } from '@/features/chat/Attachments';
 import { AttachmentChips } from '@/features/composer/Attachments';
 import { MessageFiles } from '@/features/files/MessageFiles';
 import { useWorkbench } from '@/features/workbench/store';
-import { currentLocale, i18n, setLocale } from '@/i18n';
+import { i18n, setLocale } from '@/i18n';
 import { ContextMenu } from '@/ui/ContextMenu';
 import { show } from './support';
 
@@ -184,7 +183,7 @@ it('shows a ready archive count as its preview without an unavailable warning', 
   show(<FileAttachment source={blobSource('chat', 'chat', HASH, 'source.zip', 128, 'application/zip')} />);
   await userEvent.click(screen.getByRole('link', { name: 'source.zip' }));
   reveal();
-  expect(await screen.findByText('Entries: 3')).toBeInTheDocument();
+  expect(await screen.findByText('3 entries')).toBeInTheDocument();
   expect(screen.queryByText('Preview unavailable')).not.toBeInTheDocument();
 });
 
@@ -294,21 +293,6 @@ it('keeps a file row selection modifier and makes its native menu only when open
   await userEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
   expect(action).toHaveBeenCalledOnce();
   expect(calls.request).not.toHaveBeenCalled();
-});
-
-
-it.each(['en', 'zh-CN'] as const)('says a relayed file needs its source online without promising an older copy in %s', async (language) => {
-  const before = currentLocale();
-  try {
-    await setLocale(language);
-    show(<Unavailable reason="offline" />);
-    expect(screen.getByText(language === 'en'
-      ? 'Its environment is offline; this file is read directly from that environment.'
-      : '环境已离线；此文件直接从该环境读取。')).toBeVisible();
-    expect(screen.queryByText(i18n.t('files.unavailable.offlineHint'))).not.toBeInTheDocument();
-  } finally {
-    await setLocale(before);
-  }
 });
 
 for (const locale of ['en', 'zh-CN'] as const) it(`keeps the observed manifest time distinct from a file whose bytes need its machine in ${locale}`, async () => {

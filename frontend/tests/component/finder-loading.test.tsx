@@ -17,8 +17,7 @@ import { i18n, setLocale } from '@/i18n';
 import { SHIPPED_CHOICES } from '@/shell/keyActions';
 import { setKeyChoices } from '@/shell/keys';
 import { Shell } from '@/shell/Shell';
-import { FINDER_IDLE_MS, ShellControls } from '@/shell/ShellControls';
-import { mark } from '@/lib/marks';
+import { ShellControls } from '@/shell/ShellControls';
 import { ScreenLoading } from '@/shell/ScreenLoading';
 import { clearSelectedOrg } from '@/shell/org';
 import { clearScreenHeading } from '@/shell/screen';
@@ -37,7 +36,7 @@ vi.mock('@/features/topic/Topic', async () => {
   const { topicQuery } = await import('@/api/nodes');
   return { Topic: ({ topicId }: { topicId: string }) => { const query = useQuery(topicQuery(topicId)); return query.data === undefined ? <p aria-busy>Topic is loading</p> : <p data-testid="native-topic-body">{query.data.name}</p>; } };
 });
-const chunks = vi.hoisted(() => ({ wait: null as Promise<void> | null, fail: false, generation: 0, loaded: 0 }));
+const chunks = vi.hoisted(() => ({ wait: null as Promise<void> | null, fail: false, generation: 0 }));
 vi.mock('@/features/files/lazy', async (loadOriginal) => {
   const original = await loadOriginal<typeof LazyModule>();
   return { ...original, lazyPart: <Props extends object>(load: () => Promise<{ default: ComponentType<Props> }>) => {
@@ -47,7 +46,6 @@ vi.mock('@/features/files/lazy', async (loadOriginal) => {
       if (Body === undefined || generation !== chunks.generation) {
         generation = chunks.generation;
         Body = original.lazyPart(async () => {
-          chunks.loaded += 1;
           if (chunks.wait !== null) await chunks.wait;
           if (chunks.fail) throw new Error('The requested chunk did not arrive.');
           return load();
@@ -70,7 +68,7 @@ const help = useHelpState.getState();
 const caches: QueryClient[] = [];
 beforeEach(() => {
   clearSelectedOrg(); clearScreenHeading();
-  chunks.wait = null; chunks.fail = false; chunks.generation += 1; chunks.loaded = 0;
+  chunks.wait = null; chunks.fail = false; chunks.generation += 1;
   scheduledReads.advance();
   calls.admitted.mockReset().mockResolvedValue(undefined);
   calls.get.mockReset();
@@ -100,24 +98,6 @@ function draw(keys?: { single_key: boolean; bindings: { finder: string | null } 
   const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/'] }), defaultPendingMs: 0, defaultPendingMinMs: 0 });
   return show(<StrictMode><QueryClientProvider client={cache}><RouterProvider router={router} /></QueryClientProvider></StrictMode>);
 }
-
-it('leaves speculative Find code unfetched until first content is ready', async () => {
-  vi.useFakeTimers();
-  mark('start/script');
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } }); caches.push(cache);
-  const view = show(<ShellControls><p>First content is still pending</p></ShellControls>, cache);
-  try {
-    await act(() => vi.advanceTimersByTimeAsync(FINDER_IDLE_MS + 1));
-    expect(chunks.loaded).toBe(0);
-    await act(async () => {
-      const state = client.session.getState();
-      mark('page/content', { user: state.userId ?? '', reader: String(state.readerVersion ?? 0), outcome: 'ready' });
-      await Promise.resolve();
-    });
-    await act(() => vi.advanceTimersByTimeAsync(FINDER_IDLE_MS + 1));
-    expect(chunks.loaded).toBeGreaterThan(0);
-  } finally { view.unmount(); vi.clearAllTimers(); vi.useRealTimers(); }
-});
 
 it('shows an addressed topic from its native read while the shell bootstrap is still held', { timeout: 30_000 }, async () => {
   const world = new World(), person = world.people.get('ada');

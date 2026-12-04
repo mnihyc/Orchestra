@@ -22,7 +22,7 @@ vi.mock('@/api/settings', async (load) => ({ ...await load<typeof SettingsApi>()
 vi.mock('@/api/resources', async (load) => ({ ...await load<typeof ResourcesApi>(), providerQuery: (id: string) => ({ queryKey: ['parameter-provider', id], queryFn: () => Promise.resolve({ ...detailUnitProvider, id, agent: null, kind: 'api', protocols: ['openai-responses'] }) }), agentQuery: (id: string) => ({ queryKey: ['parameter-agent', id], queryFn: () => Promise.resolve({ ...detailAgent, id, descriptor: state.descriptor }) }), providerModelsQuery: (id: string) => ({ queryKey: ['agent-model-models', id], queryFn: () => Promise.resolve(state.models) }) }));
 
 const target = { kind: 'node', id: 'org' } as const;
-const models = [{ id: 'm1', model_name: 'fast-1', display_name: 'Fast model', parameters: {}, enabled: true }, { id: 'm2', model_name: 'slow-1', display_name: 'Slow model', parameters: {}, enabled: false }] as unknown as ProviderModel[];
+const models = [{ id: 'm1', model_name: 'fast-1', display_name: 'Fast model', enabled: true }, { id: 'm2', model_name: 'slow-1', display_name: 'Slow model', enabled: false }] as unknown as ProviderModel[];
 
 function draw(value: string, changed = vi.fn()) {
   show(<AgentModelChoice shape={{ type: 'text', maxLength: null, pattern: null }} label="Model" value={value} target={target} onChange={changed} />);

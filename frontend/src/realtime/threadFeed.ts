@@ -1,6 +1,5 @@
 /** History-scoped thread feed without the application's global socket or visual hooks. */
 import { isCompleteThread } from '@/api/cache';
-import { readStopping } from '@/lib/threadStopping';
 import { client } from '@/api/client';
 import { fetchThreadSync } from '@/api/threads';
 import { captureThreadRead, isCurrentThreadRead, stampThreadRows, threadReadSelector } from '@/api/threadRead';
@@ -103,10 +102,7 @@ export function createThreadReadFeed(threadId: ThreadReadTarget, hooks: ThreadRe
         threadWriter.delta(threadId, {
           item_id: frame.item_id, field: frame.field, offset: frame.offset, len: frame.len, data: frame.data,
         }, delivered);
-      } else if (frame.op === 'event') {
-        const stopping = readStopping(frame.data);
-        if (stopping !== null) threadWriter.stopping(threadId, stopping, delivered);
-      } else threadWriter.presence(threadId, frame.users);
+      } else if (frame.op === 'presence') threadWriter.presence(threadId, frame.users);
     },
   };
 }

@@ -1257,8 +1257,10 @@ async fn prepare_tree(
     text_copy: Option<&super::TextCopy>,
 ) -> Result<PreparedTree, Error> {
     prepare::validate(request)?;
-    if !request.command.fits_deletion_plan(deletion_plan.is_some()) {
-        return Err(Error::Invalid(crate::document_tree::DELETION_PLAN_MISFIT));
+    if matches!(request.command, Command::Delete | Command::MoveOut) != deletion_plan.is_some() {
+        return Err(Error::Invalid(
+            "deletion and Move to another org require their complete native deletion plan",
+        ));
     }
     let sources = sources::prepare_with_copy(conn, actor, request, text_copy).await?;
     sources::check_association(conn, actor, &sources).await?;
@@ -1431,7 +1433,7 @@ fn finish_tree_checked<'a, 'check: 'a>(
         ))?;
         let changed = reread(conn, &items).await?;
         let until = if matches!(request.command, Command::Delete | Command::MoveOut) {
-            Some(prepare::deadline(now, options))
+            Some(prepare::deadline(now, options)?)
         } else {
             None
         };
@@ -1580,8 +1582,10 @@ async fn execute_inner(
     text_copy: Option<&super::TextCopy>,
 ) -> Result<Receipt, Error> {
     prepare::validate(request)?;
-    if !request.command.fits_deletion_plan(deletion_plan.is_some()) {
-        return Err(Error::Invalid(crate::document_tree::DELETION_PLAN_MISFIT));
+    if matches!(request.command, Command::Delete | Command::MoveOut) != deletion_plan.is_some() {
+        return Err(Error::Invalid(
+            "deletion and Move to another org require their complete native deletion plan",
+        ));
     }
     let sources = sources::prepare_with_copy(&mut *tx, actor, request, text_copy).await?;
     let prepared =

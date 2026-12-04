@@ -43,8 +43,6 @@ it('keeps name rows, table rows and full resource views separate in the native i
   }
   for (const row of read({ resource_rows: 'true' })) {
     expect(row.resource).toBeUndefined();
-    const resource=row.resource_row;
-    if(resource?.kind === 'pool') expect(resource.value.id).toBe(row.id);
-    else expect(resource?.value.list_row).toBe(true);
+    expect(row.resource_row?.value.list_row).toBe(true);
   }
 });

@@ -362,26 +362,21 @@ async fn interrupt(ctx: Ctx, (): (), body: ThreadInterruptBody) -> ApiResult<Thr
 
 /// What a Stop is answered with: stopping until the program has stopped, stopped when nothing is left to wait for.
 fn stop_answer(stopped: orch_engine::turns::Stopped) -> ThreadStop {
-    let state = if stopped.stopping.as_ref().is_some_and(|state| state.pending) {
-        StopState::Stopping
-    } else {
-        match &stopped.turn {
-            Some(turn)
-                if matches!(
-                    turn.state,
-                    orch_api_contract::threads::TurnState::Starting
-                        | orch_api_contract::threads::TurnState::Running
-                ) =>
-            {
-                StopState::Stopping
-            }
-            Some(_) => StopState::Stopped,
-            None if stopped.applied => StopState::Stopped,
-            None => StopState::Stopping,
+    let state = match &stopped.turn {
+        Some(turn)
+            if matches!(
+                turn.state,
+                orch_api_contract::threads::TurnState::Starting
+                    | orch_api_contract::threads::TurnState::Running
+            ) =>
+        {
+            StopState::Stopping
         }
+        Some(_) => StopState::Stopped,
+        None if stopped.applied => StopState::Stopped,
+        None => StopState::Stopping,
     };
     ThreadStop {
-        stopping: stopped.stopping,
         state,
         requested_at: Time::new(stopped.since),
         turn: stopped.turn,

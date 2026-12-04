@@ -19,7 +19,6 @@ import { formatBytes } from '@/lib/format';
 import { isComposing } from '@/lib/shortcuts';
 import { type DirectoryState, type DirectoryWindow, directoryKey } from '@/realtime/stores/environment';
 import { DirectoryPager } from './DirectoryPager';
-import { entryReadProblem } from './indexWords';
 import { readWorkspaceDrag, workspaceDrag } from './drag';
 import { toast } from '@/ui/Toast';
 import { ContextEntries, ContextMenu } from '@/ui/ContextMenu';
@@ -317,7 +316,7 @@ export function FileTree({ door, directories: dirs, onNavigate, root, label, exp
           done(); return;
         }
         if (entry.type === 'dir') onExpandedChange(entry.path, !row.expanded);
-        else if (entryReadProblem(t, entry.type) === undefined) onOpen(entry, false);
+        else onOpen(entry, false);
         done();
         return;
       case ' ':
@@ -480,11 +479,10 @@ const TreeRow = memo(function TreeRow({ row, door, tabbable, isSelected, selecte
   }
 
   const entry = row.entry;
-  const problem = entryReadProblem(t, entry.type);
   const isDir = entry.type === 'dir';
   const Icon = isDir ? (row.expanded ? FolderOpen : Folder) : entry.type === 'symlink' ? FileSymlink : FileIcon;
   // In a cached view the files Orch keeps a copy of are the ones that can still be opened.
-  const contentState = row.cachedView && !isDir && problem === undefined;
+  const contentState = row.cachedView && !isDir;
 
   const click = (event: MouseEvent<HTMLElement>) => {
     onFocused(entry.path);
@@ -493,7 +491,7 @@ const TreeRow = memo(function TreeRow({ row, door, tabbable, isSelected, selecte
     else {
       onSelect(entry, 'single', rows);
       if (isDir) onExpandedChange(entry.path, !row.expanded);
-      else if (problem === undefined) onOpen(entry, false);
+      else onOpen(entry, false);
     }
   };
 
@@ -508,7 +506,7 @@ const TreeRow = memo(function TreeRow({ row, door, tabbable, isSelected, selecte
       aria-setsize={row.setSize}
       aria-expanded={row.expandable ? row.expanded : undefined}
       aria-selected={isSelected}
-      title={problem === undefined ? [entry.path, isDir ? '' : formatBytes(entry.size, format.locale), formatDateTime(entry.mtime, format)].filter(Boolean).join(' · ') : [entry.path, problem].join(' · ')}
+      title={[entry.path, isDir ? '' : formatBytes(entry.size, format.locale), formatDateTime(entry.mtime, format)].filter(Boolean).join(' · ')}
       tabIndex={tabbable ? 0 : -1}
       style={indent}
       draggable
@@ -543,7 +541,7 @@ const TreeRow = memo(function TreeRow({ row, door, tabbable, isSelected, selecte
       onContextMenu={() => { onFocused(entry.path); if (!isSelected) onSelect(entry, 'single', rows); }}
       onClick={click}
       onDoubleClick={() => {
-        if (!isDir && problem === undefined) onOpen(entry, true);
+        if (!isDir) onOpen(entry, true);
       }}
       className={cx(
         'group/row focus-inset relative flex h-full cursor-default items-center gap-1 pr-1 text-base select-none',
@@ -554,10 +552,9 @@ const TreeRow = memo(function TreeRow({ row, door, tabbable, isSelected, selecte
       <span aria-hidden className={cx('flex size-4 shrink-0 items-center justify-center rounded-sm text-text-subtle', !row.expandable && 'invisible')}>
         <ChevronRight className={cx('transition-transform', row.expanded && 'rotate-90')} />
       </span>
-      {problem !== undefined || isDir || entry.type === 'symlink' ? <><Icon className={cx('shrink-0', isDir ? 'text-accent-text' : 'text-text-muted')} aria-hidden /><span data-user-content className="min-w-0 flex-1 truncate">{entry.name}</span></> :
+      {isDir || entry.type === 'symlink' ? <><Icon className={cx('shrink-0', isDir ? 'text-accent-text' : 'text-text-muted')} aria-hidden /><span data-user-content className="min-w-0 flex-1 truncate">{entry.name}</span></> :
         <span className="flex min-w-0 flex-1 items-center"><FileChip source={{ ...workspaceSource(door, entry.path, entry.name, entry.size, row.mount ?? undefined), updatedAt: entry.mtime, facts: row.facts, ...(row.cachedView ? { observation: { cached: entry.cached, at: row.asOf ?? null } } : {}) }} presentation={{ place: 'compact' }} bare onOpen={click} menuEntries={() => menuFor(entry, selected.has(entry.path) ? selected : new Set([entry.path]))} /></span>}
       {over && <span role="status" className="min-w-0 truncate text-sm text-text-muted">{t('uploads.target.move', { path: entry.path })}</span>}
-      {problem !== undefined && <span className="shrink-0 text-sm text-text-muted">{problem}</span>}
       {contentState && <StatusDot tone={entry.cached ? 'info' : 'idle'} label={t(entry.cached ? 'files.tree.cached' : 'files.tree.needsMachine')} showLabel className="shrink-0 text-sm text-text-muted" />}
       <MenuButton entry={entry} menuFor={menuFor} selected={selected} />
     </div>

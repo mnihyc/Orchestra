@@ -37,7 +37,7 @@ export function DeliveryControl({ state, stop, mayDrive, empty, tooLong, attachm
     });
   if (onSchedule !== undefined) entries.push({ type: 'separator', id: 'before-schedule' }, { id: 'send-later', label: t('sendLater.title'), icon: <CalendarClock aria-hidden />, disabled: scheduleUnavailable ?? unavailable, onSelect: onSchedule });
   // A thread that is starting and has no turn yet (it records the directory or writes the files first) is stopped too: the Stop is of the start.
-  if ((state.active || state.starting || stop.pending || stop.since !== null) && mayDrive) {
+  if ((state.active || state.starting) && mayDrive) {
     const disabled = !state.live || !stop.may;
     const reason = !state.live ? t('composer.reason.offline') : !stop.may ? t('composer.row.waitingForTurn') : undefined;
     return <Tooltip content={reason}><span className="inline-flex" tabIndex={disabled ? 0 : undefined}>

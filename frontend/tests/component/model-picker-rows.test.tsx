@@ -10,8 +10,6 @@ import type * as ModelsApi from '@/api/models';
 import type * as SettingsApi from '@/api/settings';
 import type * as ThreadsApi from '@/api/threads';
 import type * as StartApi from '@/api/start';
-import { client } from '@/api/client';
-import { modelHistoryKey } from '@/api/modelHistory';
 import { applyChanges, resourceChanges } from '@/api/acts';
 import { ViewCompactContext } from '@/features/workbench/Narrow';
 import { ModelEffort } from '@/features/composer/ModelEffort';
@@ -97,112 +95,6 @@ beforeEach(() => {
   server.write.mockImplementation((_id, key, body) => Promise.resolve(setting(key, body.value, (server.settings.get(key)?.own?.revision ?? 0) + 1)));
   server.choices.mockResolvedValue(undefined);
 });
-
-it.each(['en', 'zh-CN'] as const)('offers agent models without embedding, image, transcription or reranking entries in %s', async (locale) => {
-  await setLocale(locale);
-  const models: ModelOption[] = (['generation', 'embedding', 'image_generation', 'transcription', 'speech_generation', 'rerank', 'decision'] as const).map((purpose) => ({
-    ...options[0]!, model_name: `local-${purpose}`, display_name: `Local ${purpose}`,
-    parameters: { ...options[0]!.parameters, ...{ purposes: [purpose] } },
-  }));
-  serve(models, {}, models[0]!.model_name, null);
-  server.binding = bindingOptions({ providers: [bindingProvider(native.binding!.provider.id, { models })] });
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  cache.setQueryData(['thread-parameters', native.id], server.parameters.get(native.id));
-  cache.setQueryData(['settings', native.id], [...server.settings.values()]);
-  const user = userEvent.setup(), view = show(<ModelEffort thread={native} />, cache);
-  try {
-    await user.click(await screen.findByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('composer.model.chip'), value: 'Local generation' }) }));
-    const menu = await screen.findByRole('menu', { name: i18n.t('composer.model.chip') });
-    await waitFor(() => expect(within(menu).getAllByRole('menuitemradio')).toHaveLength(1));
-    expect(within(menu).getByRole('menuitemradio', { name: 'Local generation', checked: true })).toBeEnabled();
-    expect(server.choices).not.toHaveBeenCalled();
-  } finally { view.unmount(); cache.clear(); }
-});
-
-it.each(['en', 'zh-CN'] as const)('offers named chat models and marks only an unrecognized model as unknown in %s', async (locale) => {
-  await setLocale(locale);
-  const models = ['anthropic/claude-haiku-5.5', 'text-embedding-3-small', 'lab/my-reranker', 'lab/unclassified'].map((model_name) => ({
-    ...options[0]!, model_name, display_name: model_name, parameters: {},
-  }));
-  const current = models[0]!.model_name;
-  serve(models, {}, current, null);
-  server.binding = bindingOptions({ providers: [bindingProvider(native.binding!.provider.id, { models })] });
-  show(<ModelEffort thread={native} open="model" />);
-  const menu = within(await screen.findByRole('menu', { name: i18n.t('composer.model.chip') }));
-  const unknown = await menu.findByRole('menuitemradio', { name: 'lab/unclassified' });
-  expect(menu.getAllByRole('menuitemradio')).toHaveLength(2);
-  expect(menu.getByRole('menuitemradio', { name: current })).not.toHaveTextContent(i18n.t('modelPicker.purposeUnknown'));
-  expect(unknown).toHaveTextContent(i18n.t('modelPicker.purposeUnknown'));
-});
-
-it.each(['en', 'zh-CN'] as const)('opens personal recent models first and filters a short list from the first key in %s', async (locale) => {
-  await setLocale(locale);
-  const previous = client.session.getState();
-  client.session.setState({ status: 'signed_in', userId: native.owner.id });
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  cache.setQueryDefaults(modelHistoryKey(native.owner.id), { staleTime: Infinity });
-  cache.setQueryData(['thread-parameters', native.id], server.parameters.get(native.id));
-  cache.setQueryData(['settings', native.id], [...server.settings.values()]);
-  cache.setQueryData(modelHistoryKey(native.owner.id), { recent_count: 2, recent: [
-    { provider_id: native.binding!.provider.id, model_name: 'charlie-routing' },
-    { provider_id: native.binding!.provider.id, model_name: 'bravo-routing' },
-    { provider_id: native.binding!.provider.id, model_name: 'alpha-routing' },
-  ] });
-  const user = userEvent.setup(), view = show(<ModelEffort thread={native} />, cache);
-  try {
-    const trigger = await screen.findByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('composer.model.chip'), value: 'Alpha' }) });
-    await user.click(trigger);
-    const menu = await screen.findByRole('menu', { name: i18n.t('composer.model.chip') });
-    expect(within(menu).getAllByRole('menuitemradio')).toEqual(['Charlie', 'Bravo', 'Alpha'].map((name) => within(menu).getByRole('menuitemradio', { name: new RegExp(`^${name}\\b`) })));
-    expect(within(menu).getByRole('menuitemradio', { name: 'Alpha', checked: true })).toHaveFocus();
-    expect(screen.getByText(i18n.t('modelPicker.recent'), { exact: true })).toBeVisible();
-    await user.keyboard('br');
-    const search = screen.getByRole('textbox', { name: i18n.t('composer.model.find') });
-    expect(search).toHaveValue('br');
-    expect(search).toHaveFocus();
-    expect(within(menu).getAllByRole('menuitemradio')).toEqual([within(menu).getByRole('menuitemradio', { name: /^Bravo\b/ })]);
-    expect(server.choices).not.toHaveBeenCalled();
-    await user.keyboard('{Escape}');
-    expect(trigger).toHaveFocus();
-  } finally { view.unmount(); cache.clear(); client.session.setState(previous); }
-});
-
-for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) for (const width of [1440, 400]) for (const single of [true, false]) {
-  it(`keeps model help beside its subject without a lone footer for ${single ? 'one model' : 'several models'} at ${width} in ${locale}/${theme}`, async () => {
-    await setLocale(locale); document.documentElement.setAttribute('data-theme', theme);
-    const previousWidth = window.innerWidth;
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
-    try {
-      const models = single ? [{ ...options[0]!, parameters: {} }] : options;
-      serve(models, {}, 'alpha-routing', single ? null : 'high');
-      server.binding = bindingOptions({ providers: [bindingProvider(native.binding!.provider.id, { models })] });
-      const user = userEvent.setup();
-      const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      cache.setQueryData(['thread-parameters', native.id], server.parameters.get(native.id));
-      cache.setQueryData(['settings', native.id], [...server.settings.values()]);
-      show(<ViewCompactContext value={width === 400}><ModelEffort thread={native} /></ViewCompactContext>, cache);
-      await user.click(await screen.findByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('composer.model.chip'), value: 'Alpha' }) }));
-      const picker = await screen.findByRole('dialog', { name: i18n.t('composer.model.chip') });
-      const menu = await within(picker).findByRole('menu', { name: i18n.t('composer.model.chip') });
-      expect(within(menu).getAllByRole('menuitemradio')).toHaveLength(models.length);
-      expect(within(menu).getByRole('menuitemradio', { name: 'Alpha', checked: true })).toHaveFocus();
-      const help = within(picker).getByRole('button', { name: i18n.t('help.hint.label', { term: i18n.t(single ? 'helpGroups.model' : 'helpGroups.modelAndEffort') }) });
-      const subject = within(picker).getByText(i18n.t('composer.model.chip'), { exact: true });
-      const row = subject.parentElement;
-      if (row === null) throw new Error('The model subject needs its row');
-      expect(row).toContainElement(help);
-      expect(row).toHaveClass('min-w-0');
-      expect(menu.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
-      expect(picker.querySelector('span.flex.justify-end')).toBeNull();
-      await user.click(help);
-      expect(await screen.findByText(i18n.t('helpGroups.visibleSettings'))).toBeVisible();
-      await user.keyboard('{Escape}');
-      await waitFor(() => expect(help).toHaveFocus());
-      expect(menu).toBeVisible();
-      expect(server.write).not.toHaveBeenCalled(); expect(server.choices).not.toHaveBeenCalled();
-    } finally { Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth }); }
-  });
-}
 
 it('updates an already open thread model list when another person enables a model', async () => {
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -296,7 +188,7 @@ it('renders a hundred models separately from six efforts and searches the model 
   expect(screen.queryByRole('textbox', { name: i18n.t('composer.model.find') })).not.toBeInTheDocument();
 });
 
-it('writes an explicit effort alone and a model choice as one act without rewriting unchanged effort', async () => {
+it('writes the effort alone when an effort is chosen, and the model with the effort it keeps when a model is', async () => {
   const user = userEvent.setup();
   const view = show(<ModelEffort thread={native} open="effort" />);
   await choose(user, effortDisplayName('low', i18n.t));
@@ -306,13 +198,15 @@ it('writes an explicit effort alone and a model choice as one act without rewrit
   view.rerender(<ModelEffort thread={native} open="model" />);
   // Charlie takes the effort the thread is on, so the thread keeps it.
   await choose(user, 'Charlie');
-  await waitFor(() => expect(server.write).toHaveBeenCalledExactlyOnceWith(native.id, 'agent.model', { value: 'charlie-routing', expected_revision: 3 }));
+  await waitFor(() => expect(server.write).toHaveBeenCalledTimes(2));
+  expect(server.write).toHaveBeenNthCalledWith(1, native.id, 'agent.model', { value: 'charlie-routing', expected_revision: 3 });
+  expect(server.write).toHaveBeenNthCalledWith(2, native.id, 'agent.effort', { value: 'high', expected_revision: 7 });
   server.write.mockClear();
   // Bravo lists none, and gets none.
   view.rerender(<ModelEffort thread={native} open="model" />);
   await choose(user, 'Bravo');
   await waitFor(() => expect(server.write).toHaveBeenCalledTimes(1));
-  expect(server.write).toHaveBeenCalledWith(native.id, 'agent.model', { value: 'bravo-routing', expected_revision: 3, model_choice: { effort: { value: null, expected_revision: 7 } } });
+  expect(server.write).toHaveBeenCalledWith(native.id, 'agent.model', { value: 'bravo-routing', expected_revision: 3 });
 });
 
 it('lets a person change writable effort when the inherited model is locked', async () => {
@@ -343,7 +237,9 @@ it('moves focus through the list without choosing, and chooses with the space ba
   await user.keyboard('{ArrowUp}'); expect(charlie).toHaveFocus();
   expect(server.write).not.toHaveBeenCalled();
   await user.keyboard(' ');
-  await waitFor(() => expect(server.write).toHaveBeenCalledExactlyOnceWith(native.id, 'agent.model', { value: 'charlie-routing', expected_revision: 3 }));
+  await waitFor(() => expect(server.write).toHaveBeenCalledTimes(2));
+  expect(server.write).toHaveBeenNthCalledWith(1, native.id, 'agent.model', { value: 'charlie-routing', expected_revision: 3 });
+  expect(server.write).toHaveBeenNthCalledWith(2, native.id, 'agent.effort', { value: 'high', expected_revision: 7 });
   expect(server.choices).not.toHaveBeenCalled();
 });
 
@@ -444,7 +340,6 @@ for (const locale of ['en', 'zh-CN'] as const) it(`shows the single access progr
   show(<ModelEffort thread={native} />);
   const control = await screen.findByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('composer.model.access.title'), value: i18n.t('composer.model.access.names.daybreakBlue') }) });
   expect(control).toBeDisabled();
-  expect(control).toHaveTextContent(i18n.t('composer.chip.value', { what: i18n.t('composer.model.access.title'), value: i18n.t('composer.model.access.names.daybreakBlue') }));
   expect(control).toHaveAttribute('aria-description', i18n.t('providerOptions.fixedByProvider'));
   await user.click(control);
   expect(server.choices).not.toHaveBeenCalled();
@@ -512,70 +407,6 @@ it('shows the current compact chips before reading settings and expands choices 
     });
     expect(await screen.findByText('Bravo', { exact: true })).toBeVisible();
   } finally { view.unmount(); cache.clear(); }
-});
-
-it('puts a changed effort and incompatible option cleanup in the same guarded model request', async () => {
-  const user = userEvent.setup();
-  const next = { ...options[2]!, parameters: { efforts: ['low'], default_effort: 'low' } };
-  const fast = { ...options[0]!, parameters: { ...options[0]!.parameters, service_tiers: [{ id: 'fast', label: 'Fast' }] } };
-  serve([fast, next], { parameters: [{ key: 'service_tier', def: speedParameter, apply: 'next_turn', writable: true, locked_by: null,
-    source: { scope: 'thread', node: null }, value: 'fast' }] });
-  server.settings.set('agent.params', setting('agent.params', { service_tier: 'fast' }, 9));
-  show(<ModelEffort thread={native} open="model" />);
-  await choose(user, 'Charlie');
-  await waitFor(() => expect(server.write).toHaveBeenCalledExactlyOnceWith(native.id, 'agent.model', {
-    value: 'charlie-routing', expected_revision: 3, model_choice: {
-      effort: { value: 'low', expected_revision: 7 }, params: { value: {}, expected_revision: 9 },
-    },
-  }));
-  expect(server.choices).not.toHaveBeenCalled();
-});
-
-it('keeps an unchanged independently locked effort when choosing another supported model', async () => {
-  const effort = server.settings.get('agent.effort')!;
-  server.settings.set('agent.effort', { ...effort, writable: false, locked_by: { scope: 'topic', node: null } });
-  const data = server.parameters.get(native.id)!;
-  serve(options, { ...data, effort: { ...data.effort, writable: false } });
-  show(<ModelEffort thread={native} open="model" />);
-  await choose(userEvent.setup(), 'Charlie');
-  await waitFor(() => expect(server.write).toHaveBeenCalledExactlyOnceWith(native.id, 'agent.model', { value: 'charlie-routing', expected_revision: 3 }));
-});
-
-it.each(['en', 'zh-CN'] as const)('keeps the active failover distinct from the configured model and uses only the served return state in %s', async (locale) => {
-  await setLocale(locale);
-  if (native.binding === null) throw new Error('A bound model supplies its admitted route');
-  const route = { configured: { provider_id: native.binding.provider.id, model: 'alpha-routing', display_name: 'Alpha' },
-    original: { provider_id: native.binding.provider.id, model: 'alpha-routing', display_name: 'Alpha' },
-    active_override: { provider_id: native.binding.provider.id, model: 'backup-routing', display_name: 'Backup' },
-    return_policy: 'next_turn', return_state: 'when_ready' as const, observed_at: '2026-11-15T00:00:00Z' };
-  const bound = Object.assign({ ...native.binding }, { call_route: route });
-  const view = show(<ModelEffort thread={{ ...native, binding: bound }} open="model" />);
-  const facts = await waitFor(() => {
-    const value = document.querySelector('[data-fact-group="call-route"]');
-    if (value === null) throw new Error('The existing model picker owns its route facts');
-    return value;
-  });
-  expect(facts).toHaveTextContent('Alpha'); expect(facts).toHaveTextContent('Backup');
-  expect(facts).toHaveTextContent(i18n.t('composer.callRoute.whenReady'));
-  view.rerender(<ModelEffort thread={{ ...native, binding: { ...bound, call_route: { ...route, return_policy: 'stay', return_state: 'stay_on_failover' } } }} open="model" />);
-  expect(facts).toHaveTextContent(i18n.t('composer.callRoute.stay'));
-  expect(facts).not.toHaveTextContent(i18n.t('composer.callRoute.returning'));
-  view.rerender(<ModelEffort thread={{ ...native, binding: { ...bound, call_route: { ...route, configured: null, original: null, return_state: 'unreported' } } }} open="model" />);
-  expect(facts).toHaveTextContent(i18n.t('factDisclosure.notReported'));
-  expect(server.write).not.toHaveBeenCalled();
-});
-
-it.each(['en', 'zh-CN'] as const)('shows the paid speed fixed by the provider even without an alternative in %s', async (locale) => {
-  await setLocale(locale);
-  const fast = { ...options[0]!, parameters: { ...options[0]!.parameters, service_tiers: [{ id: 'fast', label: 'Fast' }], default_service_tier: 'fast' } };
-  serve([fast], { parameters: [{ key: 'service_tier', value: 'fast', writable: false, locked_by: null, apply: 'next_turn', source: { scope: 'default', node: null },
-    def: { ...speedParameter, provider_constraint: { const: 'fast' }, resolved_options: [{ value: 'fast', label: 'Fast' }], resolved_default: 'fast', allows_none: false } }] });
-  show(<ModelEffort thread={native} />);
-  const control = await screen.findByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('composer.model.speed.title'), value: 'Fast' }) });
-  expect(control).toBeVisible(); expect(control).toBeDisabled();
-  expect(control).toHaveAccessibleDescription(i18n.t('providerOptions.fixedByProvider'));
-  await userEvent.click(control);
-  expect(server.choices).not.toHaveBeenCalled(); expect(server.write).not.toHaveBeenCalled();
 });
 
 for (const failed of ['parameters', 'settings'] as const) for (const recovery of ['retry', 'return'] as const) {

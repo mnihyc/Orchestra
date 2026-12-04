@@ -1,5 +1,5 @@
 /** Every member's kept-resource rows retain their own accessible heading in a batch. */
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as EnvironmentsApi from '@/api/environments';
@@ -12,9 +12,7 @@ import { detailEnvironment } from './resource-detail-fixtures';
 import { resourcePlan } from './plan-resource-fixtures';
 import { MODEL_ESTIMATE } from '../doubles/fixtures';
 import { planProvider } from '../unit/provider-plan-fixtures';
-import { show, skipOverflowFallback } from './support';
-// Search and submitted identities use the shared picker; its browser cases cover overflow.
-skipOverflowFallback();
+import { show } from './support';
 const io = vi.hoisted(() => ({ plan: vi.fn<typeof ForksApi.planBatch>(), providers: [] as Provider[], models: [] as ProviderModel[] }));
 vi.mock('@/api/environments', async (load) => ({ ...await load<typeof EnvironmentsApi>(), environmentsQuery: () => ({ queryKey: ['kept-batch-environments'], queryFn: () => Promise.resolve([{ ...detailEnvironment, id: 'destination', name: 'Destination', access: { ...detailEnvironment.access, permissions: ['environment.manage'] } }]) }) }));
 vi.mock('@/api/resources', async (load) => ({ ...await load<typeof ResourcesApi>(), providersQuery: () => ({ queryKey: ['kept-batch-providers'], queryFn: () => Promise.resolve(io.providers) }), agentsQuery: () => ({ queryKey: ['kept-batch-agents'], queryFn: () => Promise.resolve([]) }), providerModelsQuery: (id: string) => ({ queryKey: ['kept-batch-models', id], queryFn: () => Promise.resolve(io.models) }) }));
@@ -37,12 +35,12 @@ it.each(['en', 'zh-CN'] as const)('finds the model and its reported effort for a
   await user.click(await screen.findByRole('option', { name: 'Team Pro' }));
   const picker = screen.getByRole('combobox', { name: i18n.t('change.runs.model') });
   await user.click(picker);
-  fireEvent.change(picker, {target:{value:'Batch model 11'}});
+  await user.type(picker, 'Batch model 11');
   expect(screen.queryByRole('option', { name: 'Batch model 10' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('option', { name: 'Batch model 11' }));
   const effort = screen.getByRole('combobox', { name: i18n.t('change.runs.effort') });
   await user.click(effort);
-  fireEvent.change(effort, {target:{value:'level-11'}});
+  await user.type(effort, 'level-11');
   await user.click(screen.getByRole('option', { name: 'level-11' }));
   await waitFor(() => expect(io.plan.mock.calls.some(([body]) => body.to?.model === 'model-11' && body.to.effort === 'level-11')).toBe(true));
 });

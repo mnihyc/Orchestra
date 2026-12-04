@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use orch_agent_contract::discovery::{McpDefinition, McpServerSpec};
-use orch_api_contract::processes::ProcessInfo;
+use orch_api_contract::processes::{ProcessInfo, ResourceSample};
 use orch_api_contract::workspace::{DirEntry, DirEntryKind, FileStat};
 use orch_driver_contract::runtime::{Resources, ToolRef};
 use orch_executor_contract::context::EnvironmentContext;
@@ -73,8 +73,6 @@ use crate::terminal::{Attachment, OpenSpec, Purpose, TerminalLinks, Terminals, f
 use crate::watch::{Change, WatchConfig, WatchMode, Watcher};
 
 mod directory_watches;
-mod file_access;
-use file_access::{FileAct, FileWalk};
 mod git_watches;
 mod retirement;
 
@@ -160,8 +158,6 @@ impl Default for Limits {
 /// What a machine's owner has switched on for work that comes from outside.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gates {
-    /// The machine's current ceiling, independent of the caller's named reach.
-    pub files_reach: orch_link_contract::policy::FileReach,
     /// Whether files may be written, renamed, copied and removed from Orch.
     pub remote_write: bool,
     /// Whether files that arrive with a message may be written under `.orch/`.
@@ -177,7 +173,6 @@ pub struct Gates {
 impl Gates {
     /// Everything on: a unit that Orch made, where nobody else's machine is at stake.
     pub const OPEN: Self = Self {
-        files_reach: orch_link_contract::policy::FileReach::Machine,
         remote_write: true,
         deliver_files: true,
         terminal: true,
@@ -187,7 +182,6 @@ impl Gates {
 
     /// Everything off: a person's machine as it is installed.
     pub const CLOSED: Self = Self {
-        files_reach: orch_link_contract::policy::FileReach::Machine,
         remote_write: false,
         deliver_files: false,
         terminal: false,
@@ -280,7 +274,7 @@ pub enum Report {
         processes: Vec<ProcessInfo>,
     },
     /// What the environment uses.
-    Stats(orch_link_contract::events::EnvironmentSample),
+    Stats(ResourceSample),
     /// A current scoped port measurement, carried only as a live report.
     Ports(orch_link_contract::ports::PortsSnapshot),
     /// A shell ended while nobody was attached to it.
@@ -388,8 +382,6 @@ pub struct ManagedPlaces {
 /// What a connector tells its environment host about itself and the machine.
 #[derive(Debug, Clone)]
 pub struct HostSettings {
-    /// The connector's live decision for this particular unverified native build.
-    pub platform_review: Option<u64>,
     /// The directory connector's independently proved native controllers.
     pub process_controls: orch_driver_contract::process_limits::ProcessControls,
     /// The connector's data directory, below which the host keeps what has to outlast a run.
@@ -437,7 +429,6 @@ impl HostSettings {
     #[must_use]
     pub fn connected(data_dir: PathBuf, roots: Vec<PathBuf>) -> Self {
         Self {
-            platform_review: None,
             process_controls: Default::default(),
             data_dir,
             limits: Limits::default(),
@@ -514,7 +505,7 @@ const PUBLISH_POLL: Duration = Duration::from_secs(1);
 const MANIFEST_DOWNLOAD_MAX_BYTES: usize = 512 * 1024 * 1024;
 
 /// What is remembered of an entry of a watched directory, to tell what changed.
-type Signature = (DirEntryKind, i64, i64, u32, Option<String>);
+type Signature = (crate::platform::Kind, i64, i64, u32, Option<String>);
 
 #[derive(Debug)]
 struct DirWatch {
@@ -529,8 +520,14 @@ struct DirWatch {
 }
 
 fn signature_of(entry: &DirEntry) -> Signature {
+    let kind = match entry.kind {
+        DirEntryKind::File => crate::platform::Kind::File,
+        DirEntryKind::Dir => crate::platform::Kind::Dir,
+        DirEntryKind::Symlink => crate::platform::Kind::Symlink,
+        DirEntryKind::Other => crate::platform::Kind::Other,
+    };
     (
-        entry.kind,
+        kind,
         entry.size,
         entry.mtime.unix_millis(),
         entry.mode,
@@ -561,7 +558,6 @@ pub struct DetachReservation {
 
 /// One attached environment.
 pub struct Environment {
-    platform_review: Option<u64>,
     id: Id,
     /// Reattach/rebase never reuses another attachment's directory metadata cursors.
     directory_attachment: Id,
@@ -574,8 +570,6 @@ pub struct Environment {
     /// only then.
     scanned: AtomicBool,
     mounts: Mounts,
-    data_directories: Vec<(u64, crate::platform::FileNumber)>,
-    _home_root: Option<Dir>,
     watcher: Mutex<Option<Watcher>>,
     /// Orders initial directory resets before subsequent native change batches.
     directory_reads: tokio::sync::Mutex<()>,
@@ -832,10 +826,6 @@ impl Environment {
             ),
         };
         EnvironmentContext {
-            reviewed_native_system: self.platform_review.is_some()
-                && settings
-                    .as_ref()
-                    .is_some_and(|s| s.platform_review == self.platform_review),
             process_launcher: self.processes.launcher(),
             environment_id: self.id,
             generation: facts.generation,
@@ -1481,21 +1471,17 @@ async fn put_bytes(sink: &dyn BlobSink, hash: Hash, bytes: Vec<u8>) -> Result<()
 // The host
 
 struct HostInner {
-    // Serialize review withdrawal with an attachment admitted by that review.
-    review_transition: tokio::sync::RwLock<()>,
     #[cfg(all(test, target_os = "linux"))]
     before_record_pin: Mutex<Option<Arc<recording_admission_tests::ReadGate>>>,
     settings: RwLock<HostSettings>,
     clock: Arc<dyn Clock>,
     reports: Reports,
     directory_pages: Arc<crate::directory_pages::DirectoryPages>,
-    relay_roots: Arc<crate::relay_roots::Roots>,
     blobs: Arc<dyn BlobSink>,
     gates: Arc<GateState>,
     executors: Vec<ExecutorFactory>,
     envs: Mutex<HashMap<Id, Arc<Environment>>>,
     retiring: Mutex<HashMap<Id, Arc<retirement::Finalizer>>>,
-    storage_locks: Arc<crate::storage_locks::StorageLocks>,
 }
 
 impl HostInner {
@@ -1539,46 +1525,25 @@ impl EnvHost {
             settings.data_dir.join(".orch-tmp-directory-pages"),
             Arc::clone(&clock),
         ));
-        let relay_roots = crate::relay_roots::Roots::new(
-            &settings.data_dir,
-            Arc::clone(&clock),
-            settings.limits.clone(),
-        );
         Self {
             inner: Arc::new(HostInner {
-                review_transition: tokio::sync::RwLock::new(()),
                 #[cfg(all(test, target_os = "linux"))]
                 before_record_pin: Mutex::new(None),
                 settings: RwLock::new(settings),
                 clock,
                 reports,
                 directory_pages,
-                relay_roots,
                 blobs,
                 gates,
                 executors,
                 envs: Mutex::new(HashMap::new()),
                 retiring: Mutex::new(HashMap::new()),
-                storage_locks: Arc::default(),
             }),
         }
     }
 
     /// The environment attached under `id`.
     pub fn environment(&self, id: Id) -> Result<Arc<Environment>> {
-        if !crate::RUNTIME_VERIFIED
-            && self
-                .inner
-                .settings
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .platform_review
-                .is_none()
-        {
-            return Err(HostError::Unsupported(
-                "the machine's native system requires confirmation".into(),
-            ));
-        }
         lock(&self.inner.envs)
             .get(&id)
             .cloned()
@@ -1589,66 +1554,6 @@ impl EnvHost {
     #[must_use]
     pub fn environments(&self) -> Vec<Arc<Environment>> {
         lock(&self.inner.envs).values().cloned().collect()
-    }
-
-    /// Mounted data remains occupied through the original attachment's actual native cleanup.
-    #[must_use]
-    pub fn mount_directory_in_use(&self, device: u64, inode: crate::platform::FileNumber) -> bool {
-        let environments = lock(&self.inner.envs);
-        let retiring = lock(&self.inner.retiring);
-        let identity = (device, inode);
-        environments
-            .values()
-            .any(|environment| environment.data_directories.contains(&identity))
-            || retiring
-                .values()
-                .any(|pending| pending.mount_directories.contains(&identity))
-    }
-
-    /// The same native storage fences used before an attachment publishes its opened roots.
-    #[must_use]
-    pub fn storage_locks(&self) -> Arc<crate::storage_locks::StorageLocks> {
-        Arc::clone(&self.inner.storage_locks)
-    }
-
-    /// Reconcile the current decision after taking the transition lock, including local file changes.
-    pub async fn review_system(&self, current: impl FnOnce() -> Option<u64> + Send) -> Result<()> {
-        if crate::RUNTIME_VERIFIED {
-            return Ok(());
-        }
-        let _transition = self.inner.review_transition.write().await;
-        let reviewed = current();
-        {
-            let mut settings = self
-                .inner
-                .settings
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            if reviewed.is_some() && settings.platform_review == reviewed {
-                return Ok(());
-            }
-            settings.platform_review = None;
-        }
-        let mut failure = None;
-        for env in self.environments() {
-            if let Err(error) = self
-                .env_detach(&EnvDetach {
-                    environment_id: env.id(),
-                })
-                .await
-            {
-                failure.get_or_insert(error);
-            }
-        }
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        self.inner
-            .settings
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .platform_review = reviewed;
-        Ok(())
     }
 
     /// Replaces what the machine's owner has switched on, as `machine.policy.set` does.
@@ -1673,18 +1578,6 @@ impl EnvHost {
         }
         for environment in self.environments() {
             environment.mcp.set_gates(mcp);
-            if gates.files_reach != orch_link_contract::policy::FileReach::Machine {
-                let environment = Arc::clone(&environment);
-                tokio::spawn(async move {
-                    let shells = environment.terminals.list();
-                    for shell in shells
-                        .into_iter()
-                        .filter(|shell| shell.purpose == Purpose::Shell && !shell.exited)
-                    {
-                        let _ = environment.terminals.close(shell.id).await;
-                    }
-                });
-            }
             let browsers = Arc::clone(&environment.browsers);
             let displays = Arc::clone(&environment.displays);
             tokio::spawn(async move {
@@ -1755,11 +1648,6 @@ impl EnvHost {
         body: &EnvAttach,
         secrets: &BTreeMap<String, String>,
     ) -> Result<EnvironmentFacts> {
-        let _review = if crate::RUNTIME_VERIFIED {
-            None
-        } else {
-            Some(self.inner.review_transition.read().await)
-        };
         retirement::require_room(&lock(&self.inner.retiring), body.environment_id)?;
         let settings = self.inner.settings();
         let previous = lock(&self.inner.envs).get(&body.environment_id).cloned();
@@ -1767,7 +1655,6 @@ impl EnvHost {
             environment,
             first_scan,
             lost_shells,
-            data_holds: _data_holds,
         } = attach(&self.inner, &settings, body, secrets, previous.as_ref()).await?;
         let (cleanup, start) = {
             let mut environments = lock(&self.inner.envs);
@@ -1966,11 +1853,6 @@ impl EnvHost {
     /// `fs.list`: lists a directory, and watches it when the command asks.
     pub async fn fs_list(&self, body: &FsList) -> Result<FsListResult> {
         let environment = self.environment(body.environment_id)?;
-        if body.prefix.is_some() && body.watch_id.is_some() {
-            return Err(HostError::Unsupported(
-                "a completion page is read on request rather than watched".to_owned(),
-            ));
-        }
         if body.watch_id.is_some() && body.mount.is_some() {
             return Err(HostError::Unsupported(
                 "a mount is listed when it is asked for and not watched".to_owned(),
@@ -1986,25 +1868,8 @@ impl EnvHost {
                 "a watch starts with a fresh snapshot, not an old continuation".to_owned(),
             ));
         }
-        let target = environment
-            .target(
-                body.access,
-                FileAct::View,
-                body.mount.as_deref(),
-                &body.path,
-                FileWalk::Through,
-            )
-            .await?;
-        let native_watch = body.mount.is_none()
-            && !Path::new(&body.path).is_absolute()
-            && target.files.root().root_path() == environment.files.root().root_path();
-        if body.watch_id.is_some() && !native_watch {
-            return Err(HostError::Unsupported(
-                "this native path is listed on request rather than watched".to_owned(),
-            ));
-        }
-        let files = target.files.clone();
-        let path = target.path.clone();
+        let files = environment.files_of(body.mount.as_deref())?.clone();
+        let path = files.parse(&body.path)?;
         let requested = body.page.as_ref();
         if requested
             .and_then(|page| page.generation)
@@ -2062,7 +1927,9 @@ impl EnvHost {
             None
         };
         let coverage = operation.admit(|| {
-            if native_watch && let Some(location) = location {
+            if body.mount.is_none()
+                && let Some(location) = location
+            {
                 match directory_watches::Capture::begin(Arc::clone(&environment), location) {
                     Ok(owner) => Ok(Some(owner as crate::directory_pages::Coverage)),
                     // Plain reads keep bounded observations when native coverage cannot be installed.
@@ -2083,26 +1950,18 @@ impl EnvHost {
         if registration.is_some() {
             directory_watch_tests::before_snapshot().await;
         }
-        let mut binding = target.binding(&environment, body.access, body.mount.clone());
-        binding.path = serde_json::json!([binding.path, body.prefix]).to_string();
+        let binding = crate::directory_pages::Binding {
+            environment: environment.id,
+            attachment: environment.directory_attachment,
+            generation: Some(environment.generation()),
+            mount: body.mount.clone(),
+            path: path.as_str().to_owned(),
+        };
         let cursor = requested.and_then(|page| page.cursor.as_deref());
         let limit = requested.and_then(|page| page.limit).unwrap_or(
             u32::try_from(environment.workspace_limits.directory_entries).unwrap_or(u32::MAX),
         );
-        let mut page = if let Some(prefix) = &body.prefix {
-            self.inner
-                .directory_pages
-                .read_prefixed_in(
-                    &operation,
-                    binding,
-                    files.clone(),
-                    path.clone(),
-                    cursor,
-                    limit,
-                    prefix,
-                )
-                .await?
-        } else if observe_only && cursor.is_none() {
+        let page = if observe_only && cursor.is_none() {
             self.inner
                 .directory_pages
                 .observe_first_in(&operation, binding, files.clone(), path.clone(), limit)
@@ -2143,7 +2002,7 @@ impl EnvHost {
             directory_watch_tests::before_snapshot().await;
         }
         page.validate()?;
-        if native_watch {
+        if body.mount.is_none() {
             environment.index.remember_page(&page.entries);
         }
         let mut facts = {
@@ -2153,15 +2012,12 @@ impl EnvHost {
                 .blocking(move || files.source_facts(&path, observed_at))
                 .await?
         };
-        if native_watch {
+        if body.mount.is_none() {
             facts.watch = lock(&environment.watcher)
                 .as_ref()
                 .map(|watcher| watcher.facts(page.revision.to_string()));
         }
         let observation = page.proof();
-        for entry in &mut page.entries {
-            entry.path = target.shown_path(&entry.path);
-        }
         let listing = crate::files::Listing {
             truncated: page.next_cursor.is_some(),
             entries: page.entries,
@@ -2238,199 +2094,35 @@ impl EnvHost {
     /// `fs.stat`: describes one file or directory.
     pub async fn fs_stat(&self, body: &FsStat) -> Result<FileStat> {
         let environment = self.environment(body.environment_id)?;
-        let target = environment
-            .target(
-                body.access,
-                FileAct::View,
-                body.mount.as_deref(),
-                &body.path,
-                FileWalk::Through,
-            )
-            .await?;
+        let files = environment.files_of(body.mount.as_deref())?.clone();
+        let path = files.parse(&body.path)?;
         let observed_at = self.inner.clock.time();
         blocking(move || {
-            let mut stat = target.stat()?;
-            stat.facts = target.files.source_facts(&target.path, observed_at).ok();
+            let mut stat = files.stat(&path)?;
+            // The original stat already enforces visibility, including the control file used to
+            // repair broken exclusions. Optional provenance must not take that repair act away.
+            stat.facts = files.source_facts(&path, observed_at).ok();
             Ok(stat)
         })
         .await
     }
 
-    /// `fs.fetch`: puts the currently admitted file version into the store.
+    /// `fs.fetch`: puts a file's content into the store unless the store holds it already.
     pub async fn fs_fetch(&self, body: &FsFetch, sink: &dyn BlobSink) -> Result<FsFetchResult> {
         let environment = self.environment(body.environment_id)?;
-        let target = environment
-            .target(
-                body.access,
-                FileAct::View,
-                body.mount.as_deref(),
-                &body.path,
-                FileWalk::Through,
-            )
-            .await?;
-        target
-            .files
-            .fetch(&target.path, body.expect, body.max_bytes, sink)
-            .await
+        let files = environment.files_of(body.mount.as_deref())?;
+        let path = files.parse(&body.path)?;
+        files.fetch(&path, body.expect, body.max_bytes, sink).await
     }
 
-    /// Runs native upload expiry maintenance, inspecting only each environment's own upload metadata.
-    pub async fn prune_file_relays(&self) {
-        if let Err(error) = self.inner.relay_roots.prune().await {
-            tracing::warn!(%error,"known native upload roots await cleanup");
-        }
-    }
-
-    /// Describes a transit file without moving any of its content to server storage.
-    pub async fn fs_relay_describe(
-        &self,
-        body: &orch_link_contract::commands::FsRelayDescribe,
-    ) -> Result<FsFetchResult> {
-        let environment = self.environment(body.environment_id)?;
-        let target = environment
-            .target(
-                body.access,
-                FileAct::View,
-                body.mount.as_deref(),
-                &body.path,
-                FileWalk::Through,
-            )
-            .await?;
-        target.files.relay_describe(&target.path).await
-    }
-
-    /// Sends the opened content version directly to the browser's ranged response.
-    pub async fn fs_relay_send(
-        &self,
-        body: &orch_link_contract::commands::FsRelaySend,
-        sink: &dyn crate::blobs::RelaySink,
-    ) -> Result<()> {
-        let environment = self.environment(body.environment_id)?;
-        let target = environment
-            .target(
-                body.access,
-                FileAct::View,
-                body.mount.as_deref(),
-                &body.path,
-                FileWalk::Through,
-            )
-            .await?;
-        target
-            .files
-            .relay_send(
-                &orch_link_contract::commands::FsRelaySend {
-                    path: target.path.to_string(),
-                    ..body.clone()
-                },
-                sink,
-            )
-            .await
-    }
-
-    /// Receives a browser upload into the destination's own resumable temporary file.
-    pub async fn fs_relay_receive(
-        &self,
-        body: &orch_link_contract::commands::FsRelayReceive,
-        source: &dyn crate::blobs::RelaySource,
-    ) -> Result<orch_link_contract::commands::FsRelayProgress> {
-        let environment = self.environment(body.environment_id)?;
-        self.inner.relay_roots.remember(&environment.files).await?;
-        environment
-            .files
-            .relay_receive(body, source, Arc::clone(&self.inner.clock))
-            .await
-    }
-
-    /// Verifies the complete private upload without extending a browser piece request.
-    pub async fn fs_relay_verify(
-        &self,
-        body: &orch_link_contract::commands::FsRelayVerify,
-    ) -> Result<orch_link_contract::commands::FsRelayVerified> {
-        let environment = self.environment(body.environment_id)?;
-        environment
-            .files
-            .relay_verify(
-                body.session_id,
-                &body.receive_path,
-                Arc::clone(&self.inner.clock),
-                body.retention_secs,
-            )
-            .await
-    }
-
-    /// Prepares a received file beside its chosen destination while other environment work continues.
-    pub async fn fs_relay_prepare(
-        &self,
-        body: &orch_link_contract::commands::FsRelayPrepare,
-    ) -> Result<()> {
-        let environment = self.environment(body.environment_id)?;
-        environment
-            .files
-            .relay_prepare(
-                body.session_id,
-                &body.receive_path,
-                &body.path,
-                Arc::clone(&self.inner.clock),
-                body.work.as_ref(),
-            )
-            .await
-    }
-
-    /// Publishes only a complete upload and keeps its temporary file when the destination changed.
-    pub async fn fs_relay_commit(
-        &self,
-        body: &orch_link_contract::commands::FsRelayCommit,
-    ) -> Result<FileStat> {
-        let environment = self.environment(body.environment_id)?;
-        environment
-            .files
-            .relay_commit(body, Arc::clone(&self.inner.clock))
-            .await
-    }
-
-    /// Cancels the native temporary files of one upload without changing a committed destination.
-    pub async fn fs_relay_abort(
-        &self,
-        body: &orch_link_contract::commands::FsRelayAbort,
-    ) -> Result<()> {
-        if let Some(files) = self.inner.relay_roots.find(body.session_id).await? {
-            return files.relay_abort(body.session_id, &body.receive_path).await;
-        }
-        let environment = self.environment(body.environment_id)?;
-        environment
-            .files
-            .relay_abort(body.session_id, &body.receive_path)
-            .await
-    }
-
-    /// `fs.write`: checks the mutation target independently of read reach.
+    /// `fs.write`: writes a file from stored content, if it is still the version the writer saw.
     pub async fn fs_write(&self, body: &FsWrite, source: &dyn BlobSource) -> Result<FileStat> {
         let environment = self.environment(body.environment_id)?;
-        let target = environment
-            .target(
-                body.access,
-                FileAct::Manage,
-                None,
-                &body.path,
-                FileWalk::Through,
-            )
-            .await?;
-        let mut stat = target
+        let path = environment.files.parse(&body.path)?;
+        environment
             .files
-            .write(
-                &target.path,
-                body.blob,
-                body.mode,
-                body.expected_hash,
-                source,
-            )
-            .await?;
-        stat.facts = target
-            .files
-            .source_facts(&target.path, self.inner.clock.time())
-            .ok();
-        stat.entry.path = target.shown;
-        Ok(stat)
+            .write(&path, body.blob, body.mode, body.expected_hash, source)
+            .await
     }
 
     /// Makes ready the directory of a thread, as the connector does when a thread starts or its
@@ -2452,101 +2144,38 @@ impl EnvHost {
     /// `fs.mkdir`: makes a directory.
     pub async fn fs_mkdir(&self, body: &FsMkdir) -> Result<FileStat> {
         let environment = self.environment(body.environment_id)?;
-        let target = environment
-            .target(
-                body.access,
-                FileAct::Manage,
-                None,
-                &body.path,
-                FileWalk::Entry,
-            )
-            .await?;
-        blocking(move || {
-            if target.path.as_str() == orch_agent_contract::session::INSTRUCTION_ROOT_MARKER {
-                return crate::instruction_root::prepare(target.files.root(), target.files.gates());
-            }
-            let mut stat = target.files.make_dir(&target.path)?;
-            stat.entry.path = target.shown;
-            Ok(stat)
-        })
-        .await
+        let files = environment.files.clone();
+        let path = files.parse(&body.path)?;
+        if path.as_str() == orch_agent_contract::session::INSTRUCTION_ROOT_MARKER {
+            return blocking(move || crate::instruction_root::prepare(files.root(), files.gates()))
+                .await;
+        }
+        blocking(move || files.make_dir(&path)).await
     }
 
-    /// `fs.rename`: both mutated endpoints require their current write reach.
-    pub async fn fs_rename(
-        &self,
-        body: &FsRename,
-    ) -> Result<orch_api_contract::workspace::FileRenameResult> {
+    /// `fs.rename`: renames or moves a file or a directory.
+    pub async fn fs_rename(&self, body: &FsRename) -> Result<FileStat> {
         let environment = self.environment(body.environment_id)?;
-        let from = environment
-            .target(
-                body.access,
-                FileAct::Manage,
-                None,
-                &body.from,
-                FileWalk::Entry,
-            )
-            .await?;
-        let to = environment
-            .target(
-                body.access,
-                FileAct::Manage,
-                None,
-                &body.to,
-                FileWalk::Entry,
-            )
-            .await?;
-        blocking(move || {
-            let mut result = from.files.rename_into(&from.path, &to.files, &to.path)?;
-            result.stat.entry.path = to.shown;
-            Ok(result)
-        })
-        .await
+        let files = environment.files.clone();
+        let (from, to) = (files.parse(&body.from)?, files.parse(&body.to)?);
+        blocking(move || files.rename(&from, &to)).await
     }
 
-    /// `fs.remove`: removes a link entry without following its target.
+    /// `fs.remove`: removes a file or a directory.
     pub async fn fs_remove(&self, body: &FsRemove) -> Result<()> {
         let environment = self.environment(body.environment_id)?;
-        let target = environment
-            .target(
-                body.access,
-                FileAct::Manage,
-                None,
-                &body.path,
-                FileWalk::Entry,
-            )
-            .await?;
+        let files = environment.files.clone();
+        let path = files.parse(&body.path)?;
         let recursive = body.recursive;
-        blocking(move || target.files.remove(&target.path, recursive)).await
+        blocking(move || files.remove(&path, recursive)).await
     }
 
-    /// `fs.copy`: read reach on the source never widens mutation reach on the destination.
+    /// `fs.copy`: copies a file, or a directory with what is in it.
     pub async fn fs_copy(&self, body: &FsCopy) -> Result<FileStat> {
         let environment = self.environment(body.environment_id)?;
-        let from = environment
-            .target(
-                body.access,
-                FileAct::View,
-                None,
-                &body.from,
-                FileWalk::Entry,
-            )
-            .await?;
-        let to = environment
-            .target(
-                body.access,
-                FileAct::Manage,
-                None,
-                &body.to,
-                FileWalk::Entry,
-            )
-            .await?;
-        blocking(move || {
-            let mut stat = from.files.copy_into(&from.path, &to.files, &to.path)?;
-            stat.entry.path = to.shown;
-            Ok(stat)
-        })
-        .await
+        let files = environment.files.clone();
+        let (from, to) = (files.parse(&body.from)?, files.parse(&body.to)?);
+        blocking(move || files.copy(&from, &to)).await
     }
 
     /// `fs.archive.list`: lists what an archive holds, without unpacking it.
@@ -2555,21 +2184,17 @@ impl EnvHost {
         body: &FsArchiveList,
     ) -> Result<orch_api_contract::workspace::ArchiveListing> {
         let environment = self.environment(body.environment_id)?;
-        let target = environment
-            .target(
-                body.access,
-                FileAct::View,
-                None,
-                &body.path,
-                FileWalk::Through,
-            )
-            .await?;
-        let binding = target.binding(&environment, body.access, None);
-        let mut request = body.clone();
-        request.path = target.path.to_string();
+        let path = environment.files.parse(&body.path)?;
+        let binding = crate::directory_pages::Binding {
+            environment: environment.id,
+            attachment: environment.directory_attachment,
+            generation: Some(environment.generation()),
+            mount: None,
+            path: path.to_string(),
+        };
         self.inner
             .directory_pages
-            .archive(binding, target.files, request)
+            .archive(binding, environment.files.clone(), body.clone())
             .await
     }
 
@@ -2580,17 +2205,10 @@ impl EnvHost {
         sink: &dyn BlobSink,
     ) -> Result<FsArchiveReadResult> {
         let environment = self.environment(body.environment_id)?;
-        let target = environment
-            .target(
-                body.access,
-                FileAct::View,
-                None,
-                &body.path,
-                FileWalk::Through,
-            )
-            .await?;
+        let files = environment.files.clone();
+        let path = files.parse(&body.path)?;
         let entry = body.entry.clone();
-        let bytes = blocking(move || target.files.archive_read(&target.path, &entry)).await?;
+        let bytes = blocking(move || files.archive_read(&path, &entry)).await?;
         let hash = Hash::of(&bytes);
         let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
         put_bytes(sink, hash, bytes).await?;
@@ -2599,70 +2217,22 @@ impl EnvHost {
         })
     }
 
-    /// Decodes a bounded archive entry and carries it only through its command's memory relay.
-    pub async fn fs_relay_archive_read(
-        &self,
-        body: &orch_link_contract::commands::FsRelayArchiveRead,
-        sink: &dyn crate::blobs::RelaySink,
-    ) -> Result<FsArchiveReadResult> {
-        let environment = self.environment(body.environment_id)?;
-        let target = environment
-            .target(
-                body.access,
-                FileAct::View,
-                None,
-                &body.path,
-                FileWalk::Through,
-            )
-            .await?;
-        let files = target.files;
-        let path = target.path;
-        let entry = body.entry.clone();
-        let limit = u64::try_from(body.max_bytes)
-            .map_err(|_| HostError::Unsupported("a preview bound cannot be negative".into()))?;
-        let bytes = blocking(move || files.archive_read_bounded(&path, &entry, limit)).await?;
-        let hash = Hash::of(&bytes);
-        let size = i64::try_from(bytes.len())
-            .map_err(|_| HostError::Unsupported("the entry size cannot be represented".into()))?;
-        sink.send(size, &mut MemoryReader::new(bytes))
-            .await
-            .map_err(|error| HostError::Content(error.to_string()))?;
-        Ok(FsArchiveReadResult {
-            blob: BlobRef { hash, size },
-        })
-    }
-
     /// `fs.search`: searches the text of the files under a directory.
     pub async fn fs_search(&self, body: &FsSearch) -> Result<FsSearchResult> {
         let environment = self.environment(body.environment_id)?;
-        let target = environment
-            .target(
-                body.access,
-                FileAct::View,
-                None,
-                &body.path,
-                FileWalk::Through,
-            )
-            .await?;
-        let binding = target.binding(&environment, body.access, None);
-        let mut request = body.clone();
-        request.path = target.path.to_string();
-        let index = (target.files.root().root_path() == environment.files.root().root_path())
-            .then(|| Arc::clone(&environment.index));
-        let mut result = self
-            .inner
+        let files = environment.files.clone();
+        let path = files.parse(&body.path)?;
+        let binding = crate::directory_pages::Binding {
+            environment: environment.id,
+            attachment: environment.directory_attachment,
+            generation: Some(environment.generation()),
+            mount: None,
+            path: path.to_string(),
+        };
+        self.inner
             .directory_pages
-            .search(binding, target.files.clone(), request, index)
-            .await?;
-        if let Some(names) = &mut result.names {
-            for entry in names {
-                entry.path = target.shown_path(&entry.path);
-            }
-        }
-        for hit in &mut result.matches {
-            hit.path = target.shown_path(&hit.path);
-        }
-        Ok(result)
+            .search(binding, files, body.clone(), Arc::clone(&environment.index))
+            .await
     }
 
     /// Refuses a request for the whole of a tree that is not indexed: such a tree is listed, and
@@ -2687,7 +2257,6 @@ impl EnvHost {
         sink: &dyn BlobSink,
     ) -> Result<FsManifestResult> {
         let environment = self.environment(body.environment_id)?;
-        environment.require_file_access(body.access, FileAct::View)?;
         Self::require_selection(&environment, &body.selection)?;
         let files = environment.files.clone();
         let selection = body.selection.clone();
@@ -2784,7 +2353,6 @@ impl EnvHost {
         body: &orch_link_contract::commands::FsMeasure,
     ) -> Result<orch_link_contract::commands::FsMeasureResult> {
         let environment = self.environment(body.environment_id)?;
-        environment.require_file_access(body.access, FileAct::View)?;
         // Invalid patterns are still errors; a whole live tree gets a reviewable refusal.
         manifest::resolve(environment.files.root(), &body.selection)?;
         if Self::require_selection(&environment, &body.selection).is_err() {
@@ -2805,12 +2373,10 @@ impl EnvHost {
         progress: &dyn Progress,
     ) -> Result<FsSnapshotResult> {
         let environment = self.environment(body.environment_id)?;
-        environment.require_file_access(body.access, FileAct::View)?;
         Self::require_selection(&environment, &body.selection)?;
         let generation = environment.facts().generation;
         let measured = self
             .fs_measure(&orch_link_contract::commands::FsMeasure {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: body.environment_id,
                 selection: body.selection.clone(),
             })
@@ -2842,7 +2408,6 @@ impl EnvHost {
         progress: &dyn Progress,
     ) -> Result<FsMaterializeResult> {
         let environment = self.environment(body.environment_id)?;
-        environment.require_file_access(body.access, FileAct::Manage)?;
         if body.purpose == orch_link_contract::commands::MaterializePurpose::Exact {
             environment.files.gates().require_remote_write()?;
             let states = environment.file_states.as_ref().ok_or_else(|| {
@@ -2878,42 +2443,6 @@ impl EnvHost {
             .materialize(body.purpose, &body.target_root, &parsed, source, progress)
             .await?;
         Ok(report.result)
-    }
-
-    /// Publishes one complete directory if absent, or returns its retained native keep decision.
-    pub async fn fs_materialize_if_absent(
-        &self,
-        body: &orch_link_contract::commands::FsMaterializeIfAbsent,
-        source: &dyn BlobSource,
-    ) -> Result<orch_link_contract::commands::FsDirectoryCopyResult> {
-        let environment = self.environment(body.environment_id)?;
-        let states = environment.file_states.as_ref().ok_or_else(|| {
-            HostError::Unsupported("the durable directory-copy store is unavailable".into())
-        })?;
-        if let Some(result) = crate::exact_materialize::completed_if_absent(
-            states,
-            body,
-            environment.facts().generation,
-        )? {
-            return Ok(result);
-        }
-        let mut writer = MemoryWriter::with_limit(MANIFEST_DOWNLOAD_MAX_BYTES);
-        download_checked(source, body.manifest_blob, &mut writer)
-            .await
-            .map_err(|error| {
-                HostError::Content(format!("the list of files could not be had: {error}"))
-            })?;
-        let parsed = manifest::parse(&writer.into_bytes())?;
-        crate::exact_materialize::apply_if_absent(
-            &environment.files,
-            states,
-            body,
-            &parsed,
-            source,
-            environment.facts().generation,
-            self.inner.clock.as_ref(),
-        )
-        .await
     }
 
     /// `fs.record`: publishes a complete prepared state, or a durable explained fallback.
@@ -2999,7 +2528,6 @@ impl EnvHost {
             return Err(HostError::Cancelled);
         }
         let environment = self.environment(body.environment_id)?;
-        environment.require_file_access(body.access, FileAct::View)?;
         let Some(states) = environment.file_states.clone() else {
             return Ok(crate::file_states::CapturedState {
                 result: crate::file_states::unavailable("store_unavailable"),
@@ -3104,7 +2632,6 @@ impl EnvHost {
         sink: &dyn BlobSink,
     ) -> Result<orch_link_contract::source::FsRecordReadResult> {
         let environment = self.environment(body.environment_id)?;
-        environment.require_file_access(body.access, FileAct::View)?;
         #[cfg(all(test, target_os = "linux"))]
         {
             let gate = { lock(&self.inner.before_record_pin).clone() };
@@ -3200,7 +2727,6 @@ impl EnvHost {
         body: &orch_link_contract::source::FsRecordVerify,
     ) -> Result<orch_link_contract::source::FsRecordVerifyResult> {
         let environment = self.environment(body.environment_id)?;
-        environment.require_file_access(body.access, FileAct::View)?;
         let states = environment.file_states.clone().ok_or_else(|| {
             HostError::Unsupported("the carried file-state store is unavailable".into())
         })?;
@@ -3246,7 +2772,6 @@ impl EnvHost {
         body: &orch_link_contract::source::FsDataMeasure,
     ) -> Result<orch_link_contract::source::FsDataMeasureResult> {
         let environment = self.environment(body.environment_id)?;
-        environment.require_file_access(body.access, FileAct::View)?;
         let files = self.data_files(&environment, body.part)?;
         let part = body.part;
         let measured = blocking(move || {
@@ -3261,7 +2786,6 @@ impl EnvHost {
         let recorded = if part == orch_link_contract::source::EnvironmentDataPart::FileStates {
             Some(
                 self.fs_record_verify(&orch_link_contract::source::FsRecordVerify {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: body.environment_id,
                 })
                 .await?,
@@ -3284,7 +2808,6 @@ impl EnvHost {
         progress: &dyn crate::snapshot::Progress,
     ) -> Result<orch_link_contract::commands::FsSnapshotResult> {
         let environment = self.environment(body.environment_id)?;
-        environment.require_file_access(body.access, FileAct::View)?;
         let files = self.data_files(&environment, body.part)?;
         crate::data_transfer::export(
             &files,
@@ -3305,7 +2828,6 @@ impl EnvHost {
         progress: &dyn crate::snapshot::Progress,
     ) -> Result<orch_link_contract::commands::FsMaterializeResult> {
         let environment = self.environment(body.environment_id)?;
-        environment.require_file_access(body.access, FileAct::Manage)?;
         let reservation = environment
             .file_states
             .as_ref()
@@ -3322,7 +2844,6 @@ impl EnvHost {
                 .await?;
         if body.part == orch_link_contract::source::EnvironmentDataPart::FileStates {
             self.fs_record_verify(&orch_link_contract::source::FsRecordVerify {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: body.environment_id,
             })
             .await?;
@@ -3336,7 +2857,6 @@ impl EnvHost {
         body: &orch_link_contract::source::FsRecordPrune,
     ) -> Result<orch_link_contract::source::FsRecordPruneResult> {
         let environment = self.environment(body.environment_id)?;
-        environment.require_file_access(body.access, FileAct::Manage)?;
         let Some(states) = environment.file_states.clone() else {
             return Ok(orch_link_contract::source::FsRecordPruneResult { removed: 0 });
         };
@@ -3353,7 +2873,6 @@ impl EnvHost {
         sink: &dyn BlobSink,
     ) -> Result<orch_link_contract::source::FsRestorePlanResult> {
         let environment = self.environment(body.environment_id)?;
-        environment.require_file_access(body.access, FileAct::Manage)?;
         let states = environment.file_states.clone().ok_or_else(|| {
             HostError::Unsupported("the recorded store is unavailable".to_owned())
         })?;
@@ -3406,7 +2925,6 @@ impl EnvHost {
         source: &dyn BlobSource,
     ) -> Result<orch_link_contract::source::FsRestoreResult> {
         let environment = self.environment(body.environment_id)?;
-        environment.require_file_access(body.access, FileAct::Manage)?;
         let states = environment.file_states.clone().ok_or_else(|| {
             HostError::Unsupported("the recorded store is unavailable".to_owned())
         })?;
@@ -3584,7 +3102,6 @@ impl EnvHost {
         Self::require_selection(&environment, &body.selection)?;
         let measured = self
             .fs_measure(&orch_link_contract::commands::FsMeasure {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: body.environment_id,
                 selection: body.selection.clone(),
             })
@@ -3855,52 +3372,47 @@ impl EnvHost {
         body: &GitStatus,
     ) -> Result<orch_api_contract::workspace::GitStatus> {
         let environment = self.environment(body.environment_id)?;
-        let target = environment
-            .target(
-                body.access,
-                FileAct::View,
-                None,
-                body.path.as_deref().unwrap_or(""),
-                FileWalk::Through,
-            )
-            .await?;
-        let path = Some(target.path.clone());
+        let path = body
+            .path
+            .as_deref()
+            .map(|text| environment.files.parse(text))
+            .transpose()?;
         if let Some(watch) = body.watch_id {
-            if Path::new(body.path.as_deref().unwrap_or("")).is_absolute()
-                || target.files.root().root_path() != environment.files.root().root_path()
-            {
-                return Err(HostError::Unsupported(
-                    "this native repository is read on request rather than watched".to_owned(),
-                ));
-            }
             environment.git_watches.register(watch, path.clone())?;
             environment.follow_index_with_watches();
             return environment.git_watches.read(&environment, watch).await;
         }
-        target
+        let status = environment
             .files
             .git_status_at(&environment.git, path.as_ref())
-            .await
+            .await?;
+        Ok(status)
     }
 
-    /// `git.diff`: binds the native file selection to the current read reach.
+    /// `git.diff`: the unified difference of the repository.
     pub async fn git_diff(&self, body: &GitDiff) -> Result<GitDiffResult> {
         let environment = self.environment(body.environment_id)?;
-        let target = environment
-            .target(
-                body.access,
-                FileAct::View,
-                None,
-                body.path.as_deref().unwrap_or(""),
-                FileWalk::Through,
-            )
-            .await?;
-        let binding = target.binding(&environment, body.access, None);
-        let mut request = body.clone();
-        request.path = body.path.as_ref().map(|_| target.path.to_string());
+        let path = body
+            .path
+            .as_deref()
+            .map(|path| environment.files.parse(path))
+            .transpose()?
+            .unwrap_or_else(RelPath::root);
+        let binding = crate::directory_pages::Binding {
+            environment: environment.id,
+            attachment: environment.directory_attachment,
+            generation: Some(environment.generation()),
+            mount: None,
+            path: path.to_string(),
+        };
         self.inner
             .directory_pages
-            .difference(binding, target.files, environment.git.clone(), request)
+            .difference(
+                binding,
+                environment.files.clone(),
+                environment.git.clone(),
+                body.clone(),
+            )
             .await
     }
 
@@ -3993,9 +3505,6 @@ impl EnvHost {
     pub async fn pty_open(&self, body: &PtyOpen) -> Result<PtyOpenResult> {
         let environment = self.environment(body.environment_id)?;
         self.inner.gates.require_terminal()?;
-        if self.inner.gates.get().files_reach != orch_link_contract::policy::FileReach::Machine {
-            return Err(HostError::FileReachDenied);
-        }
         let settings = self.inner.settings();
         let files = &environment.files;
         let cwd = files.target_of(&body.cwd)?;
@@ -4020,10 +3529,6 @@ impl EnvHost {
             record: body.record,
         };
         let opened = environment.terminals.open(spec)?;
-        if self.inner.gates.get().files_reach != orch_link_contract::policy::FileReach::Machine {
-            let _ = environment.terminals.close(body.terminal_id).await;
-            return Err(HostError::FileReachDenied);
-        }
         let service = Service::Pty {
             terminal_id: body.terminal_id,
         }
@@ -4097,16 +3602,6 @@ impl EnvHost {
                 .iter()
                 .any(|t| t.id == terminal_id)
             {
-                if environment
-                    .terminals
-                    .list()
-                    .iter()
-                    .any(|shell| shell.id == terminal_id && shell.purpose == Purpose::Shell)
-                    && self.inner.gates.get().files_reach
-                        != orch_link_contract::policy::FileReach::Machine
-                {
-                    return Err(HostError::FileReachDenied);
-                }
                 return environment.terminals.attach(terminal_id, control);
             }
         }
@@ -4578,12 +4073,8 @@ async fn report_loop(environment: Weak<Environment>, interval: Duration, measure
         };
         match measure {
             Measure::Stats => {
-                let generation = environment.generation();
                 let sampler = Arc::clone(&environment.sampler);
-                if let Ok(sample) =
-                    tokio::task::spawn_blocking(move || sampler.sample_for_attachment(generation))
-                        .await
-                {
+                if let Ok(sample) = tokio::task::spawn_blocking(move || sampler.sample()).await {
                     host.reports
                         .say(environment.id, Report::Stats(sample))
                         .await;
@@ -4616,30 +4107,29 @@ struct Attached {
     environment: Arc<Environment>,
     first_scan: Option<FirstScan>,
     lost_shells: Vec<Id>,
-    data_holds: Vec<tokio::sync::OwnedMutexGuard<()>>,
 }
 
 /// Opens the workspace root and finds out how it spells its names.
 fn open_workspace(configured: &Path, allowed: Option<&[PathBuf]>) -> Result<(Workspace, bool)> {
-    let workspace = match allowed {
-        Some(roots) => Workspace::open_under_roots(
-            configured,
-            roots,
-            path_style(),
-            platform::DEFAULT_CASE_SENSITIVE,
-        )?,
-        None => Workspace::open(
-            configured,
-            &[],
-            path_style(),
-            platform::DEFAULT_CASE_SENSITIVE,
-        )?,
-    };
-    let dir = workspace.root_dir()?;
+    if let Some(roots) = allowed {
+        let real = std::fs::canonicalize(configured)
+            .map_err(|error| HostError::io(format!("opening {}", configured.display()), error))?;
+        if !roots
+            .iter()
+            .any(|root| std::fs::canonicalize(root).is_ok_and(|root| real.starts_with(root)))
+        {
+            return Err(HostError::RootNotAllowed(format!(
+                "this machine's owner does not offer {}",
+                configured.display()
+            )));
+        }
+    }
+    let dir = Dir::open_path(configured)
+        .map_err(|error| HostError::io(format!("opening {}", configured.display()), error))?;
     let case_sensitive =
         Workspace::probe_case_sensitivity(&dir).unwrap_or(platform::DEFAULT_CASE_SENSITIVE);
     Ok((
-        workspace.with_case_sensitivity(case_sensitive),
+        Workspace::open(configured, &[], path_style(), case_sensitive)?,
         case_sensitive,
     ))
 }
@@ -4661,20 +4151,7 @@ async fn attach(
         ));
     }
     if !crate::RUNTIME_VERIFIED {
-        if settings.platform_review.is_none() || settings.managed.is_some() {
-            return Err(HostError::Unsupported(
-                "the machine's native system requires confirmation".into(),
-            ));
-        }
-        if body
-            .mounts
-            .as_ref()
-            .is_some_and(|mounts| !mounts.is_empty())
-        {
-            return Err(HostError::Unsupported(
-                "native mount enforcement is unavailable on this system".into(),
-            ));
-        }
+        return Err(HostError::Unsupported("the environment runtime is declared for Linux; this platform awaits native containment and process verification".into()));
     }
     // The controller supplies the current or candidate generation at attach time.
     // Managed connectors also start before that generation is known to their host settings.
@@ -4738,8 +4215,6 @@ async fn attach(
         file_limits,
         Arc::clone(&host.gates),
     );
-
-    files.start_relay_cleanup(Arc::clone(&host.clock));
 
     // The tree: indexed, or listed live. A walk that outlasts the wait goes on by itself.
     let index = Arc::new(Index::with_scan_limit(
@@ -4814,22 +4289,6 @@ async fn attach(
         (None, _) => Mounts::none(),
     };
 
-    let mut data_directories: std::collections::BTreeSet<_> =
-        mounts.directory_identities().collect();
-    let workspace_identity = files.root().root_meta()?;
-    data_directories.insert((workspace_identity.dev, workspace_identity.ino));
-    let home_root = home.as_ref().and_then(|path| Dir::open_path(path).ok());
-    if let Some(home) = &home_root
-        && let Ok(actual) = home.stat_self()
-    {
-        data_directories.insert((actual.dev, actual.ino));
-    }
-    let data_holds = host
-        .storage_locks
-        .hold_directories(data_directories.iter().copied())
-        .await?;
-    let data_directories = data_directories.into_iter().collect();
-
     // Kept browser profiles belong outside the workspace and never enter a snapshot or a fork.
     let browser_directory = if settings.managed.is_some() {
         PathBuf::from(home_text.as_deref().unwrap_or_default()).join(".orch/browsers")
@@ -4889,9 +4348,7 @@ async fn attach(
                 settings.managed.is_some(),
             )
         });
-    if !cfg!(windows) {
-        displays.recover_owned().await;
-    }
+    displays.recover_owned().await;
     displays.set_allowed(settings.gates.vnc).await;
 
     // What the environment's commands find in their environment: its variables, and its secrets
@@ -4934,7 +4391,7 @@ async fn attach(
         Some(old) => Arc::clone(&old.executors),
         None => {
             let registry = Arc::new(Executors::new());
-            for factory in host.executors.iter().filter(|_| !cfg!(windows)) {
+            for factory in &host.executors {
                 registry.register(factory()).await?;
             }
             registry
@@ -5108,7 +4565,6 @@ async fn attach(
         }
     };
     let environment = Arc::new(Environment {
-        platform_review: settings.platform_review,
         id: body.environment_id,
         directory_attachment: orch_types::new_id(),
         directory_operations: crate::directory_pages::Attachment::new(),
@@ -5118,8 +4574,6 @@ async fn attach(
         index,
         scanned: AtomicBool::new(first_scan.is_none()),
         mounts,
-        data_directories,
-        _home_root: home_root,
         watcher: Mutex::new(None),
         directory_reads: tokio::sync::Mutex::new(()),
         watches: Mutex::new(
@@ -5158,7 +4612,6 @@ async fn attach(
         environment,
         first_scan,
         lost_shells,
-        data_holds,
     })
 }
 

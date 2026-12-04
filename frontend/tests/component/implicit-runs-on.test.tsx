@@ -14,22 +14,18 @@ import { i18n, setLocale } from '@/i18n';
 import { MODEL_ESTIMATE } from '../doubles/fixtures';
 import { harnessName } from '../doubles/harness-names';
 import { planProvider, OBSERVED } from '../unit/provider-plan-fixtures';
-import { provider as bindingProvider, agent as bindingAgent, model as bindingModel } from '../unit/start-fixtures';
+import { provider as bindingProvider } from '../unit/start-fixtures';
 import { show, skipOverflowFallback } from './support';
 
 skipOverflowFallback();
 
-const server = vi.hoisted(() => ({ providers: [] as Provider[], agents: [] as Agent[], models: [] as ProviderModel[], modelError: null as ApiError | null, modelCached: false, bindingError: null as Error | null, modelRead: vi.fn(), change: vi.fn<(patch: Partial<Choices>) => void>(), destinationRead: vi.fn(), binding: () => ({ providers: [] as unknown[] }) }));
+const server = vi.hoisted(() => ({ providers: [] as Provider[], agents: [] as Agent[], models: [] as ProviderModel[], modelError: null as ApiError | null, modelCached: false, bindingError: null as Error | null, modelRead: vi.fn(), change: vi.fn<(patch: Partial<Choices>) => void>(), binding: () => ({ providers: [] as unknown[] }) }));
 vi.mock('@/api/resources', async (original) => ({ ...await original<typeof ResourcesApi>(),
   providersQuery: (holding: string) => ({ queryKey: ['implicit-providers', holding], initialData: server.providers, queryFn: () => Promise.resolve(server.providers) }),
   agentsQuery: () => ({ queryKey: ['implicit-agents'], initialData: server.agents, queryFn: () => Promise.resolve(server.agents) }),
   providerModelsQuery: (id: string) => ({ queryKey: ['implicit-models', id], initialData: server.modelError === null || server.modelCached ? server.models : undefined, queryFn: () => { server.modelRead(); return server.modelError === null ? Promise.resolve(server.models) : Promise.reject(server.modelError); } }),
 }));
 vi.mock('@/api/start', async (original) => ({ ...await original<typeof StartApi>(),
-  startOptionsQuery: (topic: string, env: string | null) => ({ queryKey: ['moving-binding', topic, env], queryFn: () => {
-    server.destinationRead(topic, env);
-    return Promise.resolve({ providers: [bindingProvider('other', { models: [bindingModel('destination-model')], agents: [bindingAgent('destination-agent')] })] });
-  } }),
   threadBindingOptionsQuery: () => ({ queryKey: ['implicit-binding'], queryFn: () => server.bindingError === null ? Promise.resolve(server.binding()) : Promise.reject(server.bindingError) }) }));
 vi.mock('@/features/resources/providers/ProviderUsageCard', () => ({ ProviderUsageCard: () => null }));
 vi.mock('@/features/start/Arrangement', () => ({ ProviderArrangementChoice: () => null }));
@@ -66,15 +62,6 @@ for (const locale of ['en', 'zh-CN'] as const) describe(`run choices in ${locale
   });
   /** The model list of the run choices, opened. */
   const openModels = async () => userEvent.click(screen.getByRole('button', { name: new RegExp(`^${t('composer.model.chip')}`) }));
-  it('offers the destination topic’s model and profile for the chosen environment', async () => {
-    const choices: Choices = { ...initialChoices('new'), where: { kind: 'use', id: 'recipient-workspace', files: { mode: 'all' } } };
-    show(<RunsOn destinationTopic="recipient-topic" thread={thread} choices={choices} onChange={server.change} />);
-    await waitFor(() => expect(server.destinationRead).toHaveBeenCalledWith('recipient-topic', 'recipient-workspace'));
-    await openModels();
-    expect(screen.queryByRole('menuitemradio', { name: 'First model' })).not.toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'DESTINATION-MODEL' }));
-    expect(server.change).toHaveBeenLastCalledWith(expect.objectContaining({ providerId: 'other', agentId: 'destination-agent', model: 'destination-model' }));
-  });
   it('shows keeper/default origins and why previous choices cannot carry over in a fork', async () => {
     show(<Form />);
     // The provider is the model's: choosing its first model chooses it, with the agent that goes with it.
@@ -90,33 +77,6 @@ for (const locale of ['en', 'zh-CN'] as const) describe(`run choices in ${locale
     const agentChip = screen.getByRole('button', { name: new RegExp(`^${t('composer.row.agentName')}`) });
     expect(agentChip).toHaveTextContent('Keeper profile'); expect(agentChip).toBeDisabled();
     expect(agentChip).toHaveAttribute('aria-description', t('composer.pick.agent.only'));
-  });
-  it('keeps the profile a person chose when another provider can use it, including returning to the original provider', async () => {
-    server.providers[0]!.protocols = ['openai'];
-    server.providers.push(planProvider({ id: 'second-provider', name: 'Second provider', protocols: ['openai'] }),
-      planProvider({ id: 'source-provider', name: 'Original provider', protocols: ['openai'] }));
-    server.binding = () => ({ providers: server.providers.map((provider) => {
-      const model: ModelOption = { ...MODEL_ESTIMATE, model_name: 'private_first_model', display_name: provider.name+' model', allowed: true, reason: null,
-        parameters: { efforts: ['high'], default_effort: 'high' } };
-      const base = bindingProvider(provider.id, { models: [model] });
-      return { ...base, provider: { ...base.provider, name: provider.name } };
-    }) });
-    show(<Form compact initial={{ ...initialChoices('replace'), providerId: 'target-provider', agentId: 'other' }} />);
-    const profile = screen.getByRole('button', { name: new RegExp(`^${t('composer.row.agentName')}`) });
-    expect(profile).toHaveTextContent('Other profile');
-    await openModels();
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Second provider model' }));
-    expect(profile).toHaveTextContent('Other profile');
-    expect(await screen.findByText(t('change.runs.automatic.profile.retained'), { exact: false })).toBeVisible();
-    const second = server.change.mock.calls.find(([patch]) => patch.providerId === 'second-provider')?.[0];
-    expect(second?.agentId).toBe('other');
-    expect(second?.automaticRuns?.profile?.previous).toBeNull();
-    await openModels();
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Original provider model' }));
-    expect(profile).toHaveTextContent('Other profile');
-    const original = server.change.mock.calls.find(([patch]) => patch.providerId === null)?.[0];
-    expect(original?.agentId).toBe('other');
-    expect(original?.automaticRuns?.profile?.by).toBe('retained');
   });
   it('keeps disabled models readable and clears automatic origins after an explicit choice', async () => {
     const target = server.providers[0]!;
@@ -246,7 +206,5 @@ for (const locale of ['en', 'zh-CN'] as const) describe(`run choices in ${locale
     const last = server.change.mock.lastCall?.[0];
     expect(last).toMatchObject({ agentId: 'other' });
     expect(last?.automaticRuns).not.toHaveProperty('profile');
-    expect(last?.automaticRuns?.model?.by).toBe('retained');
-    expect(last?.automaticRuns?.effort).toBeDefined();
   });
 });

@@ -566,19 +566,13 @@ struct UnlockedStore {
 
 #[async_trait::async_trait]
 impl BlobStore for UnlockedStore {
-    fn lifetimes(&self) -> &orch_blob_contract::lifetime::Lifetimes {
-        self.local.lifetimes()
-    }
-
-    async fn put_held(
+    async fn put(
         &self,
         hash: &Hash,
         size: Option<i64>,
         body: orch_blob_contract::store::ByteStream,
-        publication: &orch_blob_contract::lifetime::Publication,
     ) -> Result<orch_blob_contract::store::Stored, orch_blob_contract::store::BlobError> {
-        publication.check(self.lifetimes(), hash)?;
-        self.local.put_held(hash, size, body, publication).await
+        self.local.put(hash, size, body).await
     }
     async fn get(
         &self,
@@ -607,13 +601,8 @@ impl BlobStore for UnlockedStore {
     async fn size(&self, hash: &Hash) -> Result<Option<i64>, orch_blob_contract::store::BlobError> {
         self.local.size(hash).await
     }
-    async fn delete_held(
-        &self,
-        hash: &Hash,
-        retirement: &orch_blob_contract::lifetime::Retirement,
-    ) -> Result<bool, orch_blob_contract::store::BlobError> {
-        retirement.check(self.lifetimes(), hash)?;
-        self.local.delete_held(hash, retirement).await
+    async fn delete(&self, hash: &Hash) -> Result<bool, orch_blob_contract::store::BlobError> {
+        self.local.delete(hash).await
     }
 }
 
@@ -737,7 +726,7 @@ async fn an_edit_during_a_paste_read_keeps_the_new_words_and_rechecks_its_budget
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_send_carrying_a_preparation_stop_still_cancels_its_old_paste_read_before_resume() {
+async fn a_stopped_paste_read_does_not_hold_back_the_edited_message_after_resume() {
     let world = World::new().await;
     let root = tempfile::tempdir().unwrap();
     let local = Arc::new(
@@ -773,26 +762,11 @@ async fn a_send_carrying_a_preparation_stop_still_cancels_its_old_paste_read_bef
         .await
         .unwrap()
         .unwrap();
-    // This Send already owns the row, so it carries the accepted Stop out before its dedicated worker can.
-    let mut sending = world.pool.begin().await.unwrap();
-    orch_db::queries::threads::lock(&mut sending, thread)
-        .await
-        .unwrap();
-    let principal = Principal::load(&mut sending, caller.clone(), Time::new(world.clock.now()))
-        .await
-        .unwrap();
-    let stopped = world
+    world
         .engine()
         .stop_thread(&caller, thread, None)
         .await
         .unwrap();
-    assert!(!stopped.applied);
-    let later = world
-        .engine()
-        .submit_input_guarded(sending, principal, thread, queued("Sent while Stop waits"))
-        .await
-        .unwrap();
-    assert!(later.input.queue_held);
     world.wait_state(thread, "idle").await;
     world
         .engine()

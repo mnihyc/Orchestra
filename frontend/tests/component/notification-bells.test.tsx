@@ -13,7 +13,6 @@ import { attentionWriter } from '@/features/navigation/attention';
 import { SubscriptionBell } from '@/features/thread/SubscriptionBell';
 import type { Document as HeardDocument,NotificationExceptionChanged,Thread } from '@/generated/api-types';
 import { i18n,setLocale } from '@/i18n';
-import { tellUserEvent } from '@/realtime/stores/user';
 import { statesWriter,useChatState } from '@/realtime/stores/chat';
 import { threadViewOf,threadWriter,useThreadPart } from '@/realtime/stores/thread';
 import { chat,state } from '../doubles/chat-rows';
@@ -185,61 +184,10 @@ it.each(['en','zh-CN'] as const)('names automatic following from its admitted so
   expect(bell).toHaveTextContent(locale==='en'?'All · Auto':'全部 · 自动');
   expect(bell).toHaveAccessibleDescription(locale==='en'?'Auto-followed because you contributed · All':'因参与而自动关注 · 全部');
   await user.click(bell);
-  const reason=locale==='en'?'Auto-followed because you contributed':'因参与此会话而自动关注';
-  const description=screen.getByText(reason);
-  expect(screen.getByRole('menu').querySelector('[data-fact-disclosure-body]')).not.toBeNull();
-  expect(description).toBeVisible();
-  expect(description.id).toBe(bell.getAttribute('aria-describedby'));
-  expect(document.getElementById(description.id)).toBe(description);
-  expect(bell).toHaveAccessibleDescription(reason);
+  expect(screen.getByText(locale==='en'?'Auto-followed because you contributed · All':'因参与而自动关注 · 全部')).toBeVisible();
   calls.change.mockResolvedValue(accepted('important'));
   await user.click(screen.getByRole('menuitemradio',{name:i18n.t('choiceCatalog.subscriptionLevel.important.name')}));
   await waitFor(()=>expect(bell).toHaveAccessibleDescription(i18n.t('notificationBell.level.important')));
   expect(bell).not.toHaveTextContent(locale==='en'?'Auto':'自动');
   expect(calls.change).toHaveBeenCalledExactlyOnceWith(ID,'important',null);
-});
-
-it.each(['en','zh-CN'] as const)('honours choosing manual All while the current All was automatic (%s)',async(locale)=>{
-  await setLocale(locale);
-  attentionWriter.loadedAll([],[{node_id:ID,level:'all',source:'auto'}]);
-  threadWriter.reset(ID,{thread:{...structuredClone(initial),access:{...initial.access,subscription:'all',effective_subscription:'all'}}},false);
-  const user=userEvent.setup({delay:null});
-  show(<ThreadBell/>);
-  const bell=screen.getByRole('button',{name:i18n.t('thread.bell.label')});
-  await user.click(bell);
-  const all=screen.getByRole('menuitemradio',{name:i18n.t('choiceCatalog.subscriptionLevel.all.name')});
-  expect(all).toHaveAttribute('aria-checked','false');
-  calls.change.mockResolvedValue(accepted('all'));
-  await user.click(all);
-  await waitFor(()=>expect(calls.change).toHaveBeenCalledExactlyOnceWith(ID,'all',null));
-  await waitFor(()=>expect(bell).toHaveAccessibleDescription(i18n.t('notificationBell.level.all')));
-  expect(bell).not.toHaveTextContent(locale==='en'?'Auto':'自动');
-  await user.click(bell);
-  expect(screen.getByRole('menuitemradio',{name:i18n.t('choiceCatalog.subscriptionLevel.all.name')})).toHaveAttribute('aria-checked','true');
-  await user.click(screen.getByRole('menuitemradio',{name:i18n.t('choiceCatalog.subscriptionLevel.all.name')}));
-  expect(calls.change).toHaveBeenCalledTimes(1);
-});
-
-it.each(['en','zh-CN'] as const)('shows a first automatic follow from its admitted event without reloading the thread (%s)',async(locale)=>{
-  await setLocale(locale);
-  threadWriter.reset(ID,{thread:{...structuredClone(initial),access:{...initial.access,subscription:null,effective_subscription:'off',inherited_subscription:'off'}}},false);
-  show(<ThreadBell/>);
-  const bell=screen.getByRole('button',{name:i18n.t('thread.bell.label')});
-  act(()=>tellUserEvent('subscription',{node_id:ID,level:'all',source:'auto',effective_level:'all'}));
-  expect(bell).toHaveTextContent(locale==='en'?'All · Auto':'全部 · 自动');
-  expect(calls.change).not.toHaveBeenCalled();
-  act(()=>tellUserEvent('subscription',{node_id:ID,level:null,source:null,effective_level:'off'}));
-  expect(bell).toHaveTextContent(i18n.t('notificationBell.level.off'));
-  expect(bell).not.toHaveTextContent(locale==='en'?'Auto':'自动');
-});
-
-it('does not treat an unreported origin as an existing manual All choice',async()=>{
-  threadWriter.reset(ID,{thread:{...structuredClone(initial),access:{...initial.access,subscription:'all',effective_subscription:'all'}}},false);
-  const user=userEvent.setup({delay:null});
-  show(<ThreadBell/>);
-  await user.click(screen.getByRole('button',{name:i18n.t('thread.bell.label')}));
-  expect(screen.getByText(i18n.t('factDisclosure.notReported'))).toBeVisible();
-  calls.change.mockResolvedValue(accepted('all'));
-  await user.click(screen.getByRole('menuitemradio',{name:i18n.t('choiceCatalog.subscriptionLevel.all.name')}));
-  await waitFor(()=>expect(calls.change).toHaveBeenCalledExactlyOnceWith(ID,'all',null));
 });

@@ -117,18 +117,13 @@ export async function vocabularyPlan(root: string): Promise<VocabularyPlan> {
       }
     }
   };
-  for (const entry of ['src/application.tsx', 'src/shell/Shell.tsx']) {
+  for (const entry of ['src/main.tsx', 'src/shell/Shell.tsx']) {
     const graph = await entryGraph(entry, root);
     for (const name of graph.modules.keys()) for (const key of keys.get(join(src, name)) ?? []) initial.add(key);
   }
   const parts = new Map<string, Part>();
-  const put = (held: Set<string>, name?: string) => {
-    const words = { en: subset(all.en, held), 'zh-CN': subset(all['zh-CN'], held) };
-    const id = name ?? hash(JSON.stringify(words));
-    if (!parts.has(id)) parts.set(id, { keys: held, words });
-    return id;
-  };
-  complete(initial); put(initial, 'initial');
+  const put = (name: string, held: Set<string>) => parts.set(name, { keys: held, words: { en: subset(all.en, held), 'zh-CN': subset(all['zh-CN'], held) } });
+  complete(initial); put('initial', initial);
   const moduleParts = new Map<string, string>();
   for (const target of targets) {
     const held = new Set<string>(), seen = new Set<string>(), queue = [target];
@@ -140,56 +135,39 @@ export async function vocabularyPlan(root: string): Promise<VocabularyPlan> {
     }
     complete(held);
     for (const key of initial) held.delete(key);
-    // The application initializes its own language after restoring the reader. Its import belongs
-    // after the first shell paint and must not pull the catalogue runtime into the small entry.
-    if (held.size === 0 || target === join(src, 'shell/pageFirstReads.ts') || target === join(src, 'application.tsx')) continue;
-    const id = put(held);
+    if (held.size === 0 || target === join(src, 'shell/pageFirstReads.ts')) continue;
+    const id = hash([...held].sort().join('\n'));
+    if (!parts.has(id)) put(id, held);
     moduleParts.set(relative(src, target).replaceAll('\\', '/'), id);
   }
   return { parts, moduleParts };
 }
 
-export function vocabularyPlugin() {
+export function vocabularyPlugin(): Plugin {
   let root: string, building = false, plan: Promise<VocabularyPlan>;
-  let initialAsset = '', initialPart = '';
-  let loginPart: string | undefined;
+  const assets = new Map<string, string>();
   return {
-    api: { loginWordParts: () => loginPart === undefined ? [initialPart] : [initialPart, loginPart] },
     name: 'first-use-vocabulary', enforce: 'post',
     configResolved(config) { root = config.root; building = config.command === 'build'; plan = vocabularyPlan(root); },
     async buildStart() {
       if (!building) return;
-      const { parts, moduleParts } = await plan;
-      loginPart = moduleParts.get('routes/login/index.tsx');
-      for (const [part, value] of parts) for (const locale of ['en', 'zh-CN'] as const) {
+      for (const [part, value] of (await plan).parts) for (const locale of ['en', 'zh-CN'] as const) {
         const source = JSON.stringify(value.words[locale]);
-        const address = part === 'initial' ? hash(JSON.stringify(value.words)) : part;
-        const file = this.emitFile({ type: 'asset', fileName: `assets/words/${locale}-${address}.json`, source });
-        if (part === 'initial' && locale === 'en') { initialAsset = file; initialPart = address; }
+        assets.set(`${locale}/${part}`, this.emitFile({ type: 'asset', fileName: `assets/words/${locale}-${hash(source)}.json`, source }));
       }
     },
     resolveId(id) { if (id === MANIFEST || id.startsWith(PIECE)) return `\0${id}`; },
     async load(id) {
       if (id === `\0${MANIFEST}`) {
         const value = await plan;
-        // The workbench selects a route by name. Every other lazy import already knows its part.
-        const routes = [...value.moduleParts].filter(([name]) => name.startsWith('routes/'));
-        const manifest = `export const moduleParts=${JSON.stringify(Object.fromEntries(routes))};`;
-        if (building) {
-          return manifest + `const base=new URL(import.meta.ROLLUP_FILE_URL_${initialAsset},import.meta.url);
-            export async function readWords(locale,part) {
-              const name=locale+'-'+(part==='initial'?${JSON.stringify(initialPart)}:part)+'.json';
-              const response=await fetch(new URL(name,base));
-              if(!response.ok) throw new Error('Vocabulary unavailable');
-              return response.json();
-            }`;
-        }
         const loaders: string[] = [];
         for (const part of value.parts.keys()) for (const locale of ['en', 'zh-CN'] as const) {
           const key = `${locale}/${part}`;
-          loaders.push(`${JSON.stringify(key)}:()=>import(${JSON.stringify(PIECE + key)}).then(m=>m.default)`);
+          loaders.push(`${JSON.stringify(key)}:()=>${building
+            ? `fetch(import.meta.ROLLUP_FILE_URL_${assets.get(key) ?? ''}).then(r=>{if(!r.ok)throw new Error('Vocabulary unavailable');return r.json()})`
+            : `import(${JSON.stringify(PIECE + key)}).then(m=>m.default)`}`);
         }
-        return manifest + `const loaders={${loaders.join(',')}};export function readWords(locale,part){return loaders[locale+'/'+part]()}`;
+        return `export const moduleParts=${JSON.stringify(Object.fromEntries(value.moduleParts))};export const loaders={${loaders.join(',')}};`;
       }
       if (id.startsWith(`\0${PIECE}`)) {
         const [locale, part] = id.slice(PIECE.length + 1).split('/');
@@ -207,12 +185,11 @@ export function vocabularyPlugin() {
           : isAbsolute(path) && path.startsWith(join(root, 'src') + '/') ? { file: path } : resolveImport(join(root, 'src'), id, path);
         if (target === null || !('file' in target)) continue;
         const name = relative(join(root, 'src'), target.file).replaceAll('\\', '/');
-        const part = value.moduleParts.get(name);
-        if (part === undefined) continue;
-        result = result.slice(0, item.start) + `Promise.all([${code.slice(item.start, item.end)},__orchWords(${JSON.stringify(part)})]).then(([module])=>module)` + result.slice(item.end);
+        if (!value.moduleParts.has(name)) continue;
+        result = result.slice(0, item.start) + `Promise.all([${code.slice(item.start, item.end)},__orchWords(${JSON.stringify(name)})]).then(([module])=>module)` + result.slice(item.end);
         changed = true;
       }
-      if (changed) return { code: `import {prepareWords as __orchWords} from '@/i18n/wordRuntime';\n${result}`, map: null };
+      if (changed) return { code: `import {prepareModuleWords as __orchWords} from '@/i18n/wordRuntime';\n${result}`, map: null };
     },
-  } satisfies Plugin;
+  };
 }

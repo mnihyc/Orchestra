@@ -394,7 +394,7 @@ mod tests {
     use super::requested;
 
     #[test]
-    fn automatic_off_refuses_a_recommendation_even_when_the_version_is_required() {
+    fn automatic_off_prevents_installation_even_when_an_authenticated_upgrade_is_required() {
         assert!(!requested(false, false, true, None, "1.0.0"));
         assert!(!requested(false, false, true, Some("2.0.0"), "1.0.0"));
     }

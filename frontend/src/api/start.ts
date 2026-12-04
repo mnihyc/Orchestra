@@ -42,7 +42,7 @@ export const startOptionsQuery = (nodeId: string, environmentId: string | null, 
   const audience = { ...(context?.topicAccess === undefined || context.topicAccess === 'defaults' ? {} : { topic_access: context.topicAccess }),
     ...(context?.threadAccess === undefined || context.threadAccess === 'defaults' ? {} : { thread_access: JSON.stringify(context.threadAccess) }) };
   const chosen = environmentId === 'new' ? { ...(typeof placement?.template_id !== 'string' ? {} : { template_id: placement.template_id }),
-    ...(placement?.host_id === null ? { host_auto: true } : placement?.host_id?.type === 'single' && placement.host_id.resource.kind === 'host' ? { host_id: placement.host_id.resource.id } : {}) } : {};
+    ...(placement?.host_id === null ? { host_auto: true } : typeof placement?.host_id !== 'string' ? {} : { host_id: placement.host_id }) } : {};
   const contextKey = { ...audience, ...chosen };
   const flags = { environment_new: environmentId === 'new', host_auto: environmentId === 'new' && placement?.host_id === null };
   return queryOptions({

@@ -4,14 +4,13 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type * as EnvironmentsApi from '@/api/environments';
-import type * as PoolsApi from '@/api/pools';
 import type * as ResourcesApi from '@/api/resources';
 import { EntryOptions } from '@/features/access/EntryOptions';
 import { askedOptions } from '@/features/access/model';
 import { EntryOptionFacts } from '@/features/access/ShareConsequences';
 import { MissingAccessList } from '@/ui/ErrorState';
 import type { Changes } from '@/features/access/changes';
-import type { Environment, Host, Machine, PermissionDef, PermissionPage, PermissionRow, FileReachFacts, WhereName } from '@/generated/api-types';
+import type { Environment, Host, Machine, PermissionDef, PermissionPage, PermissionRow, WhereName } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { offeredChoice } from '@/i18n/choices';
 import { ADA, CATALOGUE, named, pageFor } from '../unit/general-access-fixtures';
@@ -23,7 +22,7 @@ const STAGING = id(0xa1, 2);
 const GONE = id(0xa1, 9);
 const EDGE = id(0xa2, 1);
 const LAPTOP = id(0xa3, 1);
-const rows = vi.hoisted(() => ({ environments: [] as unknown[], hosts: [] as unknown[], machines: [] as unknown[], pools: [] as unknown[] }));
+const rows = vi.hoisted(() => ({ environments: [] as unknown[], hosts: [] as unknown[], machines: [] as unknown[] }));
 
 vi.mock('@/api/environments', async (original) => ({ ...await original<typeof EnvironmentsApi>(),
   environmentsQuery: () => ({ queryKey: ['where-environments'], queryFn: () => Promise.resolve(rows.environments) }),
@@ -32,8 +31,6 @@ vi.mock('@/api/resources', async (original) => ({ ...await original<typeof Resou
   hostsQuery: () => ({ queryKey: ['where-hosts'], queryFn: () => Promise.resolve(rows.hosts) }),
   machinesQuery: { queryKey: ['where-machines'], queryFn: () => Promise.resolve(rows.machines) },
 }));
-
-vi.mock('@/api/pools', async (original) => ({ ...await original<typeof PoolsApi>(), poolsQuery: () => ({ queryKey: ['where-pools'], queryFn: () => Promise.resolve(rows.pools) }) }));
 
 const def = CATALOGUE.of('provider').find((each) => each.name === 'provider.use')!;
 const page: PermissionPage = pageFor('provider');
@@ -45,13 +42,13 @@ function rowWith(options: unknown): PermissionRow {
 }
 
 /** Opens the entry's options and answers the change the save would make. */
-function open(options: unknown, definition: PermissionDef = def, fileReach?: FileReachFacts) {
+function open(options: unknown, definition: PermissionDef = def) {
   const written: unknown[] = [];
   const changes: Changes = {
     run: (request) => { written.push((request as { make: (page: PermissionPage) => unknown }).make(page)); return Promise.resolve(true); },
     busy: false, doing: null, error: null, stale: null, again: () => Promise.resolve(true), forget: () => undefined,
   };
-  show(<EntryOptions open onClose={() => undefined} def={definition} row={rowWith(options)} entryId={ENTRY_ID} holder="Ada" changes={changes} fileReach={fileReach} />);
+  show(<EntryOptions open onClose={() => undefined} def={definition} row={rowWith(options)} entryId={ENTRY_ID} holder="Ada" changes={changes} />);
   return written;
 }
 
@@ -61,7 +58,6 @@ const saved = (written: unknown[]): Record<string, unknown> | undefined => {
 };
 
 beforeEach(() => {
-  rows.pools = [];
   rows.environments = [{ id: BUILD, name: 'Build box' }, { id: STAGING, name: 'Staging' }] satisfies Pick<Environment, 'id' | 'name'>[];
   rows.hosts = [{ id: EDGE, name: 'Edge host' }] satisfies Pick<Host, 'id' | 'name'>[];
   rows.machines = [{ id: LAPTOP, name: 'Ada laptop' }] satisfies Pick<Machine, 'id' | 'name'>[];
@@ -106,7 +102,6 @@ it.each(['en', 'zh-CN'] as const)('shares a provider for Ask alone through compa
   await user.click(screen.getByRole('button', { name: i18n.t('access.options.save') }));
   await waitFor(() => expect(written).toHaveLength(1));
   expect(saved(written)).toEqual({ purposes: ['ask'] });
-  expect(askedOptions({ purposes: ['work'] })).toEqual({ purposes: ['work'] });
 });
 
 it('keeps an explicitly empty set of provider uses when an entry is saved', async () => {
@@ -272,45 +267,4 @@ it('has the sentences about what leaves in both languages', async () => {
     for (const key of ['credential_shared', 'handed_over']) expect(consent(key), `${key} in ${locale}`).not.toContain('access.options');
     expect(i18n.t('access.options.leavesOther')).not.toBe('access.options.leavesOther');
   }
-});
-
-it('keeps a disabled environment pool available as a live Where set', async () => {
-  rows.pools=[{id:BUILD,name:'Workspace pool',kind:'environment',enabled:false}];
-  const written=open({where:[{kind:'environment_pool',id:BUILD}]});
-  expect(await screen.findByText('Workspace pool')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button',{name:i18n.t('access.options.save')}));
-  await waitFor(()=>expect(written).toHaveLength(1));
-  expect(saved(written)).toEqual({where:[{kind:'environment_pool',id:BUILD}]});
-});
-
-it.each(['en', 'zh-CN'] as const)('saves one explicit file reach and can narrow Machine back to Roots in %s', async (locale) => {
-  await setLocale(locale);
-  const definition = { ...def, name: 'files.view', options_schema: { type: 'object', properties: {
-    reach: { type: 'string', enum: ['roots', 'machine'], default: 'roots' },
-  } } };
-  const written = open({ reach: 'machine' }, definition);
-  const user = userEvent.setup();
-  const choice = screen.getByRole('combobox', { name: i18n.t('access.options.reach') });
-  await user.click(choice);
-  await user.click(screen.getByRole('option', { name: i18n.t('fileReach.roots') }));
-  await user.click(screen.getByRole('button', { name: i18n.t('access.options.save') }));
-  await waitFor(() => expect(saved(written)).toEqual({ reach: 'roots' }));
-});
-
-it.each(['en', 'zh-CN'] as const)('shows the current machine bound beside the file reach choice in %s', async (locale) => {
-  await setLocale(locale);
-  const definition = { ...def, name: 'files.view', options_schema: { type: 'object', properties: { reach: { type: 'string', enum: ['roots', 'machine'], default: 'roots' } } } };
-  open({ reach: 'machine' }, definition, { view: 'roots', manage: null, view_from_terminal: false, manage_from_terminal: false, machine_bound: 'roots' });
-  expect(screen.getByText(i18n.t('fileReach.bound', { reach: i18n.t('fileReach.roots') }))).toBeVisible();
-});
-
-it.each(['en', 'zh-CN'] as const)('saves the explicit reach for a machine-declared port in %s', async (locale) => {
-  await setLocale(locale);
-  const user = userEvent.setup();
-  const definition = { ...def, name: 'ports.view', options_schema: { type: 'object', properties: { reach: { type: 'string', enum: ['roots', 'machine'], default: 'roots' } } } };
-  const written = open({}, definition);
-  await user.click(screen.getByRole('combobox', { name: i18n.t('access.options.reach') }));
-  await user.click(screen.getByRole('option', { name: i18n.t('ports.namedLoopback') }));
-  await user.click(screen.getByRole('button', { name: i18n.t('access.options.save') }));
-  await waitFor(() => expect(saved(written)).toEqual({ reach: 'machine' }));
 });

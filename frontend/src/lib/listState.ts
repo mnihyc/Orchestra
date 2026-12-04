@@ -2,7 +2,7 @@
  * A list resumes its own last state on this device; an addressed state always wins.
  *
  * What an address holds of lists, whoever writes it (a control's own choice, a page's navigation, the arrival of a bare address): the
- * choices of the controls on the screen the address names, each when the person chose it or a nondefault choice is restored, and always with the
+ * choices of the controls on the screen the address names, each when the person chose it or the control is on screen, and always with the
  * marker (`_list=true`), which says that the address is the whole state and nothing is to be resumed beside it. The choices of another
  * screen never travel: not into a navigation to a screen that has none of those controls, and not from a hook that only reads a choice to ask
  * for what the screen shows. A writer takes its `list` from `navigatedList` and a control tells the page that it is on screen by `useListChoice`.
@@ -108,8 +108,8 @@ export function usePageListSearch(route: string, pathname: string, addressed: Se
 
 /**
  * Addressed list controls join their list's URL; transient controls keep only device state. A control puts its state into the address
- * while it is on screen (`shown`), when chosen or restored away from its default. Simply showing defaults leaves a bare address bare.
- * A control that is mounted but closed, such as a drawer, has no choice to carry in the copied address.
+ * while it is on screen (`shown`): a control that is mounted but closed, such as a drawer, has not been looked at, and a default it
+ * never showed is no choice of the person's to carry in an address that is copied.
  */
 export function useListChoice<T>(list: string, key: string, fallback: T, persistence: 'address' | 'device' = 'address', shown = true): [T, Dispatch<SetStateAction<T>>] {
   const context = usePageContext();
@@ -158,13 +158,12 @@ export function useListChoice<T>(list: string, key: string, fallback: T, persist
   const pageId = page?.id;
   useLayoutEffect(() => (shown && !resource && pageId !== undefined ? onScreen(pageId, name) : undefined), [shown, resource, pageId, name]);
   const serialized=JSON.stringify(value);
-  const defaultValue=JSON.stringify(fallback);
   const published=useRef<string|null>(null);
   useEffect(()=>{
-    if(shown && !resource && page!==null && choices[name]===undefined && serialized!==defaultValue && published.current!==serialized) {
+    if(shown && !resource && page!==null && choices[name]===undefined && published.current!==serialized) {
       published.current=serialized;publish(JSON.parse(serialized) as T);
     } else if(choices[name]!==undefined) published.current=null;
-  },[page,choices,name,publish,serialized,defaultValue,resource,shown]);
+  },[page,choices,name,publish,serialized,resource,shown]);
   const savedChoice = typeof observation?.saved === 'string' ? storedListState(`{"value":${observation.saved}}`).value : undefined;
   const hasAddress = page !== null && (resource ? queryKey !== undefined && Object.hasOwn(page.target.search, queryKey) : Object.hasOwn(choices, name));
   const validSaved = savedChoice !== undefined && (savedChoice === null ? fallback === null : fallback === null || (Array.isArray(fallback) ? Array.isArray(savedChoice) : typeof savedChoice === typeof fallback));

@@ -44,7 +44,7 @@ for (const theme of ['light', 'dark'] as const) {
     await shot('hidden');
     await organization.click();
     await expect(left).toHaveAttribute('data-active-container', 'navigation');
-    await expect(left.getByRole('tree', { name: 'Organizations, projects, topics and threads' })).toBeVisible();
+    await expect(left.getByRole('tree', { name: 'Orgs, projects, topics and threads' })).toBeVisible();
     await expect(organization).toHaveAttribute('aria-expanded', 'true');
     await expect(floating).toHaveCount(0);
     expect((await main.boundingBox())?.width).toBeLessThan(hiddenWidth);
@@ -191,7 +191,7 @@ for (const width of [1100, 1440]) {
     await org.click();
     await expect(page).toHaveURL(screenAddress('/org/acme'));
     await expect(left).toHaveAttribute('data-active-container', 'navigation');
-    await expect(left.getByRole('tree', { name: 'Organizations, projects, topics and threads' })).toBeVisible();
+    await expect(left.getByRole('tree', { name: 'Orgs, projects, topics and threads' })).toBeVisible();
     await expect(org).toHaveAttribute('data-active-left-view', 'navigation');
     await expect(rail.locator('[data-active-left-view]')).toHaveCount(1);
     await org.click();

@@ -6,13 +6,9 @@ import { AskModelChoice } from '@/features/ask/ModelChoice';
 import { effortDisplayName } from '@/features/models/names';
 import type { AskModel, AskModelsReply } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
-import { apiAskModel, askModels } from '../unit/ask-fixtures';
+import { askModels } from '../unit/ask-fixtures';
 import { ACME } from '../doubles/fixtures';
 import { show } from './support';
-const plan = vi.hoisted(() => vi.fn<(provider: string) => void>());
-vi.mock('@/features/timeline/tools/CapabilityPlan', () => ({ CapabilityPlan: ({ providerId }: { providerId: string }) => {
-  plan(providerId); return <span>Reported plan windows</span>;
-} }));
 let reply: AskModelsReply;
 vi.mock('@/api/ask', () => ({ askModelsQuery: (root: string) => ({ queryKey: ['ask-model-test', root], queryFn: () => Promise.resolve(reply) }) }));
 /** The choice as a person holds it: what is chosen stays chosen. */
@@ -20,7 +16,7 @@ function Choice({ changed }: { changed: (value: AskModel | null) => void }) {
   const [value, setValue] = useState<AskModel | null>(null);
   return <AskModelChoice root={ACME.org} value={value} disabled={false} onChange={(next) => { setValue(next); changed(next); }} />;
 }
-beforeEach(() => { plan.mockClear(); reply = askModels(); });
+beforeEach(() => { reply = askModels(); });
 afterEach(async () => { cleanup(); await setLocale('en'); });
 for (const locale of ['en', 'zh-CN'] as const) {
   it(`shows the resolved default first and only usable configured entries (${locale})`, async () => {
@@ -34,29 +30,10 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(within(picker).queryByRole('menuitemradio', { name: /Excluded API model/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: t('ask.model') })).toHaveTextContent(`${t('ask.defaultModel')} · Readable API model`);
   });
-  it(`keeps the selected subscription and its refusal, and opens plan facts on demand (${locale})`, async () => {
-    await setLocale(locale);
-    const current = reply.models[0];
-    if (!current?.model || !current.provider) throw new Error('The selection needs readable account facts.');
-    const selected = { backend: { ...current.selection.backend, route: 'ask.delegation', config: { environment_id: 'saved' } } };
-    const other = { backend: { ...selected.backend, config: { environment_id: 'other' } } };
-    const provider = { ...current.provider, kind: 'subscription' as const };
-    reply = { ...reply, default_model: other, models: [
-      { ...current, selection: other, provider },
-      { ...current, selection: selected, provider, is_default: false, allowed: false, unavailable_reason: 'placement_unavailable' },
-    ] };
-    const change=vi.fn(); show(<AskModelChoice root={ACME.org} value={selected} disabled={false} onChange={change} />);
-    expect(await screen.findByText(i18n.t('errors.ask.placement_unavailable'))).toBeVisible();
-    expect(plan).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText(i18n.t('timeline.capabilitySubscription')));
-    expect(await screen.findByText('Reported plan windows')).toBeVisible();
-    expect(plan).toHaveBeenCalledWith(provider.id);
-    expect(change).not.toHaveBeenCalled();
-  });
   it(`chooses another configured entry, and its declared effort from the effort control (${locale})`, async () => {
     await setLocale(locale); const t = i18n.getFixedT(locale), change = vi.fn(), configured = reply.models[0];
     if (!configured?.model || configured.provider === null) throw new Error('The native fixture needs its model/provider.');
-    const second = { ...configured, selection: apiAskModel(configured.provider.id, 'second'), is_default: false,
+    const second = { ...configured, selection: { provider_id: configured.provider.id, model: 'second' }, is_default: false,
       model: { ...configured.model, model_name: 'second', display_name: 'Second API model', parameters: { efforts: ['low', 'high'], default_effort: 'low' } } };
     reply = { ...reply, models: [...reply.models, second] };
     show(<Choice changed={change} />);

@@ -80,19 +80,6 @@ pub async fn last_agent_message(conn: &mut Conn, thread: Id) -> Result<Option<Js
     .await?)
 }
 
-/// The same completed-main source for a page, retaining explicit absence for each actual thread.
-pub async fn last_agent_messages(
-    conn: &mut Conn,
-    threads: &[Id],
-) -> Result<std::collections::BTreeMap<Id, Option<Json>>, DbError> {
-    if threads.is_empty() {
-        return Ok(std::collections::BTreeMap::new());
-    }
-    let rows:Vec<(Id,Option<Json>)>=sqlx::query_as("SELECT t.node_id,i.payload FROM threads t LEFT JOIN LATERAL (SELECT payload FROM items WHERE thread_id=t.node_id AND kind='agent_message' AND status='completed' AND stream='main' ORDER BY seq_created DESC,id DESC LIMIT 1) i ON true WHERE t.node_id=ANY($1)")
-        .bind(threads).fetch_all(conn).await?;
-    Ok(rows.into_iter().collect())
-}
-
 /// One declared attention projection, on the fixed `th` alias, shared by tree and finder reads.
 pub const ATTENTION_SQL: &str = "CASE WHEN th.node_id IS NOT NULL THEN jsonb_build_object(
     'uncommitted', th.work_observed -> 'uncommitted', 'unpushed', th.work_observed -> 'unpushed',
@@ -185,33 +172,6 @@ pub struct ThreadDisplayFacts {
     pub finished_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-#[derive(sqlx::FromRow)]
-struct OpeningDisplay {
-    #[sqlx(flatten)]
-    display: ThreadDisplayFacts,
-    active_continuation_id: Id,
-    current_segment_id: Option<Id>,
-    quiet_background: bool,
-    pending_inputs: i64,
-    held_pending_inputs: i64,
-    harness_approvals: i64,
-    answer_link_text: Option<String>,
-    stopping: Option<sqlx::types::Json<super::threads::StoppingRow>>,
-}
-
-/// Whether the addressed thread's status already ruled out every source of background
-/// work at this continuation and segment in the same read-only snapshot.
-pub fn background_known_empty(conn: &Conn, thread: &super::threads::ThreadRow) -> bool {
-    super::read_facts::with_opening(conn, |facts| {
-        facts.quiet_background
-            == Some((
-                thread.node_id,
-                thread.active_continuation_id,
-                thread.current_segment_id,
-            ))
-    }) == Some(true)
-}
-
 /// Reads all icon facts in one statement for an already authorized batch, never one query per row.
 pub async fn thread_display_facts(
     conn: &mut Conn,
@@ -222,140 +182,24 @@ pub async fn thread_display_facts(
     if threads.is_empty() {
         return Ok(Vec::new());
     }
-    if let [id] = threads
-        && let Some(row) = super::read_facts::with_snapshot(conn, |facts| {
-            let (person, clock, row) = facts.display.as_ref()?;
-            (row.id == *id && *person == reader && *clock == at).then(|| row.clone())
-        })
-        .flatten()
-    {
-        return Ok(vec![row]);
-    }
-    // The opening already read this thread in its read-only snapshot. For a thread
-    // that is not blocked, the status cannot depend on any recovery job.
-    let opening_state = match threads {
-        [id] => super::read_facts::with_opening(conn, |facts| {
-            facts
-                .thread
-                .as_ref()
-                .filter(|row| row.node_id == *id)
-                .map(|row| {
-                    (
-                        row.state != "blocked",
-                        facts
-                            .history_sources
-                            .get(&(*id, row.active_continuation_id))
-                            .copied(),
-                    )
-                })
-        })
-        .flatten(),
-        _ => None,
-    };
-    let history = opening_state.and_then(|(_, history)| history);
-    let no_recovery = matches!(threads, [id] if super::threads::no_call_recovery(conn, *id));
-    let recovery_join = if no_recovery {
-        "CROSS JOIN (SELECT NULL::text state, NULL::jsonb action, NULL::timestamptz due_at,
-            NULL::jsonb rule, NULL::jsonb context, NULL::jsonb failure) call_recovery"
-    } else {
-        "LEFT JOIN model_call_recovery call_recovery ON call_recovery.node_id=th.node_id
-            AND call_recovery.purpose='agent' AND call_recovery.call_key=th.node_id
-            AND call_recovery.state NOT IN ('completed','dismissed')"
-    };
-    let recovery_lock = if no_recovery || opening_state.is_some_and(|(unblocked, _)| unblocked) {
-        "false".to_owned()
-    } else {
-        "CASE WHEN th.state='blocked' AND th.blocked_reason='error' AND th.blocked_detail='call_recovery'
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(
+        "WITH pending AS MATERIALIZED (
+          SELECT a.thread_id,count(*) approvals,
+            bool_or(a.request->>'request_kind' IN ('user_input','mcp_elicitation')) waiting_for_answer
+           FROM approvals a JOIN threads selected ON selected.node_id=a.thread_id
+           WHERE a.thread_id=ANY($1) AND selected.node_id=ANY($1) AND a.state='pending' AND (a.expires_at IS NULL OR a.expires_at>$3)
+            AND (a.turn_id IS NULL OR EXISTS(SELECT 1 FROM turns t WHERE t.id=a.turn_id AND t.continuation_id=selected.active_continuation_id))
+           GROUP BY a.thread_id
+         ), scheduled AS MATERIALIZED (
+          SELECT s.target->>'thread_id' thread_id,count(*) queued_inputs FROM input_schedules s
+           WHERE s.state='active' AND s.deleted_at IS NULL AND s.target->>'kind'='thread'
+            AND s.target->>'thread_id' IN (SELECT id::text FROM unnest($1::uuid[]) id)
+           GROUP BY s.target->>'thread_id'
+         )
+         SELECT th.node_id id, th.next_seq-1 seq, COALESCE(r.last_read_seq,0) read_seq, th.state, th.blocked_reason, th.blocked_detail, th.queue_held,
+          CASE WHEN th.state='blocked' AND th.blocked_reason='error' AND th.blocked_detail='call_recovery'
            AND call_recovery.state IN ('scheduled','running','stopped','waiting')
-           THEN EXISTS(SELECT 1 FROM jobs j WHERE __RECOVERY_HOLD__) ELSE false END"
-            .replace("__RECOVERY_HOLD__", &super::jobs::changes::thread_hold_predicate("th.node_id"))
-    };
-    // Only the addressed thread's read-only snapshot also needs native activity.
-    // Lists still read display alone. Both projections count the same active inputs
-    // in one scan, but delivering inputs count only towards the display.
-    let (activity_columns, input_counts, answer_join) = if opening_state.is_some() {
-        (
-            format!(
-                r#", th.active_continuation_id, th.current_segment_id, inputs.pending_inputs, inputs.held_pending_inputs,
-            NOT COALESCE(inputs.held_background,false)
-            AND NOT EXISTS (SELECT 1 FROM items i WHERE i.thread_id=th.node_id AND i.kind='tool_call'
-                AND i.payload @? '$.background_tasks.*.task.state ? (@ == "running")')
-            AND NOT EXISTS (SELECT 1 FROM items i WHERE i.thread_id=th.node_id AND i.segment_id=th.current_segment_id
-                AND i.kind='tool_call' AND i.payload @? '$.background_tasks.*.task.state ? (@ == "lost")') AS quiet_background,
-            pending.harness_approvals,
-            (SELECT to_jsonb(st) FROM ({} WHERE s.thread_id=th.node_id) st) stopping,
-            CASE WHEN strpos(answer.words,'http') > 0 THEN answer.words END answer_link_text"#,
-                super::threads::STOPPING_SELECT
-            ),
-            ", count(*) FILTER (WHERE i.state='pending') pending_inputs,
-            count(*) FILTER (WHERE i.state='pending' AND i.queue_held) held_pending_inputs,
-            bool_or(i.state='pending' AND i.state_detail='background_stopped') held_background",
-            super::threads::ACTIVITY_ANSWER_JOIN,
-        )
-    } else {
-        (String::new(), "", "")
-    };
-    let (turn_columns, turn_join) = if history.is_some_and(|facts| !facts.has_turns) {
-        (
-            "false failed, false unread_completion, NULL::timestamptz finished_at",
-            "",
-        )
-    } else {
-        ("CASE WHEN last_turn.state='failed' THEN
-            NOT COALESCE((SELECT max(i.seq_created) FROM thread_inputs i WHERE i.thread_id=th.node_id AND i.seq_created>0)
-              > COALESCE(NULLIF(last_turn.completed_seq,0),last_turn.seq_updated),false)
-            AND NOT COALESCE((SELECT max(i.created_at) FROM thread_inputs i WHERE i.thread_id=th.node_id AND i.seq_created=0)
-              > last_turn.completed_at,false) ELSE false END failed,
-          COALESCE($2::uuid IS NOT NULL AND completed.completed_seq>COALESCE(r.last_read_seq,0),false) unread_completion,
-          completed.completed_at finished_at", "LEFT JOIN LATERAL (SELECT t.state,t.completed_seq,t.seq_updated,t.completed_at FROM turns t
-           WHERE t.thread_id=th.node_id ORDER BY t.ordinal DESC LIMIT 1) last_turn ON true
-         LEFT JOIN LATERAL (SELECT t.completed_seq,t.completed_at FROM turns t
-           WHERE t.thread_id=th.node_id AND t.continuation_id=th.active_continuation_id AND t.state='completed'
-           ORDER BY t.ordinal DESC LIMIT 1) completed ON true")
-    };
-    let inputs_join = if history.is_some_and(|facts| !facts.has_open_inputs) {
-        "CROSS JOIN (SELECT 0::bigint queued_inputs, 0::bigint held_inputs, 0::bigint waiting_inputs,
-            0::bigint pending_inputs, 0::bigint held_pending_inputs, false held_background) inputs"
-    } else {
-        "CROSS JOIN LATERAL (SELECT
-           count(*) FILTER(WHERE NOT i.queue_held AND COALESCE(i.state_detail,'') NOT IN
-             ('model_use_required','attachments','second_step_required','owner_lacks_access') AND NOT starts_with(COALESCE(i.state_detail,''),'native_action.')) queued_inputs,
-           count(*) FILTER(WHERE i.queue_held) held_inputs,
-           count(*) FILTER(WHERE NOT i.queue_held AND (i.state_detail IN
-             ('model_use_required','attachments','second_step_required','owner_lacks_access') OR starts_with(i.state_detail,'native_action.'))) waiting_inputs __INPUT_COUNTS__
-          FROM thread_inputs i WHERE i.thread_id=th.node_id AND i.continuation_id=th.active_continuation_id
-            AND i.state IN ('pending','delivering')) inputs"
-    };
-    // The activity count includes every pending harness review, even when its
-    // expiration or continuation keeps it out of the displayed status.
-    let visible_approval = "(a.expires_at IS NULL OR a.expires_at>$3)
-        AND (a.turn_id IS NULL OR EXISTS (SELECT 1 FROM turns t
-            WHERE t.id=a.turn_id AND t.continuation_id=th.active_continuation_id))";
-    let pending_approvals = if opening_state.is_some() {
-        format!("SELECT count(*) FILTER (WHERE visible) approvals,
-                bool_or(request->>'request_kind' IN ('user_input','mcp_elicitation')) FILTER (WHERE visible) waiting_for_answer,
-                count(*) FILTER (WHERE kind='harness') harness_approvals
-            FROM (SELECT a.kind,a.request,{visible_approval} AS visible
-                FROM approvals a WHERE a.thread_id=th.node_id AND a.state='pending' OFFSET 0) reviews")
-    } else {
-        format!("SELECT count(*) approvals,
-                bool_or(a.request->>'request_kind' IN ('user_input','mcp_elicitation')) waiting_for_answer
-            FROM approvals a WHERE a.thread_id=th.node_id AND a.state='pending' AND {visible_approval}")
-    };
-    let schedule_count = match threads {
-        [thread] if opening_state.is_some() => {
-            super::thread_continuations::opening_schedule_count(conn, *thread)
-        }
-        _ => None,
-    };
-    let scheduled = if schedule_count.is_some() {
-        "$4::bigint".to_owned()
-    } else {
-        super::thread_continuations::active_schedule_count("th.node_id")
-    };
-    let sql = sqlx::AssertSqlSafe(
-        "SELECT th.node_id id, th.next_seq-1 seq, COALESCE(r.last_read_seq,0) read_seq, th.state, th.blocked_reason, th.blocked_detail, th.queue_held,
-          __RECOVERY_LOCK__ recovery_has_lock,
+           THEN EXISTS(SELECT 1 FROM jobs j WHERE __RECOVERY_HOLD__) ELSE false END recovery_has_lock,
           call_recovery.state recovery_state,
           COALESCE((call_recovery.action->>'attempt')::bigint,0) recovery_attempt,
           call_recovery.due_at recovery_due_at, call_recovery.rule->>'id' recovery_rule_id,
@@ -368,85 +212,39 @@ pub async fn thread_display_facts(
           (call_recovery.action->>'count')::bigint recovery_count,
           (call_recovery.action->>'window_secs')::bigint recovery_window_secs,
           EXISTS(SELECT 1 FROM nodes ancestor WHERE ancestor.id=ANY(n.path) AND ancestor.archived_at IS NOT NULL) archived,
-          pending.approvals, COALESCE(pending.waiting_for_answer,false) waiting_for_answer,
-          inputs.queued_inputs + __SCHEDULED__ queued_inputs,
+          COALESCE(pending.approvals,0) approvals, COALESCE(pending.waiting_for_answer,false) waiting_for_answer,
+          inputs.queued_inputs + COALESCE(scheduled.queued_inputs,0) queued_inputs,
           inputs.held_inputs, inputs.waiting_inputs,
-          __TURN_COLUMNS__ __ACTIVITY_COLUMNS__
+          CASE WHEN last_turn.state='failed' THEN
+            NOT COALESCE((SELECT max(i.seq_created) FROM thread_inputs i WHERE i.thread_id=th.node_id AND i.seq_created>0)
+              > COALESCE(NULLIF(last_turn.completed_seq,0),last_turn.seq_updated),false)
+            AND NOT COALESCE((SELECT max(i.created_at) FROM thread_inputs i WHERE i.thread_id=th.node_id AND i.seq_created=0)
+              > last_turn.completed_at,false) ELSE false END failed,
+          COALESCE($2::uuid IS NOT NULL AND completed.completed_seq>COALESCE(r.last_read_seq,0),false) unread_completion,
+          completed.completed_at finished_at
          FROM threads th JOIN nodes n ON n.id=th.node_id
-         __RECOVERY_JOIN__
-         CROSS JOIN LATERAL (__PENDING_APPROVALS__) pending
+         LEFT JOIN model_call_recovery call_recovery ON call_recovery.node_id=th.node_id
+          AND call_recovery.purpose='agent' AND call_recovery.call_key=th.node_id
+          AND call_recovery.state NOT IN ('completed','dismissed')
+         LEFT JOIN pending ON pending.thread_id=th.node_id
+         LEFT JOIN scheduled ON scheduled.thread_id=th.node_id::text
          LEFT JOIN thread_reads r ON r.user_id=$2 AND r.thread_id=th.node_id AND r.continuation_id=th.active_continuation_id
-         __TURN_JOIN__
-         __INPUTS_JOIN__
-         __ANSWER_JOIN__
+         LEFT JOIN LATERAL (SELECT t.state,t.completed_seq,t.seq_updated,t.completed_at FROM turns t
+           WHERE t.thread_id=th.node_id ORDER BY t.ordinal DESC LIMIT 1) last_turn ON true
+         LEFT JOIN LATERAL (SELECT t.completed_seq,t.completed_at FROM turns t
+           WHERE t.thread_id=th.node_id AND t.continuation_id=th.active_continuation_id AND t.state='completed'
+           ORDER BY t.ordinal DESC LIMIT 1) completed ON true
+         CROSS JOIN LATERAL (SELECT
+           count(*) FILTER(WHERE NOT i.queue_held AND COALESCE(i.state_detail,'') NOT IN
+             ('model_use_required','attachments','second_step_required','owner_lacks_access') AND NOT starts_with(COALESCE(i.state_detail,''),'native_action.')) queued_inputs,
+           count(*) FILTER(WHERE i.queue_held) held_inputs,
+           count(*) FILTER(WHERE NOT i.queue_held AND (i.state_detail IN
+             ('model_use_required','attachments','second_step_required','owner_lacks_access') OR starts_with(i.state_detail,'native_action.'))) waiting_inputs
+          FROM thread_inputs i WHERE i.thread_id=th.node_id AND i.continuation_id=th.active_continuation_id
+            AND i.state IN ('pending','delivering')) inputs
          WHERE th.node_id=ANY($1)"
-            .replace("__SCHEDULED__", &scheduled)
-            .replace("__RECOVERY_JOIN__", recovery_join)
-            .replace("__PENDING_APPROVALS__", &pending_approvals)
-            .replace("__RECOVERY_LOCK__", &recovery_lock)
-            .replace("__ACTIVITY_COLUMNS__", &activity_columns)
-            .replace("__TURN_COLUMNS__", turn_columns)
-            .replace("__TURN_JOIN__", turn_join)
-            .replace("__INPUTS_JOIN__", inputs_join)
-            .replace("__INPUT_COUNTS__", input_counts)
-            .replace("__ANSWER_JOIN__", answer_join),
-    );
-    let rows: Vec<ThreadDisplayFacts> = if opening_state.is_some() {
-        let query = sqlx::query_as(sql)
-            .bind(threads)
-            .bind(reader)
-            .bind(at.get());
-        let query = if let Some(count) = schedule_count {
-            query.bind(count)
-        } else {
-            query
-        };
-        let row: Option<OpeningDisplay> = query.fetch_optional(&mut *conn).await?;
-        row.into_iter()
-            .map(|row| {
-                let display = row.display;
-                let _ = super::read_facts::with_opening(conn, |facts| {
-                    if let Some(user) = reader {
-                        facts.active_read = Some((
-                            (user, display.id, row.active_continuation_id),
-                            display.read_seq,
-                        ));
-                    }
-                    facts.quiet_background = row.quiet_background.then_some((
-                        display.id,
-                        row.active_continuation_id,
-                        row.current_segment_id,
-                    ));
-                    facts.activity = Some((
-                        reader,
-                        super::threads::ThreadActivity {
-                            thread_id: display.id,
-                            pending_inputs: row.pending_inputs,
-                            held_inputs: row.held_pending_inputs,
-                            pending_approvals: row.harness_approvals,
-                            last_read_seq: reader.map(|_| display.read_seq),
-                            answer_link_text: row.answer_link_text,
-                            stopping: row.stopping.map(|value| value.0),
-                        },
-                    ));
-                });
-                display
-            })
-            .collect()
-    } else {
-        sqlx::query_as(sql)
-            .bind(threads)
-            .bind(reader)
-            .bind(at.get())
-            .fetch_all(&mut *conn)
-            .await?
-    };
-    if let [row] = rows.as_slice() {
-        let _ = super::read_facts::with_snapshot(conn, |facts| {
-            facts.display = Some((reader, at, row.clone()));
-        });
-    }
-    Ok(rows)
+            .replace("__RECOVERY_HOLD__", &super::jobs::changes::thread_hold_predicate("th.node_id")),
+    )).bind(threads).bind(reader).bind(at.get()).fetch_all(conn).await?)
 }
 
 /// A keyset page of contained metadata, before the caller applies each thread's View door.

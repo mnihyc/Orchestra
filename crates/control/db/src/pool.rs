@@ -7,10 +7,8 @@
 //! a transaction that lost a race and may be run again, and the rest.
 
 use orch_api_contract::common::DatabaseWaitPhase;
-use sqlx::pool::PoolConnection;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgTransactionManager};
-use sqlx::{ConnectOptions as _, Postgres, SqlSafeStr as _};
-use sqlx_core::transaction::TransactionManager as _;
+use sqlx::ConnectOptions as _;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::cell::Cell;
 use std::future::Future;
 use std::ops::{Deref, DerefMut};
@@ -22,24 +20,21 @@ use tracing::instrument::WithSubscriber as _;
 /// One connection, alone or inside a transaction.
 pub type Conn = sqlx::PgConnection;
 
+/// How long a caller waits for a free connection before the request
+/// fails: long enough to ride out a burst, short enough that a stuck
+/// database shows as errors and not as hanging requests.
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The default warning boundary for a statement or a successful pool acquisition: one second.
 const SLOW_DEFAULT: Duration = Duration::from_secs(1);
 
 /// What the database refuses to let a connection of a pool do, so that no session can
-/// hold rows, a pooled connection or the vacuum horizon for long, and how many statements
-/// each connection keeps prepared.
+/// hold rows, a pooled connection or the vacuum horizon for long.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// How long acquiring a pool connection, including opening it, may take.
-    pub acquire_timeout: Duration,
     /// How long a session may sit inside a transaction doing nothing before PostgreSQL ends it.
     pub idle_in_transaction: Duration,
     /// How long one statement may run before PostgreSQL cancels it; none for no bound.
     pub statement: Option<Duration>,
-    /// How many statements a connection keeps prepared, the least recently used given up first. A
-    /// statement that is not kept costs a round trip to prepare it again, and PostgreSQL parses
-    /// and plans it again, each time it runs.
-    pub prepared_statements: usize,
 }
 
 impl Limits {
@@ -48,59 +43,16 @@ impl Limits {
     /// builds and loaded machines. Statements are cancelled after 15 s, fifteen times the
     /// one-second statement budget and longer than the 10 s pool acquisition timeout,
     /// so a statement blocked on a lock fails instead of retaining a connection indefinitely.
-    pub const REQUESTS: Self = Self::milliseconds(
-        orch_config::server::DATABASE_ACQUIRE_TIMEOUT_MS,
-        orch_config::server::DATABASE_REQUEST_STATEMENT_TIMEOUT_MS,
-        orch_config::server::DATABASE_IDLE_TRANSACTION_TIMEOUT_MS,
-        orch_config::server::DATABASE_PREPARED_STATEMENTS,
-    );
+    pub const REQUESTS: Self = Self {
+        idle_in_transaction: Duration::from_secs(10),
+        statement: Some(Duration::from_secs(15)),
+    };
     /// A background service's (the worker): the same 10 s for a transaction left idle, and no statement bound,
     /// for the rare long statement of a purge, a rollup or a migration of data that it runs.
-    pub const BACKGROUND: Self = Self::milliseconds(
-        orch_config::server::DATABASE_ACQUIRE_TIMEOUT_MS,
-        orch_config::server::DATABASE_BACKGROUND_STATEMENT_TIMEOUT_MS,
-        orch_config::server::DATABASE_IDLE_TRANSACTION_TIMEOUT_MS,
-        orch_config::server::DATABASE_PREPARED_STATEMENTS,
-    );
-
-    /// Request limits from the configuration already loaded before opening the database.
-    #[must_use]
-    pub fn requests(config: &orch_config::server::Database) -> Self {
-        Self::configured(config, config.request_statement_timeout_ms)
-    }
-
-    /// Worker and maintenance limits from that process's startup configuration.
-    #[must_use]
-    pub fn background(config: &orch_config::server::Database) -> Self {
-        Self::configured(config, config.background_statement_timeout_ms)
-    }
-
-    fn configured(config: &orch_config::server::Database, statement_ms: u64) -> Self {
-        Self::milliseconds(
-            config.acquire_timeout_ms,
-            statement_ms,
-            config.idle_transaction_timeout_ms,
-            config.prepared_statements,
-        )
-    }
-
-    const fn milliseconds(
-        acquire_ms: u64,
-        statement_ms: u64,
-        idle_ms: u64,
-        prepared_statements: usize,
-    ) -> Self {
-        Self {
-            acquire_timeout: Duration::from_millis(acquire_ms),
-            idle_in_transaction: Duration::from_millis(idle_ms),
-            statement: if statement_ms == 0 {
-                None
-            } else {
-                Some(Duration::from_millis(statement_ms))
-            },
-            prepared_statements,
-        }
-    }
+    pub const BACKGROUND: Self = Self {
+        idle_in_transaction: Duration::from_secs(10),
+        statement: None,
+    };
 
     /// The settings a connection of the pool starts with: these limits, and no JIT compilation.
     /// PostgreSQL compiles a statement with LLVM once the planner's estimate passes
@@ -115,18 +67,15 @@ impl Limits {
             "idle_in_transaction_session_timeout",
             millis(self.idle_in_transaction),
         )];
-        settings.push((
-            "statement_timeout",
-            millis(self.statement.unwrap_or_default()),
-        ));
+        if let Some(statement) = self.statement {
+            settings.push(("statement_timeout", millis(statement)));
+        }
         settings.push(("jit", "off".to_owned()));
         settings
     }
 
     fn apply(self, options: PgConnectOptions) -> PgConnectOptions {
-        options
-            .options(self.settings())
-            .statement_cache_capacity(self.prepared_statements)
+        options.options(self.settings())
     }
 }
 
@@ -149,8 +98,6 @@ const ACQUIRE_BAR: Duration = Duration::from_millis(100);
 /// before it is reported with its route; a request normally needs only a few statements.
 pub const HELD_REPORT: Duration = Duration::from_millis(200);
 
-const BEGIN_OPENING: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY";
-
 static HELD_REPORTS: AtomicU64 = AtomicU64::new(0);
 static NESTED_REPORTS: AtomicU64 = AtomicU64::new(0);
 /// How many reports of a nested acquisition carry a backtrace in one process.
@@ -159,33 +106,6 @@ const NESTED_BACKTRACES: u64 = 20;
 tokio::task_local! {
     /// The request a task serves, and how many transactions of [`Db`] it holds open now.
     static SERVING: Serving;
-    static READ_FACTS_UNCHANGED: Cell<bool>;
-}
-
-/// One effect-free snapshot's fact-reuse interval; a trial write ends reuse for this attempt.
-pub async fn reading_facts<'a, T, F: Future<Output = T>>(
-    tx: &'a mut Tx,
-    read: impl FnOnce(&'a mut Conn) -> F,
-) -> T {
-    if !tx.repeatable_read() {
-        return read(tx).await;
-    }
-    let connection = std::ptr::from_ref::<Conn>(tx).addr();
-    let read_only = tx.read_only();
-    let work = READ_FACTS_UNCHANGED.scope(Cell::new(true), read(tx));
-    crate::queries::read_facts::sharing(connection, read_only, work).await
-}
-
-/// A preview may be externally effect-free while making rollbackable permission changes.
-/// Once a trial begins, neither its old facts nor its tentative facts are reused in this attempt.
-pub(crate) fn discard_read_facts() {
-    let _ = READ_FACTS_UNCHANGED.try_with(|unchanged| unchanged.set(false));
-}
-
-/// Whether the current read attempt has made no tentative dependency changes.
-#[must_use]
-pub fn read_facts_unchanged() -> bool {
-    READ_FACTS_UNCHANGED.try_with(Cell::get).unwrap_or(false)
 }
 
 struct Serving {
@@ -194,7 +114,6 @@ struct Serving {
     refused: Cell<bool>,
     limits: Cell<Option<Limits>>,
     limits_seen: Cell<bool>,
-    text_replacements: u64,
 }
 
 /// Runs a request's work so that the development guard can name it: a transaction of this task open
@@ -207,15 +126,6 @@ pub async fn serving<T>(route: &'static str, work: impl Future<Output = T>) -> T
 /// [`serving`], also saying whether a commit of the work was refused because who may do what
 /// changed while it ran: a request that may be served once more.
 pub async fn serving_watched<T>(route: &'static str, work: impl Future<Output = T>) -> (T, bool) {
-    serving_watched_with_text(route, source_text_replacements(), work).await
-}
-
-/// Carries the immutable request's repair receipt through its accepted write, including retries.
-pub async fn serving_watched_with_text<T>(
-    route: &'static str,
-    replacements: u64,
-    work: impl Future<Output = T>,
-) -> (T, bool) {
     SERVING
         .scope(
             Serving {
@@ -224,7 +134,6 @@ pub async fn serving_watched_with_text<T>(
                 refused: Cell::new(false),
                 limits: Cell::new(None),
                 limits_seen: Cell::new(false),
-                text_replacements: replacements,
             },
             async move {
                 let out = work.await;
@@ -237,13 +146,6 @@ pub async fn serving_watched_with_text<T>(
             },
         )
         .await
-}
-
-/// Replacements in the source request of this task, never inferred from an existing replacement glyph.
-pub fn source_text_replacements() -> u64 {
-    SERVING
-        .try_with(|serving| serving.text_replacements)
-        .unwrap_or_default()
 }
 
 /// Notes that a commit of the work being served was refused because an authorization epoch it decided
@@ -308,12 +210,6 @@ pub fn guard_reports() -> (u64, u64) {
 
 fn route_now() -> Option<&'static str> {
     SERVING.try_with(|serving| serving.route).ok()
-}
-
-/// The work this task serves ([`serving`]), if any: what a measurement of a statement attributes it to.
-#[must_use]
-pub fn serving_route() -> Option<&'static str> {
-    route_now()
 }
 
 /// Reports a pooled acquisition made while this task holds a transaction of the pool: the second
@@ -385,53 +281,11 @@ impl Drop for Held {
     }
 }
 
-// Keep the checkout until commit or rollback has finished and the next request can use it.
-struct PooledTransaction {
-    connection: PoolConnection<Postgres>,
-    open: bool,
-    read_only: bool,
-}
-
-impl PooledTransaction {
-    async fn begin(
-        connection: PoolConnection<Postgres>,
-        read_only: bool,
-    ) -> Result<Self, sqlx::Error> {
-        let mut tx = Self {
-            connection,
-            open: true,
-            read_only,
-        };
-        let statement = read_only.then(|| BEGIN_OPENING.into_sql_str());
-        PgTransactionManager::begin(&mut tx.connection, statement).await?;
-        Ok(tx)
-    }
-
-    async fn return_finished(mut self) {
-        self.open = false;
-        self.connection.return_to_pool().await;
-    }
-}
-
-impl Drop for PooledTransaction {
-    fn drop(&mut self) {
-        if self.open {
-            PgTransactionManager::start_rollback(&mut self.connection);
-        }
-    }
-}
-
-enum Transaction {
-    Ordinary(sqlx::Transaction<'static, Postgres>),
-    Pooled(PooledTransaction),
-}
-
 /// A transaction. Dropped without `commit`, it is rolled back. It is the connection it runs on
 /// (`&mut *tx` is a [`Conn`]), and the development guard knows how long it is open.
 pub struct Tx {
-    inner: Transaction,
+    inner: sqlx::Transaction<'static, sqlx::Postgres>,
     held: Held,
-    repeatable: bool,
 }
 
 impl std::fmt::Debug for Tx {
@@ -445,80 +299,35 @@ impl std::fmt::Debug for Tx {
 impl Deref for Tx {
     type Target = Conn;
     fn deref(&self) -> &Conn {
-        match &self.inner {
-            Transaction::Ordinary(tx) => tx,
-            Transaction::Pooled(tx) => &tx.connection,
-        }
+        &self.inner
     }
 }
 
 impl DerefMut for Tx {
     fn deref_mut(&mut self) -> &mut Conn {
-        match &mut self.inner {
-            Transaction::Ordinary(tx) => tx,
-            Transaction::Pooled(tx) => &mut tx.connection,
-        }
+        &mut self.inner
     }
 }
 
 impl AsMut<Conn> for Tx {
     fn as_mut(&mut self) -> &mut Conn {
-        self
+        &mut self.inner
     }
 }
 
 impl Tx {
-    /// Begin a guarded write on an existing checkout. Once committed, the connection
-    /// is back in the pool for the request that immediately follows the write.
-    pub async fn begin_on(connection: PoolConnection<Postgres>) -> Result<Self, DbError> {
-        check_nested("begin");
-        let inner = finish_boundary(PooledTransaction::begin(connection, false)).await?;
-        let mut tx = Self {
-            inner: Transaction::Pooled(inner),
-            held: Held::begin(),
-            repeatable: false,
-        };
-        crate::queries::transaction_guard::begin_scope(&mut tx).await?;
-        Ok(tx)
-    }
-
-    /// Whether PostgreSQL enforces a read-only snapshot on this transaction.
-    #[must_use]
-    pub fn read_only(&self) -> bool {
-        matches!(&self.inner, Transaction::Pooled(inner) if inner.read_only)
-    }
-
-    /// Whether this entry point began a repeatable snapshot before any dependency was read.
-    #[must_use]
-    pub const fn repeatable_read(&self) -> bool {
-        self.repeatable
-    }
-
     /// Commits. The commit runs what the transaction left for it (`orch_commit_work`): a change
     /// of authority it decided under refuses it as [`DbError::Retry`].
     pub async fn commit(self) -> Result<(), sqlx::Error> {
-        let Self { inner, held, .. } = self;
+        let Self { mut inner, held } = self;
         let done = finish_boundary(async move {
-            match inner {
-                Transaction::Ordinary(mut tx) => {
-                    // Run deferred checks while a rejected transaction still needs its
-                    // rollback. A failed PostgreSQL COMMIT has already ended it.
-                    sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
-                        .execute(&mut *tx)
-                        .await?;
-                    tx.commit().await
-                }
-                Transaction::Pooled(mut tx) => {
-                    if !tx.read_only {
-                        sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
-                            .execute(&mut *tx.connection)
-                            .await?;
-                    }
-                    PgTransactionManager::commit(&mut tx.connection).await?;
-                    tx.return_finished().await;
-                    Ok(())
-                }
-            }
+            // Run deferred checks while a rejected transaction still needs its
+            // rollback. A failed PostgreSQL COMMIT has already ended it, while
+            // SQLx would otherwise queue another rollback on the same session.
+            sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
+                .execute(&mut *inner)
+                .await?;
+            inner.commit().await
         })
         .await;
         drop(held);
@@ -527,18 +336,8 @@ impl Tx {
 
     /// Rolls back.
     pub async fn rollback(self) -> Result<(), sqlx::Error> {
-        let Self { inner, held, .. } = self;
-        let done = finish_boundary(async move {
-            match inner {
-                Transaction::Ordinary(tx) => tx.rollback().await,
-                Transaction::Pooled(mut tx) => {
-                    PgTransactionManager::rollback(&mut tx.connection).await?;
-                    tx.return_finished().await;
-                    Ok(())
-                }
-            }
-        })
-        .await;
+        let Self { inner, held } = self;
+        let done = finish_boundary(async move { inner.rollback().await }).await;
         drop(held);
         done
     }
@@ -609,12 +408,6 @@ pub enum DbError {
         #[source]
         source: DatabaseTimeout,
     },
-    /// This representation is invalid or exceeds a database program limit; retrying it cannot help.
-    #[error("the value cannot be stored ({code})")]
-    Data {
-        /// PostgreSQL SQLSTATE, without an offending value or statement.
-        code: String,
-    },
     /// Anything else.
     #[error(transparent)]
     Other(sqlx::Error),
@@ -629,12 +422,6 @@ impl From<sqlx::Error> for DbError {
                     applied_limit: captured_limit(phase),
                     source: error,
                 },
-            };
-        }
-        if matches!(&error, sqlx::Error::ColumnDecode {source,..} | sqlx::Error::Decode(source) if source.downcast_ref::<orch_types::storable::InvalidEncoding>().is_some())
-        {
-            return Self::Data {
-                code: "22000".to_owned(),
             };
         }
         let Some(database) = error.as_database_error() else {
@@ -666,31 +453,12 @@ impl From<sqlx::Error> for DbError {
                 }
                 Self::Retry
             }
-            Some(code) if code.starts_with("22") || code.starts_with("54") => Self::Data {
-                code: code.to_owned(),
-            },
             _ => Self::Other(error),
         }
     }
 }
 
-impl From<orch_types::storable::InvalidEncoding> for DbError {
-    fn from(_: orch_types::storable::InvalidEncoding) -> Self {
-        Self::Data {
-            code: "22000".to_owned(),
-        }
-    }
-}
-
 impl DbError {
-    /// A deterministic data/program-limit refusal, with no secret-bearing database message.
-    #[must_use]
-    pub fn data_code(&self) -> Option<&str> {
-        match self {
-            Self::Data { code } => Some(code),
-            _ => None,
-        }
-    }
     /// Whether a unique value was taken, on the constraint or index named
     /// `constraint`.
     #[must_use]
@@ -746,7 +514,7 @@ impl Db {
         );
         let pool = PgPoolOptions::new()
             .max_connections(connections)
-            .acquire_timeout(limits.acquire_timeout)
+            .acquire_timeout(ACQUIRE_TIMEOUT)
             .acquire_slow_level(log::LevelFilter::Warn)
             .acquire_slow_threshold(slow_acquire)
             .connect_with(options)
@@ -810,12 +578,6 @@ impl Db {
         }
     }
 
-    /// Limits applied when this pool was opened; an externally supplied pool is unreported.
-    #[must_use]
-    pub fn configured_limits(&self) -> Option<Limits> {
-        self.configured_limits
-    }
-
     /// The pool, for the few things that need it as such (a listener).
     #[must_use]
     pub fn pool(&self) -> &sqlx::PgPool {
@@ -839,48 +601,29 @@ impl Db {
 
     /// Begins a transaction.
     pub async fn begin(&self) -> Result<Tx, DbError> {
-        self.begin_with_snapshot(false, false).await
+        self.begin_with_snapshot(false).await
     }
 
     /// Begins a repeatable snapshot before the authorization guard records its epochs in this transaction.
     pub async fn begin_snapshot(&self) -> Result<Tx, DbError> {
-        self.begin_with_snapshot(true, false).await
+        self.begin_with_snapshot(true).await
     }
 
-    /// Opens a read-only repeatable snapshot for the first screen unless the enclosing
-    /// request has a lock class whose epoch bookkeeping requires a writable transaction.
-    pub async fn begin_opening_snapshot(&self) -> Result<Tx, DbError> {
-        self.begin_with_snapshot(
-            true,
-            crate::queries::transaction_guard::permits_read_only_snapshot(),
-        )
-        .await
-    }
-
-    async fn begin_with_snapshot(&self, snapshot: bool, read_only: bool) -> Result<Tx, DbError> {
+    async fn begin_with_snapshot(&self, snapshot: bool) -> Result<Tx, DbError> {
         note_limits(self.configured_limits);
         check_nested("begin");
         self.asking("begin");
         let asked = Instant::now();
         let pool = self.pool.clone();
-        let inner = finish_boundary(async move {
-            if read_only {
-                PooledTransaction::begin(pool.acquire().await?, true)
-                    .await
-                    .map(Transaction::Pooled)
-            } else {
-                pool.begin().await.map(Transaction::Ordinary)
-            }
-        })
-        .await
-        .map_err(|error| self.failure(error))?;
+        let inner = finish_boundary(async move { pool.begin().await })
+            .await
+            .map_err(|error| self.failure(error))?;
         self.measure(asked.elapsed());
         let mut tx = Tx {
             inner,
             held: Held::begin(),
-            repeatable: snapshot,
         };
-        if snapshot && !read_only {
+        if snapshot {
             // Epoch recording arms commit bookkeeping, which needs a write even for a content read.
             sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 .execute(&mut *tx)
@@ -894,33 +637,20 @@ impl Db {
     /// PostgreSQL takes one only before any query, so it comes before what the request's lock class
     /// runs when a transaction begins (a write's request reads its answer after its commit).
     pub(crate) async fn begin_isolated(&self, isolation: &'static str) -> Result<Tx, DbError> {
-        self.begin_isolated_locked(isolation, None).await
-    }
-
-    /// A utility lock can protect partition layout before the first snapshot or epoch query.
-    pub(crate) async fn begin_isolated_locked(
-        &self,
-        isolation: &'static str,
-        lock: Option<&'static str>,
-    ) -> Result<Tx, DbError> {
         note_limits(self.configured_limits);
         check_nested("begin");
         self.asking("begin");
         let asked = Instant::now();
         let pool = self.pool.clone();
-        let inner = finish_boundary(async move { pool.begin().await })
+        let mut inner = finish_boundary(async move { pool.begin().await })
             .await
             .map_err(|error| self.failure(error))?;
         self.measure(asked.elapsed());
+        sqlx::query(isolation).execute(&mut *inner).await?;
         let mut tx = Tx {
-            inner: Transaction::Ordinary(inner),
+            inner,
             held: Held::begin(),
-            repeatable: isolation == "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
         };
-        sqlx::query(isolation).execute(&mut *tx).await?;
-        if let Some(lock) = lock {
-            sqlx::query(lock).execute(&mut *tx).await?;
-        }
         crate::queries::transaction_guard::begin_scope(&mut tx).await?;
         Ok(tx)
     }
@@ -956,56 +686,6 @@ impl Db {
 mod tests {
     use super::*;
     use orch_testkit::database::TestDb;
-
-    #[tokio::test]
-    async fn finishing_an_opening_makes_its_connection_ready_for_the_next_permission_check() {
-        let test = TestDb::fresh().await;
-        let pool = PgPoolOptions::new()
-            .max_connections(1)
-            .after_release(|_, _| {
-                Box::pin(async {
-                    tokio::task::yield_now().await;
-                    Ok(true)
-                })
-            })
-            .connect_lazy_with((*test.pool.connect_options()).clone());
-        let db = Db::from_pool(pool.clone());
-
-        for commit in [true, false] {
-            let mut tx = db.begin_opening_snapshot().await.unwrap();
-            let (isolation, read_only): (String, bool) = sqlx::query_as(
-                "SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')::bool",
-            )
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap();
-            assert_eq!(isolation, "repeatable read");
-            assert!(read_only);
-            if commit {
-                tx.commit().await.unwrap();
-            } else {
-                tx.rollback().await.unwrap();
-            }
-            assert_eq!(
-                pool.num_idle(),
-                1,
-                "the next check can take the same session"
-            );
-        }
-
-        let tx = db.begin_opening_snapshot().await.unwrap();
-        drop(tx);
-        let mut conn = pool.acquire().await.unwrap();
-        let writable: bool =
-            sqlx::query_scalar("SELECT NOT current_setting('transaction_read_only')::bool")
-                .fetch_one(&mut *conn)
-                .await
-                .unwrap();
-        assert!(
-            writable,
-            "abandoning the projection rolled back its transaction"
-        );
-    }
 
     #[tokio::test]
     async fn a_taken_unique_value_is_told_apart_from_other_failures() {
@@ -1053,7 +733,7 @@ mod tests {
     fn every_pool_starts_its_connections_without_jit_and_within_its_limits() {
         for (limits, statement) in [
             (Limits::REQUESTS, Some("15000")),
-            (Limits::BACKGROUND, Some("0")),
+            (Limits::BACKGROUND, None),
         ] {
             let settings = limits.settings();
             let value = |name: &str| {
@@ -1075,80 +755,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_pool_applies_the_configured_deadlines_and_reports_only_known_limits() {
-        let test = TestDb::fresh().await;
-        let limits = Limits {
-            acquire_timeout: Duration::from_millis(31_000),
-            idle_in_transaction: Duration::from_millis(9_876),
-            statement: Some(Duration::from_millis(23_456)),
-            ..Limits::REQUESTS
-        };
-        let db = Db::connect_with_limits(&test.url, 1, SLOW_DEFAULT, SLOW_DEFAULT, limits)
-            .await
-            .unwrap();
-        assert_eq!(
-            db.pool.options().get_acquire_timeout(),
-            limits.acquire_timeout
-        );
-        for (name, expected) in [
-            ("statement_timeout", 23_456_i64),
-            ("idle_in_transaction_session_timeout", 9_876),
-        ] {
-            let applied: i64 =
-                sqlx::query_scalar("SELECT setting::bigint FROM pg_settings WHERE name=$1")
-                    .bind(name)
-                    .fetch_one(db.pool())
-                    .await
-                    .unwrap();
-            assert_eq!(applied, expected);
-        }
-        assert_eq!(db.configured_limits(), Some(limits));
-        assert_eq!(Db::from_pool(test.pool.clone()).configured_limits(), None);
-    }
-
-    #[test]
-    fn each_service_profile_uses_its_loaded_deadlines_instead_of_another_profiles_defaults() {
-        let config = orch_config::server::Database {
-            acquire_timeout_ms: 70_000,
-            request_statement_timeout_ms: 0,
-            background_statement_timeout_ms: 90_000,
-            idle_transaction_timeout_ms: 0,
-            prepared_statements: 64,
-            ..Default::default()
-        };
-        let request = Limits::requests(&config);
-        let background = Limits::background(&config);
-        assert_eq!(request.acquire_timeout, Duration::from_secs(70));
-        assert_eq!(request.prepared_statements, 64);
-        assert_eq!(background.prepared_statements, 64);
-        assert_eq!(background.acquire_timeout, request.acquire_timeout);
-        assert_eq!(request.idle_in_transaction, Duration::ZERO);
-        assert_eq!(request.statement, None);
-        assert_eq!(background.statement, Some(Duration::from_secs(90)));
-        assert_eq!(Limits::requests(&Default::default()), Limits::REQUESTS);
-        assert_eq!(Limits::background(&Default::default()), Limits::BACKGROUND);
-    }
-
-    #[test]
-    fn an_explicitly_unbounded_pool_clears_the_databases_own_statement_default() {
-        let limits = Limits {
-            idle_in_transaction: Duration::ZERO,
-            ..Limits::BACKGROUND
-        };
-        let settings = limits.settings();
-        assert!(
-            settings
-                .iter()
-                .any(|(key, value)| *key == "statement_timeout" && value == "0")
-        );
-        assert!(
-            settings
-                .iter()
-                .any(|(key, value)| *key == "idle_in_transaction_session_timeout" && value == "0")
-        );
-    }
-
-    #[tokio::test]
     async fn a_connection_of_a_pool_runs_without_jit() {
         let test = TestDb::fresh().await;
         let db =
@@ -1160,39 +766,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(jit, "off");
-    }
-
-    /// A turn's start alone runs a few hundred distinct statements. A connection that kept only the last hundred
-    /// would parse and plan most of them again on every turn, each a round trip more and the planner's work again.
-    #[tokio::test]
-    async fn a_connection_keeps_every_statement_of_a_busy_path_prepared() {
-        let test = TestDb::fresh().await;
-        let db =
-            Db::connect_with_limits(&test.url, 1, SLOW_DEFAULT, SLOW_DEFAULT, Limits::REQUESTS)
-                .await
-                .unwrap();
-        let distinct = 300_i64;
-        for round in 0..2_i64 {
-            let mut conn = db.acquire().await.unwrap();
-            for statement in 0..distinct {
-                let sql = format!("SELECT {statement}::bigint + $1");
-                let _: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-                    .bind(round)
-                    .fetch_one(&mut *conn)
-                    .await
-                    .unwrap();
-            }
-        }
-        let mut conn = db.acquire().await.unwrap();
-        let prepared: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM pg_prepared_statements WHERE NOT from_sql")
-                .fetch_one(&mut *conn)
-                .await
-                .unwrap();
-        assert!(
-            prepared > distinct,
-            "the connection keeps {prepared} statements prepared after running {distinct} distinct ones twice"
-        );
     }
 
     #[tokio::test]

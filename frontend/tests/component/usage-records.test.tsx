@@ -7,7 +7,6 @@ import { Records } from '@/features/usage/Records';
 import type { UsageEvent } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
-import { timingFixture } from '../doubles/performance';
 import { requestRow } from '../doubles/request-row';
 import { show } from './support';
 
@@ -86,11 +85,11 @@ for(const locale of ['en','zh-CN'] as const) for(const quantity of [null,0,2] as
   const table=await screen.findByRole('table',{name:i18n.t('usage.records.title')});
   expect(table).toHaveTextContent('studio-images');expect(table).toHaveTextContent(i18n.t('usage.purposes.image_generation'));
   expect(table).not.toHaveTextContent(i18n.t('usage.records.summary'));
-  expect(table).toHaveTextContent(locale==='en'?`${quantity??'–'} images`:`${quantity??'–'} 张图片`);
+  expect(table).toHaveTextContent(locale==='en'?`${quantity??'–'} images`:`${quantity??'–'} 张图像`);
   expect(within(table).queryByText(i18n.t('usageRequest.uncached'))).not.toBeInTheDocument();
   await userEvent.click(within(table).getByRole('button',{name:i18n.t('usage.records.aboutRecord')}));
   const detail=screen.getByRole('dialog',{name:i18n.t('usage.records.aboutRecord')});
-  expect(detail).toHaveTextContent(locale==='en'?'0.00075 USD / image':'0.00075 USD / 张图片');
+  expect(detail).toHaveTextContent(locale==='en'?'0.00075 USD / image':'0.00075 USD / 张图像');
   expect(within(detail).queryByText(i18n.t('usageRequest.cached'))).not.toBeInTheDocument();
 });
 for (const locale of ['en', 'zh-CN'] as const) for (const source of ['reported', 'provider', 'rate_card'] as const) it(`keeps the vendor total beside counted credits and preserves explicit rate labels (${locale}/${source})`, async () => {
@@ -106,20 +105,4 @@ for (const locale of ['en', 'zh-CN'] as const) for (const source of ['reported',
   if(source==='reported') { expect(details).toHaveTextContent(i18n.t('usage.records.fromReported')); expect(details).not.toHaveTextContent(i18n.t('usage.records.fromCatalogue')); }
   if(source==='provider') expect(details).toHaveTextContent(i18n.t('usage.records.fromProvider',{provider:'Team models'}));
   if(source==='rate_card') expect(details).toHaveTextContent(i18n.t('usage.records.fromCard'));
-});
-
-
-it('puts model, timing and token labels beside their own values in one record grid', async () => {
-  shown.embeddings = false;
-  shown.row = requestRow({ effort: 'high', timing: timingFixture({ reported_tokens: null, speed_milli: { state: 'empty' } }) });
-  show(<Records scope={{kind:'system'}} search={{}} span={{from:'2026-10-15',to:'2026-10-15',days:1,range:'custom'}} depth="reports"/>);
-  const table = await screen.findByRole('table', { name: 'Records' });
-  const row = within(table).getByRole('link', { name: 'Repair redirects' }).closest('tr')!;
-  const grid = within(row).getByText(i18n.t('usage.chip.provider'), { selector: 'dt' }).closest('dl')!;
-  for (const [key, value] of [['usage.chip.provider', 'Team models'], ['usage.chip.effort', 'High'],
-    ['usagePerf.requestSpeed', i18n.t('usagePerf.dash')], ['usageRequest.uncached', i18n.t('usagePerf.dash')]] as const) {
-    const term = within(grid).getByText(i18n.t(key), { selector: 'dt' });
-    expect(term.nextElementSibling?.tagName).toBe('DD');
-    expect(term.nextElementSibling).toHaveTextContent(value);
-  }
 });

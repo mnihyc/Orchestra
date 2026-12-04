@@ -128,7 +128,6 @@ impl FileDocument {
                 assert!(body.mount.is_none());
                 assert!(body.max_bytes.is_some_and(|limit| limit >= size));
                 Ok(CommandResult::FsFetch(FsFetchResult {
-                    minimum_reach: orch_link_contract::policy::FileReach::Roots,
                     hash,
                     size,
                     mtime_ns,

@@ -19,7 +19,7 @@ import { SegmentedControl } from '@/ui/SegmentedControl';
 import { Switch } from '@/ui/Switch';
 import { Menu } from '@/ui/Menu';
 import { useListChoice } from '@/lib/listState';
-import { me, meta } from '../doubles/fixtures';
+import { me } from '../doubles/fixtures';
 import { show } from './support';
 
 vi.mock('@/features/settings/PersonalFrame', () => ({ PersonalFrame: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
@@ -36,29 +36,6 @@ function OpenPageChoice() {
   const [choice] = useViewChoice('page', 'state', 'Default filters', 'screen-0');
   return <output aria-label="Mounted page filters">{choice}</output>;
 }
-
-it.each(['en','zh-CN'] as const)('inherits the catch-up default and clears a personal threshold without changing other choices in %s', async(locale) => {
-  await setLocale(locale);
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const metadata = meta();
-  cache.setQueryData(['meta'], { ...metadata, interface_defaults: { ...metadata.interface_defaults, catch_up_above_items: 80 } });
-  cache.setQueryData(meStateKey, { interface: { otherChoice: 'kept' } });
-  const view = show(<InterfaceSettings />, cache);
-  try {
-    const label = locale === 'en' ? 'Unread items before catch-up' : '自动显示近况摘要前的未读条目数';
-    const field = await screen.findByRole('spinbutton', { name: label });
-    expect(field).toHaveValue(80); expect(field).toHaveAttribute('readonly');
-    await userEvent.click(screen.getByRole('radio', { name: i18n.t('settings.compact.here') }));
-    await userEvent.clear(field); await userEvent.type(field, '250');
-    const section = screen.getByRole('heading', { name: i18n.t('settings.interface.reading.title') }).closest('section')!;
-    await userEvent.click(within(section).getByRole('button', { name: i18n.t('common.save') }));
-    await waitFor(() => expect(writes).toHaveBeenLastCalledWith('interface', expect.objectContaining({ otherChoice: 'kept', catch_up_above_items: 250 })));
-    await userEvent.click(screen.getByRole('radio', { name: i18n.t('settings.compact.asSystem') }));
-    await userEvent.click(within(section).getByRole('button', { name: i18n.t('common.save') }));
-    await waitFor(() => expect(writes).toHaveBeenLastCalledWith('interface', { otherChoice: 'kept', kept_closed_tabs: 10, progress_delay_ms: 200 }));
-    expect(field).toHaveValue(80); expect(field).toHaveAttribute('readonly');
-  } finally { view.unmount(); cache.clear(); }
-});
 
 function ObservedChoice({ explicit, offered = ['overview', 'threads'] }: { explicit?: string; offered?: readonly string[] }) {
   const [value, , observation] = useRememberedView('topic', 'tab', explicit, 'overview', offered);
@@ -249,7 +226,6 @@ it('names personal and provider usage choices once and clears both through their
 it('saves reading choices under their own native key and preserves other interface and layout choices', async () => {
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const named = { review: { title: 'Review' } };
-  cache.setQueryData(['meta'],meta());
   cache.setQueryData(meStateKey, { layouts: { named }, interface: { otherChoice: 'kept' } });
   const view = show(<InterfaceSettings />, cache);
   try {
@@ -263,29 +239,6 @@ it('saves reading choices under their own native key and preserves other interfa
     await waitFor(() => expect(writes).toHaveBeenCalledWith('interface', { otherChoice: 'kept', kept_closed_tabs: 27, progress_delay_ms: 333 }));
     expect(cache.getQueryData(meStateKey)).toMatchObject({ layouts: { named }, interface: { otherChoice: 'kept', kept_closed_tabs: 27, progress_delay_ms: 333 } });
   } finally { view.unmount(); cache.clear(); }
-});
-
-it.each(['en','zh-CN'] as const)('saves an automatic catch-up choice with the other native Interface fields and keeps that source after a default changes (%s)',async(locale)=>{
-  await setLocale(locale);
-  const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
-  cache.setQueryData(['meta'],meta());cache.setQueryData(meStateKey,{interface:{otherChoice:'kept'}});
-  const shown=show(<InterfaceSettings/>,cache);
-  try{
-    const threshold=await screen.findByLabelText(i18n.t('settings.interface.reading.catchUp'));
-    expect(threshold).toHaveValue(20);
-    await userEvent.click(screen.getByRole('radio', {name:i18n.t('settings.compact.here')}));
-    await userEvent.clear(threshold);
-    const section=screen.getByRole('heading',{name:i18n.t('settings.interface.reading.title')}).closest('section');
-    if(section===null)throw new Error('The existing reading section owns this choice');
-    const reading = within(section);
-    const save = { name: i18n.t('common.save') };
-    expect(reading.getByRole('button', save)).toHaveAttribute('aria-disabled', 'true');
-    await userEvent.type(threshold, '3');
-    await userEvent.click(reading.getByRole('button', save));
-    await waitFor(()=>expect(writes).toHaveBeenCalledExactlyOnceWith('interface',{otherChoice:'kept',kept_closed_tabs:10,progress_delay_ms:200,catch_up_above_items:3}));
-    act(()=>{cache.setQueryData(['meta'],{...meta(),interface_defaults:{...meta().interface_defaults,catch_up_above_items:40}});});
-    expect(threshold).toHaveValue(3);
-  }finally{shown.unmount();cache.clear();}
 });
 
 it.each([['en', 'List filters and tabs'], ['zh-CN', '列表筛选和标签']] as const)('names one page-choice group and clears its real mounted values without touching another kind or person in %s', async (locale, label) => {

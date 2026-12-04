@@ -2,7 +2,7 @@
 import type { OutputRef } from '@/generated/api-types';
 
 export function outputRetention(output: OutputRef) {
-  const inlineBytes = output.inline_source_len ?? new TextEncoder().encode(output.inline).length;
+  const inlineBytes = new TextEncoder().encode(output.inline).length;
   const inlineStart = Math.max(0, output.total_len - inlineBytes);
   const range = output.retained;
   const known = output.blob !== null && range !== undefined && range !== null && range.offset >= 0 && range.len >= 0 && range.offset + range.len <= output.total_len;

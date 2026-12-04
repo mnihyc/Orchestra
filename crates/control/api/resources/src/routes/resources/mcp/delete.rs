@@ -135,13 +135,12 @@ impl effects::Effect for Delete {
             if writing {
                 let machine_ids: Vec<Id> = sqlx::query_scalar("SELECT machine_id FROM mcp_server_offerings WHERE server_id=$1 ORDER BY machine_id FOR UPDATE")
                     .bind(id).fetch_all(&mut *conn).await.map_err(DbError::from)?;
-                let _ = sqlx::query(
-                    "SELECT id FROM machines WHERE id=ANY($1) ORDER BY id FOR KEY SHARE",
-                )
-                .bind(machine_ids)
-                .fetch_all(&mut *conn)
-                .await
-                .map_err(DbError::from)?;
+                let _ =
+                    sqlx::query("SELECT id FROM machines WHERE id=ANY($1) ORDER BY id FOR SHARE")
+                        .bind(machine_ids)
+                        .fetch_all(&mut *conn)
+                        .await
+                        .map_err(DbError::from)?;
                 let _ = sqlx::query("SELECT name FROM secrets WHERE owner_kind='mcp_server' AND owner_id=$1 ORDER BY name FOR UPDATE")
                     .bind(id).fetch_all(&mut *conn).await.map_err(DbError::from)?;
                 selected = copies(conn, id).await?;
@@ -224,8 +223,12 @@ impl effects::ApplyOwned for Delete {
             )
             .await
             .map_err(ApiError::engine)?;
-            super::super::lifecycle_notifications::deliver(ctx, &mut tx, &[], &operation, "done")
-                .await?;
+            orch_engine::notifications::attach_operation(&mut tx, &[], &operation, ctx.now)
+                .await
+                .map_err(ApiError::engine)?;
+            orch_engine::notifications::notify_operation(&mut tx, &operation, "done", ctx.now)
+                .await
+                .map_err(ApiError::engine)?;
             deadline.check()?;
             tx.commit().await.map_err(DbError::from)?;
             Ok(effects::Outcome::Applied(Output { commands }))
@@ -273,8 +276,6 @@ async fn deliver(ctx: &Ctx, output: Output) -> std::collections::BTreeSet<Id> {
         let dispatcher = ctx.app.link.dispatcher();
         if dispatcher
             .issue_stored(crate::dispatch::StoredCommand {
-                content_transit: false,
-                native_target: command.native_target.clone(),
                 id: Some(command.id),
                 machine: command.machine,
                 kind: command.kind.as_str().into(),

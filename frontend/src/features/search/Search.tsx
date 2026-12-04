@@ -18,7 +18,6 @@ import { requestReader } from '@/lib/readAttempts';
 import { tooShort } from '@/api/search';
 import { Filters } from '@/features/search/Filters';
 import { Hit } from '@/features/search/Hit';
-import { MeaningFacts } from '@/features/search/MeaningFacts';
 import { SEARCH_TABS, inOrg, filtersOf, narrowing, readParams, restoredView, savedView, tabOf, unavailableSavedView, withTab, type SearchParams } from '@/features/search/params';
 import { OrgScope } from '@/features/search/OrgScope';
 import { groupHitIds, useHitOrgs } from '@/features/search/orgHits';
@@ -40,6 +39,7 @@ import { useScreenHeading } from '@/shell/screen';
 import { Page, PageHeader } from '@/shell/Page';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
+import { Tooltip } from '@/ui/Tooltip';
 import { Popover } from '@/ui/Popover';
 import { ErrorAlert } from '@/ui/ErrorState';
 import { Input } from '@/ui/Input';
@@ -242,9 +242,8 @@ function SearchResults({ params, onParams, onUnavailable }: SearchPageProps & {o
                 <p>{t('search.coverage.omitted')}</p>
               </div>
             </Popover></>}
-            {search.unavailable.meaning === true && <> · <MeaningFacts filters={filters} summary={search.meaningSources} label={t('search.meaningUnavailable')} reason={meaningReason} inlineReason={inlineMeaningReason} /></>}
-            {search.unavailable.meaning !== true && indexPaused && <> · <MeaningFacts filters={filters} summary={search.meaningSources} label={t('search.indexPaused')} reason={meaningReason} inlineReason={inlineMeaningReason} /></>}
-            {search.unavailable.meaning !== true && !indexPaused && search.meaningSources !== null && (search.meaningSources.total > 0 || search.meaningSources.unreported) && <> · <MeaningFacts filters={filters} summary={search.meaningSources} /></>}
+            {search.unavailable.meaning === true && <> · <MeaningStatus label={t('search.meaningUnavailable')} reason={meaningReason} inlineReason={inlineMeaningReason} /></>}
+            {search.unavailable.meaning !== true && indexPaused && <> · <MeaningStatus label={t('search.indexPaused')} reason={meaningReason} inlineReason={inlineMeaningReason} /></>}
             {search.unavailable.meaning !== true && !indexPaused && search.reasons.meaning !== undefined && search.reasons.meaning !== null && <span> · {t(`search.wordsOnly.${search.reasons.meaning}`, {defaultValue: search.reasons.meaning})}</span>}
           </p>}
           {hits.length > 0 && <>
@@ -298,6 +297,14 @@ function SearchResults({ params, onParams, onUnavailable }: SearchPageProps & {o
       <div className="p-4"><Filters params={params} onParams={onParams} values={values} inlineFacts /></div>
     </Drawer>
   </Page>;
+}
+
+/** A source or index reason is available from the same quiet label by pointer, focus or tap. */
+function MeaningStatus({reason,label,inlineReason}:{reason:string;label:string;inlineReason:string}) {
+  const [open,setOpen]=useState(false);
+  return <Tooltip content={reason} open={open} onOpenChange={setOpen}>
+    <button type="button" title={reason} className="focus-inset rounded-sm text-left" onClick={()=>setOpen((before)=>!before)}>{label}{inlineReason !== '' && <> · {inlineReason}</>}</button>
+  </Tooltip>;
 }
 
 /** One ordinary bounded read supplies a truthful hint; it never pages all orgs for a count. */

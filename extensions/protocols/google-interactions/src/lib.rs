@@ -27,7 +27,7 @@ impl GoogleInteractions {
     #[must_use]
     pub fn models_response(&self, names: &[String]) -> Response<Bytes> {
         Response::new(Bytes::from(
-            json!({"models":names.iter().map(|name| json!({"name":format!("models/{}", name.strip_prefix("models/").unwrap_or(name))})).collect::<Vec<_>>()} )
+            json!({"models":names.iter().map(|name| json!({"name":name})).collect::<Vec<_>>()} )
                 .to_string(),
         ))
     }
@@ -35,7 +35,7 @@ impl GoogleInteractions {
 
 impl WireProtocol for GoogleInteractions {
     fn name(&self) -> &'static str {
-        "google-interactions"
+        orch_model_contract::protocol::GOOGLE_INTERACTIONS
     }
     fn allowed(&self, method: &Method, path: &str) -> bool {
         matches!(
@@ -51,7 +51,7 @@ impl WireProtocol for GoogleInteractions {
             .map(str::to_owned)
     }
     fn default_auth(&self) -> AuthMode {
-        AuthMode::Header
+        AuthMode::GoogleApiKey
     }
     fn deny(&self, status: StatusCode, code: &str, message: &str) -> Response<Bytes> {
         let mut response = Response::new(Bytes::from(
@@ -100,37 +100,6 @@ impl WireProtocol for GoogleInteractions {
                             }),
                             ..Default::default()
                         });
-                }
-                let mut purposes = Vec::new();
-                for method in model
-                    .get("supportedGenerationMethods")
-                    .and_then(Json::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Json::as_str)
-                {
-                    let purpose = match method {
-                        "generateContent" | "generateMessage" | "generateText" => {
-                            orch_provider_contract::models::ModelPurpose::Generation
-                        }
-                        "embedContent" | "batchEmbedContents" | "embedText" => {
-                            orch_provider_contract::models::ModelPurpose::Embedding
-                        }
-                        _ => continue,
-                    };
-                    if !purposes.contains(&purpose) {
-                        purposes.push(purpose);
-                    }
-                }
-                if !purposes.is_empty() {
-                    suggestion
-                        .parameters
-                        .offered
-                        .get_or_insert_with(Default::default)
-                        .purposes = Some(purposes);
-                    suggestion
-                        .origins
-                        .insert("/parameters/offered/purposes".into(), "vendor".into());
                 }
                 Some(suggestion)
             })

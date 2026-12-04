@@ -145,7 +145,6 @@ pub struct ConnectorBuilder {
     installation: Option<orch_api_contract::machine_programs::MachineInstallation>,
     provider_sources: Arc<crate::sources::Programs>,
     builtin_sources: Arc<orch_provider_contract::builtins::BuiltinSources>,
-    build_cache: Option<Arc<dyn crate::builds::BuildCache>>,
 }
 
 impl ConnectorBuilder {
@@ -165,7 +164,6 @@ impl ConnectorBuilder {
             installation: None,
             provider_sources: Arc::new(crate::sources::Programs::default()),
             builtin_sources: Arc::default(),
-            build_cache: None,
         }
     }
 
@@ -200,13 +198,6 @@ impl ConnectorBuilder {
         table: Arc<orch_provider_contract::builtins::BuiltinSources>,
     ) -> Self {
         self.builtin_sources = table;
-        self
-    }
-
-    /// Uses the physical program's verified cache for requested harness builds.
-    #[must_use]
-    pub fn build_cache(mut self, cache: Arc<dyn crate::builds::BuildCache>) -> Self {
-        self.build_cache = Some(cache);
         self
     }
 
@@ -328,7 +319,7 @@ impl DataDirectoryFacts {
 
 /// A connector that runs.
 pub struct Connector {
-    facts_now: Arc<crate::dispatch::FactsNow>,
+    data_directory: Arc<DataDirectoryFacts>,
     identity_reload: Arc<tokio::sync::Notify>,
     role_changes: Arc<crate::role_changes::Requests>,
     pub(crate) update_requests: Arc<crate::automatic::Requests>,
@@ -387,7 +378,6 @@ impl Connector {
             installation,
             provider_sources,
             builtin_sources,
-            build_cache,
         } = builder;
         let data = DataDir::open(&params.data_dir)?;
         // Nothing a command left in the cache outlives a run: the commands themselves do not.
@@ -430,16 +420,6 @@ impl Connector {
             Arc::clone(&params.clock),
         )?;
         let loopback = Arc::new(Loopback::start().await.map_err(StartError::Listener)?);
-        let gateway_link = link.clone();
-        let gateway_control = Arc::new(crate::gateway_control::Requests::new(
-            data.root().to_owned(),
-            Arc::clone(&policy),
-            Arc::new(move |choice| {
-                if gateway_link.gateway_status().choice != choice {
-                    gateway_link.select_gateway(choice);
-                }
-            }),
-        ));
         let blobs: Arc<dyn BlobEndpoint> = match params.blobs.clone() {
             Some(blobs) => blobs,
             None => {
@@ -483,9 +463,7 @@ impl Connector {
             Some(directory) if params.managed => {
                 crate::builds::installed(directory, &params.adapters)
             }
-            _ => build_cache
-                .as_ref()
-                .map_or_else(Vec::new, |cache| cache.installed(&params.adapters)),
+            _ => Vec::new(),
         };
         let services = Arc::new(Services {
             link: link.clone(),
@@ -494,13 +472,9 @@ impl Connector {
             data_dir: data.root().to_owned(),
             publisher: Arc::new(link.clone()),
             policy: Arc::clone(&policy),
-            local_harnesses: Arc::new(
-                crate::local_harnesses::Discovery::new(Arc::new(params.adapters.clone()))
-                    .with_checks_file(
-                        data.root()
-                            .join(crate::local_harnesses::PROGRAM_CHECKS_FILE),
-                    ),
-            ),
+            local_harnesses: Arc::new(crate::local_harnesses::Discovery::new(Arc::new(
+                params.adapters.clone(),
+            ))),
             provider_sources,
             builtin_sources,
             source_runtime: Arc::new(crate::sources::dispatch::Runtime::default()),
@@ -509,7 +483,6 @@ impl Connector {
             keys: Arc::new(Keys::new(params.identity.key.duplicate()?)),
             config: params.config.clone(),
             tools_dir: params.tools_dir.clone(),
-            build_cache,
             installed,
             tunnels: Arc::clone(&tunnels),
             port_publisher,
@@ -578,8 +551,7 @@ impl Connector {
             supervised_roles && !params.managed && !node,
         ));
         let facts_role_changes = Arc::clone(&role_changes);
-        let facts_room = (!params.managed).then(|| Mutex::new(crate::facts::RoomSampler::new()));
-        let volume = services.data_dir.clone();
+        let host = Host::detect();
         let facts_roles = roles.clone();
         let facts_policy = Arc::clone(&policy);
         let facts_link = link.clone();
@@ -603,57 +575,42 @@ impl Connector {
             Arc::clone(&services.clock),
         ));
         let facts_directory = Arc::clone(&data_directory);
-        let facts_now = sampled_facts(
-            move || (Host::detect(), crate::facts::data_volume_bytes(&volume)),
-            move |host| {
-                let mut draft = FactsDraft {
-                    process_controls: facts_services.process_controls,
-                    dedicated: facts_policy.config().connector.dedicated,
-                    plugins: plugin_facts
-                        .as_ref()
-                        .map_or_else(|| plugins.clone(), |read| read()),
-                    ..FactsDraft::default()
-                };
-                for role in &facts_roles {
-                    role.contribute(&mut draft);
-                }
-                if draft.storages.is_empty()
-                    && let Some(policy) = facts_policy.policy()
-                    && (!policy.environment_roots.is_empty() || !policy.storages.is_empty())
-                {
-                    draft.storages = crate::storages::facts(
-                        &facts_services.data_dir,
-                        &facts_services.config,
-                        &policy,
-                    );
-                }
-                draft.harnesses.extend(facts_services.installed_harnesses());
-                let mut facts = machine_facts(
-                    host,
-                    draft,
-                    facts_policy.policy(),
-                    facts_link.rates(),
-                    facts_link.clock_offset_ms(),
-                );
-                facts.room = facts_room.as_ref().map(|room| {
-                    room.lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .sample(facts_services.clock.as_ref(), facts.clock_offset_ms)
-                });
-                facts_services.local_harnesses.apply(&mut facts);
-                facts.gateway = Some(facts_link.gateway_status());
-                facts.programs = facts_programs
+        let facts_now: Arc<crate::dispatch::FactsNow> = Arc::new(move || {
+            let mut draft = FactsDraft {
+                process_controls: facts_services.process_controls,
+                dedicated: facts_policy.config().connector.dedicated,
+                plugins: plugin_facts
                     .as_ref()
-                    .map(|handler| handler.snapshot(&facts_policy));
-                facts.role_management = Some(facts_role_changes.capability(&facts_policy));
-                facts.installation = installation.clone();
-                facts.data_directory = facts_directory.observed();
-                facts
-            },
-        );
+                    .map_or_else(|| plugins.clone(), |read| read()),
+                ..FactsDraft::default()
+            };
+            for role in &facts_roles {
+                role.contribute(&mut draft);
+            }
+            if draft.storages.is_empty()
+                && let Some(policy) = facts_policy.policy()
+            {
+                draft.storages = crate::storages::facts(&facts_services.config, &policy);
+            }
+            draft.harnesses.extend(facts_services.installed_harnesses());
+            let mut facts = machine_facts(
+                &host,
+                draft,
+                facts_policy.policy(),
+                facts_link.rates(),
+                facts_link.clock_offset_ms(),
+            );
+            facts_services.local_harnesses.apply(&mut facts);
+            facts.gateway = Some(facts_link.gateway_status());
+            facts.programs = facts_programs
+                .as_ref()
+                .map(|handler| handler.snapshot(&facts_policy));
+            facts.role_management = Some(facts_role_changes.capability(&facts_policy));
+            facts.installation = installation.clone();
+            facts.data_directory = facts_directory.observed();
+            facts
+        });
         let mut dispatcher = Dispatcher::new(Arc::clone(&policy), Arc::clone(&facts_now));
-        dispatcher.gateway_control(Arc::clone(&gateway_control));
-        dispatcher.clock(Arc::clone(&services.clock));
         dispatcher.local_harnesses(
             Arc::clone(&services.local_harnesses),
             Arc::clone(&services.publisher),
@@ -751,7 +708,7 @@ impl Connector {
         ));
         tasks.push(tokio::spawn(report_facts(
             link.clone(),
-            Arc::clone(&facts_now),
+            facts_now,
             policy.changes(),
             Arc::clone(&policy),
             Arc::clone(&services.local_harnesses),
@@ -768,7 +725,6 @@ impl Connector {
         let identity_reload = Arc::new(tokio::sync::Notify::new());
         if !params.managed || params.roles.contains(&Role::Node) {
             let state = crate::local_socket::LocalState {
-                gateway_control: Arc::clone(&gateway_control),
                 identity_reload: supervised_roles.then(|| Arc::clone(&identity_reload)),
                 identity_fingerprint: params.identity.certificate.fingerprint(),
                 link: link.clone(),
@@ -785,7 +741,7 @@ impl Connector {
         }
 
         let connector = Self {
-            facts_now,
+            data_directory,
             identity_reload,
             role_changes,
             update_requests,
@@ -859,7 +815,32 @@ impl Connector {
     /// The machine's facts as they are now.
     #[must_use]
     pub fn facts(&self) -> orch_link_contract::session::MachineFacts {
-        (self.facts_now)()
+        let mut draft = FactsDraft {
+            process_controls: self.services.process_controls,
+            dedicated: self.services.policy.config().connector.dedicated,
+            ..FactsDraft::default()
+        };
+        for role in &self.roles {
+            role.contribute(&mut draft);
+        }
+        if draft.storages.is_empty()
+            && let Some(policy) = self.services.policy.policy()
+        {
+            draft.storages = crate::storages::facts(&self.services.config, &policy);
+        }
+        draft.harnesses.extend(self.services.installed_harnesses());
+        let mut facts = machine_facts(
+            &Host::detect(),
+            draft,
+            self.services.policy.policy(),
+            self.link.rates(),
+            self.link.clock_offset_ms(),
+        );
+        self.services.local_harnesses.apply(&mut facts);
+        facts.gateway = Some(self.link.gateway_status());
+        facts.role_management = Some(self.role_changes.capability(&self.services.policy));
+        facts.data_directory = self.data_directory.observed();
+        facts
     }
 
     fn end_tasks(&self) {
@@ -905,20 +886,6 @@ impl Connector {
     }
 }
 
-/// Every reader uses the same observation, including explicit probes and periodic reports.
-fn sampled_facts(
-    observe: impl Fn() -> (Host, Option<i64>) + Send + Sync + 'static,
-    build: impl Fn(&Host) -> orch_link_contract::session::MachineFacts + Send + Sync + 'static,
-) -> Arc<crate::dispatch::FactsNow> {
-    Arc::new(move || {
-        let (host, volume) = observe();
-        let mut facts = build(&host);
-        facts.data_volume_bytes = volume;
-        facts.capacity_refresh_secs = Some(FACTS_EVERY.as_secs());
-        facts
-    })
-}
-
 async fn report_facts(
     link: MachineLink,
     facts: Arc<crate::dispatch::FactsNow>,
@@ -931,13 +898,10 @@ async fn report_facts(
     let mut program_changes = discovery.changes();
     let mut gateway_reports = link.gateway_changes();
     let mut directory_changes = data_directory.changes.subscribe();
-    // The connection publishes immediately. The first periodic report can also measure CPU
-    // usage since startup, after the OS counter has had time to advance.
-    let mut ticker = tokio::time::interval_at(
-        tokio::time::Instant::now() + sysinfo::MINIMUM_CPU_UPDATE_INTERVAL,
-        FACTS_EVERY,
-    );
+    let mut ticker = tokio::time::interval(FACTS_EVERY);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The first tick is at once: the facts are reported when the connector starts, whether or not a
+    // session stands yet; the spool keeps them for it.
     loop {
         tokio::select! {
             () = stop.cancelled() => return,

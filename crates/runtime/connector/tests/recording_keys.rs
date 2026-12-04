@@ -111,14 +111,6 @@ impl Endpoint {
 #[async_trait]
 #[cfg(target_os = "linux")]
 impl BlobEndpoint for Endpoint {
-    async fn status(
-        &self,
-        command: Id,
-        hash: &Hash,
-    ) -> Result<orch_link_contract::content::TransferStatus, PutRefusal> {
-        let _ = self.head(command, hash).await?;
-        self.inner.status(command, hash).await
-    }
     async fn head(&self, command: Id, hash: &Hash) -> Result<Option<BlobProgress>, PutRefusal> {
         let pause = {
             self.held
@@ -169,7 +161,6 @@ fn fixture() -> (EnvRig, Arc<Endpoint>) {
 #[cfg(target_os = "linux")]
 fn request(environment: Id) -> FsRecord {
     FsRecord {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: environment,
         snapshot_id: new_id(),
         directory: String::new(),
@@ -367,8 +358,6 @@ async fn slow_manifest_publication_allows_ordered_mutation_and_another_complete_
     succeed(
         &rig,
         &FsList {
-            prefix: None,
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: rig.environment,
             mount: None,
             path: String::new(),
@@ -411,7 +400,6 @@ async fn slow_manifest_publication_allows_ordered_mutation_and_another_complete_
         write,
         rig.environment,
         &FsWrite {
-            access: orch_link_contract::commands::FsAccess::roots(),
             work: None,
             environment_id: rig.environment,
             path: "code.bin".to_owned(),
@@ -488,7 +476,6 @@ async fn slow_manifest_publication_allows_ordered_mutation_and_another_complete_
     let (code, _) = failure(
         &rig,
         &FsDataImport {
-            access: orch_link_contract::commands::FsAccess::roots(),
             work: None,
             environment_id: rig.environment,
             job_id: new_id(),
@@ -514,7 +501,6 @@ async fn slow_manifest_publication_allows_ordered_mutation_and_another_complete_
     let saved = succeed(
         &rig,
         &FsRecordRead {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: rig.environment,
             snapshot_id: request.snapshot_id,
             path: Some("code.bin".to_owned()),

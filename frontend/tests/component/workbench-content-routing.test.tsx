@@ -512,12 +512,9 @@ it.each(['bottom', 'temporary left bar'] as const)('a visible narrow preview in 
     expect(feedCalls.some((call) => call.native === 'thread-narrow-preview' && call.owner === preview.id && !call.controls)).toBe(true);
     act(() => state().change((layout) => moveScoped(layout, preview.id, { to: 'split', group: findTab(layout, a.id)!.group.id, side: 'right' })));
     await screen.findByTestId(`full-thread-${preview.id}`);
-    // The kept body can paint before its newly shown slot resumes the admitted reader.
-    await waitFor(() => {
-      const current = threadViewOf(contentThreadRead('thread-narrow-preview', preview.id));
-      expect(current.read?.selection).toBe('history-b'); expect(current.read?.ready).toBe(true);
-      expect(current.read?.controller.signal.aborted).toBe(false);
-    });
+    const current = threadViewOf(contentThreadRead('thread-narrow-preview', preview.id));
+    expect(current.read?.selection).toBe('history-b'); expect(current.read?.ready).toBe(true);
+    expect(current.read?.controller.signal.aborted).toBe(false);
   } finally { width.mockRestore(); }
 });
 

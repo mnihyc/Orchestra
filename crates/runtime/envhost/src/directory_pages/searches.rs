@@ -35,7 +35,6 @@ struct Cursor {
 enum Query {
     Files(FsSearch),
     Directory {
-        prefix: Option<String>,
         path: String,
         cursor: Option<String>,
         limit: u32,
@@ -309,10 +308,17 @@ impl DirectoryPages {
         binding: Binding,
         files: Files,
         request: FsSearch,
-        index: Option<Arc<Index>>,
+        index: Arc<Index>,
     ) -> Result<FsSearchResult> {
         match self
-            .read_query(binding, files, Query::Files(request), None, index, None)
+            .read_query(
+                binding,
+                files,
+                Query::Files(request),
+                None,
+                Some(index),
+                None,
+            )
             .await?
         {
             Page::Files(result) => Ok(result),
@@ -362,10 +368,6 @@ impl DirectoryPages {
         }
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one directory read retains its owned operation, target, cursor and name selection"
-    )]
     pub(super) async fn read_directory_in(
         self: &Arc<Self>,
         operation: &super::Operation,
@@ -374,7 +376,6 @@ impl DirectoryPages {
         path: RelPath,
         cursor: Option<&str>,
         limit: u32,
-        prefix: Option<&str>,
     ) -> Result<super::Page> {
         let location = {
             let files = files.clone();
@@ -388,7 +389,6 @@ impl DirectoryPages {
                 binding,
                 files.clone(),
                 Query::Directory {
-                    prefix: prefix.map(str::to_owned),
                     path: path.to_string(),
                     cursor: cursor.map(str::to_owned),
                     limit,
@@ -404,17 +404,22 @@ impl DirectoryPages {
             ));
         };
         let entries = std::mem::take(&mut page.entries);
-        let token = operation.cancellation();
-        let deadline = operation.deadline();
         page.entries = operation
             .blocking(move || {
                 if files.directory_location(&path)? != location {
                     return Err(stale());
                 }
-                let directory = files.listed_directory(&path, &location)?;
-                let mut entries = entries;
-                directory.check_page(&mut entries, || super::check(&token, deadline))?;
-                Ok(entries)
+                let mut visible = Vec::new();
+                for entry in entries {
+                    match files.stat(&files.parse(&entry.path)?) {
+                        Ok(_) => visible.push(entry),
+                        Err(
+                            HostError::NotFound(_) | HostError::Ignored(_) | HostError::Changed(_),
+                        ) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                Ok(visible)
             })
             .await?;
         page.validate()?;
@@ -553,11 +558,10 @@ impl DirectoryPages {
                         let worker = tokio::task::spawn_blocking(move || {
                             let _permit = permit;
                             match request {
-                                Query::Directory { path, prefix, .. } => level(
+                                Query::Directory { path, .. } => level(
                                     &resources,
                                     &files,
                                     &path,
-                                    prefix.as_deref(),
                                     directory_location.as_ref().ok_or_else(|| {
                                         HostError::Internal(
                                             "a folder reader has no native identity".to_owned(),
@@ -717,14 +721,7 @@ impl DirectoryPages {
                 Some(Err(error)) => reader.failure = Some(Arc::new(error)),
                 Some(Ok(mut hit)) => {
                     let available = window.saturating_sub(reader.bytes);
-                    let status_bytes = if matches!(session.request, Query::Directory { .. }) {
-                        super::STATUS_BYTES
-                    } else {
-                        0
-                    };
-                    if !reader.building.is_empty()
-                        && hit.hit.bytes()? + status_bytes + 1 > available
-                    {
+                    if !reader.building.is_empty() && hit.hit.bytes()? + 1 > available {
                         reader.pending = Some(hit);
                         break;
                     }
@@ -744,7 +741,7 @@ impl DirectoryPages {
                             }
                         }
                     }
-                    let bytes = hit.hit.bytes()? + status_bytes + 1;
+                    let bytes = hit.hit.bytes()?.saturating_add(1);
                     if bytes + 2 > ENTRY_BYTES {
                         return Err(super::too_large(bytes));
                     }
@@ -1022,22 +1019,17 @@ pub(super) fn is_cursor(text: &str) -> bool {
             .is_some_and(|bytes| serde_json::from_slice::<Cursor>(&bytes).is_ok())
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one directory read retains its owned operation, target, cursor and name selection"
-)]
 fn level(
     resources: &Resources,
     files: &Files,
     path: &str,
-    prefix: Option<&str>,
     location: &DirectoryLocation,
     seen: &AtomicU64,
     cancel: &CancellationToken,
     output: &mpsc::Sender<Result<Packet>>,
 ) -> Result<()> {
     let path = files.parse(path)?;
-    let stream = files.live_directory_stream(&path)?.with_prefix(prefix);
+    let stream = files.live_directory_stream(&path)?;
     if stream.location() != location {
         return Err(stale());
     }
@@ -1176,9 +1168,6 @@ fn traverse(
             continue;
         };
         let entry = entry?;
-        if entry.kind.is_unavailable() {
-            continue;
-        }
         let path = files.parse(&entry.path)?;
         if content {
             if entry.name == ".git" {

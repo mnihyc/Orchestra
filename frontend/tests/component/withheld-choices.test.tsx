@@ -6,7 +6,6 @@ import type * as NodesApi from '@/api/nodes';
 import type * as SettingsApi from '@/api/settings';
 import type * as ThreadsApi from '@/api/threads';
 import { ModelEffort } from '@/features/composer/ModelEffort';
-import { WithheldNote } from '@/features/composer/Withheld';
 import { ContextRing } from '@/features/usage/context/ContextRing';
 import type { ModelOption, ResolvedSetting, Thread, ThreadParameters, WithheldParameter } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
@@ -43,31 +42,6 @@ function serve(withheld: WithheldParameter[]) {
 const chip = (what: string, value: string) => i18n.t('composer.chip.value', { what, value });
 const agent = () => native.binding?.agent.name ?? '';
 
-for (const locale of ['en', 'zh-CN'] as const) {
-  it(`keeps a saved inapplicable choice and its actual alternatives apart from later defaults in ${locale}`, async () => {
-    await setLocale(locale);
-    const entry = Object.assign<WithheldParameter, object>({ choice: 'speed', key: 'service_tier', reason: { why: 'placement' } }, {
-      requirement: { kind: 'any', alternatives: [{ kind: 'placement', placement: 'connected', actual: 'managed' }, { kind: 'provider_kind', provider_kind: 'api', actual: 'subscription' }] },
-      inapplicable_selected_value: 'fast',
-    });
-    const view = show(<WithheldNote thread={native} entry={entry} />);
-    const note = document.querySelector('[data-withheld="speed"]');
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.connected'));
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.api'));
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.managed'));
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.subscription'));
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.fast'));
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.notApplied'));
-    native = { ...native, model: 'later-model', model_display: 'Later model' };
-    view.rerender(<WithheldNote thread={native} entry={entry} />);
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.fast'));
-    expect(note).not.toHaveTextContent('Later model');
-    view.rerender(<WithheldNote thread={native} entry={{ choice: 'speed', key: 'service_tier', reason: { why: 'placement' } }} />);
-    expect(note).toHaveTextContent(i18n.t('factDisclosure.notReported'));
-    expect(note).not.toHaveTextContent(i18n.t('composer.requirements.fast'));
-  });
-}
-
 beforeEach(() => {
   const world = new World(), person = world.people.get('ada'), row = world.places.rowOf(ACME.mainThread);
   if (person === undefined || row === undefined) throw new Error('The controls need their native thread');
@@ -85,7 +59,6 @@ for (const locale of ['en', 'zh-CN'] as const) {
     serve([{ choice: 'access', key: 'cyber_access_program', reason: { why: 'feature', feature: 'codex.cyber_access' } }]);
     show(<ModelEffort thread={native} />);
     const control = await screen.findByRole('button', { name: chip(i18n.t('composer.model.access.title'), i18n.t('composer.model.access.none')) });
-    expect(control).toHaveTextContent(chip(i18n.t('composer.model.access.title'), i18n.t('composer.model.access.none')));
     expect(control).toHaveAttribute('aria-description', i18n.t('composer.withheld.feature'));
     expect(control).toBeEnabled();
     await user.click(control);

@@ -36,7 +36,7 @@ vi.mock('@/shell/org', async (load) => ({ ...await load<typeof Org>(), selectOrg
 vi.mock('@/features/thread/Header', () => ({ ThreadHeader: ({ thread }: { thread: Thread }) => <header aria-label="Thread"><h1>{thread.name}</h1></header> }));
 vi.mock('@/features/composer/Composer', () => ({ Composer: () => <textarea aria-label="Thread draft" /> }));
 vi.mock('@/features/composer/QueueTray', () => ({ QueueTray: () => null }));
-vi.mock('@/features/schedules/PendingAgentSchedules', () => ({ PendingAgentSchedules: () => null }));
+vi.mock('@/features/schedules/Schedules', () => ({ PendingAgentSchedules: () => null }));
 vi.mock('@/features/thread/ConnectionBanner', () => ({ ConnectionBanner: () => null }));
 vi.mock('@/features/thread/BlockedBanner', () => ({ BlockedBanner: () => null }));
 vi.mock('@/features/thread/LockBanner', () => ({ LockBanner: () => null }));
@@ -80,28 +80,6 @@ afterEach(async () => { cleanup(); threadWriter.evict(native.id); await setLocal
 
 const where = (top: string | null, visible: string[]) => act(() => { calls.props.current?.onTop?.(top); calls.props.current?.onVisible?.(new Set(visible)); });
 const ctrlAlt = (key: 'ArrowUp' | 'ArrowDown') => new KeyboardEvent('keydown', { key, ctrlKey: true, altKey: true, cancelable: true });
-
-it('retains idle selection controls when a row arrives and can select that new row', () => {
-  show(<ThreadScreen threadId={native.id} item={null} />);
-  const selection = calls.props.current?.selection;
-  expect(selection?.active).toBe(false);
-  act(() => threadWriter.apply(native.id, { items: [{ ...agentMessage('more', 'A new answer'), thread_id: native.id, seq_created: 90, seq_updated: 90 }] }));
-  expect(threadViewOf(native.id).order).toContain('more');
-  expect(calls.props.current?.selection).toBe(selection);
-  act(() => selection?.start('more'));
-  expect(calls.props.current?.selection?.has('more')).toBe(true);
-});
-
-it('moves the sticky prompt without rendering the conversation that just reported its position again', () => {
-  show(<ThreadScreen threadId={native.id} item={null} />);
-  const timeline = calls.props.current;
-  expect(timeline).toBeDefined();
-  where('run', ['run', 'answer-two']);
-  expect(document.querySelector('[data-sticky-prompt]')).toHaveTextContent('Vera');
-  expect(calls.props.current).toBe(timeline);
-  act(() => timeline?.onFollow?.({ atEnd: true, away: 0, ahead: false }));
-  expect(calls.props.current).toBe(timeline);
-});
 
 it.each(['en', 'zh-CN'] as const)('names the turn in view in a dim line once its message has scrolled above the view, with who said it, where it stands, and arrows in %s', async (locale) => {
   await setLocale(locale);

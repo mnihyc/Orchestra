@@ -12,31 +12,21 @@ import { applyChanges } from '@/api/acts';
 import { AddModelDialog, ModelEditorDialog } from '@/features/resources/providers/ModelEditor';
 import { ProviderModels } from '@/features/resources/providers/Models';
 import { ProviderSetupNotice } from '@/features/resources/providers/SetupNotice';
-import type { ProviderModelPage,ModelParameters,ModelSuggestion,Provider,ProviderModel,ProviderModelSuggestionAcceptReply } from '@/generated/api-types';
+import type { ModelParameters,ModelSuggestion,Provider,ProviderModel,ProviderModelSuggestionAcceptReply } from '@/generated/api-types';
 import { i18n,setLocale } from '@/i18n';
 import { formatNumber } from '@/lib/format';
 import { listUpstreamModels,planProvider,SOURCE_DESCRIPTOR } from '../unit/provider-plan-fixtures';
-import { show, skipOverflowFallback } from './support';
+import { show } from './support';
 
-// These cases prove source and form behavior; layout fallback has its own component cases.
-
-skipOverflowFallback();
-const pages = vi.hoisted(() => ({ models: vi.fn<(q: string, cursor: string | null) => Promise<ProviderModelPage>>() }));
 const catalogueRead = vi.hoisted(() => vi.fn<() => Promise<ModelSuggestion[]>>());
 const defaults = vi.hoisted(() => ({ read: vi.fn<(name: string) => Promise<ModelParameters>>() }));
 vi.mock('@/features/resources/providers/Caps', () => ({ ModelLimits: () => null }));
 vi.mock('@/api/resources',async(load)=>{
   const actual = await load<typeof Resources>();
   return {...actual,acceptSuggestions:vi.fn(),createModel:vi.fn(),updateModel:vi.fn(),
-  providerModelsPageQuery: (id: string, q: string) => ({ queryKey: ['provider-model-pages', id, q], initialPageParam: null as string | null,
-    queryFn: ({ pageParam }: { pageParam: string | null }) => pages.models(q, pageParam), getNextPageParam: (page: ProviderModelPage) => page.next_cursor, staleTime: Infinity }),
     providerModelDefaultsQuery:(id:string,name:string)=>({queryKey:['provider-model-defaults',id,name],queryFn:()=>defaults.read(name),retry:false}),
     providerFactsModelsQuery:(id:string,at:string|null)=>({...actual.providerFactsModelsQuery(id,at),queryFn:catalogueRead})};
 });
-async function enter(user:ReturnType<typeof userEvent.setup>,field:HTMLElement,value:string) {
-  await user.click(field);
-  await user.paste(value);
-}
 const read=vi.fn<()=>Promise<Provider>>();
 function Page({initial}:{initial:Provider}) {
   const query=useQuery({queryKey:providerKey(initial.id),queryFn:read,initialData:initial,staleTime:Infinity});
@@ -54,7 +44,7 @@ function sourceProvider():Provider {
   return provider;
 }
 beforeEach(() => { defaults.read.mockImplementation((name) => Promise.resolve(LISTED.find((model) => model.model_name === name)?.parameters ?? {})); });
-afterEach(async()=>{cleanup();vi.clearAllMocks();vi.restoreAllMocks();delete document.documentElement.dataset.theme;await setLocale('en');});
+afterEach(async()=>{cleanup();vi.clearAllMocks();delete document.documentElement.dataset.theme;await setLocale('en');});
 function showEditor(node: ReactElement, provider: Provider, models: ModelSuggestion[] = LISTED) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   listUpstreamModels(client, provider, models);
@@ -154,10 +144,8 @@ for(const locale of ['en','zh-CN'] as const)it(`keeps an unknown window optional
   listUpstreamModels(client,provider,LISTED);
   const view=show(<AddModelDialog provider={provider} onClose={onClose}/>,client);
   const optional=i18n.t('ui.field.optional'),window=i18n.t('models.editor.context.window'),routing=screen.getByLabelText(i18n.t('providers.models.routingName'));
-  expect(screen.getAllByRole('textbox')[0]).toBe(screen.getByLabelText(i18n.t('providers.models.displayName') + ' ' + optional));
   // An unknown window remains unknown; adding does not require a guessed fact.
-  await user.click(routing);
-  await user.paste('unlisted');
+  await user.type(routing,'unlisted');
   expect(screen.getByLabelText(`${window} ${optional}`)).toBeInTheDocument();
   expect(screen.getByLabelText(`${i18n.t('providers.models.effortsLabel')} ${optional}`)).toHaveAttribute('placeholder',i18n.t('models.editor.none'));
   await user.click(screen.getByRole('button',{name:i18n.t('providers.models.addSubmit')}));
@@ -165,36 +153,13 @@ for(const locale of ['en','zh-CN'] as const)it(`keeps an unknown window optional
   view.unmount();vi.mocked(createModel).mockClear();
   showEditor(<AddModelDialog provider={provider} onClose={onClose}/>,provider);
   // A name the catalogue lists reports its window, which fills what is left empty.
-  await user.click(screen.getByLabelText(i18n.t('providers.models.routingName')));
-  await user.paste('gpu-small');
+  await user.type(screen.getByLabelText(i18n.t('providers.models.routingName')),'gpu-small');
   const field=screen.getByLabelText(`${window} ${optional}`);
   await waitFor(() => expect(field).toHaveValue('32768'));
   expect(field).toHaveAttribute('placeholder',i18n.t('models.editor.fromCatalogue',{value:formatNumber(32768,locale)}));
   await user.click(screen.getByRole('button',{name:i18n.t('providers.models.addSubmit')}));
   await waitFor(()=>expect(createModel).toHaveBeenCalledExactlyOnceWith(provider.id,{model_name:'gpu-small',parameters:{context_window:32768}}));
   await waitFor(()=>expect(onClose).toHaveBeenCalled());
-});
-
-it('searches every model on the server and retains an unfinished name while paging through results', async () => {
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.tagName === 'TR' ? 72 : 384; });
-  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(600);
-  const initial = sourceProvider();
-  initial.models = Array.from({ length: 1_001 }, (_, index) => ({ ...MODEL_ESTIMATE, id: 'listed-' + String(index), model_name: 'model-' + String(index),
-    display_name: 'Model ' + String(index).padStart(4, '0'), groups: [], enabled: true, source: 'manual' as const, parameters: {} }));
-  pages.models.mockImplementation((q, cursor) => Promise.resolve({ items: q === '' ? cursor === null ? initial.models.slice(0, 37) : initial.models.slice(37, 74)
-    : initial.models.filter((model) => model.display_name === q), next_cursor: q === '' && cursor === null ? 'next-models' : null }));
-  const user = userEvent.setup(); show(<Page initial={initial} />);
-  const first = await screen.findByRole('button', { name: i18n.t('providers.models.editName', { name: 'Model 0000' }) });
-  expect(screen.queryByRole('button', { name: i18n.t('providers.models.editName', { name: 'Model 1000' }) })).toBeNull();
-  await user.click(first);
-  const name = screen.getByRole('textbox', { name: i18n.t('providers.models.displayName') });
-  await user.clear(name); await user.paste('Unfinished model name');
-  const search = screen.getByRole('searchbox', { name: i18n.t('providers.models.find') });
-  await user.click(search); await user.paste('Model 1000');
-  await screen.findByRole('button', { name: i18n.t('providers.models.editName', { name: 'Model 1000' }) });
-  expect(pages.models).toHaveBeenCalledWith('Model 1000', null);
-  await user.clear(search);
-  expect(await screen.findByRole('textbox', { name: i18n.t('providers.models.displayName') })).toHaveValue('Unfinished model name');
 });
 
 for (const locale of ['en', 'zh-CN'] as const) it(`saves efforts and rates without inventing an unknown window (${locale})`, async () => {
@@ -204,10 +169,10 @@ for (const locale of ['en', 'zh-CN'] as const) it(`saves efforts and rates witho
   vi.mocked(updateModel).mockResolvedValue(model);
   const user = userEvent.setup();
   showEditor(<ModelEditorDialog provider={provider} model={model} onClose={vi.fn()} />,provider);
-  await enter(user,screen.getByLabelText(new RegExp(`^${i18n.t('providers.models.effortsLabel')}`)), 'low, high');
-  for (const key of ['rateInput', 'rateCached', 'rateOutput']) await enter(user,screen.getByRole('textbox', {name:new RegExp(`^${i18n.t(`providers.models.${key}`)}`)}), '1.25');
+  await user.type(screen.getByLabelText(new RegExp(`^${i18n.t('providers.models.effortsLabel')}`)), 'low, high');
+  for (const key of ['rateInput', 'rateCached', 'rateOutput']) await user.type(screen.getByLabelText(new RegExp(`^${i18n.t(`providers.models.${key}`)}`)), '1.25');
   await user.click(screen.getByRole('button', { name: i18n.t('providers.models.save') }));
-  await waitFor(() => expect(updateModel).toHaveBeenCalledExactlyOnceWith(provider.id, model.id, { expected: { parameters: model.parameters, groups: model.groups }, groups: [], parameters: {
+  await waitFor(() => expect(updateModel).toHaveBeenCalledExactlyOnceWith(provider.id, model.id, { groups: [], parameters: {
     efforts: ['low', 'high'], rate: { input_per_mtok: '1.25', cached_input_per_mtok: '1.25', output_per_mtok: '1.25' },
   } }));
 });
@@ -226,7 +191,7 @@ it('uses the catalogue window for an inherited context start after clearing mode
   await user.clear(screen.getByLabelText(new RegExp(`^${i18n.t('providers.models.effortsLabel')}`)));
   expect(window).toHaveAttribute('placeholder', i18n.t('models.editor.fromCatalogue', { value: formatNumber(272000, 'en') }));
   await user.click(screen.getByRole('button', { name: i18n.t('providers.models.save') }));
-  await waitFor(() => expect(updateModel).toHaveBeenCalledExactlyOnceWith(provider.id, model.id, { expected: { parameters: model.parameters, groups: model.groups }, groups: [], parameters: {
+  await waitFor(() => expect(updateModel).toHaveBeenCalledExactlyOnceWith(provider.id, model.id, { groups: [], parameters: {
     context_max: 1000000, default_context: 272000, offered: { context_max: 1000000 },
   } }));
 });
@@ -239,17 +204,17 @@ for (const locale of ['en', 'zh-CN'] as const) it(`fills the selected model defa
   vi.mocked(createModel).mockResolvedValue({ ...MODEL_ESTIMATE, id: 'created', model_name: 'gpu-small', display_name: 'GPU Small', parameters: {}, groups: [], enabled: true, source: 'manual' });
   showEditor(<AddModelDialog provider={provider} onClose={vi.fn()} />,provider);
   const user = userEvent.setup();
-  await enter(user,screen.getByLabelText(i18n.t('providers.models.routingName')), 'gpu-small');
+  await user.type(screen.getByLabelText(i18n.t('providers.models.routingName')), 'gpu-small');
   const effort = screen.getByLabelText(new RegExp(`^${i18n.t('providers.models.effortsLabel')}`));
-  await enter(user,effort, 'medium');
-  await enter(user,screen.getByRole('textbox', {name:new RegExp(`^${i18n.t('providers.models.rateInput')}`)}), '3');
+  await user.type(effort, 'medium');
+  await user.type(screen.getByLabelText(new RegExp(`^${i18n.t('providers.models.rateInput')}`)), '3');
   const reply = complete; if (reply === undefined) throw new Error('The named default read starts');
   act(() => { reply({ context_window: 272000, context_max: 1000000, default_context: 272000, efforts: ['low', 'high'], default_effort: 'low', input_images: true, rate: { input_per_mtok: '1', cached_input_per_mtok: '0.2', output_per_mtok: '2' },
     service_tiers: [{ id: 'fast', label: 'Fast' }], access_programs: ['early'], offered: { service_tiers: [{ id: 'fast', label: 'Fast' }], access_programs: ['early'], context_max: 1000000 } }); });
   expect(effort).toHaveValue('medium');
   await waitFor(() => expect(screen.getByLabelText(new RegExp(`^${i18n.t('models.editor.context.window')}`))).toHaveValue('272000'));
-  expect(screen.getByRole('textbox', {name:new RegExp(`^${i18n.t('providers.models.rateCached')}`)})).toHaveValue('0.2');
-  expect(screen.getByRole('textbox', {name:new RegExp(`^${i18n.t('providers.models.rateOutput')}`)})).toHaveValue('2');
+  expect(screen.getByLabelText(new RegExp(`^${i18n.t('providers.models.rateCached')}`))).toHaveValue('0.2');
+  expect(screen.getByLabelText(new RegExp(`^${i18n.t('providers.models.rateOutput')}`))).toHaveValue('2');
   const images = screen.getByRole('checkbox', { name: i18n.t('providers.models.imagesLabel') });
   expect(images).toBeChecked(); await user.click(images);
   await user.click(screen.getByRole('switch', { name: 'Fast' }));
@@ -259,54 +224,4 @@ for (const locale of ['en', 'zh-CN'] as const) it(`fills the selected model defa
   await waitFor(() => expect(createModel).toHaveBeenCalledTimes(1));
   expect(vi.mocked(createModel).mock.calls[0]?.[1].parameters).toEqual({ efforts: ['medium'], input_images: false, context_window: 272000, rate: { input_per_mtok: '3', cached_input_per_mtok: '0.2', output_per_mtok: '2' },
     offered: { service_tiers: [{ id: 'fast', label: 'Fast' }], access_programs: ['early'], context_max: 1000000 } });
-});
-
-it.each(['en', 'zh-CN'] as const)('explains a failed first model listing before sending the manager to its recovery tab (%s)', async (locale) => {
-  await setLocale(locale);
-  const provider = sourceProvider();
-  provider.facts_state.models = 'not_read_yet';
-  provider.facts.models_count = null;
-  provider.sources.models.last_error = { code: 'too_large', message: 'models', at: '2026-10-16T00:00:00Z' };
-  show(<ProviderSetupNotice provider={provider} manage currentTab="overview" onTab={vi.fn()} />);
-  expect(screen.getByText(i18n.t('providerSources.modelListingTooLarge'))).toBeVisible();
-  expect(screen.getByRole('button', { name: i18n.t('resources.act.nextModels') })).toBeEnabled();
-});
-
-it('keeps the model definition reviewed at opening when a newer provider row arrives', async () => {
-  const provider = sourceProvider();
-  const model: ProviderModel = { ...MODEL_ESTIMATE, id: 'reviewed', model_name: 'reviewed', display_name: 'Reviewed model', enabled: true, source: 'manual', groups: [],
-    parameters: { context_window: 272000, context_max: 1000000, access_programs: ['daybreakBlue'] } };
-  vi.mocked(updateModel).mockResolvedValue(model);
-  const view = showEditor(<ModelEditorDialog provider={provider} model={model} onClose={vi.fn()} />, provider);
-  const current = { ...model, parameters: { context_window: 272000, context_max: 500000 } };
-  view.rerender(<ModelEditorDialog provider={provider} model={current} onClose={vi.fn()} />);
-  await userEvent.click(screen.getByRole('button', { name: i18n.t('providers.models.save') }));
-  await waitFor(() => expect(updateModel).toHaveBeenCalledOnce());
-  const request = vi.mocked(updateModel).mock.calls[0];
-  expect(request?.slice(0, 2)).toEqual([provider.id, model.id]);
-  expect(request?.[2].expected).toEqual({ parameters: model.parameters, groups: model.groups });
-  expect(request?.[2].parameters?.access_programs).toEqual(['daybreakBlue']);
-  expect(request?.[2].parameters?.context_max).toBe(1000000);
-});
-
-it('previews an unlisted embedding ID and saves the purpose the manager actually chooses', async () => {
-  const provider = sourceProvider();
-  const user = userEvent.setup();
-  const saved: ProviderModel = { ...MODEL_ESTIMATE, id: 'local', model_name: 'text-embedding-3-small', display_name: '', groups: [], enabled: true, source: 'manual', parameters: {} };
-  vi.mocked(createModel).mockResolvedValue(saved);
-  showEditor(<AddModelDialog provider={provider} onClose={vi.fn()} />, provider);
-  await user.type(screen.getByLabelText(i18n.t('providers.models.routingName')), saved.model_name);
-  await user.click(screen.getByText(i18n.t('modelPicker.purpose'), { selector: 'summary' }));
-  const embedding = await screen.findByRole('checkbox', { name: i18n.t('modelPicker.purposes.embedding') });
-  expect(embedding).toBeChecked();
-  expect(screen.queryByText(i18n.t('modelPicker.purposeUnknown'))).toBeNull();
-  await user.click(screen.getByRole('switch', { name: i18n.t('modelPicker.overridePurpose') }));
-  await user.click(embedding);
-  await user.click(screen.getByRole('checkbox', { name: i18n.t('modelPicker.purposes.generation') }));
-  await user.click(screen.getByRole('button', { name: i18n.t('providers.models.addSubmit') }));
-  await waitFor(() => expect(createModel).toHaveBeenCalledTimes(1));
-  const submitted = vi.mocked(createModel).mock.lastCall;
-  expect(submitted?.[0]).toBe(provider.id);
-  expect(submitted?.[1].model_name).toBe(saved.model_name);
-  expect(submitted?.[1].parameters?.purposes).toEqual(['generation']);
 });

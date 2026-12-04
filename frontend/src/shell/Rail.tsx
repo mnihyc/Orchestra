@@ -54,7 +54,7 @@ import { toast } from '@/ui/Toast';
 import { Tooltip } from '@/ui/Tooltip';
 import { containerChoice, viewChoice } from '@/features/workbench/choiceWords';
 import { useCurrentHeading } from '@/shell/screen';
-import { useNodeOrg } from '@/realtime/stores/tree';
+import { useNodePath } from '@/realtime/stores/tree';
 
 /** Icons of navigation are drawn a little larger than those in the dense parts of the interface. */
 const NAVIGATION_ICON = 18;
@@ -319,9 +319,9 @@ export function Rail({ onShortcuts }: { onShortcuts: () => void }) {
   const joinOnly = useOrgMaking();
   const selected = useSelectedOrg((state) => state.orgId);
   const navigationOrg = useNavigationOrg();
-  const heading = useCurrentHeading(true, ({ nodeId, path }) => ({ nodeId, path }));
-  const treeOrg = useNodeOrg(heading?.nodeId);
-  const pageOrg = treeOrg ?? heading?.path?.find((node) => node.kind === 'org')?.id ?? (heading?.nodeId === selected ? selected : null);
+  const heading = useCurrentHeading();
+  const pagePath = useNodePath(heading?.nodeId);
+  const pageOrg = pagePath.orgId ?? heading?.path?.find((node) => node.kind === 'org')?.id ?? (heading?.nodeId === selected ? selected : null);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const resourcePage = pathname === '/resources' || pathname.startsWith('/resources/');
   const displayedHome = pathname.replace(/\/$/, '');

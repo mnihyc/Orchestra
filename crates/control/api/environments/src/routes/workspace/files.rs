@@ -12,9 +12,6 @@
 //! own switch and the machine to be there. Each write, rename, copy and deletion is one audit row that
 //! names the path and never the content.
 
-#[path = "files/relay.rs"]
-pub(super) mod relay;
-
 use super::door;
 
 use super::door::Door;
@@ -275,13 +272,7 @@ async fn list(ctx: Ctx, query: EnvironmentFileListQuery, (): ()) -> ApiResult<Di
     let mount = paths::mount("mount", query.mount.as_deref())?;
     let machine = live::machine_of(&ctx, &mut conn, &door.env).await?;
     let asked = query.source.unwrap_or(FileListSource::Auto);
-    let source = pages::resolve(
-        &door.env,
-        machine,
-        asked,
-        mount.is_some() || paths::absolute(&path),
-    )
-    .map_err(|error| {
+    let source = pages::resolve(&door.env, machine, asked, mount.is_some()).map_err(|error| {
         if query.cursor.is_some() {
             pages::stale()
         } else {
@@ -289,7 +280,6 @@ async fn list(ctx: Ctx, query: EnvironmentFileListQuery, (): ()) -> ApiResult<Di
         }
     })?;
     let binding = pages::Binding {
-        prefix: query.prefix.clone(),
         environment: door.env.id,
         generation: door.env.generation,
         machine: if source == pages::Source::Live {
@@ -318,8 +308,6 @@ async fn list(ctx: Ctx, query: EnvironmentFileListQuery, (): ()) -> ApiResult<Di
                 machine.ok_or_else(live::offline)?,
                 SerialKey::None,
                 &FsList {
-                    access: door.access,
-                    prefix: query.prefix.clone(),
                     environment_id: door.env.id,
                     mount: mount.clone(),
                     path: path.clone(),
@@ -407,8 +395,7 @@ async fn list(ctx: Ctx, query: EnvironmentFileListQuery, (): ()) -> ApiResult<Di
             {
                 return Err(pages::stale());
             }
-            let mut window =
-                pages::Window::new(cursor.as_ref(), limit)?.prefixed(query.prefix.as_deref());
+            let mut window = pages::Window::new(cursor.as_ref(), limit)?;
             pages::manifest(&tree, &path, &mut window)?;
             let (entries, next) = window.finish();
             let as_of = Time::new(door.env.manifest_at.ok_or_else(pages::stale)?);
@@ -421,16 +408,7 @@ async fn list(ctx: Ctx, query: EnvironmentFileListQuery, (): ()) -> ApiResult<Di
             )
         }
         pages::Source::Opened => {
-            let (entries, metadata) = opened_page(
-                &ctx,
-                &binding,
-                cursor.as_ref(),
-                limit,
-                door.access
-                    .view
-                    .unwrap_or(orch_access_contract::permissions::FileReach::Roots),
-            )
-            .await?;
+            let (entries, metadata) = opened_page(&ctx, &binding, cursor.as_ref(), limit).await?;
             (
                 entries,
                 metadata.next_cursor.is_some(),
@@ -473,21 +451,15 @@ async fn list(ctx: Ctx, query: EnvironmentFileListQuery, (): ()) -> ApiResult<Di
         door::beside(&mut tx, guard.principal(), fresh.id, thread).await?;
     }
     let current_machine = live::machine_of(&ctx, &mut tx, &fresh).await?;
-    let current_source = pages::resolve(
-        &fresh,
-        current_machine,
-        asked,
-        reply.mount.is_some() || paths::absolute(&reply.path),
-    )
-    .map_err(|error| {
-        if query.cursor.is_some() {
-            pages::stale()
-        } else {
-            error
-        }
-    })?;
+    let current_source = pages::resolve(&fresh, current_machine, asked, reply.mount.is_some())
+        .map_err(|error| {
+            if query.cursor.is_some() {
+                pages::stale()
+            } else {
+                error
+            }
+        })?;
     let current = pages::Binding {
-        prefix: query.prefix.clone(),
         environment: fresh.id,
         generation: fresh.generation,
         machine: if current_source == pages::Source::Live {
@@ -502,22 +474,11 @@ async fn list(ctx: Ctx, query: EnvironmentFileListQuery, (): ()) -> ApiResult<Di
     if !binding.agrees(&current)? {
         return Err(pages::stale());
     }
-    door::require_reach(
-        &mut tx,
-        guard.principal(),
-        fresh.id,
-        door::minimum(reply.facts.as_ref(), door.access, false),
-        false,
-    )
-    .await?;
     listing::mark_cached(
         &mut tx,
         fresh.id,
         reply.mount.as_deref(),
         &mut reply.entries,
-        door.access
-            .view
-            .unwrap_or(orch_access_contract::permissions::FileReach::Roots),
     )
     .await?;
     tx.commit().await.map_err(orch_db::DbError::from)?;
@@ -540,12 +501,11 @@ async fn opened_page(
     binding: &pages::Binding,
     cursor: Option<&pages::Cursor>,
     limit: u32,
-    allowed: orch_access_contract::permissions::FileReach,
 ) -> ApiResult<(Vec<orch_api_contract::workspace::DirEntry>, pages::Metadata)> {
     let mut tx = orch_db::queries::feeds::begin_reading(&ctx.app.db).await?;
     let mut after: Option<String> = None;
     let mut digest = Hash::hasher();
-    let mut window = pages::Window::new(cursor, limit)?.prefixed(binding.prefix.as_deref());
+    let mut window = pages::Window::new(cursor, limit)?;
     let prefix = if binding.path.is_empty() {
         String::new()
     } else {
@@ -560,7 +520,6 @@ async fn opened_page(
             &binding.path,
             after.as_deref(),
             500,
-            allowed,
         )
         .await?;
         if rows.is_empty() {
@@ -626,47 +585,23 @@ async fn stat(ctx: Ctx, query: EnvironmentFileStatQuery, (): ()) -> ApiResult<Fi
     let path = paths::clean("path", &query.path, true)?;
     let mount = paths::mount("mount", query.mount.as_deref())?;
     let machine = live::machine_of(&ctx, &mut conn, &door.env).await?;
-    let relayed =
-        orch_engine::transfers::relay_on(&mut conn, orch_settings::Place::Environment(door.env.id))
-            .await;
-    drop(conn);
     if let Some(machine) = machine {
         let mut found = live_stat(&ctx, &door, machine, &path, mount.as_deref())
             .await
             .map_err(|failure| failure.problem(Doing::Reading))?;
-        if !relayed {
-            let mut conn = ctx.app.db.acquire().await?;
-            listing::mark_cached(
-                &mut conn,
-                door.env.id,
-                mount.as_deref(),
-                std::slice::from_mut(&mut found.entry),
-                door.access
-                    .view
-                    .unwrap_or(orch_access_contract::permissions::FileReach::Roots),
-            )
-            .await?;
-            drop(conn);
-        }
-        return door::finish_read(
-            &ctx,
+        listing::mark_cached(
+            &mut conn,
             door.env.id,
-            door::minimum(found.facts.as_ref(), door.access, false),
-            found,
+            mount.as_deref(),
+            std::slice::from_mut(&mut found.entry),
         )
-        .await;
+        .await?;
+        return Ok(found);
     }
     if mount.is_some() {
         return Err(live::offline());
     }
-    let found = offline_stat(&ctx, &door, &path).await?;
-    door::finish_read(
-        &ctx,
-        door.env.id,
-        door::minimum(found.facts.as_ref(), door.access, false),
-        found,
-    )
-    .await
+    offline_stat(&ctx, &door, &path).await
 }
 
 async fn live_stat(
@@ -681,7 +616,6 @@ async fn live_stat(
         machine,
         SerialKey::None,
         &FsStat {
-            access: door.access,
             environment_id: door.env.id,
             mount: mount.map(str::to_owned),
             path: path.to_owned(),
@@ -699,15 +633,8 @@ async fn preview_get(ctx: Ctx, query: EnvironmentFileStatQuery, _: Body) -> ApiR
     }
     let policy = crate::previews::policy(&ctx).await?;
     let limit = policy.source_bytes();
-    let path = paths::clean("path", &query.path, false)?;
-    let mount = paths::mount("mount", query.mount.as_deref())?;
-    let key = paths::cache_key(mount.as_deref(), &path);
-    let mut conn = ctx.app.db.acquire().await?;
-    let door = door::open(&ctx, &mut conn, query.thread).await?;
-    let mut minimum = door::minimum(found.facts.as_ref(), door.access, false);
     if found.entry.size > limit {
-        drop(conn);
-        let reply = crate::previews::unavailable(
+        return crate::previews::unavailable(
             &ctx,
             found.entry.size,
             &found.media_type,
@@ -716,61 +643,19 @@ async fn preview_get(ctx: Ctx, query: EnvironmentFileStatQuery, _: Body) -> ApiR
             policy,
             found.facts,
         )
-        .await?;
-        return door::finish_read(&ctx, door.env.id, minimum, reply).await;
-    }
-    if orch_engine::transfers::relay_on(&mut conn, orch_settings::Place::Environment(door.env.id))
-        .await
-    {
-        let machine = live::machine_of(&ctx, &mut conn, &door.env).await?;
-        drop(conn);
-        let Some(machine) = machine else {
-            return crate::previews::unavailable(
-                &ctx,
-                found.entry.size,
-                &found.media_type,
-                found.is_text,
-                false,
-                policy,
-                found.facts,
-            )
-            .await;
-        };
-        let hash = match found.hash {
-            Some(hash) => hash,
-            None => {
-                relay::describe(&ctx, &door, machine, &path, mount.clone())
-                    .await?
-                    .hash
-            }
-        };
-        return relay::preview(
-            &ctx,
-            door,
-            machine,
-            relay::File {
-                path,
-                mount,
-                version: BlobMeta {
-                    hash,
-                    size: found.entry.size,
-                },
-                media: found.media_type,
-            },
-            policy,
-            found.facts,
-        )
         .await;
     }
+    let path = paths::clean("path", &query.path, false)?;
+    let mount = paths::mount("mount", query.mount.as_deref())?;
+    let key = paths::cache_key(mount.as_deref(), &path);
+    let mut conn = ctx.app.db.acquire().await?;
+    let door = door::open(&ctx, &mut conn, query.thread).await?;
     let cached = storage::cached_version(
         &mut conn,
         door.env.id,
         &key,
         found.entry.size,
         found.entry.mtime.get().timestamp_millis(),
-        door.access
-            .view
-            .unwrap_or(orch_access_contract::permissions::FileReach::Roots),
     )
     .await?;
     let machine = live::machine_of(&ctx, &mut conn, &door.env).await?;
@@ -784,12 +669,6 @@ async fn preview_get(ctx: Ctx, query: EnvironmentFileStatQuery, _: Body) -> ApiR
             .await
             .map_err(ApiError::internal)?
     {
-        let mut conn = ctx.app.db.acquire().await?;
-        if let Some(cached_minimum) =
-            storage::cached_minimum(&mut conn, door.env.id, &key, &hash).await?
-        {
-            minimum = minimum.max(cached_minimum);
-        }
         hash
     } else if let Some(machine) = machine {
         let fetched: FsFetchResult = live::run(
@@ -797,7 +676,6 @@ async fn preview_get(ctx: Ctx, query: EnvironmentFileStatQuery, _: Body) -> ApiR
             machine,
             SerialKey::None,
             &FsFetch {
-                access: door.access,
                 environment_id: door.env.id,
                 mount,
                 path: path.clone(),
@@ -807,13 +685,12 @@ async fn preview_get(ctx: Ctx, query: EnvironmentFileStatQuery, _: Body) -> ApiR
         )
         .await
         .map_err(|failure| failure.problem(Doing::Reading))?;
-        minimum = minimum.max(fetched.minimum_reach);
         if fetched.size != found.entry.size
             || fetched.mtime_ns.div_euclid(NANOS_PER_MILLI)
                 != found.entry.mtime.get().timestamp_millis()
             || found.hash.is_some_and(|hash| hash != fetched.hash)
         {
-            let reply = crate::previews::unavailable(
+            return crate::previews::unavailable(
                 &ctx,
                 found.entry.size,
                 &found.media_type,
@@ -822,15 +699,14 @@ async fn preview_get(ctx: Ctx, query: EnvironmentFileStatQuery, _: Body) -> ApiR
                 policy,
                 found.facts,
             )
-            .await?;
-            return door::finish_read(&ctx, door.env.id, minimum, reply).await;
+            .await;
         }
         let mut conn = ctx.app.db.acquire().await?;
         ctx.app
             .blobs
             .register(
                 &mut conn,
-                &BlobMeta {
+                BlobMeta {
                     hash: fetched.hash,
                     size: fetched.size,
                 },
@@ -842,7 +718,6 @@ async fn preview_get(ctx: Ctx, query: EnvironmentFileStatQuery, _: Body) -> ApiR
             &mut conn,
             door.env.id,
             &CachedFile {
-                minimum_reach: fetched.minimum_reach,
                 path: key,
                 size: fetched.size,
                 mtime_ns: fetched.mtime_ns,
@@ -853,7 +728,7 @@ async fn preview_get(ctx: Ctx, query: EnvironmentFileStatQuery, _: Body) -> ApiR
         .await?;
         fetched.hash
     } else {
-        let reply = crate::previews::unavailable(
+        return crate::previews::unavailable(
             &ctx,
             found.entry.size,
             &found.media_type,
@@ -862,10 +737,9 @@ async fn preview_get(ctx: Ctx, query: EnvironmentFileStatQuery, _: Body) -> ApiR
             policy,
             found.facts,
         )
-        .await?;
-        return door::finish_read(&ctx, door.env.id, minimum, reply).await;
+        .await;
     };
-    let reply = crate::previews::serve_source(
+    crate::previews::serve_source(
         &ctx,
         &hash,
         &found.entry.name,
@@ -873,8 +747,7 @@ async fn preview_get(ctx: Ctx, query: EnvironmentFileStatQuery, _: Body) -> ApiR
         policy,
         found.facts,
     )
-    .await?;
-    door::finish_read(&ctx, door.env.id, minimum, reply).await
+    .await
 }
 
 /// Only root exclusion provenance was captured with a whole manifest; child-local rules stay unreported.
@@ -908,39 +781,6 @@ async fn retained_facts(
 
 /// What the last list of the tree says of a path.
 async fn offline_stat(ctx: &Ctx, door: &Door, path: &str) -> ApiResult<FileStat> {
-    if paths::absolute(path) {
-        let mut conn = ctx.app.db.acquire().await?;
-        let key = paths::cache_key(None, path);
-        let cached = storage::cached_latest(&mut conn, door.env.id, &key)
-            .await?
-            .ok_or_else(live::offline)?;
-        door::require_reach(
-            &mut conn,
-            &door.principal,
-            door.env.id,
-            cached.minimum_reach,
-            false,
-        )
-        .await?;
-        let entry = orch_api_contract::workspace::DirEntry {
-            name: paths::name_of(path).to_owned(),
-            path: path.to_owned(),
-            kind: DirEntryKind::File,
-            size: cached.size,
-            mtime: Time::new(chrono::DateTime::from_timestamp_nanos(cached.mtime_ns)),
-            mode: 0o644,
-            link_target: None,
-            cached: true,
-        };
-        return Ok(listing::file_stat(
-            orch_api_contract::workspace::DirEntry {
-                path: path.to_owned(),
-                name: paths::name_of(path).to_owned(),
-                ..entry
-            },
-            Some(cached.hash),
-        ));
-    }
     let env = &door.env;
     if !listing::indexed(env) {
         return Err(live::offline());
@@ -1054,28 +894,17 @@ async fn fetch(
         query.wait.unwrap_or(0).min(FETCH_WAIT_MAX_SECONDS),
     ));
     let env = door.env.clone();
-    let relayed =
-        orch_engine::transfers::relay_on(&mut conn, orch_settings::Place::Environment(env.id))
-            .await;
     let machine = live::machine_of(&ctx, &mut conn, &env).await?;
     let key = paths::cache_key(mount.as_deref(), &path);
-    drop(conn);
-    if relayed && machine.is_none() {
-        return Ok(unavailable(FetchUnavailable::Offline));
-    }
 
-    let mut minimum = orch_access_contract::permissions::FileReach::Roots;
     // 1. The version there is now: the machine's word, or the last list's.
     let seen = match machine {
         Some(machine) => match live_stat(&ctx, &door, machine, &path, mount.as_deref()).await {
-            Ok(stat) if stat.entry.kind == DirEntryKind::File => {
-                minimum = door::minimum(stat.facts.as_ref(), door.access, false);
-                Seen::File {
-                    size: stat.entry.size,
-                    mtime_ms: stat.entry.mtime.get().timestamp_millis(),
-                    hash: stat.hash,
-                }
-            }
+            Ok(stat) if stat.entry.kind == DirEntryKind::File => Seen::File {
+                size: stat.entry.size,
+                mtime_ms: stat.entry.mtime.get().timestamp_millis(),
+                hash: stat.hash,
+            },
             Ok(_) => Seen::NotAFile,
             Err(failure) => match failure.code() {
                 Some("ignored") => Seen::Missing(FetchUnavailable::Ignored),
@@ -1084,19 +913,6 @@ async fn fetch(
             },
         },
         None if mount.is_some() => return Err(live::offline()),
-        None if paths::absolute(&path) => {
-            let mut conn = ctx.app.db.acquire().await?;
-            let saved = storage::cached_latest(&mut conn, env.id, &key)
-                .await?
-                .ok_or_else(live::offline)?;
-            minimum = saved.minimum_reach;
-            door::require_reach(&mut conn, &door.principal, env.id, minimum, false).await?;
-            Seen::File {
-                size: saved.size,
-                mtime_ms: saved.mtime_ns.div_euclid(NANOS_PER_MILLI),
-                hash: Some(saved.hash),
-            }
-        }
         None => kept_version(&ctx, &env, &path).await?,
     };
     let (size, mtime_ms, listed_hash) = match seen {
@@ -1112,34 +928,19 @@ async fn fetch(
     };
     let store = ctx.app.blobs.store();
 
-    if !relayed {
-        let mut conn = ctx.app.db.acquire().await?;
-        // 2. The content of that very version is in the store.
-        if let Some(hash) = storage::cached_version(
-            &mut conn,
-            env.id,
-            &key,
-            size,
-            mtime_ms,
-            door.access
-                .view
-                .unwrap_or(orch_access_contract::permissions::FileReach::Roots),
-        )
-        .await?
-            && store.exists(&hash).await.map_err(ApiError::internal)?
-        {
-            storage::touch_blob(&mut conn, &hash, ctx.now).await?;
-            drop(conn);
-            return door::finish_read(&ctx, env.id, minimum, ready(hash, size)).await;
-        }
-        // The list of the tree knew the hash, and the store has that content.
-        if machine.is_none()
-            && let Some(hash) = listed_hash
-            && store.exists(&hash).await.map_err(ApiError::internal)?
-        {
-            drop(conn);
-            return door::finish_read(&ctx, env.id, minimum, ready(hash, size)).await;
-        }
+    // 2. The content of that very version is in the store.
+    if let Some(hash) = storage::cached_version(&mut conn, env.id, &key, size, mtime_ms).await?
+        && store.exists(&hash).await.map_err(ApiError::internal)?
+    {
+        storage::touch_blob(&mut conn, &hash, ctx.now).await?;
+        return Ok(ready(hash, size));
+    }
+    // The list of the tree knew the hash, and the store has that content.
+    if machine.is_none()
+        && let Some(hash) = listed_hash
+        && store.exists(&hash).await.map_err(ApiError::internal)?
+    {
+        return Ok(ready(hash, size));
     }
 
     // 3. Offline, nothing more can be had.
@@ -1147,38 +948,15 @@ async fn fetch(
         return Ok(unavailable(FetchUnavailable::OfflineNotCached));
     };
     // 4. A file larger than a blob may be is listed and cannot be read.
-    let max_bytes = if relayed {
-        0
-    } else {
-        crate::uploads::max_blob_bytes(&ctx.app).await?
-    };
-    if !relayed && size > max_bytes {
+    let max_bytes = crate::uploads::max_blob_bytes(&ctx.app).await?;
+    if size > max_bytes {
         return Ok(unavailable(FetchUnavailable::TooLarge));
     }
 
-    if relayed && let Some(hash) = listed_hash {
-        return door::finish_read(&ctx, env.id, minimum, ready(hash, size)).await;
-    }
-
-    // A relayed description computes the version on its source; cached mode uploads it.
+    // 5. The machine is asked to upload it, once for each version.
     let dispatcher = ctx.app.link.dispatcher();
-    let allowance = if relayed {
-        let mut conn = ctx.app.db.acquire().await?;
-        orch_settings::get::<i64>(
-            &mut conn,
-            orch_settings::Place::System,
-            orch_settings_contract::registry::keys::JOB_IO_TIMEOUT_SECS,
-        )
-        .await
-        .map_err(ApiError::internal)?
-        .ok_or_else(|| ApiError::internal("the file-work allowance is missing"))?
-    } else {
-        i64::from(CommandKind::FsFetch.deadline_secs())
-    };
     let deadline = Time::new(
-        ChronoDuration::try_seconds(allowance)
-            .and_then(|wait| ctx.app.clock.now().checked_add_signed(wait))
-            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
+        ctx.now + ChronoDuration::seconds(i64::from(CommandKind::FsFetch.deadline_secs())),
     );
     let mut last = FetchState {
         state: FetchStatus::Fetching,
@@ -1187,82 +965,35 @@ async fn fetch(
         received: None,
         reason: None,
     };
-    let actor = match &ctx.user()?.via {
-        crate::middleware::authentication::Via::Session { session_id } => {
-            format!("session:{session_id}")
-        }
-        crate::middleware::authentication::Via::Token { token_id, .. } => {
-            format!("token:{token_id}")
-        }
-        crate::middleware::authentication::Via::OwnerRead { .. } => {
-            format!("reader:{}", orch_types::new_id())
-        }
-    };
     for _ in 0..FETCH_ATTEMPTS {
-        let description_key = if relayed {
-            format!("relay:{key}")
-        } else {
-            key.clone()
-        };
-        let mut id = live::id_to_ask(&dispatcher, |attempt| {
-            fetch_id(
-                env.id,
-                &format!("{description_key}:{:?}:{actor}", door.access.view),
-                size,
-                mtime_ms,
-                attempt,
-            )
+        let id = live::id_to_ask(&dispatcher, |attempt| {
+            fetch_id(env.id, &key, size, mtime_ms, attempt)
         })
         .await?;
-        if relayed
-            && dispatcher
-                .status(id)
-                .await
-                .map_err(ApiError::internal)?
-                .is_some_and(|row| row.is_over())
-        {
-            // Millisecond metadata cannot prove an unchanged file. Completed descriptions are
-            // reused only by the native stat's exact-identity hash cache, never by this weak key.
-            id = orch_types::new_id();
-        }
         if dispatcher
             .status(id)
             .await
             .map_err(ApiError::internal)?
             .is_none()
         {
-            let mut command = if relayed {
-                orch_engine::commands::Outgoing::new(
+            dispatcher
+                .issue_as(
                     id,
                     machine,
-                    SerialKey::None,
-                    &orch_link_contract::commands::FsRelayDescribe {
-                        environment_id: env.id,
-                        mount: mount.clone(),
-                        path: path.clone(),
-                        access: door.access,
-                    },
-                )
-            } else {
-                orch_engine::commands::Outgoing::new(
-                    id,
-                    machine,
-                    SerialKey::None,
+                    &SerialKey::None,
+                    deadline,
                     &FsFetch {
-                        access: door.access,
                         environment_id: env.id,
                         mount: mount.clone(),
                         path: path.clone(),
+                        // The time of last change is told to the millisecond, which is not what the
+                        // machine compares; it uploads the version it finds and says which.
                         expect: None,
                         max_bytes: Some(max_bytes),
                     },
                 )
-            }
-            .map_err(ApiError::internal)?;
-            command.deadline = Some(deadline);
-            live::issue(&ctx, command)
                 .await
-                .map_err(|failure| failure.problem(Doing::Reading))?;
+                .map_err(ApiError::internal)?;
         }
         let outcome = if wait.is_zero() {
             let over = dispatcher
@@ -1281,42 +1012,21 @@ async fn fetch(
                 Err(_) => None,
             }
         };
-        last.received = if relayed {
-            None
-        } else {
-            let mut conn = ctx.app.db.acquire().await?;
-            storage::received_of_machine(
-                &mut conn,
-                machine,
-                size,
-                ctx.now - ChronoDuration::minutes(5),
-            )
-            .await?
-        };
+        let received = storage::received_of_machine(
+            &mut conn,
+            machine,
+            size,
+            ctx.now - ChronoDuration::minutes(5),
+        )
+        .await?;
+        last.received = received;
         match outcome {
             None => return Ok(last),
             Some(CommandOutcome::Succeeded(result)) => {
                 let result: FsFetchResult =
                     serde_json::from_value(result).map_err(ApiError::internal)?;
-                if !relayed {
-                    let mut conn = ctx.app.db.acquire().await?;
-                    if !store
-                        .exists(&result.hash)
-                        .await
-                        .map_err(ApiError::internal)?
-                    {
-                        orch_db::queries::link::forget_result(&mut conn, id).await?;
-                        continue;
-                    }
-                    record_fetched(&ctx, &mut conn, env.id, &key, &result).await?;
-                }
-                return door::finish_read(
-                    &ctx,
-                    env.id,
-                    result.minimum_reach,
-                    ready(result.hash, result.size),
-                )
-                .await;
+                record_fetched(&ctx, &mut conn, env.id, &key, &result).await?;
+                return Ok(ready(result.hash, result.size));
             }
             Some(CommandOutcome::Failed(error)) => match error.code.as_str() {
                 "too_large" => return Ok(unavailable(FetchUnavailable::TooLarge)),
@@ -1374,7 +1084,6 @@ async fn record_fetched(
         conn,
         environment,
         &CachedFile {
-            minimum_reach: fetched.minimum_reach,
             path: key.to_owned(),
             size: fetched.size,
             mtime_ns: fetched.mtime_ns,
@@ -1531,21 +1240,6 @@ pub async fn read_for(
 }
 orch_api_base::__api_bind_223f89e0d4!();
 
-/// Whether the environment's place relays file content through the server without keeping it
-/// (`storage.relay_transfers`).
-pub(super) async fn relays(ctx: &Ctx, environment: Id) -> bool {
-    match ctx.app.db.acquire().await {
-        Ok(mut conn) => {
-            orch_engine::transfers::relay_on(
-                &mut conn,
-                orch_settings::Place::Environment(environment),
-            )
-            .await
-        }
-        Err(_) => true,
-    }
-}
-
 /// The bytes of one version of a file, found by their hash.
 async fn content_get(
     ctx: Ctx,
@@ -1556,59 +1250,10 @@ async fn content_get(
     let door = door::open(&ctx, &mut conn, query.thread).await?;
     let path = paths::clean("path", &query.path, false)?;
     let mount = paths::mount("mount", query.mount.as_deref())?;
-    if orch_engine::transfers::relay_on(&mut conn, orch_settings::Place::Environment(door.env.id))
-        .await
-    {
-        let machine = live::require_live(&ctx, &mut conn, &door.env).await?;
-        drop(conn);
-        let found = live_stat(&ctx, &door, machine, &path, mount.as_deref())
-            .await
-            .map_err(|failure| failure.problem(Doing::Reading))?;
-        if found.entry.kind != DirEntryKind::File {
-            return Err(ApiError::not_found());
-        }
-        if query.preview == Some(true) {
-            let policy = crate::previews::policy(&ctx).await?;
-            return relay::preview(
-                &ctx,
-                door,
-                machine,
-                relay::File {
-                    path,
-                    mount,
-                    version: BlobMeta {
-                        hash: query.hash,
-                        size: found.entry.size,
-                    },
-                    media: found.media_type,
-                },
-                policy,
-                found.facts,
-            )
-            .await;
-        }
-        return relay::content(
-            &ctx,
-            door,
-            machine,
-            relay::File {
-                path,
-                mount,
-                version: BlobMeta {
-                    hash: query.hash,
-                    size: found.entry.size,
-                },
-                media: found.media_type,
-            },
-            query.download.unwrap_or(false),
-        )
-        .await;
-    }
     let key = paths::cache_key(mount.as_deref(), &path);
     // The hash has to belong to that path in this environment: it was cached for it, or the list of
     // the tree says that path has that content.
-    let captured = storage::cached_minimum(&mut conn, door.env.id, &key, &query.hash).await?;
-    let mut belongs = captured.is_some();
+    let mut belongs = storage::hash_belongs(&mut conn, door.env.id, &key, &query.hash).await?;
     if !belongs
         && mount.is_none()
         && listing::indexed(&door.env)
@@ -1624,25 +1269,21 @@ async fn content_get(
     if !belongs {
         return Err(ApiError::not_found());
     }
-    let minimum = captured.unwrap_or(orch_access_contract::permissions::FileReach::Roots);
-    door::require_reach(&mut conn, &door.principal, door.env.id, minimum, false).await?;
     storage::touch_blob(&mut conn, &query.hash, ctx.now).await?;
     drop(conn);
     let name = paths::name_of(&path);
     let media = crate::media::media_type(name, &[]);
-    let response = if query.preview == Some(true) {
-        crate::previews::serve(&ctx, &query.hash, name, media).await?
-    } else {
-        read_for(
-            &ctx,
-            &query.hash,
-            name,
-            media,
-            query.download.unwrap_or(false),
-        )
-        .await?
-    };
-    door::finish_read(&ctx, door.env.id, minimum, response).await
+    if query.preview == Some(true) {
+        return crate::previews::serve(&ctx, &query.hash, name, media).await;
+    }
+    read_for(
+        &ctx,
+        &query.hash,
+        name,
+        media,
+        query.download.unwrap_or(false),
+    )
+    .await
 }
 
 // ---------------------------------------------------------------- writing
@@ -1700,8 +1341,10 @@ async fn audited_on(
 /// What a person changing files needs before the machine is asked: the right to write through their
 /// door, the environment's own switch, and a machine that answers.
 async fn writer(ctx: &Ctx, conn: &mut orch_db::Conn, thread: Option<Id>) -> ApiResult<(Door, Id)> {
-    let principal = crate::middleware::authorization::principal(ctx, conn).await?;
-    door::writing(ctx, conn, ctx.id("id")?, thread, principal).await
+    let door = door::open(ctx, conn, thread).await?;
+    door.may_write()?;
+    let machine = live::require_live(ctx, conn, &door.env).await?;
+    Ok((door, machine))
 }
 
 /// The summary of an act of the caller, for the history of the environment.
@@ -1720,35 +1363,23 @@ async fn content_put(
     let path = paths::clean("path", &query.path, false)?;
     let expected = expected_of(query.expected_hash.as_deref())?;
     drop(conn);
-    let relayed = relays(&ctx, door.env.id).await;
-    if relayed && query.blob.is_none() {
-        let stat = crate::uploads::save_editor(&ctx, &door, path.clone(), expected, body).await?;
-        let mut tx = ctx.app.db.begin().await?;
-        audited(&ctx,&mut tx,&door,orch_db::audit::action!(AuditAction::WorkspaceFileWritten),&said(&ctx,&format!("wrote {path}"))?,
-            serde_json::json!({"path":path,"size":stat.entry.size,"hash":stat.hash,"upload_batch":query.upload_batch,"replaced":query.expected_hash.is_none()})).await?;
-        orch_db::queries::environments::thread_engine::touch_activity(
-            &mut tx,
-            door.env.id,
-            ctx.app.clock.now(),
-        )
-        .await?;
-        tx.commit().await.map_err(orch_db::DbError::from)?;
-        return json_reply(StatusCode::OK, &stat);
-    }
     if let Some(hash) = query.blob {
         let (mut tx, guard) = crate::middleware::transaction_guard::begin(&ctx).await?;
         crate::attachments::require(&mut tx, guard.principal(), &hash).await?;
         tx.commit().await.map_err(orch_db::DbError::from)?;
     }
     let meta = match query.blob {
-        Some(hash) => ctx
-            .app
-            .blobs
-            .store()
-            .existing(&hash)
-            .await
-            .map_err(ApiError::internal)?
-            .ok_or_else(ApiError::not_found)?,
+        Some(hash) => {
+            let size = ctx
+                .app
+                .blobs
+                .store()
+                .size(&hash)
+                .await
+                .map_err(ApiError::internal)?
+                .ok_or_else(ApiError::not_found)?;
+            BlobMeta { hash, size }
+        }
         None => ctx
             .app
             .blobs
@@ -1763,14 +1394,13 @@ async fn content_put(
     if query.blob.is_some() {
         crate::attachments::require(&mut tx, guard.principal(), &meta.hash).await?;
     }
-    ctx.app.blobs.register(&mut tx, &meta, ctx.now).await?;
+    ctx.app.blobs.register(&mut tx, meta, ctx.now).await?;
     tx.commit().await.map_err(orch_db::DbError::from)?;
     let written = live::run(
         &ctx,
         machine,
         SerialKey::Environment(door.env.id),
         &FsWrite {
-            access: door.access,
             work: None,
             environment_id: door.env.id,
             path: path.clone(),
@@ -1780,7 +1410,6 @@ async fn content_put(
         },
     )
     .await;
-    let meta = meta.into_meta();
     let stat = match written {
         Ok(found) => found,
         Err(Failure::Machine(error)) if error.code == "conflict" => {
@@ -1801,26 +1430,23 @@ async fn content_put(
     };
     let mut tx = ctx.app.db.begin().await?;
     let hash = stat.hash.unwrap_or(meta.hash);
-    if !relayed {
-        storage::record_cached(
-            &mut tx,
-            door.env.id,
-            &CachedFile {
-                minimum_reach: door::minimum(stat.facts.as_ref(), door.access, true),
-                path: paths::cache_key(None, &path),
-                size: stat.entry.size,
-                mtime_ns: stat
-                    .entry
-                    .mtime
-                    .get()
-                    .timestamp_millis()
-                    .saturating_mul(NANOS_PER_MILLI),
-                hash,
-                cached_at: ctx.now,
-            },
-        )
-        .await?;
-    }
+    storage::record_cached(
+        &mut tx,
+        door.env.id,
+        &CachedFile {
+            path: path.clone(),
+            size: stat.entry.size,
+            mtime_ns: stat
+                .entry
+                .mtime
+                .get()
+                .timestamp_millis()
+                .saturating_mul(NANOS_PER_MILLI),
+            hash,
+            cached_at: ctx.now,
+        },
+    )
+    .await?;
     audited(
         &ctx,
         &mut tx,
@@ -1844,7 +1470,7 @@ async fn upload_write(
     body: EnvironmentUploadWriteBody,
 ) -> ApiResult<orch_api_contract::workspace::JobCreationResponse> {
     use orch_db::queries::jobs::{self, NewJob, kind};
-    use orch_engine::jobs::workspace_upload::{Admission, NativeUpload, PHASES};
+    use orch_engine::jobs::workspace_upload::{Admission, PHASES};
     let id = ctx.id("upload_id")?;
     let path = paths::clean("path", &body.path, false)?;
     let expected = expected_of(body.expected_hash.as_deref())?;
@@ -1864,7 +1490,6 @@ async fn upload_write(
             || admitted.write.blob != body.blob
             || admitted.write.expected_hash != expected
             || admitted.batch != body.upload_batch
-            || admitted.relay.as_ref().map(|relay| relay.session_id) != body.relay
         {
             return Err(ApiError::new(
                 ErrorCode::ConflictExists,
@@ -1877,114 +1502,42 @@ async fn upload_write(
         return upload_creation::respond(&ctx, row.id, Some(shown)).await;
     }
     let (door, machine) = writer(&ctx, &mut tx, query.thread).await?;
-    let relayed = body.relay.is_some()
-        || orch_engine::transfers::relay_on(
+    crate::attachments::require(&mut tx, &principal, &body.blob).await?;
+    let size = ctx
+        .app
+        .blobs
+        .store()
+        .size(&body.blob)
+        .await
+        .map_err(ApiError::internal)?
+        .ok_or_else(ApiError::not_found)?;
+    ctx.app
+        .blobs
+        .register(
             &mut tx,
-            orch_settings::Place::Environment(door.env.id),
+            BlobMeta {
+                hash: body.blob,
+                size,
+            },
+            ctx.now,
         )
-        .await;
-    let (size, relay) = if let Some(session) = body.relay {
-        let state = orch_db::queries::uploads::targets::state(&mut tx, session, true)
-            .await?
-            .ok_or_else(ApiError::not_found)?;
-        let target = orch_db::queries::uploads::targets::lock(&mut tx, session)
-            .await?
-            .ok_or_else(ApiError::not_found)?;
-        crate::uploads::check_session_for(
-            &ctx,
-            &state.session,
-            principal.user(),
-            ctx.app.clock.now(),
-        )?;
-        if state.cancelled_at.is_some()
-            || state.completed_at.is_some()
-            || !target.destination.relayed
-            || target.destination.environment_id != door.env.id
-            || target.destination.machine_id != Some(machine)
-            || target.destination.generation != door.env.generation
-            || target.destination.workspace_root != door.env.workspace_root
-            || target.verified()? != Some(body.blob)
-            || target.written_job.is_some_and(|old| old != id)
-        {
-            return Err(ApiError::new(
-                ErrorCode::ConflictStaleRevision,
-                "the native upload no longer names this destination and verified content",
-            ));
-        }
-        (
-            state.session.size,
-            Some(NativeUpload {
-                session_id: session,
-                receive_path: target.destination.path,
-                workspace_root: target.destination.workspace_root,
-            }),
-        )
-    } else {
-        crate::attachments::require(&mut tx, &principal, &body.blob).await?;
-        let size = ctx
-            .app
-            .blobs
-            .store()
-            .size(&body.blob)
-            .await
-            .map_err(ApiError::internal)?
-            .ok_or_else(ApiError::not_found)?;
-        ctx.app
-            .blobs
-            .register(
-                &mut tx,
-                &BlobMeta {
-                    hash: body.blob,
-                    size,
-                },
-                ctx.now,
-            )
-            .await?;
-        if ctx.app.blobs.pin(&mut tx, &[body.blob]).await? != 0 {
-            return Err(ApiError::internal(
-                "the upload content could not be retained",
-            ));
-        }
-        (size, None)
-    };
-    let write = FsWrite {
-        access: door.access,
-        work: None,
-        environment_id: door.env.id,
-        path: path.clone(),
-        blob: body.blob,
-        mode: None,
-        expected_hash: expected,
-    };
-    let command = orch_engine::commands::Outgoing::new(
-        orch_engine::ids::derived("workspace.upload.write", &[id.as_bytes()]),
-        machine,
-        SerialKey::Environment(door.env.id),
-        &write,
-    )
-    .map_err(ApiError::internal)?;
-    let source = orch_engine::operation_scope::file_commands::FileCommand::capture(
-        &mut tx,
-        principal.caller(),
-        ctx.route,
-        &command,
-    )
-    .await
-    .map_err(ApiError::engine)?;
-    let raw = crate::key_operations::native::http_origin::capture_operation(
-        &ctx,
-        &mut tx,
-        source.origin(),
-    )
-    .await?;
+        .await?;
+    if ctx.app.blobs.pin(&mut tx, &[body.blob]).await? != 0 {
+        return Err(ApiError::internal(
+            "the upload content could not be retained",
+        ));
+    }
     let admitted = Admission {
-        raw,
-        workspace_root: door.env.workspace_root.clone(),
         machine,
-        relay,
-        relayed,
         generation: door.env.generation,
-        write,
+        write: FsWrite {
+            work: None,
+            environment_id: door.env.id,
+            path: path.clone(),
+            blob: body.blob,
+            mode: None,
+            expected_hash: expected,
+        },
         size,
         home: door.env.home_node_id,
         org: door.env.org_id,
@@ -2316,7 +1869,7 @@ async fn rename(
     ctx: Ctx,
     query: orch_api_contract::environment::ThroughThreadQuery,
     body: FileFromToBody,
-) -> ApiResult<orch_api_contract::workspace::FileRenameResult> {
+) -> ApiResult<FileStat> {
     let (from, to) = two_paths(&body)?;
     let mut conn = ctx.app.db.acquire().await?;
     let (door, machine) = writer(&ctx, &mut conn, query.thread).await?;
@@ -2326,7 +1879,6 @@ async fn rename(
         machine,
         SerialKey::Environment(door.env.id),
         &FsRename {
-            access: door.access,
             environment_id: door.env.id,
             from: from.clone(),
             to: to.clone(),
@@ -2334,23 +1886,22 @@ async fn rename(
     )
     .await
     .map_err(|failure| failure.problem(Doing::Renaming))?;
-    let stat = &moved.stat;
+    let stat = moved;
     let mut tx = ctx.app.db.begin().await?;
-    let key = paths::cache_key(None, &from);
-    storage::forget_cached_under(&mut tx, door.env.id, &key).await?;
+    storage::forget_cached_under(&mut tx, door.env.id, &from).await?;
     audited(
         &ctx,
         &mut tx,
         &door,
         orch_db::audit::action!(AuditAction::WorkspaceFileRenamed),
         &said(&ctx, &format!("renamed {from} to {to}"))?,
-        serde_json::json!({ "from": from, "to": to, "size": stat.entry.size, "hash": stat.hash, "kept_entries": moved.kept_entries }),
+        serde_json::json!({ "from": from, "to": to, "size": stat.entry.size, "hash": stat.hash }),
     )
     .await?;
     orch_db::queries::environments::thread_engine::touch_activity(&mut tx, door.env.id, ctx.now)
         .await?;
     tx.commit().await.map_err(orch_db::DbError::from)?;
-    Ok(moved)
+    Ok(stat)
 }
 
 /// Deletes a file, or a directory with what is in it.
@@ -2364,7 +1915,6 @@ async fn delete(ctx: Ctx, query: EnvironmentFileDeleteQuery, (): ()) -> ApiResul
         machine,
         SerialKey::Environment(door.env.id),
         &FsRemove {
-            access: door.access,
             environment_id: door.env.id,
             path: path.clone(),
             recursive: query.recursive.unwrap_or(false),
@@ -2373,8 +1923,7 @@ async fn delete(ctx: Ctx, query: EnvironmentFileDeleteQuery, (): ()) -> ApiResul
     .await
     .map_err(|failure| failure.problem(Doing::Removing))?;
     let mut tx = ctx.app.db.begin().await?;
-    let key = paths::cache_key(None, &path);
-    storage::forget_cached_under(&mut tx, door.env.id, &key).await?;
+    storage::forget_cached_under(&mut tx, door.env.id, &path).await?;
     audited(
         &ctx,
         &mut tx,

@@ -16,8 +16,8 @@ type Proof<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SCALE_TURNS: i64 = 2 * cuts::PAGE + 1;
 
 /// Counts the statements that run in a piece of work: sqlx tells of each one as an event while the task that makes it is polled.
-/// The measured future owns its subscriber while it is polled, so concurrent tests and background tasks neither
-/// replace its observer nor count in its budget.
+/// One subscriber is installed for the whole test binary; it counts the events of the task that is counting, so that tests that
+/// run side by side, and the tasks of the world they stand on, do not count in each other's.
 struct Statements;
 
 tokio::task_local! {
@@ -27,12 +27,12 @@ tokio::task_local! {
 impl Statements {
     /// Runs `work` and tells how many statements it ran.
     async fn of<T>(work: impl std::future::Future<Output = T>) -> (T, usize) {
-        use tracing::instrument::WithSubscriber;
+        static INSTALL: std::sync::Once = std::sync::Once::new();
+        INSTALL.call_once(|| {
+            let _ = tracing::subscriber::set_global_default(Statements);
+        });
         let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let done = COUNTING
-            .scope(std::sync::Arc::clone(&count), work)
-            .with_subscriber(Statements)
-            .await;
+        let done = COUNTING.scope(std::sync::Arc::clone(&count), work).await;
         (done, count.load(std::sync::atomic::Ordering::Relaxed))
     }
 }
@@ -54,20 +54,6 @@ impl tracing::Subscriber for Statements {
     }
     fn enter(&self, _: &tracing::span::Id) {}
     fn exit(&self, _: &tracing::span::Id) {}
-}
-
-/// A competing subscriber must not turn a native SQL budget into a measured zero.
-#[tokio::test]
-async fn native_statement_measurements_stay_positive_under_another_task_subscriber() -> Proof {
-    use tracing::instrument::WithSubscriber;
-    let world = common::World::new().await;
-    let (result, statements) =
-        Statements::of(async { sqlx::query("SELECT 1").execute(world.pool.pool()).await })
-            .with_subscriber(tracing::subscriber::NoSubscriber::default())
-            .await;
-    result?;
-    assert!(statements > 0, "an executed native query must be observed");
-    Ok(())
 }
 
 /// A thread with `turns` real turns: each is asked a different thing and answered a different thing.
@@ -1013,7 +999,7 @@ async fn a_summary_of_a_large_cut_reads_only_the_brief_tail_and_newest_older_ind
     let small = captured(&world, thread).await?;
     let (short, small_queries) =
         Statements::of(cut::summary_input(&world.engine(), &small, &budget)).await;
-    let short = short?.text;
+    let short = short?;
     assert!(short.starts_with("# Newest turns, in brief"));
     assert!(short.contains("answer 0"));
     assert!(!short.contains("still older are not listed"));
@@ -1023,7 +1009,7 @@ async fn a_summary_of_a_large_cut_reads_only_the_brief_tail_and_newest_older_ind
     let large = captured(&world, large).await?;
     let (sent, queries) =
         Statements::of(cut::summary_input(&world.engine(), &large, &budget)).await;
-    let sent = sent?.text;
+    let sent = sent?;
     assert!(sent.len() <= budget.bytes - crate::summaries::HANDOFF_FRAME_BYTES);
     assert!(sent.starts_with("# Newest turns, in brief"));
     assert!(sent.contains("# Older turns, one line each"));
@@ -1392,8 +1378,10 @@ async fn a_malformed_frozen_parent_rolls_back_every_copied_row() -> Proof {
         cut::copy(&mut unit, &held, target, segment, None).await
     };
     match result {
-        Err(crate::error::EngineError::Db(orch_db::DbError::Data { code })) => {
-            assert_eq!(code, "22P02");
+        Err(crate::error::EngineError::Db(orch_db::DbError::Other(sqlx::Error::Database(
+            error,
+        )))) => {
+            assert_eq!(error.code().as_deref(), Some("22P02"));
         }
         other => {
             return Err(format!("malformed parent metadata was not rejected: {other:?}").into());

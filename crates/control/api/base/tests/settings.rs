@@ -76,117 +76,10 @@ async fn put(
 
 fn value(value: Value) -> NodeSettingSetBody {
     NodeSettingSetBody {
-        model_choice: None,
         value,
         locked: None,
         expected_revision: None,
     }
-}
-
-#[tokio::test]
-async fn project_policies_hold_at_the_topic_on_read_and_write() {
-    let world = World::new().await;
-    let s = setup(&world).await;
-    let topic = make_topic(&world, &s.boss, s.web, "Design").await.base.id;
-    for (key, local, held, loose, path) in [
-        (
-            "terminal.record",
-            json!(false),
-            json!(true),
-            json!(false),
-            "value",
-        ),
-        (
-            "redaction.mask_secrets",
-            json!(false),
-            json!(true),
-            json!(false),
-            "value",
-        ),
-        (
-            "agent.features",
-            json!({"some":true}),
-            json!({"some":false}),
-            json!({"some":true}),
-            "value.some",
-        ),
-        (
-            "environments.runtimes",
-            json!({"kata":"allow"}),
-            json!({"*":"forbid"}),
-            json!({"kata":"require"}),
-            "value.kata",
-        ),
-        (
-            "capability.policy",
-            json!({"kvm":{"decision":"allow","approver_scope":"environment"}}),
-            json!({"kvm":{"decision":"deny","approver_scope":"system"}}),
-            json!({"kvm":{"decision":"allow","approver_scope":"system"}}),
-            "value.kvm.decision",
-        ),
-    ] {
-        put(&world, &s.boss, topic, key, &value(local)).await.ok();
-        put(&world, &s.boss, s.web, key, &value(held.clone()))
-            .await
-            .ok();
-        let list = settings(&world, &s.boss, topic).await;
-        let effective = one(&list, key).value.as_ref().unwrap();
-        if key == "environments.runtimes" {
-            assert_eq!(effective["kata"], "forbid");
-        } else if key == "capability.policy" {
-            assert_eq!(effective["kvm"], held["kvm"]);
-        } else {
-            assert_eq!(effective, &held);
-        }
-        let error = put(&world, &s.boss, topic, key, &value(loose))
-            .await
-            .problem();
-        assert_eq!(error.code, ErrorCode::RequestInvalid, "{key}");
-        assert_eq!(error.extra["errors"][0]["path"], path, "{key}");
-    }
-}
-
-#[tokio::test]
-async fn a_topic_can_lower_its_projects_message_ceiling_and_a_wider_write_names_the_project() {
-    let world = World::new().await;
-    let s = setup(&world).await;
-    let topic = make_topic(&world, &s.boss, s.web, "Design").await.base.id;
-    let key = "broadcast.thread_messages_per_hour";
-
-    // The shipped count is a default. A ceiling comes from an explicit ancestor.
-    put(&world, &s.boss, topic, key, &value(json!(1000)))
-        .await
-        .ok();
-    put(&world, &s.boss, s.web, key, &value(json!(10)))
-        .await
-        .ok();
-    let list = settings(&world, &s.boss, topic).await;
-    assert_eq!(one(&list, key).value, Some(json!(10)));
-    assert_eq!(one(&list, key).source.node.as_ref().unwrap().id, s.web);
-
-    let error = put(&world, &s.boss, topic, key, &value(json!(1001)))
-        .await
-        .problem();
-    assert_eq!(error.code, ErrorCode::RequestInvalid);
-    assert_eq!(error.extra["errors"][0]["path"], "value");
-    assert_eq!(
-        error.extra["errors"][0]["message"],
-        "exceeds the inherited maximum"
-    );
-    let ceiling: orch_api_contract::settings::SettingInheritance =
-        serde_json::from_value(error.extra["ceiling"].clone()).unwrap();
-    assert_eq!(ceiling.value, Some(json!(10)));
-    assert_eq!(ceiling.source.scope, SettingScope::Project);
-    let project = ceiling.source.node.unwrap();
-    assert_eq!(project.id, s.web);
-    assert_eq!(project.name.as_deref(), Some("Web"));
-    let list = settings(&world, &s.boss, topic).await;
-    assert_eq!(one(&list, key).own.as_ref().unwrap().value, json!(1000));
-    let lower = put(&world, &s.boss, topic, key, &value(json!(0)))
-        .await
-        .ok();
-    assert_eq!(lower.value, Some(json!(0)));
-    assert_eq!(lower.source.scope, SettingScope::Topic);
 }
 
 #[tokio::test]
@@ -209,18 +102,9 @@ async fn the_summarizer_editor_is_given_registered_choices_and_their_configurati
         .expect("registered kinds are offered as choices");
     let model = kinds.iter().find(|kind| kind["name"] == "model").unwrap();
     assert!(!model["title"].as_str().unwrap().is_empty());
-    let schema = &model["config_schema"];
-    let mut selection = json!({"backend": {
-        "route": "summarizer-model.complete",
-        "offering": {"provider": orch_types::new_id(), "offering": "small"}
-    }});
-    assert!(orch_types::schema::validate(schema, &selection).is_ok());
-    let mut wrong_provider = selection.clone();
-    wrong_provider["backend"]["offering"]["provider"] = json!("invalid");
-    assert!(orch_types::schema::validate(schema, &wrong_provider).is_err());
-    selection["backend"]["offering"]["offering"] = json!(17);
-    assert!(orch_types::schema::validate(schema, &selection).is_err());
-    let fields = &schema["properties"];
+    let fields = &model["config_schema"]["properties"];
+    assert_eq!(fields["provider_id"]["format"], "uuid");
+    assert_eq!(fields["model_name"]["type"], "string");
     assert!(fields.get("context_tokens").is_some());
     // The answer allowance is kept by field: paragraphs, titles and goal verdicts each have their own.
     assert!(fields.get("answer_max_output_tokens").is_some());

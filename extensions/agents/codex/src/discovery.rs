@@ -339,7 +339,6 @@ pub fn record_of(
 fn record_config(thread: &Json) -> crate::events::MapperConfig {
     let native = named(thread, "id").unwrap_or_default();
     crate::events::MapperConfig {
-        opening_id: orch_types::Id::nil(),
         output_capture_bytes: 67_108_864,
         // No thread of Orch holds the session yet: the entries name nothing of Orch's.
         thread_id: orch_types::Id::nil(),
@@ -529,7 +528,6 @@ pub fn found_in(config_text: &str, scope: McpScope, directory: Option<&str>) -> 
         .filter_map(|(name, table)| {
             let parsed = definition(&table).ok();
             Some(McpFound {
-                profile: None,
                 definition_fingerprint: parsed.as_ref().map(McpDefinition::definition_fingerprint),
                 name,
                 source: KIND.to_owned(),

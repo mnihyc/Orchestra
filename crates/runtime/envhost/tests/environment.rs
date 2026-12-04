@@ -90,7 +90,6 @@ async fn a_large_live_tree_searches_all_names_in_replayable_continuation_pages()
     .await;
     assert_eq!(rig.facts.index, IndexMode::Live);
     let mut request = FsSearch {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         path: String::new(),
         query: "needle".to_owned(),
@@ -124,7 +123,6 @@ async fn content_search_continuation_reaches_matches_beyond_the_first_window() {
     use orch_link_contract::commands::FsSearch;
     let rig = rig(&[("code.txt", "needle one\nneedle two\nneedle three\n")]).await;
     let mut request = FsSearch {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         path: String::new(),
         query: "needle".to_owned(),
@@ -161,7 +159,6 @@ async fn every_archive_member_remains_reachable_beyond_the_first_listing_window(
     }
     zip.finish().unwrap();
     let mut request = orch_link_contract::commands::FsArchiveList {
-        access: orch_link_contract::commands::FsAccess::roots(),
         query: None,
         environment_id: rig.env,
         path: "packed.zip".to_owned(),
@@ -198,7 +195,6 @@ async fn a_large_zip_finds_its_last_member_without_retaining_a_whole_archive_ind
     let page = rig
         .host
         .fs_archive_list(&orch_link_contract::commands::FsArchiveList {
-            access: orch_link_contract::commands::FsAccess::roots(),
             query: Some("member-100000".to_owned()),
             environment_id: rig.env,
             path: "packed.zip".to_owned(),
@@ -227,7 +223,6 @@ async fn recently_opened_names_arrive_before_another_walk_of_a_large_tree() {
     let page = rig
         .host
         .fs_search(&FsSearch {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: rig.env,
             scope: FileSearchIn::Names,
             cursor: None,
@@ -253,7 +248,6 @@ async fn completed_searches_do_not_take_the_next_readers_only_slot() {
     })
     .await;
     let request = FsSearch {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         scope: FileSearchIn::Names,
         cursor: None,
@@ -293,8 +287,6 @@ async fn a_directory_keeps_its_observed_rule_sources_and_actual_watch_interval()
     )
     .await;
     let request = FsList {
-        prefix: None,
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         mount: None,
         path: "sub".into(),
@@ -354,8 +346,6 @@ async fn an_excluded_rule_name_is_redacted_without_crawling_the_omitted_director
     let listing = rig
         .host
         .fs_list(&FsList {
-            prefix: None,
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: rig.env,
             mount: None,
             path: "sub".into(),
@@ -414,14 +404,6 @@ async fn rig_with(
     files: &[(&str, &str)],
     tune: impl FnOnce(&mut HostSettings, &mut EnvAttach),
 ) -> Rig {
-    rig_with_clock(files, tune, Arc::new(SystemClock)).await
-}
-
-async fn rig_with_clock(
-    files: &[(&str, &str)],
-    tune: impl FnOnce(&mut HostSettings, &mut EnvAttach),
-    clock: Arc<dyn orch_types::Clock>,
-) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("ws");
     std::fs::create_dir_all(&root).unwrap();
@@ -437,7 +419,7 @@ async fn rig_with_clock(
     let (reports, receiver) = Reports::channel(256);
     let host = EnvHost::new(
         settings,
-        clock,
+        Arc::new(SystemClock),
         reports,
         Arc::new(store.clone()),
         Vec::new(),
@@ -486,7 +468,6 @@ async fn a_unit_home_store_keeps_its_publication_lease_through_upload_and_refuse
     })
     .await?;
     let request = FsRecord {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         snapshot_id: orch_types::new_id(),
         directory: String::new(),
@@ -539,7 +520,6 @@ async fn a_unit_home_store_keeps_its_publication_lease_through_upload_and_refuse
             .host
             .fs_data_import(
                 &FsDataImport {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     work: None,
                     environment_id: rig.env,
                     job_id: orch_types::new_id(),
@@ -576,7 +556,6 @@ async fn recorded_exports_send_saved_bytes_and_the_original_manifest_after_live_
         .host
         .fs_record(
             &FsRecord {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: rig.env,
                 snapshot_id: snapshot,
                 directory: String::new(),
@@ -599,7 +578,6 @@ async fn recorded_exports_send_saved_bytes_and_the_original_manifest_after_live_
         .host
         .fs_record_read(
             &FsRecordRead {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: rig.env,
                 snapshot_id: snapshot,
                 path: None,
@@ -626,7 +604,6 @@ async fn recorded_exports_send_saved_bytes_and_the_original_manifest_after_live_
         .host
         .fs_record_read(
             &FsRecordRead {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: rig.env,
                 snapshot_id: snapshot,
                 path: Some("code.txt".to_owned()),
@@ -650,7 +627,6 @@ async fn restore_commands_transfer_the_reviewed_plan_and_undo_the_exact_prior_fi
         .host
         .fs_record(
             &FsRecord {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: rig.env,
                 snapshot_id: snapshot,
                 directory: String::new(),
@@ -671,7 +647,6 @@ async fn restore_commands_transfer_the_reviewed_plan_and_undo_the_exact_prior_fi
     std::fs::write(rig.root.join("code.txt"), "current").unwrap();
     std::fs::write(rig.root.join("later.txt"), "made later").unwrap();
     let make_plan = FsRestorePlan {
-        access: orch_link_contract::commands::FsAccess::roots(),
         touched: None,
         environment_id: rig.env,
         snapshot_id: snapshot,
@@ -691,7 +666,6 @@ async fn restore_commands_transfer_the_reviewed_plan_and_undo_the_exact_prior_fi
         "the private plan must reach control-plane content storage"
     );
     let apply = FsRestore {
-        access: orch_link_contract::commands::FsAccess::roots(),
         work: None,
         recovery_only: None,
         environment_id: rig.env,
@@ -764,7 +738,6 @@ async fn a_first_turn_in_a_new_directory_records_and_restores_with_the_shipped_d
         orch_envhost::file_states::DEFAULT_RECORD_MAX_BYTES
     );
     let request = FsRecord {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         snapshot_id: orch_types::new_id(),
         directory: "web/feature".into(),
@@ -825,7 +798,6 @@ async fn a_first_turn_in_a_new_directory_records_and_restores_with_the_shipped_d
         .host
         .fs_restore_plan(
             &FsRestorePlan {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 touched: None,
                 environment_id: rig.env,
                 snapshot_id: request.snapshot_id,
@@ -842,7 +814,6 @@ async fn a_first_turn_in_a_new_directory_records_and_restores_with_the_shipped_d
     rig.host
         .fs_restore(
             &FsRestore {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 work: None,
                 recovery_only: None,
                 environment_id: rig.env,
@@ -872,7 +843,6 @@ async fn re_enabling_the_shipped_recording_policy_prepares_the_next_identity_bef
     use orch_link_contract::source::{FsRecord, RecordKind, RecordState};
     let rig = rig(&[("code.txt", "before")]).await;
     let off = FsRecord {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         snapshot_id: orch_types::new_id(),
         directory: String::new(),
@@ -903,7 +873,6 @@ async fn a_burst_of_new_files_reaches_the_next_recording_by_their_own_paths() {
     use orch_link_contract::source::{FsRecord, RecordKind, RecordState};
     let rig = rig(&[("seed.txt", "seed")]).await;
     let ask = || FsRecord {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         snapshot_id: orch_types::new_id(),
         directory: String::new(),
@@ -941,7 +910,6 @@ async fn a_turn_beyond_whole_recording_still_names_the_paths_that_changed() {
     let rig = rig(&[("project/code.txt", "before"), ("other.txt", "outside")]).await;
     let environment = rig.host.environment(rig.env).unwrap();
     let request = FsRecord {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         snapshot_id: orch_types::new_id(),
         directory: "project".into(),
@@ -1004,7 +972,6 @@ async fn a_degraded_index_keeps_native_shell_edit_observations_with_scoped_cover
     let environment = rig.host.environment(rig.env).unwrap();
     assert!(!environment.index().state().is_full());
     let request = FsRecord {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         snapshot_id: orch_types::new_id(),
         directory: String::new(),
@@ -1018,8 +985,6 @@ async fn a_degraded_index_keeps_native_shell_edit_observations_with_scoped_cover
     let watch_id = orch_types::new_id();
     rig.host
         .fs_list(&FsList {
-            prefix: None,
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: rig.env,
             mount: None,
             path: String::new(),
@@ -1095,7 +1060,6 @@ async fn sealing_a_warm_one_path_turn_uses_prepared_metadata_without_uploading_a
     use orch_link_contract::source::{FsRecord, RecordKind, RecordState, WorkspaceObserve};
     let rig = rig(&[("code", "before")]).await;
     let ask = || FsRecord {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         snapshot_id: orch_types::new_id(),
         directory: String::new(),
@@ -1141,8 +1105,6 @@ impl Drop for Rig {
 impl Rig {
     fn list(&self, path: &str) -> FsList {
         FsList {
-            prefix: None,
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: self.env,
             mount: None,
             path: path.to_owned(),
@@ -1286,7 +1248,6 @@ async fn a_managed_units_manifest_and_live_facts_use_the_generation_sent_when_at
         .host
         .fs_manifest(
             &FsManifest {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: rig.env,
                 selection: Selection::default(),
             },
@@ -1346,7 +1307,6 @@ async fn a_capture_after_managed_reattachment_keeps_generation_two_and_its_actua
         .host
         .fs_record(
             &FsRecord {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: rig.env,
                 snapshot_id: orch_types::new_id(),
                 directory: String::new(),
@@ -1440,7 +1400,6 @@ async fn a_tree_above_the_entry_limit_is_listed_live_and_not_indexed() {
         "it is listed from the file system as it is now"
     );
     let whole = FsManifest {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         selection: Selection::default(),
     };
@@ -1450,7 +1409,6 @@ async fn a_tree_above_the_entry_limit_is_listed_live_and_not_indexed() {
         "the whole of it is not listed in one go"
     );
     let part = FsManifest {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         selection: Selection {
             include: vec!["d1".into()],
@@ -1520,7 +1478,6 @@ async fn broken_exclusions_leave_the_environment_available_and_explain_why_its_f
     let error = rig
         .host
         .fs_stat(&FsStat {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: rig.env,
             mount: None,
             path: "hidden.txt".to_owned(),
@@ -1531,7 +1488,6 @@ async fn broken_exclusions_leave_the_environment_available_and_explain_why_its_f
     assert!(
         rig.host
             .fs_stat(&FsStat {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: rig.env,
                 mount: None,
                 path: ".orch_ignore".to_owned()
@@ -1556,7 +1512,6 @@ async fn a_file_is_listed_described_and_fetched_into_the_store_once() {
     let stat = rig
         .host
         .fs_stat(&FsStat {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: rig.env,
             mount: None,
             path: "src/main.rs".into(),
@@ -1567,7 +1522,6 @@ async fn a_file_is_listed_described_and_fetched_into_the_store_once() {
     assert!(stat.is_text);
 
     let fetch = FsFetch {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         mount: None,
         path: "src/main.rs".into(),
@@ -1622,7 +1576,6 @@ async fn a_path_that_leaves_the_workspace_reaches_nothing_whatever_the_command()
         let stat = rig
             .host
             .fs_stat(&FsStat {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: env,
                 mount: None,
                 path: path.into(),
@@ -1632,7 +1585,6 @@ async fn a_path_that_leaves_the_workspace_reaches_nothing_whatever_the_command()
             .host
             .fs_fetch(
                 &FsFetch {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: env,
                     mount: None,
                     path: path.into(),
@@ -1646,7 +1598,6 @@ async fn a_path_that_leaves_the_workspace_reaches_nothing_whatever_the_command()
             .host
             .fs_write(
                 &FsWrite {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     work: None,
                     environment_id: env,
                     path: path.into(),
@@ -1660,7 +1611,6 @@ async fn a_path_that_leaves_the_workspace_reaches_nothing_whatever_the_command()
         let remove = rig
             .host
             .fs_remove(&FsRemove {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: env,
                 path: path.into(),
                 recursive: true,
@@ -1669,7 +1619,6 @@ async fn a_path_that_leaves_the_workspace_reaches_nothing_whatever_the_command()
         let rename = rig
             .host
             .fs_rename(&FsRename {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: env,
                 from: "inside.txt".into(),
                 to: path.into(),
@@ -1678,7 +1627,6 @@ async fn a_path_that_leaves_the_workspace_reaches_nothing_whatever_the_command()
         let copy = rig
             .host
             .fs_copy(&FsCopy {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: env,
                 from: path.into(),
                 to: "copy.txt".into(),
@@ -1687,7 +1635,6 @@ async fn a_path_that_leaves_the_workspace_reaches_nothing_whatever_the_command()
         let mkdir = rig
             .host
             .fs_mkdir(&FsMkdir {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: env,
                 path: format!("{path}/dir"),
             })
@@ -1717,7 +1664,6 @@ async fn a_path_that_leaves_the_workspace_reaches_nothing_whatever_the_command()
     let described = rig
         .host
         .fs_stat(&FsStat {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: env,
             mount: None,
             path: "escape.txt".into(),
@@ -1733,7 +1679,6 @@ async fn a_path_that_leaves_the_workspace_reaches_nothing_whatever_the_command()
             rig.host
                 .fs_fetch(
                     &FsFetch {
-                        access: orch_link_contract::commands::FsAccess::roots(),
                         environment_id: env,
                         mount: None,
                         path: "escape.txt".into(),
@@ -1747,7 +1692,6 @@ async fn a_path_that_leaves_the_workspace_reaches_nothing_whatever_the_command()
         ErrorCode::NotFound
     );
     let write = FsWrite {
-        access: orch_link_contract::commands::FsAccess::roots(),
         work: None,
         environment_id: env,
         path: "escape.txt".into(),
@@ -1766,7 +1710,6 @@ async fn a_path_that_leaves_the_workspace_reaches_nothing_whatever_the_command()
     // Removing it removes the link, not the file it points to.
     rig.host
         .fs_remove(&FsRemove {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: env,
             path: "escape.txt".into(),
             recursive: false,
@@ -1785,7 +1728,6 @@ async fn a_write_over_a_newer_version_is_refused_and_leaves_the_file_as_it_was()
     let rig = rig(&[("notes.txt", "version one")]).await;
     let env = rig.env;
     let fetch = FsFetch {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: env,
         mount: None,
         path: "notes.txt".into(),
@@ -1798,7 +1740,6 @@ async fn a_write_over_a_newer_version_is_refused_and_leaves_the_file_as_it_was()
     let blob = rig.store_text("version three");
 
     let write = |expected| FsWrite {
-        access: orch_link_contract::commands::FsAccess::roots(),
         work: None,
         environment_id: env,
         path: "notes.txt".into(),
@@ -1875,7 +1816,6 @@ impl BlobSource for CutOff {
 async fn a_write_that_is_cut_off_leaves_the_old_file_whole() {
     let rig = rig(&[("notes.txt", "the old content, whole")]).await;
     let write = FsWrite {
-        access: orch_link_contract::commands::FsAccess::roots(),
         work: None,
         environment_id: rig.env,
         path: "notes.txt".into(),
@@ -1923,7 +1863,6 @@ async fn an_ignored_file_is_neither_listed_nor_fetched_nor_snapshotted() {
         code_of(
             rig.host
                 .fs_stat(&FsStat {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: rig.env,
                     mount: None,
                     path: "secret.env".into()
@@ -1933,7 +1872,6 @@ async fn an_ignored_file_is_neither_listed_nor_fetched_nor_snapshotted() {
         ErrorCode::Ignored
     );
     let fetch = FsFetch {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: rig.env,
         mount: None,
         path: "target/debug/big.o".into(),
@@ -1946,7 +1884,6 @@ async fn an_ignored_file_is_neither_listed_nor_fetched_nor_snapshotted() {
     );
 
     let snapshot = FsSnapshot {
-        access: orch_link_contract::commands::FsAccess::roots(),
         work: None,
         environment_id: rig.env,
         job_id: orch_types::new_id(),
@@ -1985,7 +1922,6 @@ async fn the_gates_decide_whether_a_remote_may_change_files_and_open_shells() {
             rig.host
                 .fs_write(
                     &FsWrite {
-                        access: orch_link_contract::commands::FsAccess::roots(),
                         work: None,
                         environment_id: env,
                         path: "b.txt".into(),
@@ -2000,7 +1936,6 @@ async fn the_gates_decide_whether_a_remote_may_change_files_and_open_shells() {
         code_of(
             rig.host
                 .fs_mkdir(&FsMkdir {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: env,
                     path: "dir".into(),
                 })
@@ -2009,7 +1944,6 @@ async fn the_gates_decide_whether_a_remote_may_change_files_and_open_shells() {
         code_of(
             rig.host
                 .fs_rename(&FsRename {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: env,
                     from: "a.txt".into(),
                     to: "c.txt".into(),
@@ -2019,7 +1953,6 @@ async fn the_gates_decide_whether_a_remote_may_change_files_and_open_shells() {
         code_of(
             rig.host
                 .fs_copy(&FsCopy {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: env,
                     from: "a.txt".into(),
                     to: "d.txt".into(),
@@ -2029,7 +1962,6 @@ async fn the_gates_decide_whether_a_remote_may_change_files_and_open_shells() {
         code_of(
             rig.host
                 .fs_remove(&FsRemove {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: env,
                     path: "a.txt".into(),
                     recursive: false,
@@ -2060,7 +1992,6 @@ async fn the_gates_decide_whether_a_remote_may_change_files_and_open_shells() {
     // The machine's owner changes the gates while the host runs.
     rig.host.set_policy(
         Gates {
-            files_reach: orch_link_contract::policy::FileReach::Machine,
             remote_write: true,
             deliver_files: false,
             terminal: false,
@@ -2076,7 +2007,6 @@ async fn the_gates_decide_whether_a_remote_may_change_files_and_open_shells() {
     );
     rig.host
         .fs_mkdir(&FsMkdir {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: env,
             path: "dir".into(),
         })
@@ -2135,7 +2065,6 @@ async fn files_are_made_moved_copied_and_removed_inside_the_workspace() {
     let env = rig.env;
     rig.host
         .fs_mkdir(&FsMkdir {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: env,
             path: "b/c".into(),
         })
@@ -2143,7 +2072,6 @@ async fn files_are_made_moved_copied_and_removed_inside_the_workspace() {
         .unwrap();
     rig.host
         .fs_copy(&FsCopy {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: env,
             from: "a".into(),
             to: "b/c/a2".into(),
@@ -2152,7 +2080,6 @@ async fn files_are_made_moved_copied_and_removed_inside_the_workspace() {
         .unwrap();
     rig.host
         .fs_rename(&FsRename {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: env,
             from: "a/one.txt".into(),
             to: "b/one.txt".into(),
@@ -2165,7 +2092,6 @@ async fn files_are_made_moved_copied_and_removed_inside_the_workspace() {
         code_of(
             rig.host
                 .fs_remove(&FsRemove {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: env,
                     path: "b".into(),
                     recursive: false
@@ -2177,7 +2103,6 @@ async fn files_are_made_moved_copied_and_removed_inside_the_workspace() {
     );
     rig.host
         .fs_remove(&FsRemove {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: env,
             path: "b".into(),
             recursive: true,
@@ -2265,7 +2190,6 @@ async fn a_snapshot_uploads_only_what_the_store_lacks_and_materializes_to_an_equ
 
     let progress = ProgressLog::new();
     let snapshot = FsSnapshot {
-        access: orch_link_contract::commands::FsAccess::roots(),
         work: None,
         environment_id: rig.env,
         job_id: orch_types::new_id(),
@@ -2324,7 +2248,6 @@ async fn a_snapshot_uploads_only_what_the_store_lacks_and_materializes_to_an_equ
         .await
         .unwrap();
     let materialize = FsMaterialize {
-        access: orch_link_contract::commands::FsAccess::roots(),
         work: None,
         environment_id: other,
         job_id: None,
@@ -2350,7 +2273,6 @@ async fn a_list_of_files_from_the_store_that_is_not_what_it_claims_to_be_writes_
     let rig = rig(&[]).await;
     let junk = rig.store_text("this is no list of files");
     let materialize = FsMaterialize {
-        access: orch_link_contract::commands::FsAccess::roots(),
         work: None,
         environment_id: rig.env,
         job_id: None,
@@ -2388,8 +2310,6 @@ async fn a_directory_that_is_watched_reports_what_appears_changes_and_goes() {
     let listing = rig
         .host
         .fs_list(&FsList {
-            prefix: None,
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: rig.env,
             mount: None,
             path: "a".into(),
@@ -2699,7 +2619,6 @@ async fn a_git_view_gets_its_initial_state_and_native_changes_and_unwatch_stops_
     let current = rig
         .host
         .git_status(&orch_link_contract::commands::GitStatus {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: rig.env,
             path: None,
             watch_id: Some(watch_id),
@@ -2772,7 +2691,6 @@ async fn reattaching_during_a_git_watch_cooldown_keeps_its_subscriber_refreshing
     let watch_id = orch_types::new_id();
     rig.host
         .git_status(&orch_link_contract::commands::GitStatus {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: rig.env,
             path: None,
             watch_id: Some(watch_id),
@@ -2835,8 +2753,6 @@ async fn attaching_again_takes_the_new_ignore_rules_and_keeps_what_runs_in_the_e
     let watch_id = orch_types::new_id();
     rig.host
         .fs_list(&FsList {
-            prefix: None,
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: rig.env,
             mount: None,
             path: String::new(),
@@ -3360,8 +3276,6 @@ async fn a_mount_that_is_attached_in_place_is_listed_and_read_by_name_and_stays_
 
     let listed = host
         .fs_list(&FsList {
-            prefix: None,
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: env,
             mount: Some("data".into()),
             path: String::new(),
@@ -3374,7 +3288,6 @@ async fn a_mount_that_is_attached_in_place_is_listed_and_read_by_name_and_stays_
     assert_eq!(listed.entries.len(), 1);
     let store = MemoryBlobs::new();
     let fetch = FsFetch {
-        access: orch_link_contract::commands::FsAccess::roots(),
         environment_id: env,
         mount: Some("data".into()),
         path: "table.csv".into(),
@@ -3555,7 +3468,6 @@ async fn a_tool_server_definition_is_kept_by_the_connector_only_and_forgotten_on
     }))
     .unwrap();
     let request = McpImport {
-        profile: None,
         expected_fingerprint: None,
         stored: None,
         transfer: None,
@@ -3653,7 +3565,6 @@ async fn the_state_of_a_repository_is_read_through_the_host() {
     let status = rig
         .host
         .git_status(&orch_link_contract::commands::GitStatus {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: rig.env,
             path: None,
             watch_id: None,
@@ -3666,7 +3577,6 @@ async fn the_state_of_a_repository_is_read_through_the_host() {
     let diff = rig
         .host
         .git_diff(&orch_link_contract::commands::GitDiff {
-            access: orch_link_contract::commands::FsAccess::roots(),
             cursor: None,
             max_bytes: None,
             environment_id: rig.env,
@@ -3682,7 +3592,6 @@ async fn the_state_of_a_repository_is_read_through_the_host() {
         .collect::<String>();
     std::fs::write(rig.root.join("tracked.txt"), text).unwrap();
     let mut request = orch_link_contract::commands::GitDiff {
-        access: orch_link_contract::commands::FsAccess::roots(),
         max_bytes: None,
         environment_id: rig.env,
         path: None,
@@ -3707,681 +3616,4 @@ async fn the_state_of_a_repository_is_read_through_the_host() {
         "the tail of the same native difference remains reachable"
     );
     assert!(!all.contains('�'), "page boundaries preserve UTF-8");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_relay_upload_resumes_its_native_temp_and_a_conflict_keeps_it_for_the_persons_choice() {
-    use bytes::Bytes;
-    use orch_envhost::blobs::RelaySource;
-    use orch_link_contract::commands::{FsRelayCommit, FsRelayReceive};
-    struct Source {
-        cut: bool,
-    }
-    #[async_trait::async_trait]
-    impl RelaySource for Source {
-        async fn receive(&self, size: i64, target: &mut dyn BlobWriter) -> Result<(), BlobError> {
-            let held = target
-                .received()
-                .await
-                .map_err(|e| BlobError::Local(e.to_string()))?;
-            if self.cut {
-                assert_eq!(held, 0);
-                target
-                    .write(0, Bytes::from_static(b"abc"))
-                    .await
-                    .map_err(|e| BlobError::Local(e.to_string()))?;
-                return Err(BlobError::StoodStill);
-            }
-            assert_eq!(
-                (held, size),
-                (3, 6),
-                "the resumed command reads the actual destination prefix"
-            );
-            target
-                .write(3, Bytes::from_static(b"def"))
-                .await
-                .map_err(|e| BlobError::Local(e.to_string()))?;
-            Ok(())
-        }
-    }
-    let rig = rig(&[("target.txt", "original")]).await;
-    let receive = FsRelayReceive {
-        retention_secs: 24 * 60 * 60,
-        environment_id: rig.env,
-        path: "target.txt".into(),
-        session_id: orch_types::new_id(),
-        relay_id: orch_types::new_id(),
-        size: 6,
-        end: 6,
-        idle_secs: 120,
-        retry_ms: 250,
-        expires_at: orch_types::Time::new(chrono::Utc::now() + chrono::Duration::hours(24)),
-    };
-    assert!(
-        rig.host
-            .fs_relay_receive(&receive, &Source { cut: true })
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        std::fs::read(rig.root.join("target.txt")).unwrap(),
-        b"original"
-    );
-    let received = rig
-        .host
-        .fs_relay_receive(&receive, &Source { cut: false })
-        .await
-        .unwrap();
-    assert_eq!(received.received, 6);
-    let received = rig
-        .host
-        .fs_relay_verify(&orch_link_contract::commands::FsRelayVerify {
-            retention_secs: 24 * 60 * 60,
-            environment_id: rig.env,
-            receive_path: receive.path.clone(),
-            session_id: receive.session_id,
-        })
-        .await
-        .unwrap()
-        .file;
-    assert_eq!((received.hash, received.size), (Hash::of(b"abcdef"), 6));
-    std::fs::write(rig.root.join("target.txt"), b"new version").unwrap();
-    let mut commit = FsRelayCommit {
-        work: None,
-        environment_id: rig.env,
-        receive_path: receive.path.clone(),
-        path: receive.path.clone(),
-        session_id: receive.session_id,
-        hash: received.hash,
-        size: received.size,
-        mode: None,
-        expected_hash: Some(ExpectedHash::Is(Hash::of(b"original"))),
-    };
-    assert!(matches!(
-        rig.host.fs_relay_commit(&commit).await,
-        Err(HostError::Stale { .. })
-    ));
-    assert_eq!(
-        std::fs::read(rig.root.join("target.txt")).unwrap(),
-        b"new version"
-    );
-    commit.path = "kept.txt".into();
-    commit.expected_hash = Some(ExpectedHash::Absent);
-    let done = rig.host.fs_relay_commit(&commit).await.unwrap();
-    assert_eq!(done.hash, Some(received.hash));
-    assert_eq!(std::fs::read(rig.root.join("kept.txt")).unwrap(), b"abcdef");
-    assert_eq!(
-        std::fs::read(rig.root.join("target.txt")).unwrap(),
-        b"new version"
-    );
-    assert!(
-        !rig.store.holds(&received.hash),
-        "a native relay stage uses no content store"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_relay_description_and_ranged_read_keep_no_copy_and_refuse_a_changed_source() {
-    use orch_envhost::blobs::{BlobReader, RelaySink};
-    use orch_link_contract::commands::{FsRelayDescribe, FsRelaySend};
-    struct Sink(std::sync::Mutex<Vec<u8>>);
-    #[async_trait::async_trait]
-    impl RelaySink for Sink {
-        async fn send(&self, size: i64, source: &mut dyn BlobReader) -> Result<(), BlobError> {
-            let mut at = 0;
-            while at < size {
-                let piece = source
-                    .read(at, (size - at).min(2))
-                    .await
-                    .map_err(|e| BlobError::Local(e.to_string()))?;
-                assert!(!piece.is_empty());
-                at += i64::try_from(piece.len()).unwrap();
-                self.0.lock().unwrap().extend_from_slice(&piece);
-            }
-            Ok(())
-        }
-    }
-    let rig = rig_with(&[("source.txt", "abcdefghij")], |settings, _| {
-        settings.limits.max_blob_bytes = 1
-    })
-    .await;
-    let described = rig
-        .host
-        .fs_relay_describe(&FsRelayDescribe {
-            access: orch_link_contract::commands::FsAccess::roots(),
-            environment_id: rig.env,
-            mount: None,
-            path: "source.txt".into(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(described.hash, Hash::of(b"abcdefghij"));
-    let read = FsRelaySend {
-        access: orch_link_contract::commands::FsAccess::roots(),
-        environment_id: rig.env,
-        mount: None,
-        path: "source.txt".into(),
-        hash: described.hash,
-        offset: 3,
-        len: 4,
-        relay_id: orch_types::new_id(),
-        idle_secs: 120,
-        retry_ms: 250,
-    };
-    let sink = Sink(std::sync::Mutex::new(Vec::new()));
-    rig.host.fs_relay_send(&read, &sink).await.unwrap();
-    assert_eq!(*sink.0.lock().unwrap(), b"defg");
-    assert!(
-        !rig.store.holds(&described.hash),
-        "a transit file is not copied into blob storage"
-    );
-    std::fs::write(rig.root.join("source.txt"), b"changed").unwrap();
-    let refused = Sink(std::sync::Mutex::new(Vec::new()));
-    assert!(rig.host.fs_relay_send(&read, &refused).await.is_err());
-    assert!(
-        refused.0.lock().unwrap().is_empty(),
-        "a changed source is refused before its first piece"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_committed_relay_replays_its_receipt_without_rewriting_a_later_edit_and_expired_temps_are_removed()
- {
-    use bytes::Bytes;
-    use orch_envhost::blobs::RelaySource;
-    use orch_link_contract::commands::{FsRelayCommit, FsRelayReceive};
-    use orch_types::{Clock, ManualClock, Time};
-    struct Source;
-    #[async_trait::async_trait]
-    impl RelaySource for Source {
-        async fn receive(&self, _: i64, target: &mut dyn BlobWriter) -> Result<(), BlobError> {
-            target
-                .write(0, Bytes::from_static(b"new"))
-                .await
-                .map_err(|e| BlobError::Local(e.to_string()))
-        }
-    }
-    let clock = ManualClock::new(chrono::Utc::now());
-    let rig = rig_with_clock(&[], |_, _| {}, Arc::new(clock.clone())).await;
-    let expires = Time::new(clock.now() + chrono::Duration::hours(1));
-    let make = |name: &str| FsRelayReceive {
-        retention_secs: 60 * 60,
-        environment_id: rig.env,
-        path: name.into(),
-        session_id: orch_types::new_id(),
-        relay_id: orch_types::new_id(),
-        size: 3,
-        end: 3,
-        idle_secs: 120,
-        retry_ms: 250,
-        expires_at: expires,
-    };
-    let received = make("published.txt");
-    let prefix = rig.host.fs_relay_receive(&received, &Source).await.unwrap();
-    assert_eq!(prefix.received, 3);
-    let payload = rig
-        .host
-        .fs_relay_verify(&orch_link_contract::commands::FsRelayVerify {
-            retention_secs: 60 * 60,
-            environment_id: rig.env,
-            receive_path: received.path.clone(),
-            session_id: received.session_id,
-        })
-        .await
-        .unwrap()
-        .file;
-    let commit = FsRelayCommit {
-        work: None,
-        environment_id: rig.env,
-        receive_path: received.path.clone(),
-        path: received.path.clone(),
-        session_id: received.session_id,
-        hash: payload.hash,
-        size: 3,
-        mode: None,
-        expected_hash: Some(ExpectedHash::Absent),
-    };
-    let first = rig.host.fs_relay_commit(&commit).await.unwrap();
-    std::fs::write(rig.root.join("published.txt"), b"a later edit").unwrap();
-    assert_eq!(
-        rig.host.fs_relay_commit(&commit).await.unwrap(),
-        first,
-        "a lost answer replays the accepted write instead of writing again"
-    );
-    assert_eq!(
-        std::fs::read(rig.root.join("published.txt")).unwrap(),
-        b"a later edit"
-    );
-    let abandoned = make("unfinished.txt");
-    rig.host
-        .fs_relay_receive(&abandoned, &Source)
-        .await
-        .unwrap();
-    let temporary = rig
-        .root
-        .join(format!(".orch-tmp-up-{}", abandoned.session_id.simple()));
-    assert!(temporary.exists());
-    clock.advance(chrono::Duration::hours(2));
-    rig.host.prune_file_relays().await;
-    assert!(
-        !temporary.exists(),
-        "the native upload expiry collects its temporary bytes"
-    );
-    assert!(!rig.root.join("unfinished.txt").exists());
-    assert_eq!(
-        std::fs::read(rig.root.join("published.txt")).unwrap(),
-        b"a later edit",
-        "cleanup cannot remove a committed destination"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn receiving_upload_bytes_does_not_publish_or_verify_them_under_the_piece_request() {
-    use bytes::Bytes;
-    use orch_envhost::blobs::RelaySource;
-    use orch_link_contract::commands::{FsRelayCommit, FsRelayReceive};
-    struct Source;
-    #[async_trait::async_trait]
-    impl RelaySource for Source {
-        async fn receive(&self, _: i64, target: &mut dyn BlobWriter) -> Result<(), BlobError> {
-            target
-                .write(0, Bytes::from_static(b"new"))
-                .await
-                .map_err(|error| BlobError::Local(error.to_string()))
-        }
-    }
-    let rig = rig(&[]).await;
-    let receive = FsRelayReceive {
-        retention_secs: 24 * 60 * 60,
-        environment_id: rig.env,
-        path: "later.txt".into(),
-        session_id: orch_types::new_id(),
-        relay_id: orch_types::new_id(),
-        size: 3,
-        end: 3,
-        idle_secs: 120,
-        retry_ms: 250,
-        expires_at: orch_types::Time::new(chrono::Utc::now() + chrono::Duration::hours(24)),
-    };
-    rig.host.fs_relay_receive(&receive, &Source).await.unwrap();
-    let attempt = rig
-        .host
-        .fs_relay_commit(&FsRelayCommit {
-            work: None,
-            environment_id: rig.env,
-            receive_path: receive.path.clone(),
-            path: receive.path.clone(),
-            session_id: receive.session_id,
-            hash: Hash::of(b"new"),
-            size: 3,
-            mode: None,
-            expected_hash: Some(ExpectedHash::Absent),
-        })
-        .await;
-    assert!(
-        matches!(attempt, Err(HostError::Busy(_))),
-        "receiving bytes leaves verification to its own resumable work"
-    );
-    assert!(!rig.root.join("later.txt").exists());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_upload_left_by_a_detached_directory_is_collected_after_a_host_restart_without_reopening_the_environment()
- {
-    use bytes::Bytes;
-    use orch_envhost::blobs::RelaySource;
-    use orch_link_contract::commands::FsRelayReceive;
-    use orch_types::{Clock, ManualClock, Time};
-    struct Source;
-    #[async_trait::async_trait]
-    impl RelaySource for Source {
-        async fn receive(&self, _: i64, target: &mut dyn BlobWriter) -> Result<(), BlobError> {
-            target
-                .write(0, Bytes::from_static(b"new"))
-                .await
-                .map_err(|error| BlobError::Local(error.to_string()))
-        }
-    }
-    let clock = ManualClock::new(chrono::Utc::now());
-    let mut rig = rig_with_clock(&[], |_, _| {}, Arc::new(clock.clone())).await;
-    let mut settings = HostSettings::connected(
-        rig.dir.path().join("data"),
-        vec![rig.dir.path().to_path_buf()],
-    );
-    settings.gates = Gates::OPEN;
-    let session = orch_types::new_id();
-    rig.host
-        .fs_relay_receive(
-            &FsRelayReceive {
-                environment_id: rig.env,
-                path: "abandoned.txt".into(),
-                session_id: session,
-                relay_id: orch_types::new_id(),
-                size: 3,
-                end: 3,
-                idle_secs: 120,
-                retry_ms: 250,
-                retention_secs: 60 * 60,
-                expires_at: Time::new(clock.now() + chrono::Duration::hours(1)),
-            },
-            &Source,
-        )
-        .await
-        .unwrap();
-    rig.host
-        .env_detach(&EnvDetach {
-            environment_id: rig.env,
-        })
-        .await
-        .unwrap();
-    let temporary = rig.root.join(format!(".orch-tmp-up-{}", session.simple()));
-    assert!(temporary.exists());
-    assert!(rig.dir.path().join("data/file-relay-roots.json").exists());
-    let directory = std::mem::replace(&mut rig.dir, tempfile::tempdir().unwrap());
-    let root = rig.root.clone();
-    let store = rig.store.clone();
-    drop(rig);
-    clock.advance(chrono::Duration::hours(2));
-    let (reports, _) = Reports::channel(256);
-    let restarted = EnvHost::new(
-        settings,
-        Arc::new(clock),
-        reports,
-        Arc::new(store),
-        Vec::new(),
-    );
-    restarted.prune_file_relays().await;
-    let _directory = directory;
-    assert!(
-        !temporary.exists(),
-        "known native upload roots survive restart without a source-tree scan"
-    );
-    assert!(!root.join("abandoned.txt").exists());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn named_machine_reads_do_not_create_outside_write_authority() {
-    use orch_link_contract::commands::FsAccess;
-    use orch_link_contract::policy::FileReach;
-    let rig = rig(&[("inside.txt", "inside")]).await;
-    let outside = rig.dir.path().join("outside.txt");
-    std::fs::write(&outside, "outside").unwrap();
-    let path = outside.to_string_lossy().into_owned();
-    let roots = FsStat {
-        access: FsAccess::roots(),
-        environment_id: rig.env,
-        mount: None,
-        path: path.clone(),
-    };
-    assert!(matches!(
-        rig.host.fs_stat(&roots).await,
-        Err(HostError::FileReachDenied)
-    ));
-    let access = FsAccess {
-        view: Some(FileReach::Machine),
-        manage: Some(FileReach::Roots),
-    };
-    let described = rig.host.fs_stat(&FsStat { access, ..roots }).await.unwrap();
-    assert_eq!(described.entry.size, 7);
-    rig.host
-        .fs_copy(&FsCopy {
-            access,
-            environment_id: rig.env,
-            from: path.clone(),
-            to: "copied.txt".to_owned(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(rig.root.join("copied.txt")).unwrap(),
-        "outside"
-    );
-    assert!(matches!(
-        rig.host
-            .fs_remove(&FsRemove {
-                access,
-                environment_id: rig.env,
-                path: path.clone(),
-                recursive: false
-            })
-            .await,
-        Err(HostError::FileReachDenied)
-    ));
-    assert!(outside.exists());
-    let machine = FsAccess {
-        view: Some(FileReach::Machine),
-        manage: Some(FileReach::Machine),
-    };
-    rig.host
-        .fs_remove(&FsRemove {
-            access: machine,
-            environment_id: rig.env,
-            path,
-            recursive: false,
-        })
-        .await
-        .unwrap();
-    assert!(!outside.exists());
-    assert!(matches!(
-        rig.host
-            .fs_stat(&FsStat {
-                access: FsAccess::default(),
-                environment_id: rig.env,
-                mount: None,
-                path: "inside.txt".to_owned()
-            })
-            .await,
-        Err(HostError::FileReachDenied)
-    ));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_machine_ceiling_still_bounds_an_explicit_machine_file_command() {
-    use orch_link_contract::commands::FsAccess;
-    use orch_link_contract::policy::FileReach;
-    let rig = rig_with(&[], |settings, _| {
-        settings.gates.files_reach = FileReach::Roots
-    })
-    .await;
-    let outside = rig.dir.path().join("outside.txt");
-    std::fs::write(&outside, "outside").unwrap();
-    assert!(matches!(
-        rig.host
-            .fs_stat(&FsStat {
-                access: FsAccess {
-                    view: Some(FileReach::Machine),
-                    manage: Some(FileReach::Machine)
-                },
-                environment_id: rig.env,
-                mount: None,
-                path: outside.to_string_lossy().into_owned()
-            })
-            .await,
-        Err(HostError::FileReachDenied)
-    ));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_explicit_machine_path_follows_a_read_link_but_removes_only_the_link_entry() {
-    use orch_link_contract::commands::FsAccess;
-    use orch_link_contract::policy::FileReach;
-    let rig = rig(&[]).await;
-    let outside = rig.dir.path().join("outside.txt");
-    std::fs::write(&outside, "kept").unwrap();
-    std::os::unix::fs::symlink(&outside, rig.root.join("outside-link")).unwrap();
-    let access = FsAccess {
-        view: Some(FileReach::Machine),
-        manage: Some(FileReach::Machine),
-    };
-    let stat = rig
-        .host
-        .fs_stat(&FsStat {
-            access,
-            environment_id: rig.env,
-            mount: None,
-            path: "outside-link".to_owned(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(stat.entry.path, "outside-link");
-    rig.host
-        .fs_remove(&FsRemove {
-            access,
-            environment_id: rig.env,
-            path: "outside-link".to_owned(),
-            recursive: false,
-        })
-        .await
-        .unwrap();
-    assert!(!rig.root.join("outside-link").exists());
-    assert_eq!(std::fs::read_to_string(outside).unwrap(), "kept");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_absolute_workspace_path_keeps_the_root_grant_and_its_native_exclusions() {
-    use orch_link_contract::commands::FsAccess;
-    let rig = rig(&[("inside.txt", "inside")]).await;
-    let stat = rig
-        .host
-        .fs_stat(&FsStat {
-            access: FsAccess::roots(),
-            environment_id: rig.env,
-            mount: None,
-            path: rig.root.join("inside.txt").to_string_lossy().into_owned(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(stat.entry.size, 6);
-    assert!(matches!(
-        rig.host
-            .fs_stat(&FsStat {
-                access: FsAccess::roots(),
-                environment_id: rig.env,
-                mount: None,
-                path: rig
-                    .root
-                    .join("../outside.txt")
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .await,
-        Err(HostError::FileReachDenied)
-    ));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_machine_directory_continuation_cannot_outlive_its_machine_bound() {
-    use orch_link_contract::commands::{FsAccess, FsListPage};
-    use orch_link_contract::policy::FileReach;
-    let rig = rig(&[]).await;
-    let outside = rig.dir.path().join("outside");
-    std::fs::create_dir(&outside).unwrap();
-    for name in ["a", "b", "c"] {
-        std::fs::write(outside.join(name), name).unwrap();
-    }
-    let access = FsAccess {
-        view: Some(FileReach::Machine),
-        manage: None,
-    };
-    let mut request = FsList {
-        prefix: None,
-        access,
-        environment_id: rig.env,
-        mount: None,
-        path: outside.to_string_lossy().into_owned(),
-        watch_id: None,
-        watch_instance: None,
-        page: Some(FsListPage {
-            cursor: None,
-            limit: Some(1),
-            generation: Some(rig.facts.generation),
-        }),
-    };
-    let first = rig.host.fs_list(&request).await.unwrap();
-    assert_eq!(first.entries.len(), 1);
-    assert!(first.entries[0].path.starts_with(&request.path));
-    assert_eq!(
-        first.facts.unwrap().policy.kind,
-        orch_api_contract::workspace::FileSourceKind::Machine
-    );
-    request.page.as_mut().unwrap().cursor = first.page.unwrap().next_cursor;
-    assert!(request.page.as_ref().unwrap().cursor.is_some());
-    rig.host.set_policy(
-        Gates {
-            files_reach: FileReach::Roots,
-            ..Gates::OPEN
-        },
-        None,
-        None,
-        orch_envhost::mcp::McpGates {
-            import: true,
-            add: true,
-        },
-    );
-    assert!(matches!(
-        rig.host.fs_list(&request).await,
-        Err(HostError::FileReachDenied)
-    ));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_roots_machine_bound_does_not_claim_to_confine_an_unconfined_human_shell() {
-    let rig = rig_with(&[], |settings, _| {
-        settings.gates.files_reach = orch_link_contract::policy::FileReach::Roots
-    })
-    .await;
-    assert!(matches!(
-        rig.host
-            .pty_open(&orch_link_contract::commands::PtyOpen {
-                environment_id: rig.env,
-                terminal_id: orch_types::new_id(),
-                cols: 80,
-                rows: 24,
-                cwd: String::new(),
-                record: false
-            })
-            .await,
-        Err(HostError::FileReachDenied)
-    ));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn folder_completion_filters_child_names_before_its_first_page() {
-    use orch_link_contract::commands::{FsAccess, FsListPage};
-    let rig = rig(&[
-        ("cold-a", "a"),
-        ("cold-b", "b"),
-        ("Needle-one", "one"),
-        ("needle-two", "two"),
-    ])
-    .await;
-    let mut request = FsList {
-        access: FsAccess::roots(),
-        prefix: Some("needle".to_owned()),
-        environment_id: rig.env,
-        mount: None,
-        path: String::new(),
-        watch_id: None,
-        watch_instance: None,
-        page: Some(FsListPage {
-            cursor: None,
-            limit: Some(1),
-            generation: Some(rig.facts.generation),
-        }),
-    };
-    let first = rig.host.fs_list(&request).await.unwrap();
-    assert_eq!(first.entries.len(), 1);
-    assert!(first.entries[0].name.to_lowercase().starts_with("needle"));
-    let first_name = first.entries[0].name.clone();
-    request.page.as_mut().unwrap().cursor = first.page.unwrap().next_cursor;
-    assert!(request.page.as_ref().unwrap().cursor.is_some());
-    let second = rig.host.fs_list(&request).await.unwrap();
-    let mut names = vec![first_name, second.entries[0].name.clone()];
-    names.sort();
-    assert_eq!(names, ["Needle-one", "needle-two"]);
-    request.prefix = Some("cold".to_owned());
-    assert!(matches!(
-        rig.host.fs_list(&request).await,
-        Err(HostError::Stale { .. })
-    ));
 }

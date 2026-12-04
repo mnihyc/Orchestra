@@ -1,18 +1,13 @@
 /** Capture a complete composer draft and clear only its unchanged accepted snapshot. */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { type ComponentProps, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { captureThreadRead, isCurrentThreadRead } from '@/api/threadRead';
 import { draftQuery } from '@/api/threads';
 import type { ContentPart, Draft, Thread } from '@/generated/api-types';
 import { composerWriter, useComposerStore } from '@/features/composer/Draft';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
-import { lazyPart } from '@/features/files/lazy';
-import { Dialog } from '@/ui/Dialog';
-import { SkeletonRows } from '@/ui/Skeleton';
-import type { AuthoredScheduleDraft, ScheduleEditor as Editor } from './Editor';
-
-const ScheduleEditor = lazyPart<ComponentProps<typeof Editor>>(() => import('./Editor').then((module) => ({ default: module.ScheduleEditor })));
+import { ScheduleEditor, type AuthoredScheduleDraft } from './Editor';
 
 interface Frozen { threadId: string; draft: AuthoredScheduleDraft; planning: boolean | undefined; text: string; parts: ContentPart[]; read: ReturnType<typeof captureThreadRead>; native: Draft['native_action'] }
 export function useScheduleComposer(thread: Thread, enabled: boolean, unavailable: string | false, choices: Pick<AuthoredScheduleDraft, 'plan' | 'delivery'>): { open: () => void; reason: string | false; dialog: ReactNode } {
@@ -46,8 +41,5 @@ export function useScheduleComposer(thread: Thread, enabled: boolean, unavailabl
     if (!same() || JSON.stringify(native) !== JSON.stringify(frozen.native)) return;
     composerWriter.clearScheduledDraft(thread.id, frozen.text, frozen.parts, same);
   };
-  const close = () => setFrozen(null);
-  return { open, reason, dialog: current ? <Suspense fallback={<Dialog open title={t('sendLater.title')} onOpenChange={(next) => { if (!next) close(); }}><SkeletonRows rows={3} /></Dialog>}>
-    <ScheduleEditor topic={thread.topic_id} thread={thread} draft={frozen.draft} onClose={close} onAccepted={accepted} />
-  </Suspense> : null };
+  return { open, reason, dialog: current ? <ScheduleEditor topic={thread.topic_id} thread={thread} draft={frozen.draft} onClose={() => setFrozen(null)} onAccepted={accepted} /> : null };
 }

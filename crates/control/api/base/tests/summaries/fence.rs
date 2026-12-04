@@ -14,7 +14,6 @@ const WATCHDOG: Duration = Duration::from_secs(5);
 
 fn stored(command: orch_engine::commands::Outgoing) -> StoredCommand {
     StoredCommand {
-        native_target: command.native_target,
         id: Some(command.id),
         machine: command.machine,
         kind: command.kind.as_str().into(),
@@ -22,7 +21,6 @@ fn stored(command: orch_engine::commands::Outgoing) -> StoredCommand {
         deadline: command.deadline,
         body: command.body,
         authority: command.authority,
-        content_transit: command.content_transit,
     }
 }
 
@@ -43,14 +41,8 @@ async fn pending_as(s: &Scene, thread: Id, provider: Id, token: &str) -> StoredC
         .body(&SummaryRefreshBody {
             client_id: new_id(),
             model: Some(SummaryModelChoice {
-                backend: orch_provider_contract::capabilities::BackendRef {
-                    route: "summarizer-model.complete".into(),
-                    offering: Some(orch_provider_contract::capabilities::OfferingRef {
-                        provider,
-                        offering: MODEL.into(),
-                    }),
-                    ..Default::default()
-                },
+                provider_id: provider,
+                model: MODEL.into(),
                 params: None,
             }),
             range: None,
@@ -379,15 +371,15 @@ async fn a_summary_reapplies_masking_when_an_environment_secret_changes_during_i
 }
 
 async fn summary_key(s: &Scene, thread: Id) -> (Id, String) {
-    use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+    use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
     use orch_db::queries::identity::{self, NewApiToken};
     let scope: orch_access_contract::key_scope::KeyScope = serde_json::from_value(json!({
         "rules":[{"target":{"kind":"thread","id":thread,"reach":"self"},
             "resources":["thread"],"allow":[{"operation":"SummaryRefresh","actions":["read","write"]}]}]
     })).unwrap();
     assert!(scope.validate().is_empty());
+    let bearer = new_token(API_TOKEN_PREFIX);
     let token = new_id();
-    let bearer = new_api_token(token);
     identity::create_api_token_scoped(
         &mut *s.rig.world.conn().await,
         &NewApiToken {

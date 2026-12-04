@@ -401,7 +401,6 @@ impl Workspace {
                 };
                 match fetch_table.get(&body.path) {
                     Some((size, hash, _)) => Ok(CommandResult::FsFetch(FsFetchResult {
-                        minimum_reach: orch_link_contract::policy::FileReach::Roots,
                         hash: *hash,
                         size: *size,
                         mtime_ns,

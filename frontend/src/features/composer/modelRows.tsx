@@ -4,7 +4,6 @@ import type { TFunction } from 'i18next';
 import type { PickGroup, PickRow } from '@/features/composer/PickList';
 import { formatContext } from '@/features/models/context';
 import { effortDisplayName, modelDisplayName } from '@/features/models/names';
-import { modelPurpose } from '@/features/models/purpose';
 import type { ModelOption } from '@/generated/api-types';
 
 /** A choice's wire identity is separate from its visible name. */
@@ -13,7 +12,7 @@ export const optionName = (option: Pick<ModelOption, 'display_name' | 'model_nam
 /** The words under a model's name: where it runs and how much context it takes. */
 export function modelDetail(option: ModelOption, provider: string, locale: string, t: TFunction): string {
   const window = option.parameters.context_window;
-  return [provider, window === undefined || window === null ? '' : t('composer.model.window', { size: formatContext(window, locale) }), modelPurpose(option, 'generation') === 'unknown' ? t('modelPicker.purposeUnknown') : ''].filter((part) => part !== '').join(t('startFlow.separator'));
+  return [provider, window === undefined || window === null ? '' : t('composer.model.window', { size: formatContext(window, locale) })].filter((part) => part !== '').join(t('startFlow.separator'));
 }
 
 /** Rows in the groups the provider declared for their models: those with none first, without a header, then each group in the order it first appears. */

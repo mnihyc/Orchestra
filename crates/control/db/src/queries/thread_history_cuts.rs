@@ -23,7 +23,6 @@ pub struct Cut {
     pub job_id: Option<Id>,
     pub owner_thread_id: Option<Id>,
     pub source_segment_id: Option<Id>,
-    #[sqlx(try_from = "crate::storage::OptionalText")]
     pub source_native_ref: Option<String>,
     pub execution_revision: i64,
     pub first_turn: i32,
@@ -31,7 +30,6 @@ pub struct Cut {
     pub captured_seq: Seq,
     pub captured_at: chrono::DateTime<chrono::Utc>,
     pub head: Json,
-    #[sqlx(try_from = "crate::storage::ExactJson")]
     pub artifacts: Json,
 }
 
@@ -585,14 +583,7 @@ async fn capture_item_metadata(
           FROM bodies b WHERE NOT (SELECT damaged FROM checked) GROUP BY b.stream,b.kind,4
           ON CONFLICT(cut_id,stream,kind,content) DO UPDATE SET
             item_count=thread_history_cut_counts.item_count+EXCLUDED.item_count,
-            payload_bytes=thread_history_cut_counts.payload_bytes+EXCLUDED.payload_bytes),
-        turn_sizes AS (INSERT INTO thread_history_cut_turn_bytes(cut_id,turn_id,payload_bytes,first_seq,last_seq)
-          SELECT $1,b.turn_id,sum(COALESCE((b.body->>'payload_bytes')::bigint,octet_length((b.body->'payload')::text)))::bigint,min(b.seq_created),max(b.seq_created)
-          FROM bodies b WHERE NOT (SELECT damaged FROM checked) AND b.turn_id IS NOT NULL GROUP BY b.turn_id
-          ON CONFLICT(cut_id,turn_id) DO UPDATE SET
-            payload_bytes=thread_history_cut_turn_bytes.payload_bytes+EXCLUDED.payload_bytes,
-            first_seq=LEAST(thread_history_cut_turn_bytes.first_seq,EXCLUDED.first_seq),
-            last_seq=GREATEST(thread_history_cut_turn_bytes.last_seq,EXCLUDED.last_seq))"
+            payload_bytes=thread_history_cut_counts.payload_bytes+EXCLUDED.payload_bytes)"
     };
     let sql = format!(
         "WITH {},{PAGE_BODIES},checked AS MATERIALIZED (
@@ -784,32 +775,6 @@ pub async fn items_page_bounded(
         .bind(thread_history::PAGE_BYTES)
         .fetch_all(conn)
         .await?)
-}
-
-/// One bounded metadata row for handoff selection; sizes and sequence bounds were captured together.
-#[derive(sqlx::FromRow)]
-pub struct SummaryTurn {
-    #[sqlx(flatten)]
-    pub turn: TurnRow,
-    pub payload_bytes: i64,
-    pub first_seq: Option<Seq>,
-    pub last_seq: Option<Seq>,
-}
-
-/// Only this newest metadata page is inspected before any eligible body page is decoded.
-pub async fn summary_turns_before(
-    conn: &mut Conn,
-    cut: Id,
-    before: i64,
-    low: i64,
-    limit: i64,
-) -> Result<Vec<SummaryTurn>, DbError> {
-    Ok(sqlx::query_as("SELECT p.*,COALESCE(s.payload_bytes,0)::bigint AS payload_bytes,s.first_seq,s.last_seq FROM (
-        SELECT r.body,r.ordinal,r.row_id FROM thread_history_cut_rows r WHERE r.cut_id=$1 AND r.kind='turn'
-        AND r.ordinal<$2 AND r.ordinal>=$3 ORDER BY r.ordinal DESC LIMIT $4) page
-        CROSS JOIN LATERAL jsonb_populate_record(NULL::turns,page.body||jsonb_build_object('ordinal',page.ordinal)) p
-        LEFT JOIN thread_history_cut_turn_bytes s ON s.cut_id=$1 AND s.turn_id=page.row_id ORDER BY page.ordinal DESC")
-        .bind(cut).bind(before).bind(low).bind(limit).fetch_all(conn).await?)
 }
 
 /// What a cut holds, counted in SQL: the number of its turns, and its main-stream items by kind (those made in a turn,
@@ -1100,11 +1065,8 @@ pub async fn item_count(conn: &mut Conn, id: Id) -> Result<i64, DbError> {
 }
 
 pub async fn native_aliases(conn: &mut Conn, id: Id) -> Result<Vec<(Id, String)>, DbError> {
-    let rows: Vec<(Id,String)> = sqlx::query_as("SELECT item_id,native_alias FROM thread_history_cut_members($1) WHERE native_alias IS NOT NULL")
-        .bind(id).fetch_all(conn).await?;
-    rows.into_iter()
-        .map(|(item, reference)| Ok((item, orch_types::storable::decode_key(&reference)?)))
-        .collect()
+    Ok(sqlx::query_as("SELECT item_id,native_alias FROM thread_history_cut_members($1) WHERE native_alias IS NOT NULL")
+        .bind(id).fetch_all(conn).await?)
 }
 
 /// Publish only identities actually matched in the native record. Existing
@@ -1116,7 +1078,7 @@ pub async fn keep_native_aliases(conn: &mut Conn, id: Id, aliases: &Json) -> Res
         WHERE m.native_alias IS NULL OR m.native_alias=a.value
         ON CONFLICT (cut_id,item_id) DO UPDATE SET native_alias=EXCLUDED.native_alias
           WHERE c.native_alias IS NULL OR c.native_alias=EXCLUDED.native_alias")
-        .bind(id).bind(orch_types::storable::encode_exact(aliases)).execute(conn).await?.rows_affected();
+        .bind(id).bind(aliases).execute(conn).await?.rows_affected();
     if changed
         != aliases
             .as_object()
@@ -1202,7 +1164,7 @@ pub async fn keep_artifact(
     )
     .bind(id)
     .bind(name)
-    .bind(orch_types::storable::encode_exact(value))
+    .bind(value)
     .execute(&mut *conn)
     .await?
     .rows_affected()

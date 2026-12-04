@@ -21,7 +21,7 @@ import { readData, useReadRecovery } from '@/api/reads';
 import { parametersQuery, setThreadSetting } from '@/api/threads';
 import { clearThreadSetting } from '@/api/workspace';
 import { type Chooser, chooserOf, droppedFor, type State, statesOf, withChoice, withoutDropped } from '@/features/composer/modelState';
-import type { Item, ModelChoiceSettings, ModelOption, ResolvedSetting, Thread, ThreadParameters } from '@/generated/api-types';
+import type { Item, ModelOption, ResolvedSetting, Thread, ThreadParameters } from '@/generated/api-types';
 import { useThreadPart } from '@/realtime/stores/thread';
 import { refreshThread } from '@/realtime/live';
 
@@ -52,20 +52,13 @@ export function ownChoices(settings: readonly ResolvedSetting[] | undefined): Re
 
 /** Every model chooser keeps compatible thread choices and reports each incompatible choice it removes. */
 export async function changeModelChoice(thread: Pick<Thread, 'id' | 'model'>, choice: { model: string; effort: string | null; option: ModelOption; effortOnly?: boolean }, states: readonly State[], settings: readonly ResolvedSetting[]) {
-  if (choice.effortOnly === true) {
-    await setThreadSetting(thread.id, 'agent.effort', { value: choice.effort, expected_revision: settingOf(settings, 'agent.effort').own?.revision ?? 0 });
-    return { dropped: [], option: choice.option };
-  }
+  // A change of the effort alone leaves the model's own setting as it is.
+  if (choice.effortOnly !== true) await setThreadSetting(thread.id, 'agent.model', { value: choice.model, expected_revision: settingOf(settings, 'agent.model').own?.revision ?? 0 });
+  if (choice.effort !== null) await setThreadSetting(thread.id, 'agent.effort', { value: choice.effort, expected_revision: settingOf(settings, 'agent.effort').own?.revision ?? 0 });
+  if (choice.model === thread.model) return { dropped: [], option: choice.option };
   const own = ownChoices(settings) ?? {};
-  const dropped = choice.model === thread.model ? [] : droppedFor(states, own, choice.option.parameters);
-  const effort = settings.find((setting) => setting.key === 'agent.effort');
-  const modelChoice: ModelChoiceSettings = {
-    ...(effort?.writable === true && choice.effort !== effort.value
-      ? { effort: { value: choice.effort, expected_revision: effort.own?.revision ?? 0 } } : {}),
-    ...(dropped.length > 0 ? { params: { value: withoutDropped(own, dropped), expected_revision: settingOf(settings, 'agent.params').own?.revision ?? 0 } } : {}),
-  };
-  await setThreadSetting(thread.id, 'agent.model', { value: choice.model, expected_revision: settingOf(settings, 'agent.model').own?.revision ?? 0,
-    ...(Object.keys(modelChoice).length > 0 ? { model_choice: modelChoice } : {}) });
+  const dropped = droppedFor(states, own, choice.option.parameters);
+  if (dropped.length > 0) await changeThreadChoices(thread.id, (choices) => withoutDropped(choices, dropped), settingOf(settings, 'agent.params'));
   return { dropped, option: choice.option };
 }
 

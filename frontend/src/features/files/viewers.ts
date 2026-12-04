@@ -51,8 +51,6 @@ export interface ViewerProps {
   lineRequest?: number | undefined;
   /** The tab that shows it: a viewer that holds unsaved text marks that tab. */
   tabId: string;
-  /** The actual workspace incarnation, when this is a writable native workspace file. */
-  workspaceBinding?: string | null;
   /** Why the file cannot be edited by this person now, or `null` when it can be. */
   whyReadOnly: ReadOnlyReason | null;
   /** The thread the file is read through: the agent that works there is the one who may have changed it. */

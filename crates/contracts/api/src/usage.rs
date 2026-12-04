@@ -538,7 +538,6 @@ pub struct RequestTiming {
     pub attempt: Option<i64>,
     /// Upstream request identity, separate from an adapter's own request reference.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("x-native-reference" = true))]
     pub provider_request_id: Option<String>,
 
     /// Vendor-reported native searches, separate from client tool calls and tokens.
@@ -1149,8 +1148,8 @@ pub enum UsageOrigin {
     Orch,
 }
 
-/// The same native purposes used by admission and the usage ledger.
-pub use orch_access_contract::permissions::UsagePurpose;
+/// The purpose of provider work, shared with its Use entry and factual ledger.
+pub use orch_access_contract::permissions::ProviderPurpose as UsagePurpose;
 
 /// What a ledger row counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

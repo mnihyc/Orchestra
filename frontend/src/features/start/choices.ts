@@ -22,7 +22,6 @@ import type {
 
 import type { StartOptions } from '@/api/start';
 import { modelDisplayName } from '@/features/models/names';
-import { modelsForPurpose } from '@/features/models/purpose';
 
 /** What stands for "a new environment, made from the defaults of the place" among the environments that exist. */
 export const NEW_ENVIRONMENT = 'new';
@@ -47,14 +46,7 @@ export function noHostEnvironment(options: Pick<StartOptions, 'can_create' | 'ho
 }
 
 /** What a person says of a new environment: who may use it, the files it starts with, and the host and template it is made from. */
-export type NewPlacement = Pick<NewEnvironment, 'name' | 'access' | 'files' | 'host_id' | 'template_id'>;
-
-/** An empty optional name keeps the server's default; an authored name is sent without incidental outer spaces. */
-function namedEnvironment(values: NewPlacement): NewPlacement {
-  const { name, ...others } = values;
-  const chosen = name?.trim();
-  return chosen === undefined || chosen === '' ? others : { ...others, name: chosen };
-}
+export type NewPlacement = Pick<NewEnvironment, 'access' | 'files' | 'host_id' | 'template_id'>;
 
 /** What the person chose by hand. Everything left `null` comes from the defaults, or, in a dialog, from a suggestion. */
 export interface Picks {
@@ -257,19 +249,13 @@ function noteOf(options: StartOptions, picks: Picks, environment: BindingEnviron
 }
 
 /** Works out what a thread would be bound to. */
-export function resolve(options: StartOptions, requested: Picks, mode: Mode, last: Picks = NO_PICKS): Resolved {
+export function resolve(options: StartOptions, picks: Picks, mode: Mode, last: Picks = NO_PICKS): Resolved {
   const missing: Missing[] = [];
   const defaults = options.defaults;
-  const picks = { ...requested,
-    ...(defaults.locks.provider ? { provider: defaults.provider_id } : {}),
-    ...(defaults.locks.agent ? { agent: defaults.agent_id } : {}),
-    ...(defaults.locks.model ? { model: defaults.model_name } : {}),
-    ...(defaults.locks.effort ? { effort: defaults.effort } : {}),
-  };
 
   const providers = providerRows(options);
   const choosable = providers.filter((row) => row.choosable);
-  const provider = defaults.locks.provider ? choosable.find((row) => row.id === defaults.provider_id) ?? null : choosable.find((row) => row.id === picks.provider) ?? choosable.find((row) => row.id === defaults.provider_id) ?? choosable.find((row) => row.id === last.provider) ?? (mode.suggest && (!mode.respectDefaults || defaults.provider_id === null) ? choosable[0] : undefined) ?? null;
+  const provider = choosable.find((row) => row.id === picks.provider) ?? choosable.find((row) => row.id === defaults.provider_id) ?? (!defaults.locked ? choosable.find((row) => row.id === last.provider) : undefined) ?? (mode.suggest && (!mode.respectDefaults || defaults.provider_id === null) ? choosable[0] : undefined) ?? null;
   // Do not borrow another provider's profile/model/consent when a place default wins.
   const previous = provider?.id === last.provider ? last : NO_PICKS;
   if (provider === null) {
@@ -289,7 +275,7 @@ export function resolve(options: StartOptions, requested: Picks, mode: Mode, las
   const agent =
     provider === null
       ? null
-      : defaults.locks.agent && defaults.agent_id !== null ? startable.find((row) => row.id === defaults.agent_id) ?? null : (startable.find((row) => row.id === picks.agent) ?? startable.find((row) => row.id === defaults.agent_id) ?? startable.find((row) => row.id === previous.agent) ?? ((startable.length === 1 && !defaultBlocked) || (mode.suggest && (!mode.respectDefaults || !defaultBlocked)) ? startable[0] : undefined) ?? null);
+      : (startable.find((row) => row.id === picks.agent) ?? startable.find((row) => row.id === defaults.agent_id) ?? startable.find((row) => row.id === previous.agent) ?? ((startable.length === 1 && !defaultBlocked) || (mode.suggest && (!mode.respectDefaults || !defaultBlocked)) ? startable[0] : undefined) ?? null);
   if (provider !== null && agent === null) {
     const unusable = agents.find((row) => row.isDefault && !row.startable) ?? null;
     missing.push({
@@ -301,18 +287,18 @@ export function resolve(options: StartOptions, requested: Picks, mode: Mode, las
     });
   }
 
-  const models = modelsForPurpose(provider?.entry.models ?? [], 'generation').filter((candidate) => candidate.allowed);
+  const models = (provider?.entry.models ?? []).filter((candidate) => candidate.allowed);
   const closedModels = (provider?.entry.models ?? []).filter((candidate) => !candidate.allowed);
   // The same for the model: one the place names that cannot be had is not replaced by the only one that can.
   const modelBlocked = defaults.model_name !== null && !models.some((candidate) => candidate.model_name === defaults.model_name);
   const model =
     provider === null
       ? null
-      : defaults.locks.model && defaults.model_name !== null ? models.find((candidate) => candidate.model_name === defaults.model_name) ?? null : (models.find((candidate) => candidate.model_name === picks.model) ?? models.find((candidate) => candidate.model_name === defaults.model_name) ?? models.find((candidate) => candidate.model_name === previous.model) ?? ((models.length === 1 && !modelBlocked) || (mode.suggest && (!mode.respectDefaults || !modelBlocked)) ? models[0] : undefined) ?? null);
+      : (models.find((candidate) => candidate.model_name === picks.model) ?? models.find((candidate) => candidate.model_name === defaults.model_name) ?? models.find((candidate) => candidate.model_name === previous.model) ?? ((models.length === 1 && !modelBlocked) || (mode.suggest && (!mode.respectDefaults || !modelBlocked)) ? models[0] : undefined) ?? null);
   if (provider !== null && model === null) missing.push({ kind: 'model', none: models.length === 0 });
 
   const efforts = model?.parameters.efforts ?? [];
-  const effort = defaults.locks.effort && defaults.effort !== null ? defaults.effort :
+  const effort =
     efforts.length === 0
       ? null
       : efforts.includes(picks.effort ?? '')
@@ -321,7 +307,6 @@ export function resolve(options: StartOptions, requested: Picks, mode: Mode, las
           ? defaults.effort
           : model?.model_name === previous.model && efforts.includes(previous.effort ?? '') ? previous.effort : (model?.parameters.default_effort ?? efforts[0] ?? null);
 
-  if (defaults.locks.effort && defaults.effort !== null && !efforts.includes(defaults.effort) && model !== null) missing.push({ kind: 'model', none: false });
   const environments = options.environments.filter(canUseEnvironment);
   const mayMake = canCreateEnvironment(options);
   const choosingExisting = picks.environment === CHOOSE_EXISTING_ENVIRONMENT;
@@ -343,9 +328,8 @@ export function resolve(options: StartOptions, requested: Picks, mode: Mode, las
   const open = arrangements.filter((row) => row.open);
   const defaultArrangement = open[0]?.type ?? null;
   // Optional placement follows the current place/provider preference; an old setup is not new credential consent.
-  const arrangement = picks.arrangement ?? defaultArrangement;
-  const selectedArrangement = arrangements.find((row) => row.type === arrangement);
-  if (provider !== null && agent !== null && selectedArrangement?.open !== true) missing.push({ kind: 'arrangement', first: selectedArrangement ?? (picks.arrangement === null ? arrangements[0] ?? null : null) });
+  const arrangement = open.find((row) => row.type === picks.arrangement)?.type ?? defaultArrangement;
+  if (provider !== null && agent !== null && arrangement === null) missing.push({ kind: 'arrangement', first: arrangements[0] ?? null });
 
   const wantedAgent = agents.find((row) => row.id === (picks.agent ?? defaults.agent_id ?? previous.agent)) ?? null;
   const shutHere = wantedAgent !== null && !wantedAgent.startable
@@ -355,10 +339,10 @@ export function resolve(options: StartOptions, requested: Picks, mode: Mode, las
   const origin = (value: string | null | undefined, picked: string | null, configured: string | null, remembered: string | null): ChoiceOrigin =>
     (value === null || value === undefined) ? null : value === picked ? null : value === configured ? 'topic_default' : value === remembered ? 'last_used' : 'suggested';
   const origins: Resolved['origins'] = {
-    provider: origin(provider?.id, requested.provider, defaults.provider_id, defaults.locks.provider ? null : last.provider),
-    agent: origin(agent?.id, requested.agent, defaults.agent_id, previous.agent),
-    model: origin(model?.model_name, requested.model, defaults.model_name, previous.model),
-    effort: origin(effort, requested.effort, defaults.effort, model?.model_name === previous.model ? previous.effort : null),
+    provider: origin(provider?.id, picks.provider, defaults.provider_id, defaults.locked ? null : last.provider),
+    agent: origin(agent?.id, picks.agent, defaults.agent_id, previous.agent),
+    model: origin(model?.model_name, picks.model, defaults.model_name, previous.model),
+    effort: origin(effort, picks.effort, defaults.effort, model?.model_name === previous.model ? previous.effort : null),
     environment: fresh ? picks.environment === NEW_ENVIRONMENT ? null : 'topic_default' : environment === null ? null
       : environment.environment.id === picks.environment ? null : environment === shared ? 'shared_default' : environment === previousEnvironment ? 'last_used' : 'suggested',
     arrangement: origin(arrangement, picks.arrangement, null, null),
@@ -377,7 +361,7 @@ export function resolve(options: StartOptions, requested: Picks, mode: Mode, las
     environments,
     environment,
     fresh,
-    ...(fresh && picks.newEnvironment !== undefined ? { newEnvironment: namedEnvironment(picks.newEnvironment) } : {}),
+    ...(fresh && picks.newEnvironment !== undefined ? { newEnvironment: picks.newEnvironment } : {}),
     environmentNote: noteOf(options, picks, environment, shared),
     agentHere,
     settling,

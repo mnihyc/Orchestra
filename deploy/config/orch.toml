@@ -20,12 +20,9 @@ public_url = "https://orch.example.com"
 # Other browser origins served by this installation. IP addresses and ports must be explicit.
 # Links from these addresses open on the address already in use; Copy link uses public_url.
 alternate_urls = []
-# Optional HTTPS or mailto contact shared with browser push services. Defaults to the
-# public HTTPS address. For a loopback trial, set this for services that require a contact.
-# web_push_contact = "mailto:ops@example.com"
 
 [release]
-# The updater and read-only checks share this base address. ORCH_RELEASE_URL in .env overrides it; empty that line to use this one.
+# The updater and read-only checks share this base address; ORCH_RELEASE_URL overrides it.
 # Scheduled notices ship off (release.check_days = 0). Management reads the hourly cache. No check installs anything.
 # url = "https://releases.example.com/orch/releases" # defaults to this repository's GitHub releases
 request_timeout_secs = 10
@@ -99,6 +96,7 @@ max_message_bytes = 16777216                 # ordinary message allowance; paged
 tunnel_window_bytes = 1048576
 tunnel_resume_grace_secs = 60
 tunnel_session_idle_secs = 60                # unused tunnel-only sessions; active work protects them
+tunnel_replay_buffer_bytes = 8388608
 port_connections_max = 64                    # parallel assets/colleagues, bounded per environment
 port_waiting_max = 16                        # a short burst waiting for the ordinary ten-second open result
 port_buffer_bytes = 262144                   # quarter MiB per TCP direction; at most 32 MiB replay
@@ -121,13 +119,6 @@ migrations_dir = "/opt/orch/migrations"
 # Warn with statement text/placeholders, never bound values; successful slow pool acquisitions too.
 slow_statement_ms = 1000
 slow_acquire_ms = 1000
-# Startup database deadlines in milliseconds; restart the affected service after changing them.
-# acquire_timeout_ms = 10000              # positive; includes opening a pooled connection
-# request_statement_timeout_ms = 15000    # API statements; zero disables the deadline
-# background_statement_timeout_ms = 0     # worker and maintenance statements; zero disables it
-# idle_transaction_timeout_ms = 10000     # idle transactions; zero disables the deadline
-# Statements each connection keeps prepared, so that they are not parsed and planned again; zero keeps none.
-# prepared_statements = 512
 
 [storage]
 # blobs/, uploads/ and tmp/ below it: runtime/data on the host.

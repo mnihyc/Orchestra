@@ -57,9 +57,9 @@ struct Journal {
     request: Hash,
     generation: i64,
     parent_device: u64,
-    parent_inode: crate::platform::FileNumber,
+    parent_inode: u64,
     stage_device: u64,
-    stage_inode: crate::platform::FileNumber,
+    stage_inode: u64,
     stage: String,
     base: String,
     created: bool,
@@ -125,7 +125,7 @@ struct Temporary {
     directory: platform::Dir,
     name: OsString,
     device: u64,
-    inode: crate::platform::FileNumber,
+    inode: u64,
 }
 impl Drop for Temporary {
     fn drop(&mut self) {
@@ -452,7 +452,6 @@ async fn verify_contents(
                 files,
                 &crate::index::Index::new(orch_link_contract::commands::IndexMode::Live, 0),
                 &FsRecordRead {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: request.environment_id,
                     snapshot_id: request.snapshot_id.ok_or_else(|| {
                         HostError::Changed("the worktree has no saved files".into())
@@ -732,7 +731,6 @@ pub async fn create(
                         FileStates::new(store).capture_source(
                             &files,
                             &orch_link_contract::source::FsRecord {
-                                access: orch_link_contract::commands::FsAccess::roots(),
                                 environment_id: environment,
                                 snapshot_id: snapshot,
                                 directory: source.to_string(),
@@ -1038,7 +1036,6 @@ pub async fn create(
                     files,
                     &crate::index::Index::new(orch_link_contract::commands::IndexMode::Live, 0),
                     &FsRecordRead {
-                        access: orch_link_contract::commands::FsAccess::roots(),
                         environment_id: request.environment_id,
                         snapshot_id: snapshot,
                         path: None,
@@ -1628,7 +1625,6 @@ mod tests {
             .record(
                 &files,
                 &FsRecord {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: environment,
                     snapshot_id: snapshot,
                     directory: "repo".to_owned(),

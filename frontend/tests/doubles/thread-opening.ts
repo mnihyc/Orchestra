@@ -1,28 +1,9 @@
 /** The first thread screen reuses the fake world's native readers without making nested HTTP requests. */
-import type { AuthResult, AuthThreadOpening, Problem, ThreadOpening, TopicSync } from '../../src/generated/api-types.ts';
+import type { Problem, ThreadOpening, TopicSync } from '../../src/generated/api-types.ts';
 import { isAgentSchedule } from '../../src/features/schedules/facts.ts';
-import { Refusal, type Answer, type Person, type World } from './world.ts';
+import { Refusal, type Person, type World } from './world.ts';
 
-export async function sessionThreadOpening(world: World, threadId: string, cookies: Record<string, string>, csrf: string | undefined, requestId: string): Promise<Answer> {
-  const restored = world.restoreSession(cookies, csrf);
-  if (restored.body === null) return restored;
-  const session = restored.body as AuthResult;
-  const opening = await threadOpeningPart(world, world.browserPerson(`Bearer ${session.access_token}`), threadId, requestId);
-  return { ...restored, body: { session, opening } satisfies AuthThreadOpening };
-}
-
-export async function threadOpeningPart(world: World, reader: Person, threadId: string, requestId: string): Promise<AuthThreadOpening['opening']> {
-  try {
-    return { status: 'ready', data: await threadOpening(world, reader, threadId) };
-  } catch (error) {
-    if (!(error instanceof Refusal) || error.answer.status === 401) throw error;
-    const retry = new Headers(error.answer.headers).get('retry-after');
-    return { status: 'failed', problem: { ...error.answer.body as Problem, request_id: requestId },
-      retry_after: retry !== null && /^\d+$/.test(retry) ? Number(retry) : null };
-  }
-}
-
-export async function threadOpening(world: World, person: Person, threadId: string, limit?: number): Promise<ThreadOpening> {
+export async function threadOpening(world: World, person: Person, threadId: string, limit: number): Promise<ThreadOpening> {
   async function read(path: string, query = new URLSearchParams()): Promise<unknown> {
     const search = query.toString();
     return (await world.requestFeeds.read(person, search === '' ? path : `${path}?${search}`)).body;
@@ -32,8 +13,7 @@ export async function threadOpening(world: World, person: Person, threadId: stri
     catch (error) { if (error instanceof Refusal && error.answer.status === 403) return null; throw error; }
   }
   // Sync checks the thread's native admission before any of its related projections are read.
-  const count = limit ?? (world.places.rowOf(threadId) === undefined ? 40 : Number(world.settings.valueAt(threadId, 'threads.opening_items').value));
-  const sync = await read(`/threads/${threadId}/sync`, new URLSearchParams({ limit: String(count) })) as ThreadOpening['sync'];
+  const sync = await read(`/threads/${threadId}/sync`, new URLSearchParams({ limit: String(limit) })) as ThreadOpening['sync'];
   // An aside has its own conversation and draft, with the choices and limits of its parent.
   const parent = sync.thread.side_of?.id;
   const choices = parent ?? threadId;
@@ -72,10 +52,6 @@ export async function threadOpening(world: World, person: Person, threadId: stri
       delete option.parameters.offered;
     }
     opening.parameters.model.options_partial = true;
-    opening.parameters.approval_modes = null;
-    opening.parameters.approval_reviewer = null;
-    opening.parameters.subagent_limits = null;
-    opening.parameters.port_tools = null;
   }
   return opening;
 }

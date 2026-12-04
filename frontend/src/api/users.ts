@@ -11,7 +11,6 @@ import { queryOptions } from '@tanstack/react-query';
 import { meQuery } from '@/api/auth';
 import { accepted, api, client, done, ok, repeatable } from '@/api/client';
 import { queryClient } from '@/api/query';
-import { collectionQuery, readAllPages } from '@/api/collection';
 import type {
   ApiTokenCreateBody,
   ApiTokenActivityPage,
@@ -59,7 +58,7 @@ export const invitationsQuery = (orgId: string) =>
   queryOptions({
     queryKey: invitationsKey(orgId),
     queryFn: ({ signal }): Promise<Invitation[]> =>
-      readAllPages((cursor) => ok(api.GET('/invitations', { params: { query: { org_id: orgId, ...(cursor === null ? {} : { cursor }) } }, signal })), signal),
+      ok(api.GET('/invitations', { params: { query: { org_id: orgId } }, signal })),
   });
 
 /**
@@ -172,7 +171,7 @@ export const sessionsKey = ['sessions'] as const;
 /** The sessions open for the person, this one marked. */
 export const sessionsQuery = queryOptions({
   queryKey: sessionsKey,
-  queryFn: ({ signal }): Promise<SessionInfo[]> => readAllPages((cursor) => ok(api.GET('/me/sessions', { params: { query: { ...(cursor === null ? {} : { cursor }) } }, signal })), signal),
+  queryFn: ({ signal }): Promise<SessionInfo[]> => ok(api.GET('/me/sessions', { signal })),
 });
 
 /** Ends one of the person's sessions; its browser is signed out at its next request. */
@@ -205,7 +204,7 @@ export const tokenOperationsQuery = queryOptions({
 /** The API tokens the person has made, with what each may do. Their secrets were shown once and are not kept. */
 export const tokensQuery = queryOptions({
   queryKey: tokensKey,
-  queryFn: ({ signal }): Promise<ApiTokenInfo[]> => readAllPages((cursor) => ok(api.GET('/me/tokens', { params: { query: { ...(cursor === null ? {} : { cursor }) } }, signal })), signal),
+  queryFn: ({ signal }): Promise<ApiTokenInfo[]> => ok(api.GET('/me/tokens', { signal })),
 });
 
 /** Makes an API token. The answer holds its secret, which is never given again. */
@@ -226,13 +225,10 @@ export function revokeToken(id: string): Promise<void> {
 
 /** The people whose names begin with, or hold, what was typed; among an org's members when `orgId` is given. */
 export function searchUsers(q: string, orgId?: string, signal?: AbortSignal): Promise<UserRef[]> {
-  const reading=signal??new AbortController().signal;
-  return readAllPages((cursor)=>ok(api.GET('/users/search',{
-    params:{query:{q,...(orgId===undefined?{}:{org_id:orgId}),...(cursor===null?{}:{cursor})}},signal:reading,
-  })),reading);
+  return ok(
+    api.GET('/users/search', {
+      params: { query: { q, ...(orgId === undefined ? {} : { org_id: orgId }) } },
+      ...(signal ? { signal } : {}),
+    }),
+  );
 }
-
-export const sessionsPageQuery = (q: string) => collectionQuery(sessionsKey, q, (query, signal) => ok(api.GET('/me/sessions', { params: { query }, signal })));
-export const tokensPageQuery = (q: string) => collectionQuery(tokensKey, q, (query, signal) => ok(api.GET('/me/tokens', { params: { query }, signal })));
-
-export const invitationsPageQuery = (orgId: string, q: string) => collectionQuery(invitationsKey(orgId), q, (query, signal) => ok(api.GET('/invitations', { params: { query: { ...query, org_id: orgId, active: true } }, signal })));

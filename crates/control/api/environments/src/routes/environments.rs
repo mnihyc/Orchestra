@@ -426,9 +426,6 @@ async fn prepare_environment_projection(
         list_settings::DisplaySettings {
             mounts: Default::default(),
             idle_minutes: Default::default(),
-            background_work: Default::default(),
-            removed_keep_days: Default::default(),
-            default_removed: Default::default(),
         }
     };
     let mut mounts = HashMap::new();
@@ -586,11 +583,6 @@ pub(crate) async fn show_inventory_rows_prepared(
             .is_some_and(Standing::manages);
         let (threads, topics, hidden) = counts.remove(&row.id).unwrap_or_default();
         result.push(EnvironmentListRow {
-            lifecycle: whole
-                .then(|| {
-                    EnvironmentListRow::observed_lifecycle(&row.facts, row.template_id.is_some())
-                })
-                .flatten(),
             list_row: true,
             org_id: row.org_id,
             base: EnvironmentRef {
@@ -728,8 +720,6 @@ pub(crate) async fn show_inventory_prepared(
     let ids: Vec<Id> = rows.iter().map(|row| row.id).collect();
     let activity = crate::routes::resources::view::environment_activity(conn, &ids).await?;
     let display_settings = &prepared.display_settings;
-    let maximum_keep_days =
-        i64::try_from(orch_settings::retention::deleted_keep_days(conn).await?).unwrap_or(i64::MAX);
     let lifetimes: HashMap<_, _> = orch_db::queries::environments::temporary::among(conn, &ids)
         .await?
         .into_iter()
@@ -744,7 +734,7 @@ pub(crate) async fn show_inventory_prepared(
         .chain(rows.iter().flat_map(|row| {
             exec_version::stored(&row.config)
                 .into_values()
-                .map(|entry| entry.confirmation.by)
+                .map(|entry| entry.by)
         }))
         .collect();
     let people = refusals::user_refs(conn, &people).await?;
@@ -900,24 +890,7 @@ pub(crate) async fn show_inventory_prepared(
             Some(row.browser),
             Some(row.vnc),
         );
-        let unit = machine_facts
-            .get(&row.id)
-            .is_some_and(|machine| machine.makes_units());
-        let active = activity
-            .get(&row.id)
-            .is_some_and(|activity| activity.active_turns > 0);
         let view = Environment {
-            attach_retry: if whole && row.placement == "connected" && row.status == "failed" {
-                row.facts
-                    .get("attach_retry")
-                    .cloned()
-                    .map(serde_json::from_value)
-                    .transpose()
-                    .map_err(ApiError::internal)?
-            } else {
-                None
-            },
-            file_reach: None,
             provenance: orch_api_contract::resource_groups::ResourceProvenance {
                 origin_machine: machine_facts
                     .get(&row.id)
@@ -976,7 +949,6 @@ pub(crate) async fn show_inventory_prepared(
                 .filter_map(|(_, topic)| seen(*topic))
                 .collect(),
             threads: shown_threads,
-            threads_next_cursor: None,
             threads_hidden: hidden,
             reach: reach.get(&row.id).copied().unwrap_or_default(),
             workspace_incarnation: Some(incarnation::of(
@@ -1077,26 +1049,13 @@ pub(crate) async fn show_inventory_prepared(
             manifest_at: row.manifest_at.map(Time::new),
             last_activity_at: row.last_activity_at.map(Time::new),
             idle_stop_at: display_settings
-                .idle_stop(&row, unit, active)?
+                .idle_stop(
+                    &row,
+                    machine_facts
+                        .get(&row.id)
+                        .is_some_and(|machine| machine.makes_units()),
+                )?
                 .map(Time::new),
-            idle_stop_deferred: display_settings.idle_deferred(&row, unit, active),
-            removal_keep_days: if unit {
-                display_settings
-                    .removed_keep_days
-                    .get(&row.id)
-                    .copied()
-                    .flatten()
-                    .and_then(|days| {
-                        orch_engine::environments::bounded_removed_keep_days(
-                            days,
-                            display_settings.default_removed.contains(&row.id),
-                            maximum_keep_days,
-                        )
-                        .ok()
-                    })
-            } else {
-                None
-            },
             unused_since: row.unused_since.map(Time::new),
             removal: if row.remove_at.is_some() || row.status == "removed" {
                 retained::present(ctx, conn, principal, row.id).await?
@@ -1220,21 +1179,6 @@ pub(crate) async fn finish_shown(
     mut view: Environment,
 ) -> ApiResult<Environment> {
     if reading::decide(conn, principal, id).await? == reading::Reading::Whole {
-        view.file_reach = Some(
-            match orch_authz::file_reach::effective(
-                conn,
-                principal,
-                id,
-                orch_authz::Policy::default(),
-            )
-            .await
-            {
-                Ok(reach) => reach,
-                Err(error) => {
-                    return Err(authorization::engine_problem(conn, principal, error).await);
-                }
-            },
-        );
         view.sandbox_readiness = Some(
             crate::sandbox_readiness::environment(
                 conn,
@@ -1349,7 +1293,6 @@ orch_api_base::__api_bind_58797c68d7!();
 fn job_ref(job: &job_rows::JobRow) -> JobRef {
     let (progress, _) = orch_engine::jobs::runner::read_progress(job);
     JobRef {
-        clone: None,
         id: job.id,
         kind: job.kind.clone(),
         state: match job.state.as_str() {
@@ -1722,34 +1665,6 @@ async fn delete(ctx: Ctx, query: api::EnvironmentDeleteQuery, (): ()) -> ApiResu
             "confirm",
             "the name of the environment, to be sure",
         ));
-    }
-    if query
-        .expected_revision
-        .is_some_and(|revision| revision != row.revision)
-    {
-        return Err(ApiError::new(
-            ErrorCode::ConflictStaleRevision,
-            "the environment changed after its removal was reviewed",
-        )
-        .with("current_revision", row.revision));
-    }
-    if let Some(expected) = query.expected_keep_days {
-        let current = ctx
-            .app
-            .engine
-            .environment_removed_keep_days(&mut tx, id, &row.config)
-            .await
-            .map_err(|error| match error {
-                orch_engine::EngineError::Unreadable(detail) => invalid("retention", &detail),
-                other => ApiError::internal(other),
-            })?;
-        if current != expected {
-            return Err(ApiError::new(
-                ErrorCode::ConflictStaleRevision,
-                "the recovery window changed after removal was reviewed",
-            )
-            .with("current_keep_days", current));
-        }
     }
     let settled = ctx
         .app

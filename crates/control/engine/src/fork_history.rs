@@ -305,7 +305,6 @@ pub fn report_counts(
         _ => {}
     }
     HistoryReport {
-        handoff: None,
         fidelity: match method {
             HistoryMethod::NeutralImport | HistoryMethod::FileHandoff => Fidelity::Structured,
             HistoryMethod::SummaryHandoff => Fidelity::Summary,
@@ -379,102 +378,18 @@ pub(crate) async fn carry_budget(
     place: Id,
     window: Option<i64>,
 ) -> Result<Option<usize>, EngineError> {
-    Ok(carry_allowance(conn, place, window).await?.bytes)
-}
-
-/// One resolved carry policy supplies the byte decision and its captured public allowance.
-pub(crate) struct CarryAllowance {
-    pub bytes: Option<usize>,
-    pub fact: orch_api_contract::forks::HistoryContextAllowance,
-}
-
-pub(crate) async fn carry_allowance(
-    conn: &mut orch_db::Conn,
-    place: Id,
-    window: Option<i64>,
-) -> Result<CarryAllowance, EngineError> {
-    use orch_api_contract::forks::{HistoryAllowanceSource, HistoryContextAllowance};
     let Some(window) = window else {
-        return Ok(CarryAllowance {
-            bytes: None,
-            fact: HistoryContextAllowance {
-                share: None,
-                tokens: None,
-                source: HistoryAllowanceSource::UnknownModelWindow,
-                setting_scope: None,
-            },
-        });
+        return Ok(None);
     };
-    let policy = Box::pin(orch_settings::resolve(
+    let share = Box::pin(orch_settings::get::<i64>(
         conn,
         orch_settings::Place::Node(place),
         orch_settings_contract::registry::keys::THREAD_SWITCH_CARRY_SHARE,
     ))
-    .await?;
-    let share = policy
-        .value()
-        .and_then(Json::as_i64)
-        .unwrap_or(80)
-        .clamp(10, 95);
-    let tokens = window.saturating_mul(share) / 100;
-    let bytes = usize::try_from(tokens.saturating_mul(CARRY_BYTES_PER_TOKEN)).ok();
-    let setting_scope =
-        serde_json::from_value(serde_json::to_value(policy.resolved.source.scope)?)?;
-    Ok(CarryAllowance {
-        bytes,
-        fact: HistoryContextAllowance {
-            share: Some(share),
-            tokens: Some(tokens),
-            source: HistoryAllowanceSource::DeclaredModelWindow,
-            setting_scope: Some(setting_scope),
-        },
-    })
-}
-
-/// Native sessions and summaries do not claim to use the literal-turn share of a model window.
-pub(crate) fn allowance_for_method(
-    mut allowance: orch_api_contract::forks::HistoryContextAllowance,
-    method: HistoryMethod,
-) -> orch_api_contract::forks::HistoryContextAllowance {
-    use orch_api_contract::forks::HistoryAllowanceSource as Source;
-    let source = match method {
-        HistoryMethod::SameSession
-        | HistoryMethod::NativeFork
-        | HistoryMethod::NativeTransplant => Some(Source::NativeSession),
-        HistoryMethod::SummaryHandoff => Some(Source::Summary),
-        HistoryMethod::Nothing => Some(Source::Nothing),
-        HistoryMethod::NeutralImport | HistoryMethod::FileHandoff => None,
-    };
-    if let Some(source) = source {
-        allowance.share = None;
-        allowance.tokens = None;
-        allowance.setting_scope = None;
-        allowance.source = source;
-    }
-    allowance
-}
-
-/// Compact the actual represented ordinals, preserving holes rather than using a loaded-window index.
-#[must_use]
-pub(crate) fn turn_ranges(
-    mut ordinals: Vec<i64>,
-) -> Vec<orch_api_contract::forks::HistoryTurnRange> {
-    ordinals.sort_unstable();
-    ordinals.dedup();
-    let mut ranges: Vec<orch_api_contract::forks::HistoryTurnRange> = Vec::new();
-    for ordinal in ordinals {
-        if let Some(last) = ranges.last_mut()
-            && last.through.checked_add(1) == Some(ordinal)
-        {
-            last.through = ordinal;
-        } else {
-            ranges.push(orch_api_contract::forks::HistoryTurnRange {
-                from: ordinal,
-                through: ordinal,
-            });
-        }
-    }
-    ranges
+    .await?
+    .unwrap_or(80)
+    .clamp(10, 95);
+    Ok(usize::try_from(window.saturating_mul(share) / 100 * CARRY_BYTES_PER_TOKEN).ok())
 }
 
 /// The line that opens a neutral archive of a range that begins at the turn `first`, later than the first turn.
@@ -745,8 +660,6 @@ mod tests {
 
     fn item(kind: &str, turn: Id) -> ItemRow {
         ItemRow {
-            text_replacements: 0,
-            storage_gap: None,
             continuation_id: Id::nil(),
             id: orch_types::new_id(),
             thread_id: Id::nil(),

@@ -31,8 +31,11 @@ type ExactKey = LeafKeys<Catalogue>;
 /** Authored metadata is checked here; t() calls are checked by build/check-translation-keys.ts. */
 export type TranslationKey = ExactKey | BaseKey<ExactKey>;
 
-import { isLocale, LOCALES } from './locales';
-export { isLocale, LOCALES, nearestLocale } from './locales';
+/** The languages the interface is written in, each under its own name. */
+export const LOCALES: readonly { locale: Locale; name: string }[] = [
+  { locale: 'en', name: 'English' },
+  { locale: 'zh-CN', name: '简体中文' },
+];
 
 const catalogues: Record<Locale, () => Promise<{ default: unknown }>> = {
   en: () => import('./en.json'),
@@ -40,6 +43,20 @@ const catalogues: Record<Locale, () => Promise<{ default: unknown }>> = {
 };
 
 const missingWords = new Set<string>();
+
+export function isLocale(value: unknown): value is Locale {
+  return LOCALES.some((entry) => entry.locale === value);
+}
+
+/** The catalogue language nearest to what a browser asks for: any Chinese is Simplified Chinese, all else English. */
+export function nearestLocale(languages: readonly string[]): Locale {
+  for (const language of languages) {
+    if (isLocale(language)) return language;
+    if (language.toLowerCase().startsWith('zh')) return 'zh-CN';
+    if (language.toLowerCase().startsWith('en')) return 'en';
+  }
+  return 'en';
+}
 
 async function load(locale: Locale): Promise<void> {
   if (hasFullWords(locale)) return;

@@ -150,8 +150,6 @@ section! {
     EnvironmentPolicy {
         /// Directories inside which an environment may have its root and a mount its location.
         roots: Vec<String> = Vec::new(),
-        /// The widest human file reach accepted here; individual grants still default to roots.
-        files_reach: orch_link_contract::policy::FileReach = orch_link_contract::policy::FileReach::Machine,
         /// Whether file writes arriving through the system are accepted.
         remote_write: bool = false,
         /// Whether interactive shells may be opened through the system.
@@ -180,8 +178,6 @@ section! {
 section! {
     /// `[exec]`: policy key `exec.offers`
     ExecPolicy {
-        /// The specific native connector build approved for supported directory operations.
-        platform: orch_agent_programs::confirmation::PlatformConsent = Default::default(),
         /// What the exec node may offer a harness that runs elsewhere: executor kinds and tool sets.
         offers: Vec<String> = orch_agent_programs::Programs::builtin().every_offer(),
     }

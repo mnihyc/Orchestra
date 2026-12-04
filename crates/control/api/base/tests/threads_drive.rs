@@ -39,50 +39,6 @@ fn text(words: &str) -> Vec<ContentPart> {
 }
 
 #[tokio::test]
-async fn a_creation_key_with_a_zero_does_not_reuse_a_literal_glyph_key() {
-    let s = Scene::new().await;
-    let thread = stuck(&s).await;
-    let first = s
-        .say(&s.ada, thread, "First", Delivery::Queue, "same\0key")
-        .await
-        .ok()
-        .input;
-    let second = s
-        .say(&s.ada, thread, "Second", Delivery::Queue, "same�key")
-        .await
-        .ok()
-        .input;
-    let replay = s
-        .say(&s.ada, thread, "First", Delivery::Queue, "same\0key")
-        .await
-        .ok()
-        .input;
-    assert_ne!(first.id, second.id);
-    assert_eq!(first.id, replay.id);
-    assert_eq!(first.client_id.as_deref(), Some("same\0key"));
-    assert_eq!(second.client_id.as_deref(), Some("same�key"));
-}
-
-#[tokio::test]
-async fn words_with_an_embedded_zero_reach_the_agent_and_keep_their_repair_receipt() {
-    let s = Scene::new().await;
-    let thread = s.thread().await.base.id;
-    running(&s, thread, 0, "Before\0after").await;
-    let view = synced(&s, thread, None).await;
-    let items = serde_json::to_value(&view.items).unwrap();
-    let message = items
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| {
-            item["kind"] == "user_message" && item["payload"]["parts"][0]["text"] == "Before�after"
-        })
-        .expect("the safe words remain in the conversation");
-    assert_eq!(message["text_replacements"], 1);
-    assert!(!s.rig.seen.of_kind(CommandKind::TurnStart).is_empty());
-}
-
-#[tokio::test]
 async fn an_unaccepted_steer_can_go_back_to_its_place_but_a_taken_steer_cannot() {
     let s = Scene::new().await;
     let thread = s.thread().await.base.id;
@@ -1498,7 +1454,7 @@ async fn an_input_that_was_taken_up_is_refused_as_not_waiting_and_a_waiting_one_
 }
 
 #[tokio::test]
-async fn a_thread_stop_follows_the_running_turn_when_the_page_still_names_its_predecessor() {
+async fn a_turn_is_stopped_while_it_runs_and_cannot_be_once_it_is_over() {
     let s = Scene::new().await;
     let id = s.thread().await.base.id;
     // Dan drives the thread and has no use of its provider: stopping a turn asks nothing of him there.
@@ -1540,11 +1496,15 @@ async fn a_thread_stop_follows_the_running_turn_when_the_page_still_names_its_pr
         .expect("the Stop answer names the ended turn");
     assert_eq!(late.id, start.turn_id);
     assert_eq!(late.state, TurnState::Interrupted);
-    assert_eq!(stop(new_id()).await.problem().code, ErrorCode::NotFound);
+    // Once a newer turn runs, a Stop of the old one changes nothing and names the turn that stands.
     let next = running(&s, id, 1, "Again").await;
-    let stopped = stop(start.turn_id).await.ok().turn.unwrap();
-    assert_eq!(stopped.id, next.turn_id);
-    assert_eq!(stopped.interrupted_by.unwrap().id, s.dan.id());
+    let stale = stop(start.turn_id).await.problem();
+    assert_eq!(stale.code, ErrorCode::ThreadNotRunning);
+    assert_eq!(
+        stale.extra.get("current_turn_id"),
+        Some(&json!(next.turn_id))
+    );
+    assert_eq!(stop(new_id()).await.problem().code, ErrorCode::NotFound);
 }
 
 #[tokio::test]
@@ -2184,7 +2144,7 @@ async fn input_receipt_scene() -> (Scene, Id) {
 
 async fn input_operation_key(scene: &Scene, thread: Id, allow: serde_json::Value) -> String {
     use orch_access_contract::key_scope::KeyScope;
-    use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+    use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
     use orch_db::queries::identity::{NewApiToken, create_api_token_scoped};
 
     let scope: KeyScope = serde_json::from_value(json!({
@@ -2199,15 +2159,14 @@ async fn input_operation_key(scene: &Scene, thread: Id, allow: serde_json::Value
         "a valid operation-bound key policy"
     );
     let stored = serde_json::to_value(scope).unwrap();
-    let issued_key_id = new_id();
-    let secret = new_api_token(issued_key_id);
+    let secret = new_token(API_TOKEN_PREFIX);
     let hash = token_hash(&secret);
     let now = scene.rig.world.now();
     let mut conn = scene.rig.world.conn().await;
     create_api_token_scoped(
         &mut conn,
         &NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: scene.ada.id(),
             name: "Input receipt control",
             token_hash: &hash,

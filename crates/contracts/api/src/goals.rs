@@ -178,9 +178,6 @@ pub struct GoalReport {
     pub checked_by: Option<GoalCheckedBy>,
     /// The helper's reason for "not yet", or why it could not check.
     pub reason: Option<String>,
-    /// Captured helper request/result facts, absent for an agent-only or unreported check.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub helper: Option<crate::summary_facts::GoalHelperReceipt>,
     /// When it was made.
     pub at: Time,
 }

@@ -10,7 +10,6 @@
  */
 
 import { placementFor } from '@/features/workbench/placement';
-import { viewOf } from '@/features/workbench/views';
 import { newActKey } from '@/lib/requests';
 import { migrateMainResult, type WorkspaceSource } from './contentAddress';
 import type { ScreenKind } from '@/routes/-access';
@@ -166,7 +165,7 @@ export function containerGroup(container: ViewContainer): Group {
   return { kind: 'group', id: container.id, tabs: container.sections.map((section) => section.tab), active: container.active };
 }
 
-export function barHasViews(layout: Pick<Layout, BarId>, bar: BarId): boolean {
+export function barHasViews(layout: Layout, bar: BarId): boolean {
   return bar === 'bottom' ? layout.bottom.group.tabs.length > 0 : layout[bar].containers.some((container) => container.sections.length > 0);
 }
 
@@ -275,29 +274,22 @@ export function findView(layout: Layout, view: string, of?: Record<string, strin
 // ---------------------------------------------------------------- changing
 
 export function mapGroups(layout: Layout, change: (group: Group, area: AreaId) => Group): Layout {
-  const inMain = (node: MainNode): MainNode => {
-    if (node.kind === 'group') return change(node, 'main');
-    const children = node.children.map(inMain);
-    return children.every((child, index) => child === node.children[index]) ? node : { ...node, children };
+  const inMain = (node: MainNode): MainNode =>
+    node.kind === 'group' ? change(node, 'main') : { ...node, children: node.children.map(inMain) };
+  const side = (area: SideBarId): SideBar => ({ ...layout[area], containers: layout[area].containers.map((container) => {
+    const group = change(containerGroup(container), area);
+    return { ...container, active: group.active, sections: group.tabs.map((tab) => {
+      const before = container.sections.find((section) => section.tab.id === tab.id);
+      return before === undefined ? { tab, open: true, hidden: false, size: 1 } : { ...before, tab };
+    }) };
+  }) });
+  return {
+    ...layout,
+    left: side('left'),
+    right: side('right'),
+    bottom: { ...layout.bottom, group: change(layout.bottom.group, 'bottom') },
+    main: inMain(layout.main),
   };
-  const side = (area: SideBarId): SideBar => {
-    const bar = layout[area];
-    const containers = bar.containers.map((container) => {
-      const before = containerGroup(container), group = change(before, area);
-      if (group === before) return container;
-      const sections = group.tabs === before.tabs ? container.sections : group.tabs.map((tab) => {
-        const section = container.sections.find((entry) => entry.tab.id === tab.id);
-        return section === undefined ? { tab, open: true, hidden: false, size: 1 } : section.tab === tab ? section : { ...section, tab };
-      });
-      return { ...container, active: group.active, sections };
-    });
-    return containers.every((entry, index) => entry === bar.containers[index]) ? bar : { ...bar, containers };
-  };
-  const main = inMain(layout.main), left = side('left'), right = side('right');
-  const group = change(layout.bottom.group, 'bottom');
-  const bottom = group === layout.bottom.group ? layout.bottom : { ...layout.bottom, group };
-  return main === layout.main && left === layout.left && right === layout.right && bottom === layout.bottom
-    ? layout : { ...layout, main, left, right, bottom };
 }
 
 /** Retargets an existing view without replacing its tab, section sizes or chosen position. */
@@ -384,7 +376,7 @@ export function normalize(layout: Layout): Layout {
 export function activate(layout: Layout, tabId: string): Layout {
   const place = findTab(layout, tabId);
   if (place === null) return layout;
-  const next = place.group.active === tabId ? layout : mapGroups(layout, (group) => (group.id === place.group.id ? { ...group, active: tabId } : group));
+  const next = mapGroups(layout, (group) => (group.id === place.group.id ? { ...group, active: tabId } : group));
   if ((place.area === 'left' || place.area === 'right') && place.container !== undefined) {
     return updateContainer(next, place.area, place.container.name, (container) => ({ ...container,
       sections: container.sections.map((section) => section.tab.id === tabId ? { ...section, open: true, hidden: false } : section),
@@ -650,29 +642,8 @@ function insertSection(layout: Layout, bar: SideBarId, name: string, tab: Tab, i
 /** Switches a bar to a container; only an activity-bar action toggles the already selected one. */
 export function selectContainer(layout: Layout, bar: SideBarId, name: string, toggle = false): Layout {
   const current = layout[bar];
-  const chosen = current.containers.find((container) => container.name === name);
-  if (chosen === undefined) return layout;
-  // The tab of a container whose views open as windows (Ask), all closed, opens them again rather than showing an
-  // empty "All sections are hidden" panel (C1122).
-  const reopen = chosen.sections.length > 0 && chosen.sections.every((section) => section.hidden && viewOf(section.tab.view)?.window === true);
-  const containers = reopen ? current.containers.map((container) => container.name === name
-    ? { ...container, sections: container.sections.map((section) => ({ ...section, hidden: false })) } : container) : current.containers;
-  return { ...layout, [bar]: { ...current, containers, active: name, open: toggle && current.active === name && !reopen ? !current.open : true } };
-}
-
-/** After a close: a side bar whose shown container no longer shows any section moves to its next container that does,
- * or closes, so a bar never shows only "All sections are hidden" (closing a popped-out Ask, the only section of its
- * container, leaves no empty Ask tab behind). */
-export function leaveEmptyContainers(layout: Layout): Layout {
-  let next = layout;
-  for (const bar of ['left', 'right'] as const) {
-    const side = next[bar];
-    const current = side.containers.find((container) => container.name === side.active);
-    if (current === undefined || current.sections.some((section) => !section.hidden)) continue;
-    const other = side.containers.find((container) => container.sections.some((section) => !section.hidden));
-    next = { ...next, [bar]: other === undefined ? { ...side, open: false } : { ...side, active: other.name } };
-  }
-  return next;
+  if (!current.containers.some((container) => container.name === name)) return layout;
+  return { ...layout, [bar]: { ...current, active: name, open: toggle && current.active === name ? !current.open : true } };
 }
 
 /** Shows or hides a section without losing its place, size or expansion. */

@@ -99,9 +99,6 @@ export function followFeed<Data>(socket: RealtimeSocket, feed: DurableFeed<Data>
   let socketGeneration = 0;
   let abort = new AbortController();
   let busy: Promise<void> = Promise.resolve();
-  let queuedRepair: object | null = null;
-  /** The catch-up read on its way, if one is: a frame that continues the page does not wait for it. */
-  let catchingUp: object | null = null;
   const current = (version: number): boolean => !stoppedNow && version === generation;
 
   /** How many reads in a row were cancelled while this follower still stood: they are asked for again, not reported. */
@@ -148,8 +145,6 @@ export function followFeed<Data>(socket: RealtimeSocket, feed: DurableFeed<Data>
     clearTimeout(cancellationRetry);
     cancellationRetry = undefined;
     generation += 1;
-    queuedRepair = null;
-    catchingUp = null;
     abort.abort();
     abort = new AbortController();
     if (cursor === 'clear') lastSeq = null;
@@ -171,38 +166,15 @@ export function followFeed<Data>(socket: RealtimeSocket, feed: DurableFeed<Data>
       if (current(version) && feed.scope !== undefined) subscribe();
       return;
     }
-    const ticket = {};
-    catchingUp = ticket;
-    let loaded: Loaded<Data>;
-    try {
-      loaded = await feed.load(lastSeq, abort.signal);
-    } finally {
-      if (catchingUp === ticket) catchingUp = null;
-    }
+    const loaded = await feed.load(lastSeq, abort.signal);
     if (!current(version)) return;
     if (!loaded.complete) {
       await loadWhole(version);
       if (current(version) && feed.scope !== undefined) subscribe();
       return;
     }
-    // Frames that continued the page while this read was on its way may have brought it further than the answer: an
-    // older answer is let go. One as new as the page is taken, as always (it ends a failure the page shows).
-    if (loaded.seq < lastSeq) return;
     feed.apply(loaded.data, loaded.seq);
-    lastSeq = loaded.seq;
-  }
-
-  // Concurrent hints before a read starts share that read. A hint received during transport
-  // still queues a new catch-up, since it may describe a write after the current snapshot.
-  function requestRepair(): void {
-    if (stoppedNow || queuedRepair !== null) return;
-    const ticket = {};
-    queuedRepair = ticket;
-    run(async (version) => {
-      if (queuedRepair === ticket) queuedRepair = null;
-      await repair(version);
-      if (current(version) && subscription === null) subscribe();
-    });
+    lastSeq = Math.max(lastSeq, loaded.seq);
   }
 
   function subscribe(): void {
@@ -236,13 +208,6 @@ export function followFeed<Data>(socket: RealtimeSocket, feed: DurableFeed<Data>
         if (frame.mode === 'reload') restart();
         return;
       case 'sync':
-        // A frame that continues where the page stands is shown at once, not after a catch-up read that is on its
-        // way (the page's own read-again while a turn runs): that read's answer is taken only if it is newer.
-        if (catchingUp !== null && lastSeq !== null && frame.prev <= lastSeq && frame.seq > lastSeq) {
-          feed.apply(feed.read(frame.data), frame.seq);
-          lastSeq = frame.seq;
-          return;
-        }
         run(async (version) => {
           if (!accepts()) return;
           if (lastSeq !== null && frame.seq <= lastSeq) return;
@@ -258,7 +223,7 @@ export function followFeed<Data>(socket: RealtimeSocket, feed: DurableFeed<Data>
         if (frame.reload === true) {
           feed.invalidated?.();
           restart();
-        } else requestRepair();
+        } else run(repair);
         return;
       case 'closed':
         subscription = null;
@@ -304,7 +269,12 @@ export function followFeed<Data>(socket: RealtimeSocket, feed: DurableFeed<Data>
   return {
     lastSeq: () => lastSeq,
     reload: restart,
-    refresh: requestRepair,
+    refresh() {
+      if (!stoppedNow) run(async (version) => {
+        await repair(version);
+        if (current(version) && subscription === null) subscribe();
+      });
+    },
     stop() {
       stoppedNow = true;
       socketGeneration += 1;

@@ -73,8 +73,84 @@ pub(crate) async fn has_closed(conn: &mut Conn, thread: Id) -> Result<bool, Engi
         .bind(thread).fetch_one(conn).await.map_err(DbError::from)?)
 }
 
-pub(crate) mod presentation;
-
+// These members are protocol identities or typed discriminants, rather than presentation text.
+fn identity(name: &str) -> bool {
+    matches!(
+        name,
+        "kind"
+            | "type"
+            | "status"
+            | "state"
+            | "phase"
+            | "code"
+            | "marker"
+            | "change"
+            | "action"
+            | "blob"
+            | "hash"
+            | "media_type"
+            | "native_ref"
+            | "native_item_ref"
+            | "process_id"
+            | "stream"
+            | "id"
+            | "thread_id"
+            | "turn_id"
+            | "segment_id"
+            | "provider_id"
+            | "agent_id"
+            | "parent_item_id"
+            | "path"
+            | "cwd"
+            | "directory"
+            | "url"
+            | "file"
+            | "origin_turn"
+            | "run_id"
+            | "started_at"
+            | "completed_at"
+            | "at"
+    )
+}
+fn strings(masker: &Redactor, value: &mut Json, key: &str, opaque: bool) {
+    match value {
+        Json::String(text) => {
+            if !opaque && identity(key) {
+                if text.contains('\0') {
+                    *text = text.replace('\0', "*");
+                }
+            } else {
+                *text = masker.mask_native(text, key == "inline");
+            }
+        }
+        Json::Array(values) => {
+            for value in values {
+                strings(masker, value, key, opaque);
+            }
+        }
+        Json::Object(values) => {
+            let opaque = opaque || matches!(key, "arguments" | "result");
+            if opaque {
+                for (key, mut value) in std::mem::take(values) {
+                    strings(masker, &mut value, &key, true);
+                    let base = masker.mask_native(&key, false);
+                    let mut display = base.clone();
+                    let mut ordinal = 2usize;
+                    while values.contains_key(&display) {
+                        display = format!("{base} ({ordinal})");
+                        ordinal += 1;
+                    }
+                    values.insert(display, value);
+                }
+            } else {
+                for (key, value) in values {
+                    strings(masker, value, key, false);
+                }
+            }
+        }
+        _ => {}
+    }
+}
 fn fields(payload: &Json) -> Vec<(DeltaField, String, i64)> {
     let mut values = Vec::new();
     for (name, field) in [("text", DeltaField::Text), ("summary", DeltaField::Summary)] {
@@ -132,16 +208,14 @@ impl Engine {
     pub(crate) async fn native_payload(
         &self,
         conn: &mut Conn,
-        item: Id,
-        kind: &str,
         masker: &Redactor,
         original: &Json,
         growing: bool,
-    ) -> Result<NativePayload, EngineError> {
-        let mut presented = presentation::item(kind, original, masker)?;
-        let mut payload = std::mem::take(&mut presented.value);
+    ) -> Result<Json, EngineError> {
+        let mut payload = original.clone();
+        strings(masker, &mut payload, "", false);
         if growing && masker.has_rules() {
-            for (field, text, _) in fields(&payload) {
+            for (field, text, _) in fields(original) {
                 put_field(
                     &mut payload,
                     field,
@@ -192,7 +266,7 @@ impl Engine {
                         bytes.extend_from_slice(&part.map_err(EngineError::unreadable)?);
                     }
                     let text = String::from_utf8(bytes).map_err(EngineError::unreadable)?;
-                    let text = masker.mask_native_json(&text);
+                    let text = masker.mask_native(&text, true);
                     let next = Hash::of(text.as_bytes());
                     let size = i64::try_from(text.len()).map_err(EngineError::unreadable)?;
                     store
@@ -214,27 +288,12 @@ impl Engine {
                     next
                 };
                 if let Some(value) = payload.pointer_mut(path) {
-                    presented.preserve(&format!("{path}/blob"), &Json::String(hash.to_string()));
                     value["blob"] = Json::String(next.to_string());
                 }
             }
         }
-        if kind == "tool_call" {
-            presented.masked.sort();
-            presented.masked.dedup();
-            payload["masked_fields"] = serde_json::to_value(&presented.masked)?;
-        }
-        Ok(NativePayload {
-            payload,
-            private: presented.private(item)?,
-        })
+        Ok(payload)
     }
-}
-
-/// Private operands never travel with an item's ordinary projection.
-pub(crate) struct NativePayload {
-    pub payload: Json,
-    pub private: Option<Vec<u8>>,
 }
 
 #[derive(Serialize, Deserialize)]

@@ -2164,7 +2164,6 @@ mod tests {
 
     fn request() -> FsRecord {
         FsRecord {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: new_id(),
             snapshot_id: new_id(),
             directory: String::new(),
@@ -2500,7 +2499,6 @@ mod tests {
             at().get() + chrono::Duration::days(DEFAULT_RECORD_DAYS) - chrono::Duration::minutes(1),
         );
         let read_request = orch_link_contract::source::FsRecordRead {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: request.environment_id,
             snapshot_id: request.snapshot_id,
             path: Some("code".to_owned()),

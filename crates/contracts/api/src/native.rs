@@ -42,13 +42,10 @@ impl Default for BackgroundReadLimits {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BackgroundTask {
     /// Native task identity within this session generation.
-    #[schemars(extend("x-native-reference" = true))]
     pub id: String,
     /// A distinct execution of the same native task, when supplied.
-    #[schemars(extend("x-native-reference" = true))]
     pub run_id: Option<String>,
     /// The actual tool item that started the task.
-    #[schemars(extend("x-native-reference" = true))]
     pub native_item_ref: String,
     /// The recorded turn that owns that item.
     pub origin_turn: Id,
@@ -125,10 +122,8 @@ pub struct BackgroundTasks {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct NativeBackgroundWake {
     /// Unique token echoed by the admitted turn start.
-    #[schemars(extend("x-native-reference" = true))]
     pub token: String,
     /// The exact completed native task runs carried into this follow-up.
-    #[schemars(extend("x-native-reference" = true))]
     pub task_ids: Vec<String>,
 }
 
@@ -233,9 +228,6 @@ pub struct EnvironmentFactsBrowser {
 /// What the environment has to serve a display.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct EnvironmentFactsVnc {
-    /// The machine can share its current local desktop.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub desktop: Option<bool>,
     /// Its display servers.
     pub servers: Vec<EnvironmentFactsProgram>,
     /// Its window manager, or null.

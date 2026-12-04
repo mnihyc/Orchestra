@@ -6,14 +6,12 @@
  * whole new value, never a part, so that the row that holds it writes one thing.
  */
 import type { TFunction } from 'i18next';
-import type { memberPolicy } from './settingParts';
 import { Plus, Trash2 } from 'lucide-react';
 import { type ReactNode, useContext, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EmptyState } from '@/ui/EmptyState';
 import { SIZE_UNITS, type Shape, type UnavailableChoice, bytesOf, emptyOf, isUnit, sizeParts, words } from '@/features/settings/settingsModel';
 import { SettingChoiceContext } from '@/features/settings/choiceCopy';
-import { approvalUnavailableWords } from '@/features/composer/approvalAvailability';
 import { choiceOption, settingChoice } from '@/i18n/choices';
 import { Button } from '@/ui/Button';
 import { Checkbox, CheckboxList } from '@/ui/Checkbox';
@@ -36,8 +34,6 @@ const PASTE_SHARE_DEFAULT = 25;
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export interface ValueControlProps {
-  policy?: ReturnType<typeof memberPolicy> | undefined;
-  policyPath?: readonly string[];
   inheritance?: ChoiceInheritance | undefined;
   readOnly?: boolean;
   display?: SettingWithText['display'];
@@ -62,8 +58,6 @@ export interface ValueControlProps {
   memberDisplay?: (name: string) => SettingWithText['display'];
   /** Show a structured text or numeric field's own label when its containing row cannot name that field. */
   showLabel?: boolean;
-  /** A value a place above holds: the other value could not apply here, so it is offered disabled with this reason. */
-  held?: { value: boolean; reason: string } | undefined;
 }
 
 // ---------------------------------------------------------------- whole numbers
@@ -134,14 +128,6 @@ function IntControl({ shape, value, onChange, onEdited, label, disabled, readOnl
 // ---------------------------------------------------------------- lists
 
 interface VisibleChoice { value: string; name: string; description?: string; disabled?: boolean }
-
-/** How many columns of `ch` a text takes: a wide (CJK) character takes two. */
-function textColumns(text: string): number {
-  let columns = 0;
-  for (const character of text) columns += /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/u.test(character) ? 2 : 1;
-  return columns;
-}
-
 function schemaChoices(values: readonly string[], unavailable: readonly UnavailableChoice[] | undefined, key: string | null, word: (value: string) => string, t: TFunction): VisibleChoice[] {
   const choices: VisibleChoice[] = values.map((value) => {
     const copy = settingChoice(t, key, value);
@@ -153,7 +139,7 @@ function schemaChoices(values: readonly string[], unavailable: readonly Unavaila
     known.add(choice.value);
     const copy = settingChoice(t, key, choice.value);
     choices.push({ value: choice.value, name: copy?.name ?? word(choice.value), disabled: true,
-      description: approvalUnavailableWords(choice.reason, t) ?? (choice.reason === 'program_auto_unavailable' ? t('settings.editor.autoUnavailable') : t('settings.editor.choiceUnavailable')) });
+      description: choice.reason === 'program_auto_unavailable' ? t('settings.editor.autoUnavailable') : t('settings.editor.choiceUnavailable') });
   }
   return choices;
 }
@@ -244,23 +230,8 @@ function Lines({ value, onChange, label, disabled, error }: ValueControlProps) {
 
 // ---------------------------------------------------------------- maps and objects
 
-/** Start a new policy member at a choice its ancestors permit. */
-function newMember(shape: Shape, path: string[], policy: ValueControlProps['policy']): unknown {
-  if (policy !== undefined) {
-    if (shape.type === 'choice') {
-      const bound = policy(path, shape.values);
-      if (bound !== undefined) return shape.values[bound.rank];
-    }
-    if (shape.type === 'object') {
-      return Object.fromEntries(shape.members.filter((member) => member.required)
-        .map((member) => [member.name, newMember(member.shape, [...path, member.name], policy)]));
-    }
-  }
-  return emptyOf(shape);
-}
-
 /** A map under names: a row for each name, with the control of its value and a way to take it out. */
-function Rows({ shape, value, onChange, onEdited, label, disabled, say, policy }: ValueControlProps & { shape: Extract<Shape, { type: 'map' }> }) {
+function Rows({ shape, value, onChange, onEdited, label, disabled, say }: ValueControlProps & { shape: Extract<Shape, { type: 'map' }> }) {
   const { t } = useTranslation();
   const held = isRecord(value) ? value : {};
   const names = Object.keys(held);
@@ -275,7 +246,6 @@ function Rows({ shape, value, onChange, onEdited, label, disabled, say, policy }
           <div className="min-w-0 flex-1 basis-[min(100%,14rem)]">
             <ValueControl
               shape={shape.value}
-              policy={policy} policyPath={[name]}
               value={held[name]}
               label={t('settings.editor.entry', { key: label, name })}
               onEdited={onEdited}
@@ -309,7 +279,7 @@ function Rows({ shape, value, onChange, onEdited, label, disabled, say, policy }
           icon={<Plus aria-hidden />}
           disabled={disabled === true || taken}
           onClick={() => {
-            onChange({ ...held, [added.trim()]: newMember(shape.value, [added.trim()], policy) });
+            onChange({ ...held, [added.trim()]: emptyOf(shape.value) });
             setAdded('');
           }}
         >
@@ -321,14 +291,14 @@ function Rows({ shape, value, onChange, onEdited, label, disabled, say, policy }
 }
 
 /** An object with members of its own: a field for each, and the optional ones are put in only when asked for. */
-function Members({ shape, value, onChange, onEdited, label, disabled, say, memberLabel, memberDisplay, policy, policyPath = [] }: ValueControlProps & { shape: Extract<Shape, { type: 'object' }> }) {
+function Members({ shape, value, onChange, onEdited, label, disabled, say, memberLabel, memberDisplay }: ValueControlProps & { shape: Extract<Shape, { type: 'object' }> }) {
   const { t } = useTranslation();
   const held = isRecord(value) ? value : {};
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
       {shape.members.map((member) => {
         const present = member.name in held;
-        const name = memberLabel?.(member.name) ?? say?.(member.name) ?? words(member.name);
+        const name = memberLabel?.(member.name) ?? words(member.name);
         return (
           <div key={member.name} role={member.shape.type === 'object' && present ? 'group' : undefined} aria-label={member.shape.type === 'object' && present ? name : undefined} className={`flex min-w-0 flex-col gap-1${memberLabel !== undefined && member.shape.type === 'object' ? ' sm:col-span-2' : ''}`}>
             {memberLabel !== undefined && member.required && member.shape.type === 'object' && <span className="text-sm text-text">{name}</span>}
@@ -338,14 +308,13 @@ function Members({ shape, value, onChange, onEdited, label, disabled, say, membe
                 checked={present}
                 disabled={disabled === true}
                 onCheckedChange={(on) =>
-                  onChange(on ? { ...held, [member.name]: newMember(member.shape, [...policyPath, member.name], policy) } : Object.fromEntries(Object.entries(held).filter(([other]) => other !== member.name)))
+                  onChange(on ? { ...held, [member.name]: emptyOf(member.shape) } : Object.fromEntries(Object.entries(held).filter(([other]) => other !== member.name)))
                 }
               />
             )}
             {(member.required || present) && (
               <ValueControl
                 shape={member.shape}
-                policy={policy} policyPath={[...policyPath, member.name]}
                 value={held[member.name]}
                 label={memberLabel === undefined ? t('settings.editor.entry', { key: label, name }) : name}
                 showLabel={memberLabel !== undefined && member.required}
@@ -416,13 +385,10 @@ export function ValueControl(props: ValueControlProps & { ordered?: boolean }): 
     case 'bool': {
       // The key's title stands beside the control already: the switch keeps it for a screen reader and says its state in words.
       const word = say ?? words;
-      // The file relay says what it does in its two states, as the registry's "File relay" title stands beside it.
-      const [on, off] = key === 'storage.relay_transfers' ? ['relayed', 'cached'] : ['on', 'off'];
-      const state = value === true ? word(on) : word(off);
-      const heldOff = (choice: boolean) => props.held !== undefined && props.held.value !== choice ? { disabled: true, description: props.held.reason } : {};
+      const state = value === true ? word('on') : word('off');
       if (props.inheritance !== undefined) return <Select label={label} hideLabel size="sm" value={value === true ? 'on' : 'off'} disabled={disabled}
-        inheritance={props.inheritance} onValueChange={(next) => { if (props.held === undefined || props.held.value === (next === 'on')) onChange(next === 'on'); }}
-        options={[{ value: 'on', name: word(on), ...heldOff(true) }, { value: 'off', name: word(off), ...heldOff(false) }]} />;
+        inheritance={props.inheritance} onValueChange={(next) => onChange(next === 'on')}
+        options={[{ value: 'on', name: word('on') }, { value: 'off', name: word('off') }]} />;
       return (
         <Switch
           className="w-fit items-center gap-3"
@@ -442,30 +408,20 @@ export function ValueControl(props: ValueControlProps & { ordered?: boolean }): 
       return <IntControl {...props} shape={shape} />;
     case 'choice': {
       const word = say ?? words;
-      const choices = schemaChoices(shape.values, shape.unavailable, key, word, t);
-      const bound = props.policy?.(props.policyPath ?? [], shape.values);
-      const options = bound === undefined ? choices : choices.map((choice, i) => i >= bound.rank ? choice : {
-        ...choice, disabled: true,
-        description: t('settings.compact.heldAbove', { value: choices[bound.rank]?.name, place: bound.place }),
-      });
-      // The closed field is as wide as what it can show (the inherited words with a value, or the longest choice), up to the row's width.
-      const longest = Math.max(0, ...options.map((option) => textColumns(option.name)));
-      const columns = (props.inheritance === undefined ? 0 : textColumns(props.inheritance.label) + 2) + longest;
+      const options = schemaChoices(shape.values, shape.unavailable, key, word, t);
       return (
-        <div className="min-w-0 max-w-full" style={{ width: `calc(${columns}ch + 3rem)` }}>
-          <ChoiceLocator
-            inheritance={props.inheritance}
-            label={label}
-            hideLabel
-            value={typeof value === 'string' ? value : ''}
-            placeholder={placeholder}
-            valueLabel={typeof value === 'string' && !options.some((option) => option.value === value) ? word(value) : undefined}
-            disabled={disabled === true}
-            error={error}
-            onValueChange={onChange}
-            options={options}
-          />
-        </div>
+        <ChoiceLocator
+          inheritance={props.inheritance}
+          label={label}
+          hideLabel
+          value={typeof value === 'string' ? value : ''}
+          placeholder={placeholder}
+          valueLabel={typeof value === 'string' && !options.some((option) => option.value === value) ? word(value) : undefined}
+          disabled={disabled === true}
+          error={error}
+          onValueChange={onChange}
+          options={options}
+        />
       );
     }
     case 'text':
@@ -509,7 +465,7 @@ export function ValueControl(props: ValueControlProps & { ordered?: boolean }): 
       if (shape.item.type === 'text' || shape.item.type === 'id') return <Lines {...props} />;
       return <Json {...props} />;
     case 'map':
-      if (props.policy !== undefined || shape.value.type === 'bool' || shape.value.type === 'text' || shape.value.type === 'int' || shape.value.type === 'choice') return <Rows {...props} shape={shape} />;
+      if (shape.value.type === 'bool' || shape.value.type === 'text' || shape.value.type === 'int' || shape.value.type === 'choice') return <Rows {...props} shape={shape} />;
       return <Json {...props} />;
     case 'object':
       return shape.open ? <Json {...props} /> : <Members {...props} shape={shape} />;

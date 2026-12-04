@@ -5,22 +5,32 @@
  * threads, in chats and in documents, newest first, a page at a time. A system that does not answer
  * either says so with a 404, and the screen then has nothing to show of it.
  */
-import { readFreshness, RELEASE_READ } from '@/api/freshness';
+import { RELEASE_READ } from '@/api/freshness';
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 
-import { relatedPagesQuery } from '@/api/links';
 import { suppliedRead } from '@/api/readScheduler';
 import { api, ok } from '@/api/client';
 import { NetworkError } from '@/lib/requests';
 import { readInThread, receiveThreadRead, threadQueryRead, threadReadSelector } from '@/api/threadRead';
 import { stampThreadReceipt, threadReadChanged, type ThreadReadTarget } from '@/realtime/threadScope';
-import type { NameHit, NameKind, NameSearchPage, SearchHit, SearchHitPage, SearchSort, SettingDef, SearchStreamEvent, SearchMeaningSourcePage } from '@/generated/api-types';
+import type { NameHit, NameKind, NameSearchPage, RelatedItems, SearchHit, SearchHitPage, SearchSort, SettingDef, SearchStreamEvent } from '@/generated/api-types';
 import { loadSearchCatalogues } from '@/i18n';
 
 export type { NameHit, NameKind, SearchHit };
 
 /** Related reads no body or preview; a document revision reuses its one ranked answer until it changes. */
-export const relatedQuery = relatedPagesQuery;
+export const relatedQuery = (documentId: string, seq: number) => infiniteQueryOptions({
+  queryKey: ['document-related', documentId, seq] as const,
+  initialPageParam: null as string | null,
+  queryFn: async ({ pageParam, signal }): Promise<RelatedItems> => ok(api.GET('/documents/{id}/related', {
+    params: { path: { id: documentId }, query: { ...(pageParam === null ? {} : { cursor: pageParam }) } }, signal,
+  })),
+  getNextPageParam: (page) => page.next_cursor ?? undefined,
+  // Only opening or an explicit next-page act reads; unfinished indexing may have completed since closing.
+  staleTime: (query) => query.state.data?.pages[0]?.meaning === 'not_ready' ? 0 : Infinity,
+  refetchOnWindowFocus: false,
+  retry: false,
+});
 
 export const recentsKey = ['recents'] as const;
 
@@ -39,16 +49,16 @@ export const recentsQuery = queryOptions({
 
 // ---------------------------------------------------------------- names
 
-/** Ordinary and overview batch defaults; every native continuation remains available. */
+/** The fewest and the most names the server answers with, as the contract states them. */
 export const NAME_LIMIT_DEFAULT = 20;
-export const NAME_OVERVIEW_COUNT = 50;
+export const NAME_LIMIT_MAX = 50;
 
 /** Places, and the things written beside them: what "Go to" lists. */
 export const PLACE_KINDS: readonly NameKind[] = ['org', 'project', 'topic', 'thread', 'document', 'document_container', 'chat', 'tag'];
 /** People and groups of people. */
 export const PEOPLE_KINDS: readonly NameKind[] = ['user', 'group'];
 /** Everything a thread runs on, or that is shared with it. */
-export const RESOURCE_KINDS: readonly NameKind[] = ['provider', 'agent', 'environment', 'host', 'template', 'mcp_server', 'mount', 'machine', 'skill', 'pool'];
+export const RESOURCE_KINDS: readonly NameKind[] = ['provider', 'agent', 'environment', 'host', 'template', 'mcp_server', 'mount', 'machine', 'skill'];
 /** Every addressed kind shares Starred and Recent. */
 export const ALL_NAME_KINDS: readonly NameKind[] = [...PLACE_KINDS, ...PEOPLE_KINDS, ...RESOURCE_KINDS];
 
@@ -103,33 +113,6 @@ export const nameByIdQuery = (kind: NameKind, id: string) => queryOptions({
     return page.items.find((hit) => hit.id === id && hit.kind === kind) ?? null;
   },
   retry: false,
-});
-
-/** A picker has a full native continuation, including an empty first page and one-letter searches. */
-export const pickerNamesQuery = (search: NameSearch) => infiniteQueryOptions({
-  queryKey: [...namesKey(search),'picker-pages'] as const,
-  initialPageParam:null as string|null,
-  queryFn:async({pageParam,signal}):Promise<NameSearchPage>=>{
-    let cursor=pageParam;const seen=new Set<string>();
-    for(;;){
-      signal.throwIfAborted();
-      if(cursor!==null){if(seen.has(cursor))throw new NetworkError('malformed');seen.add(cursor);}
-      const page=await ok(api.GET('/search/names',{params:{query:{
-        picker:true,q:search.q,kinds:search.kinds.join(','),limit:search.limit??NAME_LIMIT_DEFAULT,
-        ...(search.orgId===undefined?{}:{org_id:search.orgId}),
-        ...(search.participating===true?{participating:true}:{}),
-        ...(search.starred===true?{starred:true}:{}),
-        ...(cursor===null?{}:{cursor}),
-      }},signal}));
-      // An empty permission-check batch is progress, rather than the end of the names.
-      if(page.items.length>0||page.next_cursor===null||page.next_cursor===undefined)return page;
-      cursor=page.next_cursor;
-    }
-  },
-  getNextPageParam:(page)=>page.next_cursor??undefined,
-  staleTime:search.q.trim()===''?0:readFreshness(namesKey(search)),
-  refetchOnWindowFocus:false,
-  retry:false,
 });
 
 // ---------------------------------------------------------------- the registry the finder reads settings from
@@ -276,11 +259,9 @@ export const searchPreviewQuery = (filters: SearchFilters) =>
   });
 
 /** One NDJSON response owns the two server-side retrievals; cancelling its signal cancels both. */
-export async function streamSearch(filters: SearchFilters, receive: (event: SearchStreamEvent) => void, signal: AbortSignal, cursor?: string, immediate = true, typingAgeMs = 0,
-  sourceFacts?: { source_details: true; source_offset: number; source_filter: string }): Promise<void> {
+export async function streamSearch(filters: SearchFilters, receive: (event: SearchStreamEvent) => void, signal: AbortSignal, cursor?: string, immediate = true, typingAgeMs = 0): Promise<void> {
   const stream = await ok(api.GET('/search/stream', {params: {query: {
     q: filters.q.trim(), immediate, typing_age_ms: typingAgeMs,
-    ...sourceFacts,
     ...(filters.regex === true ? {regex: true} : {}),
     ...(filters.sort === undefined ? {} : {sort: filters.sort}),
     ...(filters.scope === undefined ? {} : {scope: filters.scope}),
@@ -326,23 +307,4 @@ export async function streamSearch(filters: SearchFilters, receive: (event: Sear
       }
     }
   } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
-}
-
-/** Reads only this query's captured serving facts; it never starts word retrieval or an embedding. */
-export function meaningSourcesQuery(filters: SearchFilters, cursor: string, filter: string, readerView = '') {
-  return infiniteQueryOptions({
-    queryKey: ['search', 'meaning-sources', JSON.stringify([searchKey(filters), cursor, filter, readerView])] as const,
-    initialPageParam: 0,
-    queryFn: async ({ pageParam, signal }): Promise<SearchMeaningSourcePage> => {
-      const pages: SearchMeaningSourcePage[] = [];
-      await streamSearch(filters, (event) => { if (event.type === 'meaning_sources' && event.page !== null) pages.push(event.page); },
-        signal, cursor, true, 0, { source_details: true, source_offset: pageParam, source_filter: filter });
-      const page = pages.at(-1);
-      if (page === undefined) throw new NetworkError('failed');
-      return page;
-    },
-    getNextPageParam: (page) => page.next_offset ?? undefined,
-    retry: false,
-    gcTime: 0,
-  });
 }

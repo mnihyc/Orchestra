@@ -8,13 +8,6 @@ import { i18n, setLocale } from '@/i18n';
 import { PlanLists } from '@/features/change/Lists';
 import { filesLines } from '@/features/change/plan';
 import { show } from './support';
-import { PathBar } from '@/features/files/PathBar';
-import { detailEnvironment, detailMount } from './resource-detail-fixtures';
-import { client } from '@/api/client';
-import type * as WorkspaceApi from '@/api/workspace';
-import { page, entry, pending } from '../unit/directory-window-fixtures';
-const pathReads = vi.hoisted(() => ({ list: vi.fn(), stat: vi.fn() }));
-vi.mock('@/api/workspace', async (original) => ({ ...await original<typeof WorkspaceApi>(), listDirectory: pathReads.list, statFile: pathReads.stat }));
 
 const at = '2026-11-15T05:00:00Z';
 const facts: FileSourceFacts = { policy: { kind: 'workspace', writable: true, workspace_exclusions: true }, observed_at: at,
@@ -113,49 +106,3 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(screen.queryByText(i18n.t('fileFacts.ownedWhole'))).not.toBeInTheDocument();
   });
 }
-
-for (const locale of ['en', 'zh-CN'] as const) it(`keeps an intentional machine path distinct from an owned snapshot root (${locale})`, async () => {
-  await setLocale(locale);
-  show(<FileFactBody showSource facts={{ ...facts, policy: { kind: 'machine', writable: true, workspace_exclusions: false }, inclusion: null, watch: null }} />);
-  expect(screen.getByText(i18n.t('fileReach.machine'))).toBeVisible();
-  expect(screen.queryByText(i18n.t('fileFacts.ownedWhole'))).not.toBeInTheDocument();
-});
-
-for (const locale of ['en', 'zh-CN'] as const) it(`types native paths, pages completion at one level and chooses an attached root (${locale})`, async () => {
-  await setLocale(locale);
-  pathReads.list.mockReset().mockResolvedValue(page(['needle-one'], { entries: [entry('needle-one', '/tmp'), entry('needle-locked', '/tmp', 'permission_denied')], path: '/tmp', next_cursor: 'next-native', truncated: true }));
-  pathReads.stat.mockReset().mockResolvedValue(entry('native', '/tmp', 'dir'));
-  const navigate = vi.fn(), open = vi.fn(), refuse = vi.fn();
-  const environment = { ...detailEnvironment, file_reach: { view: 'machine' as const, manage: 'roots' as const, view_from_terminal: false, manage_from_terminal: false, machine_bound: 'machine' as const },
-    mounts: [{ mount: detailMount, path: '/mnt/data', state: 'attached' as const, reason: null, mode: 'read_only' as const, asked: 'read_only' as const, enforced: true, from: null }] };
-  show(<PathBar door={{ environmentId: environment.id, threadId: null }} environment={environment} path="web" navigate={navigate} openFile={open} refuse={refuse} />);
-  expect(pathReads.list).not.toHaveBeenCalled();
-  const user = userEvent.setup(), input = screen.getByRole('combobox', { name: i18n.t('files.paths.path') });
-  await user.clear(input); await user.type(input, '/tmp/needle');
-  await waitFor(() => expect(pathReads.list).toHaveBeenCalledWith({ environmentId: environment.id, threadId: null }, '/tmp', expect.objectContaining({ prefix: 'needle' })));
-  const locked = await screen.findByRole('option', { name: /needle-locked/ });
-  expect(locked).toHaveAttribute('aria-disabled', 'true');
-  expect(locked).toHaveTextContent(i18n.t('files.tree.permissionDenied'));
-  await user.click(await screen.findByRole('button', { name: i18n.t('files.pages.next') }));
-  await waitFor(() => expect(pathReads.list).toHaveBeenLastCalledWith(expect.anything(), '/tmp', expect.objectContaining({ cursor: 'next-native' })));
-  await user.click(screen.getByRole('button', { name: i18n.t('files.paths.open') }));
-  await waitFor(() => expect(navigate).toHaveBeenCalledWith('/tmp/needle'));
-  expect(open).not.toHaveBeenCalled(); expect(refuse).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('combobox', { name: i18n.t('files.paths.roots') }));
-  await user.click(screen.getByRole('option', { name: detailMount.name }));
-  expect(navigate).toHaveBeenCalledWith('/mnt/data');
-});
-
-it('a path confirmation cannot navigate a replaced reader after its native stat finishes', async () => {
-  pathReads.list.mockReset().mockResolvedValue(page([]));
-  const stat = pending<unknown>(); pathReads.stat.mockReset().mockReturnValue(stat.promise);
-  const navigate = vi.fn(), refuse = vi.fn();
-  show(<PathBar door={{ environmentId: detailEnvironment.id, threadId: null }} environment={detailEnvironment} path="web" navigate={navigate} openFile={vi.fn()} refuse={refuse} />);
-  const user = userEvent.setup(); await user.clear(screen.getByRole('combobox', { name: 'Path' }));
-  await user.type(screen.getByRole('combobox', { name: 'Path' }), '/private');
-  await user.click(screen.getByRole('button', { name: 'Open path' }));
-  client.session.setState((state) => ({ readerVersion: (state.readerVersion ?? 0) + 1 }));
-  stat.resolve(entry('private', '', 'dir'));
-  await waitFor(() => expect(pathReads.stat).toHaveBeenCalledTimes(1));
-  expect(navigate).not.toHaveBeenCalled(); expect(refuse).not.toHaveBeenCalled();
-});

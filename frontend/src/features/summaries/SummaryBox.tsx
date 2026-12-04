@@ -1,5 +1,5 @@
 /** A readable paragraph, its supplied state and explicit refresh/Ask actions. */
-import { ChevronRight, MessageSquareText, RefreshCw } from 'lucide-react';
+import { MessageSquareText, RefreshCw } from 'lucide-react';
 import { type ReactNode, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -32,8 +32,6 @@ export interface SummaryBoxProps {
   askBlockedReason?: string | undefined;
   details?: ReactNode;
   className?: string;
-  /** A place's page shows a summary that has nothing yet as one closed row, opened by whoever wants its acts. */
-  foldWhenEmpty?: boolean | undefined;
 }
 
 /** What stopped a summary, as the server names it; each has its sentence under `summaryBox.failure`. */
@@ -61,7 +59,7 @@ export function SummaryBox(props: SummaryBoxProps) {
   return <SummaryContent key={JSON.stringify([props.readerKey, props.target.kind, props.target.reference])} {...props} />;
 }
 
-function SummaryContent({ target, summary, onRefresh, refreshBlockedReason, nothingNew = false, onConfigure, onAsk, askBlockedReason, details, className, foldWhenEmpty = false }: SummaryBoxProps) {
+function SummaryContent({ target, summary, onRefresh, refreshBlockedReason, nothingNew = false, onConfigure, onAsk, askBlockedReason, details, className }: SummaryBoxProps) {
   const { t } = useTranslation();
   const heading = useId();
   const title = t(target.kind === 'chat_title' ? 'summaryOptions.fields.chat_title' : target.kind === 'chat' ? 'summaryBox.catchUp' : 'summaryBox.title');
@@ -101,8 +99,8 @@ function SummaryContent({ target, summary, onRefresh, refreshBlockedReason, noth
     }
   };
 
-  const box = <section aria-labelledby={heading} aria-busy={state === 'updating'} data-summary-state={state} data-summary-target={target.kind} data-summary-reference={target.reference}
-    className={cx('flex min-w-0 flex-col gap-2', !foldWhenEmpty && className)}>
+  return <section aria-labelledby={heading} aria-busy={state === 'updating'} data-summary-state={state} data-summary-target={target.kind} data-summary-reference={target.reference}
+    className={cx('flex min-w-0 flex-col gap-2', className)}>
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <h2 id={heading} className="text-sm font-medium text-text">{title}</h2>
       {state !== 'no_summarizer' && state !== 'empty' && <span role="status"><StatusDot tone={tones[state]} label={stateText(t(`summaryBox.state.${state}`))} showLabel /></span>}
@@ -111,9 +109,8 @@ function SummaryContent({ target, summary, onRefresh, refreshBlockedReason, noth
           : summary.producer?.kind === 'written' ? <span className="text-sm text-text-muted">{t('summaryBox.written')}</span> : null}
       {summary.updated_at !== null && <span className="flex min-w-0 flex-wrap items-center gap-1 text-sm text-text-muted" data-summary-updated>{t('summaryBox.lastUpdated')}<RelativeTime at={summary.updated_at} /></span>}
       {summary.wait !== undefined && summary.wait !== null && <span className="flex min-w-0 flex-wrap items-center gap-1 text-sm text-text-muted" data-summary-wait>{t(`summaryBox.wait.${summary.wait.reason}`)}{summary.wait.until !== null && <RelativeTime at={summary.wait.until} />}</span>}
-      <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-1">
+      <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1">
         {details}
-        {state === 'no_summarizer' && onConfigure !== undefined && <Button size="sm" variant="ghost" onClick={onConfigure}>{t(summaryActionKey(target.kind, 'choose'))}</Button>}
         {refreshable && <IconButton size="sm" label={t(changed === null ? summaryActionKey(target.kind, 'refresh') : 'summaryBox.summarizeAgain')} icon={<RefreshCw aria-hidden />}
           pending={state === 'updating'} blocked={refreshBlockedReason !== undefined || nothingNew} reason={refreshBlockedReason ?? (nothingNew ? emptyText : undefined)}
           onClick={() => { void refresh(); }} />}
@@ -122,18 +119,11 @@ function SummaryContent({ target, summary, onRefresh, refreshBlockedReason, noth
     </div>
     <SummaryText text={summary.text} />
     {state === 'updating' && !hasText && <SkeletonRows rows={2} />}
+    {state === 'no_summarizer' && <StateLine compact role="status" title={stateText(t('summaryBox.state.no_summarizer'))}
+      message={refreshBlockedReason}
+      action={onConfigure === undefined ? undefined : <Button size="sm" variant="ghost" onClick={onConfigure}>{t(summaryActionKey(target.kind, 'choose'))}</Button>} />}
     {state === 'failed' && <ErrorAlert error={error} message={failureText} />}
     {changed !== null && state !== 'updating' && <StateLine compact title={changeText} />}
-    {changed === null && state === 'empty' && (nothingToSay || !hasText) && <StateLine compact title={nothingToSay ? emptyText : t('summaryBox.empty')} />}
+    {changed === null && state === 'empty' && (nothingToSay || !hasText) && <StateLine compact title={stateText(nothingToSay ? emptyText : t('summaryBox.empty'))} />}
   </section>;
-  // Nothing written yet, nothing on its way and nothing to explain: one closed row says so, above the page's tabs.
-  if (!foldWhenEmpty || state !== 'empty' || hasText || changed !== null) return box;
-  return <details data-summary-fold className={cx('group min-w-0', className)}>
-    <summary className="flex w-fit max-w-full cursor-default items-center gap-1 rounded-sm text-sm select-none focus-inset">
-      <ChevronRight aria-hidden className="size-4 shrink-0 text-text-subtle transition-transform group-open:rotate-90" />
-      <span className="font-medium text-text">{title}</span>
-      <span className="min-w-0 truncate text-text-muted">· {nothingToSay ? emptyText : t('summaryBox.empty')}</span>
-    </summary>
-    <div className="pt-2">{box}</div>
-  </details>;
 }

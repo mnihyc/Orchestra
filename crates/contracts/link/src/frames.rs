@@ -80,10 +80,6 @@ tagged! {
     Frame {
         /// Authenticated catalogue update without changing a healthy primary.
         Gateways(crate::gateways::GatewayAdvertisement) = "gateways",
-        /// Committed scope withdrawal for this primary machine's physical sessions.
-        ToolSessionUpdate(crate::tool_sessions::ToolSessionUpdate) = "tool_session_update",
-        /// Current API control availability; losing it suspends local exchanges.
-        ToolSessionControl(crate::tool_sessions::ToolSessionControl) = "tool_session_control",
         /// Ask for placement without carrying tunnel data through the API.
         TunnelRouteAsk(crate::gateways::TunnelRouteAsk) = "tunnel_route_ask",
         /// The API's frozen carrier plan.
@@ -216,8 +212,6 @@ impl Frame {
             | Self::Reset(_)
             | Self::Eph(_) => Family::Stream,
             Self::TunnelRouteAsk(_)
-            | Self::ToolSessionUpdate(_)
-            | Self::ToolSessionControl(_)
             | Self::TunnelRouteAnswer(_)
             | Self::TunnelPrepareAsk(_)
             | Self::TunnelAttach(_)
@@ -680,9 +674,9 @@ mod tests {
     #[test]
     fn the_frames_of_a_handshake_read_and_write_as_the_protocol_has_them() {
         let frames = [
-            json!({ "t": "hello", "protocol": { "min": crate::version::PROTOCOL_VERSION, "max": crate::version::PROTOCOL_VERSION }, "nonce": "bm9uY2U",
+            json!({ "t": "hello", "protocol": { "min": 1, "max": 1 }, "nonce": "bm9uY2U",
                     "server_time": "2026-10-08T17:04:05.000Z", "gateway_id": "compose-gateway", "tls": "mutual" }),
-            json!({ "t": "auth", "machine_id": A, "protocol_version": crate::version::PROTOCOL_VERSION, "connector_version": "0.1.0",
+            json!({ "t": "auth", "machine_id": A, "protocol_version": 1, "connector_version": "0.1.0",
                     "platform": { "os": "linux", "arch": "x86_64" }, "roles": ["agent", "environment"],
                     "sent_at": "2026-10-08T17:04:05.120Z" }),
             json!({ "t": "ready", "session_id": B, "session_token": "t0k3n", "heartbeat_secs": 20,
@@ -721,7 +715,7 @@ mod tests {
     #[test]
     fn the_frames_of_commands_read_and_write_as_the_protocol_has_them() {
         let frames = [
-            json!({ "t": "cmd", "id": A, "k": "session.close", "key": B, "deadline": "2026-10-08T17:04:35.000Z", "authority_until": null,
+            json!({ "t": "cmd", "id": A, "k": "session.close", "key": B, "deadline": "2026-10-08T17:04:35.000Z",
                     "b": { "thread_id": B } }),
             json!({ "t": "cmd_ack", "id": A, "key_phase": "queued" }),
             json!({ "t": "cmd_res", "id": A, "ok": true, "b": {} }),
@@ -815,7 +809,6 @@ mod tests {
         let stream = format!("session:{A}:{B}");
         let events: Vec<EvbEntry> = (0..5)
             .map(|place| EvbEntry {
-                native_opening_id: None,
                 seq: 40 + place,
                 at: "2026-10-08T17:04:05.000Z".parse().unwrap(),
                 kind: "item.delta".into(),

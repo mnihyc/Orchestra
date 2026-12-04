@@ -108,7 +108,6 @@ async fn a_file_from_the_agents_workspace_is_downloaded_whole_and_its_history_is
             assert_eq!(body.path, "web/out/result.bin");
             assert!(body.max_bytes.is_some_and(|limit| size <= limit));
             Ok(CommandResult::FsFetch(FsFetchResult {
-                minimum_reach: orch_link_contract::policy::FileReach::Roots,
                 hash,
                 size,
                 mtime_ns,

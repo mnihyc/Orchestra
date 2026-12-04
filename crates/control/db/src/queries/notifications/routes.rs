@@ -653,7 +653,7 @@ pub async fn record_sent(conn: &mut Conn, route: Id, at: DateTime<Utc>) -> Resul
 pub async fn catch_up(conn: &mut Conn, route: Id, at: DateTime<Utc>) -> Result<(), DbError> {
     sqlx::query(
         "UPDATE notification_routes r SET sent_seq = u.inbox_seq, updated_at = $2
-           FROM user_inboxes u WHERE r.id = $1 AND u.user_id = r.user_id AND r.sent_seq < u.inbox_seq",
+           FROM users u WHERE r.id = $1 AND u.id = r.user_id AND r.sent_seq < u.inbox_seq",
     )
     .bind(route)
     .bind(at)
