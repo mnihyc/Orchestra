@@ -43,6 +43,50 @@ where
     Watch.with_filter(filter_fn(sqlx_warning))
 }
 
+/// Whether an event is one of SQLx's statement records, at any level: target only (see [`sqlx_warning`]).
+fn sqlx_statement(metadata: &Metadata<'_>) -> bool {
+    metadata.target() == "sqlx::query"
+}
+
+/// Reads a statement's elapsed seconds from its record.
+#[derive(Default)]
+struct Elapsed(f64, String);
+
+impl tracing::field::Visit for Elapsed {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if field.name() == "summary" {
+            self.1 = value.to_owned();
+        }
+    }
+
+    fn record_f64(&mut self, field: &tracing::field::Field, value: f64) {
+        if field.name() == "elapsed_secs" {
+            self.0 = value;
+        }
+    }
+
+    fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+}
+
+struct Statements;
+
+impl<S: Subscriber> Layer<S> for Statements {
+    fn on_event(&self, event: &Event<'_>, _context: Context<'_, S>) {
+        let mut elapsed = Elapsed::default();
+        event.record(&mut elapsed);
+        crate::cost::note_statement(elapsed.0, &elapsed.1);
+    }
+}
+
+/// Counts every SQLx statement and its time into the request that issued it ([`crate::cost`]). Nothing of the
+/// statement (text, parameters) is read: only its duration. Independent of the operator's log-output filter.
+pub fn statements_layer<S>() -> impl Layer<S>
+where
+    S: Subscriber + for<'lookup> LookupSpan<'lookup>,
+{
+    Statements.with_filter(filter_fn(sqlx_statement))
+}
+
 /// Registers zero totals so a collector sees the watch before the first slow operation.
 pub fn register() {
     metrics::describe_counter!(

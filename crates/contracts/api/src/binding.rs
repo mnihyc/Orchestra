@@ -755,6 +755,14 @@ pub struct NodeBindingOptionsGetQuery {
     /// Requires environment_new and cannot be combined with host_id.
     #[serde(default)]
     pub host_auto: bool,
+    /// How much of each provider is answered: `full` (when omitted) carries everything a model and an agent can be run with;
+    /// `choice` carries what a picker draws and leaves out each model's declarations (native tools, request options, what the
+    /// endpoint offers, option schemas) and the arrangements of every agent but the one the defaults name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Answer only this provider (with `detail` as asked): what is read when one provider is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<Id>,
 }
 
 // Form queries carry strings. Keep this one structured preview input typed in Rust,

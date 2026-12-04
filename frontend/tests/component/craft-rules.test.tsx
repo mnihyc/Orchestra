@@ -129,7 +129,6 @@ describe('the same act carries the same sign', () => {
       ['trace.inspect', 'show'],
       ['trace.entry', 'history'],
       ['navigation.view.collapseAll', 'collapseAll'],
-      ['approvals.review', 'show'],
       ['access.agents.share', 'shareAgents'],
       ['access.agents.dialog.button.none', 'shareAgents'],
       ['providers.models.switchOn', 'enable'],

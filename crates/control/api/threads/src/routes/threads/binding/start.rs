@@ -33,6 +33,41 @@ fn bound_summary(summary: &mut AccessSummary, bounds: &crate::routes::access::pa
     }
 }
 
+/// What the query asks of the providers' detail: one provider only (`provider_id`), and with `detail=choice` what a picker
+/// draws. The declarations of each model (native tools, request options, what the endpoint offers, option schemas) belong to the
+/// model once chosen and the arrangements to the agent once chosen: only the agent the defaults name keeps its arrangements.
+fn narrow_providers(
+    providers: &mut Vec<BindingProvider>,
+    query: &NodeBindingOptionsGetQuery,
+    defaults: &BindingDefaults,
+) -> ApiResult<()> {
+    let choice = match query.detail.as_deref() {
+        None | Some("full") => false,
+        Some("choice") => true,
+        Some(_) => return Err(ApiError::invalid("detail", "is `full` or `choice`")),
+    };
+    if let Some(only) = query.provider_id {
+        providers.retain(|provider| provider.provider.id == only);
+    }
+    if choice {
+        for provider in providers.iter_mut() {
+            for model in &mut provider.models {
+                model.option_constraints.clear();
+                model.parameters.native_tools.clear();
+                model.parameters.request_options = None;
+                model.parameters.offered = None;
+            }
+            let chosen_provider = Some(provider.provider.id) == defaults.provider_id;
+            for agent in &mut provider.agents {
+                if !(chosen_provider && Some(agent.agent.id) == defaults.agent_id) {
+                    agent.arrangements.clear();
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn render_selected(
     ctx: &Ctx,
     conn: &mut Conn,
@@ -159,6 +194,7 @@ async fn render_selected(
             }
         }
     }
+    narrow_providers(&mut providers, &value.query, &defaults)?;
     let mut environments = environments_from(
         conn,
         principal,

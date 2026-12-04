@@ -4,13 +4,13 @@
  * the dialog never appends permissions to an already issued command.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { LoaderCircle } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 
 import { createHostToken, createMachineToken, hostKey, machineEnrollmentInfoQuery, machineKey } from '@/api/resources';
-import { enrollmentProgressQuery } from '@/api/enrollment';
+import { ENROLLMENT_READ_AGAIN_MS, enrollmentProgressQuery } from '@/api/enrollment';
 import { InstallationGateway } from '@/features/gateways/InstallationGateway';
 import { applyRow } from '@/api/cache';
 import { onUserEvent } from '@/realtime/stores/user';
@@ -20,7 +20,11 @@ import { TaskGuideLink } from '@/features/help/TaskGuideLink';
 import { HomePicker,useHomeChoices } from '@/features/resources/HomePicker';
 import { NewAccess } from '@/features/resources/NewAccess';
 import { CONNECTOR_ROLES, EnrollmentRoles, type ConnectorRole } from '@/features/resources/machines/EnrollmentRoles';
-import { RegisterInstalledSignInDialog } from '@/features/resources/machines/RegisterAgent';
+import { defaultFolder, useFirstEnvironment } from '@/features/resources/machines/FirstFolder';
+import { useNewThreadPlace } from '@/features/resources/machines/useNewThreadPlace';
+import { openNodeDialog } from '@/features/navigation/NodeDialogs';
+import { FirstProgramsLines, useFirstPrograms } from '@/features/resources/machines/FirstPrograms';
+import { Hint } from '@/features/help/Hint';
 import { OS_NAMES } from '@/features/resources/machines/facts';
 import { newActKey } from '@/lib/requests';
 import { MINUTE_MS, useNow } from '@/lib/time';
@@ -49,15 +53,31 @@ function installerWord(value: string, os: MachineOs): string {
 }
 
 /** Commands already contain the exact choices authenticated by their token. */
-export interface InstallOptions {foreground:boolean;instance:string;node:boolean;gateway?:string;name?:string}
+export interface InstallOptions {foreground:boolean;instance:string;node:boolean;gateway?:string;name?:string;folder?:string;programs?:boolean}
+
+/** The connector's data directory as the installer places it, as one word of the system's shell. */
+function dataDirectory(os: MachineOs, options: Pick<InstallOptions, 'instance'>): string {
+  const instance=/^[a-zA-Z0-9_-]+$/u.test(options.instance)?options.instance:'';
+  const root=os==='macos'?'$HOME/Library/Application Support/Orch/connector':'${XDG_DATA_HOME:-$HOME/.local/share}/orch-connector';
+  return os==='windows'?`(Join-Path $env:LOCALAPPDATA 'Orch/connector${instance===''?'':`/instances/${instance}`}')`
+    :'"'+root+(instance===''?'':'/instances/'+instance)+'"';
+}
+
+/** What starts an installed and enrolled connector (or Node) in the foreground: the installer's own last line when it placed
+ * no service, and the end of the install command when Foreground is chosen. */
+export function startCommand(os: MachineOs, options: Pick<InstallOptions, 'instance' | 'node'>): string {
+  if (options.node) return '/usr/local/bin/orch-node --config /etc/orch/orch.toml run';
+  const data = dataDirectory(os, options);
+  return os === 'windows' ? `& (Join-Path $env:LOCALAPPDATA 'Orch/orch-connector.exe') --data-dir ${data} run`
+    : `"$HOME/.local/bin/orch-connector" --data-dir ${data} run`;
+}
+
 export function commandFor(token: EnrollmentToken, os: MachineOs,options?:InstallOptions): string {
   let command=token.commands[os];
   if(options===undefined) return command;
   if(options.node && os!=='linux') return command;
   const instance=/^[a-zA-Z0-9_-]+$/u.test(options.instance)?options.instance:'';
-  const root=os==='macos'?'$HOME/Library/Application Support/Orch/connector':'${XDG_DATA_HOME:-$HOME/.local/share}/orch-connector';
-  const data=os==='windows'?`(Join-Path $env:LOCALAPPDATA 'Orch/connector${instance===''?'':`/instances/${instance}`}')`
-    :'"'+root+(instance===''?'':'/instances/'+instance)+'"';
+  const data=dataDirectory(os, options);
   if(options.foreground) command+=os==='windows'?' -NoService':' --no-service';
   if(!options.node && instance!=='') command+=(os==='windows'?' -DataDir ':' --data-dir ')+data;
   if(options.gateway!==undefined) {
@@ -71,13 +91,14 @@ export function commandFor(token: EnrollmentToken, os: MachineOs,options?:Instal
     const quoted = installerWord(name, os);
     command += (os === 'windows' ? ' -Name ' : ' --name ') + quoted;
   }
+  // The folder to work in is made and offered as the machine's directory for environments by the installer itself.
+  const folder = options.folder?.trim() ?? '';
+  if (!options.node && folder !== '') command += (os === 'windows' ? ' -Folder ' : ' --folder ') + installerWord(folder, os);
+  // The installer lists the agent programs it finds on that computer in the machine's own limits.
+  if (!options.node && options.programs===true) command += os === 'windows' ? ' -Programs found' : ' --programs found';
   // --no-service remains an install-only switch for scripts. The screen's Foreground choice
   // completes the workflow in this same command, without requiring a second manual step.
-  if(options.foreground) {
-    if(options.node) command+=' && /usr/local/bin/orch-node --config /etc/orch/orch.toml run';
-    else if(os==='windows') command+=`; if ($?) { & (Join-Path $env:LOCALAPPDATA 'Orch/orch-connector.exe') --data-dir ${data} run }`;
-    else command+=' && "$HOME/.local/bin/orch-connector" --data-dir '+data+' run';
-  }
+  if(options.foreground) command+=os==='windows' && !options.node?`; if ($?) { ${startCommand(os, options)} }`:` && ${startCommand(os, options)}`;
   return command;
 }
 
@@ -98,21 +119,26 @@ export function AddMachineDialog({ onClose,initialKind='connector' }: { onClose:
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const opened = useRef(false);
+  const left = useRef(false);
   const now = useNow();
   const [name, setName] = useState('');
-  const [roles, setRoles] = useState<ConnectorRole[]>(['environment', 'agent']);
+  const [roles, setRoles] = useState<ConnectorRole[]>(['environment', 'agent', 'provider']);
   const [delegated, setDelegated] = useState<ConnectorRole[]>([]);
   const [node, setNode] = useState(initialKind==='node');
-  const [purpose,setPurpose]=useState<'machine'|'subscription'>('machine');
+  // Whether the installer lists the agent programs it finds there; on wherever the machine offers the agent role.
+  const [programsChoice,setProgramsChoice]=useState(true);
   const [nodeDelegated, setNodeDelegated] = useState(false);
   const [dedicated, setDedicated] = useState(false);
   const [home, setHome] = useState('');
   const [access,setAccess]=useState<NewResourceAccess>('defaults');
-  const homeName=useHomeChoices(home).choices.find((choice)=>choice.id===home)?.label ?? '';
+  const homeChoices=useHomeChoices(home).choices;
+  const homeName=homeChoices.find((choice)=>choice.id===home)?.label ?? '';
   const [os, setOs] = useState<MachineOs>(() => guessOs(typeof navigator === 'undefined' ? '' : navigator.userAgent));
   const [foreground,setForeground]=useState(false);
   const [instance,setInstance]=useState('');
   const [gateway,setGateway]=useState('automatic');
+  // What is typed there; until something is, the machine's own way of writing its home.
+  const [typedFolder,setTypedFolder]=useState<string|null>(null);
   const info=useQuery(machineEnrollmentInfoQuery);
   const instanceValid=node || instance==='' || /^[a-zA-Z0-9_-]+$/u.test(instance);
   const chosenName = name.trim();
@@ -122,10 +148,7 @@ export function AddMachineDialog({ onClose,initialKind='connector' }: { onClose:
         delegate: CONNECTOR_ROLES.filter((role) => roles.includes(role) && delegated.includes(role)), dedicated },
   [node, chosenName, home, access, nodeDelegated, roles, delegated, dedicated]);
   const stamp = JSON.stringify(selection);
-  const subscriptionIssue = selection.kind !== 'connector' || purpose !== 'subscription' ? null
-    : !selection.roles.includes('provider') ? t('machineSignup.providerNeeded')
-      : !selection.roles.includes('agent') ? t('machineSignup.agentNeeded') : null;
-  const valid = selection.kind === 'node' ? selection.home !== '' : selection.roles.length > 0 && subscriptionIssue === null;
+  const valid = selection.kind === 'node' ? selection.home !== '' : selection.roles.length > 0;
 
   const make = useMutation({
     gcTime:0,
@@ -165,40 +188,67 @@ export function AddMachineDialog({ onClose,initialKind='connector' }: { onClose:
   const expired = expiresAt !== null && expiresAt <= now;
   const arrived = host ?? machine;
   const connected = host?.machine.online ?? machine?.online ?? false;
-  const registering=purpose==='subscription' && machine?.online===true?machine.id:null;
   const minutesLeft = expiresAt === null || expiresAt <= now ? 0 : Math.max(1, Math.floor((expiresAt - now) / MINUTE_MS));
   const failure = make.isError && JSON.stringify(make.variables) === stamp ? make.error : undefined;
-
+  // Until its machine is online the dialog reads its progress again a few seconds apart, on a clock of its own: the one
+  // live notice can be lost (see ENROLLMENT_READ_AGAIN_MS), and a query's own interval starts over at every change of the
+  // progress, each row of the machine it follows included, so it could put the read off for as long as they keep coming.
   useEffect(() => {
-    if (arrived === undefined || !connected || opened.current) return;
-    opened.current = true;
-    if (host !== undefined) queryClient.setQueryData(hostKey(host.id), host);
-    else if (machine !== undefined) queryClient.setQueryData(machineKey(machine.id), machine);
-    toast({ tone: 'success', title: t(host === undefined ? 'machines.add.connected' : 'hosts.add.connected') });
-    if(machine!==undefined && purpose==='subscription')return;
+    if (receipt === undefined || connected || expired) return;
+    const timer = setInterval(() => { void refetchProgress({ cancelRefetch: false }); }, ENROLLMENT_READ_AGAIN_MS);
+    return () => clearInterval(timer);
+  }, [receipt, connected, expired, refetchProgress]);
+
+  const folder = node || !roles.includes('environment') ? '' : (typedFolder ?? defaultFolder(os)).trim();
+  // The first environment is made for a person who connects a machine to work on, in the folder they named.
+  const firstWanted = made?.kind === 'connector' && folder !== '' && machine !== undefined;
+  const first = useFirstEnvironment(machine?.id, connected, folder, firstWanted);
+  const environmentShown = firstWanted && !first.missing;
+  // Its agent programs, as the installer listed them: a profile for each, and the sign-in on the person's press.
+  const programs = !node && roles.includes('agent') && programsChoice;
+  const programsWanted = made?.kind === 'connector' && programs && machine !== undefined;
+  const firstPrograms = useFirstPrograms(machine?.id, connected, programsWanted, home !== '' ? home : homeChoices.find((choice) => choice.personal)?.id ?? '');
+  const stays = environmentShown || programsWanted;
+  const firstProgram = firstPrograms.programs.find((one) => one.agent !== null);
+  const place = useNewThreadPlace(first.environmentId !== null);
+  useEffect(() => {
+    if (arrived === undefined || !connected || left.current) return;
+    if (!opened.current) {
+      opened.current = true;
+      if (host !== undefined) queryClient.setQueryData(hostKey(host.id), host);
+      else if (machine !== undefined) queryClient.setQueryData(machineKey(machine.id), machine);
+      toast({ tone: 'success', title: t(host === undefined ? 'machines.add.connected' : 'hosts.add.connected') });
+    }
+    // A machine that was given a folder to work in stays in view until its first environment is there or cannot be made.
+    if (stays) return;
+    left.current = true;
     onClose();
     if (host !== undefined) void navigate({ to: '/resources/hosts/$id', params: { id: host.id } });
     else if (machine !== undefined) void navigate({ to: '/resources/machines/$id', params: { id: machine.id },
       ...(machine.roles.includes('agent') ? { search: { tab: 'programs' } } : {}) });
-  }, [arrived, connected, host, machine, navigate, onClose, queryClient, t, purpose]);
+  }, [arrived, connected, host, machine, navigate, onClose, queryClient, t, stays]);
 
   const mayShow=info.data?.secure===true && !info.isError && valid && instanceValid;
-  const install={foreground,instance,node,gateway,name};
+  const install={foreground,instance,node,gateway,name,folder,programs};
   const directory=node?'/var/lib/orch-node':os==='windows'?'%LOCALAPPDATA%\\Orch\\connector':os==='macos'?'~/Library/Application Support/Orch/connector':'~/.local/share/orch-connector';
   const data=instance!=='' && !node?`${directory}/instances/${instance}`:directory;
   const bin=os==='windows'?'%LOCALAPPDATA%\\Orch':'~/.local/bin';
   // Keep the act that opened the dialog; role choices change the installer, not its name.
   const title = t(initialKind === 'node' ? 'hosts.add.title' : 'machines.add.title');
-  if(registering!==null)return <RegisterInstalledSignInDialog machineId={registering} initialHome={home} onClose={()=>{onClose();void navigate({to:'/resources/machines/$id',params:{id:registering}});}}
-    onDone={(_agent,provider)=>{onClose();void navigate({to:'/resources/providers/$id',params:{id:provider.id}});}}/>;
   return <Dialog open onOpenChange={(next) => !next && !make.isPending && onClose()} size="lg"
     title={title}
     footer={<><TaskGuideLink guide="connect-a-machine" heading={t('machineInstallation.connectHeading')} /><Button variant="secondary" onClick={onClose}>
       {t('common.close')}
-    </Button>{arrived===undefined && (made===undefined || expired) && <Button action="show" variant="primary" pending={make.isPending} disabled={!mayShow} onClick={()=>mutate(selection)}>{t('machineInstallation.showCommand')}</Button>}</>}>
+    </Button>{first.environmentId!==null && place!==null && <Button variant="primary" onClick={()=>{ onClose(); openNodeDialog({ type: 'new-thread', parent: place, environment: first.environmentId ?? '',
+      ...(firstProgram?.agent?.id === undefined ? {} : { agent: firstProgram.agent.id }),
+      ...(firstProgram?.provider?.status === 'ready' ? { provider: firstProgram.provider.id } : {}) }); }}>{t('machines.add.newThreadHere')}</Button>}{arrived===undefined && (made===undefined || expired) && <Button action="show" variant="primary" pending={make.isPending} disabled={!mayShow} onClick={()=>mutate(selection)}>{t('machineInstallation.showCommand')}</Button>}</>}>
     <div className="flex flex-col gap-4 py-2" data-tutorial-target="machine-enrollment">
       {arrived === undefined && <Input label={t('resources.edit.name')} optional placeholder={t('machines.add.nameDefault')} value={name} disabled={make.isPending}
         onChange={(event) => setName(event.target.value)} autoComplete="off" />}
+      {arrived === undefined && !node && roles.includes('environment') && <Input label={t('machines.add.folder')} hint={t('machines.add.folderHint')}
+        value={typedFolder ?? defaultFolder(os)} onChange={(event) => setTypedFolder(event.target.value)} autoComplete="off" spellCheck={false} />}
+      {arrived === undefined && !node && roles.includes('agent') && <Switch name={t('machines.add.programs')} help={<Hint id="machine-programs" />}
+        checked={programsChoice} onCheckedChange={setProgramsChoice} />}
       {info.isPending && <SkeletonRows read={info} rows={1}/>}
       {info.isError && <ErrorState compact error={info.error} retrying={info.isRefetching} onRetry={()=>void info.refetch()}/>}
       {progress.isError && <ErrorState compact error={progress.error} retrying={progress.isRefetching} onRetry={()=>void progress.refetch()}/>}
@@ -212,12 +262,6 @@ export function AddMachineDialog({ onClose,initialKind='connector' }: { onClose:
         <p role="status" className="flex items-center gap-2 text-sm text-text-muted"><LoaderCircle className="animate-spin" aria-hidden/>{t('machines.add.waiting')}</p>
       </>}
       {arrived === undefined && <>
-        {!node && <Select label={t('machineSignup.purpose')} value={purpose} onValueChange={(value)=>{
-          const next=value==='subscription'?'subscription':'machine';setPurpose(next);
-          if(next==='subscription'){setRoles(['environment','agent','provider']);setDelegated(['agent']);}
-          else {setRoles(['environment','agent']);setDelegated([]);}
-        }} options={[{value:'machine',label:t('machineSignup.connect')},{value:'subscription',label:t('machineSignup.useInstalled')}]}/>}
-
         <p className="text-sm wrap-anywhere text-text-muted">{t(node?'machineInstallation.nodeSummary':'machineInstallation.connectorSummary',{data,bin})}</p>
         <Select label={t('machineInstallation.runMode')} value={foreground?'foreground':'service'} onValueChange={(value)=>setForeground(value==='foreground')}
           options={[{value:'service',name:t(node?'machineInstallation.systemService.name':'machineInstallation.userService.name'),description:t(node?'machineInstallation.systemService.description':'machineInstallation.userService.description')},
@@ -240,10 +284,26 @@ export function AddMachineDialog({ onClose,initialKind='connector' }: { onClose:
           description={t('machines.policy.fullControlDescription')}
           checked={dedicated} onCheckedChange={setDedicated} />}
       </>}
-      {!valid && <p className="text-sm text-text-muted">{subscriptionIssue ?? t(node?'machines.add.chooseHome':'machines.add.chooseRole')}</p>}
+      {!valid && <p className="text-sm text-text-muted">{t(node?'machines.add.chooseHome':'machines.add.chooseRole')}</p>}
+      {machine !== undefined && connected && environmentShown && <FirstEnvironmentLine machineId={machine.id} machineName={machine.name} folder={folder} first={first} />}
+      {machine !== undefined && connected && programsWanted && <FirstProgramsLines machineName={machine.name} first={firstPrograms} />}
       {arrived !== undefined && !connected && <InlineAlert tone="info" title={t('machines.add.arrived', { name: arrived.name })}>
         {t('machines.add.waiting')}
+        {/* A service starts it by itself; where the installer could place none, it says to start it, and so does this. */}
+        {!foreground && <span className="mt-2 flex flex-col gap-1">{t('machines.add.startIt')}
+          <CommandBox command={startCommand(node ? 'linux' : os, install)} label={t('machines.add.copy')} /></span>}
       </InlineAlert>}
     </div>
   </Dialog>;
+}
+
+/** What became of the machine's first environment, in one line: waiting for the folder, being registered, ready, or refused and why. */
+function FirstEnvironmentLine({ machineId, machineName, folder, first }: { machineId: string; machineName: string; folder: string; first: ReturnType<typeof useFirstEnvironment> }) {
+  const { t } = useTranslation();
+  if (first.environmentId !== null) return <InlineAlert tone="success"><span role="status"><Trans i18nKey="machines.add.folderReady" values={{ name: first.name }}
+    components={{ env: <Link to="/resources/environments/$id" params={{ id: first.environmentId }} className="font-medium text-accent-text hover:underline" /> }} /></span></InlineAlert>;
+  if (first.error !== null && first.error !== undefined) return <ErrorAlert error={first.error}
+    action={<Link to="/resources/machines/$id" params={{ id: machineId }} className="text-sm text-accent-text hover:underline">{t('machines.add.open', { name: machineName })}</Link>} />;
+  return <p role="status" className="flex items-center gap-2 text-sm text-text-muted"><LoaderCircle className="animate-spin" aria-hidden />
+    {first.checking ? t('machines.add.folderChecking') : t('machines.add.folderRegistering', { folder })}</p>;
 }
