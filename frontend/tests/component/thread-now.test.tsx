@@ -59,10 +59,10 @@ const line = () => screen.getByRole('status');
 
 it('streams the answer without redrawing the approval state and file counts', () => {
   vi.useFakeTimers();
-  const { id, current, thread } = running((turnId) => [agentMessage('answer', '', { turn: turnId, status: 'in_progress' })]);
+  const { id, thread } = running((turnId) => [agentMessage('answer', '', { turn: turnId, status: 'in_progress' })]);
   const commits = vi.fn();
   show(<Profiler id="turn-facts" onRender={commits}><StateFact thread={thread} compact />
-    <ChangesButton threadId={id} turnId={current.id} onOpen={() => undefined} /><PinnedApprovals threadId={id} /></Profiler>);
+    <ChangesButton threadId={id} onOpen={() => undefined} /><PinnedApprovals threadId={id} /></Profiler>);
   commits.mockClear();
   act(() => {
     threadWriter.delta(id, { item_id: 'answer', field: 'text', offset: 0, len: 4, data: 'text' });
