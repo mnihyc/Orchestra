@@ -1,0 +1,4 @@
+test -p orch-adapter-codex --test approvals --test interface --test upgrade_tolerance --test real_corrections
+test -p orch-adapter-claude-code --test managed_readback --test upgrade_tolerance
+test -p orch-adapter-fake --test harness
+fmt
