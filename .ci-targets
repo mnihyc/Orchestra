@@ -1,0 +1,12 @@
+web typecheck
+web lint
+web test
+web-e2e tests/e2e/machine-doors.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/machine-first-programs.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/resources-expected.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/inspector.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/retry-files.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/undo-done.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/files.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/terminal-ticket-creation.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/craft.spec.ts --retries=0 --reporter=line

@@ -21,7 +21,7 @@ import { UserChip } from '@/ui/UserChip';
 import { ResourceHint, ResourceName } from '@/features/resource-facts/ResourceFacts';
 import { Badge } from '@/ui/Badge';
 import { ConfigurationFacts } from './ConfigurationFacts';
-import { isolationToolWords } from '@/features/resources/executorNames';
+import { isolationToolWords, leavesCredential } from '@/features/resources/executorNames';
 
 export function EnvironmentChip({ thread }: { thread: Thread }) {
   const { t } = useTranslation();
@@ -53,7 +53,7 @@ export function IsolationBadge({ thread }: { thread: Thread }) {
   const isolation = binding.isolation;
   const tools = isolationToolWords(isolation, t, i18n.resolvedLanguage ?? i18n.language, binding.agent.name);
   const noShared = !isolation.orch_tools.offered;
-  const warn = ['credential_shared', 'handed_over', 'together'].includes(isolation.type) || noShared;
+  const warn = leavesCredential(isolation.type) || noShared;
   const reason = isolation.orch_tools.reason;
   const why = [
     isolation.harness_runs_in === 'provider' ? t('thread.isolation.harnessProvider') : t('thread.isolation.harnessEnvironment'),

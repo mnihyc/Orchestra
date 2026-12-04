@@ -162,7 +162,7 @@ function whyReadOnly(
 ): ReadOnlyReason | null {
   if (!mayManage) return { kind: 'permission' };
   if (isAway(environment)) return { kind: 'offline', environment: environmentName, asOf };
-  if (environment !== undefined && !environment.remote_write) return { kind: 'no_writes', machine: environment.machine?.name ?? null };
+  if (environment !== undefined && !environment.remote_write) return { kind: 'no_writes', machine: environment.machine?.name ?? null, environment };
   if (!viewer.edits || !isText) return { kind: 'viewer' };
   return null;
 }
