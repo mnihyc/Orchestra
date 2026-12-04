@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { begin, MAIN, showView } from './inspector-support';
-import { signIn } from './support';
+import { changeReads, readChange, signIn } from './support';
 
 for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) for (const width of [400, 1440]) {
   test(`native image eligibility stays a supplied fact ${locale}/${theme}/${width}`, async ({ page }, info) => {
@@ -15,16 +15,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const capabilities = () => [{ capability: 'image_generation', title: 'Image generation', program_default: true, provider: null, prices: {},
       reason: allowed ? null : 'program_support_not_applicable', detail: allowed ? null : 'native_image_sign_in_required',
       route_view: allowed ? { kind: 'native-program', id: 'image_generation.program', disable_native: false, orch_tool: null } : null }];
-    await page.route(`**/api/v1/threads/${MAIN}/parameters`, async (route) => {
-      const response = await route.fetch();
-      const original = await response.json() as Record<string, unknown>;
-      await route.fulfill({ response, json: { ...original, capabilities: capabilities() } });
-    });
-    await page.route(`**/api/v1/threads/${MAIN}/opening*`, async (route) => {
-      const response = await route.fetch();
-      const original = await response.json() as { parameters: Record<string, unknown> | null };
-      await route.fulfill({ response, json: { ...original, parameters: original.parameters === null ? null : { ...original.parameters, capabilities: capabilities() } } });
-    });
+    // The thread's parameters and opening, asked by themselves or as lines of the page's one opening request.
+    await changeReads(page, [
+      readChange<Record<string, unknown>>(new RegExp(`^/threads/${MAIN}/parameters$`), (original) => ({ ...original, capabilities: capabilities() })),
+      readChange<{ parameters: Record<string, unknown> | null }>(new RegExp(`^/threads/${MAIN}/opening$`), (original) => ({ ...original, parameters: original.parameters === null ? null : { ...original.parameters, capabilities: capabilities() } })),
+    ]);
     await signIn(page);
     if (locale === 'zh-CN') {
       await page.goto('/settings/interface');

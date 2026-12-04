@@ -1,0 +1,4 @@
+test -p orch-api-core --test threads_drive
+test -p orch-api-core --test threads_settings
+test -p orch-api-core --test kfix_settings
+test -p orch-api-core --test thread_access
