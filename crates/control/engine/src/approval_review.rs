@@ -128,14 +128,10 @@ impl Engine {
                         } else {
                             Requirement::AutoCheck
                         }),
-                        // Without a build host online the check cannot run: the choice leads to the hosts instead.
                         check: descriptor
                             .approval_auto
                             .as_ref()
-                            .filter(|proof| {
-                                proof.check_available
-                                    && !matches!(proof.state, State::Passed | State::NeedsHost)
-                            })
+                            .filter(|proof| proof.check_available && proof.state != State::Passed)
                             .and_then(|proof| {
                                 Some(ApprovalCheckTarget {
                                     machine_id: proof.machine_id?,

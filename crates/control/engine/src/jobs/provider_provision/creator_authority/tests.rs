@@ -26,35 +26,6 @@ use serde_json::json;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[tokio::test]
-async fn a_provider_with_no_enabled_pool_member_reports_no_host_and_allocates_nothing() -> TestResult
-{
-    let s = Fixture::pooled().await?;
-    let pool = s.pool.ok_or("host pool absent")?;
-    let removed = sqlx::query("UPDATE pool_members SET enabled=false WHERE pool_id=$1")
-        .bind(pool)
-        .execute(s.world.pool.pool())
-        .await?;
-    assert_eq!(removed.rows_affected(), 1);
-    let provision = ProviderProvision::of(s.engine.clone(), &s.job.row().await?);
-    let Err(Stop::Failed(reason)) = provision.schedule(&s.job).await else {
-        return Err("an empty pool must stop the provider's placement".into());
-    };
-    assert_eq!(reason.code, "no_host");
-    let mut conn = s.world.pool.acquire().await?;
-    assert!(
-        provider_rows::live_runtime(&mut conn, s.world.provider)
-            .await?
-            .is_none()
-    );
-    let choices: i64 = sqlx::query_scalar("SELECT count(*) FROM pool_choices WHERE id=$1")
-        .bind(s.job.id())
-        .fetch_one(&mut *conn)
-        .await?;
-    assert_eq!(choices, 0);
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_provider_host_pool_keeps_one_choice_and_one_unit_across_replayed_scheduling_and_current_use_checks()
 -> TestResult {
     let mut s = Fixture::pooled().await?;

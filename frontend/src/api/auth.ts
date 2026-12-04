@@ -4,7 +4,6 @@
  * are. An answer that signs somebody in is taken as the session of this page here, so that no screen
  * can forget to.
  */
-import { expectSignInLanding } from '@/api/landingOpening';
 import { QueryObserver, queryOptions } from '@tanstack/react-query';
 
 import { accepted, api, client, done, ok, repeatable } from '@/api/client';
@@ -132,10 +131,7 @@ export async function setUp(body: SetupCreateBody, key = newActKey()): Promise<S
 
 /** Signs in with one proof, or with two for somebody who has a second step. */
 export async function signIn(body: AuthLoginBody, humanCheck?: string | null): Promise<AuthResult> {
-  const result = await ok(api.POST('/auth/login', { body, ...checked(humanCheck) }));
-  const onward = new URLSearchParams(location.search).get('redirect');
-  if (/^\/login\/?$/.test(location.pathname) && (onward === null || onward === '/')) expectSignInLanding(result.user.id);
-  return adopt(result);
+  return adopt(await ok(api.POST('/auth/login', { body, ...checked(humanCheck) })));
 }
 
 /**

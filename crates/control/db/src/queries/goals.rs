@@ -149,15 +149,6 @@ pub async fn live(conn: &mut Conn, thread: Id) -> Result<Option<GoalRow>, DbErro
 
 /// The goal a thread shows: the one under way, else the latest ended goal unless it was cleared.
 pub async fn current(conn: &mut Conn, thread: Id) -> Result<Option<GoalRow>, DbError> {
-    if super::read_facts::with_opening(conn, |facts| {
-        facts
-            .details
-            .as_ref()
-            .is_some_and(|row| row.node_id == thread && !row.has_goals)
-    }) == Some(true)
-    {
-        return Ok(None);
-    }
     Ok(current_of(conn, &[thread]).await?.pop())
 }
 

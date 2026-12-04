@@ -50,14 +50,11 @@ it('keeps a refused saved storage scope intact while reporting the current defau
   } finally { view.unmount(); localStorage.removeItem(key); client.session.setState(before); }
 });
 
-for(const locale of ['en','zh-CN'] as const) for(const theme of ['light','dark'] as const) it.each<{ kinds: StorageKind[] }>([
-  { kinds: ['volume', 'unit', 'network'] },
-  { kinds: ['image', 'build'] },
-  { kinds: ['tool_version', 'kept_layer'] },
-])(`names and copies $kinds without changing cleanup selection in ${locale}/${theme}`,async({kinds})=>{
+for(const locale of ['en','zh-CN'] as const) for(const theme of ['light','dark'] as const) it(`names native inventory by kind and copies its exact handle without changing cleanup selection in ${locale}/${theme}`,async()=>{
   await setLocale(locale);document.documentElement.setAttribute('data-theme',theme);
   const report=storageReport(),base=report.items[0];
   if(base===undefined)throw new Error('The fixture has a native inventory record.');
+  const kinds:StorageKind[]=['volume','unit','network','image','build','tool_version','kept_layer'];
   report.items=kinds.map((kind,index)=>({...base,id:`native-${index}`,kind,name:`orch-${kind}-00000000-0000-4000-8000-000000000001`}));
   read.mockReturnValue(report);
   const user=userEvent.setup(),open=vi.fn();
@@ -137,17 +134,4 @@ it('selection sends only the chosen opaque records to the common cleanup opener'
   await user.click(await screen.findByRole('checkbox',{name:'Select Image'}));
   await user.click(screen.getByRole('button',{name:'Clean up…'}));
   expect(open).toHaveBeenCalledExactlyOnceWith(['image']);
-});
-
-it('finds a late retained record through native text search while keeping its cleanup selection',async()=>{
-  const original=storageReport(),base=original.items.find((row)=>row.name==='Workspace recovery');if(base===undefined)throw new Error('a retained record is present');
-  read.mockImplementation((query)=>({...original,items:query.q?[{...base,id:'late',name:'Late retained work'}]:[base]}));
-  const open=vi.fn(),user=userEvent.setup();show(<Storage search={{}} onSearch={vi.fn()} onCleanup={open}/>);
-  await screen.findByText('Workspace recovery');
-  await user.click(screen.getByRole('checkbox',{name:i18n.t('storage.select',{name:'Workspace recovery'})}));
-  await user.type(screen.getByRole('searchbox'),'Late');
-  await waitFor(()=>expect(read).toHaveBeenLastCalledWith(expect.objectContaining({q:'Late'})));
-  expect(await screen.findByText('Late retained work')).toBeVisible();
-  await user.click(screen.getByRole('button',{name:i18n.t('storage.clean')}));
-  expect(open).toHaveBeenCalledExactlyOnceWith([base.id]);
 });

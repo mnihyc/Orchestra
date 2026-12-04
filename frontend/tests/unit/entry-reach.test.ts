@@ -108,12 +108,6 @@ it.each(['src/shell/Shell.tsx', 'src/features/thread/Thread.tsx'])('shows %s bef
   expect(editors).toEqual([]);
 });
 
-it('draws conversation rows before loading the panel for managing browsers', { timeout: 120_000 }, async () => {
-  const graph = await entryGraph('src/features/timeline/ConversationRow.tsx');
-  const panel = 'features/browser/Browsers.tsx';
-  expect(graph.modules.has(panel), wayTo(graph, panel).join(' -> ')).toBe(false);
-});
-
 it('shows a thread and its limits without loading the form for changing a cap', { timeout: 120_000 }, async () => {
   const graph = await entryGraph('src/features/thread/Thread.tsx');
   const form = 'features/usage/CapDialog.tsx';

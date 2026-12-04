@@ -7,19 +7,17 @@ export async function sessionThreadOpening(world: World, threadId: string, cooki
   const restored = world.restoreSession(cookies, csrf);
   if (restored.body === null) return restored;
   const session = restored.body as AuthResult;
-  const opening = await threadOpeningPart(world, world.browserPerson(`Bearer ${session.access_token}`), threadId, requestId);
-  return { ...restored, body: { session, opening } satisfies AuthThreadOpening };
-}
-
-export async function threadOpeningPart(world: World, reader: Person, threadId: string, requestId: string): Promise<AuthThreadOpening['opening']> {
+  let opening: AuthThreadOpening['opening'];
   try {
-    return { status: 'ready', data: await threadOpening(world, reader, threadId) };
+    const reader = world.browserPerson(`Bearer ${session.access_token}`);
+    opening = { status: 'ready', data: await threadOpening(world, reader, threadId) };
   } catch (error) {
     if (!(error instanceof Refusal) || error.answer.status === 401) throw error;
     const retry = new Headers(error.answer.headers).get('retry-after');
-    return { status: 'failed', problem: { ...error.answer.body as Problem, request_id: requestId },
+    opening = { status: 'failed', problem: { ...error.answer.body as Problem, request_id: requestId },
       retry_after: retry !== null && /^\d+$/.test(retry) ? Number(retry) : null };
   }
+  return { ...restored, body: { session, opening } satisfies AuthThreadOpening };
 }
 
 export async function threadOpening(world: World, person: Person, threadId: string, limit?: number): Promise<ThreadOpening> {

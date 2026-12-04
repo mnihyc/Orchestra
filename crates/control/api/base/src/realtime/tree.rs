@@ -133,7 +133,6 @@ fn gone(row: &hierarchy::TreeRow, kind: NodeKind) -> TreeNode {
         custom_color: None,
         docs: 0,
         docs_seq: 0,
-        shortcuts: 0,
         archived: false,
         restricted: false,
         deleted: true,
@@ -303,7 +302,6 @@ pub(crate) async fn read(
                 } else {
                     0
                 },
-                shortcuts: row.shortcuts,
                 archived: each.archived,
                 restricted: each.restricted,
                 deleted: false,

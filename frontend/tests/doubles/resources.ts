@@ -1957,7 +1957,6 @@ export class Resources {
         { name: 'OpenAI', note: null, docs_url: null, upstreams: [{ protocol: 'openai-responses', base_url: 'https://api.openai.com/v1', options: {} }], credential_hints: [{ prefix: 'fixture-model-', role: 'model' }, { prefix: 'fixture-admin-', role: 'admin', field: 'admin_key' }] },
         { name: 'Anthropic', note: null, docs_url: null, upstreams: [{ protocol: 'anthropic-messages', base_url: 'https://api.anthropic.com', options: {} }] },
         { name: 'OpenRouter', note: null, docs_url: null, upstreams: [{ protocol: 'openai-chat', base_url: 'https://openrouter.ai/api/v1', options: {} }] },
-        { name: 'Google Gemini', note: null, docs_url: null, upstreams: [{ protocol: 'google-interactions', base_url: 'https://generativelanguage.googleapis.com/v1beta', options: {} }, { protocol: 'openai-chat', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', options: {} }] },
         { name: 'DeepSeek', note: 'Serves both formats on the same key.', docs_url: null, upstreams: [{ protocol: 'openai-responses', base_url: 'https://api.deepseek.com', options: {} }, { protocol: 'anthropic-messages', base_url: 'https://api.deepseek.com/anthropic', options: {} }] },
       ],
       protocols: [
@@ -2960,11 +2959,7 @@ export class Resources {
     }
     if ((found = /^GET \/environments\/([^/]+)\/mcp$/.exec(route))) {
       const record = this.findEnvironment(found[1] ?? '');
-      const reply = this.mcpServers.get(record.id) ?? { next_cursor: null, servers: [], applies: 'next_turn', found: [], import: { allowed: false, reason: 'policy' } };
-      const q = (query.get('q') ?? '').toLowerCase(), part = query.get('collection') === 'found' ? 'found' : 'servers';
-      const rows = part === 'found' ? reply.found.filter((row) => [row.name, row.source, row.directory ?? ''].join(' ').toLowerCase().includes(q)) : reply.servers.filter((row) => row.server.name.toLowerCase().includes(q));
-      const start = Number(query.get('cursor') ?? 0), limit = Number(query.get('limit') ?? 50);
-      return { status: 200, body: { ...reply, [part]: rows.slice(start, start + limit), next_cursor: start + limit < rows.length ? String(start + limit) : null } };
+      return { status: 200, body: this.mcpServers.get(record.id) ?? { servers: [], applies: 'next_turn', found: [], import: { allowed: false, reason: 'policy' } } };
     }
     if ((found = /^POST \/environments\/([^/]+)\/mcp\/servers\/([^/]+)\/restart$/.exec(route))) {
       const record = this.findEnvironment(found[1] ?? '');
@@ -3030,10 +3025,7 @@ export class Resources {
     if ((found = /^GET \/hosts\/([^/]+)\/runtimes$/.exec(route))) {
       const record = this.findHost(found[1] ?? '');
       this.mustManageHost(person, record);
-      const q = (query.get('q') ?? '').toLowerCase();
-      const rows = this.runtimes.filter((runtime) => runtime.host === record.id).map((runtime) => this.runtime(runtime)).filter((runtime) => [runtime.environment?.name ?? '', runtime.provider?.name ?? '', runtime.driver, runtime.state].join(' ').toLowerCase().includes(q));
-      const start = Number(query.get('cursor') ?? 0), limit = Number(query.get('limit') ?? 50);
-      return { status: 200, body: { items: rows.slice(start, start + limit), next_cursor: start + limit < rows.length ? String(start + limit) : null } };
+      return { status: 200, body: this.runtimes.filter((runtime) => runtime.host === record.id).map((runtime) => this.runtime(runtime)) };
     }
     if ((found = /^POST \/hosts\/([^/]+)\/runtimes\/([^/]+)\/stop$/.exec(route))) {
       const record = this.findHost(found[1] ?? '');

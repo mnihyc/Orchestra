@@ -27,7 +27,7 @@ impl GoogleInteractions {
     #[must_use]
     pub fn models_response(&self, names: &[String]) -> Response<Bytes> {
         Response::new(Bytes::from(
-            json!({"models":names.iter().map(|name| json!({"name":format!("models/{}", name.strip_prefix("models/").unwrap_or(name))})).collect::<Vec<_>>()} )
+            json!({"models":names.iter().map(|name| json!({"name":name})).collect::<Vec<_>>()} )
                 .to_string(),
         ))
     }

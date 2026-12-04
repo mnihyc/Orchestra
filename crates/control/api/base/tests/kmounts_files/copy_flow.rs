@@ -171,7 +171,10 @@ async fn start(world: &World, people: &resources::Company, mount: Id, plan: Id) 
             .app
             .call(MountCopyCreate, &[&mount])
             .token(&people.boss.token)
-            .body(&MountCopyCreateBody { preflight_id: plan })
+            .body(&MountCopyCreateBody {
+                preflight_id: plan,
+                notify: Some(true),
+            })
             .send()
             .await
             .ok(),
@@ -188,7 +191,7 @@ async fn notices(world: &World, person: Id) -> Vec<serde_json::Value> {
 }
 
 #[tokio::test]
-async fn a_copy_publishes_only_after_its_native_import_finishes_without_notifying_other_users() {
+async fn a_copy_publishes_only_after_its_native_import_finishes_and_updates_one_notice() {
     let world = World::new().await;
     let (people, mount, source, target) = copy::scene(&world).await;
     name_person(&world, "mount", mount, "mount.manage", people.viewer.id()).await;
@@ -213,7 +216,7 @@ async fn a_copy_publishes_only_after_its_native_import_finishes_without_notifyin
             .unwrap();
     assert_eq!(locations.len(), 1);
     assert_eq!(locations[0].machine_id, source);
-    assert!(notices(&world, people.viewer.id()).await.is_empty());
+    assert_eq!(notices(&world, people.viewer.id()).await.len(), 1);
     peer.import.release();
     let done = deletion::closed(&world, job).await;
     world.app.app.engine.stop();
@@ -233,7 +236,9 @@ async fn a_copy_publishes_only_after_its_native_import_finishes_without_notifyin
     assert!(reader.seen_of(CommandKind::NodeMountImport).is_empty());
     assert_eq!(writer.seen_of(CommandKind::NodeMountImport).len(), 1);
     assert!(writer.seen_of(CommandKind::NodeMountExport).is_empty());
-    assert!(notices(&world, people.viewer.id()).await.is_empty());
+    let notice = notices(&world, people.viewer.id()).await;
+    assert_eq!(notice.len(), 1);
+    assert_eq!(notice[0]["state"], "done");
     assert!(notices(&world, people.boss.id()).await.is_empty());
     let claims: i64 = sqlx::query_scalar("SELECT count(*) FROM mount_copy_claims WHERE job_id=$1")
         .bind(job)
@@ -282,7 +287,9 @@ async fn a_failed_copy_keeps_its_partial_owned_data_when_cleanup_is_refused_and_
     assert!(kept[0].file_count.is_none());
     assert!(kept[0].total_bytes.is_none());
     assert_eq!(writer.seen_of(CommandKind::NodeVolumeRemove).len(), 1);
-    assert!(notices(&world, people.viewer.id()).await.is_empty());
+    let notice = notices(&world, people.viewer.id()).await;
+    assert_eq!(notice.len(), 1);
+    assert_eq!(notice[0]["state"], "failed");
 }
 
 #[tokio::test]

@@ -6,18 +6,16 @@ use orch_types::{Id, Json};
 
 /// Whether a machine owns a stream without considering a particular report's identifiers.
 pub async fn owns(conn: &mut Conn, machine: Id, stream: &Stream) -> Result<bool, DbError> {
-    if !active(conn, machine, true).await? {
+    if !active(conn, machine).await? {
         return Ok(false);
     }
     owns_stream(conn, machine, stream).await
 }
 
-async fn active(conn: &mut Conn, machine: Id, serialize_reports: bool) -> Result<bool, DbError> {
+async fn active(conn: &mut Conn, machine: Id) -> Result<bool, DbError> {
     // Serialize report writers without taking the row lock that native commands use to
     // fence policy changes. Hardware measurements can still commit beside those commands.
-    if serialize_reports {
-        crate::queries::chats::lock_named(conn, &format!("machine.report:{machine}")).await?;
-    }
+    crate::queries::chats::lock_named(conn, &format!("machine.report:{machine}")).await?;
     Ok(sqlx::query_scalar::<_, bool>(
         "SELECT status = 'active' AND deleted_at IS NULL FROM machines WHERE id = $1 FOR KEY SHARE",
     )
@@ -85,13 +83,7 @@ pub async fn accepts(
 ) -> Result<bool, DbError> {
     // A move successor can report before it owns the environment, but revocation/deletion
     // is final for this batch and must not fall through to that narrow move exception.
-    // A load-only batch updates the host at its sample time and advances the node cursor.
-    // It never upgrades the machine pin. Batches that can also change machine facts
-    // still take the writer lock before pinning the machine.
-    let host_load = matches!(stream, Stream::Node)
-        && !reports.is_empty()
-        && reports.iter().all(|(kind, _)| *kind == "node.load");
-    if !active(conn, machine, !host_load).await? {
+    if !active(conn, machine).await? {
         return Ok(false);
     }
     let owns = owns_stream(conn, machine, stream).await?;
@@ -348,56 +340,6 @@ mod tests {
     use orch_testkit::{clock, database::TestDb};
     use orch_types::new_id;
     use serde_json::json;
-
-    #[tokio::test]
-    async fn host_load_can_be_recorded_while_the_machine_is_reporting_its_facts() {
-        let test = TestDb::fresh().await;
-        let mut conn = test.pool.acquire().await.unwrap();
-        let machine = resources::testing::insert_machine(&mut conn, "host", "connected")
-            .await
-            .unwrap();
-        let host = new_id();
-        sqlx::query("INSERT INTO hosts(id,machine_id,name) VALUES($1,$2,'Host')")
-            .bind(host)
-            .bind(machine)
-            .execute(&mut *conn)
-            .await
-            .unwrap();
-        let mut facts = test.pool.begin().await.unwrap();
-        assert!(
-            accepts(
-                &mut facts,
-                machine,
-                &Stream::Machine,
-                &[("machine.facts", &json!({"hostname":"Host"}))]
-            )
-            .await
-            .unwrap()
-        );
-        let mut load = test.pool.begin().await.unwrap();
-        let sample = json!({"running": 1});
-        let batch = [("node.load", &sample)];
-        tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            assert!(
-                accepts(&mut load, machine, &Stream::Node, &batch)
-                    .await
-                    .unwrap()
-            );
-            resources::hosting::record_node_load(&mut load, host, &sample, clock::start())
-                .await
-                .unwrap();
-            load.commit().await.unwrap();
-        })
-        .await
-        .expect("the machine facts transaction can still be open");
-        let recorded: Json = sqlx::query_scalar("SELECT load FROM hosts WHERE id=$1")
-            .bind(host)
-            .fetch_one(&mut *conn)
-            .await
-            .unwrap();
-        assert_eq!(recorded, sample);
-        facts.rollback().await.unwrap();
-    }
 
     #[tokio::test]
     async fn concurrent_streams_finish_their_reports_without_upgrading_shared_machine_locks() {

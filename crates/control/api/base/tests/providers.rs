@@ -2937,34 +2937,6 @@ async fn ordinary_provider_use_does_not_open_relay_and_both_all_purpose_and_rela
 }
 
 #[tokio::test]
-async fn a_provider_stops_even_if_its_optional_notice_audience_has_expired() {
-    let world = world().await;
-    let company = company(&world).await;
-    let provider = make(
-        &world,
-        &company.boss,
-        &api_body("Unavailable audience", company.acme),
-    )
-    .await;
-    let stale = orch_types::new_id();
-    world
-        .app
-        .call(ProviderDisable, &[&provider.base.id])
-        .token(&company.boss.token)
-        .raw_query(&format!("notify=true&notification_review={stale}"))
-        .send()
-        .await
-        .ok();
-    let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM notifications WHERE data->>'operation_kind'='provider_disable'",
-    )
-    .fetch_one(&world.db.pool)
-    .await
-    .unwrap();
-    assert_eq!(count, 0);
-}
-
-#[tokio::test]
 async fn a_provider_pause_or_removal_notifies_each_affected_person_once_only_when_chosen() {
     for (remove, notify) in [
         (false, None),
@@ -2996,7 +2968,6 @@ async fn a_provider_pause_or_removal_notifies_each_affected_person_once_only_whe
         let review = world
             .app
             .call(orch_api_contract::resource_facts::ResourceImpactRead, &[])
-            .query(&serde_json::json!({"operation_notice":true}))
             .token(&c.boss.token)
             .raw_body(&json!({"object":{"kind":"provider","id":provider.base.id},"model_id":null}))
             .send()
@@ -3117,7 +3088,6 @@ async fn a_provider_confirmation_reads_distinct_people_and_its_inherited_notice_
         let read = world
             .app
             .call(orch_api_contract::resource_facts::ResourceImpactRead, &[])
-            .query(&serde_json::json!({"operation_notice":true}))
             .token(&c.boss.token)
             .raw_body(&json!({"object":{"kind":"provider","id":provider.base.id},"model_id":null}))
             .send()
@@ -3251,7 +3221,6 @@ async fn a_model_pause_or_removal_notifies_its_own_threads_once_only_when_explic
         let preview = world
             .app
             .call(ResourceImpactRead, &[])
-            .query(&serde_json::json!({"operation_notice":true}))
             .token(&c.boss.token)
             .body(&target)
             .send()
@@ -3344,7 +3313,6 @@ async fn provider_deletion_tells_its_affected_people_only_when_this_operation_wa
         let plan = world
             .app
             .call(ResourceImpactRead, &[])
-            .query(&serde_json::json!({"operation_notice":true}))
             .token(&company.boss.token)
             .body(&FactTarget {
                 object: ObjectRef {

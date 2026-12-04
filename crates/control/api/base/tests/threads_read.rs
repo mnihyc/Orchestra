@@ -333,13 +333,16 @@ async fn opening_carries_the_native_screen_projections_and_only_the_readers_own_
     scene
         .exchange(id, 0, "First question", "First answer")
         .await;
-    let turn = scene.rig.turn_start(id, 0).await.turn_id;
-    scene.rig.wait_for_terminal_facts(turn, "completed").await;
-    rig::eventually("the native opening has its sent input receipt", || async {
+    // Compare two ordinary requests only once the real startup receipts and terminal
+    // follow-up have committed. Each request still owns an independent coherent cut.
+    rig::eventually("the native opening fixture has finished its recorded work", || async {
         sqlx::query_scalar::<_, bool>("SELECT EXISTS (
-            SELECT 1 FROM model_inputs WHERE node_id=$1 AND turn_id=$2 AND purpose='input' AND state='sent')
-            AND NOT EXISTS (SELECT 1 FROM model_inputs WHERE node_id=$1 AND state='prepared')")
-            .bind(id).bind(turn).fetch_one(scene.rig.db.pool()).await.unwrap()
+            SELECT 1 FROM turns t WHERE t.thread_id=$1 AND t.ordinal=1 AND t.state='completed'
+              AND t.end_work IS NULL AND NOT t.files_end_due
+              AND EXISTS (SELECT 1 FROM model_inputs m WHERE m.node_id=$1 AND m.turn_id=t.id
+                  AND m.purpose='input' AND m.state='sent')
+              AND NOT EXISTS (SELECT 1 FROM model_inputs m WHERE m.node_id=$1 AND m.state='prepared'))")
+            .bind(id).fetch_one(scene.rig.db.pool()).await.unwrap()
     }).await;
     // Turn completion queues the title and tag decision. Finish it here, or wait for
     // the worker that already claimed it, before comparing the two screen projections.
@@ -374,42 +377,20 @@ async fn opening_carries_the_native_screen_projections_and_only_the_readers_own_
         .fetch_one(&mut *same_revision)
         .await
         .unwrap();
-    let native_sync = || async {
-        app.call(ThreadSyncGet, &[&id])
-            .token(&scene.ada.token)
-            .query(&ThreadSyncGetQuery::default())
-            .send()
-            .await
-            .ok()
-    };
-    // Each HTTP read has its own snapshot. Field schedules can change independently
-    // of the thread sequence, so compare the opening between two equal native reads.
-    let (opening, expected_sync) = tokio::time::timeout(rig::PATIENCE, async {
-        let mut before = native_sync().await;
-        loop {
-            let response = app
-                .call(ThreadOpeningGet, &[&id])
-                .token(&scene.ada.token)
-                .query(&ThreadOpeningGetQuery::default())
-                .send()
-                .await;
-            assert_eq!(
-                response
-                    .headers
-                    .get(http::header::CACHE_CONTROL)
-                    .and_then(|header| header.to_str().ok()),
-                Some("no-store")
-            );
-            let opening = response.ok();
-            let after = native_sync().await;
-            if before == after {
-                break (opening, after);
-            }
-            before = after;
-        }
-    })
-    .await
-    .expect("the native sync is stable across an opening of the idle thread");
+    let response = app
+        .call(ThreadOpeningGet, &[&id])
+        .token(&scene.ada.token)
+        .query(&ThreadOpeningGetQuery::default())
+        .send()
+        .await;
+    assert_eq!(
+        response
+            .headers
+            .get(http::header::CACHE_CONTROL)
+            .and_then(|header| header.to_str().ok()),
+        Some("no-store")
+    );
+    let opening = response.ok();
     assert_eq!(opening.sync.seq, opening.sync.thread.seq);
     let wire = serde_json::to_value(&opening).unwrap();
     assert!(wire.get("outline").is_none() && wire.get("settings").is_none());
@@ -441,7 +422,15 @@ async fn opening_carries_the_native_screen_projections_and_only_the_readers_own_
             .iter()
             .all(|segment| segment.seq_updated <= opening.sync.seq)
     );
-    assert_eq!(opening.sync, expected_sync);
+    assert_eq!(
+        opening.sync,
+        app.call(ThreadSyncGet, &[&id])
+            .token(&scene.ada.token)
+            .query(&ThreadSyncGetQuery::default())
+            .send()
+            .await
+            .ok()
+    );
     same_revision.commit().await.unwrap();
     assert_eq!(opening.draft, Some(saved));
     let parameters = app
@@ -1284,10 +1273,23 @@ async fn a_sync_brings_a_client_up_to_date_and_then_tells_only_what_changed() {
     let id = thread.base.id;
     s.exchange(id, 0, "Why does it loop?", "A stale cookie.")
         .await;
-    // Finishing the turn publishes another turn revision before the timeline is quiet.
-    let turn = s.rig.turn_start(id, 0).await.turn_id;
-    s.rig.wait_for_terminal_facts(turn, "completed").await;
-    let call = |since: Option<i64>, projection_revision: Option<i64>, limit: Option<u32>| {
+    // An idle thread can still publish the completed turn's notice and file facts.
+    // Take the baseline after those writes so the next read exercises a quiet cursor.
+    rig::eventually(
+        "the first turn has published its terminal facts",
+        || async {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT end_work IS NULL AND NOT files_end_due AND NOT files_work_pending
+                 FROM turns WHERE thread_id=$1 AND ordinal=1",
+            )
+            .bind(id)
+            .fetch_one(s.rig.db.pool())
+            .await
+            .unwrap()
+        },
+    )
+    .await;
+    let call = |since: Option<i64>, limit: Option<u32>| {
         let call = s
             .rig
             .world
@@ -1296,18 +1298,12 @@ async fn a_sync_brings_a_client_up_to_date_and_then_tells_only_what_changed() {
             .token(&s.ada.token)
             .query(&ThreadSyncGetQuery {
                 since,
-                projection_revision,
                 limit,
                 ..Default::default()
             });
         async move { call.send().await }
     };
-    let first = call(None, None, None).await.ok();
-    let revision = first
-        .projection
-        .as_ref()
-        .expect("the first read identifies its projection")
-        .projection_revision;
+    let first = call(None, None).await.ok();
     assert_eq!(
         said(&first.items),
         ["user: Why does it loop?", "agent: A stale cookie."]
@@ -1326,30 +1322,19 @@ async fn a_sync_brings_a_client_up_to_date_and_then_tells_only_what_changed() {
             .iter()
             .any(|item| item.kind() == ItemKind::Marker)
     );
-    let quiet = call(Some(first.seq), Some(revision), None).await.ok();
-    assert!(
-        quiet.complete,
-        "the cursor still names the first projection"
-    );
-    assert!(
-        quiet.items.is_empty(),
-        "no item changed after the first read"
-    );
-    assert!(
-        quiet.turns.is_empty(),
-        "no turn changed after the first read"
-    );
+    let quiet = call(Some(first.seq), None).await.ok();
+    assert!(quiet.items.is_empty() && quiet.turns.is_empty() && quiet.complete);
     assert_eq!(quiet.since, Some(first.seq));
     s.exchange(id, 1, "And then?", "Clear it.").await;
-    let later = call(Some(first.seq), Some(revision), None).await.ok();
+    let later = call(Some(first.seq), None).await.ok();
     assert_eq!(said(&later.items), ["user: And then?", "agent: Clear it."]);
     assert_eq!(later.turns.len(), 1, "only the turn that changed");
 
     // A limit cuts the items to the latest and says that older ones exist.
-    let cut = call(None, None, Some(2)).await.ok();
+    let cut = call(None, Some(2)).await.ok();
     assert_eq!(cut.items.len(), 2);
     assert!(cut.has_older);
-    let nothing = call(None, None, Some(0)).await.problem();
+    let nothing = call(None, Some(0)).await.problem();
     assert_eq!(nothing.code, ErrorCode::RequestInvalid);
 }
 

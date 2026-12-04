@@ -26,7 +26,6 @@ use orch_agent_contract::login::{
 };
 use orch_plugin_contract::Secret;
 use orch_types::{Clock, Field, FieldType, Json, Time};
-use serde::{Deserialize, Serialize};
 
 use crate::descriptor::{
     FORM_KEY, FORM_LOGIN, FORM_TOKEN, IMPORT_TOKEN_LIFETIME_SECS, METHOD_ASK, METHOD_CODE,
@@ -58,7 +57,7 @@ fn after(time: Time, seconds: i64) -> Time {
 }
 
 /// What the sign-in gave the provider.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SignedIn {
     /// The method.
     pub method: String,
@@ -121,38 +120,7 @@ pub struct Credentials {
     pub turns: u32,
 }
 
-/// The sign-in as the harness keeps it in its home, so that it is there again after a restart, as a real
-/// harness's login is.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct KeptSignin {
-    signed_in: SignedIn,
-    tenant: Option<String>,
-    moved_away: bool,
-}
-
 impl Credentials {
-    /// The credentials of a harness that starts again with the sign-in it kept.
-    #[must_use]
-    pub fn restored(kept: Option<KeptSignin>) -> Self {
-        let mut credentials = Self::default();
-        if let Some(kept) = kept {
-            credentials.signed_in = Some(kept.signed_in);
-            credentials.tenant = kept.tenant;
-            credentials.moved_away = kept.moved_away;
-        }
-        credentials
-    }
-
-    /// What there is to keep of the sign-in now: nothing when signed out.
-    #[must_use]
-    pub fn kept(&self) -> Option<KeptSignin> {
-        self.signed_in.clone().map(|signed_in| KeptSignin {
-            signed_in,
-            tenant: self.tenant.clone(),
-            moved_away: self.moved_away,
-        })
-    }
-
     /// Whether the plan is used up at `now`: it was, and the moment it was told to end has not come.
     #[must_use]
     pub fn used_up(&self, now: Time) -> bool {

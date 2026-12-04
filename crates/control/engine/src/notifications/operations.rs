@@ -430,24 +430,6 @@ pub(crate) async fn operation_job_finished(
     else {
         return Ok(false);
     };
-    // The job result also commits when its optional inbox update is unavailable.
-    use sqlx::Connection;
-    let mut notice = conn.begin().await.map_err(orch_db::DbError::from)?;
-    match finish_notice(&mut notice, id, at).await {
-        Ok(()) => notice.commit().await.map_err(orch_db::DbError::from)?,
-        Err(error) => {
-            notice.rollback().await.map_err(orch_db::DbError::from)?;
-            tracing::warn!(operation = %id, %error, "Could not update the operation notice");
-        }
-    }
-    Ok(true)
-}
-
-async fn finish_notice(
-    conn: &mut Conn,
-    id: Id,
-    at: chrono::DateTime<chrono::Utc>,
-) -> Result<(), EngineError> {
     let value = rows::lock(conn, id).await?.ok_or_else(|| {
         EngineError::unreadable("the operation's accepted notification choice is missing")
     })?;
@@ -457,5 +439,5 @@ async fn finish_notice(
         let failed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE plan->>'notification_operation'=$1 AND state IN ('failed','lost','cancelled'))").bind(operation.id.to_string()).fetch_one(&mut *conn).await.map_err(orch_db::DbError::from)?;
         notify_operation(conn, &operation, if failed { "failed" } else { "done" }, at).await?;
     }
-    Ok(())
+    Ok(true)
 }

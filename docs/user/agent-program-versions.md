@@ -70,7 +70,7 @@ The system sets the policy. An organization can override it, then a project or a
 - The program's own import of history with Codex needs a passing check of that exact build. Without one, the conversation is carried as items.
 - A program older than the oldest build Orch tests does not start. The release notes name that build.
 
-An environment names each program it reports, even when its build has no check in the catalogue. On a connected machine such a program is checked on that machine: **Check** in its row runs the program to read its version and the options its adapter needs, and the row shows what was found (**Checked**, **Failed** with what is missing, or **Could not run check** with the reason) for as long as the program file stays the same. A program built into the connector is checked with the connector. Elsewhere an unknown check says **Check unavailable**, and a program whose name was never declared says **Program name not reported**.
+An environment names each program it reports, even when its build has no check in the catalogue. An unknown check says **Check unavailable**, and a program whose name was never declared says **Program name not reported**.
 
 ## Upgrade or downgrade
 

@@ -21,131 +21,6 @@ heading_id.实时文件读取: live-file-reads
 
 | 参考标识 | 含义 |
 | --- | --- |
-| `option:ThreadOutlineGetQuery.q` | 在原有投影的大纲标题、目标条件或轮次编号中搜索，再填充结果页；保留原有历史归属与冻结文本。 对消息和子代理列表则按完整原文或发送者搜索。 |
-| `option:ThreadOutlineGetQuery.kinds` | 用逗号分隔的大纲种类，在分页前筛选；省略时包含原有的全部种类。 |
-| `option:ThreadHistoryListQuery.q` | 在已投影的会话段代理、提供方名称和编号，或轮次的模型、状态和编号中搜索，再填充结果页。 |
-| `option:ThreadRawListQuery.q` | 在按当前规则遮盖后的协议帧内容中搜索；隐藏的原始秘密不会参与匹配。 |
-| `option:ThreadRawListQuery.direction` | 先按传输方向筛选，再填充匹配的协议帧页。 |
-| `option:ThreadRawListReply.next_before` | 从此原始事件编号向前继续，也适用于没有匹配行的搜索进度页；没有更早页时省略。 |
-| `option:ModelInputListQuery.q` | 在原有来源权限内，对块名称、来源标签和已保存预览先搜索再分页。此查找不搜索尚未打开的完整文本；“阅读完整文本”和复制保留全部字节。 |
-| `option:NotificationListQuery.q` | 对已投影的通知标题、正文及当前可见的地点、人员文字搜索，再填充结果页。按地点分组保留完整分组的已读及撤销计数；续页绑定本次搜索。 |
-| `option:AdminProgramBuildListQuery.q` | 在每个原有构建来源中，先匹配版本、操作系统、架构与生效检查状态的文字，再应用分页数量。 |
-| `option:AdminSearch.buildQ` | 管理页面地址中的构建列表搜索。修改搜索会清除此列表的续页位置；其他程序筛选保持独立。 |
-| `option:StorageQuery.q` | 在原有存储权限与名称投影之后，按可见的记录、原生句柄、地点、主机、所有者及依赖标签搜索，再计算汇总和分页；隐藏的主机名称不会参与匹配。 |
-| `option:StorageQuery.limit` | 每页记录数；默认五十，可传任意正的 u32 数值。工作缓冲不限制完整清单的条目总数。 |
-| `option:StorageQuery.cursor` | 继续读取相同原生筛选下的保留记录。 |
-| `option:PkiInfo.machines_next_cursor` | 在相同管理员、机器名称搜索与固定证书到期窗口内继续读取。报告显示一页机器，同时保留三十天内到期的完整计数。 |
-| `option:HistoryListQuery.q` | 匹配当前获准呈现的历史文本、动作、人员和已披露的线程或路径。在原生投影后、填充结果页前筛选；隐藏的原始详情不会匹配。 使用 upload 时，先匹配文件名及路径再分页，并保留原始不可变的位置。 |
-| `option:HistoryListQuery.kinds` | 环境历史使用原有 HistoryKind 值；节点和其他资源历史使用准确的 AuditKind 分类，包括当前页尚未出现的类型。在限制结果数量与汇总分组前筛选。 |
-| `option:DocumentRelatedListQuery.q` | 在填充排名页之前匹配当前可读条目的名称。保留原有关联分数、原因和可见条件。 |
-| `option:DocumentRelatedListQuery.limit` | 每页条目数，接受任意正 u32；省略时采用场所已有的关联数量默认值。 |
-| `option:DocumentRelatedListQuery.cursor` | 延续同一来源、人员、搜索词和可见排名结果。来源或搜索变更时从头读取。 |
-| `option:DocumentReferencesListQuery.q` | 匹配可读来源或目标名称、上下文及文档中已写出的标签或路径。指定 of 时搜索该来源全部提及的已呈现文本。无权读取的目标名称不会匹配。 |
-| `option:DocumentReferencesListQuery.limit` | 每页来源、目标或指定 of 后匹配的提及数，接受任意正 u32。默认值来自场所已有的链接分页和提及设置。访问检查工作预算耗尽时提供续页，不限制列表总量。 |
-| `option:NodeTagListQuery.q` | 在分页前匹配可见标签名称中的词语，精确名称优先于部分匹配。 |
-| `option:NodeTagListQuery.picker` | 选择器空输入时，优先显示此人最近使用且当前可用的标签定义。其他读取保持原有定义场所顺序。 |
-| `option:NodeTagListQuery.limit` | 每页标签定义数，默认五十，接受任意正 u32。 |
-| `option:NodeTagListQuery.cursor` | 延续同一人员、场所、搜索词和个人顺序。顺序改变时从头读取。 |
-| `option:HolderSearchQuery.picker` | 打开人员或主体选择器时，优先提供此人最近使用的人员和群组；从首个字符搜索，保留原有场所定位语法。 |
-| `option:HolderSearchQuery.kinds` | 逗号分隔的主体类型，原生筛选在填充结果页前执行。省略时包含全部类型。 |
-| `option:HolderSearchQuery.limit` | 每页主体数，默认五十，接受任意正 u32，不限制可发现的人员和群组总数。 |
-| `option:HolderSearchQuery.cursor` | 延续同一人员、来源场所、组织树、主体类型和精确定位搜索。可见来源变更时从头读取。 |
-| `option:HolderSearchReply.next_cursor` | 同一可见来源的原生续页游标，到达末尾时省略。 |
-| `option:SemanticSearchOverview.orgs_next_cursor` | 继续同一管理员和根组织名称搜索。先确定可显示的组织并匹配名称，再分页；仅为本页读取实时索引详情。 |
-| `option:CapabilityListQuery.q` | 在分页前匹配可见定义名称、键或说明中的字面词语。 |
-| `option:CapabilityListQuery.limit` | 每页权限定义默认 50，可设为任意正 u32。 |
-| `option:CapabilityListQuery.cursor` | 继续同一管理员、搜索词和公共别名键选择。 |
-| `option:CapabilityListQuery.aliases` | 以逗号分隔的公共权限项键，对应同时匹配其内置本地化名称或说明的条目。在分页前补充存储文本搜索，不会绕过系统管理员权限。 |
-| `option:MePickerRecentReceipt.count` | 写入回执中的当前系统分组长度。仅写权限的操作不会返回保存的私有历史。 |
-| `option:MePickerRecentReceipt.remembered` | 此次选择已记住时为 true；关闭记忆时为 false。关闭时不记录此次选择，也不删除先前偏好。 |
-| `option:UserSearchQuery.include_external` | 已选组织时，也提供组织外原有的共同组织成员与精确公开身份搜索。默认关闭；分页前仍检查当前组织查看权限和账户范围。 |
-| `option:UserSearchReply.org_member_ids` | include_external 为 true 时，给出本页结果中实际属于所选组织的人员 ID。其他情况省略；选择器不会根据已加载页面猜测访客身份。 |
-| `option:UserSearchQuery.picker` | 选择器从首个字符开始筛选；空输入提供此人最近使用的活跃账户及共同组织的人。指定组织仍会限制成员范围；分页前检查当前账户作用域。 |
-| `option:UserSearchQuery.limit` | 每页人数默认 20，可设为任意正 u32；不限制能找到的总人数。 |
-| `option:UserSearchQuery.cursor` | 继续同一操作者、组织、选择模式及字面搜索。打开时的顺序改变后重新读取。 |
-| `option:MePickerRecentChoice.kind` | 原生资源类型或 model。同一类型的所有页面共用此人的私有历史。 |
-| `option:MePickerRecentChoice.key` | 稳定的不透明选项键；模型选项包含提供者。只记录主动选择，不记录权限或名称。 |
-| `option:MePickerRecents.count` | 每个类型记住并显示的条目数，来自系统设置；零表示不再记住。 |
-| `option:MePickerRecents.choices` | 按类型返回此人最近选择的去重键，一次读取。可用选项仍由当前原生选择器决定。 |
-| `option:PersonalStateKey.picker_recents` | 所有选择器共用的私有服务器偏好。POST /me/picker-recents 原子更新一个类型的选项；向 PUT /me/state/picker_recents 提交空对象可清空。 |
-| `option:NameSearchListQuery.picker` | 选择模式：空输入提供所有当前可见的名称，最近选择排在前面；输入首个字符即可在服务器筛选。 |
-| `option:NameSearchListQuery.cursor` | 继续同一操作者、范围、类型、参与和收藏条件及搜索。最近使用的顺序改变后重新读取。 |
-| `option:NameSearchPage.next_cursor` | 继续读取当前授权名称的下一页；没有更多时省略。 |
-| `option:ProviderModelSuggestionListQuery.refresh` | 为 true 时显式重新读取源；否则分页和搜索使用最近成功读取的目录，尚未读取的源会加载一次。也可使用提供方的“刷新”。 |
-| `option:ProviderModelSuggestionListQuery.q` | 按源建议的可见模型名称搜索，在分页之前匹配。 |
-| `option:ProviderModelSuggestionListQuery.limit` | 本页建议的条目数，默认 50；可继续读取后续各页。 |
-| `option:ProviderModelSuggestionListQuery.cursor` | 同一提供方、搜索词及 unlisted 选择返回的 next_cursor。 |
-| `option:ProviderModelSuggestionListQuery.unlisted` | 为 true 时，在分页之前排除提供方中已保存的模型名称。为 false 或省略时仍可读取完整发现目录。 |
-| `option:AdminRuntimeListQuery.q` | 在分页前按可见的单元、资源或模板名称搜索。 |
-| `option:AdminRuntimeListQuery.limit` | 每页条目数；默认 50，可设为任意正的 u32。 |
-| `option:AdminRuntimeListQuery.cursor` | 继续读取相同主机、类型和名称搜索的结果。 |
-| `option:EverythingListQuery.resource_kind` | 按模板的单元类型、环境的机器或模板来源，或资源池的模型、提供方、环境、主机类型筛选。用 system 选择没有归属位置的代理配置。筛选在名称搜索和分页之前执行。 |
-| `option:NativeSessionListQuery.q` | 在已读取的原生会话目录中，按标题或文件夹中的词搜索，再分页。 |
-| `option:NativeSessionListQuery.limit` | 每页条目数；默认 50，可设为任意正的 u32。 |
-| `option:NativeSessionListQuery.cursor` | 继续读取相同来源和搜索的结果，不能借此选择其他目录。 |
-| `option:NativeSessionListQuery.source` | 第一页返回的来源引用；省略时重新读取原生程序。引用绑定调用者、提供方、配置和凭据代次；过期或来源变化时返回字段错误，界面重新开始这次读取。 |
-| `option:InvitationListQuery.active` | 为 true 时，在分页前排除过期、撤回及用尽的链接；false 或省略时仍可读取有权查看的完整历史。 |
-| `option:InvitationListQuery.q` | 按可见的目标位置、邮箱地址、备注或邀请者中的词搜索。 |
-| `option:InvitationListQuery.limit` | 每页条目数；默认 50，可设为任意正的 u32。 |
-| `option:InvitationListQuery.cursor` | 继续读取相同组织、有效性选择和搜索的结果。 |
-| `option:NotificationChannelListQuery.q` | 分页前按可见的渠道名称或通知器类型搜索。 |
-| `option:NotificationChannelListQuery.limit` | 每页条目数；默认 50，可设为任意正的 u32。 |
-| `option:NotificationChannelListQuery.cursor` | 继续读取相同归属范围和搜索的结果。 |
-| `option:EnvironmentMcpGetQuery.thread_id` | 读取此线程当前环境中原生程序的 MCP 连接观测。调用者还须拥有该线程的查看权限；省略时只显示发现的配置，不借用其他线程的运行状态。 |
-| `option:EnvironmentMcpGetQuery.collection` | 原生目录：默认是 servers 连接，或 found 发现的定义。 |
-| `option:EnvironmentMcpGetQuery.q` | 在选定目录的可见名称、程序或目录路径中搜索词语。 |
-| `option:EnvironmentMcpGetQuery.limit` | 每页条目数；默认 50，可用任意正 u32。 |
-| `option:EnvironmentMcpGetQuery.cursor` | 继续同一环境、线程选择、目录和搜索。 |
-| `option:HostRuntimeListQuery.q` | 在可读的环境或提供者名称、驱动或状态中搜索词语。 |
-| `option:HostRuntimeListQuery.limit` | 每页条目数；默认 50，可用任意正 u32。 |
-| `option:HostRuntimeListQuery.cursor` | 继续同一主机、类型和搜索。 |
-| `option:MachineMountListQuery.collection` | 默认 locations 位置、available 可添加项，或 mount_id 所挂接的 environments。 |
-| `option:MachineMountListQuery.mount_id` | 当 collection=environments 时，选择要读取其挂接环境的已有挂载。 |
-| `option:MachineMountListQuery.q` | 在可见挂载名称、路径或挂接的环境名称中搜索词语。 |
-| `option:MachineMountListQuery.limit` | 每页条目数；默认 50，可用任意正 u32。 |
-| `option:MachineMountListQuery.cursor` | 继续同一机器、集合、挂载和搜索。 |
-| `option:NotificationRouteListQuery.retained` | true 只保留渠道已移除的路由，false 只保留当前路由；省略则列出所有已保存的路由。 |
-| `option:NotificationRouteListQuery.q` | 分页前，在安全的渠道名称、类型或连接标签中搜索词语。 |
-| `option:NotificationRouteListQuery.limit` | 每页条目数；默认 50，可用任意正 u32。 |
-| `option:NotificationRouteListQuery.cursor` | 继续同一用户、保留项选择和搜索。 |
-| `option:NodeChildListQuery.q` | 用原生索引名称匹配，在分页前搜索可见子项名称中的词语。 |
-| `option:NodeDocumentListQuery.q` | 分页前，在可读和仅管理名称两个阶段中搜索可见标题词语。 |
-| `option:InputScheduleListQuery.q` | 分页前搜索可见的计划名称词语。 |
-| `option:InputScheduleListQuery.thread_id` | 仅保留可读目标及代理来源均指向此线程的计划。 |
-| `option:SharedListQuery.q` | 在原生投影后、分页前，匹配可见名称、描述及已披露路径中的词语。 |
-| `option:SharedListQuery.kind` | 仅选择 org、project、topic、thread、document 或 document_container；省略则包含所有类型。 |
-| `option:SharedListQuery.limit` | 每页请求条目数；默认 50，可用任意正 u32。 |
-| `option:SharedListQuery.cursor` | 用返回的游标继续同一用户、类型和搜索。 |
-| `option:PermissionPeopleListQuery.q` | 分页前匹配可见姓名或用户名词语；实际人员目录包含所有符合条件的人，不受拒绝提示预览数量限制。 |
-| `option:OrgChatListQuery.include_empty` | 在 nodes 范围中包含尚无消息的可读场所会话，供转发选择。默认关闭；普通活动列表仍保持原意。 |
-| `option:OrgChatListQuery.ids` | 可选的逗号分隔会话 ID，批量经过原有组织、范围、参与状态和当前账户权限检查。无权访问的会话省略；提供 ID 不会授予权限。 |
-| `option:OrgChatListQuery.limit` | 每页会话数，默认五十，接受任意正 u32。 |
-| `option:OrgChatListQuery.cursor` | 延续同一人员、根组织、范围、参与状态、身份筛选和搜索文字。条件变更时从首页重读。 |
-| `option:OrgChatListQuery.q` | 分页前，通过原生名称投影匹配可见会话标题、参与者姓名或已披露的节点名称。 |
-| `option:ChatGetQuery.members_q` | 在分页前，由 ChatGet 投影可见群组成员的姓名和用户名；省略时保留普通完整元数据视图。 |
-| `option:ChatGetQuery.members_limit` | 请求的成员页条目数；可用任意正 u32，成员页面默认请求 50。 |
-| `option:ChatGetQuery.members_cursor` | 同一聊天和搜索返回的 members_next_cursor。 |
-| `option:CollectionQuery.q` | 在服务器上按已公开的目录文字搜索词语或引号内的短语，无最短长度要求。引号内的空格按原样匹配。更改搜索时从新的游标开始。 已发送消息列表匹配标题与记录的发送人名称；文档的活跃通知任务匹配状态、阶段、进度文字与日期。 |
-| `option:CollectionQuery.limit` | 本页请求的条目数，默认 50，可指定任意正的 u32 数值。它只决定分页大小，不限制集合总量。 |
-| `option:CollectionQuery.cursor` | 同一集合、同一搜索返回的 next_cursor；继续读取直到为 null。不可用于其他父级或搜索。 |
-| `option:ChildCollectionQuery.collection` | 子目录：MachineGet 为 agents/providers/environments；HostGet 为 kept_layers/kept_data；MountGet 为 locations/kept/lost_locations。只返回所选子目录；其他子目录数组为空。省略全部子目录查询字段时，返回完整的原生资源读取。 |
-| `option:ChildCollectionQuery.q` | 按所选子目录中已公开的名称和位置文字搜索。不检索隐藏的名称或路径。 |
-| `option:ChildCollectionQuery.limit` | 单页的正整数条目数，默认 50；不会限制结果总数。 |
-| `option:ChildCollectionQuery.cursor` | 同一阅读者、资源、子目录和搜索条件下的游标。更改子目录或搜索时从第一页开始。 |
-| `option:HostKeptLayers.latest` | 这是否是该工作区最新的可见保留版本。原生完整观察会在分页前决定此标记。 |
-| `option:EnvironmentGetQuery.inspect_deleted` | 查看保留数据时，使用工作区当前的恢复权限。普通实时读取不变。 |
-| `option:EnvironmentGetQuery.threads_q` | 按已公开的绑定线程、话题、所有者或目录文字搜索。服务器先检索完整的原生可见投影，再选择分页。 |
-| `option:EnvironmentGetQuery.threads_limit` | 显式请求绑定线程分页时的正整数页大小（默认 50）。省略所有 threads_* 字段时，保留功能输入所用的完整环境读取。 |
-| `option:EnvironmentGetQuery.threads_cursor` | 同一阅读者、工作区和搜索条件下的下一页游标。更改搜索时清除游标。 |
-| `option:AdminTokenListQuery.q` | 按管理令牌目录中可见的名称搜索，然后分页。游标只适用于同一管理员、所有者和搜索条件。 |
-| `option:NodeDeletedEnvironmentListQuery.q` | 在服务器上按保留工作区的当前名称搜索，然后分页。更改搜索时清除游标。 |
-| `option:OrgGroupListQuery.q` | 分页前按组名中的词搜索。 |
-| `option:OrgGroupListQuery.limit` | 每页条目数；默认 50，可设为任意正数。 |
-| `option:OrgGroupListQuery.cursor` | 继续读取相同组织、子组织范围和搜索的结果。 |
-| `option:JobRef.clone` | 当前源仓库克隆已接收的字节数、对象数及空闲时限。 |
-| `option:CloneProgress.bytes` | 本次克隆已接收的仓库传输字节数。 |
-| `option:CloneProgress.objects` | 本次克隆中 Git 已接收的对象数。 |
-| `option:CloneProgress.idle_seconds` | 本次克隆允许连续无进展的秒数。 |
 | `option:Problem.allowed_upstreams` | 仅向当前机器管理者披露的允许上游地址。空列表表示未登记地址；省略表示不披露列表。 |
 | `option:Problem.field` | 结构化拒绝事实对应的确切请求字段；机器上游拒绝会指向相应上游地址字段。 |
 | `option:Problem.reason` | machine_upstream 表示 provider.upstreams 策略拒绝，并向机器管理者提供允许地址；harness_error 保留原生启动原因。 |
@@ -285,18 +160,20 @@ heading_id.实时文件读取: live-file-reads
 | `option:MountCopyPreflightBody.source_machine_id` | 保存此挂载位置的现有机器；服务器记录该位置的确切关联、路径或自有卷。 |
 | `option:MountCopyPreflightBody.target_machine_id` | 允许的目标机器；服务器根据其当前数据存储能力选择存储位置。 |
 | `option:MountCopyPreflightBody.into` | 目标已有数据时选择替换或新位置；两种选择均保留原有数据。 |
-| `option:MountCopyPlan.preflight_id` | 用于启动传输的已保存复制计划。 |
+| `option:MountCopyPlan.preflight_id` | 当前用户保存的复制计划；确认复制及查看可见通知对象均使用此标识。 |
 | `option:MountCopyPlan.expires_at` | 计划的到期时间；实际数据来源发生变化时须提前重新查看计划。 |
 | `option:MountCopyPlan.mount` | 当前可读、即将复制的挂载。 |
 | `option:MountCopyPlan.source` | 读取数据的原始机器，仅在可读时显示。 |
 | `option:MountCopyPlan.target` | 可读的目标机器。 |
 | `option:MountCopyPlan.copy` | 共用的复制计划，包含测量结果、目标数据及其保留方式；未完成的统计显示为未知。 |
 | `option:MountCopyPlan.blockers` | 当前阻止确认的原因；查看受阻计划不会更改数据。 |
+| `option:MountCopyPlan.notification` | 共用的通知选择，以及去重后的受影响人数。 |
 | `option:MountCopyPlanReceipt.projection` | 已保存计划的受限回执，不包含现有资源内容。 |
 | `option:MountCopyPlanReceipt.mount_id` | 本次请求指定的挂载。 |
 | `option:MountCopyPlanReceipt.preflight_id` | 已保存计划的标识，不包含测量数据或私有位置详情。 |
 | `option:MountCopyPlanReceipt.expires_at` | 确认此计划的截止时间。 |
 | `option:MountCopyCreateBody.preflight_id` | 需要确认的当前计划；重复确认会返回同一个持久任务。 |
+| `option:MountCopyCreateBody.notify` | 显式通知选择；省略时使用计划中的默认值，每次操作对每位接收者只生成一条汇总通知。 |
 | `option:AdapterEvent.native_opening_id` | 输出进入队列前，从获准的 SessionSpec 取得产生报告的物理打开标识；空值仅用于未绑定的历史记录，不能控制活动会话。 |
 | `option:ModelRequestReport.native_opening_id` | 实际观察到该请求的物理打开标识；送达和重放均保留此标识，实测用量仍属于原来的逻辑轮次。 |
 | `option:Ev.native_opening_id` | 随持久会话事件保存的原始产生方；较早的报告保留其事实，但不能控制后继会话。 |
@@ -361,6 +238,7 @@ heading_id.实时文件读取: live-file-reads
 | `option:CleanupStart.confirmation_name` | 选中销毁由 Orch 管理的数据时须输入准确的挂载或计划名称；保留数据无需输入名称。 |
 | `option:CleanupStart.notify` | 对整次操作明确选择是否通知，再按接收人的偏好筛选，每人最多一条分组通知。 |
 | `option:CleanupItem.record.blocker` | 数据去向不可用的真实原因；not_permitted 表示缺少数据管理权限。仍可删除挂载定义并保留数据。 |
+| `option:MountUpdateBody.notify` | 对启用状态变更明确选择是否通知，同一请求须包含 enabled。省略或 false 均不通知；true 仅为已提交的实际变更通知当前受影响者。再次保存相同启用状态不会重复通知。 |
 | `option:NotificationOperation.kind` | mount_delete 表示一次已确认的挂载删除，清理结束时更新原有分组通知。mount_enable 和 mount_disable 表示已提交的启用状态变更，每位受影响者至多一条，操作者本人不收到通知。 |
 | `option:ServerUpdateStart.release` | 系统管理员选择的当前已验证语义版本，不接受路径、命令、网址或参数列表。 |
 | `option:ServerUpdateView.installed_version` | 当前回答读取请求的 API 版本，更新或回滚后也反映实际运行版本。 |
@@ -633,6 +511,7 @@ heading_id.实时文件读取: live-file-reads
 | `option:McpImport.profile` | 发现时选定的实际提供方和代理档案。连接器从这个确切的已托管档案复制定义，不会选择另一个同名服务器。 |
 | `option:McpImportAsk.profile` | 本机导入通过已认证的请求通道保留同一个所选原生档案。 |
 | `option:EnvironmentFactsMcp.profile` | 托管连接器为已发现原生定义记录的私有提供方与档案关联，用于区分同名服务器，不披露启动信息。 |
+| `option:EnvironmentMcpGetQuery.thread_id` | 读取此线程当前环境中原生程序的 MCP 连接观测。调用者还须拥有该线程的查看权限；省略时只显示发现的配置，不借用其他线程的运行状态。 |
 | `option:McpFound.state` | 所选线程当前原生片段中，程序最后报告的连接状态。没有报告则显示未报告；旧片段、子对话或接入 Orch 前的历史都不能充当当前状态。 |
 | `option:McpFound.using` | 该程序连接使用的定义来源：程序自身配置或 Orch 服务器。导入本身不会修改程序原来的定义。 |
 | `state:McpDefinitionSource.native` | 本机程序保留自己的全局或目录配置。同名时保留这份原生定义；导入的 Orch 副本仍可在其他环境使用。 |
@@ -727,11 +606,10 @@ heading_id.实时文件读取: live-file-reads
 | `option:RawFrame.text` | 适配器声明的语义文本流、片段 JSON 指针和原生结束标记。其参数为私有数据；遮蔽会在普通诊断存储前拼接片段。 |
 | `option:RawFrame.text_complete` | 适配器确认帧中的其余文本均为完整文本。启用原生遮蔽时，连续性未知的文本将被隐藏。 |
 | `option:ResourceNotificationQuery.notify` | 仅为此次删除通知已复核的受影响人员；省略或 false 时不通知，个人渠道仍单独选择。 |
-| `option:ResourceNotificationQuery.notification_review` | 仅向已查看的接收者发送通知。预览失效或接收者发生变化时，操作仍会执行而不发送通知。 |
+| `option:ResourceNotificationQuery.notification_review` | 当前影响预览中绑定给操作者的受众；选择通知时必填，人员变化后需重新复核。 |
 | `option:ResourceStopQuery.note` | 可选的单行备注，显示给因停用提供方而等待的线程。 |
 | `option:ResourceStopQuery.notify` | 仅为此次停用提供方通知已复核的受影响人员；省略或 false 时不通知。 |
-| `option:ResourceStopQuery.notification_review` | 仅向已查看的接收者发送通知。预览失效或接收者发生变化时，操作仍会执行而不发送通知。 |
-| `option:ResourceImpactQuery.operation_notice` | 在停止或移除工作时列出可选的通知接收者。 |
+| `option:ResourceStopQuery.notification_review` | 当前影响预览中绑定给操作者的受众；选择通知时必填。 |
 | `option:ResourceImpactQuery.skill_publication` | 发布技能时，只统计当前已交付且有效选择为跟随最新版的线程上下文，同时遵循个人选择及上层锁定。固定版本即使恰好是当前最新版也不计入。省略或 false 时，按资源整体变更统计全部当前交付；此选项仅用于技能。 |
 | `option:CreateThread.workspace_edits` | 保存在启动计划中的文件编辑；打开编辑器不会创建工作区。创建时在来源准备及环境初始化完成后、智能体收到第一条输入前应用。冲突会保留两份文本并暂停启动。写入成功后消费此计划，后续轮次读取真实共享文件。 |
 | `option:WorkspaceFileEdit.path` | 相对于所选线程目录的文件路径，不可重复、为绝对路径或越过父目录。共享说明编辑器使用 AGENTS.md。 |
@@ -757,6 +635,7 @@ heading_id.实时文件读取: live-file-reads
 | `state:ResourceApplicationWhen.updated` | 这些运行中单元仍使用旧挂载或配置配方。通过提供的更新或重建计划应用变更；仅重启同一个单元不会应用新定义。 |
 | `state:ResourceApplicationAction.update` | 通过现有更新计划审阅并应用待更新配置，需要时会替换单元；这不是重启同一单元的操作。 |
 | `option:ThreadOutlineGetQuery.selection` | conversation 读取普通大纲，messages 读取人的提示及发送者、所属轮次的更改信息，agents 读取包括较早历史在内的子智能体简要记录。省略时选择 conversation。 |
+| `option:ThreadOutlineGetQuery.q` | 在当前所选且可读取的历史中按原文或发送者搜索，再进行分页。匹配词可以位于列表首行之后的提示正文中。 |
 | `option:ThreadOutlineGetQuery.include_changes` | 是否读取消息所属整轮已记录的新增、删除行数；messages 选择默认开启。设为 false 时这些可选计数保持未报告，定位消息时不必读取更改。 |
 | `option:SearchListQuery.stream` | 在获准搜索的范围内，仅匹配一个对话流（例如 main 或已报告的子智能体流），并在分页之前筛选。 |
 | `option:SearchStreamListQuery.stream` | 流式搜索沿用普通搜索的对话流选择，其他对话的匹配项不会占用此结果页。 |
@@ -794,78 +673,6 @@ heading_id.实时文件读取: live-file-reads
 | `option:InterfaceDefaults.kept_closed_tabs` | 额外保留的最近关闭视图数量。打开的视图始终保留。 |
 | `option:InterfaceDefaults.progress_delay_ms` | 读取开始到显示加载图标之间的毫秒数。 |
 | `option:InterfaceDefaults.catch_up_above_items` | 安装级自动近况摘要卡片阈值。缺失时保持尚未报告，不算作零；用户保存的界面选择会覆盖此值。 |
-| `option:InterfaceDefaults.catch_up_above_items_source` | 同一近况摘要条目数的全站或内置来源。未捕获来源时保持尚未报告。 |
-| `option:ThreadBinding.session_skills` | 实际已接收会话的小型状态；未捕获判定时缺省，不包含技能内容。 |
-| `option:SessionSkillsSummary.session_revision` | 隔离详情分页的已接收会话开启标识。 |
-| `option:SessionSkillsSummary.segment_id` | 拥有此已接收会话的片段。 |
-| `option:SessionSkillsSummary.applied_at` | 实际接收并应用的时间，不是后续资源修改时间。 |
-| `option:SessionSkillsSummary.supported` | 已接收的程序是否支持技能；不支持与尚未报告不同。 |
-| `option:SessionSkillsSummary.selected` | 实际提供给此会话的技能数。 |
-| `option:SessionSkillsSummary.skipped` | 当时选择判定中跳过的候选数。 |
-| `option:SessionSkillRef.id` | 当前可读取的技能标识。 |
-| `option:SessionSkillRef.name` | 当前按权限投影的资源名称，不使用留存的私密名称兜底。 |
-| `option:SessionSkillVersion.id` | 精确的已接收版本标识，仅在当前可读取该技能时提供。 |
-| `option:SessionSkillVersion.number` | 为已接收版本捕获的版本号，不使用当前资源的最新版本。 |
-| `option:SessionSkillSource.kind` | 已记录的来源类别：位置或个人。 |
-| `option:SessionSkillSource.setting` | 当前安全的位置及来源投影；不可读取的来源保持未共享。 |
-| `option:SessionSkillDecision.kind` | 已记录的判定类别：已选或跳过。 |
-| `option:SessionSkillDecision.version` | 已接收的版本引用；当前不可读取技能时隐藏。 |
-| `option:SessionSkillDecision.reason` | 候选被跳过时捕获的类型化原因。 |
-| `option:SessionSkillEntry.skill` | 当前可读取的标识；不可读取时为空，不以私密标识或名称兜底。 |
-| `option:SessionSkillEntry.contributor` | 判定时实际核验使用权的提供者当前安全引用。 |
-| `option:SessionSkillEntry.source` | 按当前来源名称权限展示的已记录个人或位置选择。 |
-| `option:SessionSkillEntry.decision` | 实际已选或跳过的判定，不受后续编辑影响。 |
-| `option:ThreadSessionSkills.projection` | 此回答精确的所选继续版本读取范围。 |
-| `option:ThreadSessionSkills.summary` | 实际已接收会话的小型状态。 |
-| `option:ThreadSessionSkills.entries` | 仅包含已授权引用的一页；用其游标读取后续所有条目。 |
-| `option:ThreadSessionSkills.next_session_changed` | 当前仅元数据的提议是否不同于此活动会话；未报告或不适用时为空。 |
-| `option:ThreadSessionSkills.observed_at` | 此当前提议和投影的实际观察时间。 |
-| `option:ThreadSessionSkillsQuery.continuation_id` | 明确的会话读取选择；省略时跟随活动执行。 |
-| `option:ThreadSessionSkillsQuery.projection_revision` | 后续分页的读取投影隔离版本。 |
-| `option:ThreadSessionSkillsQuery.inspect_deleted` | 对留存的已删除内容使用现有当前恢复权限。 |
-| `option:ThreadSessionSkillsQuery.segment_id` | 拥有已捕获结果的精确片段。 |
-| `option:ThreadSessionSkillsQuery.session_revision` | 不可变的已接收开启标识，不自动查询最新值。 |
-| `option:ThreadSessionSkillsQuery.cursor` | 与同一不可变会话及位置关联的后续游标。 |
-| `option:ThreadSessionSkillsQuery.limit` | 请求的正数分页条目数；省略时使用普通列表默认值，不另加产品上限。 |
-| `option:SessionSkillEntryPage.items` | 此不可变分页中当前安全的判定条目。 |
-| `option:SessionSkillEntryPage.next_cursor` | 原生后续游标，仅在提供完所有判定后为空。 |
-| `option:ThreadSkill.contributor` | 原生使用权核验的提供者；公开投影另行按权限隐藏或展示安全引用。 |
-| `option:SkippedSkill.contributor` | 与已记录跳过结果关联的原生提供者。 |
-| `state:SessionSkillSource.place` | 选择来自已记录的位置行。 |
-| `state:SessionSkillSource.personal` | 选择来自发起者的个人技能。 |
-| `state:SessionSkillDecision.selected` | 该版本实际提供给已接收的会话。 |
-| `state:SessionSkillDecision.skipped` | 选择判定因已捕获原因而跳过此候选。 |
-| `state:SkillSkip.missing` | 未找到。 |
-| `state:SkillSkip.disabled` | 已关闭。 |
-| `state:SkillSkip.deleted` | 已删除。 |
-| `state:SkillSkip.no_version` | 尚无版本。 |
-| `state:SkillSkip.version_not_found` | 版本不可用。 |
-| `state:SkillSkip.not_usable` | 判定时提供者缺少当前使用权。 |
-| `state:SkillSkip.name_taken` | 另一项已选技能使用此名称；仅在可读取时展示胜出技能。 |
-| `option:SystemInfo.effective_configuration` | 实际报告进程已捕获的安全运行值。缺少数据表示尚未报告，不推定为内置默认值。 |
-| `option:EffectiveConfiguration.service` | 这些值实际应用于哪个进程，不推测其他服务的环境。 |
-| `option:EffectiveConfiguration.process_revision` | 本次启动观察的不透明标识，用于隔离读取，不显示为设置值。 |
-| `option:EffectiveConfiguration.measured_at` | 实际捕获配置的时间，不受后续文件编辑影响。 |
-| `option:EffectiveConfiguration.values` | 已授权的安全白名单分页行；当前 API 进程仅报告自身已应用的数据库期限。 |
-| `option:EffectiveConfigurationValue.public_key` | 明确安全白名单中的名称，界面使用公开标签，不展示加载器原始数据。 |
-| `option:EffectiveConfigurationValue.typed_value` | 有限期限或明确关闭的期限；缺少数据不等于无限期。 |
-| `option:EffectiveConfigurationValue.origin` | 已捕获的内置、文件或实际环境覆盖来源；未知来源保持尚未报告。 |
-| `option:EffectiveConfigurationValue.application` | 后续更改需要重启进程，还是由该使用方在运行中应用。 |
-| `option:EffectiveConfigurationValuePage.items` | 当前授权分页中的安全运行值行。 |
-| `option:EffectiveConfigurationValuePage.next_cursor` | 原生后续游标；已经包含全部报告行时为空。 |
-| `option:ConfigurationValue.kind` | 已捕获的有限期限或明确关闭的期限；缺少配置数据表示尚未报告。 |
-| `option:ConfigurationValue.milliseconds` | 精确的无符号十进制毫秒文本，保留原生范围，不经浏览器数值取整。 |
-| `state:ConfigurationValue.finite` | 已捕获的有限期限，包含精确毫秒值。 |
-| `state:ConfigurationValue.indefinite` | 启动时明确关闭了此期限。 |
-| `state:ConfigurationOrigin.compiled` | 使用内置默认值，没有明确的文件或环境覆盖。 |
-| `state:ConfigurationOrigin.file` | 文件明确提供了此成员，即使其值等于内置默认值。 |
-| `state:ConfigurationOrigin.environment` | 加载器实际应用了环境覆盖。 |
-| `state:ConfigurationApplication.restart` | 使用方在启动时建立，更改后须重启该进程。 |
-| `state:ConfigurationApplication.live` | 实际使用方在运行中应用更改。 |
-| `state:ConfigurationKey.database.acquire_timeout_ms` | 安全公开的期限键，仅提供报告进程实际应用的值。 |
-| `state:ConfigurationKey.database.request_statement_timeout_ms` | 安全公开的期限键，仅提供报告进程实际应用的值。 |
-| `state:ConfigurationKey.database.background_statement_timeout_ms` | 安全公开的期限键，仅提供报告进程实际应用的值。 |
-| `state:ConfigurationKey.database.idle_transaction_timeout_ms` | 安全公开的期限键，仅提供报告进程实际应用的值。 |
 | `option:InterfaceDefaults.read_freshness_ms` | 目录、搜索、报表与状态读取的新鲜时间，单位为毫秒。 |
 | `option:PersonalState.interface` | 当前登录者的阅读偏好。未给出的字段使用安装默认值；修改偏好会保留其他字段。显示标签页不会修改偏好。 |
 | `option:PersonalState.interface.kept_closed_tabs` | 该用户保留的已关闭视图、显示状态及重新打开记录的数量。零仅保留最近一项的重新打开位置。 |
@@ -928,11 +735,6 @@ heading_id.实时文件读取: live-file-reads
 | `option:SearchListQuery.source_details` | 仅读取此流式查询的回执游标中已记录的索引事实；不重新搜索，也不请求模型。读取时重新检查当前搜索权限和可共享名称。 |
 | `option:SearchListQuery.source_offset` | 继续读取同一查询已记录的索引来源。使用返回的下一偏移；原生序号的间隔不代表省略了来源。 |
 | `option:SearchListQuery.source_filter` | 分页前，按当前共享的范围名称或已记录的模型名称筛选索引来源。不搜索未共享的名称或标识符。 |
-| `option:MeLandingQuery.thread` | 此设备记住的线程。省略时，登录后的首页使用个人界面状态中保存的会话。 |
-| `option:MeLandingReply.shell` | 通过常规权限检查读取的个人工作台数据。 |
-| `option:MeLandingReply.thread_id` | 要打开的会话；保存的位置是其他类型的页面时为 null。 |
-| `option:MeLandingReply.thread` | 有权查看的会话首屏或该会话返回的错误；没有选定会话时略过此项。 |
-| `option:AuthSessionOpenQuery.read` | 正在打开的页面的一项原生读取，写作 /api/v1 之下的路径和查询，每项读取给出一次。POST /auth/session/open 恢复浏览器会话，先返回一行会话 JSON，再在每项读取就绪时各返回一行，内容是该读取本身的结果或拒绝原因。没有会话 Cookie 的浏览器只收到 `{"session":null}`。 |
 | `option:AuthThreadOpening.session` | 打开线程地址时，POST /auth/session/thread/{id} 恢复浏览器会话。没有会话 Cookie 时返回 null。 |
 | `option:AuthThreadOpening.opening` | 已登录读者获得的线程首屏数据。无法读取该线程时，此字段返回相应错误。 |
 | `option:ThreadOpeningGetQuery.limit` | 此次首屏读取的正数条目数，覆盖解析后的 threads.opening_items 默认值。较早条目仍可通过历史游标继续读取。 |
@@ -1107,7 +909,6 @@ heading_id.实时文件读取: live-file-reads
 | `option:SettingParameterFormBody.provider_kind` | 所选提供方类型 api 或 subscription，用于评估声明的参数适用条件。 |
 | `option:SettingParameterFormBody.scope` | 可选的 org、project、topic 或 thread 范围；表单只包含可在该范围设置的参数。 |
 | `option:SettingParameterFormBody.harness_version` | 已知时填写所选程序报告的版本，用于评估依赖版本的参数条件。 |
-| `option:Problem.ceiling` | 设置写入被拒绝时，返回判定当时可读取的继承上限及其来源（SettingInheritance）。按操作限定的密钥只收到字段拒绝原因。 |
 | `option:ResolvedSetting.inherited` | 在省略此位置自身贡献后生效的值及其来源；读取者具有位置上下文时提供。保存的选择仍然是自身贡献。 |
 | `option:SettingInheritance.value` | 继承选项给出的值；null 表示没有任何范围提供该值。它由相同的原生合并和默认规则计算。 |
 | `option:SettingInheritance.source` | 提供继承值的位置或声明的默认来源；隐藏名称仍遵守现有隐私边界。 |
@@ -1586,6 +1387,7 @@ heading_id.实时文件读取: live-file-reads
 | `state:PoolMember.member_unavailable` | 当前保存的目标或模型提供已不存在；继续读取预览时会重新核验。 |
 | `state:PoolMember.request_required` | 已读取可用事实；实际是否可用仍需按已接纳请求的用途、位置、限制和原生能力核验。查看预览不会产生用量。 |
 | `option:Pool.target` | 此资源池的标准类型化选择意图；不授予使用权，并与最终接纳的成员分别记录。 |
+| `option:EverythingListQuery.resource_kind` | 模板单元类型、环境的机器或模板来源，或资源池的模型、提供方、环境、主机类型；在分页之前筛选。 |
 | `option:PoolPolicy.least_cost` | 在首个可行优先级内比较已知的请求点数估算；未知价格排在已知价格后，并按已保存权重选择。嵌套资源池先遵循自己的规则提出成员，未被选择的轮转不会前进。 |
 | `option:PoolPolicy.least_loaded` | 按原生分母比较所选实测指标；缺失数据不可用。综合负载取规范化 CPU 和内存中的较大者，线程、进程仍按数量比较；接纳时继续核验原生容量。 |
 | `option:NodeLoad.pids` | 与原生负载同时报告的主机范围实际进程数；缺失表示未知，按数量解释，不虚构百分比分母。 |

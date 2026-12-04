@@ -30,10 +30,6 @@ import { PlanAnswer } from '@/features/approvals/PlanAnswer';
 import { useConversationTurn, useTimelineContext } from '@/features/timeline/context';
 import { ItemFrame } from '@/features/timeline/ItemActions';
 import { useThreadPart, useThreadView } from '@/realtime/stores/thread';
-import { useShallow } from 'zustand/react/shallow';
-import { useAgentSwitch } from '@/features/thread/agentSwitch';
-import { approvalStream, subagentOf, subagentTask } from '@/features/timeline/subagents';
-import { linkButtonClasses } from '@/ui/link';
 import { actionName } from '@/ui/actions';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
@@ -66,30 +62,7 @@ function decidedWhat(approval: Approval, t: TFunction): string {
   }
 }
 
-/** The sub-agent that asks, where it is one and this is not its own conversation: its kind and task, and its step, which opens it. */
-function useApprovalAsker(item: ApprovalItem): { id: string; words: string } | null {
-  const { t } = useTranslation();
-  const { threadId, conversation } = useTimelineContext();
-  const [id, name] = useThreadPart(threadId, useShallow((view) => {
-    const stream = approvalStream(view, item);
-    const agent = stream === null || conversation?.stream === stream ? null : subagentOf(view, stream);
-    const tool = agent?.payload.tool;
-    if (agent === null || tool?.kind !== 'subagent') return [null, null] as const;
-    const role = tool.role === null || tool.role.trim() === '' ? null : tool.role.trim();
-    return [agent.id, [role, subagentTask(tool)].filter((part) => part !== null).join(' · ')] as const;
-  }));
-  if (id === null) return null;
-  return { id, words: t('approvals.askedBySubagent', { agent: name === '' ? t('timeline.step.subagentUnnamed') : name }) };
-}
-
-/** Who asks, as a link into its own conversation where the screen can show it there. */
-function AskerLink({ asker }: { asker: { id: string; words: string } }) {
-  const switchTo = useAgentSwitch();
-  return switchTo === null ? <span data-approval-asker>{asker.words}</span>
-    : <button type="button" data-approval-asker onClick={() => switchTo(asker.id)} className={cx(linkButtonClasses, 'focus-inset text-xs')}>{asker.words}</button>;
-}
-
-function DecidedLine({ approval, turnId, lostTo, asker, children }: { approval: Approval; turnId: string | null; lostTo: Approval | null; asker: { id: string; words: string } | null; children?: React.ReactNode }) {
+function DecidedLine({ approval, turnId, lostTo, children }: { approval: Approval; turnId: string | null; lostTo: Approval | null; children?: React.ReactNode }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const turn = useConversationTurn(turnId);
@@ -107,12 +80,10 @@ function DecidedLine({ approval, turnId, lostTo, asker, children }: { approval: 
         {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
         <Icon className={['approved', 'answered'].includes(approvalOutcome(approval)) ? 'text-success' : 'text-text-subtle'} aria-hidden />
         <span className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-1">
-          {/* Decided, it is a step: its title keeps to two lines (a long command whole when it is opened, and on hover). */}
-          <span data-overflow-text={approvalTitle(approval,t)} className="line-clamp-2 font-medium wrap-anywhere text-text">{approvalTitle(approval,t)}</span><span>{what}
+          <span className="font-medium wrap-anywhere text-text">{approvalTitle(approval,t)}</span><span>{what}
           {approval.decided_automatically ? ` ${t('approvals.automatically')}` : approval.decided_by !== null ? ` ${t('approvals.by', { name: approval.decided_by.display_name })}` : ''}
           </span>{approval.decided_at !== null && <TimeOfDay at={approval.decided_at} />}
           {approvalDeliveryFragment(approval,t) !== null && <span>{approvalDeliveryFragment(approval,t)}</span>}
-          {asker !== null && <span data-approval-asker>{asker.words}</span>}
         </span>
       </button>
       {lostTo !== null && (
@@ -138,7 +109,7 @@ function QuestionAnswers({ approval }: { approval: HarnessApproval }) {
   })}</dl>;
 }
 
-function HarnessPending({ approval, itemId, threadId, onLost, asker }: { approval: HarnessApproval; itemId: string; threadId: string; onLost: (approval: Approval) => void; asker: { id: string; words: string } | null }) {
+function HarnessPending({ approval, itemId, threadId, onLost }: { approval: HarnessApproval; itemId: string; threadId: string; onLost: (approval: Approval) => void }) {
   const { t } = useTranslation();
   const { live } = useTimelineContext();
   const owner = useThreadPart(threadId, (view) => view.thread?.owner ?? null);
@@ -158,9 +129,8 @@ function HarnessPending({ approval, itemId, threadId, onLost, asker }: { approva
         <ShieldQuestionMark className="mt-0.5 text-warning" aria-hidden />
         <div className="flex min-w-0 flex-1 flex-col">
           <h3 className="text-base font-semibold text-text">{approval.title}</h3>
-          <p className="flex flex-wrap items-baseline gap-x-2 text-xs text-text-subtle">
-            <span>{t('approvals.requested')} <RelativeTime at={approval.created_at} /></span>
-            {asker !== null && <AskerLink asker={asker} />}
+          <p className="text-xs text-text-subtle">
+            {t('approvals.requested')} <RelativeTime at={approval.created_at} />
           </p>
         </div>
       </header>
@@ -189,7 +159,7 @@ function HarnessPending({ approval, itemId, threadId, onLost, asker }: { approva
           options={request.options}
           disabled={!may || busy} reason={reason}
           pressed={decision.pressed}
-          onChoose={(option, note) => decision.decide(decisionOfOption(option, note), option.label)}
+          onChoose={(option) => decision.decide(decisionOfOption(option), option.label)}
         />
       )}
       {!approval.can_decide && (
@@ -294,7 +264,6 @@ export function ApprovalCard({ item, pinned = false }: { item: ApprovalItem; pin
 
   // A confirmed local decision wins over an older pending item until its live replacement arrives.
   const approval = approvalAtItem(item, query.data);
-  const asker = useApprovalAsker(item);
   // The timeline keeps its history anchor, while only the pinned instance owns a waiting form.
   if (pinApprovals === true && !pinned && item.status === 'pending' && (approval === undefined || approval.state === 'pending')) {
     return <ItemFrame item={item} label={t('timeline.approval.menu')}><Button size="sm" variant="ghost" onClick={(event) => {
@@ -321,7 +290,7 @@ export function ApprovalCard({ item, pinned = false }: { item: ApprovalItem; pin
   } else if (approval.state === 'pending' && item.status === 'pending') {
     body =
       approval.kind === 'harness' ? (
-        <HarnessPending approval={approval} itemId={item.id} threadId={threadId} onLost={setLostTo} asker={asker} />
+        <HarnessPending approval={approval} itemId={item.id} threadId={threadId} onLost={setLostTo} />
       ) : approval.kind === 'capability' ? (
         <CapabilityPending approval={approval} itemId={item.id} onLost={setLostTo} />
       ) : (
@@ -331,7 +300,7 @@ export function ApprovalCard({ item, pinned = false }: { item: ApprovalItem; pin
       );
   } else {
     body = (
-      <DecidedLine approval={approval} turnId={item.turn_id} lostTo={lostTo} asker={asker}>
+      <DecidedLine approval={approval} turnId={item.turn_id} lostTo={lostTo}>
         {approval.kind === 'harness' && (approval.request.request_kind === 'user_input' ? <QuestionAnswers approval={approval} /> : <RequestBody request={approval.request} />)}
       </DecidedLine>
     );

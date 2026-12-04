@@ -11,7 +11,7 @@ import { memo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
-import { retryTurn, sendInput } from '@/api/threads';
+import { sendInput } from '@/api/threads';
 import { hasParams, RanWith, effectiveTurnModel, effectiveTurnModelName } from '@/features/composer/RanWith';
 import { openTurnReview } from '@/features/inspector/reviewTarget';
 import { effortDisplayName, modelDisplayName } from '@/features/models/names';
@@ -29,7 +29,7 @@ import { Button } from '@/ui/Button';
 import { ErrorAlert } from '@/ui/ErrorState';
 import { TimeOfDay } from '@/ui/TimeOfDay';
 import { Tooltip } from '@/ui/Tooltip';
-import { failureGroup, manualFailureActions, turnFailureWords } from './failures';
+import { failureGroup, manualFailureActions } from './failures';
 import { FailureAlert } from './FailureAlert';
 
 /** What a limit that stopped a turn counts, in a sentence made from its structure, never from the vendor's words. */
@@ -65,24 +65,14 @@ function TurnFailure({ threadId, turn, canInteract, live, manual, attempts, owne
     mutationFn: () => sendInput(read, { content: [{ type: 'text', text: t('timeline.failure.continueText') }], delivery: 'queue', clientId: newActKey() }),
     onSuccess: (reply) => threadWriter.apply(read, { inputs: [reply.input] }),
   });
-  // The turn's input once more, as the turn's own Retry sends it: the one act the failure line offers.
-  const again = useMutation({
-    mutationFn: () => retryTurn(read, turn.id, newActKey()),
-    onSuccess: (reply) => threadWriter.apply(read, { inputs: [reply.input] }),
-  });
-  const words = useThreadPart(threadId, useShallow((view) => turnFailureWords(view, turn)));
   const error = turn.error;
   if (error === null || turn.state !== 'failed' || (owner !== turn.id && error.code !== 'turn_lost')) return null;
   const lost = error.code === 'turn_lost';
-  // An answer cut short is continued instead; a recovery under way or a later turn owns the next act.
-  const tryAgain = !lost && !error.incomplete && manual && canInteract
-    ? <Button size="sm" pending={again.isPending} disabled={!live} onClick={() => again.mutate()}>{t('common.tryAgain')}</Button> : undefined;
   return (
     <div className="flex flex-col gap-1 text-sm text-text" data-turn-failure={turn.id}>
       {lost ? <p className="flex flex-wrap items-baseline gap-x-2"><strong>{t('timeline.failure.turnLost')}</strong>
         {turn.completed_at !== null && <TimeOfDay at={turn.completed_at} />}
-        <span className="text-text-muted">{t('timeline.failure.turnLostDetail')}</span></p> : <FailureAlert error={error} attempts={attempts} words={words} action={tryAgain} />}
-      {again.error !== null && <ErrorAlert error={again.error} />}
+        <span className="text-text-muted">{t('timeline.failure.turnLostDetail')}</span></p> : <FailureAlert error={error} attempts={attempts} />}
       {error.code === 'context_overflow' && canInteract && sourceParts.some((part) => part.type === 'pasted_text') && <Button size="sm" variant="secondary" pending={asFile.isPending} disabled={!live} onClick={() => asFile.mutate()}>{t('uploads.sendAsFile')}</Button>}
       {asFile.error !== null && <ErrorAlert error={asFile.error}/>}
       {typeof error.limit === 'object' && error.limit !== null && <p className="text-text-muted">{limitWords(error.limit, t)}</p>}
@@ -125,9 +115,7 @@ function TurnFooterView({ turnId, inputItemId, answered = false, lined = false }
   if (turn === undefined) return null;
   // What stands under a turn: how it ended where no work line says so, what it ran with where that changed, the files it changed, and its acts where it has no answer to carry them.
   const facts: ReactNode[] = [];
-  // A failure line of its own already says that the turn failed: "Failed" stands only where none does.
-  if (conversation?.stream === undefined && turn.state === 'failed' && turn.error?.code !== 'turn_lost' && !lined
-    && (turn.error === null || group.owner !== turn.id)) facts.push(<span key="failed">{t('timeline.footer.failed')}</span>);
+  if (conversation?.stream === undefined && turn.state === 'failed' && turn.error?.code !== 'turn_lost' && !lined) facts.push(<span key="failed">{t('timeline.footer.failed')}</span>);
   if (conversation?.stream === undefined && turn.state === 'interrupted' && !lined) {
     facts.push(<span key="interrupted">{turn.interrupted_by === null ? t('timeline.footer.interrupted') : t('timeline.footer.interruptedBy', { name: turn.interrupted_by.display_name })}</span>);
   }

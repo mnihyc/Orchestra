@@ -3,7 +3,7 @@ import { LiveQueryClient } from '@/api/query';
 import { isPeopleProjection } from '@/api/peopleChanges';
 import { afterEach, expect, it, vi } from 'vitest';
 import type * as Client from '@/api/client';
-import { nameByIdQuery, namesQuery, pickerNamesQuery, searchPreviewQuery } from '@/api/search';
+import { nameByIdQuery, namesQuery, searchPreviewQuery } from '@/api/search';
 import type { NameHit } from '@/generated/api-types';
 import type { HttpTransport } from '../doubles/http-wire';
 const calls = vi.hoisted(() => ({ get: vi.fn<HttpTransport>() }));
@@ -37,20 +37,4 @@ it('sends root scope and leaves it out only on the explicit global preview', asy
     expect(namesQuery({ q: 'canary', kinds: ['topic'], orgId: 'work' }).queryKey)
       .not.toEqual(namesQuery({ q: 'canary', kinds: ['topic'], orgId: 'personal' }).queryKey);
   } finally { cache.clear(); }
-});
-
-
-it('continues empty native candidate batches without calling them an empty picker',async()=>{
- const hit:NameHit={id:'late-topic',kind:'topic',name:'Later place',home_path:[],path:[],address:null,avatar:null,archived:false,color:null,custom_color:null,owner:null,recent:false,tag:null,thread_attention:null,username:null};
- calls.get.mockResolvedValueOnce({data:{items:[],partial:true,next_cursor:'native-progress'},response:new Response(null,{status:200})})
-  .mockResolvedValueOnce({data:{items:[hit],partial:false,next_cursor:null},response:new Response(null,{status:200})});
- const cache=new LiveQueryClient();try {
-  const reply=await cache.infiniteQuery(pickerNamesQuery({q:'L',kinds:['topic'],orgId:'work'}));
-  expect(reply.pages.flatMap((page)=>page.items)).toEqual([hit]);
-  expect(calls.get).toHaveBeenCalledTimes(2);
-  expect(calls.get.mock.calls.map(([,request])=>request.params?.query)).toEqual([
-   {picker:true,q:'L',kinds:'topic',limit:20,org_id:'work'},
-   {picker:true,q:'L',kinds:'topic',limit:20,org_id:'work',cursor:'native-progress'},
-  ]);
- }finally{cache.clear();}
 });

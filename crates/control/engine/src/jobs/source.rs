@@ -58,7 +58,6 @@ pub const PHASES: [Phase; 5] = [
 pub fn reference(row: &JobRow) -> JobRef {
     let (progress, _) = super::runner::read_progress(row);
     JobRef {
-        clone: None,
         id: row.id,
         kind: row.kind.clone(),
         state: match row.state.as_str() {
@@ -71,44 +70,6 @@ pub fn reference(row: &JobRow) -> JobRef {
         phase: progress.phase,
         percent: progress.percent,
     }
-}
-
-/// Clone counters are hydrated for the thread projection only. The shared compact job
-/// reference used by feeds and stored receipts always retains its ordinary progress cut.
-pub(crate) fn thread_job(row: &JobRow) -> JobRef {
-    let mut job = reference(row);
-    let cloning = (row.is_open()
-        && row
-            .plan
-            .pointer("/active_command/kind")
-            .and_then(Json::as_str)
-            == Some("git.prepare"))
-        || row.error.as_ref().and_then(|error| error["code"].as_str()) == Some("clone_stalled");
-    if cloning && let Some(idle_seconds) = row.plan["clone_idle_seconds"].as_u64() {
-        let (progress, _) = super::runner::read_progress(row);
-        job.clone = Some(orch_api_contract::nodes::CloneProgress {
-            bytes: progress.bytes_done,
-            objects: progress.files_done,
-            idle_seconds,
-        });
-    }
-    job
-}
-
-/// Thread readers get the same transfer figures as the file job's ordinary reader.
-#[must_use]
-pub fn visible_source(
-    mut source: Option<SourceInfo>,
-    environment_permissions: &[String],
-) -> Option<SourceInfo> {
-    if !environment_permissions
-        .iter()
-        .any(|permission| permission == "files.view")
-        && let Some(job) = source.as_mut().and_then(|source| source.job.as_mut())
-    {
-        job.clone = None;
-    }
-    source
 }
 
 /// Makes a new-request link for known forges from a safe remote; it calls no forge service.
@@ -627,32 +588,6 @@ pub async fn begin(
     begin_before(conn, plan, now, || Ok(())).await
 }
 
-/// Publish the new attempt and retire the failure it replaces under the same thread lock.
-async fn set_preparing_source(
-    conn: &mut Conn,
-    thread: &threads::ThreadRow,
-    next: &Json,
-    seq: orch_types::Seq,
-) -> Result<(), orch_db::DbError> {
-    use threads::thread_state;
-
-    source::set_source(conn, thread.node_id, next, seq).await?;
-    if thread.state == thread_state::BLOCKED
-        && thread.blocked_reason.as_deref() == Some("source_failed")
-    {
-        // Ordinary preflight decides whether a waiting input can enter preparation, including any Stop hold.
-        threads::set_state(
-            conn,
-            thread.node_id,
-            &[thread_state::BLOCKED],
-            &threads::StateChange::plain(thread_state::IDLE),
-            seq,
-        )
-        .await?;
-    }
-    Ok(())
-}
-
 /// The same native writer with a live cut after its complete native preparation and before INSERT.
 pub async fn begin_before(
     conn: &mut Conn,
@@ -782,7 +717,7 @@ pub async fn begin_before(
             .stamp(thread)
             .await
             .map_err(|error| orch_db::DbError::Other(sqlx::Error::Decode(error.into())))?;
-        set_preparing_source(&mut *unit.conn, &row, &with_creator_origin(json!({ "info": info, "source": frozen, "prepare": true,
+        source::set_source(&mut *unit.conn, row.node_id, &with_creator_origin(json!({ "info": info, "source": frozen, "prepare": true,
             "caller": plan.caller, "token": plan.token, "credential_home": row.topic_id, "native_plan": plan }), plan.creator_origin.as_ref(), plan.scheduled_input, row.source.as_ref()), seq).await?;
         unit.finish()
             .await
@@ -815,9 +750,9 @@ pub async fn begin_before(
             .stamp(thread)
             .await
             .map_err(|error| orch_db::DbError::Other(sqlx::Error::Decode(error.into())))?;
-        set_preparing_source(
+        source::set_source(
             &mut *unit.conn,
-            &row,
+            thread,
             &with_creator_origin(
                 json!({ "info": info, "source": frozen, "prepare": true, "worktree": body.choice,
             "caller": plan.caller, "token": plan.token, "native_plan": plan }),
@@ -1411,7 +1346,7 @@ pub async fn creator_command_authorized(
         // evidence cannot be lent to an older, still unacknowledged command.
         return Ok(false);
     }
-    if matches!(kind, "fs.write" | "git.prepare") && native.get("body") != Some(body) {
+    if kind == "fs.write" && native.get("body") != Some(body) {
         return Ok(false);
     }
     let plan: Plan = serde_json::from_value(native.get("plan").cloned().unwrap_or(Json::Null))?;
@@ -1620,19 +1555,7 @@ fn creator_body(plan: &Plan, job: Id, kind: &str, body: &Json) -> Result<bool, E
                 let Some(url) = &source.repository_url else {
                     return Ok(false);
                 };
-                let work = body
-                    .get("work")
-                    .cloned()
-                    .map(serde_json::from_value::<orch_link_contract::commands::WorkReport>)
-                    .transpose()?;
-                if work
-                    .as_ref()
-                    .is_none_or(|work| work.job_id != job || work.timeout_secs == 0)
-                {
-                    return Ok(false);
-                }
                 json!(GitPrepare {
-                    work,
                     environment_id: plan.environment,
                     job_id: effect_id.unwrap_or(job),
                     directory: directory.clone(),
@@ -1986,7 +1909,6 @@ impl Preparing {
                             .into());
                         }
                         let command = GitPrepare {
-                            work: None,
                             environment_id: self.plan.environment,
                             job_id: effect,
                             directory: directory.clone(),
@@ -2859,7 +2781,6 @@ impl Phased for Preparing {
         {
             let cleaned = async {
                 let original = GitPrepare {
-                    work: None,
                     environment_id: self.plan.environment,
                     job_id: effect_id.unwrap_or(job.id()),
                     directory: directory.clone(),

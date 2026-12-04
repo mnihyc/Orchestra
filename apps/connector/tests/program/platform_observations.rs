@@ -269,26 +269,6 @@ fn running(directory: &Path) -> Result<tokio::process::Child> {
         .kill_on_drop(true)
         .spawn()?)
 }
-/// Why a started candidate is not signed in: whether it still runs, and the end of its own log (`logs/` under
-/// its data directory), so that a failed observation says more than that its deadline passed.
-fn not_signed_in(child: &mut tokio::process::Child, directory: &Path) -> String {
-    let state = match child.try_wait() {
-        Ok(Some(status)) => format!("the candidate exited {status}"),
-        Ok(None) => "the candidate still runs".to_owned(),
-        Err(error) => format!("the candidate's state is unknown: {error}"),
-    };
-    let mut logs: Vec<PathBuf> = std::fs::read_dir(directory.join("logs"))
-        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
-        .unwrap_or_default();
-    logs.sort();
-    let text: String = logs
-        .iter()
-        .filter_map(|path| std::fs::read_to_string(path).ok())
-        .collect();
-    let lines: Vec<&str> = text.lines().collect();
-    let tail = lines[lines.len().saturating_sub(40)..].join("\n");
-    format!("{state}; the end of its log:\n{tail}")
-}
 async fn wait(mut ready: impl FnMut() -> bool) -> Result<()> {
     let began = Instant::now();
     while began.elapsed() < WITHIN {
@@ -423,19 +403,9 @@ async fn observe(report: &mut Json) -> Result<()> {
     cli(directory.path(), &["policy", "delegate", "all"]).await?;
     let mut child = running(directory.path())?;
     let fingerprint = identity.certificate.fingerprint();
-    if let Err(error) = wait(|| observed.has("session_ready", &fingerprint)).await {
-        let seen: Vec<Json> = observed
-            .evidence
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|line| line["event"].clone())
-            .collect();
-        return Err(error.context(format!(
-            "sign-in (the gateway saw {seen:?}; {})",
-            not_signed_in(&mut child, directory.path())
-        )));
-    }
+    wait(|| observed.has("session_ready", &fingerprint))
+        .await
+        .context("sign-in")?;
     let signed_in = began.elapsed().as_millis();
     let registered = issue(
         &controller,
@@ -647,12 +617,7 @@ async fn a_connected_machine_completes_a_turn_with_its_own_registered_agent_prog
         .unwrap()
         .clone()
         .context("the new machine was not registered")?;
-    if let Err(error) = wait(|| system.hub.session_of(machine).is_some()).await {
-        return Err(error.context(format!(
-            "sign-in ({})",
-            not_signed_in(&mut child, data.path())
-        )));
-    }
+    wait(|| system.hub.session_of(machine).is_some()).await?;
     let (thread, segment, provider, agent) = (new_id(), new_id(), new_id(), new_id());
     let python = std::env::var("ORCH_PLATFORM_PYTHON").unwrap_or_else(|_| {
         if cfg!(windows) {
@@ -770,12 +735,7 @@ async fn a_machine_reviews_its_native_build_before_it_serves_a_shared_directory(
         .unwrap()
         .clone()
         .context("machine missing after enrollment")?;
-    if let Err(error) = wait(|| system.hub.session_of(machine).is_some()).await {
-        return Err(error.context(format!(
-            "sign-in ({})",
-            not_signed_in(&mut child, data.path())
-        )));
-    }
+    wait(|| system.hub.session_of(machine).is_some()).await?;
     let facts = issue(&controller, &SerialKey::Machine, &MachineProbe {}).await?;
     let build = &facts["runtime_platform"];
     ensure!(

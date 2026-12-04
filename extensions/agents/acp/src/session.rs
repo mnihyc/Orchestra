@@ -849,9 +849,7 @@ impl Session {
             members.insert("plan".into(), json!(turn.plan));
             members.insert("native_turn_ref".into(), json!(native));
         }
-        if self.env.program.kind != crate::antigravity::KIND {
-            params["_meta"] = meta;
-        }
+        params["_meta"] = meta;
         if let Err(error) = self
             .rpc
             .call_ordered(wire::agent::SESSION_PROMPT, params, tag)

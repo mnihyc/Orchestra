@@ -950,8 +950,7 @@ pub mod routes {
         ids: &[Id],
     ) -> Result<Vec<(Id, Json)>, DbError> {
         Ok(sqlx::query_as(
-            "SELECT id, jsonb_build_object('policy',facts->'policy','harnesses',facts->'harnesses',
-                                           'program_checks',facts->'program_checks')
+            "SELECT id, jsonb_build_object('policy',facts->'policy','harnesses',facts->'harnesses')
                FROM machines WHERE id = ANY($1)",
         )
         .bind(ids)

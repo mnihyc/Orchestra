@@ -805,19 +805,7 @@ async fn prepare_records(
         admitted_skills.push(version);
     }
     let server = if matches!(scope, Scope::System) {
-        Some(
-            prepare_server(
-                ctx,
-                conn,
-                at,
-                query
-                    .page
-                    .limit
-                    .unwrap_or(orch_api_contract::common::DEFAULT_LIMIT),
-                book.as_deref_mut(),
-            )
-            .await?,
-        )
+        Some(prepare_server(ctx, conn, at, query.page.limit(), book.as_deref_mut()).await?)
     } else {
         None
     };
@@ -1565,16 +1553,6 @@ fn render_report(
     at: Time,
     name: String,
 ) -> ApiResult<api::StorageReport> {
-    let size = usize::try_from(
-        query
-            .page
-            .limit
-            .unwrap_or(orch_api_contract::common::DEFAULT_LIMIT),
-    )
-    .map_err(ApiError::internal)?;
-    if size == 0 {
-        return Err(ApiError::invalid("limit", "must be greater than zero"));
-    }
     records.retain(|row| model::matches(row, query, at));
     records.sort_by(|a, b| a.id.cmp(&b.id));
     let totals = model::totals(&records);
@@ -1583,9 +1561,9 @@ fn render_report(
     let mut items: Vec<_> = records
         .into_iter()
         .filter(|row| row.id.as_str() > after)
-        .take(size.saturating_add(1))
+        .take(query.page.limit() as usize + 1)
         .collect();
-    let next_cursor = if items.len() > size {
+    let next_cursor = if items.len() > query.page.limit() as usize {
         items.pop();
         items.last().map(|row| row.id.clone())
     } else {

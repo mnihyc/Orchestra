@@ -148,11 +148,7 @@ export function AddMachineDialog({ onClose,initialKind='connector' }: { onClose:
   const refetchProgress = progress.refetch;
   useEffect(() => {
     if (receipt === undefined) return;
-    // A new connection or a new join of the person's feed may have missed the one notice: read the progress again.
-    const again = () => { void refetchProgress({ cancelRefetch: false }); };
-    const stopConnected = onUserEvent('connected', again);
-    const stopRejoined = onUserEvent('rejoined', again);
-    return () => { stopConnected(); stopRejoined(); };
+    return onUserEvent('connected', () => { void refetchProgress(); });
   }, [receipt, refetchProgress]);
   const status = !progress.isError && progress.data?.receipt === receipt ? progress.data : undefined;
   const machine = made?.kind === 'connector' ? status?.machine ?? undefined : undefined;

@@ -568,6 +568,10 @@ impl native::Selected for Impact {
                         .map(|object| object.id)
                 })
                 .collect();
+            let named_dependencies = visibility
+                .named_edges(&raw)
+                .filter_map(|(_, edge)| edge.object.map(|object| object.id))
+                .collect();
             let displays = node_view::refs(
                 conn,
                 &principal,
@@ -581,36 +585,28 @@ impl native::Selected for Impact {
             let stopping = activity::stopping(conn, target)
                 .await
                 .map_err(engine_error)?;
-            let notification = if query.operation_notice == Some(true) {
-                let governor = super::lifecycle_notifications::subject(conn, target.object).await?;
-                if facts::authorities(conn, &principal, &[governor.id])
-                    .await
-                    .map_err(engine_error)?
-                    .iter()
-                    .any(|source| source.resource.object() == governor && source.manageable)
-                {
-                    let named_dependencies = visibility
-                        .named_edges(&raw)
-                        .filter_map(|(_, edge)| edge.object.map(|object| object.id))
-                        .collect();
-                    super::notices::prepare(conn, &principal, target, &raw[0], &named_dependencies)
-                        .await?
-                        .map(|notice| {
-                            (
-                                orch_types::new_id(),
-                                super::lifecycle_notifications::Review {
-                                    object: target.object,
-                                    model_id: target.model_id,
-                                    governor,
-                                    nameable: notice.visible.clone(),
-                                    audience: notice.people.clone(),
-                                },
-                                notice,
-                            )
-                        })
-                } else {
-                    None
-                }
+            let governor = super::lifecycle_notifications::subject(conn, target.object).await?;
+            let notification = if facts::authorities(conn, &principal, &[governor.id])
+                .await
+                .map_err(engine_error)?
+                .iter()
+                .any(|source| source.resource.object() == governor && source.manageable)
+            {
+                super::notices::prepare(conn, &principal, target, &raw[0], &named_dependencies)
+                    .await?
+                    .map(|notice| {
+                        (
+                            orch_types::new_id(),
+                            super::lifecycle_notifications::Review {
+                                object: target.object,
+                                model_id: target.model_id,
+                                governor,
+                                nameable: notice.visible.clone(),
+                                audience: notice.people.clone(),
+                            },
+                            notice,
+                        )
+                    })
             } else {
                 None
             };

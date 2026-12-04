@@ -7,9 +7,7 @@ import { requestReader } from '@/lib/readAttempts';
 import { deviceChoiceOf, type DeviceChoiceObservation, type DeviceChoiceFailure } from '@/lib/viewChoiceFacts';
 import { FactDisclosure, FactDisclosureBody, type FactGroup } from '@/ui/FactDisclosure';
 
-type DeviceChoiceDetails = Partial<DeviceChoiceObservation> & Pick<DeviceChoiceObservation, 'reader' | 'origin' | 'saved' | 'saved_choice_availability' | 'read_result' | 'write_result'>;
-
-export function useDeviceChoiceGroups(observation: DeviceChoiceDetails | undefined, current: ReactNode, saved?: ReactNode) {
+export function useDeviceChoiceGroups(observation: DeviceChoiceObservation | undefined, current: ReactNode, saved?: ReactNode) {
   const { t } = useTranslation();
   const reader = useStore(client.session, (state) => requestReader(state.userId, state.readerVersion));
   const user = useStore(client.session, (state) => state.userId);

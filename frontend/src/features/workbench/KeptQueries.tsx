@@ -42,8 +42,7 @@ export function viewReadState(cache: QueryClient): { pending: boolean; failed: b
   const candidates = scope === undefined ? queries.getAll() : Array.from(scope.keys, (key) => queries.get(key));
   let pending = false, failed = false;
   for (const query of candidates) {
-    // What follows the content (a summary beside it) never holds the content back.
-    if (query === undefined || query.state.data !== undefined || query.meta?.afterContent === true) continue;
+    if (query === undefined || query.state.data !== undefined) continue;
     const shown = query.observers.some((observer) => {
       if (scope !== undefined && !scope.options.has(observer.options)) return false;
       const enabled = observer.options.enabled;

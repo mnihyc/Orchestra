@@ -271,21 +271,8 @@ async fn a_real_guarded_selection_and_gc_can_finish_before_the_old_cancelled_dis
     let directory = Arc::new(tempfile::tempdir()?);
     tokio::fs::create_dir(directory.path().join("web")).await?;
     let store = Arc::new(LocalBlobStore::open(directory.path().join("blobs")).await?);
-    let config = ServerConfig::default();
-    orch_db::queries::settings::put(
-        &mut *world.pool.acquire().await?,
-        None,
-        "retention.blob_grace_hours",
-        &orch_db::queries::settings::Stored {
-            value: &serde_json::json!(0),
-            locked: false,
-            by: None,
-            at: world.clock.now(),
-        },
-        None,
-    )
-    .await
-    .unwrap();
+    let mut config = ServerConfig::default();
+    config.retention.blob_grace_hours = 0;
     let link = Link::detached(world.pool.clone(), world.clock.clone(), Arc::new(config))?;
     let dispatcher = link.dispatcher();
     let machine = resources::testing::insert_machine(

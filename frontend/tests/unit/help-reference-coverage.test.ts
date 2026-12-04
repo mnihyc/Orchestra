@@ -1,6 +1,5 @@
 // @vitest-environment node
 /** A new declaration must be documented, including nested fields and both authored languages. */
-import { SETTINGS_REGISTRY } from '@/generated/settings-registry';
 import { expect, it } from 'vitest';
 import { readHelpContent } from '../../build/help-content';
 import { checkReferenceCoverage, documentedReferences, requiredHelpReferences, schemaFieldPaths } from '@/help/referenceCoverage';
@@ -143,15 +142,5 @@ it('documents view-opening choices and topic thread search in both shipped langu
     expect(documentedReferences(body).map((entry) => entry.id)).toEqual(expect.arrayContaining([
       'option:PersonalState.sidebar.open_links', 'option:TopicSearch.q',
     ]));
-  }
-});
-
-
-it('lists every registry ceiling in both shipped references', () => {
-  const keys = SETTINGS_REGISTRY.filter((def) => def.merge === 'min').map((def) => `setting:${def.key}`).sort();
-  expect(keys).toContain('setting:broadcast.thread_messages_per_hour');
-  const article = content.guide.articles.find((entry) => entry.id === 'settings-reference')!;
-  for (const [body, mark] of [[article.body, 'Inherited ceiling'], [article.translations?.['zh-CN']?.body, '继承上限']] as const) {
-    expect(documentedReferences(body ?? '').filter((entry) => entry.explanation.includes(mark)).map((entry) => entry.id).sort()).toEqual(keys);
   }
 });

@@ -698,13 +698,12 @@ async fn rules(
                 .capability_policy(conn, home, &definition)
                 .await
                 .map_err(ApiError::internal)?;
-            let source = match resolved.parts.iter().rev().find(|part| {
-                part.value
-                    .get(&definition.key)
-                    .and_then(|member| member.get("decision"))
-                    .and_then(Json::as_str)
-                    == Some(policy.decision.as_str())
-            }) {
+            let source = match resolved
+                .parts
+                .iter()
+                .rev()
+                .find(|part| part.value.get(&definition.key).is_some())
+            {
                 Some(part) => rule_source(conn, principal, &part.source, bounds).await?,
                 None => None,
             };

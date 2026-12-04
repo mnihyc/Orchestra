@@ -21,7 +21,6 @@ import { openingId } from '@/lib/opening';
 import { apiErrorSentence, fieldErrorSentence } from '@/i18n/errors';
 import { createServerClock, serverClock, type ServerClock } from '@/lib/serverClock';
 import { pageHtmlReads, type HtmlReads } from '@/api/htmlReads';
-import { askedRead } from '@/api/openingPlan';
 
 /** Where every request of the API lives. */
 export const BASE_PATH = '/api/v1';
@@ -29,8 +28,6 @@ export const BASE_PATH = '/api/v1';
 const CSRF_HEADER = 'X-Orch-Csrf';
 const REQUEST_ID_HEADER = 'X-Request-Id';
 const IDEMPOTENCY_HEADER = 'Idempotency-Key';
-/** The page's own mark of a write whose caller goes on with its answer, before the views the act reads again: never sent. */
-const ANSWER_FIRST_HEADER = 'X-Orch-Answer-First';
 
 /** Cookie-only discovery, renewal and sign-out keep the same CSRF transport. */
 const COOKIE_REQUESTS = [`${BASE_PATH}/auth/session`, `${BASE_PATH}/auth/refresh`, `${BASE_PATH}/auth/logout`];
@@ -249,11 +246,9 @@ export async function done(answer: Promise<Answer>): Promise<void> {
   if (!response.ok) throw toError(error, response);
 }
 
-/** The header that makes a creating request safe to repeat: `key` is made once, when the person acts.
- * `answerFirst`: a dialog closes on the answer and shows what was made at once; what else the act changed (the lists it
- * reads again, which can take seconds on a busy server) follows it instead of holding the dialog open. */
-export function repeatable(key: string, { answerFirst = false }: { answerFirst?: boolean } = {}): { headers: Record<string, string> } {
-  return { headers: { [IDEMPOTENCY_HEADER]: key, ...(answerFirst ? { [ANSWER_FIRST_HEADER]: '1' } : {}) } };
+/** The header that makes a creating request safe to repeat: `key` is made once, when the person acts. */
+export function repeatable(key: string): { headers: Record<string, string> } {
+  return { headers: { [IDEMPOTENCY_HEADER]: key } };
 }
 
 // ---------------------------------------------------------------- the session
@@ -345,8 +340,6 @@ export interface ApiClientOptions {
   clock?: ServerClock;
   /** Initial replies belonging only to this document; independent clients keep their own transports. */
   startupReads?: HtmlReads;
-  /** Hears every read asked, as its path and query below the base, so that the document's opening can be kept. */
-  askedRead?: (read: string) => void;
 }
 
 export interface ApiClient {
@@ -408,13 +401,6 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     try { localStorage.setItem(sessionMarker, present ? '1' : '0'); } catch { /* Keep the fact in this page only. */ }
   }
   const session = createStore<SessionState>(() => ({ status: 'unknown', userId: null, accessEndsAt: null, readerVersion: 0, sessionEnded: false, renewal: null, sessionEnd: null }));
-
-  if (options.startupReads !== undefined) {
-    const opening = options.startupReads;
-    session.subscribe((next, before) => {
-      if (before.status === 'signed_in' && before.readerVersion !== next.readerVersion) opening.cancel();
-    });
-  }
 
   const emit = (event: SessionEvent) => {
     for (const listener of listeners) listener(event);
@@ -534,28 +520,18 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   async function transport(request: Request, bodySent?: (started: number) => void): Promise<Response> {
     const readerVersion = session.getState().readerVersion ?? 0;
     const headers = new Headers(request.headers);
-    const answerFirst = headers.get(ANSWER_FIRST_HEADER) === '1';
-    headers.delete(ANSWER_FIRST_HEADER);
     if (!headers.has('x-orch-opening')) headers.set('x-orch-opening', openingId());
     if (request.method === 'GET' && typeof location !== 'undefined') {
       headers.set('x-orch-view', `${location.pathname}${location.search}`);
       if (new URL(request.url).pathname === `${basePath}/me/bootstrap`) headers.set('x-orch-timezone', Intl.DateTimeFormat().resolvedOptions().timeZone);
     }
     request = new Request(request, { headers });
-    if (request.method === 'GET') {
-      const url = new URL(request.url);
-      if (url.pathname.startsWith(`${basePath}/`)) options.askedRead?.(url.pathname.slice(basePath.length) + url.search);
-    }
     // Clone before fetch consumes the body. Upload streams are never buffered for cache updates.
     const input: Promise<unknown> = WRITES.has(request.method) && request.headers.get('content-type')?.includes('json') === true
       ? request.clone().json().catch((): undefined => undefined)
       : Promise.resolve(undefined);
     const response = await authorized(request, bodySent);
-    if (response.ok && WRITES.has(request.method) && !isCookieRequest(request)) {
-      const told = tellAct(request, response, input, readerVersion);
-      // Its listeners report their own faults; an answer-first write's caller does not wait for them.
-      if (answerFirst) void told; else await told;
-    }
+    if (response.ok && WRITES.has(request.method) && !isCookieRequest(request)) await tellAct(request, response, input, readerVersion);
     return response;
   }
 
@@ -678,7 +654,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
 }
 
 /** The client of the application. */
-export const client = createApiClient({ clock: serverClock, startupReads: pageHtmlReads(), askedRead });
+export const client = createApiClient({ clock: serverClock, startupReads: pageHtmlReads() });
 
 /** The typed requests of the API, on the application's client. */
 export const api = client.api;

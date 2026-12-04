@@ -14,7 +14,6 @@ mod estimate;
 pub(crate) mod facts;
 pub(crate) mod goal_check;
 mod handoff;
-pub mod once;
 pub mod options;
 pub mod resource;
 pub mod sources;

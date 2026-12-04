@@ -494,13 +494,9 @@ impl Connector {
             data_dir: data.root().to_owned(),
             publisher: Arc::new(link.clone()),
             policy: Arc::clone(&policy),
-            local_harnesses: Arc::new(
-                crate::local_harnesses::Discovery::new(Arc::new(params.adapters.clone()))
-                    .with_checks_file(
-                        data.root()
-                            .join(crate::local_harnesses::PROGRAM_CHECKS_FILE),
-                    ),
-            ),
+            local_harnesses: Arc::new(crate::local_harnesses::Discovery::new(Arc::new(
+                params.adapters.clone(),
+            ))),
             provider_sources,
             builtin_sources,
             source_runtime: Arc::new(crate::sources::dispatch::Runtime::default()),

@@ -165,19 +165,6 @@ pub(crate) fn opening_cap_coverage(conn: &Conn, thread: Id) -> Option<bool> {
     .flatten()
 }
 
-/// Facts about the selected thread and its active segment, independent of the viewed continuation.
-#[derive(sqlx::FromRow)]
-pub(super) struct OpeningDetails {
-    pub node_id: Id,
-    pub environment_id: Option<Id>,
-    pub workspace_dir: String,
-    pub directory_threads: i64,
-    pub open_sides: i64,
-    pub holding_job: Option<Id>,
-    pub has_goals: bool,
-    pub accepted_tools: Option<orch_types::Json>,
-}
-
 /// Read the addressed thread and the continuation selected for its first screen.
 pub async fn opening_thread(
     conn: &mut Conn,
@@ -194,24 +181,12 @@ pub async fn opening_thread(
         may_have_caps: bool,
         #[sqlx(flatten)]
         schedules: OpeningSchedules,
-        #[sqlx(flatten)]
-        details: OpeningDetails,
     }
     let thread_columns = super::threads::THREAD_COLUMNS;
     let thread_from = super::threads::THREAD_FROM;
     let coverage = crate::usage::caps::THREAD_CAP_COVERAGE;
     let schedule_count = active_schedule_count("t.node_id");
-    let holding_job = super::jobs::changes::holding_job_sql();
     let sql = format!("SELECT {thread_columns},{VIEW_COLUMNS},{HISTORY_SOURCES},
-        (SELECT count(*) FROM threads neighbor JOIN nodes n ON n.id=neighbor.node_id
-          WHERE neighbor.environment_id=t.environment_id AND neighbor.workspace_dir=t.workspace_dir
-            AND neighbor.node_id<>t.node_id AND n.deleted_at IS NULL AND neighbor.side_of IS NULL) AS directory_threads,
-        (SELECT count(*) FROM threads child JOIN nodes n ON n.id=child.node_id
-          WHERE child.side_of=t.node_id AND n.deleted_at IS NULL AND n.archived_at IS NULL) AS open_sides,
-        (SELECT s.orch_tools_offer FROM segments s WHERE s.id=t.current_segment_id AND s.thread_id=t.node_id
-            AND s.continuation_id=t.active_continuation_id) AS accepted_tools,
-        {holding_job} AS holding_job,
-        EXISTS (SELECT 1 FROM thread_goals g WHERE g.thread_id=t.node_id) AS has_goals,
         ({coverage}) AS may_have_caps, {schedule_count} AS active_schedules,
         (SELECT topic_seq FROM topics WHERE node_id=t.topic_id) AS schedule_topic_seq,
         NOT EXISTS (SELECT 1 FROM model_call_recovery r WHERE r.node_id=t.node_id) AS no_call_recovery
@@ -227,7 +202,6 @@ pub async fn opening_thread(
         let _ = super::read_facts::with_opening(conn, |facts| {
             facts.thread = Some(row.thread.clone());
             facts.schedules = Some(row.schedules);
-            facts.details = Some(row.details);
             facts.covering_caps = Some((thread, row.may_have_caps));
             facts.no_call_recovery = row.no_call_recovery.then_some(thread);
         });

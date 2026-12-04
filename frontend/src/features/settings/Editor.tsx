@@ -11,7 +11,7 @@
 import { useViewLocation } from '@/features/workbench/pageContext';
 import { useQuery } from '@tanstack/react-query';
 import { Search, SlidersHorizontal } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { registryQuery, targetSettingsQuery, type SettingsTarget } from '@/api/settings';
@@ -21,7 +21,7 @@ import { SettingRow, type RowPlace } from '@/features/settings/SettingRow';
 import { ReadOnlySettingsNotice } from '@/features/settings/ReadOnlyNotice';
 import { useDefaultsOpening } from '@/features/settings/defaultsOpening';
 import { useDraftGuard } from '@/features/settings/drafts';
-import { localizedSetting, localizedSettingWording } from '@/features/settings/settingText';
+import { localizedSetting } from '@/features/settings/settingText';
 import { byGroup, keysAt, lockAbove, withGroup, type KeyDef } from '@/features/settings/settingsModel';
 import type { ResolvedSetting } from '@/generated/api-types';
 import { useDebounced } from '@/lib/debounce';
@@ -52,50 +52,10 @@ export interface SettingsEditorProps {
 export function SettingsEditor(props: SettingsEditorProps) {
   const location = useViewLocation();
   const wantedKey = new URLSearchParams(location.searchStr).get('setting');
-  const editor = <EditorAtKey key={JSON.stringify([location.pathname, wantedKey])} {...props} wantedKey={wantedKey} />;
-  return props.target.kind === 'node' && props.only === undefined && !props.compact && props.secrets
-    ? <WithDefaultsOpening id={props.target.id}>{editor}</WithDefaultsOpening> : editor;
-}
-
-function WithDefaultsOpening({ id, children }: { id: string; children: ReactNode }) {
-  const opening = useDefaultsOpening(id);
+  const opening = useDefaultsOpening(props.target.kind === 'node' ? props.target.id : null, undefined, props.only === undefined && props.compact !== true && props.secrets === true);
   if (opening.waiting) return <SkeletonRows read={opening.opening} rows={6} />;
   // A newly selected URL key is a new editor session; ordinary query updates preserve its draft.
-  return children;
-}
-
-// A small window keeps the scroll height of a group without mounting every form.
-// The observer runs on viewport changes. An edited or focused window keeps its controls.
-const ROWS_PER_WINDOW = 6;
-function SettingsWindow({ keys, eager, label, render, individualStops }: {
-  keys: readonly KeyDef[]; eager: boolean; label: string; render: (def: KeyDef, as?: 'div') => ReactNode; individualStops: boolean;
-}) {
-  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined');
-  const [height, setHeight] = useState<number>();
-  const ref = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry) return;
-      if (entry.isIntersecting) setVisible(true);
-      else if (!el.contains(document.activeElement) && !el.querySelector('[aria-expanded="true"],[data-unsaved-draft]')) {
-        if (entry.boundingClientRect.height > 0) setHeight(entry.boundingClientRect.height);
-        setVisible(false);
-      }
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  const show = eager || visible;
-  return <ul ref={ref} aria-label={label} className={`${boxClasses} divide-y divide-border`}
-    tabIndex={show || individualStops ? undefined : 0} onFocus={() => setVisible(true)}
-    style={show ? undefined : { minHeight: height ?? `${keys.length * 4}rem` }}>
-    {individualStops ? keys.map((def) => <li key={def.key} tabIndex={show ? undefined : 0}
-      data-setting={show ? undefined : def.key} aria-label={show ? undefined : def.title} className={show ? undefined : 'min-h-16'}>
-      {show && render(def, 'div')}
-    </li>) : show ? keys.map((def) => render(def)) : <li className="px-3 py-2 text-text-muted">{label}</li>}
-  </ul>;
+  return <EditorAtKey key={JSON.stringify([location.pathname,wantedKey])} {...props} wantedKey={wantedKey} />;
 }
 
 function EditorAtKey({ target, scope, place, only, compact = false, secrets = false, wantedKey, onChanged }: SettingsEditorProps & {wantedKey:string|null}) {
@@ -138,18 +98,7 @@ function EditorAtKey({ target, scope, place, only, compact = false, secrets = fa
   },[location,wantedKey,needle,list.data,registry.data]);
 
   const language = i18n.resolvedLanguage;
-  // Every full page of a place's settings (the system's, an org's, a project's, a topic's) draws the controls of the rows in view;
-  // a page that asks for a few keys by name, or a resource's compact section, draws them all.
-  const windowed = only === undefined && !compact;
-  const localizeVisible = windowed && scope === 'system' && needle === '';
-  const wording = needle === '' ? localizedSettingWording : localizedSetting;
-  const defs = useMemo(() => keysAt((registry.data ?? []).map(withGroup), scope).map((def) =>
-    localizeVisible ? def : withGroup(wording(def, i18n, language))), [registry.data, scope, localizeVisible, wording, i18n, language]);
-  const positions = useMemo(() => {
-    const positions = new Map<string, number>();
-    if (windowed) for (const { keys } of byGroup(defs)) keys.forEach((def, index) => positions.set(def.key, index));
-    return positions;
-  }, [windowed, defs]);
+  const defs = useMemo(() => keysAt((registry.data ?? []).map((def) => withGroup(localizedSetting(def, i18n, language))), scope), [registry.data, scope, i18n, language]);
   const byKey = useMemo(() => new Map((list.data ?? []).map((setting) => [setting.key, setting])), [list.data]);
   const shown = defs.filter((def) => {
     const setting = byKey.get(def.key);
@@ -157,9 +106,7 @@ function EditorAtKey({ target, scope, place, only, compact = false, secrets = fa
     if (only !== undefined && !only.includes(def.key)) return false;
     if (drafting.has(def.key)) return true;
     if (onlyHere && setting.own === null) return false;
-    if (needle === '') return true;
-    // The group's name finds its settings too: the list of groups has no box of its own beside this search.
-    return `${def.title} ${def.description} ${def.key} ${def.keywords.join(' ')} ${t(`settings.editor.groups.${def.group}`)}`.toLocaleLowerCase().includes(needle);
+    return needle === '' || `${def.title} ${def.description} ${def.key} ${def.keywords.join(' ')}`.toLocaleLowerCase().includes(needle);
   });
   const groups = byGroup(shown);
 
@@ -170,25 +117,9 @@ function EditorAtKey({ target, scope, place, only, compact = false, secrets = fa
   const filtered = needle !== '' || onlyHere;
   const readOnly = shown.some((def) => { const value = byKey.get(def.key); return value !== undefined && (!value.writable || lockAbove(value, target) !== null); });
   const editable = shown.some((def) => { const value = byKey.get(def.key); return value !== undefined && value.writable && lockAbove(value, target) === null; });
-  const renderRow = (def: KeyDef, as?: 'div') => {
-    const setting = byKey.get(def.key);
-    if (!setting) return null;
-    const props = { def: localizeVisible ? withGroup(localizedSettingWording(def, i18n, language)) : def, setting, target, place, onChanged, onDraft: keepDraft };
-    return <SettingRow key={def.key} {...props} as={as} />;
-  };
-  const renderRows = (keys: readonly KeyDef[], label: string) => {
-    if (!windowed) return <ul className={`${boxClasses} divide-y divide-border`} aria-label={label}>{keys.map((def) => renderRow(def))}</ul>;
-    // Membership uses the original registry order, so filtering cannot remount a pinned draft.
-    const windows = new Map<number, KeyDef[]>();
-    for (const def of keys) {
-      const index = Math.floor((positions.get(def.key) ?? 0) / ROWS_PER_WINDOW);
-      const members = windows.get(index);
-      if (members) members.push(def);
-      else windows.set(index, [def]);
-    }
-    return [...windows].map(([id, members]) => <SettingsWindow key={id} keys={members} label={label} render={renderRow} individualStops={target.kind === 'node'}
-      eager={shown.length === 1 || members.some((def) => def.key === wantedKey || drafting.has(def.key))} />);
-  };
+  const renderRows = (keys: readonly KeyDef[], label: string) => <ul className={`${boxClasses} divide-y divide-border`} aria-label={label}>
+    {keys.map((def) => { const setting = byKey.get(def.key); return setting === undefined ? null : <SettingRow key={setting.key} def={def} setting={setting} target={target} place={place} onChanged={onChanged} onDraft={keepDraft} />; })}
+  </ul>;
   const groupName = (group: string) => t(`settings.editor.groups.${group}`);
   // Every group is on the page under its heading, with their list beside (a strip above where narrow) marking the one the page is at; nothing is chosen to be shown.
   // A resource page's group of more than a dozen rows is read a dozen at a time. A screen that asks for a few keys by name has a heading of its own already.
@@ -223,7 +154,7 @@ function EditorAtKey({ target, scope, place, only, compact = false, secrets = fa
       {groups.length === 0 ? (
         <EmptyState compact icon={filtered ? <Search aria-hidden /> : <SlidersHorizontal aria-hidden />} title={filtered ? t('settings.editor.noMatch') : t('settings.editor.none')} />
       ) : !headed ? <div className="flex min-w-0 flex-col gap-6">{groups.map(({ group, keys }) => <div key={group}>{groupBody(group, keys)}</div>)}</div>
-        : <ScrollSections label={t('settings.editor.groupsNav')} level={compact ? 3 : 2} listFrom={compact ? 'page' : 'group'} finder={false}
+        : <ScrollSections label={t('settings.editor.groupsNav')} level={compact ? 3 : 2} listFrom={compact ? 'page' : 'group'}
           sections={groups.map(({ group, keys }) => ({ id: group, title: groupName(group), body: groupBody(group, keys) }))} />}
       {secrets && only === undefined && !filtered && !groups.some(({ group }) => group === 'environment') && <Secrets target={target} place={place} />}
     </div>

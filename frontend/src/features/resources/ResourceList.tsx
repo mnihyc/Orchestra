@@ -37,8 +37,7 @@ import type { ResourceListRow, EverythingScope, EverythingSort, ProviderListScop
 import { inventoryQuery } from '@/features/resources/inventoryRead';
 import { INVENTORY_KINDS } from '@/features/resources/inventory';
 
-import { BulkBar, type ListActs, type RowActs, RowMenuCell, RowPrimaryCell, adminRow, rowMenuEntries } from '@/features/resources/acts';
-import { AllBox, type PickingClick, RowBox, useRowSelection } from '@/ui/RowSelection';
+import { AllBox, BulkBar, type ListActs, type RowActs, RowBox, RowMenuCell, RowPrimaryCell, useSelection, adminRow, rowMenuEntries } from '@/features/resources/acts';
 import { ResourceNav } from '@/features/resources/ResourceNav';
 import { ResourceListControls } from '@/features/resources/ListControls';
 import { ResourceOwner, type ResourceOwnership } from '@/features/resources/ResourceOwner';
@@ -284,9 +283,7 @@ export function ResourceListFrame<Row extends ResourceRow>({
   useResourceHeading(kind, Icon, undefined, undefined, !embedded);
   const kept = JSON.stringify(search);
   useEffect(() => { if (!embedded) rememberList(kind, JSON.parse(kept) as Record<string, string>); }, [kind, kept, embedded]);
-  // Picking follows the rows as they stand on the screen: grouped by home, collapsed groups left out, so that a Shift
-  // range is the rows between the two a person clicked.
-  const selection = useRowSelection(mode === 'none' ? rows : groups.flatMap((group) => collapsed.includes(group.id) ? [] : group.rows), rowKey);
+  const selection = useSelection(rows, rowKey);
   const bulk = acts?.bulk ?? [];
   // Selection is part of every resource list. A read-only selection can still be counted and cleared;
   // only acts all selected rows permit are offered by BulkBar.
@@ -304,7 +301,7 @@ export function ResourceListFrame<Row extends ResourceRow>({
                   id: 'select',
                   header: <AllBox checked={selection.all} onChange={selection.toggleAll} />,
                   className: 'w-px',
-                  cell: (row: Row) => <RowBox name={acts.name(row)} checked={selection.isTicked(row)} onChange={(on, range) => selection.toggle(row, on, range)} />,
+                  cell: (row: Row) => <RowBox name={acts.name(row)} checked={selection.isTicked(row)} onChange={(on) => selection.toggle(row, on)} />,
                 },
               ]),
           ...columns,
@@ -372,8 +369,7 @@ export function ResourceListFrame<Row extends ResourceRow>({
             rows:collapsed.includes(group.id) ? [] : group.rows}))}
           rowKey={rowKey}
           {...(rowClassName === undefined ? {} : { rowClassName })}
-          {...(acts === undefined ? {} : { onRowClick: (row: Row, event: PickingClick) => { selection.click(row, event); },
-            rowMenu: { label: (row: Row) => t('resources.act.menuOf', { name: acts.menuName?.(row) ?? acts.name(row) }), entries: (row: Row) => rowMenuEntries(actsOf(row) ?? acts.of(row)), keys: (row: Row) => acts.of(row).keys } })}
+          {...(acts === undefined ? {} : { rowMenu: { label: (row: Row) => t('resources.act.menuOf', { name: acts.menuName?.(row) ?? acts.name(row) }), entries: (row: Row) => rowMenuEntries(actsOf(row) ?? acts.of(row)), keys: (row: Row) => acts.of(row).keys } })}
         />
       )}
       {pagination}

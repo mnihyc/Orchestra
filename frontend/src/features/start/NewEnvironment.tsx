@@ -21,7 +21,6 @@ import type { Host, Place, PlaceHost } from '@/generated/api-types';
 import { Button } from '@/ui/Button';
 import { Combobox, type ComboboxOption } from '@/ui/Combobox';
 import { ErrorAlert } from '@/ui/ErrorState';
-import { Input } from '@/ui/Input';
 
 import type { NewPlacement } from './choices';
 import { StartingFiles } from './StartingFiles';
@@ -30,16 +29,6 @@ const MOST_ROOM = '\u0000most-room';
 const DEFAULT_HOST = '\u0000default-host';
 const PLACE_TEMPLATE = '\u0000place-template';
 const isHost = (place: Place): place is PlaceHost => 'automatic' in place;
-
-/** Whether "Default host" comes to a host for this person when the place names none: the usable one with the most room.
- * A provider's new container holds its sign-in, so the server places it by itself only on a host of its owner's or one
- * nobody owns; another person's host takes it only when it is named. Hosts are their owners' unless shared, the bundled
- * host included, so this is false for anyone who may use none. */
-export function automaticHostWorks(hosts: readonly (PlaceHost | Host)[], kind: 'environment' | 'provider', me: string | null,
-  refusal: (host: Host) => string | null): boolean {
-  return hosts.some((entry) => 'automatic' in entry ? entry.usable
-    : refusal(entry) === null && (kind !== 'provider' || entry.owner === null || entry.owner.id === me));
-}
 
 export interface PlacementFieldsProps {
   hosts: readonly (PlaceHost | Host)[];
@@ -59,7 +48,6 @@ export function PlacementFields({ hosts, value, onChange, kind = 'environment', 
   const [hostQuery, setHostQuery] = useState('');
   const [hostOpen, setHostOpen] = useState(false);
   const reader = useStore(client.session, (state) => `${state.userId ?? ''}:${state.readerVersion ?? 0}`);
-  const me = useStore(client.session, (state) => state.userId);
   const pools = usePoolTargetChoices('host', hostOpen, hostQuery);
   const [templateQuery, setTemplateQuery] = useState('');
   const host = value?.host_id;
@@ -80,8 +68,6 @@ export function PlacementFields({ hosts, value, onChange, kind = 'environment', 
   const poolLabel = poolName ?? t(selectedPool.isPending ? 'common.loading' : 'resourceGroups.selectionUnavailable');
   const selectedValue = poolId === undefined ? hostId : `${HOST_POOL_PREFIX}${poolId}`;
   const defaultHost = t('start.where.hostDefault');
-  const driver = (templates.data ?? []).find((row) => row.id === (template ?? defaultTemplate))?.driver;
-  const defaultWorks = automaticHostWorks(hosts, kind, me, (entry) => hostUnavailable(entry, t, kind, driver));
   const matches = (name: string, query: string) => name.normalize('NFKC').toLocaleLowerCase(i18n.language).includes(query.trim().normalize('NFKC').toLocaleLowerCase(i18n.language));
   const hostOptions: ComboboxOption<string>[] = [
     { value: DEFAULT_HOST, label: defaultHost, text: defaultHost },
@@ -90,6 +76,7 @@ export function PlacementFields({ hosts, value, onChange, kind = 'environment', 
       disabled: !hosts.some((entry) => 'automatic' in entry ? entry.usable : hostUnavailable(entry, t, kind) === null) }] : []),
     ...hosts.map((entry) => {
       if (!('automatic' in entry)) {
+        const driver = (templates.data ?? []).find((row) => row.id === (template ?? defaultTemplate))?.driver;
         const refusal = hostUnavailable(entry, t, kind, driver);
         return { value: entry.id, label: entry.name, text: entry.name, disabled: refusal ?? false,
           description: refusal ?? <ResourceHint subject={{ kind: 'host', host: entry }} /> };
@@ -145,8 +132,6 @@ export function PlacementFields({ hosts, value, onChange, kind = 'environment', 
       hostId !== undefined && chosenHost === undefined && !pending && !failed ? t('start.where.hostGone') : null,
       missingTemplate && templates.isSuccess ? t('start.where.templateGone') : null,
     ].filter((reason) => reason !== null).join(' · ')}</span>}
-    {host === undefined && !pending && !failed && !defaultWorks && <span role="status" className="text-sm text-warning-text" data-default-host="none">
-      {t(kind === 'provider' ? 'start.where.hostDefaultNoneProvider' : 'start.where.hostDefaultNone')}</span>}
     {failed !== undefined && failed !== null && <ErrorAlert error={failed} action={onRetry === undefined ? undefined : <Button size="sm" onClick={onRetry}>{t('common.tryAgain')}</Button>} />}
     {templates.isError && <ErrorAlert error={templates.error} action={<Button size="sm" onClick={() => void templates.refetch()}>{t('common.tryAgain')}</Button>} />}
   </div>;
@@ -168,8 +153,6 @@ export function NewEnvironmentForm({ place, hosts, value, onChange, disabled = f
   const reread = useQuery({ ...placesQuery(place.id, template), enabled: !assessed && template !== null });
   const offered = assessed || template === null ? hosts : (reread.data ?? []).filter(isHost);
   return <div className="flex min-w-0 flex-col gap-3" data-new-environment>
-    <Input label={t('start.where.environmentName')} optional placeholder={t('start.where.environmentNameDefault')} value={value?.name ?? ''} disabled={disabled}
-      onChange={(event) => onChange({ ...value, name: event.target.value })} />
     <PlacementFields hosts={offered} value={value} disabled={disabled} pending={!assessed && template !== null && reread.isPending}
       failed={!assessed && template !== null ? reread.error : null} onRetry={() => void reread.refetch()}
       onChange={(placement) => { const { host_id: _host, template_id: _template, ...kept } = value ?? {}; onChange({ ...kept, ...placement }); }} />

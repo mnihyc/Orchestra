@@ -8,7 +8,6 @@ import userEvent from '@testing-library/user-event';
 import { useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as EnvironmentApi from '@/api/environments';
-import { collectionQuery } from '@/api/collection';
 import { environmentKey } from '@/api/environments';
 import { ApiError } from '@/api/client';
 import { EnvironmentScreen, type EnvironmentTab } from '@/features/resources/environments/Environment';
@@ -22,10 +21,6 @@ const calls = vi.hoisted(() => ({ available: vi.fn<() => Promise<ResourceRows<Mc
 vi.mock('@/api/environments', async (load) => {
   const actual = await load<typeof EnvironmentApi>();
   return { ...actual, environmentQuery: (id: string) => ({ queryKey: actual.environmentKey(id), queryFn: calls.read, staleTime: Infinity }),
-    environmentMcpPageQuery: (id:string, collection:'servers'|'found', q:string) => collectionQuery([...actual.environmentMcpKey(id),collection], q, async () => {
-      const value = await calls.mcp();
-      return { ...value,items:value[collection] };
-    }),
     environmentMcpQuery: (id: string) => ({ queryKey: actual.environmentMcpKey(id), queryFn: calls.mcp, staleTime: Infinity }), updateEnvironment: calls.write };
 });
 vi.mock('@/api/resource-tools', async (load) => {
@@ -55,7 +50,7 @@ function draw(initial: EnvironmentTab = 'tools') {
   function Scene() { const [tab, setTab] = useState<EnvironmentTab>(initial); return <EnvironmentScreen environmentId={detailEnvironment.id} tab={tab} onTab={setTab} />; }
   return { cache, ...show(<QueryClientProvider client={cache}><Scene /></QueryClientProvider>) };
 }
-beforeEach(() => { vi.clearAllMocks(); calls.available.mockResolvedValue(resourceRows<McpServer>([])); calls.read.mockResolvedValue(row()); calls.mcp.mockResolvedValue({ next_cursor: null, applies: 'next_turn', found: [], import: { allowed: false, reason: 'policy' }, servers: [] }); });
+beforeEach(() => { vi.clearAllMocks(); calls.available.mockResolvedValue(resourceRows<McpServer>([])); calls.read.mockResolvedValue(row()); calls.mcp.mockResolvedValue({ applies: 'next_turn', found: [], import: { allowed: false, reason: 'policy' }, servers: [] }); });
 afterEach(async () => { cleanup(); await setLocale('en'); });
 
 for (const locale of ['en', 'zh-CN'] as const) {

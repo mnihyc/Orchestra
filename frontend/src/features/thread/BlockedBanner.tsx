@@ -14,16 +14,14 @@ import { EnvironmentStartRecovery } from './EnvironmentStartRecovery';
 import { ThreadCallRecovery } from './CallRecovery';
 import { threadSwitchRecovery } from './switchRecovery';
 import { changeModelChoice, isSettingConflict, useRunsWith } from '@/features/composer/runsWith';
-import { goneExplains } from '@/features/composer/GoneLine';
 import { SettingConflict } from '@/features/composer/SettingConflict';
 import { useThreadPart } from '@/realtime/stores/thread';
 import { ErrorAlert } from '@/ui/ErrorState';
 import { ResourcePicker } from '@/ui/ResourcePicker';
 import { openChange } from '@/features/change/target';
 import type { Thread } from '@/generated/api-types';
-import { isAgentHistoryRemoving, isMachineProgramVersionMismatch, isProviderRemoved, NATIVE_END_UNCONFIRMED, waitingWords } from '@/features/timeline/waiting';
+import { isAgentHistoryRemoving, isMachineProgramVersionMismatch, isProviderRemoved, waitingWords } from '@/features/timeline/waiting';
 import { SandboxActions } from '@/features/resources/SandboxReadiness';
-import { RunAsMachineAllows } from '@/features/composer/SandboxShortfall';
 import { holds } from '@/lib/permissions';
 import { Banner } from '@/ui/Banner';
 import { Button } from '@/ui/Button';
@@ -114,18 +112,7 @@ export function BlockedBanner({ thread, onProceed }: { thread: Thread; onProceed
   const providerId = thread.binding?.provider.id ?? '';
   const provider = useQuery({ ...providerQuery(providerId),enabled:blocked?.reason === 'provider_exhausted' && providerId !== '',retry:false });
   const permitted = !(provider.error instanceof ApiError && [403,404].includes(provider.error.status)) && provider.data !== undefined && holds(provider.data.access,'provider.view');
-  // A failure the conversation shows at the turn it ended, with its Try again, is named here in a line, not said again in full.
-  const failedTurn = useThreadPart(thread.id, (view) => {
-    let last: { ordinal: number; failed: boolean } | null = null;
-    for (const turn of view.turns.values()) if (last === null || turn.ordinal > last.ordinal) last = { ordinal: turn.ordinal, failed: turn.state === 'failed' && turn.error !== null };
-    return last?.failed === true;
-  });
-  // What the composer's own read names as gone is said there in one line, with the choice of another; the program's
-  // own composer has no such line. This reads nothing.
-  const composes = holds(thread.access, 'thread.interact') && !thread.archived && thread.program?.id !== 'orch';
-  const parameters = useQuery({ ...parametersQuery(thread.id), enabled: false });
   if (blocked === null) return null;
-  if (composes && goneExplains(parameters.data?.gone ?? [], blocked.reason)) return null;
   if (blocked.detail === 'call_recovery') return <ThreadCallRecovery thread={thread} banner />;
   if (isAgentHistoryRemoving(thread)) return <Banner tone="info">{t('agentHistory.removing')}</Banner>;
   if (blocked.reason === 'environment_unavailable') return <EnvironmentStartRecovery key={JSON.stringify([thread.id, thread.environment?.id])} thread={thread} />;
@@ -159,12 +146,11 @@ export function BlockedBanner({ thread, onProceed }: { thread: Thread; onProceed
       }
     >
       <span data-blocked={blocked.reason}>
-        {blocked.reason === 'agent_offline' ? <OfflineEpisodeFacts thread={thread} fallback={waitingWords(thread, t)} />
-          : blocked.reason === 'error' && failedTurn && blocked.detail !== NATIVE_END_UNCONFIRMED ? t('thread.blocked.lastTurnFailed') : waitingWords(thread, t)}
+        {blocked.reason === 'agent_offline' ? <OfflineEpisodeFacts thread={thread} fallback={waitingWords(thread, t)} /> : waitingWords(thread, t)}
         {!secondStep && !versionMismatch && !manages && blocked.reason !== 'agent_offline' && blocked.reason !== 'quota_exceeded' && blocked.reason !== 'provider_exhausted' && <span className="ml-1 text-text-muted">{t('thread.blocked.manager', { who: thread.owner.display_name })}</span>}
       </span>
     </Banner>
-    {blocked.sandbox!==null && blocked.sandbox!==undefined && <div className="flex flex-wrap items-center gap-3 text-sm"><RunAsMachineAllows thread={thread} report={blocked.sandbox.sandbox} /><SandboxActions value={blocked.sandbox} /></div>}
+    {blocked.sandbox!==null && blocked.sandbox!==undefined && <SandboxActions value={blocked.sandbox} />}
     {blocked.reason === 'provider_exhausted' && manages && <OtherModels thread={thread} />}
     {blocked.reason === 'provider_exhausted' && permitted && <ProviderReset provider={provider.data} />}
     {blocked.reason === 'provider_unavailable' && !isProviderRemoved(thread) && providerId !== '' && thread.binding?.provider.status !== 'disabled' && <Link to="/resources/providers/$id" params={{ id:providerId }} search={{ tab:'key' }} className="text-sm text-accent underline">{t('providerPlan.recovery.signin')}</Link>}
