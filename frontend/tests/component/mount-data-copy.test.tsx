@@ -39,6 +39,7 @@ function plan(into: MountCopyPreflightBody['into'] = null): MountCopyPlan {
       location: { made: into === 'new_location', kind: 'volume', source: 'orch-mount-data', storage: null },
       holds: { measured: true, file_count: 1, total_bytes: 1024 }, into, replace: true },
     blockers: into === null ? [{ code: 'mount_copy_into_required', message: 'Choose the destination data fate', missing: null }] : [],
+    notification: { preview_id: 'copy-recipients', people: 2, default_on: true },
   };
 }
 function job(state: Job['state'] = 'running'): Job {
@@ -73,12 +74,13 @@ for (const locale of ['en', 'zh-CN'] as const) it(`copies only the reviewed dest
   await user.click(await screen.findByRole('option', { name: i18n.t('mountPlan.fates.keepBoth') }));
   await waitFor(() => expect(submit).toBeEnabled());
   expect(calls.plan.mock.calls.at(-1)).toEqual([mount.id, { source_machine_id: source.id, target_machine_id: destination.id, into: 'new_location' }]);
-  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  const notify = screen.getByRole('checkbox', { name: i18n.t('operation.notify', { count: 2, number: '2' }) });
+  await user.click(notify);
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   await user.click(submit);
   await user.click(submit);
   await waitFor(() => expect(calls.start).toHaveBeenCalledTimes(1));
-  expect(calls.start.mock.calls[0]?.slice(0, 2)).toEqual([mount.id, { preflight_id: 'review-new_location' }]);
+  expect(calls.start.mock.calls[0]?.slice(0, 2)).toEqual([mount.id, { preflight_id: 'review-new_location', notify: false }]);
   expect(submit).toHaveAttribute('aria-disabled', 'true');
 });
 
@@ -115,12 +117,13 @@ it('keeps the copy draft and Notify choice after a changed source and uses a new
   await user.click(await screen.findByRole('option', { name: i18n.t('mountPlan.fates.keepBoth') }));
   const submit = screen.getByRole('button', { name: i18n.t('mountCopy.copy') });
   await waitFor(() => expect(submit).toBeEnabled());
+  await user.click(screen.getByRole('checkbox', { name: i18n.t('operation.notify', { count: 2, number: '2' }) }));
   await user.click(submit);
   await user.click(await screen.findByRole('button', { name: i18n.t('liveWork.retry') }));
   await waitFor(() => expect(submit).toBeEnabled());
   expect(screen.getByRole('combobox', { name: i18n.t('mountCopy.source') })).toHaveValue('Source machine');
   expect(screen.getByRole('combobox', { name: i18n.t('mountCopy.target') })).toHaveValue('Destination machine');
-  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: i18n.t('operation.notify', { count: 2, number: '2' }) })).not.toBeChecked();
   await user.click(submit);
   await waitFor(() => expect(calls.start).toHaveBeenCalledTimes(2));
   expect(calls.start.mock.calls[1]?.[1].preflight_id).not.toBe(calls.start.mock.calls[0]?.[1].preflight_id);

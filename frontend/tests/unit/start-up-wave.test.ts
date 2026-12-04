@@ -29,7 +29,7 @@ beforeAll(async () => {
   await import('@/features/chat/register');
 }, 30_000);
 
-it('starts visible readers together and holds the addressed thread’s side panels until its composed screen paints', async () => {
+it('starts visible readers in one wave and leaves phone or closed navigation unread', async () => {
   vi.useFakeTimers();
   let phone = false;
   vi.stubGlobal('matchMedia', (media: string) => ({ media, get matches() { return !phone; }, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
@@ -82,18 +82,4 @@ it('starts visible readers together and holds the addressed thread’s side pane
   client.adopt({ user: closed, access_token: 'synthetic-closed', access_expires_at: new Date(Date.now() + 900_000).toISOString() });
   await vi.waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(beforeClosed + 4));
   expect(names().slice(beforeClosed).sort()).toEqual(['GET /me/bootstrap', `GET /threads/${THREAD}/opening`, `GET /nodes/${THREAD}/permissions`, `GET /nodes/${THREAD}/chat-opening`].sort());
-
-  // The document owns the native thread response; the panel readers must wait for its usable frame.
-  let paint!: () => void;
-  const painted = new Promise<void>((resolve) => { paint = resolve; });
-  vi.stubGlobal('__orchStartupReads', { afterThreadContent: painted, take: () => null });
-  const addressed = me(4, 'addressed', 'Addressed reader');
-  const beforeAddress = calls.length;
-  client.adopt({ user: addressed, access_token: 'synthetic-addressed', access_expires_at: new Date(Date.now() + 900_000).toISOString() });
-  await vi.waitFor(() => expect(names().slice(beforeAddress)).toContain(`GET /threads/${THREAD}/opening`));
-  await vi.dynamicImportSettled();
-  const panels = [`GET /nodes/${THREAD}/permissions`, `GET /nodes/${THREAD}/chat-opening`];
-  expect(names().slice(beforeAddress).filter((call) => panels.includes(call))).toEqual([]);
-  paint();
-  await vi.waitFor(() => expect(names().slice(beforeAddress)).toEqual(expect.arrayContaining(panels)));
 });

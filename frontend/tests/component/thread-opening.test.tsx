@@ -214,17 +214,13 @@ async function delayedPageOpening(kind: 'thread' | 'topic' | 'org', full = false
   const trip = 700;
   let wave = 1;
   const phase = () => wave;
-  let replayRequested = false;
   const following = vi.spyOn(live.socket, 'subscribe').mockImplementation((feed, listener) => {
     cursors.push({ feed, since: listener.since(), stage: phase() });
     if (full && feed === `thread:${id}`) queueMicrotask(() => {
       const held = threadViewOf(read);
       listener.onFrame({ op: 'subscribed', id: 1, feed, seq: held.lastSeq, mode: 'delta', projection: held.read?.projection ?? null });
       // The server requires one replay after its admitted opening cursor.
-      if (!replayRequested) {
-        replayRequested = true;
-        listener.onFrame({ op: 'resync', id: 1, feed, reload: false });
-      }
+      listener.onFrame({ op: 'resync', id: 1, feed, reload: false });
     });
     return { unsubscribe: () => undefined };
   });

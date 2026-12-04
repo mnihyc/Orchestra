@@ -157,15 +157,6 @@ function TargetRow({ target, own, above, shipped, locale, disabled, wrong, onCha
           aria-label={`${name}: ${t('settingsEditors.targets.automatic')}`} label={t(automatic ? 'settingsEditors.targets.automaticOn' : 'settingsEditors.targets.automaticOff')} />
       </div>
     </div>
-    {!automatic && <dl className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-muted">
-      {TARGET_NUMBERS.map(([member]) => {
-        const amount = numberOf(shown?.[member]) ?? numberOf(shipped?.[member]);
-        return amount === undefined ? null : <div key={member} className="flex items-baseline gap-1">
-          <dt>{t(`settingsEditors.targets.${member}`)}</dt>
-          <dd className="m-0 tabular-nums">{formatNumber(amount, locale)}</dd>
-        </div>;
-      })}
-    </dl>}
     {automatic && <div className="flex min-w-0 flex-col gap-2">
       <div role="group" aria-label={t('settingsEditors.targets.whenFor', { name })} className="flex min-w-0 flex-wrap items-center gap-1">
         <span className="pr-1 text-sm text-text-muted">{t('settingsEditors.targets.when')}</span>
@@ -179,7 +170,7 @@ function TargetRow({ target, own, above, shipped, locale, disabled, wrong, onCha
         })}
         {ownEvents !== undefined && <button type="button" disabled={disabled} className="focus-inset rounded-sm px-2 text-sm text-text-muted underline underline-offset-2 hover:text-text" onClick={() => write({ on: undefined })}>{t('settingsEditors.targets.defaultEvents')}</button>}
       </div>
-      <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
+      <div className="grid min-w-0 grid-cols-1 gap-2 @min-[34rem]:grid-cols-3">
         {TARGET_NUMBERS.map(([member, least]) => <NumberField key={member} target={target} member={member} least={least} own={own} placeholder={numberOf(under?.[member]) ?? numberOf(shipped?.[member])}
           locale={locale} disabled={disabled} wrong={wrong.includes(member)} onChange={(next) => write(patchOf(member, next))} t={t} />)}
       </div>

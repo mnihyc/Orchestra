@@ -22,8 +22,7 @@ import type { DocumentRef } from '@/api/documents';
 import { matches as matchesQuery } from '@/features/finder/ranking';
 import { participatingTree } from '@/features/access/participation';
 import { type Attention, isUnread, NO_ATTENTION } from '@/features/navigation/attention';
-import type { DocsByNode, ShortcutsByNode } from '@/features/navigation/treeDocs';
-import type { Shortcut } from '@/api/shortcuts';
+import type { DocsByNode } from '@/features/navigation/treeDocs';
 import type { TreeOrder } from '@/features/navigation/treeOrder';
 import type { Chat } from '@/api/chat-contract';
 import type { ChatState, HiddenItem, TreeNode } from '@/generated/api-types';
@@ -59,10 +58,6 @@ export type NavItem =
   /** The line under a place's documents: that they are on their way, could not be read, or are more than were read. */
   | { type:'children'; nodeId:string; state:'loading'|'failed'|'more'|'loadingMore' }
   | { type: 'docs'; nodeId: string; state: 'loading' | 'failed' | 'more' | 'loadingMore' }
-  /** A shortcut kept in a place: a pointer to a document, a chat, a thread or a place, which opens its target. */
-  | { type: 'shortcut'; shortcut: Shortcut; nodeId: string }
-  /** The line under a place's shortcuts: that they are on their way, could not be read, or are more than were read. */
-  | { type: 'shortcuts'; nodeId: string; state: 'loading' | 'failed' | 'more' | 'loadingMore' }
   /** The chat of a place or a thread, as a row of its own. `quiet`: the reader does not follow it. */
   | { type: 'chat'; node: TreeNode; unread: boolean; mentions: number; quiet: boolean }
   /** The one row the org's group chats stand under: how many there are, and what they carry while it is closed. */
@@ -80,10 +75,6 @@ const KIND_ORDER: Record<TreeNode['kind'], number> = { org: 0, project: 1, topic
 export const docRowId = (documentId: string) => `doc:${documentId}`;
 /** The id of the line under the documents of a node. */
 const docsRowId = (nodeId: string) => `docs:${nodeId}`;
-/** The id of the row of a shortcut, which is no node. */
-export const shortcutRowId = (shortcutId: string) => `shortcut:${shortcutId}`;
-/** The id of the line under the shortcuts of a place. */
-const shortcutsRowId = (nodeId: string) => `shortcuts:${nodeId}`;
 /** The id of the row of a place's chat. */
 export const chatRowId = (nodeId: string) => `chat:${nodeId}`;
 /** The id of the row the org's group chats stand under, which opens and closes like a place. */
@@ -119,8 +110,6 @@ export interface TreeView {
   attention?: Attention;
   /** The documents beside the places that are open, by place; `null` where documents do not stand in the tree. */
   docs?: DocsByNode | null;
-  /** The shortcuts kept in the places that are open, by place; `null` where shortcuts do not stand in the tree. */
-  shortcuts?: ShortcutsByNode | null;
   /** Whether threads stand in the tree; without them it is the map of places alone. Left out, they do. */
   threads?: boolean;
   /** The reader's standing in chats: what says that a chat is unread, whether or not chats have rows. */
@@ -355,10 +344,6 @@ function showsTheSame(held: NavItem, made: NavItem): boolean {
       return held.type==='children' && held.nodeId===made.nodeId && held.state===made.state;
     case 'docs':
       return held.type === 'docs' && held.nodeId === made.nodeId && held.state === made.state;
-    case 'shortcut':
-      return held.type === 'shortcut' && held.shortcut === made.shortcut && held.nodeId === made.nodeId;
-    case 'shortcuts':
-      return held.type === 'shortcuts' && held.nodeId === made.nodeId && held.state === made.state;
     case 'chat':
       return held.type === 'chat' && held.node === made.node && held.unread === made.unread && held.mentions === made.mentions && held.quiet === made.quiet;
     case 'groups':
@@ -541,7 +526,6 @@ export function buildRows(
   const chats = view.chats ?? NO_CHATS;
   const inside = insideOf(order, tree.nodes, attention, chats, byHome, layout.inside, view.showArchived === true);
   const docs = view.docs ?? null;
-  const shortcuts = view.shortcuts ?? null;
   const chatRows = view.chatRows === true;
   const threads = view.threads !== false;
 
@@ -592,11 +576,10 @@ export function buildRows(
       const open = hit?.way === true || expanded.has(id);
       const chat = chatStanding(node.chat, chats);
       const holdsDocs = docs !== null && node.docs > 0;
-      const holdsShortcuts = shortcuts !== null && node.kind !== 'thread' && (node.shortcuts ?? 0) > 0;
       const holdsChat = chatRows && chat.has;
       // Without threads a topic holds no row of its own kind of thing: it opens only for what stands beside it.
       const holdsRows = threads || node.kind !== 'topic' ? below.length > 0 || hasFoldedChildren(node.folded, view.showArchived === true) : false;
-      const expandable = holdsRows || holdsDocs || holdsShortcuts || holdsChat || (chatRows && (byHome.get(id)?.length ?? 0) > 0);
+      const expandable = holdsRows || holdsDocs || holdsChat || (chatRows && (byHome.get(id)?.length ?? 0) > 0);
       const isThread = node.kind === 'thread';
       const held = isThread ? null : inside(node);
       const groupHeld = isThread ? inside(node) : null;
@@ -639,8 +622,7 @@ export function buildRows(
         walk(id, depth + 1, below, node.kind === 'project', within);
         if(tree.branches!==undefined && hasFoldedChildren(node.folded, view.showArchived === true)) {
           const branch=tree.branches.get(id);
-          // A branch read again keeps its rows without a line of its own; only a first page or a further page shows one.
-          const state=branch?.error ? 'failed' : branch===undefined || branch.pending===true ? (below.length===0?'loading':branch?.next===true||branch===undefined?'loadingMore':branch.cursor!==null?'more':null) : branch.cursor!==null?'more':null;
+          const state=branch?.error ? 'failed' : branch===undefined || branch.pending===true ? (below.length===0?'loading':'loadingMore') : branch.cursor!==null?'more':null;
           if(state!==null)leaf(`children:${id}`,depth+1,id,{type:'children',nodeId:id,state});
         }
         // What stands beside a place is part of what lies in it: on a mere way to something found it is left out.
@@ -656,20 +638,13 @@ export function buildRows(
       leaf(groupRowId(group.id), depth, parentRow, { type: 'group', chat: group, unread: stood.unread, mentions: stood.mentions, quiet: !stood.followed });
     }
   };
-  /** What stands beside a place after what it holds: the documents written beside it and the shortcuts kept in it, each with the line that says more are on their way or to be had, and its chat. */
+  /** What stands beside a place after what it holds: the documents written beside it, with the line that says more are on their way or to be had, and its chat. */
   const besideOf = (node: TreeNode, parentRow: string | null, depth: number) => {
     if (docs !== null && node.docs > 0) {
       const known = docs.get(node.id);
       for (const doc of known === undefined ? [] : sortedDocs(known.docs, locale, memory)) leaf(docRowId(doc.id), depth, parentRow, { type: 'doc', doc, nodeId: node.id });
       const state = known === undefined || known.state === 'loading' ? 'loading' : known.state === 'failed' ? 'failed' : known.loadingMore ? 'loadingMore' : known.more ? 'more' : null;
       if (state !== null) leaf(docsRowId(node.id), depth, parentRow, { type: 'docs', nodeId: node.id, state });
-    }
-    // Shortcuts stand in the order they were put there, after the documents.
-    if (shortcuts !== null && node.kind !== 'thread' && (node.shortcuts ?? 0) > 0) {
-      const known = shortcuts.get(node.id);
-      for (const shortcut of known?.items ?? []) leaf(shortcutRowId(shortcut.id), depth, parentRow, { type: 'shortcut', shortcut, nodeId: node.id });
-      const state = known === undefined || known.state === 'loading' ? 'loading' : known.state === 'failed' ? 'failed' : known.loadingMore ? 'loadingMore' : known.more ? 'more' : null;
-      if (state !== null) leaf(shortcutsRowId(node.id), depth, parentRow, { type: 'shortcuts', nodeId: node.id, state });
     }
     if (!chatRows) return;
     if (node.id !== rootOrg) groupsBeside(node.id, parentRow, depth);
@@ -735,21 +710,6 @@ export function placesWithDocs(tree: OrgTree, rootId: string, expanded: Readonly
     const node = tree.nodes.get(id);
     // A thread that is out of the tree shows no documents either.
     if (node !== undefined && !node.deleted && node.docs > 0 && (threads || node.kind !== 'thread')) wanted.push(`${id}:${node.docs}:${node.docs_seq}`);
-  }
-  return wanted.sort().join(',');
-}
-
-/**
- * The places that are open and say they keep shortcuts, each with how many, as `id:count:0`, sorted: what the tree asks
- * the shortcuts of. Keeping, moving or removing one changes its place's count, which reads them again; the place's own
- * stamp is not used, since the activity below a busy place moves it every few seconds. The place the tree begins at is
- * among them where it keeps any.
- */
-export function placesWithShortcuts(tree: OrgTree, rootId: string, expanded: ReadonlySet<string>): string {
-  const wanted: string[] = [];
-  for (const id of new Set([rootId, ...expanded])) {
-    const node = tree.nodes.get(id);
-    if (node !== undefined && !node.deleted && node.kind !== 'thread' && (node.shortcuts ?? 0) > 0) wanted.push(`${id}:${node.shortcuts}:0`);
   }
   return wanted.sort().join(',');
 }
@@ -863,4 +823,4 @@ export function needsOf(
 
 /** The name of a row, by which a typed letter finds it. */
 export const nameOf = (item: NavItem): string =>
-  item.type === 'node' ? item.node.name : item.type === 'doc' ? item.doc.title : item.type === 'shortcut' ? (item.shortcut.item?.name ?? '') : item.type === 'group' ? (item.chat.name ?? '') : item.type === 'private' ? item.row.name : '';
+  item.type === 'node' ? item.node.name : item.type === 'doc' ? item.doc.title : item.type === 'group' ? (item.chat.name ?? '') : item.type === 'private' ? item.row.name : '';

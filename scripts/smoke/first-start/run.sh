@@ -91,9 +91,8 @@ push_key_offered() {
   edge_get /api/v1/meta | jq -e '.push_public_key | type == "string" and length > 0'
 }
 push_channel_offered() {
-  # The list answers a page: its rows are under `items`.
   edge_get /api/v1/notification-channels -H "authorization: Bearer $TOKEN" |
-    jq -e '[.items[] | select(.kind == "push" and .owner == "system")] |
+    jq -e '[.[] | select(.kind == "push" and .owner == "system")] |
            length == 1 and .[0].enabled == true and .[0].route.enabled == false and .[0].route.needs == "device"'
 }
 check "the web edge offers a browser registration key" push_key_offered

@@ -191,9 +191,6 @@ pub async fn read(
     node: Id,
     purpose: Purpose,
 ) -> Result<Option<Recovery>, EngineError> {
-    if threads::no_call_recovery(conn, node) {
-        return Ok(None);
-    }
     Ok(sqlx::query_as("SELECT node_id,purpose,call_key,reference,failure,rule,cursor,action,state,due_at,context FROM model_call_recovery WHERE node_id=$1 AND purpose=$2 ORDER BY updated_at DESC,reference DESC LIMIT 1")
         .bind(node).bind(purpose.as_str()).fetch_optional(conn).await.map_err(DbError::from)?)
 }
@@ -1499,19 +1496,6 @@ async fn record_step_marker(
     input: Id,
     detail: Option<&str>,
 ) -> Result<(), EngineError> {
-    record_step_marker_by(unit, thread, row, action, input, detail, None).await
-}
-
-/// The history line of one recovery step: a rule's (`by` none) or the person's own press of Continue or Retry.
-async fn record_step_marker_by(
-    unit: &mut Unit<'_>,
-    thread: &ThreadRow,
-    row: &Recovery,
-    action: &str,
-    input: Id,
-    detail: Option<&str>,
-    by: Option<Id>,
-) -> Result<(), EngineError> {
     if let Some(segment) = thread.current_segment_id {
         let model = if action == "skip" {
             step(row).and_then(|step| match step {
@@ -1571,19 +1555,7 @@ async fn record_step_marker_by(
             Some(Step::Retry { times, .. } | Step::Continue { times }) => Some(times),
             _ => None,
         };
-        let mut data = json!({"action":action,"model":model,"provider_id":provider,"detail":detail,"rule":rule,"kind":row.failure["code"],"attempt":attempt,"total":total,"automatic":by.is_none(),"input_id":input});
-        if let Some(person) = by {
-            data["by"] = crate::views::user_ref_json(&mut *unit.conn, person).await?;
-        }
-        crate::ingest::add_marker(
-            unit,
-            thread.node_id,
-            segment,
-            None,
-            &json!({"marker":"call_recovery","data":data}),
-            &key,
-        )
-        .await?;
+        crate::ingest::add_marker(unit,thread.node_id,segment,None,&json!({"marker":"call_recovery","data":{"action":action,"model":model,"provider_id":provider,"detail":detail,"rule":rule,"kind":row.failure["code"],"attempt":attempt,"total":total,"automatic":true,"input_id":input}}),&key).await?;
     }
     Ok(())
 }
@@ -1784,9 +1756,8 @@ impl Engine {
                     } else {
                         row.action.unwrap_or(Json::Null)
                     };
-                    // The person who pressed is kept beside the request: the line and the input it makes are theirs.
-                    sqlx::query("UPDATE model_call_recovery SET state='scheduled',due_at=$2,updated_at=$2,context=jsonb_set(jsonb_set(context-'manual_stop','{manual_request}','true'),'{manual_by}',$4),action=$3 WHERE node_id=$1 AND purpose='agent'")
-                    .bind(node).bind(unit.now()).bind(next).bind(json!(principal.user())).execute(&mut *unit.conn).await.map_err(DbError::from)?;
+                    sqlx::query("UPDATE model_call_recovery SET state='scheduled',due_at=$2,updated_at=$2,context=jsonb_set(context-'manual_stop','{manual_request}','true'),action=$3 WHERE node_id=$1 AND purpose='agent'")
+                    .bind(node).bind(unit.now()).bind(next).execute(&mut *unit.conn).await.map_err(DbError::from)?;
                     unit.wake(node);
                 }
             }
@@ -2544,12 +2515,6 @@ impl Engine {
         }
 
         let actual = if effect { "continue" } else { "retry" };
-        // A person's own press of Continue or Retry, rather than a rule's step.
-        let requested_by = if row.context["manual_request"] == true {
-            id(&row.context, "manual_by")
-        } else {
-            None
-        };
         let mut recovered_input = input.id;
         if effect {
             let candidate = row
@@ -2562,9 +2527,8 @@ impl Engine {
                 .await?;
             if let Some(next) = next {
                 recovered_input = next;
-                // The Continue a person asked for is theirs when it is written into the conversation.
-                sqlx::query("UPDATE model_call_recovery SET context=CASE WHEN $3 THEN jsonb_set(jsonb_set(context,'{input_id}',$2),'{manual_input}',$2) ELSE jsonb_set(context-'manual_input','{input_id}',$2) END WHERE node_id=$1 AND purpose='agent'")
-                    .bind(thread.node_id).bind(json!(next)).bind(requested_by.is_some()).execute(&mut *unit.conn).await.map_err(DbError::from)?;
+                sqlx::query("UPDATE model_call_recovery SET context=jsonb_set(context,'{input_id}',$2) WHERE node_id=$1 AND purpose='agent'")
+                    .bind(thread.node_id).bind(json!(next)).execute(&mut *unit.conn).await.map_err(DbError::from)?;
             }
         } else {
             let provenance = crate::inputs::derived_input_provenance(&input, None)?;
@@ -2573,7 +2537,7 @@ impl Engine {
                 .bind(input.id).bind(seq).bind(provenance.author_id).bind(provenance.submission_authority.as_ref()).bind(provenance.run_as).bind(provenance.run_as_authority.as_ref()).execute(&mut *unit.conn).await.map_err(DbError::from)?;
         }
         let choice = choice_of(unit.conn, thread).await?;
-        sqlx::query("UPDATE model_call_recovery SET state='running',due_at=NULL,context=jsonb_set(jsonb_set(context-'manual_request'-'manual_by','{candidate_active}','true'),'{choice}',$3),updated_at=$2 WHERE node_id=$1 AND purpose='agent'")
+        sqlx::query("UPDATE model_call_recovery SET state='running',due_at=NULL,context=jsonb_set(jsonb_set(context-'manual_request','{candidate_active}','true'),'{choice}',$3),updated_at=$2 WHERE node_id=$1 AND purpose='agent'")
             .bind(thread.node_id).bind(unit.now()).bind(choice).execute(&mut *unit.conn).await.map_err(DbError::from)?;
         let seq = unit.stamp(thread.node_id).await?;
         threads::set_state(
@@ -2584,7 +2548,7 @@ impl Engine {
             seq,
         )
         .await?;
-        record_step_marker_by(
+        record_step_marker(
             unit,
             thread,
             row,
@@ -2595,7 +2559,6 @@ impl Engine {
             },
             recovered_input,
             None,
-            requested_by,
         )
         .await?;
         unit.wake(thread.node_id);

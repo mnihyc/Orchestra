@@ -118,7 +118,6 @@ const NARROWING: Readonly<Record<SettingDef['merge'], boolean>> = {
   union: false,
   intersect: true,
   map: false,
-  map_stricter: true,
   append: false,
   min: true,
   max: true,

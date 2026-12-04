@@ -404,17 +404,6 @@ pub async fn open_session(
     ctx: &Ctx,
     conn: &mut Conn,
     user: &UserRow,
-    how: Json,
-) -> ApiResult<Opened> {
-    // Setup and password login each carry their own transaction and credential
-    // checks while this session is created. Keep its future out of both callers.
-    Box::pin(create_session(ctx, conn, user, how)).await
-}
-
-async fn create_session(
-    ctx: &Ctx,
-    conn: &mut Conn,
-    user: &UserRow,
     mut how: Json,
 ) -> ApiResult<Opened> {
     let user = orch_db::queries::transaction_guard::lock_credential_writer(conn, user.id)
@@ -519,9 +508,6 @@ pub mod reset_links;
 
 #[path = "sign_in/second_step.rs"]
 pub mod second_step;
-
-#[path = "sign_in/session_restore.rs"]
-pub mod session_restore;
 
 #[path = "sign_in/throttle.rs"]
 pub mod throttle;

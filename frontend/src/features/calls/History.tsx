@@ -15,10 +15,6 @@ export function recoveryCause(kind: string, t: TFunction): string {
 }
 
 export function recoverySentence(data: RecordedRecovery, t: TFunction, locale: string, includeRule = true): string {
-  // A person's own press of Continue or Retry is theirs: their name, and no rule or attempt of a rule's.
-  if (!data.automatic) return t(data.action === 'continue' ? 'calls.history.continueBy' : 'calls.history.retryBy', {
-    name: data.by?.display_name ?? t('timeline.marker.someone'), cause: recoveryCause(data.kind, t),
-  });
   const action = t(`calls.history.${data.action}`, { defaultValue: t('calls.history.retry'), cause: recoveryCause(data.kind, t) });
   const attempt = t(typeof data.total === 'number' ? 'calls.attempt' : 'calls.attemptOnly', {
     attempt: formatNumber(data.attempt, locale), total: typeof data.total === 'number' ? formatNumber(data.total, locale) : '–',

@@ -134,70 +134,6 @@ async fn a_partial_answer_is_continued_visibly_in_the_original_authors_name() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_persons_own_continue_is_recorded_as_theirs_and_not_as_a_rules() {
-    let world = World::new().await;
-    let thread = world.thread("Continue it myself").await;
-    world.set(world.topic,"calls.rules",json!([{"id":"wait","when":{"kind":"provider_busy"},"steps":[{"type":"wait","until":"person"}]}])).await;
-    world
-        .engine()
-        .submit_input(
-            &Caller::session(world.ada),
-            thread,
-            queued("Make the change"),
-        )
-        .await
-        .unwrap();
-    let first = world.turn_start(thread, 0).await;
-    world.say(thread, turn_began(first.turn_id)).await;
-    failed(&world, thread, first.turn_id, "provider_busy").await;
-    eventually("the recovery waits for a person", || async {
-        recovery(&world, thread).await.state == "waiting"
-    })
-    .await;
-    let mut tx = world.pool.begin().await.unwrap();
-    orch_db::queries::transaction_guard::lock_action(&mut tx)
-        .await
-        .unwrap();
-    let principal = orch_authz::Principal::load(
-        &mut tx,
-        Caller::session(world.ada),
-        orch_types::Time::new(world.clock.now()),
-    )
-    .await
-    .unwrap();
-    world
-        .engine()
-        .control_call_recovery(
-            tx,
-            principal,
-            thread,
-            orch_api_contract::calls::CallRecoveryAction::Continue,
-        )
-        .await
-        .unwrap();
-    let second = world.turn_start(thread, 1).await;
-    world.say(thread, turn_began(second.turn_id)).await;
-    eventually("the person's Continue is in the conversation", || async {
-        world.count("SELECT count(*) FROM items WHERE thread_id=$1 AND kind='user_message' AND payload->'parts'->0->>'text'='Continue'",thread).await == 1
-    })
-    .await;
-    assert_eq!(
-        world
-            .count(
-                "SELECT count(*) FROM items WHERE thread_id=$1 AND kind='user_message' AND payload ? 'automatic'",
-                thread
-            )
-            .await,
-        0,
-        "a person's press is not sent by a rule"
-    );
-    let marker: Json = sqlx::query_scalar("SELECT payload FROM items WHERE thread_id=$1 AND kind='marker' AND payload->>'marker'='call_recovery' AND payload->'data'->>'action'='continue' ORDER BY seq_created DESC LIMIT 1")
-        .bind(thread).fetch_one(world.pool.pool()).await.unwrap();
-    assert_eq!(marker["data"]["automatic"], false);
-    assert_eq!(marker["data"]["by"]["id"], json!(world.ada));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_fourth_recovery_in_the_configured_window_stops_without_a_notice_by_default() {
     let world = World::new().await;
     let thread = world.thread("A loop stops").await;
@@ -260,11 +196,10 @@ async fn a_model_with_ungranted_access_is_never_retried_by_the_shipped_rules() {
 async fn a_place_lock_controls_the_rules_and_guard_of_its_threads() {
     let world = World::new().await;
     let thread = world.thread("Inherited rules").await;
-    // The topic's wider limit predates the project's ceiling, which a lower place can only narrow.
-    world.set(world.topic, "calls.repeat_limit", json!(9)).await;
     world
         .set(world.project, "calls.repeat_limit", json!(7))
         .await;
+    world.set(world.topic, "calls.repeat_limit", json!(9)).await;
     sqlx::query("UPDATE settings SET locked=true WHERE node_id=$1 AND key='calls.repeat_limit'")
         .bind(world.project)
         .execute(world.pool.pool())

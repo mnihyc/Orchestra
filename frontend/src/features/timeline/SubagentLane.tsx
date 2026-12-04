@@ -4,7 +4,7 @@
  * reported child stream, with the ordinary item displays at compact density, and can open the same
  * stream in the workbench. Older child items are read on demand through the existing stream filter.
  */
-import { TurnNotice } from '@/features/notifications/NoticeDecision';
+import { NoticeDecisionFacts } from '@/features/notifications/NoticeDecision';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Bot } from 'lucide-react';
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
@@ -37,13 +37,8 @@ import { resultThreadRead } from '@/realtime/threadScope';
 import { Button } from '@/ui/Button';
 import { ErrorState } from '@/ui/ErrorState';
 import { useFormatContext } from '@/lib/appearance';
-import { formatNumber } from '@/lib/format';
 import { formatSpan, useRunningClock } from '@/lib/time';
-import { PERSON_BLOCK } from '@/features/timeline/items/UserMessage';
-import { subagentApprovals, subagentTask, subagentToolCount } from '@/features/timeline/subagents';
-import { useShallow } from 'zustand/react/shallow';
 import { Markdown } from '@/ui/Markdown';
-import { Preview, PREVIEW_LINES } from '@/ui/Preview';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { ScrollArea } from '@/ui/ScrollArea';
 
@@ -53,20 +48,6 @@ const NO_ITEMS: readonly string[] = [];
 
 interface ChildWindow { scope: AbortController | null; ids: readonly string[]; hasOlder: boolean; hasNewer: boolean }
 interface ChildReveal { scope: AbortController | null; id: string; controller: AbortController; align: 'start' | 'center' }
-
-/** How long a task may be before it stands folded to its first lines, in characters: about six lines of the reading width. */
-const TASK_FOLDED_CHARS = 600;
-
-/** What the sub-agent was asked to do, as the message that begins its conversation: the block a person's words stand in, folded when long. */
-function SubagentTaskBlock({ text }: { text: string }) {
-  const { t } = useTranslation();
-  const long = text.length > TASK_FOLDED_CHARS || text.split('\n').length > PREVIEW_LINES;
-  return <section aria-label={t('timeline.subagent.task')} className="flex min-w-0 justify-end" data-subagent-prompt>
-    <div className={PERSON_BLOCK}>
-      <Preview more={long}>{(expanded) => <div className={expanded || !long ? undefined : 'max-h-36 overflow-hidden'}><Markdown text={text} compact /></div>}</Preview>
-    </div>
-  </section>;
-}
 
 function ChildStream({ item, tool, panel, ref: reference }: { item: ToolItem; tool: ChildTool; panel: boolean; ref?: Ref<TimelineHandle> | undefined }) {
   const { t } = useTranslation();
@@ -97,18 +78,9 @@ function ChildStream({ item, tool, panel, ref: reference }: { item: ToolItem; to
   const root = useRef<HTMLDivElement>(null);
   const focused = window?.scope === scope ? window : null;
   const revealed = target?.scope === scope ? target : null;
-  // What it asked a person stands in its own conversation too, where its program filed it beside the main one.
-  const asked = useThreadPart(threadId, useShallow((view) => subagentApprovals(view, tool.child_stream)));
-  const ownIds = focused?.ids ?? tailIds;
-  const ids = useMemo(() => {
-    const extra = asked.filter((id) => !ownIds.includes(id));
-    if (extra.length === 0) return ownIds;
-    const at = (id: string) => view.items.get(id)?.seq_created ?? 0;
-    return [...ownIds, ...extra].sort((one, other) => at(one) - at(other));
-  }, [ownIds, asked, view.items]);
+  const ids = focused?.ids ?? tailIds;
   useEffect(() => () => { if (request.current?.scope === scope) request.current.controller.abort(); }, [read, scope]);
   const sequence = useThreadPart(threadId, (view) => view.thread?.seq ?? null);
-  const tools = useThreadPart(threadId, (view) => subagentToolCount(view, tool.child_stream));
   const closed = useThreadPart(threadId, (view) => view.closed);
   useThreadReadScope(context.inspection === undefined ? read : null);
   const reading = threadQueryRead(read, ['subagent-items', requestThread, tool.child_stream]);
@@ -189,22 +161,18 @@ function ChildStream({ item, tool, panel, ref: reference }: { item: ToolItem; to
   if (closed !== null) return <p className="text-sm text-text-muted">{t('threadViews.unavailable')}</p>;
   if (history.error instanceof ApiError && (history.error.status === 403 || history.error.status === 404)) return <ErrorState compact error={history.error} />;
   const name = tool.name ?? t('timeline.step.subagentUnnamed');
-  const role = tool.role === null || tool.role.trim() === '' ? null : tool.role.trim();
-  const task = subagentTask(tool) ?? (role === null ? name : null);
   return <ConversationLane kind="subagent" identity={tool.child_stream} label={t('timeline.subagent.lane', { name })} activityLabel={t('timeline.subagent.activity', { name })}
     context={childContext} itemsRef={root} target={revealed} ids={ids} loading={history.isPending && context.inspection === undefined} empty={t('timeline.subagent.empty')}
     header={<>
-      {panel && <Bot className="shrink-0 text-text-muted" aria-hidden />}
-      {role !== null && <span data-subagent-role className="font-medium">{role}</span>}
-      {panel && task !== null && <span className="wrap-anywhere font-medium">{task}</span>}
+      {panel && <><Bot className="shrink-0 text-text-muted" aria-hidden /><span className="wrap-anywhere font-medium">{name}</span></>}
+      {tool.role !== null && tool.role !== '' && <span className="text-text-muted">{t('timeline.subagent.role', { role: tool.role })}</span>}
+      {tool.model !== undefined && tool.model !== null && tool.model !== '' && <span data-subagent-model className="wrap-anywhere text-text-muted">{tool.model}</span>}
       {!panel && switchTo !== null && <Button size="sm" variant="ghost" onClick={() => switchTo(item.id)}>{t('thread.agents.open')}</Button>}
       {panel && <span className="text-text-muted">{t(state === 'recorded' ? 'timeline.step.recordedRunning' : state === 'lost' ? 'backgroundWake.states.lost' : `timeline.step.subagentState.${state}`)}</span>}
-      {panel && tools !== null && tools > 0 && <span data-subagent-tools className="text-xs text-text-muted tabular-nums">{t('timeline.subagent.tools', { count: tools, number: formatNumber(tools, format.locale) })}</span>}
+      {!running && <NoticeDecisionFacts decision={item.notice_decision}/>}
       {panel && tookMs !== null && tookMs >= 1000 && <span data-subagent-time className="text-xs text-text-muted tabular-nums">{formatSpan(tookMs, format)}</span>}
-      {tool.model !== undefined && tool.model !== null && tool.model !== '' && <span data-subagent-model className="wrap-anywhere text-xs text-text-muted">{tool.model}</span>}
-      {!running && <TurnNotice decision={item.notice_decision} diagnostics={context.detail === 'diagnostics'} />}
     </>}
-    intro={tool.prompt !== null && tool.prompt.trim() !== '' ? <SubagentTaskBlock text={tool.prompt} /> : undefined}
+    intro={tool.prompt !== null && tool.prompt !== '' ? <Markdown text={tool.prompt} compact /> : undefined}
     history={<>{history.isError && <ErrorState compact error={history.error} onRetry={() => void history.refetch()} />}
       {(focused?.hasOlder ?? history.hasNextPage) && <Button size="sm" variant="ghost" pending={history.isFetchingNextPage || loadingEarlier} onClick={() => void earlier()}>{t('timeline.subagent.older')}</Button>}
       {focused?.hasNewer === true && <Button size="sm" variant="ghost" onClick={jump}>{t('timeline.jump')}</Button>}

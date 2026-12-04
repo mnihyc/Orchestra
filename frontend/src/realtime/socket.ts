@@ -122,9 +122,6 @@ export interface FeedListener {
   openingId?: string;
   /** A frame of the feed arrived. */
   onFrame: (frame: FeedFrame) => void;
-  /** A frame that arrives after this subscription was let go and before the server ends it: what the server sent before
-   * it heard of the release. Only a listener that names this hears them; its end itself is not told. */
-  afterRelease?: (frame: FeedFrame) => void;
   /** The sequence to ask from when the feed is subscribed again after a reconnect; `null` for a feed that has none. */
   since: () => number | null;
   subStreams?: boolean;
@@ -230,9 +227,6 @@ export function createRealtimeSocket(options: RealtimeOptions): RealtimeSocket {
   // Capacity is temporary: hidden views can release a slot without reconnecting the socket.
   // Keep that wanted listener and its cursor, and retry only when a slot is actually released.
   const waitingCapacity = new Set<WantedSubscription>();
-  // Released subscriptions whose listener hears what the server sent before it heard of the release, by their id on this
-  // connection, until the server's answer to the release (`closed`, or an `error` for that id) or the connection's end.
-  const releasing = new Map<number, FeedListener>();
 
   const send = (frame: ClientFrame): boolean => {
     if (socket?.readyState !== OPEN) return false;
@@ -292,7 +286,6 @@ export function createRealtimeSocket(options: RealtimeOptions): RealtimeSocket {
   function lost(): void {
     clearInterval(heartbeatTimer);
     pings.clear();
-    releasing.clear();
     const before = status.getState();
     status.setState({ phase: wanted ? 'waiting' : 'idle', lostAt: before.lostAt ?? (wanted ? now() : null) });
   }
@@ -380,13 +373,7 @@ export function createRealtimeSocket(options: RealtimeOptions): RealtimeSocket {
     }
     if (!isFeedFrame(frame)) return;
     const sub = subs.get(frame.id);
-    if (sub === undefined) {
-      const released = releasing.get(frame.id);
-      if (released === undefined) return;
-      if (frame.op === 'closed' || frame.op === 'error') releasing.delete(frame.id);
-      else released.afterRelease?.(frame);
-      return;
-    }
+    if (sub === undefined) return;
     // Permission and grammar refusals end the request; capacity waits for another view to leave.
     const waitsForCapacity = frame.op === 'error' && frame.code === 'too_many_subscriptions';
     if (waitsForCapacity) waitingCapacity.add(sub);
@@ -483,7 +470,6 @@ export function createRealtimeSocket(options: RealtimeOptions): RealtimeSocket {
       subs.clear();
       refused.clear();
       waitingCapacity.clear();
-      releasing.clear();
       const closing = socket;
       socket = null;
       closing?.close(1000);
@@ -507,7 +493,7 @@ export function createRealtimeSocket(options: RealtimeOptions): RealtimeSocket {
           for (const [held, entry] of subs) if (entry === sub) id = held;
           if (subs.get(id) !== sub) return;
           subs.delete(id);
-          if (send({ op: 'unsub', id }) && sub.listener.afterRelease !== undefined) releasing.set(id, sub.listener);
+          send({ op: 'unsub', id });
           // Frames on one connection are ordered: the server handles this release before the retry.
           if (!wasWaiting) fillReleasedSlot();
         },

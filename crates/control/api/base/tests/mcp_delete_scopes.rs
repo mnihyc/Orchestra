@@ -635,7 +635,6 @@ async fn mcp_and_mount_deletion_tell_their_reviewed_people_only_for_a_chosen_ope
             let impact_reply = world
                 .app
                 .call(ResourceImpactRead, &[])
-                .query(&serde_json::json!({"operation_notice":true}))
                 .token(&company.boss.token)
                 .body(&FactTarget {
                     object: ObjectRef { kind, id },
@@ -736,7 +735,6 @@ async fn an_environment_owned_server_reviews_notification_through_its_actual_env
     let plan = world
         .app
         .call(ResourceImpactRead, &[])
-        .query(&serde_json::json!({"operation_notice":true}))
         .token(&company.boss.token)
         .body(&FactTarget {
             object: ObjectRef {
@@ -753,7 +751,6 @@ async fn an_environment_owned_server_reviews_notification_through_its_actual_env
     world
         .app
         .call(ResourceImpactRead, &[])
-        .query(&serde_json::json!({"operation_notice":true}))
         .token(&reader.secret)
         .body(&FactTarget {
             object: ObjectRef {

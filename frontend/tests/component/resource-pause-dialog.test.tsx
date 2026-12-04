@@ -63,18 +63,17 @@ for (const locale of ['en', 'zh-CN'] as const) for (const notify of [false, true
 beforeEach(() => { calls.updateMount.mockResolvedValue(detailMount); calls.read.mockResolvedValue(impact()); calls.disable.mockResolvedValue(provider); calls.remove.mockResolvedValue(undefined); calls.updateModel.mockResolvedValue(model);calls.removeModel.mockResolvedValue(undefined); calls.updateMount.mockResolvedValue(detailMount); });
 afterEach(async () => { cleanup(); vi.resetAllMocks(); await setLocale('en'); });
 
-it('shows the running work without holding up an emergency stop and sends its note with an explicit silent choice', async () => {
+it('waits for the current effects before admitting an emergency stop and sends its note with an explicit silent choice', async () => {
   const user = userEvent.setup();
   let ready: ((value: ResourceImpact) => void) | undefined;
   calls.read.mockImplementation(() => new Promise<ResourceImpact>((resolve) => { ready = resolve; }));
   show(<DisableProviderDialog provider={provider} open onClose={vi.fn()} />);
   const confirm = screen.getByRole('button', { name: i18n.t('providers.danger.disableConfirm', { name: provider.name }) });
-  expect(confirm).toBeEnabled();
+  expect(confirm).toBeDisabled();
   expect(calls.disable).not.toHaveBeenCalled();
   await waitFor(() => expect(ready).toBeTypeOf('function'));
   ready?.(impact());
   expect(await screen.findByText('2 turns stop now')).toBeVisible();
-  await user.click(screen.getByRole('button',{name:i18n.t('resourceImpact.showUses')}));
   expect(screen.getByText('5 threads stay bound')).toBeVisible();
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: i18n.t('resources.act.switchThreads') })).not.toBeInTheDocument();
@@ -84,14 +83,12 @@ it('shows the running work without holding up an emergency stop and sends its no
   await waitFor(() => expect(calls.disable).toHaveBeenCalledExactlyOnceWith(provider.id, 'Key rotation'));
 });
 
-it('keeps the stop available and warns about running turns when their count cannot be read', async () => {
+it('a failed impact read cannot silently turn unknown effects into zero or permit confirmation', async () => {
   calls.read.mockRejectedValue(new Error('The current dependencies could not be read.'));
   show(<DisableProviderDialog provider={provider} open onClose={vi.fn()} />);
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button',{name:i18n.t('resourceImpact.showUses')}));
   await screen.findByRole('button', { name: i18n.t('common.tryAgain') });
-  expect(screen.getByRole('button', { name: i18n.t('providers.danger.disableConfirm', { name: provider.name }) })).toBeEnabled();
-  expect(screen.getByText(i18n.t('resourceImpact.stopTip'))).toBeVisible();
+  expect(screen.getByRole('button', { name: i18n.t('providers.danger.disableConfirm', { name: provider.name }) })).toBeDisabled();
+  expect(calls.disable).not.toHaveBeenCalled();
   expect(screen.queryByText('0 turns stop now')).not.toBeInTheDocument();
 });
 
@@ -99,7 +96,6 @@ it('deleting requires the current exact name and offers thread switching as an i
   const user = userEvent.setup();
   const close = vi.fn();
   show(<DeleteProviderDialog provider={provider} open onClose={close} />);
-  await user.click(await screen.findByRole('button',{name:i18n.t('resourceImpact.showUses')}));
   expect(await screen.findByText('5 threads stay bound')).toBeVisible();
   const confirm = screen.getByRole('button', { name: i18n.t('providers.danger.deleteConfirm', { name: provider.name }) });
   expect(confirm).toBeDisabled();
@@ -132,7 +128,6 @@ it('a model deletion requires its exact current name before ending its membershi
   const user=userEvent.setup({delay:null});
   calls.read.mockResolvedValue({...impact(),name:model.display_name,target:{object:{kind:'provider',id:provider.id},model_id:model.id}});
   show(<ModelLifecycle provider={provider} model={model} kind="delete" onClose={vi.fn()} />);
-  await user.click(await screen.findByRole('button',{name:i18n.t('resourceImpact.showUses')}));
   await screen.findByText('5 threads stay bound');
   const submit=screen.getByRole('button',{name:i18n.t('providers.danger.deleteConfirm',{name:model.display_name})});
   expect(submit).toBeDisabled();
@@ -182,6 +177,46 @@ for (const locale of ['en', 'zh-CN'] as const) for (const kind of ['disable', 'd
     else await waitFor(() => expect(calls.updateModel).toHaveBeenCalledExactlyOnceWith(provider.id, model.id, { enabled: false }, undefined, undefined, notify));
   });
 }
+
+for (const locale of ['en', 'zh-CN'] as const) for (const notify of [false, true]) {
+  it(`saves a mount enabled change with its explicit ${notify ? 'selected' : 'cleared'} notice choice (${locale})`, async () => {
+    await setLocale(locale);
+    calls.read.mockResolvedValue({ ...impact(), name: detailMount.name,
+      target: { object: { kind: 'mount', id: detailMount.id }, model_id: null },
+      notification: { preview_id: "reviewed", people:2, audience: { people: [ADA], hidden: 1 }, default_on: true },
+    });
+    const user = userEvent.setup();
+    show(<EditMount mount={detailMount} onClose={vi.fn()} />);
+    expect(calls.read).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('switch', { name: i18n.t('resourceDetails.enabled') }));
+    const choice = await screen.findByRole('checkbox', { name: i18n.t('programVersions.notify', { count: 2, number: '2' }) });
+    expect(choice).toBeChecked();
+    expect(calls.read).toHaveBeenCalledWith({ object: { kind: 'mount', id: detailMount.id }, model_id: null });
+    if (!notify) await user.click(choice);
+    await user.click(screen.getByRole('button', { name: i18n.t('resources.edit.save') }));
+    await waitFor(() => expect(calls.updateMount).toHaveBeenCalledExactlyOnceWith(detailMount.id, expect.objectContaining({ expected_revision: detailMount.revision, enabled: false, notify })));
+  });
+}
+
+it('keeps a mount enabled draft when its current notice audience cannot be read', async () => {
+  calls.read.mockRejectedValue(new Error('The mount audience could not be read.'));
+  const user = userEvent.setup();
+  show(<EditMount mount={detailMount} onClose={vi.fn()} />);
+  const enabled = screen.getByRole('switch', { name: i18n.t('resourceDetails.enabled') });
+  await user.click(enabled);
+  await screen.findByRole('button', { name: i18n.t('common.tryAgain') });
+  expect(enabled).not.toBeChecked();
+  const save = screen.getByRole('button', { name: i18n.t('resources.edit.save') });
+  expect(save).toHaveAttribute('aria-disabled', 'true');
+  await user.click(save);
+  expect(calls.updateMount).not.toHaveBeenCalled();
+  await user.click(enabled);
+  await user.type(screen.getByRole('textbox', { name: i18n.t('resources.edit.name') }), '-renamed');
+  expect(screen.queryByRole('button', { name: i18n.t('common.tryAgain') })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: i18n.t('resources.edit.save') }));
+  await waitFor(() => expect(calls.updateMount).toHaveBeenCalledOnce());
+  expect(calls.updateMount.mock.calls[0]?.[1]).not.toHaveProperty('notify');
+});
 
 it.each(['en', 'zh-CN'] as const)('provider operations keep notification off until this operation is chosen (%s)', async (locale) => {
   await setLocale(locale);
@@ -275,15 +310,25 @@ it.each(['environment','provider'] as const)('offers the real Update plan for ev
   expect(calls.switch).toHaveBeenCalledExactlyOnceWith({kind:kind==='environment'?'environments':'providers',ids:['first','second']},{kind:'update'});
 });
 
-it('saves mount availability without waiting for a dependency list or notifying its users', async () => {
-  calls.read.mockImplementation(() => new Promise(() => undefined));
+it('waits for the native next-start counts before saving a mount switch and keeps the reviewed revision', async () => {
+  let release: ((value: ResourceImpact) => void) | undefined;
+  const held = new Promise<ResourceImpact>((resolve) => { release = resolve; });
+  calls.read.mockReturnValue(held);
   show(<EditMount mount={detailMount} onClose={vi.fn()} />);
-  await userEvent.click(screen.getByRole('switch', {name:i18n.t('resourceDetails.enabled')}));
   expect(calls.read).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole('button',{name:i18n.t('resourceImpact.showUses')}));
-  await userEvent.click(screen.getByRole('button',{name:i18n.t('resources.edit.save')}));
-  await waitFor(() => expect(calls.updateMount).toHaveBeenCalledOnce());
-  expect(calls.updateMount.mock.calls[0]?.[1]).not.toHaveProperty('notify');
+  await userEvent.click(screen.getByRole('switch', { name: i18n.t('resourceDetails.enabled') }));
+  const save = screen.getByRole('button', { name: i18n.t('resources.edit.save') });
+  expect(save).toHaveAttribute('aria-disabled', 'true');
+  await userEvent.click(save);
+  expect(calls.updateMount).not.toHaveBeenCalled();
+  await waitFor(() => expect(calls.read).toHaveBeenCalledExactlyOnceWith({ object: { kind: 'mount', id: detailMount.id }, model_id: null }));
+  if (release === undefined) throw new Error('The native impact read must be held');
+  const finish = release, value = applicationImpact();
+  await act(async () => { finish({ ...value, target: { object: { kind: 'mount', id: detailMount.id }, model_id: null }, applications: value.applications.filter((group) => group.when === 'updated') }); await held; });
+  expect(await screen.findByText('When updated · 3 environments')).toBeVisible();
+  expect(screen.getByRole('button', { name: i18n.t('change.env.menu.update') })).toBeVisible();
+  await userEvent.click(save);
+  await waitFor(() => expect(calls.updateMount).toHaveBeenCalledWith(detailMount.id, expect.objectContaining({ expected_revision: detailMount.revision, enabled: !detailMount.enabled })));
 });
 
 it('retires cached application counts and their names after a fresh impact read is refused', async () => {
@@ -296,7 +341,6 @@ it('retires cached application counts and their names after a fresh impact read 
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   show(<EditMount mount={detailMount} onClose={vi.fn()} />, cache);
   await userEvent.click(screen.getByRole('switch', { name: i18n.t('resourceDetails.enabled') }));
-  await userEvent.click(screen.getByRole('button',{name:i18n.t('resourceImpact.showUses')}));
   await userEvent.click(await screen.findByText('When updated · 3 environments'));
   expect(await screen.findByText('Private running environment')).toBeVisible();
   calls.read.mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Access changed', status: 403, code: 'authz.denied',
@@ -304,6 +348,6 @@ it('retires cached application counts and their names after a fresh impact read 
   await act(async () => { await cache.invalidateQueries({ queryKey: ['pause-dialog', target], exact: true }); });
   await waitFor(()=>expect(screen.queryByText('Private running environment')).not.toBeInTheDocument());
   expect(screen.queryByText('When updated · 3 environments')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: i18n.t('resources.edit.save') })).not.toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('button', { name: i18n.t('resources.edit.save') })).toHaveAttribute('aria-disabled', 'true');
   expect(calls.updateMount).not.toHaveBeenCalled();
 });

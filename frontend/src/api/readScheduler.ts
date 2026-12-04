@@ -76,4 +76,4 @@ export const suppliedRead = (key: readonly unknown[]) => scheduledReads.owns(key
 /** A tab's initial consumer takes over its already-started read without immediately starting it twice. */
 export const startingRead = (key: readonly unknown[]) => scheduledReads.owns(key, 'page-read')
   ? { refetchOnMount: false as const, retryOnMount: false, staleTime: Infinity }
-  : undefined;
+  : {};

@@ -1058,11 +1058,22 @@ async fn host_for(app: &App, build: &HarnessBuild, work: &Work) -> Result<HostSt
     if let Some(host) = work.select_host(&mut conn).await.map_err(read_error)? {
         return Ok(host);
     }
-    // A check of a machine a person connected is never pinned to it (it has no runner); a pinned one names a host.
-    if work.requested_machine().is_none() {
+    let Some(machine) = work.requested_machine() else {
         return Err(format!(
             "no host of {os} {arch} outside a personal home is online to check it on; it is checked when one is"
         ));
+    };
+    use orch_db::queries::resources;
+    if resources::machine(&mut conn, machine)
+        .await
+        .map_err(read_error)?
+        .is_some_and(|row| row.online && row.status == "active" && row.placement == "connected")
+        && resources::hosting::host_of_machine(&mut conn, machine)
+            .await
+            .map_err(read_error)?
+            .is_none()
+    {
+        return Err("This connected machine has no isolated check runner. To run the check, choose a managed environment on a build host and check its installed program there.".to_owned());
     }
     Err(format!(
         "Check that the selected machine is online and enabled as a {os} {arch} build host. A personal build host must be checked by its owner."

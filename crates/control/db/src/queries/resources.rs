@@ -924,29 +924,6 @@ pub mod thread_engine {
         .await?)
     }
 
-    /// The selected model's display name, including models the provider has since disabled.
-    pub async fn model_display_name(
-        conn: &mut Conn,
-        provider: Id,
-        model: &str,
-    ) -> Result<Option<String>, DbError> {
-        if let Some(name) = crate::queries::read_facts::with_opening(conn, |facts| {
-            let (seen_provider, seen_model, name) = facts.selected_model_name.as_ref()?;
-            (*seen_provider == provider && seen_model == model).then(|| name.clone())
-        })
-        .flatten()
-        {
-            return Ok(Some(name));
-        }
-        Ok(sqlx::query_scalar(
-            "SELECT display_name FROM provider_models WHERE provider_id=$1 AND model_name=$2",
-        )
-        .bind(provider)
-        .bind(model)
-        .fetch_optional(conn)
-        .await?)
-    }
-
     /// An unambiguous enabled model for a creation without a place or explicit choice.
     /// Two rows suffice to prove ambiguity; this does not truncate a person's model list.
     pub async fn sole_enabled_model(
@@ -1566,95 +1543,7 @@ fn resource_table(kind: &str) -> Option<&'static str> {
 /// The facts of the resources `ids`, of whatever kinds, deleted or not, in one statement. An
 /// identifier that is no resource is not among them.
 pub async fn resource_facts(conn: &mut Conn, ids: &[Id]) -> Result<Vec<AccessFacts>, DbError> {
-    match opening_resource_facts(conn, ids, None).await? {
-        Some(rows) => Ok(rows),
-        None => stored_resource_facts(conn, ids, false, &RESOURCE_KINDS).await,
-    }
-}
-
-/// Reads just the named resource table in an opening snapshot. A caller outside that snapshot
-/// uses the ordinary lookup, which also records the dependencies of a guarded write.
-pub async fn opening_resource_facts_of_kind(
-    conn: &mut Conn,
-    ids: &[Id],
-    kind: &str,
-) -> Result<Option<Vec<AccessFacts>>, DbError> {
-    let Some(kind) = RESOURCE_KINDS.into_iter().find(|&known| known == kind) else {
-        return Ok(None);
-    };
-    opening_resource_facts(conn, ids, Some(kind)).await
-}
-
-async fn opening_resource_facts(
-    conn: &mut Conn,
-    ids: &[Id],
-    kind: Option<&'static str>,
-) -> Result<Option<Vec<AccessFacts>>, DbError> {
-    let seen = super::read_facts::with_opening(conn, |facts| {
-        let mut ids = ids.to_vec();
-        ids.sort_unstable();
-        ids.dedup();
-        let mut rows = Vec::new();
-        let mut missing = Vec::new();
-        for id in ids {
-            if let Some(found) = facts.resources.get(&(id, kind)) {
-                rows.extend_from_slice(found);
-            } else if let Some(found) = facts.resources.get(&(id, None)) {
-                rows.extend(
-                    found
-                        .iter()
-                        .filter(|row| Some(row.kind.as_str()) == kind)
-                        .cloned(),
-                );
-            } else {
-                missing.push(id);
-            }
-        }
-        (rows, missing)
-    });
-    let Some((mut rows, missing)) = seen else {
-        return Ok(None);
-    };
-    if !missing.is_empty() {
-        let kinds = if kind.is_some() {
-            kind.as_slice()
-        } else {
-            &RESOURCE_KINDS
-        };
-        let found = stored_resource_facts(conn, &missing, true, kinds).await?;
-        // An absent identifier in one table can still name a resource in another.
-        let _ = super::read_facts::with_opening(conn, |facts| {
-            for id in missing {
-                facts.resources.entry((id, kind)).or_default();
-            }
-            for row in &found {
-                facts
-                    .resources
-                    .entry((row.id, kind))
-                    .or_default()
-                    .push(row.clone());
-            }
-        });
-        rows.extend(found);
-    }
-    rows.sort_unstable_by_key(|row| {
-        (
-            RESOURCE_KINDS
-                .iter()
-                .position(|&kind| kind == row.kind.as_str()),
-            row.id,
-        )
-    });
-    Ok(Some(rows))
-}
-
-async fn stored_resource_facts(
-    conn: &mut Conn,
-    ids: &[Id],
-    read_only: bool,
-    kinds: &[&str],
-) -> Result<Vec<AccessFacts>, DbError> {
-    let selects: Vec<String> = kinds
+    let selects: Vec<String> = RESOURCE_KINDS
         .iter()
         .filter_map(|kind| facts_select(kind))
         .map(|select| {
@@ -1668,20 +1557,19 @@ async fn stored_resource_facts(
         .collect();
     // Every permission decision about a resource reads it here. In a write whose commit checks the authorization
     // epochs through `transaction_guard`, the epochs of these resources' root orgs are read in this same statement.
-    let select = selects.join(" UNION ALL ");
-    let statement = if read_only {
-        select
-    } else {
-        format!("WITH found AS MATERIALIZED ({select}), watched AS MATERIALIZED (
+    Ok(
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "WITH found AS MATERIALIZED ({}), watched AS MATERIALIZED (
                  SELECT orch_authz_saw(orch_authz_epochs(ARRAY(SELECT DISTINCT org_id FROM found WHERE org_id IS NOT NULL)))
                   WHERE COALESCE(current_setting('orch.authz_seen', true), '') <> ''
              )
-             SELECT found.* FROM found, (SELECT count(*) FROM watched) w")
-    };
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(statement))
+             SELECT found.* FROM found, (SELECT count(*) FROM watched) w",
+            selects.join(" UNION ALL ")
+        )))
         .bind(ids)
         .fetch_all(conn)
-        .await?)
+        .await?,
+    )
 }
 
 /// Who is looking, as far as a list of resources is narrowed to what they might see.
@@ -5690,21 +5578,6 @@ pub mod hosting {
         )
     }
 
-    /// Whether a host that a check of a build for `os` and `arch` can be given to is online: one of the system or
-    /// of a shared home, as the fleet's selector takes them, its machine active and not switched off.
-    pub async fn check_host_online(conn: &mut Conn, os: &str, arch: &str) -> Result<bool, DbError> {
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM hosts h JOIN machines m ON m.id = h.machine_id AND m.deleted_at IS NULL
-              WHERE m.online AND m.status = 'active' AND NOT h.disabled
-                AND m.platform_os = $1 AND m.platform_arch = $2
-                AND NOT EXISTS (SELECT 1 FROM orgs o WHERE o.node_id = h.org_id AND o.org_kind = 'personal'))",
-        )
-        .bind(os)
-        .bind(arch)
-        .fetch_one(conn)
-        .await?)
-    }
-
     /// Host facades of these physical machines, in one read for resource-page projection.
     pub async fn machine_hosts(
         conn: &mut Conn,
@@ -6194,21 +6067,15 @@ pub mod management {
     pub async fn expiring_machine_certificates(
         conn: &mut Conn,
         before: DateTime<Utc>,
-        patterns: &[String],
-        after: Option<(DateTime<Utc>, Id)>,
         limit: i64,
     ) -> Result<Vec<MachineCertificateExpiryRow>, DbError> {
         Ok(sqlx::query_as(
             "SELECT id, cert_not_after AS not_after FROM machines
               WHERE status = 'active' AND deleted_at IS NULL AND cert_not_after <= $1
-                AND name ILIKE ALL($3::text[]) AND ($4::timestamptz IS NULL OR (cert_not_after,id)>($4,$5::uuid))
               ORDER BY cert_not_after, id LIMIT $2",
         )
         .bind(before)
         .bind(limit)
-        .bind(patterns)
-        .bind(after.map(|(at,_)|at))
-        .bind(after.map(|(_,id)|id))
         .fetch_all(conn)
         .await?)
     }
@@ -6249,25 +6116,6 @@ pub mod management {
         )))
         .fetch_all(conn)
         .await?)
-    }
-
-    /// Literal visible definition text and public alias keys are selected before this native keyset page.
-    pub async fn capabilities_page(
-        conn: &mut Conn,
-        words: &[String],
-        aliases: &[String],
-        after: Option<&str>,
-        limit: i64,
-    ) -> Result<Vec<CapabilityRow>, DbError> {
-        let patterns = words
-            .iter()
-            .map(|word| crate::queries::search::substring(word))
-            .collect::<Vec<_>>();
-        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {CAPABILITY_COLUMNS} FROM capability_defs
-             WHERE ((cardinality($1::text[])=0 OR ((key || ' ' || label || ' ' || description) ILIKE ($1::text[])[1] AND (key || ' ' || label || ' ' || description) ILIKE ALL($1::text[]))) OR key=ANY($2::text[]))
-               AND ($3::text IS NULL OR key>$3) ORDER BY key LIMIT $4"
-        ))).bind(patterns).bind(aliases).bind(after).bind(limit).fetch_all(conn).await?)
     }
 
     /// The definition of the capability `key`.

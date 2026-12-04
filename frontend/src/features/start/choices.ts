@@ -47,14 +47,7 @@ export function noHostEnvironment(options: Pick<StartOptions, 'can_create' | 'ho
 }
 
 /** What a person says of a new environment: who may use it, the files it starts with, and the host and template it is made from. */
-export type NewPlacement = Pick<NewEnvironment, 'name' | 'access' | 'files' | 'host_id' | 'template_id'>;
-
-/** An empty optional name keeps the server's default; an authored name is sent without incidental outer spaces. */
-function namedEnvironment(values: NewPlacement): NewPlacement {
-  const { name, ...others } = values;
-  const chosen = name?.trim();
-  return chosen === undefined || chosen === '' ? others : { ...others, name: chosen };
-}
+export type NewPlacement = Pick<NewEnvironment, 'access' | 'files' | 'host_id' | 'template_id'>;
 
 /** What the person chose by hand. Everything left `null` comes from the defaults, or, in a dialog, from a suggestion. */
 export interface Picks {
@@ -377,7 +370,7 @@ export function resolve(options: StartOptions, requested: Picks, mode: Mode, las
     environments,
     environment,
     fresh,
-    ...(fresh && picks.newEnvironment !== undefined ? { newEnvironment: namedEnvironment(picks.newEnvironment) } : {}),
+    ...(fresh && picks.newEnvironment !== undefined ? { newEnvironment: picks.newEnvironment } : {}),
     environmentNote: noteOf(options, picks, environment, shared),
     agentHere,
     settling,

@@ -91,7 +91,7 @@ export function McpScreen({ id, tab, onTab }: { id: string; tab?: McpTab; onTab?
       ]),
     ]} /><JsonTree value={server.spec} label={t('resourceDetails.mcp.form.json')} /></ResourceDetails>
   </>;
-  return <Page><PageHeader compactResource facts={[t(server.enabled ? 'resourceDetails.on' : 'resourceDetails.off')]} adminAccess={server.access.admin_access} ownership={server} opening={{ kind: 'mcp_server', id: server.id }} back={back} title={server.name} lead={server.description} mark={<PlaceMark><Plug aria-hidden /></PlaceMark>}
+  return <Page><PageHeader adminAccess={server.access.admin_access} ownership={server} opening={{ kind: 'mcp_server', id: server.id }} back={back} title={server.name} lead={server.description} mark={<PlaceMark><Plug aria-hidden /></PlaceMark>}
     actions={<HeadingActs admin={admin} name={server.name} primary={null} edit={shown === 'settings' ? null : edit} menu={menu} />} />
     <Tabs label={t('resourceDetails.layout.tabs')} value={shown} onValueChange={onTab ?? setLocalTab} panelClassName="pt-4" tabs={[
       { value: 'overview', label: t('resourceDetails.overview'), panel: overview },
@@ -108,21 +108,20 @@ export function McpScreen({ id, tab, onTab }: { id: string; tab?: McpTab; onTab?
 
 export function DeleteMcpDialog({ server, onClose, onRemoved }: { server: McpServer; onClose: () => void; onRemoved: () => void }) {
   const { t } = useTranslation();
-  const impact = useQuery(resourceImpactQuery({ object: { kind: 'mcp_server', id: server.id }, model_id: null }, {operation_notice:true}));
+  const impact = useQuery(resourceImpactQuery({ object: { kind: 'mcp_server', id: server.id }, model_id: null }));
   const [notifyChoice,setNotifyChoice]=useState<{review:string;value:boolean}|null>(null);
-  const notice = impact.isSuccess ? impact.data.notification ?? null : null;
-  const notify = notice !== null && (notifyChoice?.review === notice.preview_id ? notifyChoice.value : notice.default_on);
-  const setNotify=(value:boolean)=>{const review=notice?.preview_id;if(review!==undefined)setNotifyChoice({review,value});};
-  const remove = useMutation({ mutationFn: () => notify
-    ? deleteMcp(server.id, {notify:true, notification_review:notice.preview_id})
+  const notify=notifyChoice!==null&&notifyChoice.review===impact.data?.notification?.preview_id?notifyChoice.value:impact.data?.notification?.default_on??false;
+  const setNotify=(value:boolean)=>{const review=impact.data?.notification?.preview_id;if(review!==undefined)setNotifyChoice({review,value});};
+  const remove = useMutation({ mutationFn: () => notify && impact.data?.notification
+    ? deleteMcp(server.id, {notify:true, notification_review:impact.data.notification.preview_id})
     : deleteMcp(server.id), onSuccess: onRemoved });
   return <ConfirmDialog open onOpenChange={(next) => { if (!next) onClose(); }}
     admin={adminSpec(server, server.environment === null ? 'mcp.manage' : 'environment.manage')}
     title={t(server.imported === null ? 'resourceDetails.removeTitle' : 'mcpWords.forgetTitle', { name: impact.data?.name ?? server.name })}
     confirmLabel={t(server.imported === null ? 'resourceDetails.remove' : 'mcpWords.forget')} danger
-    pending={remove.isPending} error={remove.error}
+    pending={remove.isPending} error={remove.error} disabled={impact.isFetching || impact.isPending || impact.isError || !impact.data.facts.dependents_complete}
     onConfirm={() => remove.mutate()}
-    footerStart={<UpdateNotify audience={notice?.audience} checked={notify} onChange={setNotify} disabled={remove.isPending} />}>
+    footerStart={<UpdateNotify audience={impact.data?.notification?.audience} checked={notify} onChange={setNotify} disabled={remove.isPending} />}>
     <div className="flex flex-col gap-2">
       <span>{t(server.imported === null ? 'resourceDetails.mcp.removeHelp' : 'resourceDetails.mcp.forgetHelp')}</span>
       {impact.isPending ? <SkeletonRows read={impact} rows={2} /> : impact.isError ? <ErrorState compact error={impact.error} onRetry={() => void impact.refetch()} /> : <><LibraryCounts facts={impact.data.facts} /><ApplicationPreview read={impact} kind="delete" /></>}

@@ -603,27 +603,6 @@ impl<'a> TierAsked<'a> {
     }
 }
 
-pub(crate) const THREAD_CAP_COVERAGE: &str = "t.provider_id IS NOT NULL AND t.agent_id IS NOT NULL
-    AND EXISTS (SELECT 1 FROM usage_caps c WHERE c.enabled
-        AND (c.node_id IS NULL OR c.node_id=ANY(n.path))
-        AND (c.provider_id IS NULL OR c.provider_id=t.provider_id))";
-
-/// First-screen limits need the actual model, tier and billing actor only if a
-/// cap can match the same provider and node path used by the native turn selector.
-pub async fn may_cover_thread(conn: &mut Conn, thread: Id) -> Result<bool, DbError> {
-    if let Some(covered) = crate::queries::thread_continuations::opening_cap_coverage(conn, thread)
-    {
-        return Ok(covered);
-    }
-    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT EXISTS (SELECT 1 FROM threads t JOIN nodes n ON n.id=t.node_id
-            WHERE t.node_id=$1 AND {THREAD_CAP_COVERAGE})"
-    )))
-    .bind(thread)
-    .fetch_one(conn)
-    .await?)
-}
-
 /// The enabled caps that cover a turn of a thread whose way down from the root org is `path`, on `provider`,
 /// at the service tier `tier`, by an agent of `harness_kind`, put down to `person`, as far as the rows say: the node, the provider, the tier, the harness kind and the subject,
 /// where a role is left to whoever can place the person, since the role they hold is not on the cap's row.

@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** One world's real session suppliers: no route fulfillment or successful-response injection. */
 import { expect, it } from 'vitest';
-import type { AuthResult, SessionInfoPage } from '../../src/generated/api-types.ts';
+import type { AuthResult, SessionInfo } from '../../src/generated/api-types.ts';
 import { bootstrap } from '../doubles/bootstrap.ts';
 import { ACME } from '../doubles/fixtures.ts';
 import { Refusal, World } from '../doubles/world.ts';
@@ -144,7 +144,7 @@ it('announces the actual source session ID and revokes only the chosen peer thro
   world.users.frame(subscriber, actor, { op: 'sub', id: 7, feed: 'user' });
   world.setAdminMode(a.bearer, { as_admin: true });
   world.setAdminMode(a.bearer, { as_admin: true });
-  const rows = (world.settings.handle(actor, 'GET', '/me/sessions', new URLSearchParams(), {})?.body as SessionInfoPage).items;
+  const rows = world.settings.handle(actor, 'GET', '/me/sessions', new URLSearchParams(), {})?.body as SessionInfo[];
   const current = rows.find((entry) => entry.current)!;
   const other = world.browserSessionRefs(peer)!.find((entry) => entry.current)!;
   expect(current.id).not.toBe(other.id);

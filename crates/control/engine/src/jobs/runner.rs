@@ -859,8 +859,7 @@ pub(crate) async fn report_progress(
                 .pointer("/active_command/kind")
                 .and_then(Json::as_str),
             Some(
-                "git.prepare"
-                    | "fs.snapshot"
+                "fs.snapshot"
                     | "fs.materialize"
                     | "fs.materialize_if_absent"
                     | "fs.data.export"
@@ -1375,8 +1374,7 @@ impl Job {
 
         if matches!(
             command.kind,
-            CommandKind::GitPrepare
-                | CommandKind::FsWrite
+            CommandKind::FsWrite
                 | CommandKind::FsRelayPrepare
                 | CommandKind::FsRelayCommit
                 | CommandKind::NodeMountExport
@@ -1392,32 +1390,21 @@ impl Job {
         ) {
             let (progress, _) = read_progress(&row);
             if command.body.get("work").is_none_or(Json::is_null) {
-                let clone = command.kind == CommandKind::GitPrepare;
-                let retained_idle = row.plan["clone_idle_seconds"].as_u64().filter(|_| clone);
-                let (timeout_secs, timeout_policy) = if let Some(seconds) = retained_idle {
-                    (seconds, None)
-                } else {
-                    let policy = crate::jobs::measurement::policy_setting(
-                        &mut *self
-                            .engine
-                            .db()
-                            .acquire()
-                            .await
-                            .map_err(EngineError::from)?,
-                        if clone {
-                            orch_settings_contract::registry::keys::SOURCE_CLONE_IDLE_SECS
-                        } else {
-                            orch_settings_contract::registry::keys::JOB_IO_TIMEOUT_SECS
-                        },
-                    )
-                    .await?;
-                    let seconds = u64::try_from(policy.seconds)
-                        .map_err(|_| EngineError::unreadable("the work allowance is invalid"))?;
-                    (seconds, (!clone).then_some(policy.policy))
-                };
+                let policy = crate::jobs::measurement::policy_setting(
+                    &mut *self
+                        .engine
+                        .db()
+                        .acquire()
+                        .await
+                        .map_err(EngineError::from)?,
+                    orch_settings_contract::registry::keys::JOB_IO_TIMEOUT_SECS,
+                )
+                .await?;
+                let timeout_secs = u64::try_from(policy.seconds)
+                    .map_err(|_| EngineError::unreadable("the file-work allowance is invalid"))?;
                 let (files_total, bytes_total) = command_totals(&row.plan, &command)?;
                 command.body["work"] = serde_json::to_value(WorkReport {
-                    timeout_policy,
+                    timeout_policy: Some(policy.policy),
                     files_total,
                     bytes_total,
                     job_id: self.id,
@@ -1425,7 +1412,7 @@ impl Job {
                     timeout_secs,
                 })
                 .map_err(EngineError::from)?;
-                if command.kind != CommandKind::GitPrepare && command.deadline.is_none() {
+                if command.deadline.is_none() {
                     let first = self
                         .engine
                         .inner
@@ -1674,11 +1661,7 @@ impl Job {
                         | orch_link_contract::commands::CommandKind::FsRestore
                         | orch_link_contract::commands::CommandKind::GitWorktreeSnapshot
                 );
-            let mut update = json!({"active_command":{"id":id,"machine":command.machine,"kind":command.kind.as_str(),"reported":reported,"phase":read_progress(&row).0.phase,"span":span}});
-            if command.kind == orch_link_contract::commands::CommandKind::GitPrepare {
-                update["clone_idle_seconds"] = command.body["work"]["timeout_secs"].clone();
-            }
-            self.remember(&update).await?;
+            self.remember(&json!({"active_command":{"id":id,"machine":command.machine,"kind":command.kind.as_str(),"reported":reported,"phase":read_progress(&row).0.phase,"span":span}})).await?;
         }
         self.check_with(respect_cancel)?;
         if creator_effect {

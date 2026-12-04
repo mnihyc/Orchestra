@@ -1541,7 +1541,6 @@ impl Cluster {
                     memory_bytes: 0,
                     discovered_harnesses: None,
                     searched_harness_kinds: None,
-                    program_checks: Vec::new(),
                     harnesses: vec![MachineFactsHarness {
                         kind: "fake".to_owned(),
                         path: handler_program.clone(),

@@ -95,7 +95,7 @@ pub fn mount(registry: &mut Registry) {
         .on_snapshot_read_with_optional_operation(
             api::EnvironmentMcpGet,
             crate::key_operations::native::selected::<read_sources::Servers>,
-            list,
+            crate::key_operations::native::selected_read::<read_sources::Servers>,
         )
         .on(api::EnvironmentMcpServerRestart, restart)
         .on_with_operation(
@@ -119,121 +119,6 @@ pub fn mount(registry: &mut Registry) {
 }
 
 /// Maps the connector's directory scope into the API's project scope without exposing a definition.
-async fn list(ctx: Ctx, query: api::EnvironmentMcpGetQuery, (): ()) -> ApiResult<EnvironmentMcp> {
-    let source = format!(
-        "environment-mcp:{}:{}:{:?}",
-        ctx.user()?.id(),
-        ctx.id("id")?,
-        query.thread_id
-    );
-    let mut reply = crate::key_operations::native::selected_read::<read_sources::Servers>(
-        ctx,
-        query.clone(),
-        (),
-    )
-    .await?;
-    let selected = query.collection();
-    let first = api::EnvironmentMcpGetQuery {
-        limit: query.limit,
-        ..Default::default()
-    }
-    .collection();
-    let found = matches!(query.collection, Some(api::EnvironmentMcpCollection::Found));
-    // Page configurations and connections without a configuration together. A connection
-    // paired with a definition on a later page must not masquerade as a separate entry.
-    enum Discovered<'a> {
-        Definition(&'a api::McpFound),
-        Connection(&'a api::McpConnection),
-    }
-    let configured: BTreeSet<_> = reply
-        .found
-        .iter()
-        .map(|row| (&row.source, &row.name))
-        .collect();
-    let connections: BTreeMap<_, _> = reply
-        .connections
-        .iter()
-        .map(|row| ((&row.source, &row.name), row))
-        .collect();
-    let discoveries = reply
-        .found
-        .iter()
-        .map(Discovered::Definition)
-        .chain(
-            connections
-                .iter()
-                .filter(|(key, _)| !configured.contains(*key))
-                .map(|(_, row)| Discovered::Connection(row)),
-        )
-        .collect();
-    let orch_api_contract::common::Page { items, next_cursor } = crate::collection::snapshot(
-        if found { &selected } else { &first },
-        &format!("{source}:found"),
-        discoveries,
-        |row| match row {
-            Discovered::Definition(row) => (
-                row.source.clone(),
-                row.name.clone(),
-                Some(format!("{:?}", row.scope)),
-                row.directory.clone(),
-                row.origin.clone(),
-            ),
-            Discovered::Connection(row) => (row.source.clone(), row.name.clone(), None, None, None),
-        },
-        |row| match row {
-            Discovered::Definition(row) => format!(
-                "{} {} {:?} {} {}",
-                row.name,
-                row.source,
-                row.scope,
-                row.directory.as_deref().unwrap_or(""),
-                row.profile.as_ref().map_or("", |profile| &profile.name)
-            ),
-            Discovered::Connection(row) => format!("{} {}", row.name, row.source),
-        },
-        false,
-    )?;
-    let mut shown_found = Vec::new();
-    let mut shown_connections = BTreeMap::new();
-    for row in items {
-        let connection = match row {
-            Discovered::Definition(row) => {
-                shown_found.push(row.clone());
-                connections.get(&(&row.source, &row.name)).copied()
-            }
-            Discovered::Connection(row) => Some(row),
-        };
-        if let Some(row) = connection {
-            shown_connections.insert((row.source.clone(), row.name.clone()), row.clone());
-        }
-    }
-    reply.found = shown_found;
-    reply.connections = shown_connections.into_values().collect();
-    if found {
-        // An admitted managed namesake matters to the definition shown on this page.
-        let names: BTreeSet<_> = reply
-            .found
-            .iter()
-            .map(|row| &row.name)
-            .chain(reply.connections.iter().map(|row| &row.name))
-            .collect();
-        reply.servers.retain(|row| names.contains(&row.server.name));
-        reply.next_cursor = next_cursor;
-    } else {
-        let servers = crate::collection::snapshot(
-            &selected,
-            &format!("{source}:servers"),
-            reply.servers,
-            |row| (row.server.name.clone(), row.server.id),
-            |row| row.server.name.clone(),
-            false,
-        )?;
-        reply.next_cursor = servers.next_cursor;
-        reply.servers = servers.items;
-    }
-    Ok(reply)
-}
-
 pub(super) fn found_view(found: &Json) -> Option<api::McpFound> {
     let mut found = found.clone();
     if found["scope"] == "directory" {
@@ -812,7 +697,6 @@ impl PreparedGet {
                 .map(|row| row.id);
         }
         Ok(EnvironmentMcp {
-            next_cursor: None,
             connections: self.connections.clone(),
             servers,
             applies: self.applies,

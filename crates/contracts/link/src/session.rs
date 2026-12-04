@@ -486,9 +486,6 @@ pub struct MachineFacts {
     pub capacity_refresh_secs: Option<u64>,
     /// The programs confirmed by the machine's local policy and present on disk.
     pub harnesses: Vec<MachineFactsHarness>,
-    /// What the machine found when it ran its own check of a confirmed program, one for each program kind.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub program_checks: Vec<orch_api_contract::machine_programs::InstalledProgramCheck>,
     /// Programs found without local confirmation; absent before the connector searched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discovered_harnesses: Option<Vec<MachineFactsHarness>>,

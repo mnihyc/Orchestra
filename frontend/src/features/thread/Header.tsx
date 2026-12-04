@@ -12,8 +12,8 @@
 import { Hint } from '@/features/help/Hint';
 import { useContentFocused, useViewInstance } from '@/features/workbench/instance';
 import { useMutation, useQueries } from '@tanstack/react-query';
-import { ArrowRightLeft, Bot, Box, ChevronRight, Ellipsis, GitFork, History, LoaderCircle, MessageSquareDashed, MessagesSquare, Search, SquareTerminal } from 'lucide-react';
-import { Suspense, useContext, useMemo, useRef, useState } from 'react';
+import { ArrowRightLeft, Box, ChevronRight, Ellipsis, GitFork, History, LoaderCircle, MessageSquareDashed, MessagesSquare, Search, SquareTerminal } from 'lucide-react';
+import { useContext, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useStopRequest } from '@/features/composer/stopState';
 import { stoppingSince } from '@/lib/threadStopping';
@@ -35,7 +35,7 @@ import { openChange } from '@/features/change/target';
 import { openGoalEditor } from '@/features/goal/editor';
 import { goalActionReason, isLive } from '@/features/goal/model';
 import { openSideAsk } from '@/features/side-threads/ask';
-import { ThreadSetupDialog } from '@/features/start/ThreadSetupDialog';
+import { SetUpThread } from '@/features/start/SetUpThread';
 import { sideAvailable, sideRefusal } from '@/features/side-threads/availability';
 import { threadCapabilities } from '@/features/thread/cached';
 import { SideThreadList } from '@/features/side-threads/SideChips';
@@ -55,11 +55,10 @@ import { RunningDialog } from '@/features/running/Running';
 import { useRunning } from '@/features/running/live';
 import { BackgroundWorkLine, NativeBackgroundCommands } from '@/features/running/BackgroundWork';
 import type { BackgroundEndTarget } from '@/features/running/review';
-import { lazyPart } from '@/features/files/lazy';
-import type { SettingsEditorProps } from '@/features/settings/Editor';
-import { SkeletonRows } from '@/ui/Skeleton';
+import { SettingsEditor } from '@/features/settings/Editor';
 import { ViewOpeningContext } from '@/features/workbench/viewOpening';
 import { restorePromptFocus } from '@/ui/PromptScope';
+import { MoveToTopic } from '@/features/thread-move/MoveToTopic';
 import { useTimelinePreferences } from '@/features/timeline/preferences';
 import { useRowFit } from '@/features/thread/rowFit';
 import { ChangesButton } from '@/features/thread/ChangesButton';
@@ -90,8 +89,6 @@ import { openThreadChanges } from '@/features/inspector/reviewTarget';
 import { useActionKeys } from '@/shell/keys';
 
 /** Thread acts that keep direct icons while the title has room. */
-const MoveToTopic = lazyPart<{ thread: Thread; close: () => void }>(() => import('@/features/thread-move/MoveToTopic').then((module) => ({ default: module.MoveToTopic })));
-const SettingsEditor = lazyPart<SettingsEditorProps>(() => import('@/features/settings/Editor').then((module) => ({ default: module.SettingsEditor })));
 const HEADER_ACTIONS = new Set(['change-fork-now', 'change-fork', 'change-switch', 'side-ask']);
 const COMMAND_ICONS = { 'change-fork-now': GitFork, 'change-fork': GitFork, 'change-switch': ArrowRightLeft, 'side-ask': MessageSquareDashed, 'change-move': Box, running: SquareTerminal };
 
@@ -216,9 +213,8 @@ export function StateFact({ thread, compact = false }: { thread: Thread; compact
   </span>;
 }
 
-/** What may leave the row, in the order it stays: the last leaves first. The agents stay longest: watching them is what the row is most often for. */
-export const HEADER_FOLDS = ['agents', 'messages-nav', 'messages', 'changes', 'find', 'view', 'help'] as const;
-const FOLDABLE = HEADER_FOLDS;
+/** What may leave the row, in the order it stays: the last leaves first. */
+const FOLDABLE = ['messages-nav', 'messages', 'agents', 'changes', 'find', 'view', 'help'] as const;
 
 /** The sub-agent shown in place of the main conversation: its step, its name and the way back. */
 export interface ShownAgent {
@@ -277,10 +273,9 @@ function OpenThreadMenu({ thread, nav, entries }: {
   return <DropdownEntries entries={entries(nodeEntries, automatic, nav === undefined ? current : nav)} />;
 }
 
-export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, recoverySwitchVisible = false, notes = null, nav, agent = null, onAgent }: {
+export function ThreadHeader({ thread, onRevealItem, recoverySwitchVisible = false, notes = null, nav, agent = null, onAgent }: {
   thread: Thread;
   onRevealItem?: ((itemId: string) => void) | undefined;
-  secondaryReads?: boolean;
   recoverySwitchVisible?: boolean;
   notes?: HTMLElement | null;
   /** The people's messages and the moves between them; none while a sub-agent's conversation is shown. */
@@ -355,7 +350,7 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
   const mayDrive = holds(thread.access, 'thread.interact') && !thread.archived;
   const wake = readOnly ? null : (background.closed ? null : background.roster?.wake) ?? thread.background ?? null;
   const goal = thread.goal ?? null;
-  const agentList = useAgentCatalog(thread.id, wake?.tasks, secondaryReads || agentsOpen);
+  const agentList = useAgentCatalog(thread.id, wake?.tasks);
   const agents = agentList.entries;
   const hasAgents = agentList.count === null || agentList.count > 0 || agents.length > 0;
   const mayEnd = mayDrive && !readOnly && !background.closed;
@@ -405,11 +400,7 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
       { id: 'next-message', label: t('thread.messages.next'), shortcut: 'Mod+Alt+ArrowDown', disabled: moves.canNext ? false : t('thread.messages.noLater'), onSelect: () => { moves.next(); } },
       { id: 'messages', label: t('thread.messages.title'), onSelect: () => setMessagesOpen(true) },
     ];
-    // The agents, when they had to leave the row, come first in the menu with their count, as they stood in the row.
-    const agentsEntry: MenuEntry[] = hasAgents && agentsFolded ? [{ id: 'agents', label: agentList.count === null ? t('thread.agents.title') : t('thread.agents.count', { count: agentList.count }),
-      icon: <Bot aria-hidden />, onSelect: () => setAgentsOpen(true) }] : [];
     return [
-      ...agentsEntry,
       // Everything the head once held beside the title, in the order it stood.
       ...headerActions,
       ...(mayManage && thread.side_of === null && !thread.archived ? [{ id: 'move-topic', label: t('threadMove.menu'), disabled: readOnly ? t('messageVersions.activeActions') : thread.lock !== null ? t('threadMove.jobMustEnd') : false, onSelect: () => setMovingTopic(true) } as MenuEntry] : []),
@@ -430,7 +421,7 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
           { type: 'radio', id: 'reading-mode', label: t('thread.viewModes.label'), value: preferences.detail, options: detailChoices(t),
             onValueChange: (value) => { const choice = detailChoices(t).find((entry) => entry.value === value); if (choice !== undefined) preferences.setDetail(choice.value); } },
           ...moveEntries,
-          ...(hasAgents && !agentsFolded ? [{ id: 'agents', label: t('thread.agents.title'), onSelect: () => setAgentsOpen(true) } as MenuEntry] : []),
+          ...(hasAgents ? [{ id: 'agents', label: t('thread.agents.title'), onSelect: () => setAgentsOpen(true) } as MenuEntry] : []),
           runningEntry,
           changesEntry,
           ...((thread.sides?.open ?? 0) > 0 ? [{ id: 'side-threads', label: t('side.chip.text', { count: thread.sides?.open ?? 0 }), onSelect: () => setSidesOpen(true) } as MenuEntry] : []),
@@ -498,20 +489,18 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
         onMain={() => { setAgentsOpen(false); onAgent?.(null); }} onOpen={(step) => { setAgentsOpen(false); onAgent?.(step); }} />
     </Dialog>}
     {wakeSettingsFor === runningScope && <Dialog open onOpenChange={(open) => { if (!open) setWakeSettingsFor(null); }} title={t('backgroundWake.settingTitle')}>
-      <Suspense fallback={<SkeletonRows rows={3} />}><SettingsEditor target={{ kind: 'node', id: thread.id }} scope="thread" only={['threads.background_wake']} compact place={{ name: thread.name, owner: thread.owner, access: thread.access, kind: 'thread' }} /></Suspense>
+      <SettingsEditor target={{ kind: 'node', id: thread.id }} scope="thread" only={['threads.background_wake']} compact place={{ name: thread.name, owner: thread.owner, access: thread.access, kind: 'thread' }} />
     </Dialog>}
     {describing && <Dialog open onOpenChange={setDescribing} title={t('thread.description.field')}><DescriptionPanel key={`${thread.description}:${editingDescription}`} thread={thread} initialEdit={editingDescription} mayEdit={mayManage && !thread.archived} onClose={() => setDescribing(false)} /></Dialog>}
     {tagging && <Dialog open onOpenChange={setTagging} title={t('placeTags.title')}><TagPicker place={thread} allowed={holds(thread.access, 'thread.interact') && !thread.archived} /></Dialog>}
     {catchupOpen && <CatchupRequest threadId={thread.id} open onOpenChange={setCatchupOpen} />}
-    {settingUp === thread.id && thread.binding === null && thread.program?.id !== 'orch' && !thread.archived && thread.side_of === null && setupReason === null && <ThreadSetupDialog thread={thread} onClose={() => setSettingUp(null)} />}
+    {settingUp === thread.id && thread.binding === null && thread.program?.id !== 'orch' && !thread.archived && thread.side_of === null && setupReason === null && <SetUpThread thread={thread} onClose={() => setSettingUp(null)} />}
     {notificationsOpen && <Dialog open onOpenChange={setNotificationsOpen} title={t('thread.bell.label')}><SubscriptionBell thread={thread} /></Dialog>}
     {runningFor === runningScope && !background.closed && <RunningDialog key={JSON.stringify([runningScope, endTarget])} thread={thread.id} close={closeRunning} {...(endTarget === null ? {} : { endTarget })} />}
     {sidesOpen && <Dialog open onOpenChange={setSidesOpen} title={t('side.chip.label')}><SideThreadList thread={thread} onOpened={() => setSidesOpen(false)} onRevealItem={(id) => onRevealItem?.(id)} /></Dialog>}
     {peopleOpen && <Dialog open onOpenChange={setPeopleOpen} title={t('composer.row.looking')}><PresenceStack users={presence} without={meId} /><ul className="flex flex-col gap-2">{presence.filter((entry) => entry.user.id !== meId).map((entry) => <li key={entry.user.id}><UserChip user={entry.user} /></li>)}</ul></Dialog>}
     {quickFork.confirmation}
-    {movingTopic && <Suspense fallback={<Dialog open onOpenChange={setMovingTopic} title={t('threadMove.title')}><SkeletonRows rows={3} /></Dialog>}>
-      <MoveToTopic key={thread.id} thread={thread} close={() => setMovingTopic(false)} />
-    </Suspense>}
+    {movingTopic && <MoveToTopic key={thread.id} thread={thread} close={() => setMovingTopic(false)} />}
     </>
   );
 }

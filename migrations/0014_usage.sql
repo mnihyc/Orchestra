@@ -250,12 +250,6 @@ CREATE VIEW ask_governance AS
       LEFT JOIN nodes r ON r.id=w.request_node_id
      WHERE w.purpose='ask';
 
--- An ordinary conversation has no Ask source to resolve. A null batch skips the source query.
-CREATE FUNCTION ancestor_ask_governance(selected_threads uuid[]) RETURNS SETOF ask_governance
-    LANGUAGE sql STABLE STRICT AS $$
-    SELECT g.* FROM ask_governance g WHERE g.thread_id = ANY(selected_threads)
-$$;
-
 -- A copied native prompt keeps its source governors after the execution journal is removed.
 CREATE TABLE delegated_program_model_inputs (
     model_input_id uuid PRIMARY KEY REFERENCES model_inputs(id) ON DELETE CASCADE,

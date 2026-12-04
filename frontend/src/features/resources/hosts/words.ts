@@ -25,14 +25,6 @@ export function declaredShare(declared: number, capacity: number): number | null
   return (declared / capacity) * 100;
 }
 
-/**
- * The storage a new environment's volumes go to: the host's default, or its only one. Where an environment fits is read
- * from it (the host page, the pickers of where an environment runs), never from the disk the node keeps its own data on.
- */
-export function placementStorage<Row extends Pick<HostStorage, 'default'>>(storages: readonly Row[]): Row | undefined {
-  return storages.find((row) => row.default) ?? (storages.length === 1 ? storages[0] : undefined);
-}
-
 /** How much of a storage is used, in percent, or nothing where it has no size. */
 export function usedShare(storage: Pick<HostStorage, 'capacity_gb' | 'free_gb'>): number | null {
   if (storage.capacity_gb <= 0) return null;

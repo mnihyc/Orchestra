@@ -41,8 +41,7 @@ import { formatNumber } from '@/lib/format';
 import { DAY_MS, formatDateTime, useNow } from '@/lib/time';
 import { Page, PageHeader, PlaceMark, Section } from '@/shell/Page';
 import { Badge } from '@/ui/Badge';
-import { Button } from '@/ui/Button';
-import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
+import { ErrorState } from '@/ui/ErrorState';
 import { InlineAlert } from '@/ui/InlineAlert';
 import { RelativeTime } from '@/ui/RelativeTime';
 import { Skeleton, SkeletonGroup, SkeletonRows, type SkeletonReads } from '@/ui/Skeleton';
@@ -176,8 +175,7 @@ export function Machine({ machineId, tab, onTab }: MachineProps) {
   const acts = useMachineActs();
 
   if (query.isPending) return <Skeletons read={query} />;
-  // A refresh that failed keeps the machine on screen with one line and Try again; only a first read that failed has nothing to show.
-  if (query.data === undefined) return <ErrorState className="h-full" error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} />;
+  if (query.isError) return <ErrorState className="h-full" error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} />;
   const machine = query.data;
   const { edit, primary, menu } = acts.page(machine);
   const registration = tab === 'programs' || tab === 'sessions' ? tab : 'registered';
@@ -186,14 +184,9 @@ export function Machine({ machineId, tab, onTab }: MachineProps) {
   const installation = machine.installation ?? installationOf(machine.facts);
   const sectionHref = (section: string) => `/resources/machines/${encodeURIComponent(machine.id)}?tab=${section}`;
 
-  const notices = <>
-    {query.isError && <ErrorAlert error={query.error} action={<Button size="sm" pending={query.isRefetching} onClick={() => void query.refetch()}>{t('common.tryAgain')}</Button>} />}
-    <UpdateNotice update={machine.software_update} action={primary?.id === 'update-now' ? primary : null} />
-    <MachineSandboxReadiness key={machine.id} values={machine.environment_sandboxes} />
-  </>;
   return (
     <Page>
-      <PageHeader compactResource
+      <PageHeader
         adminAccess={machine.access?.admin_access} ownership={machine} opening={{ kind: 'machine', id: machine.id }}
         back={back}
         mark={
@@ -205,7 +198,9 @@ export function Machine({ machineId, tab, onTab }: MachineProps) {
         facts={[<MachineStatus key="state" machine={machine} />]}
         actions={<HeadingActs omit={primary?.id === 'update-now' ? ['update-now'] : []} admin={adminSpec(machine, ['machine.manage', 'host.manage'])} name={machine.name} primary={primary?.id === 'update-now' ? null : primary} edit={edit} menu={menu} />}
       />
-      <Tabs frame={(navigation, panels) => <>{navigation}{notices}{panels}</>}
+      <UpdateNotice update={machine.software_update} action={primary?.id === 'update-now' ? primary : null} />
+      <MachineSandboxReadiness key={machine.id} values={machine.environment_sandboxes} />
+      <Tabs
         label={t('machines.tabs.label')}
         value={shown}
         onValueChange={onTab}
@@ -219,7 +214,7 @@ export function Machine({ machineId, tab, onTab }: MachineProps) {
             panel: <DetailSections label={t('machines.tabs.registered')} value={registration} onValueChange={onTab} hrefOf={sectionHref} sections={[
               { value: 'registered', label: t('resourceDetails.layout.registered'), panel: <RegisteredHere machine={machine} /> },
               { value: 'programs', label: t('machinePrograms.title'), panel: <MachineProgramsTab machine={machine} /> },
-              ...(harnessesOfMachine(machine).length === 0 ? [] : [{ value: 'sessions' as const, label: t('adopt.tab'), panel: <HarnessSessions scopeKey={"machine:" + machine.id} harnesses={harnessesOfMachine(machine)} /> }]),
+              ...(harnessesOfMachine(machine).length === 0 ? [] : [{ value: 'sessions' as const, label: t('adopt.tab'), panel: <HarnessSessions harnesses={harnessesOfMachine(machine)} /> }]),
             ]} />,
           },
           { value: 'storage', label: t('resourceDetails.layout.storage'), panel: <DetailSections label={t('resourceDetails.layout.storage')} sections={[

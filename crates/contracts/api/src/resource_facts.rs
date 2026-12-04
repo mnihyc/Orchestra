@@ -25,9 +25,6 @@ pub struct ResourceImpactQuery {
     /// Absent or false keeps all current deliveries for a resource-wide change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_publication: Option<bool>,
-    /// Include the optional recipient list for a stop or removal.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operation_notice: Option<bool>,
 }
 
 /// Optional lifecycle choices for a resource patch, applied only when its switch changes.

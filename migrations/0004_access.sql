@@ -332,9 +332,6 @@ CREATE TABLE permission_rows (
     CONSTRAINT permission_rows_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id)
 );
 
-CREATE INDEX permission_rows_local_role_view_idx ON permission_rows (object_id)
-    WHERE object_kind='node' AND profile='any' AND NOT inherit;
-
 CREATE INDEX permission_rows_node_scope_idx ON permission_rows (object_kind)
     WHERE profile='any' AND object_kind IN ('system','node');
 

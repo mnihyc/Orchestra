@@ -89,11 +89,10 @@ async fn under_load<T>(
 
 /// The Argon2id hash a password change makes beyond what sign-in and token creation make (they each
 /// check one password; a change checks the current one and hashes the new one). Its parameters are
-/// `MEMORY_KIB` 19 MiB, `PASSES` 2 and `LANES` 1 in sign_in/passwords.rs, the OWASP minimum: 0.29 to
-/// 0.31 s in this unoptimized test build on the hosted runners (where a sign-in with its one hash took
-/// 0.36 to 0.70 s and a password change 0.67 to 0.73 s), tens of milliseconds in a release build.
-/// Measured here, the fastest of three, before any client reads, so that the bound follows the
-/// machine the case runs on.
+/// `MEMORY_KIB` 19 MiB, `PASSES` 2 and `LANES` 1 in sign_in/passwords.rs, the OWASP minimum: about
+/// half a second in this unoptimized test build on the hosted runners (where a sign-in with its one
+/// hash took 0.49 to 0.70 s), tens of milliseconds in a release build. Measured here, the fastest of
+/// three, before any client reads, so that the bound follows the machine the case runs on.
 async fn second_hash() -> Duration {
     let mut fastest = Duration::MAX;
     for _ in 0..3 {
@@ -356,29 +355,6 @@ async fn a_page_and_a_native_identity_read_can_finish_before_a_personal_writer_c
 }
 
 #[tokio::test]
-async fn a_read_does_not_wait_for_a_change_of_its_own_session_being_made() {
-    let world = World::new().await;
-    let person = world.person("reader").await;
-    let (session, bearer) = browser(&world, person.id).await;
-    // A sign-out, a renewal or an admin-mode switch holds the session and its access token while it is made.
-    let mut changing = world.db.pool.begin().await.unwrap();
-    sqlx::query("SELECT id FROM sessions WHERE id=$1 FOR UPDATE")
-        .bind(session)
-        .fetch_one(&mut *changing)
-        .await
-        .unwrap();
-    sqlx::query("SELECT session_id FROM access_tokens WHERE session_id=$1 FOR UPDATE")
-        .bind(session)
-        .fetch_all(&mut *changing)
-        .await
-        .unwrap();
-    // The read checks the credential in its own snapshot: it locks no row, so it neither waits here nor makes the
-    // change wait, and its commit writes nothing.
-    read_page(&world, &bearer).await;
-    changing.rollback().await.unwrap();
-}
-
-#[tokio::test]
 async fn five_clients_can_read_during_each_personal_act() {
     exercise(5).await;
 }
@@ -465,120 +441,4 @@ async fn ending_one_session_orders_its_admitted_action_while_another_session_kee
     later.rollback().await.unwrap();
     unrelated.commit().await.unwrap();
     read_page(&world, &other_bearer).await;
-}
-
-#[tokio::test]
-async fn a_browser_can_sign_out_while_its_page_and_four_other_sessions_are_reading() {
-    use orch_api_contract::auth::{AuthLogout, MeBootstrapGet};
-    use orch_api_core::testing::{Boundaries, follow};
-    use std::sync::Arc;
-    use tokio::sync::Notify;
-
-    let world = world_for_clients(5).await;
-    let person = world.person("reader").await;
-    let signed = world.sign_in(&person).await;
-    let mut others = Vec::new();
-    for _ in 0..4 {
-        others.push(browser(&world, person.id).await.1);
-    }
-    let log = Boundaries::new();
-    let entered = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let arrived = entered.clone();
-    let resume = release.clone();
-    log.hold(move |route, phase| {
-        let arrived = arrived.clone();
-        let resume = resume.clone();
-        Box::pin(async move {
-            if route == "MeBootstrapGet" && phase == "page.project" {
-                arrived.notify_one();
-                resume.notified().await;
-            }
-        })
-    });
-    let page = follow(
-        log,
-        world
-            .app
-            .call(MeBootstrapGet, &[])
-            .token(signed.token())
-            .send_bytes(),
-    );
-    let logout = async {
-        tokio::time::timeout(Duration::from_secs(10), entered.notified())
-            .await
-            .expect("the browser started rendering its page");
-        under_load(
-            &world,
-            &others,
-            "sign out with an open page",
-            world
-                .app
-                .call(AuthLogout, &[])
-                .header("cookie", &signed.browser())
-                .header(CSRF_HEADER, "1")
-                .send(),
-        )
-        .await
-        .ok();
-        release.notify_one();
-    };
-    let (reply, ()) = tokio::join!(page, logout);
-    assert_eq!(
-        reply.status, 200,
-        "a page that began before the sign-out finishes and delivers what it read"
-    );
-    assert_eq!(
-        world
-            .app
-            .call(MeBootstrapGet, &[])
-            .token(signed.token())
-            .send_bytes()
-            .await
-            .status,
-        401,
-        "a request that begins after the sign-out committed is refused"
-    );
-    for bearer in &others {
-        read_page(&world, bearer).await;
-    }
-}
-
-#[tokio::test]
-async fn signing_out_ends_only_the_cookie_session_during_another_credential_change() {
-    use orch_api_contract::auth::AuthLogout;
-
-    let world = world_for_clients(2).await;
-    let person = world.person("reader").await;
-    let signed = world.sign_in(&person).await;
-    let (_, other) = browser(&world, person.id).await;
-    let mut changing = world.db.pool.begin().await.unwrap();
-    transaction_guard::lock_credential_writer(&mut changing, person.id)
-        .await
-        .unwrap()
-        .unwrap();
-    tokio::time::timeout(
-        SERVER_BUDGET,
-        world
-            .app
-            .call(AuthLogout, &[])
-            .header("cookie", &signed.browser())
-            .header(CSRF_HEADER, "1")
-            .send(),
-    )
-    .await
-    .expect("ending this cookie does not need the account writer")
-    .ok();
-    changing.rollback().await.unwrap();
-    assert_eq!(
-        world
-            .app
-            .call(MeGet, &[])
-            .token(signed.token())
-            .send_bytes()
-            .await
-            .status,
-        401
-    );
-    read_page(&world, &other).await;
 }

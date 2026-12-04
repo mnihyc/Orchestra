@@ -8,12 +8,9 @@ import type { Thread } from '@/generated/api-types';
 import { currentLocale, i18n, setLocale } from '@/i18n';
 import { threadWriter } from '@/realtime/stores/thread';
 import { errorItem, turn } from '../doubles/thread-rows';
-import type * as ThreadsApi from '@/api/threads';
 import { show } from './support';
 
 vi.mock('@/features/source/Restore', () => ({ RestoreFromTurn: () => null }));
-const calls = vi.hoisted(() => ({ retry: vi.fn() }));
-vi.mock('@/api/threads', async (load) => ({ ...await load<typeof ThreadsApi>(), retryTurn: calls.retry }));
 const THREAD = 'review-recovery-actions';
 const context: TimelineContext = { threadId: THREAD, threadName: 'Recover work', detail: 'normal', layout: 'one', setLayout: () => undefined,
   meId: null, canInteract: true, canManage: true, live: true, lit: null, selection: NOT_PICKING };
@@ -88,24 +85,4 @@ describe.each([
     if (detail === 'diagnostics') expect(facts()?.textContent).toBe(ended);
     else expect(facts()).toBeNull();
   });
-});
-
-it.each(['en', 'zh-CN'] as const)('states a failed agent program once, with its own words and one way to try again, in %s', async (locale) => {
-  await setLocale(locale);
-  const ended = { ...turn('program-failed', { ordinal: 1, inputId: 'asked', state: 'failed' }),
-    error: { code: 'harness_error', message: i18n.t('harnessFailures.harness_error'), retryable: false, incomplete: false, window: null, said: null, resets_at: null } };
-  const words = 'line 3: "footer.tsx" is not a directive';
-  const reported = errorItem('program-error', words, { turn: ended.id, code: 'fake.script' });
-  threadWriter.reset(THREAD, { thread: { id: THREAD, state: 'idle', current_turn_id: null, seq: 2, lock: null, blocked: null } as Thread, turns: [ended], items: [reported] }, false);
-  calls.retry.mockReset().mockResolvedValue({ input: { id: 'again', thread_id: THREAD } });
-  const view = show(<TimelineContextValue.Provider value={context}><TurnFooter turnId={ended.id} /></TimelineContextValue.Provider>);
-  const alerts = screen.getAllByRole('alert');
-  expect(alerts).toHaveLength(1);
-  expect(alerts[0]).toHaveTextContent(i18n.t('harnessFailures.harness_error'));
-  expect(screen.getByRole('note', { name: i18n.t('harnessFailures.programMessage') })).toHaveTextContent(words);
-  expect(view.container).not.toHaveTextContent(i18n.t('ui.error.operationFailed'));
-  expect(screen.queryByText(i18n.t('timeline.footer.failed'), { exact: true })).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: i18n.t('common.tryAgain') }));
-  expect(calls.retry).toHaveBeenCalledOnce();
-  expect(calls.retry.mock.calls[0]?.[1]).toBe(ended.id);
 });

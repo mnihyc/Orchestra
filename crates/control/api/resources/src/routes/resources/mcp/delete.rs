@@ -224,8 +224,12 @@ impl effects::ApplyOwned for Delete {
             )
             .await
             .map_err(ApiError::engine)?;
-            super::super::lifecycle_notifications::deliver(ctx, &mut tx, &[], &operation, "done")
-                .await?;
+            orch_engine::notifications::attach_operation(&mut tx, &[], &operation, ctx.now)
+                .await
+                .map_err(ApiError::engine)?;
+            orch_engine::notifications::notify_operation(&mut tx, &operation, "done", ctx.now)
+                .await
+                .map_err(ApiError::engine)?;
             deadline.check()?;
             tx.commit().await.map_err(DbError::from)?;
             Ok(effects::Outcome::Applied(Output { commands }))

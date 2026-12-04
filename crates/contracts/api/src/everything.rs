@@ -286,7 +286,7 @@ pub struct EverythingListQuery {
     /// An agent's harness, applied before the page limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
-    /// A template's unit kind, an environment's origin, a pool's member family, or system for a built-in agent.
+    /// A template's unit kind, an environment's origin, or a pool's member family.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource_kind: Option<String>,
     /// Nested ownership, management, use and view of the selected resource kind.

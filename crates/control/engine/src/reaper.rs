@@ -100,24 +100,14 @@ impl Engine {
             )
         };
         let mut queued = false;
-        // One removal that cannot be queued (a row it cannot read, a refused write) is named and left for the next
-        // sweep; the others due behind it are queued now.
         for environment in environments {
-            match self.queue_removal(now, environment, None).await {
-                Ok(done) => queued |= done,
-                Err(error) => {
-                    tracing::warn!(%error, %environment, "this due environment removal could not be queued; the others go on and it is tried at the next sweep");
-                }
-            }
+            queued |= self.queue_removal(now, environment, None).await?;
         }
         for runtime in retired {
             if let Some(environment) = runtime.environment_id {
-                match self.queue_removal(now, environment, Some(runtime.id)).await {
-                    Ok(done) => queued |= done,
-                    Err(error) => {
-                        tracing::warn!(%error, %environment, runtime = %runtime.id, "this retired unit's removal could not be queued; the others go on and it is tried at the next sweep");
-                    }
-                }
+                queued |= self
+                    .queue_removal(now, environment, Some(runtime.id))
+                    .await?;
             }
         }
         if queued {

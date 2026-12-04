@@ -8,7 +8,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
-import { Activity, type ReactNode, memo, useCallback, useMemo, useState } from 'react';
+import { Activity, type ReactNode, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EmptyState } from '@/ui/EmptyState';
 
@@ -38,9 +38,6 @@ import { SettingEditor } from '@/ui/SettingEditor';
 import { HelpHint } from '@/ui/HelpHint';
 import { Textarea } from '@/ui/Textarea';
 import { toast } from '@/ui/Toast';
-import { CompleteCollection } from '@/ui/CompleteCollection';
-import { useCollectionSearch } from '@/lib/collectionSearch';
-import { libraryReader, sameLibraryReader } from '@/api/resourceLibrary';
 import { FactDisclosureBody } from '@/ui/FactDisclosure';
 import { Input } from '@/ui/Input';
 import { useFormatContext } from '@/lib/appearance';
@@ -235,11 +232,9 @@ function EditKey({ machineId, entry, onClose }: { machineId: string; entry: Mach
                     .split('\n')
                     .map((line) => line.trim())
                     .filter((line) => line !== '');
-      const reader = libraryReader();
-      return updateMachinePolicy(machineId, { [entry.key]: value }).then((policy) => ({ policy, reader }));
+      return updateMachinePolicy(machineId, { [entry.key]: value });
     },
-    onSuccess: ({ policy, reader }) => {
-      if (!sameLibraryReader(reader)) return;
+    onSuccess: (policy) => {
       client.setQueryData(machinePolicyQuery(machineId).queryKey,policy);
       if(policy.machine_view!==null && policy.machine_view!==undefined) client.setQueryData(machineQuery(machineId).queryKey,policy.machine_view);
       toast({ tone: 'success', title: t('machines.policy.changed', { key: words.name }) });
@@ -353,9 +348,9 @@ function PlatformReviewRow({ machineId, review, entry, program, windows }: {
   </li>;
 }
 
-const PolicyRow = memo(function PolicyRow({ machineId, entry, program,windows=false, limits, editing, onEditingChange }: { machineId: string; entry: MachinePolicyKey; program:string;windows?:boolean; limits:MachinePolicy['limits']; editing:boolean;onEditingChange:(key:string,open:boolean)=>void }) {
-  const setEditing=(open:boolean)=>onEditingChange(entry.key,open);
+function PolicyRow({ machineId, entry, program,windows=false, limits }: { machineId: string; entry: MachinePolicyKey; program:string;windows?:boolean; limits: MachinePolicy['limits'] }) {
   const { t } = useTranslation();
+  const [editing, setEditing] = useState(false);
   const words = keyWords(entry, t);
   const fixed = entry.key === 'policy.delegated';
   const nextPolicyValue = entry.key === 'mcp.import' && typeof entry.value === 'boolean' ? !entry.value : entry.value;
@@ -385,24 +380,36 @@ const PolicyRow = memo(function PolicyRow({ machineId, entry, program,windows=fa
     open={editing} onOpenChange={setEditing}>
     {entry.writable?<EditKey machineId={machineId} entry={entry} onClose={()=>setEditing(false)}/>:<ValueText policyKey={entry.key} value={entry.value}/>}
   </SettingEditor>;
-});
-
-function usePolicyEditors() {
-  const [edited, setEdited] = useState<ReadonlySet<string>>(new Set());
-  const toggle=useCallback((key:string,open:boolean)=>setEdited((before)=>{const next=new Set(before);if(open)next.add(key);else next.delete(key);return next;}),[]);
-  return {edited,toggle};
 }
 
-export function MachinePolicyTab(props: { machine: Pick<Machine, 'id'> }) {
-  const { scope } = useCollectionSearch(`machine-policy:${props.machine.id}`);
-  return <MachinePolicyForReader key={scope} {...props} />;
-}
-function MachinePolicyForReader({ machine }: { machine: Pick<Machine, 'id'> }) {
+/** Native keys are a finite policy vocabulary; filtering retains their editors and pauses hidden effects. */
+function PolicyKeys({ machineId, entries, policy, label }: { machineId: string; entries: readonly MachinePolicyKey[]; policy: MachinePolicy; label: string }) {
   const { t } = useTranslation();
-  const editors = usePolicyEditors();
+  const { locale } = useFormatContext();
+  const [query, setQuery] = useState('');
+  const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase(locale);
+  const wanted = normalize(query.trim());
+  const matches = (entry: MachinePolicyKey) => wanted === '' || normalize(`${entry.key} ${keyWords(entry, t).name}`).includes(wanted);
+  return <div className="flex min-w-0 flex-col gap-2">
+    {entries.length > 10 && <Input type="search" label={t('machines.policy.find')} hideLabel placeholder={t('machines.policy.find')} value={query} onChange={(event) => setQuery(event.currentTarget.value)} />}
+    {!entries.some(matches) && <StateLine compact message={t('machines.policy.noMatches')} />}
+    <div data-policy-keys className="max-h-(--list-max-height) overflow-y-auto">
+      <ul aria-label={label} className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface">
+        {entries.map((entry) => <Activity key={entry.key} mode={matches(entry) ? 'visible' : 'hidden'}>
+          {entry.key === 'exec.platform' && policy.platform_review !== undefined && policy.platform_review !== null
+            ? <PlatformReviewRow machineId={machineId} review={policy.platform_review} entry={entry} program={policyProgram(policy)} windows={policy.machine.platform_os === 'windows'} />
+            : <PolicyRow machineId={machineId} entry={entry} program={policyProgram(policy)} windows={policy.machine.platform_os === 'windows'} limits={policy.limits} />}
+
+        </Activity>)}
+      </ul>
+    </div>
+  </div>;
+}
+
+export function MachinePolicyTab({ machine }: { machine: Pick<Machine, 'id'> }) {
+  const { t } = useTranslation();
   const [handover, setHandover] = useState<MachinePolicySection | null>(null);
   const policy = useQuery(machinePolicyQuery(machine.id));
-  const searchable = useMemo(() => new Map((policy.data?.keys ?? []).map((entry) => { const words = keyWords(entry, t); return [entry.key, `${entry.key} ${words.name} ${words.description}`]; })), [policy.data?.keys, t]);
   if (policy.isPending) return <SkeletonRows read={policy} rows={4} />;
   if (policy.isError) return <ErrorState compact error={policy.error} retrying={policy.isRefetching} onRetry={() => void policy.refetch()} />;
   const { keys, reported_at: reportedAt } = policy.data;
@@ -431,12 +438,7 @@ function MachinePolicyForReader({ machine }: { machine: Pick<Machine, 'id'> }) {
               <Button size="sm" onClick={() => setHandover(section)}>{t('machines.policy.fullAccessAction')}</Button>
             </div>
             {full && !fullAccess && <p className="text-sm text-text-muted">{t('machines.policy.roleFullAccess')}</p>}
-            <CompleteCollection label={t(`machines.policy.sections.${section}.name`)} items={rows} pinned={rows.filter((entry) => editors.edited.has(entry.key))}
-              textOf={(entry) => searchable.get(entry.key) ?? entry.key} scroll>{(page) => <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface">
-              {page.map((entry) => entry.key === 'exec.platform' && policy.data.platform_review !== undefined && policy.data.platform_review !== null
-                ? <PlatformReviewRow key={entry.key} machineId={machine.id} review={policy.data.platform_review} entry={entry} program={program} windows={policy.data.machine.platform_os==='windows'} />
-                : <PolicyRow limits={policy.data.limits} key={entry.key} machineId={machine.id} entry={entry} program={program} windows={policy.data.machine.platform_os==='windows'} editing={editors.edited.has(entry.key)} onEditingChange={editors.toggle} />)}
-            </ul>}</CompleteCollection>
+            <PolicyKeys key={`${machine.id}:${section}`} machineId={machine.id} entries={rows} policy={policy.data} label={t(`machines.policy.sections.${section}.name`)} />
           </div> }];
         })} />
       )}
@@ -456,30 +458,17 @@ function MachinePolicyForReader({ machine }: { machine: Pick<Machine, 'id'> }) {
  * environments or its providers, which is what whoever manages one of those reads and, where the owner
  * handed a key over, changes. Whoever may not read the machine's policy is shown nothing of it.
  */
-export function MachineLimits(props: { machineId: string; bounds: 'environment' | 'provider'; id: string; title: string; lead: string; compact?: boolean }) {
-  const { scope } = useCollectionSearch(`machine-limits:${props.machineId}:${props.id}`);
-  return <MachineLimitsForReader key={scope} {...props} />;
-}
-function MachineLimitsForReader({ machineId, bounds, id, title, lead, compact: _compact = false }: { machineId: string; bounds: 'environment' | 'provider'; id: string; title: string; lead: string; compact?: boolean }) {
-  const { t } = useTranslation();
-  const editors = usePolicyEditors();
+export function MachineLimits({ machineId, bounds, id, title, lead }: { machineId: string; bounds: 'environment' | 'provider'; id: string; title: string; lead: string }) {
   const policy = useQuery({ ...machinePolicyQuery(machineId), retry: false });
-  const searchable = useMemo(() => new Map((policy.data?.keys ?? []).map((entry) => { const words = keyWords(entry, t); return [entry.key, `${entry.key} ${words.name} ${words.description}`]; })), [policy.data?.keys, t]);
   if (policy.isPending) return <SkeletonRows read={policy} rows={3}/>;
   if (policy.isError) return <ErrorState compact error={policy.error} retrying={policy.isRefetching} onRetry={()=>void policy.refetch()}/>;
   const sections:readonly MachinePolicySection[]=bounds==='environment'?['environment','node']:['environment','node','provider'];
   const applicable = policy.data.limits === null || policy.data.limits === undefined ? null : new Set(policy.data.limits.applicable_keys.map((entry) => entry.key));
   const keys = policy.data.keys.filter((entry) => (applicable === null || applicable.has(entry.key)) && entry.definition.sections.some((section)=>sections.includes(section)));
   if (keys.length === 0) return null;
-  const rows = (entries: readonly MachinePolicyKey[], visible: readonly MachinePolicyKey[]) => <ul data-policy-keys aria-label={title} className="flex max-h-(--list-max-height) flex-col divide-y divide-border rounded-lg border border-border bg-surface">
-    {entries.map((entry) => <Activity key={entry.key} mode={visible.includes(entry) ? 'visible' : 'hidden'}>{entry.key === 'exec.platform' && policy.data.platform_review !== undefined && policy.data.platform_review !== null
-      ? <PlatformReviewRow machineId={machineId} review={policy.data.platform_review} entry={entry} program={policyProgram(policy.data)} windows={policy.data.machine.platform_os==='windows'} />
-      : <PolicyRow limits={policy.data.limits} machineId={machineId} entry={entry} program={policyProgram(policy.data)} windows={policy.data.machine.platform_os==='windows'} editing={editors.edited.has(entry.key)} onEditingChange={editors.toggle} />}</Activity>)}
-  </ul>;
   return (
     <Section id={id} title={title} lead={lead}>
-      <CompleteCollection searchLabel={t('machines.policy.find')} emptyLabel={t('machines.policy.noMatches')} label={title} items={keys} pinned={keys.filter((entry) => editors.edited.has(entry.key))}
-        textOf={(entry) => searchable.get(entry.key) ?? entry.key} scroll>{rows}</CompleteCollection>
+      <PolicyKeys key={`${machineId}:${bounds}`} machineId={machineId} entries={keys} policy={policy.data} label={title} />
     </Section>
   );
 }

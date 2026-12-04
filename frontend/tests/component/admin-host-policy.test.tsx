@@ -20,7 +20,7 @@ vi.mock('@/api/admin', () => ({
   bundledNodeQuery: { queryKey: ['admin', 'bundled-node'], queryFn: reads.enrollment },
   retryBundledNode: reads.retry,
   settingsKey: ['admin', 'settings'],
-  hostsPageQuery: (q: string) => ({ queryKey: ['admin', 'hosts', 'pages', q], initialPageParam: null, queryFn: async () => ({ items: await reads.hosts() as unknown[], next_cursor: null }), getNextPageParam: () => null }),
+  hostsQuery: { queryKey: ['admin', 'hosts'], queryFn: reads.hosts },
   systemSettingsQuery: { queryKey: ['admin', 'settings'], queryFn: reads.settings },
 }));
 vi.mock('@tanstack/react-router', async (loadOriginal) => ({ ...await loadOriginal<object>(), Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a> }));
@@ -47,7 +47,7 @@ it('follows the accepted system value and threshold while retaining the host’s
   await accept('hosts.full_percent', 90, 'DELETE'); await waitFor(() => expect(sharedRow).toHaveTextContent('Full'));
   await accept('hosts.when_full', 'warn', 'DELETE'); await waitFor(() => expect(sharedRow).toHaveTextContent('Warns, and lets the host answer'));
   expect(reads.hosts).toHaveBeenCalledOnce(); expect(reads.settings).toHaveBeenCalledOnce();
-  expect(cache.getQueryData(['admin', 'hosts', 'pages', ''])).toEqual({ pages: [{ items: [shared, own], next_cursor: null }], pageParams: [null] });
+  expect(cache.getQueryData(['admin', 'hosts'])).toEqual([shared, own]);
 });
 
 it('shows why the bundled node could not register and offers to retry its registration', async () => {

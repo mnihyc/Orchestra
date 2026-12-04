@@ -30,7 +30,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
   it(`names an environment in its topic without repeating its routing address in ${locale}/${theme}`, async () => {
     await setLocale(locale); useAppearance.setState({ locale, theme }); document.documentElement.dataset.theme = theme;
     const workspace = { ...environment('workspace').environment, name: 'Alice workspace', address: 'acme.ada.acme-workspace' };
-    const view = show(<TopicEnvironments topic={{ id: 'topic', environments: [workspace], default_environment_id: workspace.id }} />);
+    const view = show(<TopicEnvironments topic={{ environments: [workspace], default_environment_id: workspace.id }} />);
     expect(screen.getByRole('link', { name: workspace.name })).toHaveAttribute('href', '/resources/environments/workspace');
     expect(screen.getByText(i18n.t('places.environments.default'))).toBeVisible();
     expect(view.container).not.toHaveTextContent(workspace.address);

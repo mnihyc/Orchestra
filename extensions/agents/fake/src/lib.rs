@@ -200,12 +200,6 @@ impl Shared {
         lock(&self.credentials)
     }
 
-    /// Keeps the sign-in in the home as it is now, so that a harness started again has it.
-    pub(crate) fn keep_signin(&self) -> Result<(), AdapterError> {
-        let kept = self.credentials_lock().kept();
-        self.home.keep_signin(kept.as_ref())
-    }
-
     /// Tells the host that what the provider reports changed.
     pub(crate) async fn facts_changed(&self) {
         let facts = self.credentials_lock().facts(self.clock.time());
@@ -417,7 +411,6 @@ impl AgentAdapter for FakeAdapter {
             None => std::env::temp_dir().join("orch-fake-home"),
         };
         let home = Home::open(&home)?;
-        let kept = home.load_signin()?;
         let version = start
             .profile
             .harness_version
@@ -444,7 +437,7 @@ impl AgentAdapter for FakeAdapter {
             harness_version: version.clone(),
             sink,
             sessions: Mutex::new(HashMap::new()),
-            credentials: Mutex::new(Credentials::restored(kept)),
+            credentials: Mutex::new(Credentials::default()),
             credentials_changed: Notify::new(),
             signin,
             faults,
@@ -929,7 +922,6 @@ impl AgentAdapter for FakeAdapter {
     async fn login(&mut self, request: LoginRequest) -> Result<(), AdapterError> {
         let shared = self.call("login")?;
         shared.signin.start(&request, &shared.credentials).await?;
-        shared.keep_signin()?;
         if shared.credentials_lock().signed_in.is_some() {
             shared.facts_changed().await;
         }
@@ -939,7 +931,6 @@ impl AgentAdapter for FakeAdapter {
     async fn login_input(&mut self, values: LoginValues) -> Result<(), AdapterError> {
         let shared = self.call("login_input")?;
         shared.signin.input(&values, &shared.credentials).await?;
-        shared.keep_signin()?;
         if shared.credentials_lock().signed_in.is_some() {
             shared.facts_changed().await;
         }
@@ -955,7 +946,7 @@ impl AgentAdapter for FakeAdapter {
     async fn logout(&mut self) -> Result<(), AdapterError> {
         let shared = self.call("logout")?;
         shared.signin.sign_out(&shared.credentials).await;
-        shared.keep_signin()
+        Ok(())
     }
 
     async fn provider_facts(&mut self) -> Result<ProviderFacts, AdapterError> {
@@ -972,10 +963,7 @@ impl AgentAdapter for FakeAdapter {
         let shared = self.call("issue_credential")?;
         let issued = shared.descriptor.credentials.issues.clone();
         let now = shared.clock.time();
-        let credential = shared.credentials_lock().issue(form, &issued, now)?;
-        // A login that moves away is unusable here until it comes back, after a restart as well.
-        shared.keep_signin()?;
-        Ok(credential)
+        shared.credentials_lock().issue(form, &issued, now)
     }
 
     async fn set_credential(&mut self, credential: GivenCredential) -> Result<(), AdapterError> {
@@ -995,7 +983,6 @@ impl AgentAdapter for FakeAdapter {
     async fn accept_credential(&mut self, credential: GivenCredential) -> Result<(), AdapterError> {
         let shared = self.call("accept_credential")?;
         shared.credentials_lock().take_back(credential)?;
-        shared.keep_signin()?;
         shared.credentials_changed.notify_waiters();
         Ok(())
     }

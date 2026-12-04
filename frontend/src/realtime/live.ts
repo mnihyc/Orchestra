@@ -5,7 +5,6 @@
  * out. A view says which feed it shows by a hook, and the feed is followed for as long as any view
  * does.
  */
-import { QueryObserver, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { i18n as currentI18n } from '@/i18n';
 import { supersededRead } from '@/api/reads';
@@ -19,7 +18,7 @@ import { client } from '@/api/client';
 import { capturePeopleHint } from '@/api/peopleChanges';
 import { scheduledReads } from '@/api/readScheduler';
 import { admittedOrOffline, dispatchPersonalEvent, followPersonalSource, retakePersonalBaseline, retirePersonalEvents } from '@/realtime/personalSource';
-import { fetchTreePage, treePageKey } from '@/api/nodes';
+import { fetchTreePage } from '@/api/nodes';
 import { createHierarchyFeeds, hierarchySearchKey } from '@/realtime/treeFeed';
 import { fetchDocumentSync } from '@/api/documents';
 import { adoptDocumentSummaryOpening } from '@/api/summarySnapshots';
@@ -43,7 +42,7 @@ import { setGapHandler, threadReadOnly, threadViewOf, threadWriter } from '@/rea
 import { treeWriter, useTreeStore } from '@/realtime/stores/tree';
 import { type Counters, onUserEvent, tellUserEvent, useUserStore, userWriter } from '@/realtime/stores/user';
 import { outsideQuery } from '@/api/away';
-import { type DurableFeed, FeedRegistry, followFeed, loadWithRetries, UNSUBSCRIBE_AFTER_MS } from '@/realtime/sync';
+import { type DurableFeed, FeedRegistry, followFeed, loadWithRetries } from '@/realtime/sync';
 import { installQueryFeeds } from '@/realtime/queryFeeds';
 import { readAgainFollows } from '@/api/readAgain';
 import { clearResourceFollowing, setResourceFollowing } from '@/realtime/resourceFollowing';
@@ -237,20 +236,13 @@ export function refreshOrgTree(orgId: string): void {
 }
 
 /** Only visible expanded paths own descendants; hidden views retain their last shape without reads. */
-export function useScopedTreeBranches(orgId:string|null, expanded:ReadonlySet<string>, currentId:string|null, filter:string, addressBranches:readonly string[] = []):void {
-  const cache = useQueryClient();
+export function useScopedTreeBranches(orgId:string|null, expanded:ReadonlySet<string>, currentId:string|null, filter:string):void {
   const tree=useTreeStore((state)=>orgId===null?undefined:state.byOrg.get(orgId));
   const watching=useRef(new Map<string,{org:string;release:()=>void}>());
-  // A branch the view lets go while it repaints, or while the rows above it are replaced, is mostly wanted again at once:
-  // it is kept for as long as a followed feed is, and only then let go, so that its read is neither cut off nor asked again.
-  const leaving=useRef(new Map<string,ReturnType<typeof setTimeout>>());
   const ready=useViewReadsReady();
-  const readyNow=useRef(ready);
-  useEffect(()=>{readyNow.current=ready;},[ready]);
   const reader=useStore(client.session,(state)=>state.readerVersion);
   const revealedAddress=useRef<{address:string;opening:object|undefined}|null>(null);
   const wantedKey=[...expanded].sort().join(',');
-  const addressKey = addressBranches.join(',');
   const needle=filter.trim();
   useEffect(()=>{
     const held=watching.current;
@@ -264,60 +256,30 @@ export function useScopedTreeBranches(orgId:string|null, expanded:ReadonlySet<st
         }
         if(visible && id!==orgId)wanted.set(id,()=>hierarchy.watch(orgId,id));
       }
-      for(const id of addressKey.split(',').filter(Boolean))wanted.set(id,()=>hierarchy.watch(orgId,id));
       if(needle!=='') {const key=hierarchySearchKey(needle);wanted.set(key,()=>hierarchy.watch(orgId,key,{q:needle}));}
     }
     const retired=[...held].filter(([id,item])=>item.org!==orgId || !wanted.has(id));
-    for(const [id,item] of retired) {
-      if(item.org!==orgId || id.startsWith('search:')) {
-        clearTimeout(leaving.current.get(id));leaving.current.delete(id);
-        item.release();held.delete(id);
-        if(orgId!==null && ready && item.org===orgId)treeWriter.forgetBranch(orgId,id);
-        continue;
-      }
-      if(leaving.current.has(id))continue;
-      const org=orgId;
-      leaving.current.set(id,setTimeout(()=>{
-        leaving.current.delete(id);
-        const current=held.get(id);
-        if(current?.org!==org)return;
-        current.release();held.delete(id);
-        if(readyNow.current)treeWriter.releaseBranch(org,id);
-      },UNSUBSCRIBE_AFTER_MS));
+    for(const [id,item] of retired){item.release();held.delete(id);}
+    if(orgId!==null && ready)for(const [id,item] of retired)if(item.org===orgId) {
+      if(id.startsWith('search:'))treeWriter.forgetBranch(orgId,id);else treeWriter.releaseBranch(orgId,id);
     }
-    for(const [id,start] of wanted) {
-      clearTimeout(leaving.current.get(id));leaving.current.delete(id);
-      if(!held.has(id) && orgId!==null)held.set(id,{org:orgId,release:start()});
-    }
-  },[orgId,ready,wantedKey,needle,tree?.nodes,expanded,addressKey]);
-  useEffect(()=>()=>{
-    for(const timer of leaving.current.values())clearTimeout(timer);
-    leaving.current.clear();
-    for(const item of watching.current.values())item.release();watching.current.clear();
-  },[]);
+    for(const [id,start] of wanted)if(!held.has(id) && orgId!==null)held.set(id,{org:orgId,release:start()});
+  },[orgId,ready,wantedKey,needle,tree?.nodes,expanded]);
+  useEffect(()=>()=>{for(const item of watching.current.values())item.release();watching.current.clear();},[]);
   useEffect(()=>{
     if(orgId===null||currentId===null||currentId===orgId||!ready)return;
     const address=JSON.stringify([reader,orgId,currentId]);
-    const current=useTreeStore.getState().byOrg.get(orgId),opening=tree?.opening;
+    const current=useTreeStore.getState().byOrg.get(orgId),opening=current?.opening;
     const previous=revealedAddress.current;
     if(previous?.address===address&&previous.opening===opening)return;
     if(opening!==undefined&&current?.nodes.has(currentId)&&previous?.address!==address){revealedAddress.current={address,opening};return;}
-    if(opening===undefined){treeWriter.begin(orgId);return;}
-    const selection={path_to:currentId};
-    const observer=new QueryObserver(cache,{
-      queryKey:treePageKey(orgId,selection,reader),
-      queryFn:({signal})=>fetchTreePage(orgId,selection,signal),
-      enabled:false,retry:false,gcTime:0,
-    });
-    let watching=true;
-    const stop=observer.subscribe(()=>undefined);
-    void observer.refetch({cancelRefetch:false}).then((answer)=>{
-      if(!watching || reader!==client.session.getState().readerVersion || useTreeStore.getState().byOrg.get(orgId)?.opening!==opening)return;
-      if(answer.isError){revealedAddress.current=null;treeWriter.failed(orgId,answer.error);}
-      else if(answer.data){revealedAddress.current={address,opening};treeWriter.reveal(orgId,answer.data.nodes,answer.data.seq);}
-    });
-    return()=>{watching=false;stop();};
-  },[orgId,currentId,ready,tree?.opening,reader,cache]);
+    const controller=new AbortController();
+    void fetchTreePage(orgId,{path_to:currentId},controller.signal).then((page)=>{
+      if(controller.signal.aborted||reader!==client.session.getState().readerVersion||useTreeStore.getState().byOrg.get(orgId)?.opening!==opening)return;
+      revealedAddress.current={address,opening};treeWriter.reveal(orgId,page.nodes,page.seq);
+    }).catch((error:unknown)=>{if(!controller.signal.aborted){revealedAddress.current=null;treeWriter.failed(orgId,error);}});
+    return()=>controller.abort();
+  },[orgId,currentId,ready,tree?.opening,reader]);
 }
 
 export function loadMoreTree(orgId:string,parent:string):void {hierarchy.more(orgId,parent);}
@@ -494,7 +456,7 @@ function documentFeed(id: string): DurableFeed<DocumentRows> {
       const state = documentStateNow(id);
       return state.loaded && state.ended === null ? { seq: state.lastSeq, complete: true, data: {} } : null;
     },
-    // A full resync reads the document again whole; its blocks stay on screen until that answer replaces them.
+    invalidated: () => documentWriter.evict(id),
     load: async (since, signal) => {
       const reader = summaryReaderKey();
       const reply = await loadWithRetries(() => fetchDocumentSync(id, since, signal, since === null), signal);
@@ -596,8 +558,7 @@ export async function ensurePersonalSource(willReadBaseline = false): Promise<vo
 
 const INBOX_FIRST_PAGE = ['inbox', 'first-page'] as const;
 
-/** The confirmed user cut owns this page independently of whether an Inbox pane is open. Its read is retired whole; the
- * rows a shown Inbox draws stay in the user store (`userWriter.retire`) until the next first page replaces them. */
+/** The confirmed user cut owns this page independently of whether an Inbox pane is open. */
 function retireInboxPage(): void {
   const query = queryClient.getQueryCache().find({ queryKey: INBOX_FIRST_PAGE, exact: true });
   if (query !== undefined) void query.cancel({ revert: false, silent: true });
@@ -636,8 +597,7 @@ function userFeed(): DurableFeed<UserRows> {
   let subscribed = false;
   return {
     feed: USER_FEED,
-    // A full resync reads the counters (and a shown Inbox's first page) again whole: what is shown stays until then.
-    invalidated: () => { retireInboxPage(); userWriter.retire(inboxReaders > 0); capturePeopleHint(queryClient); },
+    invalidated: () => { retireInboxPage(); userWriter.clear(); capturePeopleHint(queryClient); },
     initial: () => {
       const summary = queryClient.getQueryData(outsideQuery().queryKey);
       if (summary === undefined) return null;
@@ -691,9 +651,6 @@ function userFeed(): DurableFeed<UserRows> {
       // The first shell aggregate is read beside this join. Its native cut says
       // whether repair is needed. Reconnects retake it before dependent views.
       if (subscribed || !baselineExpected) void retakePersonalBaseline().then((retaken) => { if (!retaken) settle(people(true)); }, (error: unknown) => userWriter.failed(error));
-      // News sent while the feed was joined again (an enrollment resets it and sends its notice at once) is never
-      // replayed: a view that waits for news reads it again now rather than at its next slow re-read.
-      if (subscribed) tellUserEvent('rejoined', {});
       subscribed = true;
       // From here a later join is a change of source again, and retires what was read before it.
       firstJoin = false;
@@ -702,18 +659,15 @@ function userFeed(): DurableFeed<UserRows> {
     other: (frame) => {
       if (frame.op === 'event') {
         const reader = client.session.getState().readerVersion;
-        const what = typeof frame.data.what === 'string' ? frame.data.what : '';
-        const deliver = () => {
+        dispatchPersonalEvent(() => {
           if (reader !== client.session.getState().readerVersion) return;
+          const what = typeof frame.data.what === 'string' ? frame.data.what : '';
           const counters = countersOf(frame.data.summary);
           if (counters !== null) userWriter.counters(counters);
           // Publish a supplied preference once before all its consumers hear it.
           if (what === 'state' || what === 'favorites' || what === 'model_recents') void applyChanges(userEventChanges(what, frame.data));
           tellUserEvent(what, frame.data);
-        };
-        // The person's baseline holds nothing of an enrollment, and Add machine waits for this notice: it is not held behind
-        // the shell's read of that baseline (which every join of the feed retakes, and the enrollment's reset of it causes).
-        if (what === 'enrollment' && countersOf(frame.data.summary) === null) deliver(); else dispatchPersonalEvent(deliver);
+        });
       }
     },
   };
@@ -734,10 +688,8 @@ export function refreshCounters(): void {
  * theirs that changed state, and every new connection (news is never replayed). Their positions, levels, favorites,
  * what the interface keeps and their chats are followed by the left bar and the chats, which read them in place.
  */
-const USER_NEWS = ['approvals', 'route', 'notification_prefs', 'notifications_read', 'subscription', 'machines', 'resources', 'org_creation', 'meta_changed', 'connected'] as const;
+const USER_NEWS = ['approvals', 'route', 'notification_prefs', 'notifications_read', 'subscription', 'machines', 'resources', 'enrollment', 'org_creation', 'meta_changed', 'connected'] as const;
 for (const what of USER_NEWS) onUserEvent(what, (data) => settle(userEventChanges(what, data)));
-// An enrollment's notice comes once and alone, and a person is watching Add machine for it: no burst to gather.
-onUserEvent('enrollment', (data) => settleAtOnce(userEventChanges('enrollment', data)));
 onUserEvent('continuation_read_state', (data) => {
   if (typeof data.thread_id === 'string' && typeof data.continuation_id === 'string' && typeof data.last_read_seq === 'number') {
     threadWriter.readStateAll(data.thread_id, data.continuation_id, data.last_read_seq);

@@ -487,16 +487,13 @@ fn the_first_password_sign_in_after_setup_works_on_a_two_mib_stack() {
                 .build()
                 .unwrap();
             runtime.block_on(Box::pin(async {
-                eprintln!("two-MiB worker: start router");
                 let world = World::new().await;
-                eprintln!("two-MiB worker: set up first account");
                 let setup = setup(&world, "root").await;
                 assert_eq!(setup.status, 200);
                 let setup_cookie = cookie(&setup.headers, "orch_session").unwrap();
                 let administrator = setup.ok().user.user.id;
 
                 // This is the first request after setup and carries no session.
-                eprintln!("two-MiB worker: sign in with password");
                 let signed_in = world.password_login("root", PASSWORD, STRANGER, "").await;
                 assert_eq!(signed_in.status, 200);
                 let session = cookie(&signed_in.headers, "orch_session").unwrap();
@@ -505,30 +502,16 @@ fn the_first_password_sign_in_after_setup_works_on_a_two_mib_stack() {
                 assert_eq!(result.user.user.id, administrator);
                 assert!(result.user.is_system_admin);
 
-                eprintln!("two-MiB worker: read admin mode");
                 assert!(!world.app.call(orch_api_contract::auth::MeAdminModeGet, &[])
                     .token(&result.access_token).send().await.ok().as_admin);
-                eprintln!("two-MiB worker: set admin mode");
                 world.app.call(orch_api_contract::auth::MeAdminModeSet, &[]).token(&result.access_token)
                     .body(&orch_api_contract::auth::AdminModeSetBody { as_admin: true }).send().await.ok();
 
                 // The first content write also renders its new org and creates General.
                 // This used to carry the full thread-rendering and private-page futures inline.
-                eprintln!("two-MiB worker: create first organization");
-                let made = {
-                    let phases = tracing_subscriber::fmt()
-                        .with_env_filter("off,orch_api::native_operations=debug")
-                        .with_writer(std::io::stderr)
-                        .with_ansi(false)
-                        .finish();
-                    let _phases = tracing::subscriber::set_default(phases);
-                    world.app.call(OrgCreate, &[]).token(&result.access_token)
-                        .body(&OrgCreateBody { name: "Acme".to_owned(), slug: "acme".to_owned() })
-                        .send().await
-                };
-                assert_eq!(made.status, 200);
-                eprintln!("two-MiB worker: check created organization");
-                let org = made.ok().into_full().expect("ordinary created organization content");
+                let org = world.app.call(OrgCreate, &[]).token(&result.access_token)
+                    .body(&OrgCreateBody { name: "Acme".to_owned(), slug: "acme".to_owned() })
+                    .send().await.ok().into_full().expect("ordinary created organization content");
                 assert_eq!(org.base.name, "Acme");
                 assert_eq!(org.base.owner.id, administrator);
                 assert!(org.base.access.permissions.iter().any(|permission| permission == "org.manage"));
@@ -536,7 +519,6 @@ fn the_first_password_sign_in_after_setup_works_on_a_two_mib_stack() {
                     .bind(org.base.id).fetch_one(&world.db.pool).await.unwrap();
                 assert_eq!(general, 1, "a successful org starts with its General project");
 
-                eprintln!("two-MiB worker: read current account");
                 let me = world.app.call(MeGet, &[]).token(&result.access_token)
                     .send().await.ok();
                 assert_eq!(me.user.id, administrator);
@@ -1416,27 +1398,15 @@ async fn anonymous_cookie_discovery_is_quiet_and_a_real_cookie_keeps_its_existin
     assert!(anonymous.ok().is_none());
     let ada = world.person("ada").await;
     let signed = world.sign_in(&ada).await;
-    let cookie = signed.browser();
-    let (restored, work) = support::Statements::queries(
-        world
-            .app
-            .call(AuthSessionRestore, &[])
-            .header(CSRF_HEADER, "1")
-            .header("cookie", &cookie)
-            .send(),
-    )
-    .await;
-    let lookups: usize = work
-        .statements
-        .iter()
-        .filter(|(sql, _)| sql.contains("refresh_hash"))
-        .map(|(_, reads)| reads.statements)
-        .sum();
-    assert_eq!(
-        lookups, 1,
-        "renewing the cookie looks up the session and its person together"
-    );
-    let restored = restored.ok().unwrap();
+    let restored = world
+        .app
+        .call(AuthSessionRestore, &[])
+        .header(CSRF_HEADER, "1")
+        .header("cookie", &signed.browser())
+        .send()
+        .await
+        .ok()
+        .unwrap();
     assert_eq!(restored.user.user.id, ada.id);
     assert!(!restored.access_token.is_empty());
     // Explicit renewal keeps the original refusal and response contract.

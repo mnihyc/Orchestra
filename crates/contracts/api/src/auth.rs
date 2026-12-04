@@ -20,7 +20,6 @@ use orch_types::{Id, Time};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::common::{CollectionQuery, Page};
 use crate::nodes::NodeRef;
 use crate::routes::Access::{Cookie, Permission, Public, Session, User};
 use crate::users::{Density, Locale, Me, Theme};
@@ -236,9 +235,6 @@ pub struct InterfaceDefaults {
     pub kept_closed_tabs: i64,
     /// Milliseconds before a read shows a loading indication.
     pub progress_delay_ms: i64,
-    /// The same resolved system/default provenance; an uncaptured observation is absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub catch_up_above_items_source: Option<crate::settings::SettingSource>,
     /// Freshness in milliseconds for directory, lookup, report and status reads.
     pub read_freshness_ms: std::collections::BTreeMap<String, i64>,
     /// Recent/usual sample windows and relative/noise thresholds for measured link degradation.
@@ -309,38 +305,6 @@ pub struct AuthResult {
     pub user: Me,
 }
 
-/// The renewed browser session and the addressed thread's own authorized first screen.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct AuthThreadOpening {
-    pub session: AuthResult,
-    pub opening: crate::nodes::OverviewPart<crate::threads::ThreadOpening>,
-}
-
-/// The native reads a page shows first, asked for together with its session.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct AuthSessionOpenQuery {
-    /// One native browser read, as its path and query below the API's base (for example `/me/bootstrap`); given once
-    /// for each read. Each is answered as that read itself would answer the restored session.
-    #[serde(default)]
-    pub read: Vec<String>,
-}
-
-/// A device may remember a more recent thread than the portable interface state.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MeLandingQuery {
-    pub thread: Option<Id>,
-}
-
-/// The signed-in shell and the native first screen of its remembered conversation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct MeLandingReply {
-    pub shell: MeBootstrapReply,
-    pub thread_id: Option<Id>,
-    pub thread: crate::nodes::OverviewPart<crate::threads::ThreadOpening>,
-}
-
 /// The current browser session's administrator switch and whether the person administers a place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AdminMode {
@@ -366,8 +330,8 @@ pub struct MeBootstrapReply {
     pub orgs: Vec<crate::nodes::Org>,
     /// This browser session's explicit administrator switch.
     pub admin_mode: AdminMode,
-    /// Their own shortcuts (what they starred), in their chosen order.
-    pub favorites: Vec<crate::personal::Shortcut>,
+    /// Their visible starred places, in their chosen order.
+    pub favorites: Vec<crate::personal::Favorite>,
     /// Their own read and following state in chats they may still read.
     pub chat_states: Vec<crate::personal::ChatState>,
     /// The person's own thread positions, exactly as the unscoped read-state read.
@@ -1219,12 +1183,6 @@ crate::endpoints! {
     /// Restores this browser's cookie session, or answers null when no cookie is present.
     AuthSessionRestore: POST "/auth/session", Cookie, none, none, json Option<AuthResult>, 200,
         operation Op::protocol();
-    /// Restores the cookie session and opens its addressed thread with the same access as the native read.
-    AuthSessionThreadOpen: POST "/auth/session/thread/{id}", Cookie, none, none, json Option<AuthThreadOpening>, 200,
-        operation Op::protocol();
-    /// Restores the cookie session and answers the page's first native reads with it, as lines of JSON: the session first (null without a cookie), then each read as it is ready, by its position in the query.
-    AuthSessionOpen: POST "/auth/session/open", Cookie, query AuthSessionOpenQuery, none, raw, 200,
-        operation Op::protocol();
     /// Ends the session of the browser and revokes it.
     AuthLogout: POST "/auth/logout", Cookie, none, none, none, 204,
         operation Op::protocol();
@@ -1246,9 +1204,6 @@ crate::endpoints! {
     /// Reads the signed-in person.
     MeGet: GET "/me", User, none, none, json Me, 200,
         operation Op::single(Read, &[Identity(I::Account)], Target::CurrentAccount);
-    /// Continues a browser sign-in with the shell and its remembered thread's authorized first screen.
-    MeLandingGet: GET "/me/landing", Session, query MeLandingQuery, none, json MeLandingReply, 200,
-        operation Op::protocol();
     /// Loads the browser shell's personal data in one request; trees and chat contents stay lazy.
     MeBootstrapGet: GET "/me/bootstrap", Session, none, none, json MeBootstrapReply, 200,
         operation Op::facets(&[
@@ -1353,7 +1308,7 @@ crate::endpoints! {
         operation Op::browser_elevation();
     /// Lists the sessions of the signed-in person.
     /// Reading the account collection requires its Read scope; each returned credential also needs this operation's own Read scope. Account self alone does not reveal its credentials.
-    MeSessionList: GET "/me/sessions", User, query CollectionQuery, none, json Page<SessionInfo>, 200,
+    MeSessionList: GET "/me/sessions", User, none, none, json Vec<SessionInfo>, 200,
         operation Op::facets(&[
             Facet::required(Read, &[Identity(I::Session)], Target::CurrentAccount),
             Facet::response_content(&[Identity(I::Session)], Target::ResolvedCollection("listed_sessions")),
@@ -1369,7 +1324,7 @@ crate::endpoints! {
         operation Op::legacy_tokens(&[], &Op::single(Manage, &[Identity(I::Session)], Target::Path("id")));
     /// Lists the API tokens of the signed-in person.
     /// Reading the account collection requires its Read scope; each returned credential also needs this operation's own Read scope. Account self alone does not reveal its credentials.
-    MeTokenList: GET "/me/tokens", User, query CollectionQuery, none, json Page<ApiTokenInfo>, 200,
+    MeTokenList: GET "/me/tokens", User, none, none, json Vec<ApiTokenInfo>, 200,
         operation Op::facets(&[
             Facet::required(Read, &[Identity(I::Key)], Target::CurrentAccount),
             Facet::response_content(&[Identity(I::Key)], Target::ResolvedCollection("listed_keys")),

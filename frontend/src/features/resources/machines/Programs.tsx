@@ -3,7 +3,6 @@ import { useMutation,useQuery,useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CompleteCollection } from '@/ui/CompleteCollection';
 import { EmptyState } from '@/ui/EmptyState';
 import { changeMachinePrograms,machineProgramsKey,machineProgramsQuery } from '@/api/machinePrograms';
 import { machineKey } from '@/api/resources';
@@ -13,7 +12,7 @@ import type { Machine,MachineProgram,MachineProgramKind,MachinePrograms,MachineP
 import { TaskGuideLink } from '@/features/help/TaskGuideLink';
 import { CommandBox } from '@/features/resources/Facts';
 import { harnessPolicyDelegated, readMachineFacts, type FoundHarness } from '@/features/resources/machines/facts';
-import { LocalHarnessCommand } from '@/features/resources/machines/LocalHarnessCommand';
+import { policyCommand } from '@/features/resources/machines/Policy';
 import { FACT_MEMBERS } from '@/features/resources/providers/details';
 import { machineProgramName } from '@/features/resources/machines/programNames';
 import { useHarnessTitle } from '@/features/resources/harnesses';
@@ -83,7 +82,7 @@ function Declaration({entry}:{entry:MachineProgram}) {
       entry.kind==='provider_source' && descriptor.facts!==null && descriptor.facts!==undefined?t('machinePrograms.suppliesFacts'):null].filter((part)=>part!==null);
   return <>{summary.length>0 && <ul className="text-sm wrap-anywhere text-text-muted">{summary.map((line)=><li key={line}>{line}</li>)}</ul>}
     {models.length>2 && <span className="inline-flex items-center gap-1 text-sm text-text-muted">{t('machinePrograms.modelCount',{count:models.length})}
-      <HelpHint term={t('machinePrograms.modelCount',{count:models.length})} what={<CompleteCollection label={t('machinePrograms.modelCount',{count:models.length})} items={models} textOf={(name)=>name} scroll>{(page)=><ul>{page.map((name,index)=><li key={`${index}:${name}`} className="wrap-anywhere">{name}</li>)}</ul>}</CompleteCollection>}/></span>}
+      <HelpHint term={t('machinePrograms.modelCount',{count:models.length})} what={<ul className="max-h-64 overflow-y-auto">{models.map((name,index)=><li key={`${index}:${name}`} className="wrap-anywhere">{name}</li>)}</ul>}/></span>}
     {entry.detail!==null && <p className="text-sm wrap-anywhere text-text-muted">{entry.detail}</p>}</>;
 }
 
@@ -152,20 +151,17 @@ export function MachineProgramsTab({machine}:{machine:Pick<Machine,'id'|'facts'|
   const fetchPolicy=facts.policy?.['agent.programs']!==true?'agent.programs':facts.policy['tools.fetch']!==true?'tools.fetch':null;
   const harnessTitle=useHarnessTitle(harnesses.length+discovered.length>0);
   const [enrolling,setEnrolling]=useState(false);
+  const [search,setSearch]=useState('');
   const [kind,setKind]=useState<MachineProgramKind>('agent');
   const [adding,setAdding]=useState(false);
   const [removing,setRemoving]=useState<MachineProgram|null>(null);
   const [unconfirming,setUnconfirming]=useState<FoundHarness|null>(null);
-  // The program whose local command is shown, on a machine that keeps its agent programs in its own policy.
-  const [local,setLocal]=useState<string|null>(null);
   const apply=useMutation({mutationFn:(body:MachineProgramsCommand)=>changeMachinePrograms(machine.id,body),onSuccess:(answer)=>{
     client.setQueryData(machineProgramsKey(machine.id),answer);
     if(answer.machine_view!==null && answer.machine_view!==undefined)client.setQueryData(machineKey(machine.id),answer.machine_view);
     setRemoving(null);setUnconfirming(null);
   },onError:(error,body)=>{
-    if((body.action==='confirm_harness' || body.action==='remove_harness') && error instanceof ApiError && error.is('policy.not_delegated')) {
-      setUnconfirming(null);setLocal(`${body.kind}:${body.path}`);
-    }
+    if((body.action==='confirm_harness' || body.action==='remove_harness') && error instanceof ApiError && error.is('policy.not_delegated'))setUnconfirming(null);
   }});
   if(query.isPending) return <SkeletonRows read={query} rows={3}/>;
   if(query.isError) return <ErrorState title={t('machinePrograms.readFailed')} error={query.error} retrying={query.isRefetching} onRetry={()=>void query.refetch()}/>;
@@ -177,8 +173,13 @@ export function MachineProgramsTab({machine}:{machine:Pick<Machine,'id'|'facts'|
   const nativeAction=apply.variables?.action==='confirm_harness' || apply.variables?.action==='remove_harness';
   const nativeKept=!(harnessPolicyDelegated(facts)) || (nativeAction && apply.error instanceof ApiError && apply.error.is('policy.not_delegated'));
   const nativeManage=programs.can_manage && nativeRole && !nativeKept;
-  const nativeLocal=programs.can_manage && nativeRole && nativeKept && facts.policy!==null;
-  const nativeRows=[...harnesses.map((harness)=>({harness,confirmed:true})),...discovered.map((harness)=>({harness,confirmed:false}))];
+  const allNativeRows=[...harnesses.map((harness)=>({harness,confirmed:true})),...discovered.map((harness)=>({harness,confirmed:false}))];
+  const wanted=search.trim().toLocaleLowerCase();
+  const includes=(values:readonly string[])=>values.some((value)=>value.toLocaleLowerCase().includes(wanted));
+  const nativeRows=allNativeRows.filter(({harness})=>includes([harnessTitle(harness.kind),harness.kind,harness.path,harness.version]));
+  const entries=programs.entries.filter((entry)=>includes([machineProgramName(entry),entry.name,entry.version ?? '',...entry.command]));
+  const currentHarnessPolicy=facts.policy?.['agent.harnesses'];
+  const actualPolicyCommand=machine.installation?.commands.policy;
   const refresh=programs.can_manage && (kinds.length>0 || nativeRelevant);
   return <div className="flex flex-col gap-4">
     {record(machine.facts) && record(machine.facts.runtime_platform) &&
@@ -186,6 +187,8 @@ export function MachineProgramsTab({machine}:{machine:Pick<Machine,'id'|'facts'|
     <div className="flex flex-wrap items-end gap-2">
       {programs.can_manage && kinds.length>0 && <Select label={t('machinePrograms.contract')} value={selected} onValueChange={setKind}
           options={kinds.map((capability)=>({value:capability.kind,name:t(`machinePrograms.kinds.${capability.kind}.name`),description:t(`machinePrograms.kinds.${capability.kind}.description`)}))}/>}
+      {allNativeRows.length+programs.entries.length>10 && <Input label={t('programList.search')} value={search}
+        onChange={(event)=>setSearch(event.target.value)} className="min-w-40 flex-1"/>}
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         {programs.can_manage && kinds.length>0 && <Button onClick={()=>setAdding(true)}>{t('machinePrograms.add')}</Button>}
         {refresh && <Button pending={apply.isPending && apply.variables.action==='reload'} onClick={()=>apply.mutate({action:'reload'})}>{t(nativeReported || kinds.length===0?'machinePrograms.nativeRefresh':'machinePrograms.reload')}</Button>}
@@ -194,29 +197,28 @@ export function MachineProgramsTab({machine}:{machine:Pick<Machine,'id'|'facts'|
     </div>
     {nativeRelevant && <section aria-labelledby="machine-native-harnesses" className="flex flex-col gap-2">
       <h3 id="machine-native-harnesses" className="font-medium">{t('machinePrograms.nativeTitle')}</h3>
-      {nativeRows.length===0?<StateLine compact message={nativeFetch?t(fetchPolicy===null?'machinePrograms.nativeFetch':'machinePrograms.nativeFetchBlocked',{key:fetchPolicy}):t(facts.searchedHarnessKinds===null?'machinePrograms.nativeNotReported':facts.searchedHarnessKinds.length===0?'machinePrograms.nativeNotSearched':'machinePrograms.nativeEmpty')}
-        action={nativeFetch && fetchPolicy!==null && programs.can_manage?<Button size="sm" asChild><Link to="/resources/machines/$id" params={{id:machine.id}} search={{tab:'policy'}}>{t('machinePrograms.nativeFetchPolicy')}</Link></Button>:undefined}/>:
-        <CompleteCollection label={t('machinePrograms.nativeTitle')} items={nativeRows} textOf={({harness})=>`${harnessTitle(harness.kind)} ${harness.kind} ${harness.version} ${harness.path}`} scroll>{(page)=><ul className="divide-y divide-border rounded-lg border border-border">{page.map(({harness,confirmed})=>{
+      {nativeRows.length===0?<StateLine compact message={allNativeRows.length > 0 ? t('machinePrograms.noResults') : nativeFetch?t(fetchPolicy===null?'machinePrograms.nativeFetch':'machinePrograms.nativeFetchBlocked',{key:fetchPolicy}):t(facts.searchedHarnessKinds===null?'machinePrograms.nativeNotReported':facts.searchedHarnessKinds.length===0?'machinePrograms.nativeNotSearched':'machinePrograms.nativeEmpty')}
+        action={allNativeRows.length === 0 && nativeFetch && fetchPolicy!==null && programs.can_manage?<Button size="sm" asChild><Link to="/resources/machines/$id" params={{id:machine.id}} search={{tab:'policy'}}>{t('machinePrograms.nativeFetchPolicy')}</Link></Button>:undefined}/>:
+        <ul className="max-h-80 overflow-y-auto divide-y divide-border rounded-lg border border-border">{nativeRows.map(({harness,confirmed})=>{
           const approval=confirmed?programs.approvals.find((approval)=>approval.subject.kind === 'program' && approval.subject.harness_kind===harness.kind && approval.subject.path===harness.path):undefined;
-          const id=`${harness.kind}:${harness.path}`;
-          const shown=nativeLocal && local===id;
-          return <li key={id} className="flex flex-wrap items-start gap-3 px-3 py-2">
+          return <li key={`${harness.kind}:${harness.path}`} className="flex flex-wrap items-start gap-3 px-3 py-2">
           <div className="min-w-0 flex-1"><p className="flex min-h-(--control-sm) flex-wrap items-baseline gap-x-3 gap-y-1"><span className="font-medium">{harnessTitle(harness.kind)}</span>
             <span className="text-sm text-text-muted">{harness.version==='' || harness.version==='unknown'?t('machinePrograms.nativeUnknownVersion'):harness.version}</span>
             <span className="text-sm text-text-muted">{t(confirmed?'machinePrograms.nativeConfirmed':'machinePrograms.nativeFound')}</span></p><PathValue path={harness.path}/>
             {approval!==undefined && <ExecutionApproval approval={approval}/>}</div>
           {nativeManage && harness.path!=='' && <Button size="sm" disabled={apply.isPending} onClick={()=>confirmed?setUnconfirming(harness):apply.mutate({action:'confirm_harness',kind:harness.kind,path:harness.path})}>{t(confirmed?'machinePrograms.nativeRemove':'machinePrograms.nativeUse')}</Button>}
-          {nativeLocal && harness.path!=='' && <Button size="sm" aria-expanded={shown} onClick={()=>setLocal(shown?null:id)}>{t(confirmed?'machinePrograms.nativeRemove':'machinePrograms.nativeUse')}</Button>}
-          {shown && <div className="w-full min-w-0"><LocalHarnessCommand machine={machine} program={harness} accept={!confirmed}/></div>}
-        </li>;})}</ul>}</CompleteCollection>}
+        </li>;})}</ul>}
       {programs.can_manage && !nativeRole && <p className="text-sm text-text-muted">{t('machinePrograms.nativeRoleNeeded')}</p>}
-      {programs.can_manage && nativeKept && (!nativeFetch || nativeRows.length>0) && <p className="text-sm text-text-muted">{t(facts.policy===null?'machinePrograms.nativeCommandNotReported':'machinePrograms.nativeKept')}</p>}
+      {programs.can_manage && nativeKept && (!nativeFetch || nativeRows.length>0) && <div className="flex flex-col gap-2 text-sm text-text-muted"><p>{t(facts.policy===null?'machinePrograms.nativeCommandNotReported':'machinePrograms.nativeKept')}</p>
+        {facts.policy!==null && (actualPolicyCommand!==undefined && Array.isArray(currentHarnessPolicy)?<CommandBox command={policyCommand('agent.harnesses',currentHarnessPolicy,actualPolicyCommand,machine.platform_os==='windows')} label={t('machines.policy.copy')}/>:
+          <p>{t('machinePrograms.nativeCommandNotReported')}</p>)}
+      </div>}
     </section>}
     {kinds.length===0 && !nativeRelevant && <EmptyState compact title={t(programs.capabilities.length===0 && !machine.roles.includes('node')?'machinePrograms.notReported':'machinePrograms.roleNeeded')}
       action={programs.can_manage?canChangeRoles?<Button asChild><Link to="/resources/machines/$id" params={{id:machine.id}} search={{tab:'overview'}}>{t('machineRoles.edit')}</Link></Button>:<Button onClick={()=>setEnrolling(true)}>{t('machinePrograms.addConnector')}</Button>:undefined}/>}
     {programs.entries.length===0?(kinds.length===0?null:<EmptyState compact title={t('machinePrograms.empty')} />):
-      <CompleteCollection label={t('machinePrograms.title')} items={programs.entries} textOf={(entry)=>`${machineProgramName(entry)} ${entry.name} ${entry.version??''} ${entry.command.join(' ')}`} scroll>{(page)=><ul aria-label={t('machinePrograms.title')} className="divide-y divide-border rounded-lg border border-border">
-        {page.map((entry)=>{
+      entries.length===0?<StateLine compact message={t('machinePrograms.noResults')}/>:<ul aria-label={t('machinePrograms.title')} className="max-h-80 overflow-y-auto divide-y divide-border rounded-lg border border-border">
+        {entries.map((entry)=>{
           const name=machineProgramName(entry);
           const contract=t(`machinePrograms.kinds.${entry.kind}.name`);
           const capability=programs.capabilities.find((capability)=>capability.kind===entry.kind);
@@ -236,7 +238,7 @@ export function MachineProgramsTab({machine}:{machine:Pick<Machine,'id'|'facts'|
             </div>}
           </li>;
         })}
-      </ul>}</CompleteCollection>}
+      </ul>}
     {programs.entries.some((entry)=>entry.origin==='local') && <p className="text-sm text-text-muted">{t('machinePrograms.localEntry',{file:programs.config_file ?? t('machinePrograms.localConfiguration')})}</p>}
     {apply.isError && removing===null && unconfirming===null && <ProgramError error={apply.error}/>}
     {adding && <RegisterMachineProgram machineId={machine.id} kind={selected} onRegistered={()=>setAdding(false)} onClose={()=>setAdding(false)}/>}

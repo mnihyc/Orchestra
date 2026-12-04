@@ -23,7 +23,7 @@ it('keeps the authoritative server id from a restricted accepted receipt', async
 
 it('keeps each thread connection read separate from the environment discovery list', async () => {
   calls.get.mockImplementation((_path, options) => Promise.resolve({ data: {
-    next_cursor: null, applies: 'next_turn', servers: [], import: { allowed: false, reason: 'not_owner' },
+    applies: 'next_turn', servers: [], import: { allowed: false, reason: 'not_owner' },
     found: [{ name: 'docs', source: 'codex', scope: 'user', directory: null, transport: 'stdio', imported: null,
       state: options.params?.query?.thread_id === 'first' ? 'running' : 'failed' }],
   }, response: new Response(null, { status: 200 }) }));
@@ -34,12 +34,8 @@ it('keeps each thread connection read separate from the environment discovery li
     await cache.query(environmentMcpQuery('env'));
     expect(first.found[0]?.state).toBe('running');
     expect(second.found[0]?.state).toBe('failed');
-    expect(cache.getQueryData(environmentMcpQuery('env', 'first').queryKey)).toEqual(first);
+    expect(cache.getQueryData(environmentMcpKey('env', 'first'))).toEqual(first);
     expect(environmentMcpKey('env')).not.toEqual(environmentMcpKey('env', 'first'));
-    expect(calls.get.mock.calls.map(([, options]) => options.params?.query)).toEqual([
-      {collection:'servers', thread_id:'first'}, {collection:'found', thread_id:'first'},
-      {collection:'servers', thread_id:'second'}, {collection:'found', thread_id:'second'},
-      {collection:'servers'}, {collection:'found'},
-    ]);
+    expect(calls.get.mock.calls.map(([, options]) => options.params?.query)).toEqual([{ thread_id: 'first' }, { thread_id: 'second' }, {}]);
   } finally { cache.clear(); }
 });

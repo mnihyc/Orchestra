@@ -52,10 +52,6 @@ use orch_api_contract::settings::SettingSource;
 
 use orch_api_contract::settings::ThreadEffortParameter;
 
-use orch_api_contract::settings::ThreadGone;
-
-use orch_api_contract::settings::ThreadGoneKind;
-
 use orch_api_contract::settings::ThreadModelParameter;
 
 use orch_api_contract::settings::ThreadParameterGet;
@@ -73,7 +69,7 @@ use orch_db::queries::resources::models_of_provider;
 
 use orch_engine::models::allowed_by;
 
-use orch_engine::views::thread_binding_parts;
+use orch_engine::views::thread_parts;
 
 use orch_settings_contract::registry::keys;
 
@@ -125,144 +121,17 @@ pub fn mount(registry: &mut Registry) {
         .on(orch_api_contract::settings::ThreadOrchToolsGet, orch_tools);
 }
 
-/// The comparison a turn is admitted by ([`orch_engine::sessions::confinement`]), where the thread's tool access
-/// cannot be enforced by its agent where it runs; nothing while it can, and while the environment has not reported
-/// the executor it runs on. The ceilings are read only where the reported modes already fall short.
-async fn sandbox_shortfall(
-    conn: &mut orch_db::Conn,
-    environment: orch_types::Id,
-    facts: &Value,
-    descriptor: &orch_agent_contract::descriptor::AgentDescriptor,
-    requested: orch_agent_contract::descriptor::SandboxMode,
-    executor: Option<&str>,
-) -> ApiResult<Option<orch_api_contract::environment::SandboxReadiness>> {
-    let reported = match executor {
-        None => descriptor.sandbox_modes.clone(),
-        Some(kind) => {
-            let Some(fact) = facts
-                .get("executors")
-                .and_then(Value::as_array)
-                .and_then(|items| {
-                    items
-                        .iter()
-                        .find(|item| item.get("kind").and_then(Value::as_str) == Some(kind))
-                })
-            else {
-                return Ok(None);
-            };
-            fact.get("sandbox_modes")
-                .cloned()
-                .and_then(|modes| serde_json::from_value(modes).ok())
-                .unwrap_or_default()
-        }
-    };
-    if reported.contains(&requested) && descriptor.sandbox_modes.contains(&requested) {
-        return Ok(None);
-    }
-    let Some(machine) = orch_db::queries::environment_facts::of(conn, environment).await? else {
-        return Ok(None);
-    };
-    let template =
-        orch_db::queries::environments::thread_engine::template_spec(conn, environment).await?;
-    let report = orch_engine::sessions::sandbox_readiness(
-        requested,
-        Some(&descriptor.sandbox_modes),
-        facts,
-        &machine,
-        template.as_ref(),
-        executor,
-        descriptor.sandbox_reason.as_deref(),
-    );
-    Ok((!report.ready).then_some(report))
-}
-
 /// Only the exact currently selected session's accepted offer supplies this observation.
 async fn accepted_tools(
     conn: &mut Conn,
     thread: orch_types::Id,
 ) -> ApiResult<Option<orch_engine::tools::catalogue::AcceptedOrchTools>> {
-    let value = orch_db::queries::threads::accepted_tool_offer(conn, thread).await?;
+    let value: Option<Value> = sqlx::query_scalar("SELECT s.orch_tools_offer FROM threads t JOIN segments s ON s.id=t.current_segment_id AND s.thread_id=t.node_id AND s.continuation_id=t.active_continuation_id WHERE t.node_id=$1")
+        .bind(thread).fetch_optional(&mut *conn).await.map_err(orch_db::DbError::from)?.flatten();
     value
         .map(serde_json::from_value)
         .transpose()
         .map_err(ApiError::internal)
-}
-
-/// What the thread runs with that is gone, from the rows this read already holds. A provider's
-/// deletion names the provider alone: its models go with it. A machine counts once it is deleted,
-/// not while it is only switched off. The machine of a machine's agent profile and an environment
-/// the thread was taken out of are the only rows read for this.
-async fn gone_of(
-    conn: &mut Conn,
-    thread: &orch_db::queries::threads::ThreadRow,
-    binding: Option<&orch_engine::views::BindingParts>,
-    environment: Option<&orch_db::queries::environments::thread_engine::EnvironmentRow>,
-    model: Option<&str>,
-    offered: &[orch_db::queries::resources::ProviderModelRow],
-) -> ApiResult<Vec<ThreadGone>> {
-    let mut gone = Vec::new();
-    if let Some(binding) = binding {
-        if binding.rows.provider_deleted {
-            gone.push(ThreadGone {
-                kind: ThreadGoneKind::Provider,
-                id: binding.provider.id,
-                name: binding.provider.name.clone(),
-            });
-        } else if let Some(model) = model
-            && !offered.iter().any(|row| row.model_name == model)
-        {
-            gone.push(ThreadGone {
-                kind: ThreadGoneKind::Model,
-                id: binding.provider.id,
-                name: model.to_owned(),
-            });
-        }
-        if binding.rows.agent_deleted {
-            gone.push(ThreadGone {
-                kind: ThreadGoneKind::Agent,
-                id: binding.agent.id,
-                name: binding.agent.name.clone(),
-            });
-        } else if let Some(machine) = binding.rows.agent_machine
-            && orch_db::queries::resources::machine(conn, machine)
-                .await?
-                .is_none_or(|row| row.deleted_at.is_some())
-        {
-            gone.push(ThreadGone {
-                kind: ThreadGoneKind::Machine,
-                id: machine,
-                name: binding
-                    .agent
-                    .machine
-                    .as_ref()
-                    .map(|machine| machine.name.clone())
-                    .unwrap_or_default(),
-            });
-        }
-    }
-    let removed = match (environment, thread.environment_id) {
-        (Some(row), _) => row.deleted_at.is_some().then(|| (row.id, row.name.clone())),
-        // Only a removal takes a thread out of its environment; its segment still names it.
-        (None, None) => match binding.and_then(|binding| binding.rows.segment_environment) {
-            Some(id) => Some((
-                id,
-                orch_db::queries::environments::thread_engine::environment(conn, id)
-                    .await?
-                    .map(|row| row.name)
-                    .unwrap_or_default(),
-            )),
-            None => None,
-        },
-        (None, Some(id)) => Some((id, String::new())),
-    };
-    if let Some((id, name)) = removed {
-        gone.push(ThreadGone {
-            kind: ThreadGoneKind::Environment,
-            id,
-            name,
-        });
-    }
-    Ok(gone)
 }
 
 async fn orch_tools(
@@ -519,49 +388,8 @@ pub(super) enum ProviderView<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ParameterProjection<'a> {
     Full,
-    FirstScreen {
-        models: &'a [String],
-        /// The native thread rendered for this principal in the same opening.
-        thread: &'a orch_api_contract::threads::Thread,
-    },
+    FirstScreen(&'a [String]),
 }
-
-impl ParameterProjection<'_> {
-    async fn shows_files(
-        self,
-        conn: &mut Conn,
-        principal: &Principal,
-        environment: orch_types::Id,
-    ) -> ApiResult<bool> {
-        let permissions = match self {
-            Self::FirstScreen { thread, .. }
-                if thread
-                    .environment
-                    .as_ref()
-                    .is_some_and(|row| row.id == environment)
-                    && !orch_db::queries::trace::retained_read(thread.base.id) =>
-            {
-                &thread.environment_permissions
-            }
-            _ => &super::view::held_on_environment(conn, principal, Some(environment)).await?,
-        };
-        Ok(permissions
-            .iter()
-            .any(|permission| permission == "files.view"))
-    }
-}
-
-pub(super) const FIRST_SCREEN_SETTINGS: &[&str] = &[
-    keys::AGENT_MODEL,
-    keys::AGENT_EFFORT,
-    keys::AGENT_PARAMS,
-    keys::COLLAB_DEFAULT_DELIVERY,
-    keys::COMPOSER_PASTE_INLINE_CONTEXT_SHARE,
-    keys::THREAD_PLAN_FIRST,
-    keys::ORCH_TOOLS_OWNER_READS,
-    keys::APPROVAL_MODE,
-    keys::SANDBOX_MODE,
-];
 
 /// The same native parameter reader, on the enclosing operation's admitted snapshot.
 pub(super) async fn parameters_in(
@@ -573,7 +401,17 @@ pub(super) async fn parameters_in(
     projection: ParameterProjection<'_>,
 ) -> ApiResult<ThreadParameters> {
     let thread = ctx.id("id")?;
-    let mut setting_keys = FIRST_SCREEN_SETTINGS.to_vec();
+    let mut setting_keys = vec![
+        keys::AGENT_MODEL,
+        keys::AGENT_EFFORT,
+        keys::AGENT_PARAMS,
+        keys::COLLAB_DEFAULT_DELIVERY,
+        keys::COMPOSER_PASTE_INLINE_CONTEXT_SHARE,
+        keys::THREAD_PLAN_FIRST,
+        keys::ORCH_TOOLS_OWNER_READS,
+        keys::APPROVAL_MODE,
+        keys::SANDBOX_MODE,
+    ];
     if projection == ParameterProjection::Full {
         setting_keys.extend(
             orch_engine::capability_routes::setting_definitions(&ctx.app.builtin_sources)
@@ -604,17 +442,10 @@ pub(super) async fn parameters_in(
         of(keys::AGENT_EFFORT),
         of(keys::AGENT_PARAMS),
     );
-    let thread_row = orch_db::queries::threads::thread(conn, thread)
-        .await?
-        .ok_or_else(ApiError::not_found)?;
-    let binding = thread_binding_parts(conn, &thread_row)
+    let parts = thread_parts(conn, thread, None, orch_types::Time::new(ctx.now))
         .await
-        .map_err(ApiError::internal)?;
-    let environment_row = match thread_row.environment_id {
-        Some(id) => orch_db::queries::environments::thread_engine::environment(conn, id).await?,
-        None => None,
-    };
-    let environment_id = environment_row.as_ref().map(|row| row.id);
+        .map_err(ApiError::internal)?
+        .ok_or_else(ApiError::not_found)?;
     let settings = orch_engine::resolved::load(conn, thread)
         .await
         .map_err(ApiError::internal)?;
@@ -623,15 +454,10 @@ pub(super) async fn parameters_in(
         .as_ref()
         .and_then(Value::as_str)
         .map(str::to_owned);
-    // A deleted provider is kept by identity for the thread's history; it offers no model and has no
-    // projection to read, and the composer says it is gone.
-    let offering = binding
-        .as_ref()
-        .filter(|binding| !binding.rows.provider_deleted);
     let mut options = Vec::new();
     let mut offering_rows = Vec::new();
-    if let Some(binding) = offering {
-        let rows = if let ParameterProjection::FirstScreen { models: shown, .. } = projection {
+    if let Some(binding) = &parts.binding {
+        let rows = if let ParameterProjection::FirstScreen(shown) = projection {
             let mut names = current
                 .iter()
                 .cloned()
@@ -694,7 +520,8 @@ pub(super) async fn parameters_in(
         .iter()
         .find(|option| Some(&option.model_name) == current.as_ref())
         .and_then(|option| option.parameters.default_effort.clone());
-    let descriptor = binding
+    let descriptor = parts
+        .binding
         .as_ref()
         .and_then(|binding| binding.descriptor.as_ref());
     let supported =
@@ -710,14 +537,17 @@ pub(super) async fn parameters_in(
         && settings
             .allowed_modes
             .contains(&orch_agent_contract::descriptor::ApprovalMode::Auto)
-        && let Some(binding) = offering
+        && let Some(binding) = parts.binding.as_ref()
     {
+        let row = orch_db::queries::threads::thread(conn, thread)
+            .await?
+            .ok_or_else(ApiError::not_found)?;
         review_models = ctx
             .app
             .engine
             .review_models(
                 conn,
-                &thread_row,
+                &row,
                 binding.provider.id,
                 Some(principal.user()),
                 &settings,
@@ -725,7 +555,7 @@ pub(super) async fn parameters_in(
             .await
             .map_err(ApiError::internal)?;
     }
-    let review_binding = match (binding.as_ref(), settings.model.as_deref()) {
+    let review_binding = match (parts.binding.as_ref(), settings.model.as_deref()) {
         (Some(binding), Some(model)) => Some((
             again(&binding.credential_path)
                 .ok_or_else(|| ApiError::internal("the credential path cannot be represented"))?,
@@ -739,7 +569,11 @@ pub(super) async fn parameters_in(
             .engine
             .approval_choices_with_binding(
                 conn,
-                environment_id,
+                parts
+                    .facts
+                    .environment
+                    .as_ref()
+                    .map(|environment| environment.id),
                 descriptor,
                 &settings.allowed_modes,
                 &review_models,
@@ -754,7 +588,7 @@ pub(super) async fn parameters_in(
         .filter(|choice| choice.available)
         .map(|choice| choice.mode.clone())
         .collect();
-    let eligibility = binding.as_ref().map(|binding| Eligibility {
+    let eligibility = parts.binding.as_ref().map(|binding| Eligibility {
         credential_path: again(&binding.credential_path)
             .unwrap_or(orch_agent_contract::credentials::CredentialPath::Native),
         // This explicit parameter predicate is about the credential. The chosen access is
@@ -763,7 +597,9 @@ pub(super) async fn parameters_in(
             orch_api_contract::resources::ProviderKind::Api => ProviderKind::Api,
             orch_api_contract::resources::ProviderKind::Subscription => ProviderKind::Subscription,
         },
-        environment_placement: environment_row
+        environment_placement: parts
+            .facts
+            .environment
             .as_ref()
             .and_then(|environment| again(&environment.placement))
             .unwrap_or(Placement::Managed),
@@ -808,7 +644,7 @@ pub(super) async fn parameters_in(
         .into_iter()
         .filter_map(|def| {
             let model = eligibility.as_ref().map(|ctx| &ctx.model);
-            let definition = if matches!(projection, ParameterProjection::FirstScreen { .. }) {
+            let definition = if matches!(projection, ParameterProjection::FirstScreen(_)) {
                 def.compact_projection(model?)?
             } else {
                 model.map_or_else(
@@ -883,7 +719,7 @@ pub(super) async fn parameters_in(
     let mut first_provider = None;
     let provider = match provider_view {
         ProviderView::Selected(Some(prepared))
-            if matches!(projection, ParameterProjection::FirstScreen { .. }) =>
+            if matches!(projection, ParameterProjection::FirstScreen(_)) =>
         {
             if prepared.standing.views() {
                 first_provider = Some(
@@ -905,7 +741,7 @@ pub(super) async fn parameters_in(
             .await?,
         ),
         ProviderView::Selected(None) => None,
-        ProviderView::Native => match offering {
+        ProviderView::Native => match &parts.binding {
             Some(binding) => {
                 let holding = orch_authz::resources::effective(
                     conn,
@@ -921,7 +757,7 @@ pub(super) async fn parameters_in(
                 if holding.held.iter().any(|held| {
                     held.permission == orch_access_contract::permissions::Permission::ProviderView
                 }) {
-                    if matches!(projection, ParameterProjection::FirstScreen { .. }) {
+                    if matches!(projection, ParameterProjection::FirstScreen(_)) {
                         let prepared =
                             crate::routes::resources::providers::prepare_readable_projection(
                                 ctx,
@@ -957,7 +793,7 @@ pub(super) async fn parameters_in(
     };
     // Backend/form planning is the opened parameter panel's own work.
     let capabilities = if projection == ParameterProjection::Full
-        && let Some(binding) = offering
+        && let Some(binding) = &parts.binding
         && let Some(descriptor) = descriptor
     {
         let caller_allows = principal
@@ -977,7 +813,13 @@ pub(super) async fn parameters_in(
                         provider: binding.provider.id,
                         model: current.as_deref(),
                         effort: settings.effort.as_deref(),
-                        runs_in: orch_engine::access::RunsIn::of(environment_id),
+                        runs_in: orch_engine::access::RunsIn::of(
+                            parts
+                                .facts
+                                .environment
+                                .as_ref()
+                                .map(|environment| environment.id),
+                        ),
                     },
                 )
                 .await
@@ -1040,7 +882,8 @@ pub(super) async fn parameters_in(
     if projection == ParameterProjection::Full {
         capability_options(&mut parameters, &capabilities);
     }
-    let agent = binding
+    let agent = parts
+        .binding
         .as_ref()
         .map(|binding| orch_api_contract::settings::ThreadAgent {
             agent: binding.agent.clone(),
@@ -1056,32 +899,14 @@ pub(super) async fn parameters_in(
                 })
                 .unwrap_or_default(),
         });
-    let sandbox_shortfall = match (environment_row.as_ref(), descriptor) {
-        (Some(environment), Some(descriptor)) => {
-            sandbox_shortfall(
-                conn,
-                environment.id,
-                &environment.facts,
-                descriptor,
-                settings.sandbox_mode,
-                thread_row.executor.as_deref(),
-            )
-            .await?
-        }
-        _ => None,
-    };
-    let gone = gone_of(
-        conn,
-        &thread_row,
-        binding.as_ref(),
-        environment_row.as_ref(),
-        current.as_deref(),
-        &offering_rows,
-    )
-    .await?;
     let mut environment = None;
-    if let Some(row) = environment_row
-        && projection.shows_files(conn, principal, row.id).await?
+    if let Some(reference) = &parts.facts.environment
+        && super::view::held_on_environment(conn, principal, Some(reference.id))
+            .await?
+            .iter()
+            .any(|permission| permission == "files.view")
+        && let Some(row) =
+            orch_db::queries::environments::thread_engine::environment(conn, reference.id).await?
     {
         let reported = row
             .facts
@@ -1111,7 +936,6 @@ pub(super) async fn parameters_in(
         .await?
         .map(|receipt| receipt.summary);
     Ok(ThreadParameters {
-        gone,
         orch_tools,
         composer: Some(orch_api_contract::settings::ThreadComposer {
             default_delivery: of(keys::COLLAB_DEFAULT_DELIVERY)
@@ -1146,7 +970,6 @@ pub(super) async fn parameters_in(
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             sandbox_default: of(keys::SANDBOX_MODE).source.scope != SettingScope::Thread,
-            sandbox_shortfall,
         }),
         agent,
         environment,
@@ -1207,17 +1030,22 @@ pub(super) async fn parameters_in(
             }
         }),
         port_tools: match (projection, descriptor) {
-            (ParameterProjection::Full, Some(descriptor)) => Some(
-                orch_engine::tools::port_tools_for_session(
-                    conn,
-                    &thread_row,
-                    descriptor.capabilities.orch_tools
-                        == orch_agent_contract::descriptor::OrchToolsSupport::Mcp,
-                    ctx.app.clock.time(),
+            (ParameterProjection::Full, Some(descriptor)) => {
+                let row = orch_db::queries::threads::thread(conn, thread)
+                    .await?
+                    .ok_or_else(ApiError::not_found)?;
+                Some(
+                    orch_engine::tools::port_tools_for_session(
+                        conn,
+                        &row,
+                        descriptor.capabilities.orch_tools
+                            == orch_agent_contract::descriptor::OrchToolsSupport::Mcp,
+                        ctx.app.clock.time(),
+                    )
+                    .await
+                    .map_err(ApiError::internal)?,
                 )
-                .await
-                .map_err(ApiError::internal)?,
-            ),
+            }
             _ => None,
         },
     })

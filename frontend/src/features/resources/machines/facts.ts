@@ -126,13 +126,6 @@ export function harnessPolicyDelegated(facts: MachineFactsView): boolean {
   return Array.isArray(delegated) && ['*', 'agent.*', 'agent.harnesses'].some((key) => delegated.includes(key));
 }
 
-/** A machine's list of agent programs with one program accepted (its kind's earlier entry replaced) or withdrawn: the value of the
- * local command that a machine keeping its agent programs in its own policy is given for that one program. */
-export function harnessPolicyWith(current: readonly unknown[], program: { kind: string; path: string }, accept: boolean): unknown[] {
-  const kept = current.filter((entry) => !isRecord(entry) || (accept ? entry.kind !== program.kind : entry.kind !== program.kind || entry.path !== program.path));
-  return accept ? [...kept, { kind: program.kind, path: program.path }] : kept;
-}
-
 /** A rate in bits per second written as people read it: "80 bit/s", "12 kbit/s", "0.7 Mbit/s". */
 export function formatRate(bitsPerSecond: number, locale: string): string {
   const units = ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s'] as const;

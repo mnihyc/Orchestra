@@ -32,7 +32,7 @@ import { QueueEligibilityFacts } from '@/features/composer/QueueEligibilityFacts
 import { afterDropping, afterMoving, editableWords, nowDelivery, queuePreview, withEditedWords } from '@/features/composer/queue';
 import { holds } from '@/lib/permissions';
 import { isComposing } from '@/lib/shortcuts';
-import { currentTurnOver, runningTurn, threadViewOf, threadWriter, useThreadPart, waitingInputs } from '@/realtime/stores/thread';
+import { currentTurnOver, runningTurn, threadViewOf, threadWriter, useThreadPart } from '@/realtime/stores/thread';
 import { Button } from '@/ui/Button';
 import { ErrorAlert } from '@/ui/ErrorState';
 import { IconButton } from '@/ui/IconButton';
@@ -168,15 +168,13 @@ function QueueHold({ threadId }: { threadId: string }) {
   const thread = useThreadPart(threadId, (view) => view.thread);
   const resume = useMutation({ mutationFn: (revision: number) => resumeQueue(read, revision) });
   const queue = thread?.queue;
-  // The thread's count can come after the rows it counts: what the tray already holds is never said to be fewer.
-  const heldHere = useThreadPart(threadId, (view) => waitingInputs(view).filter((input) => input.queue_held).length);
   const finishedTasks = thread?.background?.held_completions ?? 0;
   if (!queue?.held && finishedTasks === 0) return null;
   const may = holds(thread?.access, 'thread.interact');
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted" data-queue-held>
       <span className="min-w-0 flex-1">
-        {queue?.held === true && t('composer.queue.heldByStop', { name: queue.by?.display_name ?? t('composer.queue.someone'), count: Math.max(queue.held_inputs, heldHere) })}
+        {queue?.held === true && t('composer.queue.heldByStop', { name: queue.by?.display_name ?? t('composer.queue.someone'), count: queue.held_inputs })}
         {finishedTasks > 0 && <span className="ml-1">{t('backgroundWake.held', { count: finishedTasks })}</span>}
       </span>
       {may && queue?.held === true && (

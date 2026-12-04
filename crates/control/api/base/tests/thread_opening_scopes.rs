@@ -42,225 +42,6 @@ const PRIVATE_DRAFT: &str = "The selected author's unfinished private question";
 const WAIT: Wait = Wait::from_secs(30);
 
 #[tokio::test]
-async fn signing_in_restores_the_shell_and_the_saved_threads_authorized_first_screen_together() {
-    use orch_api_contract::auth::{MeLandingGet, MeLandingQuery};
-    use orch_api_contract::personal::MeStateSet;
-
-    let s = Scene::without_supervisor().await;
-    let app = &s.rig.world.app;
-    let thread = s.thread().await.base.id;
-    draft(&s, thread).await;
-    app.call(MeStateSet, &[&"sidebar"])
-        .token(&s.ada.token)
-        .body(&json!({"last_place":{"node_id":thread,"route":format!("/thread/{thread}")}}))
-        .send()
-        .await
-        .ok();
-    let reply = app
-        .call(MeLandingGet, &[])
-        .token(&s.ada.token)
-        .query(&MeLandingQuery::default())
-        .send()
-        .await
-        .ok();
-    assert_eq!(reply.shell.person.user.id, s.ada.id());
-    let data = serde_json::to_value(&reply.thread).unwrap();
-    assert_eq!(data["status"], "ready");
-    assert_eq!(data["data"]["sync"]["thread"]["id"], json!(thread));
-    assert!(data["data"]["draft"].to_string().contains(PRIVATE_DRAFT));
-
-    let other = app
-        .call(MeLandingGet, &[])
-        .token(&s.bea.token)
-        .query(&MeLandingQuery {
-            thread: Some(thread),
-        })
-        .send()
-        .await
-        .ok();
-    assert_eq!(other.shell.person.user.id, s.bea.id());
-    let denied = serde_json::to_value(&other.thread).unwrap();
-    assert!(matches!(
-        denied["problem"]["status"].as_u64(),
-        Some(403 | 404)
-    ));
-    assert!(!denied.to_string().contains(PRIVATE_DRAFT));
-}
-
-#[tokio::test]
-async fn one_cookie_request_restores_the_reader_and_opens_only_a_thread_they_can_read() {
-    use orch_api_contract::auth::AuthSessionThreadOpen;
-    use orch_api_contract::common::CSRF_HEADER;
-
-    let s = Scene::without_supervisor().await;
-    let thread = s.thread().await.base.id;
-    draft(&s, thread).await;
-    let call = || s.rig.world.app.call(AuthSessionThreadOpen, &[&thread]);
-    assert!(!call().send_bytes().await.status.is_success());
-    let anonymous = call().header(CSRF_HEADER, "1").send().await.ok();
-    assert!(anonymous.is_none());
-    let signed = s.rig.world.sign_in(&s.ada.person).await;
-    let reply = call()
-        .header(CSRF_HEADER, "1")
-        .header("cookie", &signed.browser())
-        .send_bytes()
-        .await;
-    assert_eq!(reply.status, StatusCode::OK);
-    assert!(reply.headers.contains_key("set-cookie"));
-    let result = body(&reply);
-    assert_eq!(result["session"]["user"]["id"], json!(s.ada.id()));
-    assert!(
-        result["session"]["access_token"]
-            .as_str()
-            .is_some_and(|value| !value.is_empty())
-    );
-    assert_eq!(result["opening"]["status"], "ready");
-    assert_eq!(
-        result["opening"]["data"]["sync"]["thread"]["id"],
-        json!(thread)
-    );
-    assert!(
-        result["opening"]["data"]["draft"]
-            .to_string()
-            .contains(PRIVATE_DRAFT)
-    );
-
-    let stranger = s.rig.world.sign_in(&s.bea.person).await;
-    let denied = call()
-        .header(CSRF_HEADER, "1")
-        .header("cookie", &stranger.browser())
-        .send_bytes()
-        .await;
-    let denied = body(&denied);
-    assert_eq!(denied["session"]["user"]["id"], json!(s.bea.id()));
-    assert!(matches!(
-        denied["opening"]["problem"]["status"].as_u64(),
-        Some(403 | 404)
-    ));
-    assert!(!denied.to_string().contains(PRIVATE_DRAFT));
-
-    let missing = new_id();
-    let refused = s
-        .rig
-        .world
-        .app
-        .call(AuthSessionThreadOpen, &[&missing])
-        .header(CSRF_HEADER, "1")
-        .header("cookie", &signed.browser())
-        .send_bytes()
-        .await;
-    assert_eq!(refused.status, StatusCode::OK);
-    let result = body(&refused);
-    assert_eq!(result["session"]["user"]["id"], json!(s.ada.id()));
-    assert_eq!(result["opening"]["status"], "failed");
-    assert!(matches!(
-        result["opening"]["problem"]["status"].as_u64(),
-        Some(403 | 404)
-    ));
-    assert!(!result.to_string().contains(PRIVATE_DRAFT));
-}
-
-/// The lines of a page opening, the session's first, then each read by its position.
-fn opening_lines(reply: &RawReply) -> (Json, std::collections::BTreeMap<u64, Json>) {
-    let mut lines = reply
-        .raw
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .map(|line| serde_json::from_slice::<Json>(line).unwrap());
-    let session = lines.next().unwrap();
-    let reads = lines
-        .map(|line| (line["read"].as_u64().unwrap(), line))
-        .collect();
-    (session, reads)
-}
-
-#[tokio::test]
-async fn one_cookie_request_restores_the_reader_and_answers_each_first_read_of_a_page_as_that_read()
-{
-    use orch_api_contract::auth::{AuthSessionOpen, MeBootstrapGet};
-    use orch_api_contract::common::CSRF_HEADER;
-
-    let s = Scene::without_supervisor().await;
-    let thread = s.thread().await.base.id;
-    draft(&s, thread).await;
-    let missing = new_id();
-    let reads = [
-        "/me/bootstrap".to_owned(),
-        format!("/threads/{thread}/opening"),
-        format!("/threads/{missing}/opening"),
-        "me/bootstrap".to_owned(),
-    ];
-    let query = form_urlencoded::Serializer::new(String::new())
-        .extend_pairs(reads.iter().map(|read| ("read", read)))
-        .finish();
-    let call = || s.rig.world.app.call(AuthSessionOpen, &[]).raw_query(&query);
-    assert!(!call().send_bytes().await.status.is_success());
-    let anonymous = call().header(CSRF_HEADER, "1").send_bytes().await;
-    assert_eq!(anonymous.status, StatusCode::OK);
-    let (session, answered) = opening_lines(&anonymous);
-    assert_eq!(session, json!({"session": null}));
-    assert!(answered.is_empty());
-
-    let signed = s.rig.world.sign_in(&s.ada.person).await;
-    let reply = call()
-        .header(CSRF_HEADER, "1")
-        .header("cookie", &signed.browser())
-        .send_bytes()
-        .await;
-    assert_eq!(reply.status, StatusCode::OK);
-    assert!(reply.headers.contains_key("set-cookie"));
-    assert_eq!(
-        reply.headers.get("content-type").unwrap(),
-        "application/x-ndjson"
-    );
-    let (session, answered) = opening_lines(&reply);
-    assert_eq!(session["session"]["user"]["id"], json!(s.ada.id()));
-    let token = session["session"]["access_token"].as_str().unwrap();
-    assert!(!token.is_empty());
-    assert_eq!(answered.len(), reads.len());
-    // The shell is the shell the issued credential reads by itself.
-    let shell = ok(s
-        .rig
-        .world
-        .app
-        .call(MeBootstrapGet, &[])
-        .header("authorization", &format!("Bearer {token}"))
-        .send_bytes()
-        .await);
-    assert_eq!(answered[&0]["status"], "ready");
-    assert_eq!(answered[&0]["data"]["person"], shell["person"]);
-    assert_eq!(answered[&1]["status"], "ready");
-    assert_eq!(answered[&1]["data"]["sync"]["thread"]["id"], json!(thread));
-    assert!(
-        answered[&1]["data"]["draft"]
-            .to_string()
-            .contains(PRIVATE_DRAFT)
-    );
-    assert_eq!(answered[&2]["status"], "failed");
-    assert!(matches!(
-        answered[&2]["problem"]["status"].as_u64(),
-        Some(403 | 404)
-    ));
-    assert_eq!(answered[&3]["status"], "failed");
-    assert_eq!(answered[&3]["problem"]["status"], json!(400));
-
-    let stranger = s.rig.world.sign_in(&s.bea.person).await;
-    let denied = call()
-        .header(CSRF_HEADER, "1")
-        .header("cookie", &stranger.browser())
-        .send_bytes()
-        .await;
-    let (session, answered) = opening_lines(&denied);
-    assert_eq!(session["session"]["user"]["id"], json!(s.bea.id()));
-    assert_eq!(answered[&1]["status"], "failed");
-    assert!(matches!(
-        answered[&1]["problem"]["status"].as_u64(),
-        Some(403 | 404)
-    ));
-    assert!(!String::from_utf8_lossy(&denied.raw).contains(PRIVATE_DRAFT));
-}
-
-#[tokio::test]
 async fn retained_input_continuations_keep_the_ordinary_thread_read_boundary_without_repeating_items()
  {
     use orch_api_contract::threads::{
@@ -554,35 +335,7 @@ async fn pending_agent_lines_are_native_opening_sources_and_never_borrow_schedul
         .base
         .id;
     let foreign = pending_schedule(&s, other, "Other thread continuation").await;
-    let (reply, reads) = support::Statements::queries(open(
-        &s,
-        &s.ada.token,
-        thread,
-        &ThreadOpeningGetQuery::default(),
-    ))
-    .await;
-    let ordinary = ok(reply);
-    let schedule_reads: Vec<_> = reads
-        .statements
-        .iter()
-        .filter(|(sql, _)| sql.contains("FROM input_schedules") && sql.contains("next_run_at"))
-        .collect();
-    assert_eq!(
-        schedule_reads.len(),
-        1,
-        "the pending lines and their topic stamp use one read"
-    );
-    let (sql, measured) = schedule_reads[0];
-    assert_eq!(
-        measured.rows, 1,
-        "only the active schedule for this thread crosses the database boundary"
-    );
-    assert!(
-        !sql.contains("SELECT * FROM input_schedules")
-            && !sql.contains("s.content")
-            && !sql.contains("s.timing"),
-        "the opening reads only the pending line and its source"
-    );
+    let ordinary = ok(open(&s, &s.ada.token, thread, &ThreadOpeningGetQuery::default()).await);
     let pending = &ordinary["pending_agent_schedules"];
     assert_eq!(pending["status"], "ready");
     assert_eq!(pending["data"]["items"].as_array().unwrap().len(), 1);
@@ -1992,7 +1745,7 @@ async fn a_later_request_sees_a_new_private_draft_while_the_old_opening_is_still
 }
 
 #[tokio::test]
-async fn revoking_the_browser_session_after_render_lets_that_opening_finish_and_refuses_the_next() {
+async fn revoking_the_browser_session_after_render_withholds_its_opening() {
     use orch_api_core::testing::{Boundaries, follow};
     let scene = Scene::for_requests_without_supervisor().await;
     let thread = scene.thread().await.base.id;
@@ -2036,18 +1789,8 @@ async fn revoking_the_browser_session_after_render_lets_that_opening_finish_and_
         ),
     )
     .await;
-    // The opening was authenticated before the session ended: it finishes and delivers what it read.
-    assert_eq!(reply.status, StatusCode::OK);
-    // The next request begins after the revocation committed and is refused.
-    let next = open(
-        &scene,
-        &scene.ada.token,
-        thread,
-        &ThreadOpeningGetQuery::default(),
-    )
-    .await;
-    assert_eq!(next.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(next.problem().code, ErrorCode::AuthInvalidToken);
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(reply.problem().code, ErrorCode::AuthInvalidToken);
 }
 
 #[tokio::test]
@@ -2163,10 +1906,6 @@ async fn an_opening_arriving_after_session_revocation_cannot_join_an_earlier_ide
     let (first, late) = tokio::time::timeout(WAIT, async { tokio::join!(first, late) })
         .await
         .unwrap();
-    // Each read checks its credential in its own snapshot. The first opening's entry sample came before the revocation,
-    // but its snapshot's check comes after it: it is refused as every read checked after a revocation is (a read
-    // already past that check finishes: revoking_the_browser_session_after_render_lets_that_opening_finish...). The
-    // late one cannot reuse the earlier sample either.
     assert_eq!(first.status, StatusCode::UNAUTHORIZED);
     assert_eq!(late.status, StatusCode::UNAUTHORIZED);
     assert!(

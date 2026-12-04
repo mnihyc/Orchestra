@@ -427,8 +427,7 @@ async fn a_key_revokes_actual_owned_sessions_and_never_invents_a_session_to_keep
         .token(old_one.token())
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert_eq!(old.len(), 2);
     let expiry = old
         .iter()
@@ -446,8 +445,7 @@ async fn a_key_revokes_actual_owned_sessions_and_never_invents_a_session_to_keep
         .token(first.token())
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert_eq!(
         sessions.len(),
         3,
@@ -589,8 +587,7 @@ async fn a_key_revokes_actual_owned_sessions_and_never_invents_a_session_to_keep
         .token(bobs.token())
         .send()
         .await
-        .ok()
-        .items[0]
+        .ok()[0]
         .id;
     let claimed = key(
         &world,

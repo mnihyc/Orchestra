@@ -165,16 +165,6 @@ impl<'p> Setup<'p> {
         target: Target,
         policy: Policy,
     ) -> Result<Setup<'p>, Error> {
-        Self::load_for(conn, principal, target, policy, None).await
-    }
-
-    async fn load_for(
-        conn: &mut Conn,
-        principal: &'p Principal,
-        target: Target,
-        policy: Policy,
-        resource_rows: Option<ObjectKind>,
-    ) -> Result<Setup<'p>, Error> {
         let (graph, site, resource) = match target {
             Target::Live(node) | Target::Defaults(PlaceRef::Node(node)) => {
                 let graph = Graph::load(conn, &[node]).await?;
@@ -221,6 +211,7 @@ impl<'p> Setup<'p> {
             ),
         };
         let sites: Vec<Site> = site.iter().cloned().collect();
+        let everything: Vec<Permission> = Permission::ALL.to_vec();
         let mut extra = vec![page];
         if let Some(place) = site
             .as_ref()
@@ -228,31 +219,8 @@ impl<'p> Setup<'p> {
         {
             extra.push(PageRef::defaults_of(PlaceRef::Node(place.id)));
         }
-        let frame = if let Some(kind) = resource_rows {
-            // The list shows defaults and their holders. It has no participation fields.
-            let permissions: Vec<_> = kind.permissions().collect();
-            Frame::load_prepared(
-                conn,
-                principal,
-                policy,
-                graph,
-                (&sites, &extra, &[]),
-                &permissions,
-                Some(&[]),
-            )
-            .await?
-        } else {
-            Frame::load_with(
-                conn,
-                principal,
-                policy,
-                graph,
-                &sites,
-                &extra,
-                Permission::ALL,
-            )
-            .await?
-        };
+        let frame =
+            Frame::load_with(conn, principal, policy, graph, &sites, &extra, &everything).await?;
         Ok(Setup {
             frame,
             site,
@@ -304,64 +272,26 @@ impl<'p> Setup<'p> {
     }
 }
 
-/// The sharing rows of one resource kind at a home, with the places needed to name their holders.
-pub struct ResourceDefaults {
-    /// Applicable rows in catalogue order.
-    pub rows: Vec<RowView>,
-    /// The home’s root org, used to qualify holder names.
-    pub root: Option<Id>,
-    /// Where a role without an explicit place is held.
-    pub role_place: Option<Id>,
-}
-
-/// The caller has checked that they may view this home. The resource list displays just its
-/// applicable defaults, using the same chains, locks and giving rights as the full editor.
-pub async fn resource_defaults(
+/// Reads the page `target` for display, for the caller. The caller has
+/// checked that they may see what the page is of: `node.view` on the node,
+/// and on a place for its defaults.
+pub async fn read(
     conn: &mut Conn,
     principal: &Principal,
-    home: Id,
-    kind: ObjectKind,
-) -> Result<ResourceDefaults, Error> {
-    let setup = Setup::load_for(
-        conn,
-        principal,
-        Target::Defaults(PlaceRef::Node(home)),
-        Policy::default(),
-        Some(kind),
-    )
-    .await?;
+    target: Target,
+    policy: Policy,
+) -> Result<PageView, Error> {
+    let setup = Setup::load(conn, principal, target, policy).await?;
+    let writable = !setup.ways_to_change().is_empty();
     let giving = Giving::of(
         &setup.frame,
         setup.site.as_ref(),
         setup.page.page,
         Acting::Ordinary,
     );
-    let rows = permission_rows(
-        &setup,
-        &giving,
-        !setup.ways_to_change().is_empty(),
-        principal.now(),
-        Some(kind),
-    );
-    Ok(ResourceDefaults {
-        rows,
-        root: setup.site.as_ref().and_then(|site| site.root),
-        role_place: setup.site.as_ref().and_then(|site| site.role_place),
-    })
-}
-
-fn permission_rows(
-    setup: &Setup<'_>,
-    giving: &Giving<'_, '_>,
-    writable: bool,
-    now: Time,
-    kind: Option<ObjectKind>,
-) -> Vec<RowView> {
+    let now = principal.now();
     let mut rows = Vec::new();
     for (permission, profile) in setup.page_of.rows() {
-        if kind.is_some_and(|kind| !permission.exists_on(kind)) {
-            continue;
-        }
         let chain = setup.chain(permission, profile);
         let stored = match setup.page.page {
             PageKind::Live => setup
@@ -400,28 +330,6 @@ fn permission_rows(
             locked,
         });
     }
-    rows
-}
-
-/// Reads the page `target` for display, for the caller. The caller has
-/// checked that they may see what the page is of: `node.view` on the node,
-/// and on a place for its defaults.
-pub async fn read(
-    conn: &mut Conn,
-    principal: &Principal,
-    target: Target,
-    policy: Policy,
-) -> Result<PageView, Error> {
-    let setup = Setup::load(conn, principal, target, policy).await?;
-    let writable = !setup.ways_to_change().is_empty();
-    let giving = Giving::of(
-        &setup.frame,
-        setup.site.as_ref(),
-        setup.page.page,
-        Acting::Ordinary,
-    );
-    let now = principal.now();
-    let rows = permission_rows(&setup, &giving, writable, now, None);
     let changed = rows.iter().any(|row| {
         (!row.inherit && !setup.follows_nothing()) || !row.entries.is_empty() || row.lock_set_here
     });
