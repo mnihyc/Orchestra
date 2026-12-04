@@ -153,6 +153,18 @@ pub enum ApprovalMatcher {
         /// The port.
         port: u16,
     },
+    /// A command made of simple parts, each by the words it begins with, run in this directory.
+    CommandParts {
+        /// The words each part begins with, sorted and without duplicates.
+        prefixes: Vec<Vec<String>>,
+        /// Where it runs.
+        cwd: String,
+    },
+    /// Changes of files inside this folder.
+    FileChanges {
+        /// The folder.
+        root: String,
+    },
 }
 
 /// One answer the harness offers to its own question.

@@ -1,9 +1,10 @@
 /** The forwarded program choice uses the existing model dialog and the backend's enabled choices. */
 import { expect, test } from '@playwright/test';
-import type { NodeSettingSetBody, ParameterView, ThreadParameters } from '../../src/generated/api-types';
+import type { NodeSettingSetBody, ParameterView, ThreadOpening, ThreadParameters } from '../../src/generated/api-types';
 import { SPEED_DEF } from '../doubles/model';
 import { language } from './ask-support';
 import { begin, MAIN } from './inspector-support';
+import { changeReads, readChange } from './support';
 
 const KEY = 'cyber_access_program';
 
@@ -34,16 +35,15 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
         value: choice, apply: 'next_turn', source: { scope: choice === null ? 'default' : 'thread', node: null }, locked_by: null, writable: true,
       } satisfies ParameterView] : [])],
     });
-    await page.route(`**/api/v1/threads/${MAIN}/parameters`, async (route) => {
-      const response = await route.fetch();
-      const parameters = await response.json() as ThreadParameters;
-      await route.fulfill({ response, json: project(parameters) });
-    });
-    await page.route(`**/api/v1/threads/${MAIN}/opening*`, async (route) => {
-      const response = await route.fetch();
-      const body = await response.json() as { parameters: ThreadParameters | null };
-      await route.fulfill({ response, json: { ...body, parameters: body.parameters === null ? null : project(body.parameters) } });
-    });
+    // The thread's parameters and opening, asked by themselves or as lines of the page's one opening request.
+    await changeReads(page, [
+      readChange<ThreadParameters>(new RegExp(`^/threads/${MAIN}/parameters$`), project),
+      readChange<ThreadOpening>(new RegExp(`^/threads/${MAIN}/opening$`), (opening) => ({ ...opening, parameters: opening.parameters === null ? null : project(opening.parameters) })),
+    ]);
+    // A document loaded again asks for the reads this device remembers with its session (orch.openings), past the routes above:
+    // every document of this case forgets them as it starts (the page writes them again as it unloads).
+    await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage may be unavailable */ } });
+    const reload = () => page.reload();
     await page.route((url) => url.pathname === `/api/v1/nodes/${MAIN}/settings/agent.params`, async (route) => {
       if (route.request().method() !== 'PUT') { await route.continue(); return; }
       const body = route.request().postDataJSON() as NodeSettingSetBody;
@@ -85,11 +85,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await expect.poll(() => writes).toBe(1);
     await expectOnModelRow(label(blue));
     await expect(list).toHaveCount(0);
-    await page.reload();
+    await reload();
     await expectOnModelRow(label(blue));
     expect(writes).toBe(1);
     enabled = false;
-    await page.reload();
+    await reload();
     await expect(model).toBeVisible();
     await expect(access).toHaveCount(0);
     expect(writes).toBe(1);
