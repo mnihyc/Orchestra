@@ -1,0 +1,8 @@
+fmt
+clippy
+test -p orch-api-core --test request_cost -- --nocapture
+test -p orch-api-core --test threads_make
+test -p orch-api-core --test threads_settings
+test -p orch-api-core --test threads_drive
+test -p orch-settings --lib chain_memo
+test -p orch-api-base --lib request_memo
