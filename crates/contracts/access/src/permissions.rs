@@ -1504,7 +1504,8 @@ pub fn catalogue() -> Catalogue {
 words! {
     /// A way to place a harness, its tools and a credential that an entry
     /// may allow for work done through it. The fifth arrangement, everything
-    /// on one machine, is never chosen and so is no option.
+    /// on one machine, needs no provider owner's or entry's consent (nothing leaves a machine that already
+    /// has everything), so an entry has nothing to allow of it; `binding.allowed` and `binding.prefer` name it.
     #[derive(PartialOrd, Ord)]
     pub enum Arrangement ("arrangement type") {
         /// The harness stays with its provider, and its tools run elsewhere.
@@ -1525,8 +1526,8 @@ impl Arrangement {
     /// arrangement: a copy of it goes to the holder's environment (`credential_shared`), or the
     /// credential itself does (`handed_over`). In `separated` the harness stays with its provider
     /// and in `key_separated` the key stays with it and is only forwarded, so neither lets the
-    /// credential out. The fifth arrangement, everything on one machine, is never chosen and is no
-    /// option here; nothing leaves a machine that already has everything.
+    /// credential out. The fifth arrangement, everything on one machine, is no option here;
+    /// nothing leaves a machine that already has everything, so there is nothing for an entry to allow.
     #[must_use]
     pub const fn credential_leaves(self) -> bool {
         matches!(self, Self::CredentialShared | Self::HandedOver)
@@ -3269,7 +3270,7 @@ mod tests {
             Options::parse(P::ProviderUse, &json!({ "arrangements": ["together"] })).unwrap_err();
         assert_eq!(
             faults[0].path, "arrangements[0]",
-            "everything on one machine is never chosen"
+            "everything on one machine needs no entry's consent, so an entry cannot name it"
         );
     }
 
