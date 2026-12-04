@@ -54,7 +54,8 @@ test('an action takes the keys pressed for it, and keys another action has are r
   await inbox.getByRole('button', { name: 'Change the keys of Go to the inbox' }).click();
   await page.keyboard.press('g');
   await page.keyboard.press('n');
-  await expect(inbox.getByRole('button', { name: 'Give Go to the inbox back G I' })).toBeVisible();
+  // The button that puts the shipped keys back is named "Reset … to …" since 60018ea937 ("Correct the words of the screens").
+  await expect(inbox.getByRole('button', { name: 'Reset Go to the inbox to G I' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(list).toHaveCount(0);
 
@@ -68,6 +69,6 @@ test('an action takes the keys pressed for it, and keys another action has are r
 
   // Reset gives the action back the keys it shipped with.
   await page.locator('body').press('?');
-  await inbox.getByRole('button', { name: 'Give Go to the inbox back G I' }).click();
-  await expect(inbox.getByRole('button', { name: 'Give Go to the inbox back G I' })).toHaveCount(0);
+  await inbox.getByRole('button', { name: 'Reset Go to the inbox to G I' }).click();
+  await expect(inbox.getByRole('button', { name: 'Reset Go to the inbox to G I' })).toHaveCount(0);
 });

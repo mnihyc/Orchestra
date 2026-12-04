@@ -296,15 +296,27 @@ impl Discovery {
             return;
         };
         // Search only the adapters this physical connector started with.
-        let kinds: Vec<String> = self.programs.keys().cloned().collect();
-        let configured: BTreeMap<String, String> = kinds
-            .iter()
+        let configured: BTreeMap<String, String> = self
+            .programs
+            .keys()
             .filter_map(|kind| {
                 policy
                     .harness(kind)
                     .map(|harness| (kind.clone(), harness.path.clone()))
             })
             .collect();
+        let snapshot = self.observe(configured).await;
+        *self
+            .snapshot
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = snapshot;
+        self.changes.send_replace(());
+    }
+
+    /// Searches this computer for the program of every adapter this connector started with; a kind that is in
+    /// `configured` is looked for at its path alone.
+    async fn observe(&self, configured: BTreeMap<String, String>) -> Snapshot {
+        let kinds: Vec<String> = self.programs.keys().cloned().collect();
         let search = self.search_inputs();
         let path = search.path.as_deref();
         #[cfg(test)]
@@ -348,17 +360,13 @@ impl Discovery {
                 (f.path.clone(), slot)
             })
             .collect();
-        *self
-            .snapshot
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = Snapshot {
+        Snapshot {
             observed: true,
             kinds,
             configured,
             found,
             fingerprints,
-        };
-        self.changes.send_replace(());
+        }
     }
 
     /// Adds observations without turning an unconfirmed result into an authorized harness.
@@ -434,6 +442,36 @@ impl Discovery {
         }
         facts.discovered_harnesses = Some(discovered);
     }
+}
+
+/// A program of an adapter this connector carries, found on this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalProgram {
+    /// The harness kind the program is for.
+    pub kind: String,
+    /// Where the program is, as an absolute path.
+    pub path: String,
+    /// What it printed for `--version`, or `unknown`.
+    pub version: String,
+}
+
+/// What the connector's own discovery finds on this computer for every adapter in `registry` that needs a program,
+/// searched where the running connector searches (the shell's `PATH`, the person's own bin directories, the npm
+/// prefix): the same search, whatever the machine's limits list. Finding a program permits nothing.
+pub async fn find_local_programs(
+    registry: Arc<crate::harnesses::AdapterRegistry>,
+) -> Vec<LocalProgram> {
+    Discovery::new(registry)
+        .observe(BTreeMap::new())
+        .await
+        .found
+        .into_iter()
+        .map(|found| LocalProgram {
+            kind: found.kind,
+            path: found.path.to_string_lossy().into_owned(),
+            version: found.version,
+        })
+        .collect()
 }
 
 fn searched_names(kind: &str, declared: Vec<&str>) -> Vec<String> {
