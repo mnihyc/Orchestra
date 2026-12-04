@@ -1,0 +1,7 @@
+web typecheck
+web lint
+web test
+web build
+web-e2e tests/e2e/thread-controls.spec.ts tests/e2e/agents-names.spec.ts tests/e2e/approvals.spec.ts tests/e2e/follow-end.spec.ts tests/e2e/background-overlap.spec.ts tests/e2e/thread-title-priority.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/turn-changes.spec.ts tests/e2e/turn-changes-totals.spec.ts tests/e2e/files.spec.ts tests/e2e/machine-first-programs.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread.spec.ts --retries=0 --reporter=line
