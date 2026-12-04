@@ -1,0 +1,5 @@
+fmt
+test -p orch-api-core --test environments
+test -p orch-api-core --test machine_program_admission
+test -p orch-api-core --test workspace_connector
+test -p orch-api-core --test threads_start_source
