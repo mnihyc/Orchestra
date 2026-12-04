@@ -24,7 +24,7 @@ afterEach(async () => { cleanup(); await setLocale('en'); });
 
 for (const locale of ['en', 'zh-CN'] as const) {
   const line = (program = '0.164.0', agent = '0.165.0') => locale === 'en' ? detail(program, agent)
-    : `Codex 在 Build machine 上的版本是 ${program === 'unknown' ? '未知' : program}；此智能体运行的版本是 ${agent === 'unknown' ? '未知' : agent}。环境管理者可在环境页面允许使用该版本。`;
+    : `Codex 在 Build machine 上的版本是 ${program === 'unknown' ? '未知' : program}；此代理运行的版本是 ${agent === 'unknown' ? '未知' : agent}。环境管理者可在环境页面允许使用该版本。`;
   it(`shows the exact known version mismatch without calling it a withdrawn arrangement (${locale})`, async () => {
     await setLocale(locale); const thread = blocked();
     expect(blockedDetail(detail(), i18n.getFixedT(locale))).toBe(line());

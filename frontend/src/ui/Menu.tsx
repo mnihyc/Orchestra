@@ -8,7 +8,6 @@
  * arrow keys, with the reason under its name or, when explicitly chosen, in a short tooltip. Entries that destroy come last, apart, in the colour
  * of danger. Each entry shows its shortcut.
  */
-import { PathLink } from '@/shell/TrailLink';
 import { Check, ChevronRight } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { isValidElement, useCallback, useRef, type Ref, type ComponentProps, type ComponentType, type ReactNode, type KeyboardEvent } from 'react';
@@ -24,7 +23,6 @@ import { useScrolls } from '@/ui/useScrolls';
 import { handReturnTargetToPrompt, useTransientLayer } from '@/ui/PromptScope';
 import { isInspectionTarget } from '@/ui/inspection';
 import { Tooltip } from '@/ui/Tooltip';
-import { FactDisclosureBody, type FactDisclosureBodyProps } from '@/ui/FactDisclosure';
 import { deviceChoiceOf, offeredDeviceChoice } from '@/lib/viewChoiceFacts';
 import { DeviceChoiceException, DeviceChoiceFacts, DeviceToggleFacts } from '@/ui/DeviceChoiceFacts';
 
@@ -48,7 +46,6 @@ export type MenuEntry =
     })
   | { type: 'separator'; id: string }
   | { type: 'label'; id: string; label: string }
-  | { type: 'facts'; id: string; label: string; body: FactDisclosureBodyProps }
   | { type: 'sub'; action?: ActionId; id: string; label: string; icon?: ReactNode; entries: readonly MenuEntry[] }
   | {
       type: 'radio';
@@ -147,8 +144,6 @@ export function MenuEntries({ parts, entries }: { parts: MenuParts; entries: rea
     <>
       {entries.map((entry) => {
         switch (entry.type) {
-          case 'facts':
-            return <parts.Item key={entry.id} asChild onSelect={(event) => event.preventDefault()}><FactDisclosureBody {...entry.body} aria-label={entry.label} /></parts.Item>;
           case 'separator':
             return <parts.Separator key={entry.id} className="-mx-1 my-1 h-px bg-border" />;
           case 'label':
@@ -231,7 +226,7 @@ export function MenuEntries({ parts, entries }: { parts: MenuParts; entries: rea
                 {...(off ? { 'aria-disabled': true } : {})}
                 onSelect={(event) => { if (off) event.preventDefault(); else if (entry.href === undefined) entry.onSelect(); }}
                 className={cx(ROW, 'min-w-0 flex-1', entry.shortcut !== undefined && 'flex-wrap', off ? 'text-text-muted' : entry.danger === true ? 'text-danger-text data-[highlighted]:bg-danger-subtle' : 'text-text')}>
-                {entry.href !== undefined && !off ? <PathLink href={entry.href}>{row}</PathLink> : row}
+                {entry.href !== undefined && !off ? <a href={entry.href}>{row}</a> : row}
               </parts.Item>;
                 return <ChoiceCard preview={entry.preview} renderInspect={(button) => <parts.Item asChild onSelect={(event) => event.preventDefault()}>{button}</parts.Item>}>{tooltip ? <Tooltip content={entry.disabled} side="right">{item}</Tooltip> : item}</ChoiceCard>;
               }}</Choice>

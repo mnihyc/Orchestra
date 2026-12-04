@@ -17,10 +17,9 @@ use these controls and never the primitives. Colors, typography and geometry com
 tokens, so every control works in both themes, both densities and both languages.
 
 `ThreadStateIcon` and `ThreadStateChip` render the server's reader-specific `ThreadDisplay`;
-callers do not infer it from execution state. Visible workbench and mobile tab icons keep a
-bounded native metadata observation when their conversation reader is paused. A retained
-snapshot is labelled until live delivery resumes. Container icons include authorized closed-branch
-folds; a missing observation never becomes Idle.
+callers do not infer it from execution state. `LiveThreadStateIcon` reads already-held thread
+and tree facts without acquiring a feed. Missing display facts keep the plain thread glyph,
+and place marks aggregate the same authorized states through `ContainedThreadStateIcon`.
 
 Features that use SectionNav supply one controlled current section. Its data-current-section also
 lets the layout audit compare the actual current link against that section, including compact presentations.

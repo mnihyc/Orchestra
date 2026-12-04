@@ -14,7 +14,6 @@ import { ErrorState } from '@/ui/ErrorState';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { Tabs } from '@/ui/Tabs';
 
-import { PoolLending, hasPoolLending } from '@/features/resources/pools/Lending';
 import { type AccessTab, EXIT_MS, openAccess } from './AccessDialog';
 import { Agents } from './Agents';
 import { ChatAccessPanel } from './GroupAccess';
@@ -81,7 +80,6 @@ function PagePanel({ target, share, active, initialPermission }: { target: Acces
           onOpen={(next) => openAccess(next, { share: false })}
         />
       )}
-      {hasPoolLending(target.kind) && <PoolLending scope={{ kind: 'member', object: { kind: target.kind as 'provider' | 'environment' | 'host' | 'template' | 'pool', id: target.id } }} />}
       <ChangePreview source={source} asked={asked} changes={changes} onClose={() => setAsked(null)} />
       {viewAs && <ViewAs target={target} open onClose={() => setViewAs(false)} />}
     </div>

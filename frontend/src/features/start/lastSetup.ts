@@ -1,10 +1,7 @@
-/** A successful setup kept by the server; native binding options revalidate it before reuse. */
-import { useQuery } from '@tanstack/react-query';
-import { useStore } from 'zustand';
-import { client } from '@/api/client';
-import { meStateQuery } from '@/api/personal';
-import { requestReader } from '@/lib/readAttempts';
-import type { Picks } from './choices';
+/** A successful setup on this device; native binding options revalidate it before reuse. */
+import { useViewChoice, writeViewChoice } from '@/lib/viewChoices';
+import { NO_PICKS, type Picks } from './choices';
+import type { DeviceChoiceObservation } from '@/lib/viewChoiceFacts';
 
 export interface LastSetup { place: string; picks: Picks }
 
@@ -24,25 +21,19 @@ export function readLastSetup(raw: string): LastSetup | null {
   } catch { return null; }
 }
 
-/** Read facts belong to the same private server value used by the start controls. */
-export interface LastSetupObservation {
-  reader: string;
-  saved: Picks | undefined;
-  status: 'pending' | 'success' | 'error';
-  unavailable: boolean;
-}
-
 export function useLastSetup(): LastSetup | null {
   return useLastSetupObservation()[0];
 }
 
-/** Opening the facts observes this same read and never reads browser storage. */
-export function useLastSetupObservation(): [LastSetup | null, LastSetupObservation?] {
-  const person = useStore(client.session, (state) => state.status === 'signed_in' ? state.userId : null);
-  const reader = useStore(client.session, (state) => requestReader(state.userId, state.readerVersion));
-  const state = useQuery({ ...meStateQuery, enabled: person !== null, staleTime: Infinity });
-  const saved = person === null ? undefined : state.data?.thread_setup;
-  const value = saved === undefined ? null : readLastSetup(JSON.stringify(saved));
-  return [value, person === null ? undefined : { reader, saved: value?.picks, status: state.status,
-    unavailable: saved !== undefined && value === null }];
+/** Metadata shares the existing successful-setup read; no read is added when its facts open. */
+export function useLastSetupObservation(): [LastSetup | null, DeviceChoiceObservation<Picks>?] {
+  const [raw, , observation] = useViewChoice<string>('thread', 'setup', '');
+  const value = readLastSetup(raw);
+  const saved = typeof observation?.saved === 'string' ? readLastSetup(observation.saved) : null;
+  return [value, observation === undefined ? undefined : { ...observation, chosen: value?.picks, effective: value?.picks ?? NO_PICKS, saved: saved?.picks,
+    saved_choice_availability: raw !== '' && value === null ? 'unavailable' : observation.saved_choice_availability }];
+}
+
+export function rememberSetup(user: string | null, setup: LastSetup): void {
+  writeViewChoice(user, 'thread', 'setup', JSON.stringify(setup));
 }

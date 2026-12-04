@@ -10,7 +10,7 @@ import { A, B, projection } from './continuation-fixtures';
 import { applyRows, EMPTY_VIEW, type ThreadView, viewFromRows } from '@/realtime/stores/thread';
 
 import { me, userRef } from '../doubles/fixtures';
-import { approvalItem, errorItem, harnessApproval, otherTool, agentMessage, command, fileChange, change, marker, reasoning, threadInput, toolCall, turn, userMessage } from '../doubles/thread-rows';
+import { approvalItem, harnessApproval, otherTool, agentMessage, command, fileChange, change, marker, reasoning, threadInput, toolCall, turn, userMessage } from '../doubles/thread-rows';
 
 const ADA = userRef(me(1, 'ada', 'Ada Lovelace'));
 const GRACE = userRef(me(2, 'grace', 'Grace Hopper'));
@@ -33,14 +33,6 @@ function viewOf(items: Item[], turns: Turn[] = [], inputs: ThreadInput[] = [], m
 const options = (more: Partial<RowOptions> = {}): RowOptions => ({ detail: 'normal', hideHistory: false, meId: null, ...more });
 
 const kinds = (rows: Row[]): string[] => rows.map((row) => row.kind);
-
-it('keeps an empty failed native item visible when its storage gap is the only retained fact', () => {
-  const row = { ...agentMessage('missing-output', '', { turn: 'gap-turn', status: 'failed' }),
-    storage_gap: { sqlstate: '22P05', event_seq: 2, at: '2026-11-15T22:00:00Z' } };
-  const view = viewOf([row], [turn('gap-turn', { ordinal: 1, state: 'completed', inputId: 'gap-input' })]);
-  const drawn = buildRows(view, options());
-  expect(drawn).toContainEqual(expect.objectContaining({ kind: 'item', id: row.id }));
-});
 
 it.each([{ hasOlder: true, hasNewer: false }, { hasOlder: false, hasNewer: true }])('keeps a collaborator’s message attributable while sender history is incomplete (%j)', (boundary) => {
   const held = viewOf([userMessage('collaborator', 'Check logout too', { author: GRACE })]);
@@ -428,38 +420,4 @@ it('keeps permission tools and unrelated native work visible even when an approv
   const linked = { ...card, parent_item_id: source.id, payload: { ...card.payload, approval } };
   const rows = buildRows(viewOf([source, linked], [turn('permission-turn', { ordinal: 1, state: 'running', inputId: 'permission-input' })]), options({ detail: 'verbose' }));
   expect(rows.filter((row) => row.kind === 'item').map((row) => row.id)).toEqual([source.id, card.id]);
-});
-
-it('keeps the request withdrawn by a lost turn visible when its work is folded', () => {
-  const completedAt = '2026-11-18T12:45:00Z';
-  const ended = turn('turn-lost', { state: 'failed', inputId: 'input', ordinal: 1, completedAt });
-  const request = approvalItem('withdrawn', 'approval', { turn: ended.id, status: 'cancelled', at: completedAt });
-  const earlier = approvalItem('answered', 'older', { turn: ended.id, status: 'approved' });
-  const rows = buildRows(viewOf([earlier, request], [{ ...ended, error: { ...ended.error!, code: 'turn_lost' } }]), options({ hideHistory: true }));
-  expect(rows).toContainEqual(expect.objectContaining({ kind: 'item', id: request.id }));
-  expect(rows).toContainEqual(expect.objectContaining({ kind: 'work', ids: [earlier.id], live: false }));
-});
-
-it.each(['normal','verbose','diagnostics'] as const)('shows one ending even if a lost start made no other item in %s', (detail) => {
-  const ended = turn('lost-start', { state: 'failed', inputId: 'attempt', ordinal: 1 });
-  const anchor = errorItem('loss', 'Turn lost', { turn: ended.id });
-  if (anchor.kind !== 'error') throw new Error('Expected an error item');
-  const view = viewOf([{ ...anchor, payload: { ...anchor.payload, code: 'turn_lost' } }], [{ ...ended, error: { ...ended.error!, code: 'turn_lost' } }]);
-  const rows = buildRows(view, options({ detail, hideHistory: true }));
-  expect(rows.filter((row) => row.kind === 'footer' && row.turnId === ended.id)).toHaveLength(1);
-  expect(rows.some((row) => row.kind === 'item' && row.id === anchor.id)).toBe(false);
-});
-
-it('keeps cancelled messages at their original conversation positions across a live update and a reload', () => {
-  const base = viewOf([agentMessage('one', 'Earlier answer'), agentMessage('two', 'Later answer')]);
-  const kept = { id: 'cancelled', continuation_id: A, author: ADA, parts: [{ type: 'text' as const, text: 'My queued words' }],
-    submitted_at: at(1), outcome: { cause: 'access_changed' as const, at: at(4), by: null },
-    after_item: 'one', seq_created: 8, seq_updated: 12 };
-  const earlier = { ...kept, id: 'first', after_item: null };
-  const rows = { retained_inputs: [kept, earlier, { ...kept, id: 'second', seq_created: 10 }] };
-  const live = applyRows(applyRows(base, rows), { retained_inputs: [{ ...kept, seq_updated: 9, after_item: null }] });
-  expect(buildRows(live, options()).map(row => row.key)).toEqual(['retained:first', 'one', 'retained:cancelled', 'retained:second', 'two']);
-  expect(live.items.size).toBe(2);
-  expect(live.segments).toEqual([]);
-  expect(buildRows(viewFromRows(live, {}, false), options())).toEqual([]);
 });

@@ -83,7 +83,6 @@ fn failure_class(error: &EngineError) -> (&'static str, Option<String>) {
     use orch_db::DbError;
     match error {
         EngineError::Capability(_) => ("capability", None),
-        EngineError::CapabilityPacketUnavailable(_) => ("capability_packet_unavailable", None),
         EngineError::CapabilityPaused(_) => ("capability_paused", None),
         EngineError::AskContextTooLong(_) => ("ask_context_too_long", None),
         EngineError::AskTurnTooLong(_) => ("ask_turn_too_long", None),
@@ -95,7 +94,6 @@ fn failure_class(error: &EngineError) -> (&'static str, Option<String>) {
         EngineError::Db(DbError::Check { .. }) => ("db_check", Some("23514".into())),
         EngineError::Db(DbError::Rule { .. }) => ("db_rule", None),
         EngineError::Db(DbError::Retry) => ("db_retry", None),
-        EngineError::Db(DbError::Data { code }) => ("db_database", Some(code.clone())),
         EngineError::Db(
             DbError::Other(error)
             | DbError::Timeout {
@@ -263,15 +261,8 @@ impl Engine {
             turn_state::RUNNING
         }
         .to_owned();
-        crate::notifications::turn_ended(
-            &mut unit,
-            &thread,
-            &before,
-            &end,
-            work.watching_author,
-            self.inner.live.as_ref(),
-        )
-        .await?;
+        crate::notifications::turn_ended(&mut unit, &thread, &before, &end, work.watching_author)
+            .await?;
         let context = if work.native_completed {
             self.prepare_context_at_end(unit.conn, id).await?
         } else {
@@ -321,15 +312,6 @@ impl Engine {
             .ok_or_else(|| EngineError::unreadable("the terminal follow-up's turn disappeared"))?;
         terminal_end(&turn)?;
         let mut unit = Unit::new(&mut tx, self.inner.clock.now());
-        // The receipt was committed with recipient work before this phase locked the
-        // thread. Publish it now without moving activity or reversing that lock order.
-        let seq = unit.stamp(thread_id).await?;
-        sqlx::query("UPDATE turns SET seq_updated=GREATEST(seq_updated,$2) WHERE id=$1")
-            .bind(turn.id)
-            .bind(seq)
-            .execute(&mut *unit.conn)
-            .await
-            .map_err(orch_db::DbError::from)?;
         let effects: EndEffects = serde_json::from_value(saved["effects"].clone())?;
         if let Some(context) = effects.context {
             entering!("context");

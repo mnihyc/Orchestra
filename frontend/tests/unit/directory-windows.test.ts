@@ -288,22 +288,3 @@ it('rejects a live continuation whose observation time moves backwards', async (
   expect(view.read().entries[0]?.name).toBe('head');
   await view.release();
 });
-
-it.each(['/tmp/native', 'C:/native', '//server/share/native'])('absolute folder %s pages without adding a realtime feed or disturbing the workspace feed', async (path) => {
-  const r = rig(), root = r.open('');
-  r.event({ reset: true, changed: [entry('kept')], revision: 'workspace' });
-  r.fetch.mockResolvedValueOnce(page(['a'], { path, next_cursor: 'native-next', truncated: true, revision: 'native' }));
-  const native = r.open(path, 'native');
-  expect(await native.first()).toBe('done');
-  expect(r.subscriptions).toHaveLength(1);
-  expect(native.read().watch).not.toBe('live');
-  expect(native.read().entries[0]?.path).toBe(path + '/a');
-  r.fetch.mockResolvedValueOnce(page(['b'], { path, revision: 'native' }));
-  expect(await native.next()).toBe('done');
-  expect(r.fetch).toHaveBeenLastCalledWith(door, path, expect.objectContaining({ cursor: 'native-next' }));
-  r.event({ reset: true, changed: [entry('still live')], revision: 'workspace-new' });
-  expect(root.read().entries[0]?.name).toBe('still live');
-  await native.release();
-  expect(r.subscriptions[0]?.unsubscribe).not.toHaveBeenCalled();
-  await root.release();
-});

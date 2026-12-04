@@ -46,7 +46,7 @@ export function RestoreFromTurn({ threadId, turn, compact = false, hasChanges = 
   const state = restoreTurnActionState(thread, turn, hasChanges, readOnly, t);
   if (state.review || thread === null) {
     if (!fallback) return null;
-    return <IconButton action="restore" size="sm" label={t('source.restore.review')} reason={`${t('source.restore.review')} · ${state.reason ?? t('thread.turnActions.noCheckpoint')}`} blocked={state.blocked}
+    return <IconButton action="restore" size="sm" label={t('source.restore.review')} reason={state.reason ?? t('thread.turnActions.noCheckpoint')} blocked={state.blocked}
       onClick={() => revealView('changes', { thread: threadId, scope: 'turn', turn: turn.id })} />;
   }
   return (

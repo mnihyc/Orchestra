@@ -73,8 +73,6 @@ it('keeps a saved authorization blank and requires a new value for a different a
   expect(screen.getByLabelText('Authorization value')).toHaveValue(SECRET_DOTS);
   expect(screen.getByText(i18n.t('settingsEditors.secret.set'))).toBeVisible();
   expect(screen.getByRole('button',{name:'Save sources'})).toBeEnabled();
-  await userEvent.click(screen.getByRole('button',{name:'Save sources'}));
-  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({authorization:''}));
   await userEvent.clear(screen.getByRole('textbox',{name:'Address'}));
   await userEvent.type(screen.getByRole('textbox',{name:'Address'}),'https://other.example/details');
   expect(screen.getByRole('button',{name:'Save sources'})).toBeDisabled();
@@ -85,36 +83,10 @@ it('keeps a saved authorization blank and requires a new value for a different a
   expect(save).toHaveBeenCalledWith(expect.objectContaining({authorization:'a-new-secret',url:'https://other.example/details'}));
 });
 
-it.each(['en','zh-CN'] as const)('shows a saved admin key as a mask without putting it into the draft, and can remove or replace it (%s)', async(locale) => {
-  await setLocale(locale);
-  try {
-    const user=userEvent.setup();
-    const field:Field={name:'admin_key',label:'Admin key',type:'secret',required:false,default:null,choices:null,help:null,max_bytes:null};
-    show(<Form initial={{...emptySourceDraft(),by:'default',fields:{admin_key:''}}} defaultFields={[field]} secretFieldsSet={['admin_key']} />);
-    const saved=screen.getByLabelText(/Admin key/u,{selector:'input'});
-    expect(saved).toHaveValue(SECRET_DOTS);
-    expect(saved).toHaveAttribute('readonly');
-    await user.click(screen.getByRole('button',{name:'Save sources'}));
-    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({fields:{admin_key:''}}));
-    await user.click(screen.getByRole('button',{name:i18n.t('settingsEditors.secret.remove')}));
-    expect(screen.getByLabelText(/Admin key/u,{selector:'input'})).toHaveValue('');
-    await user.click(screen.getByRole('button',{name:'Save sources'}));
-    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({fields:{admin_key:''},removedSecrets:['admin_key']}));
-    await user.click(screen.getByRole('button',{name:i18n.t('settingsEditors.secret.keepSaved')}));
-    expect(screen.getByLabelText(/Admin key/u,{selector:'input'})).toHaveValue(SECRET_DOTS);
-    await user.click(screen.getByRole('button',{name:i18n.t('settingsEditors.secret.replace')}));
-    const replacement=screen.getByLabelText(/Admin key/u,{selector:'input'});
-    expect(replacement).toHaveValue('');
-    await user.click(replacement);await user.paste('replacement-program-secret');
-    await user.click(screen.getByRole('button',{name:'Save sources'}));
-    expect(save).toHaveBeenLastCalledWith(expect.objectContaining({fields:{admin_key:'replacement-program-secret'},removedSecrets:[]}));
-  } finally {await setLocale('en');}
-});
-
 it('never offers a sign-in to an address', () => {
   show(<Form canSendCredential={false} />);
   expect(screen.queryByRole('checkbox',{name:'Send this provider’s key to this address'})).not.toBeInTheDocument();
-  expect(screen.getByText('A sign-in stays with its agent program and is never sent to an address.')).toBeVisible();
+  expect(screen.getByText('A sign-in stays with its harness and is never sent to an address.')).toBeVisible();
 });
 
 it('offers Manual only for models and only programs already supplied at the keeper', async () => {
@@ -139,7 +111,6 @@ function SavedSources({initial,onSave}:{initial:Provider;onSave:SourcesFormProps
 }
 
 it('writes the reviewed revision and only the changed source, then clears the successful authorization draft', async () => {
-  const user=userEvent.setup();
   const initial=planProvider({kind:'api',revision:7});
   const fresh=structuredClone(initial);fresh.revision=8;
   fresh.sources.facts={by:'address',name:null,address:{url:'https://reports.example/read',auth:'bearer',send_credential:false},config:{},secrets:[],descriptor:null,described_at:null,last_error:null};
@@ -149,12 +120,10 @@ it('writes the reviewed revision and only the changed source, then clears the su
   const facts=within(screen.getByRole('group',{name:'Details from'}));
   await userEvent.click(facts.getByRole('combobox',{name:'Details from'}));
   await userEvent.click(screen.getByRole('option',{name:'Address'}));
-  await user.click(facts.getByRole('textbox',{name:'Address'}));
-  await user.paste('https://reports.example/read');
+  await userEvent.type(facts.getByRole('textbox',{name:'Address'}),'https://reports.example/read');
   await userEvent.click(facts.getByRole('combobox',{name:'Authorization'}));
   await userEvent.click(screen.getByRole('option',{name:'Bearer token'}));
-  await user.click(facts.getByLabelText('Authorization value'));
-  await user.paste('typed-source-token');
+  await userEvent.type(facts.getByLabelText('Authorization value'),'typed-source-token');
   await userEvent.click(screen.getByRole('button',{name:'Save sources'}));
   await screen.findByText('Sources saved');
   const [change,reviewed]=sent.mock.calls[0]!;
@@ -166,7 +135,6 @@ it('writes the reviewed revision and only the changed source, then clears the su
 });
 
 it('keeps an authorization draft on a refused save and on a newer provider until the person chooses current values', async () => {
-  const user=userEvent.setup();
   const initial=planProvider({kind:'api'});
   initial.sources.facts={by:'address',name:null,address:{url:'https://reports.example/read',auth:'bearer',send_credential:false},config:{},secrets:[],descriptor:null,described_at:null,last_error:null};
   initial.secrets_set=['source:facts:authorization'];
@@ -174,9 +142,8 @@ it('keeps an authorization draft on a refused save and on a newer provider until
   const props={facts:offers,models:offers,httpAllowed:true,onSave:refused};
   const view=show(<SourcesForm provider={initial} {...props} />);
   const facts=within(screen.getByRole('group',{name:'Details from'}));
-  await user.click(facts.getByRole('button',{name:i18n.t('settingsEditors.secret.replace')}));
-  await user.click(facts.getByLabelText('Authorization value'));
-  await user.paste('keep-this-draft');
+  await userEvent.click(facts.getByRole('button',{name:i18n.t('settingsEditors.secret.replace')}));
+  await userEvent.type(facts.getByLabelText('Authorization value'),'keep-this-draft');
   await userEvent.click(screen.getByRole('button',{name:'Save sources'}));
   await waitFor(() => expect(refused).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(screen.getByRole('button',{name:'Save sources'})).toBeEnabled());

@@ -63,7 +63,6 @@ impl Capture {
     }
     fn request(&self) -> FsRecord {
         FsRecord {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: new_id(),
             snapshot_id: new_id(),
             directory: String::new(),
@@ -1114,7 +1113,6 @@ async fn retention_ahead_of_a_start_and_mkdir_does_not_wait_for_a_background_rec
             &prune_key,
             deadline,
             &FsRecordPrune {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: environment,
                 expired_snapshot_ids: Vec::new(),
             },
@@ -1130,7 +1128,6 @@ async fn retention_ahead_of_a_start_and_mkdir_does_not_wait_for_a_background_rec
             &SerialKey::Environment(environment),
             deadline,
             &FsRecord {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: environment,
                 snapshot_id: new_id(),
                 directory: "a".into(),
@@ -1148,7 +1145,6 @@ async fn retention_ahead_of_a_start_and_mkdir_does_not_wait_for_a_background_rec
             &SerialKey::Environment(environment),
             deadline,
             &FsMkdir {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: environment,
                 path: "a/new-folder".into(),
             },

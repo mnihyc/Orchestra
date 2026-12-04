@@ -171,7 +171,7 @@ export function useGlobalCommands(): void {
   const me = useQuery(meQuery).data;
   const mode = useAdminMode();
   const { setMode, changing: changingMode } = useAdminModeWrite();
-  const heading = useCurrentHeading(true, ({ nodeId, path }) => ({ nodeId, path }));
+  const heading = useCurrentHeading();
   const context = useTreeNode(heading?.nodeId);
   const { path } = useNodePath(heading?.nodeId);
   const startAt = (heading?.path ?? path).findLast((part) => part.kind === 'topic' || part.kind === 'project')?.id ?? null;
@@ -413,7 +413,7 @@ export function useFinderTreeFeed(rootOrg: string | null): void {
 /** Stands once in the shell: registers the commands that hold everywhere and those of the place in view. */
 export function ShellCommands() {
   useGlobalCommands();
-  const heading = useCurrentHeading(true, ({ nodeId, path }) => ({ nodeId, path }));
+  const heading = useCurrentHeading();
   const nodeId = heading?.nodeId;
   const { path } = useNodePath(nodeId);
   const root = (heading?.path ?? path)[0];

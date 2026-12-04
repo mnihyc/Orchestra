@@ -175,9 +175,7 @@ pub fn widest_sandbox(
     sandbox_ceiling(environment, template).0
 }
 
-/// One truthful capability/ceiling comparison for turn admission and resource readiness. `agent_reason` is the
-/// program's own sentence on why its sandbox enforces no more where it runs ([`AgentDescriptor::sandbox_reason`]),
-/// the reason of a turn on its own tools, as an executor's report is the reason of a turn on that executor's.
+/// One truthful capability/ceiling comparison for turn admission and resource readiness.
 pub fn sandbox_readiness(
     requested: SandboxMode,
     agent_modes: Option<&[SandboxMode]>,
@@ -185,7 +183,6 @@ pub fn sandbox_readiness(
     machine: &orch_db::queries::environment_facts::EnvironmentMachine,
     template: Option<&Json>,
     executor: Option<&str>,
-    agent_reason: Option<&str>,
 ) -> orch_api_contract::environment::SandboxReadiness {
     let (widest, source, machine_limit, template_limit) = sandbox_ceiling(machine, template);
     let (enforceable, reason) = if let Some(kind) = executor {
@@ -224,10 +221,7 @@ pub fn sandbox_readiness(
             ),
         }
     } else {
-        (
-            agent_modes.unwrap_or_default().to_vec(),
-            agent_reason.map(str::to_owned),
-        )
+        (agent_modes.unwrap_or_default().to_vec(), None)
     };
     let usable: Vec<_> = enforceable
         .iter()
@@ -352,10 +346,6 @@ pub fn is_sandbox_refusal(detail: &str) -> bool {
 pub const APPROVAL_NOT_ALLOWED: &str = "This approval mode is not allowed here";
 /// The selected adapter cannot use the requested approval mode.
 pub const APPROVAL_UNSUPPORTED: &str = "This approval mode is not supported by this agent";
-pub const AUTO_NOT_PROVEN: &str = "Auto: Not proven on this machine yet.";
-pub const AUTO_CHECK_NEEDS_HOST: &str = "No build host is online to run the Auto approval check.";
-pub const AUTO_CHECK_FAILED: &str = "Auto: Failed its check on this machine.";
-pub const AUTO_CHECK_UNAVAILABLE: &str = "Auto: No Auto check is available for this program.";
 /// No supported sandbox fits all the current ceilings.
 pub const SANDBOX_UNSUPPORTED: &str =
     "The requested tool access is not available with this agent and environment";
@@ -367,23 +357,6 @@ pub fn unsupported_approval_detail(mode: ApprovalMode) -> String {
         "Approval mode “{}” is not supported by this agent",
         approval_mode_name(mode)
     )
-}
-
-/// The same current proof reason used by the dim native choice.
-#[must_use]
-pub fn unavailable_approval_detail(mode: ApprovalMode, descriptor: &AgentDescriptor) -> String {
-    use orch_agent_contract::descriptor::AutoApprovalState as State;
-    if mode == ApprovalMode::Auto {
-        return match descriptor.approval_auto.as_ref().map(|proof| proof.state) {
-            Some(State::NeedsHost) => AUTO_CHECK_NEEDS_HOST,
-            Some(State::Failed) => AUTO_CHECK_FAILED,
-            Some(State::Unavailable) => AUTO_CHECK_UNAVAILABLE,
-            Some(State::Passed) => return unsupported_approval_detail(mode),
-            Some(State::NotProven) | None => AUTO_NOT_PROVEN,
-        }
-        .to_owned();
-    }
-    unsupported_approval_detail(mode)
 }
 
 /// Names the requested mode while preserving its catalogued policy explanation.
@@ -407,24 +380,17 @@ fn approval_mode_name(mode: ApprovalMode) -> &'static str {
 /// Recognizes only complete product explanations for approval-mode recovery.
 #[must_use]
 pub fn is_approval_mode_refusal(detail: &str) -> bool {
-    matches!(
-        detail,
-        APPROVAL_NOT_ALLOWED
-            | APPROVAL_UNSUPPORTED
-            | AUTO_NOT_PROVEN
-            | AUTO_CHECK_NEEDS_HOST
-            | AUTO_CHECK_FAILED
-            | AUTO_CHECK_UNAVAILABLE
-    ) || detail
-        .strip_prefix("Approval mode “")
-        .and_then(|named| named.split_once("” "))
-        .is_some_and(|(mode, reason)| {
-            matches!(mode, "Ask" | "On request" | "Auto" | "Bypass")
-                && matches!(
-                    reason,
-                    "is not supported by this agent" | "is not allowed here"
-                )
-        })
+    matches!(detail, APPROVAL_NOT_ALLOWED | APPROVAL_UNSUPPORTED)
+        || detail
+            .strip_prefix("Approval mode “")
+            .and_then(|named| named.split_once("” "))
+            .is_some_and(|(mode, reason)| {
+                matches!(mode, "Ask" | "On request" | "Auto" | "Bypass")
+                    && matches!(
+                        reason,
+                        "is not supported by this agent" | "is not allowed here"
+                    )
+            })
 }
 
 /// How the harness is confined for a turn: the approval mode and the sandbox
@@ -442,7 +408,7 @@ pub fn confinement(
         return Err(APPROVAL_NOT_ALLOWED.into());
     }
     if !descriptor.approval_modes.contains(&mode) {
-        return Err(unavailable_approval_detail(mode, descriptor));
+        return Err(APPROVAL_UNSUPPORTED.into());
     }
     let report = sandbox_readiness(
         settings.sandbox_mode,
@@ -451,7 +417,6 @@ pub fn confinement(
         machine,
         template,
         executor,
-        descriptor.sandbox_reason.as_deref(),
     );
     // Pre-flight must let an unmade/detached environment start and probe its tools. This
     // provisional comparison does not start a turn: session admission repeats it with the
@@ -544,7 +509,6 @@ pub struct StartSnapshot {
     pub authors: i64,
     /// The tools of the `orch` server the session is opened with.
     pub tools: Vec<orch_agent_contract::events::OrchTool>,
-    pub orch_tools_offer: crate::tools::catalogue::AcceptedOrchTools,
     /// What the environment has and can be given, where capabilities apply to it.
     pub capabilities: Option<instructions::CapabilityLine>,
     /// What it runs on and under, with the limits that touch what it has or can be given.
@@ -893,8 +857,7 @@ pub async fn standing_of(
             | SourceScope::System
             | SourceScope::EnvironmentOwn
             | SourceScope::ProviderOwn
-            | SourceScope::HostOwn
-            | SourceScope::PoolOwn => continue,
+            | SourceScope::HostOwn => continue,
         };
         let name = match (kind, part.node) {
             (Some(_), Some(node)) => threads::node_name(conn, node).await?.unwrap_or_default(),
@@ -1106,7 +1069,6 @@ pub fn session_open_body_importing(
         _ => serde_json::Map::new(),
     };
     Ok(link::SessionOpen {
-        program_work: None,
         output_capture_bytes: snapshot.settings.output_capture_bytes,
         native_model: snapshot.native_model.clone(),
         transport_only: false,
@@ -1161,22 +1123,14 @@ pub fn session_open_body_importing(
         // Diagnostics are kept for as long as `diagnostics.retention_days` says (`raw_events`).
         raw_events: true,
         raw_after: 0,
-        // Program model steps request their declared tool-free session on every open.
-        side_reading: if snapshot
-            .native_model
+        // A side thread reads by the mechanism chosen when it was made; the adapter enforces it at every open
+        // and resume, or refuses the session.
+        side_reading: snapshot
+            .thread
+            .side_reading
             .as_deref()
-            .map(|model| model.program_output())
-            .transpose()
-            .map_err(EngineError::unreadable)?
-            .flatten()
-            .is_some()
-        {
-            Some(link::SideReading::NoTools)
-        } else {
-            crate::tools::side_reading(&snapshot.thread)
-                .map(|reading| convert(&reading))
-                .transpose()?
-        },
+            .map(|word| convert(&Json::String(word.to_owned())))
+            .transpose()?,
         // The environment's answer about the workspace's own harness configuration: without one, an adapter that
         // finds such a configuration refuses, and the people who manage the environment are asked.
         workspace_configuration: snapshot.workspace_configuration.clone(),
@@ -1401,9 +1355,7 @@ impl Engine {
         ) else {
             return Ok(StartLoad::Unstartable(turn.id));
         };
-        let Some(descriptor) =
-            harnesses::descriptor_for_thread(conn, &agent, &provider, &thread).await?
-        else {
+        let Some(descriptor) = harnesses::descriptor_of(&agent)? else {
             return Ok(StartLoad::Unstartable(turn.id));
         };
         let settings = crate::resolved::load(conn, thread_id).await?;
@@ -1467,7 +1419,7 @@ impl Engine {
         let path = binding::selected_path(&arrangement, &provider, &agent);
         if crate::approval_review::reviewer_allowed_for(
             approval,
-            Some(&descriptor),
+            harnesses::descriptor_of(&agent)?.as_ref(),
             &available_models,
             path,
             &turn.model,
@@ -1523,8 +1475,8 @@ impl Engine {
             agent: agent.id,
             machine: machine_id,
         };
-        let (tools, orch_tools_offer) = self
-            .offered_tools_with_facts(
+        let tools = self
+            .offered_tools_for_session(
                 conn,
                 &thread,
                 descriptor.capabilities.orch_tools == OrchToolsSupport::Mcp,
@@ -1594,7 +1546,6 @@ impl Engine {
             author_name,
             authors,
             tools,
-            orch_tools_offer,
             capabilities,
             isolation,
             mounts,
@@ -1604,21 +1555,9 @@ impl Engine {
             unnamed_before,
             context_sent,
         };
-        // A delegated input reopens its source while projecting its model. Keep the source
-        // and caller checks together, and release them before issuing any native command.
-        snapshot.native_model = if !orch_db::queries::transaction_guard::in_transaction(conn)
-            && crate::tools::capability_service::delegation::ParentLink::of_input(&snapshot.input)?
-                .is_some()
-        {
-            let mut tx = sqlx::Connection::begin(conn)
-                .await
-                .map_err(orch_db::DbError::from)?;
-            let model = Box::pin(self.preview_turn_model(&mut tx, &mut snapshot)).await?;
-            tx.commit().await.map_err(orch_db::DbError::from)?;
-            model
-        } else {
-            Box::pin(self.preview_turn_model(conn, &mut snapshot)).await?
-        };
+        let allowed = Box::pin(self.native_model_use_preview(conn, &snapshot)).await?;
+        snapshot.native_model =
+            Box::pin(self.capture_native_model(conn, &snapshot, allowed)).await?;
         Ok(StartLoad::Ready(Box::new(snapshot)))
     }
 }
@@ -1696,7 +1635,6 @@ mod tests {
             &machine,
             None,
             Some("orch-exec"),
-            None,
         );
         assert!(ready.ready);
         assert_eq!(ready.widest, SandboxMode::Open);
@@ -1710,7 +1648,6 @@ mod tests {
             &machine,
             None,
             Some("orch-exec"),
-            None,
         );
         let words = sandbox_explanation("world-box", &denied);
         assert!(!denied.ready);
@@ -1728,7 +1665,6 @@ mod tests {
             &machine,
             Some(&json!({"sandbox":{"max":"read_only"}})),
             Some("orch-exec"),
-            None,
         );
         assert!(!template.ready);
         assert_eq!(template.source, Source::Template);
@@ -1740,7 +1676,6 @@ mod tests {
             &machine,
             Some(&json!({})),
             Some("orch-exec"),
-            None,
         );
         assert!(!cautious.ready);
         assert_eq!(cautious.source, Source::Default);
@@ -1751,7 +1686,6 @@ mod tests {
             &machine,
             None,
             Some("orch-exec"),
-            None,
         );
         assert!(!requested.ready);
         assert!(sandbox_explanation("world-box", &requested).contains("place's Sandbox setting"));
@@ -1762,7 +1696,6 @@ mod tests {
             &machine,
             None,
             Some("orch-exec"),
-            None,
         );
         assert!(!unknown.ready);
         assert!(unknown.enforceable.is_empty());
@@ -1775,65 +1708,11 @@ mod tests {
             &machine,
             None,
             Some("orch-exec"),
-            None,
         );
         assert!(!default.ready);
         assert_eq!(default.source, Source::Default);
         assert_eq!(default.widest, SandboxMode::Workspace);
         assert!(default.template_limit.is_none());
-    }
-
-    #[test]
-    fn a_programs_own_reason_explains_a_workspace_it_cannot_enforce_where_it_runs() {
-        // Claude Code on a machine without bubblewrap and socat declares Open alone, with why: the turn is refused
-        // at once, before anything starts, in the program's words and with the way on.
-        let machine = orch_db::queries::environment_facts::EnvironmentMachine {
-            machine_id: Some(new_id()),
-            descriptor: Some(json!({"confinement":"none","lifecycle":"attach"})),
-            policy: Some(json!({"agent.max_sandbox":"open"})),
-        };
-        let reason = "Claude Code's sandbox needs bubblewrap (bwrap) and socat, which are not installed on this machine.";
-        let refused = sandbox_readiness(
-            SandboxMode::Workspace,
-            Some(&[SandboxMode::Open]),
-            &json!({}),
-            &machine,
-            None,
-            None,
-            Some(reason),
-        );
-        assert!(!refused.ready);
-        assert_eq!(refused.enforceable, [SandboxMode::Open]);
-        assert_eq!(refused.reason.as_deref(), Some(reason));
-        let words = sandbox_explanation("Lab workspace", &refused);
-        assert!(words.starts_with("Sandbox: Lab workspace: "), "{words}");
-        assert!(words.contains(reason), "{words}");
-        assert!(
-            words.contains("Allow Full access in this place's Sandbox setting."),
-            "{words}"
-        );
-        assert!(is_sandbox_refusal(&words));
-        // Where its sandbox starts, the same choice is ready, and an executor's report keeps its own reason.
-        let ready = sandbox_readiness(
-            SandboxMode::Workspace,
-            Some(&[SandboxMode::Workspace, SandboxMode::Open]),
-            &json!({}),
-            &machine,
-            None,
-            None,
-            None,
-        );
-        assert!(ready.ready && ready.reason.is_none());
-        let through = sandbox_readiness(
-            SandboxMode::Open,
-            Some(&[SandboxMode::Open]),
-            &json!({"executors":[{"kind":"orch-exec","available":true,"sandbox_modes":["open"],"reason":"Executor words."}]}),
-            &machine,
-            None,
-            Some("orch-exec"),
-            Some(reason),
-        );
-        assert_eq!(through.reason.as_deref(), Some("Executor words."));
     }
 
     #[test]

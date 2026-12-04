@@ -53,15 +53,14 @@ fn largest(kind: CommandKind) -> Largest {
         | K::ProcResumeOwned
         | K::WatchSet
         | K::NodeRuntimeStart
+        | K::NodeRuntimeStop
         | K::NodeKeepEstimate
         | K::PortClose => Largest::ByType,
         K::MachineProbe
         | K::MachineUpdateNow
-        | K::NodeServerUpdate
         | K::MachinePolicySet
         | K::MachinePrograms
         | K::MachineRolesSet
-        | K::MachineGatewaySet
         | K::UnitAfterUp
         | K::PtyOpen
         | K::ScreenLook
@@ -96,7 +95,6 @@ fn largest(kind: CommandKind) -> Largest {
         | K::FsSnapshot
         | K::FsMeasure
         | K::FsMaterialize
-        | K::FsMaterializeIfAbsent
         | K::GitPrepare
         | K::GitPrepareCleanup
         | K::GitWorktree
@@ -134,21 +132,7 @@ fn largest(kind: CommandKind) -> Largest {
         | K::NodeSkillFetch
         | K::HostPorts
         | K::PortPublish => Largest::Checked,
-        K::NodeRuntimeStop => Largest::Paged(
-            "an absent runtime reports each original opening it has confirmed closed; their identities can span transport parts",
-        ),
-        K::PtyStatus
-        | K::FsRecordPrune
-        | K::NodeKeptSweep
-        | K::ProviderRelay
-        | K::FsRelayDescribe
-        | K::FsRelaySend
-        | K::FsRelayPrepare
-        | K::FsRelayReceive
-        | K::FsRelayVerify
-        | K::FsRelayCommit
-        | K::FsRelayAbort
-        | K::FsRelayArchiveRead => Largest::Checked,
+        K::PtyStatus | K::FsRecordPrune | K::NodeKeptSweep => Largest::Checked,
         K::AgentStart
         | K::SessionOpen
         | K::SessionPrefixOpen
@@ -164,7 +148,6 @@ fn largest(kind: CommandKind) -> Largest {
         | K::McpRestart
         | K::McpImport
         | K::NodeRuntimeCreate
-        | K::NodeProgramAdmit
         | K::NodeRuntimeRemove
         | K::NodeNetworkApply
         | K::NodeMountsApply
@@ -209,9 +192,6 @@ fn largest(kind: CommandKind) -> Largest {
         ),
         K::ProviderEmbed => Largest::Paged(
             "the answer holds one vector, about sixteen kilobytes for three thousand numbers, for each text of a batch: a batch of some one thousand texts passes the default",
-        ),
-        K::MachineDirectoryList => Largest::Paged(
-            "one directory level keeps its captured count/byte window; native continuation and transport parts preserve larger configured pages",
         ),
         K::FsList => Largest::Paged(
             "directory metadata keeps its serialized byte window and retained cursor; transport parts carry the logical command and result when required",
@@ -273,10 +253,6 @@ fn every_growing_kind_is_checked_at_the_exact_serialized_byte_boundary() {
         // Cmd accepts neutral JSON until the catalogue decodes it; transport admission must
         // account for every byte even if a body is later refused for a different reason.
         let request = Frame::Cmd(Cmd {
-            native_target: None,
-            authority_until: None,
-            native_members: None,
-            native_revision: None,
             id: new_id(),
             kind: kind.as_str().into(),
             key: None,
@@ -322,7 +298,6 @@ fn every_kind_has_an_executable_carriage_decision_and_the_paged_kinds_are_named(
     assert_eq!(
         paged,
         [
-            "machine.directory.list",
             "agent.discover_sessions",
             "agent.history.manage",
             "agent.history.home_cleanup",
@@ -339,7 +314,6 @@ fn every_kind_has_an_executable_carriage_decision_and_the_paged_kinds_are_named(
             "fs.restore.plan",
             "workspace.observe",
             "proc.list",
-            "node.runtime.stop",
             "node.resources.list",
         ]
     );
@@ -458,7 +432,6 @@ fn fixed_paged_side(kind: CommandKind, answer: bool) -> Option<String> {
         (K::AgentDiscoverSessions, false) => "AgentDiscoverSessions",
         (K::AgentHistoryHomeCleanup, false) => "AgentHistoryHomeCleanup",
         (K::ProcList, false) => "ProcList",
-        (K::NodeRuntimeStop, false) => "NodeRuntimeStop",
         (K::NodeResourcesList, false) => "NodeResourcesList",
         (K::OrchToolResult, true) => "Empty",
         _ => return None,

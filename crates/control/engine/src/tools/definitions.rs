@@ -229,7 +229,7 @@ const fn title_of(tool: OrchTool) -> &'static str {
 /// stays; managing removes or moves a document, though it can be brought back; the two that send add; a grant
 /// recreates the environment and stops what runs in it; asking to open a port again gives the same opening, and
 /// closing one takes people's way in away, once.
-pub(crate) const fn hints_of(tool: OrchTool) -> Hints {
+const fn hints_of(tool: OrchTool) -> Hints {
     const READS: Hints = Hints {
         read_only: true,
         destructive: None,
@@ -1429,7 +1429,6 @@ pub struct Refusal {
     pub code: Code,
     /// What to do instead, in a sentence or two.
     pub message: String,
-    pub rate_limit: Option<Box<orch_api_contract::threads::ToolRateLimit>>,
 }
 
 impl Refusal {
@@ -1439,7 +1438,6 @@ impl Refusal {
         Self {
             code,
             message: message.into(),
-            rate_limit: None,
         }
     }
 
@@ -1696,12 +1694,6 @@ const RATE_WINDOW: Duration = Duration::seconds(60);
 const WINDOWS_SWEPT_ABOVE: usize = 1_024;
 
 impl CallRate {
-    /// The unit window used by the per-minute setting and its recorded refusals.
-    #[must_use]
-    pub fn period_secs() -> u64 {
-        u64::try_from(RATE_WINDOW.num_seconds()).unwrap_or_default()
-    }
-
     /// Counts a call of `thread` made at `now`, or says how many seconds to wait before one would be counted.
     /// A call that is asked again under the same `call_ref` is the same call and counts once.
     pub fn admit(

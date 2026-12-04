@@ -96,7 +96,7 @@ pub(super) fn first_link(value: &Json) -> Option<String> {
 }
 
 pub(super) async fn refresh(
-    origin: &Arc<tools::ReadOrigin>,
+    host: &Host,
     row: &rows::ToolWitness,
 ) -> Result<Option<Json>, EngineError> {
     let trace = row
@@ -106,9 +106,9 @@ pub(super) async fn refresh(
         .map(|trace| serde_json::from_value::<tools::Trace>(trace.clone()))
         .transpose()?;
     Ok(match (trace, row.name.as_deref(), row.arguments.as_ref()) {
-        (Some(trace), _, _) => tools::refresh(origin, &trace).await.ok(),
+        (Some(trace), _, _) => tools::refresh(&host.origin, &trace).await.ok(),
         (None, Some(name @ ("docs" | "find_operation")), Some(arguments)) => {
-            tools::execute(origin, name, arguments)
+            tools::execute(&host.origin, name, arguments)
                 .await
                 .ok()
                 .map(|(value, _)| value)
@@ -121,11 +121,7 @@ fn hash(content: &str, error: bool) -> Result<Hash, EngineError> {
     Ok(Hash::of(&serde_json::to_vec(&(content, error))?))
 }
 
-async fn current(
-    host: &Host,
-    origin: &Arc<tools::ReadOrigin>,
-    sources: &[Source],
-) -> Result<bool, EngineError> {
+async fn current(host: &Host, sources: &[Source]) -> Result<bool, EngineError> {
     let mut conn = host.origin.source.app.db.acquire().await?;
     let ids: Vec<_> = sources.iter().map(|source| source.id).collect();
     let mut witnesses = HashMap::new();
@@ -148,7 +144,7 @@ async fn current(
             .and_then(Option::as_ref)
             .filter(|row| row.call_id.as_deref() == Some(source.call.as_str()));
         let value = match row {
-            Some(row) => refresh(origin, row).await?,
+            Some(row) => refresh(host, row).await?,
             None => None,
         };
         let (text, error) = match &value {
@@ -165,16 +161,12 @@ async fn current(
 fn reusable(host: &Host, item: &threads::ItemRow) -> bool {
     item.payload.get("ask_origin").is_some_and(|origin| {
         origin
-            .get("backend")
-            .and_then(|raw| {
-                serde_json::from_value::<orch_provider_contract::capabilities::BackendRef>(
-                    raw.clone(),
-                )
-                .ok()
-            })
-            .as_ref()
-            == Some(&host.model.backend)
-            && origin.get("protocol").and_then(Json::as_str) == host.protocol.as_deref()
+            .get("provider")
+            .and_then(Json::as_str)
+            .and_then(|id| id.parse::<Id>().ok())
+            == Some(host.model.provider_id)
+            && origin.get("model").and_then(Json::as_str) == Some(host.model.model.as_str())
+            && origin.get("protocol").and_then(Json::as_str) == Some(host.protocol.as_str())
             && origin
                 .get("person")
                 .and_then(Json::as_str)
@@ -197,23 +189,17 @@ fn has_opaque_tools(message: &GenerationMessage) -> bool {
 }
 
 /// Two hundred is a page size, never a history window. Pin one selected lineage.
-pub(super) async fn load(
-    host: &Host,
-    origin: &Arc<tools::ReadOrigin>,
-) -> Result<History, EngineError> {
+pub(super) async fn load(host: &Host) -> Result<History, EngineError> {
     let mut conn = host.origin.source.app.db.acquire().await?;
     let view = threads::thread(&mut conn, host.thread)
         .await?
         .ok_or_else(|| failed("Ask was deleted"))?
         .active_continuation_id;
-    drop(conn);
     let mut pages = Vec::new();
     let mut before = None;
     let mut summary: Option<(api::AskSummary, String, Vec<Source>)> = None;
     loop {
-        let mut conn = host.origin.source.app.db.acquire().await?;
         let page = rows::items_in_view(&mut conn, host.thread, view, before, false, 200).await?;
-        drop(conn);
         if page.is_empty() {
             break;
         }
@@ -244,7 +230,7 @@ pub(super) async fn load(
                 };
                 let metadata: api::AskSummary = serde_json::from_value(metadata.clone())?;
                 let sources: Vec<Source> = serde_json::from_value(sources.clone())?;
-                if !current(host, origin, &sources).await? {
+                if !current(host, &sources).await? {
                     continue;
                 }
                 let text = item
@@ -268,6 +254,7 @@ pub(super) async fn load(
             break;
         }
     }
+    drop(conn);
     let mut history = History {
         view,
         messages: vec![],

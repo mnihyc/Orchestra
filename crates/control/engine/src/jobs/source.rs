@@ -6,7 +6,7 @@ use orch_access_contract::decisions::ObjectRef;
 use orch_access_contract::permissions::{ObjectKind, Permission};
 use orch_api_contract::nodes::{JobRef, JobState};
 use orch_api_contract::source::{
-    RepositorySource, SourceDestination, SourceInfo, SourceKind, SourceState, WorkspaceFileEdit,
+    RepositorySource, SourceDestination, SourceInfo, SourceKind, SourceState,
 };
 use orch_authz::{Caller, CapturedOperation, Policy, Principal, TokenGrant};
 use orch_db::queries::jobs::{JobRow, NewJob, kind};
@@ -27,24 +27,19 @@ use crate::{Engine, EngineError, commands::Outgoing, unit::Unit};
 
 pub mod operation;
 pub mod publication_authority;
-pub(crate) mod workspace_files;
 
 /// The ordering is shared by the API and automatic first-input preparation.
-pub const PHASES: [Phase; 5] = [
+pub const PHASES: [Phase; 4] = [
     Phase {
         name: "validate",
         weight: 5,
     },
     Phase {
         name: "apply",
-        weight: 80,
+        weight: 85,
     },
     Phase {
         name: "verify",
-        weight: 5,
-    },
-    Phase {
-        name: "files",
         weight: 5,
     },
     Phase {
@@ -58,7 +53,6 @@ pub const PHASES: [Phase; 5] = [
 pub fn reference(row: &JobRow) -> JobRef {
     let (progress, _) = super::runner::read_progress(row);
     JobRef {
-        clone: None,
         id: row.id,
         kind: row.kind.clone(),
         state: match row.state.as_str() {
@@ -71,44 +65,6 @@ pub fn reference(row: &JobRow) -> JobRef {
         phase: progress.phase,
         percent: progress.percent,
     }
-}
-
-/// Clone counters are hydrated for the thread projection only. The shared compact job
-/// reference used by feeds and stored receipts always retains its ordinary progress cut.
-pub(crate) fn thread_job(row: &JobRow) -> JobRef {
-    let mut job = reference(row);
-    let cloning = (row.is_open()
-        && row
-            .plan
-            .pointer("/active_command/kind")
-            .and_then(Json::as_str)
-            == Some("git.prepare"))
-        || row.error.as_ref().and_then(|error| error["code"].as_str()) == Some("clone_stalled");
-    if cloning && let Some(idle_seconds) = row.plan["clone_idle_seconds"].as_u64() {
-        let (progress, _) = super::runner::read_progress(row);
-        job.clone = Some(orch_api_contract::nodes::CloneProgress {
-            bytes: progress.bytes_done,
-            objects: progress.files_done,
-            idle_seconds,
-        });
-    }
-    job
-}
-
-/// Thread readers get the same transfer figures as the file job's ordinary reader.
-#[must_use]
-pub fn visible_source(
-    mut source: Option<SourceInfo>,
-    environment_permissions: &[String],
-) -> Option<SourceInfo> {
-    if !environment_permissions
-        .iter()
-        .any(|permission| permission == "files.view")
-        && let Some(job) = source.as_mut().and_then(|source| source.job.as_mut())
-    {
-        job.clone = None;
-    }
-    source
 }
 
 /// Makes a new-request link for known forges from a safe remote; it calls no forge service.
@@ -257,16 +213,6 @@ pub fn preparation_pending(
     worktree || (prepare.unwrap_or(true) && (repository || !running || prepare == Some(true)))
 }
 
-/// The source and one-shot file choices saved together by thread creation.
-pub struct CreationChoice<'a> {
-    /// Whether the selected repository is prepared.
-    pub prepare: Option<bool>,
-    /// An explicitly chosen worktree of that source.
-    pub worktree: Option<&'a orch_api_contract::source::WorktreeChoice>,
-    /// Conditional file edits to apply before the first input.
-    pub workspace_edits: &'a [WorkspaceFileEdit],
-}
-
 /// Stores the creation choice before its first input, without contacting a machine.
 pub async fn freeze(
     unit: &mut Unit<'_>,
@@ -274,22 +220,13 @@ pub async fn freeze(
     thread: Id,
     environment: Id,
     directory: &str,
-    choice: CreationChoice<'_>,
+    prepare: Option<bool>,
+    worktree: Option<&orch_api_contract::source::WorktreeChoice>,
 ) -> Result<(), EngineError> {
-    let CreationChoice {
-        prepare,
-        worktree,
-        workspace_edits,
-    } = choice;
-    workspace_files::validate(workspace_edits).map_err(EngineError::unreadable)?;
     let env = environments::thread_engine::environment(&mut *unit.conn, environment)
         .await?
         .ok_or_else(|| EngineError::unreadable("the source environment disappeared"))?;
-    let frozen = if prepare == Some(false) && worktree.is_none() {
-        RepositorySource::default()
-    } else {
-        resolved(&mut *unit.conn, thread).await?
-    };
+    let frozen = resolved(&mut *unit.conn, thread).await?;
     let preparing = preparation_pending(
         prepare,
         worktree.is_some(),
@@ -308,7 +245,7 @@ pub async fn freeze(
         repository_url: preparing.then(|| frozen.repository_url.clone()).flatten(),
         branch: preparing.then(|| frozen.branch.clone()).flatten(),
         head: None,
-        state: if preparing || !workspace_edits.is_empty() {
+        state: if preparing {
             SourceState::Pending
         } else {
             SourceState::Ready
@@ -345,9 +282,6 @@ pub async fn freeze(
         )
     }) {
         value["creator_environment_generation"] = json!(env.generation);
-    }
-    if !workspace_edits.is_empty() {
-        value["workspace_edits"] = json!(workspace_edits);
     }
     source::set_source(&mut *unit.conn, thread, &value, seq).await?;
     Ok(())
@@ -447,12 +381,6 @@ impl Engine {
                 .and_then(|value| serde_json::from_value(value).ok()),
             creator_origin: creator_origin(frozen)?,
             scheduled_input: scheduled_input(frozen)?,
-            workspace_edits: staged_edits(frozen)?,
-            prepared_source: frozen
-                .get("prepared_source")
-                .cloned()
-                .map(serde_json::from_value)
-                .transpose()?,
             action,
         };
         begin(&mut tx, plan, self.inner.clock.now())
@@ -478,37 +406,7 @@ pub struct Plan {
     /// Actual accepted scheduled input; its stored authority retains every independent origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled_input: Option<Id>,
-    /// The accepted one-shot file edits, never inserted into model instructions.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub workspace_edits: Vec<WorkspaceFileEdit>,
-    /// Source work already completed by first environment activation; file edits follow init.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prepared_source: Option<SourceInfo>,
     pub action: Action,
-}
-
-pub fn staged_edits(value: &Json) -> Result<Vec<WorkspaceFileEdit>, EngineError> {
-    value
-        .get("workspace_edits")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .map(|value| value.unwrap_or_default())
-        .map_err(Into::into)
-}
-
-pub fn validate_workspace_edits(edits: &[WorkspaceFileEdit]) -> Result<(), &'static str> {
-    workspace_files::validate(edits)
-}
-
-pub fn workspace_edit_revision(
-    thread: &threads::ThreadRow,
-    generation: i32,
-    edits: &[WorkspaceFileEdit],
-) -> Result<orch_types::Hash, EngineError> {
-    crate::jobs::command_identity::hash(
-        &json!({"thread":thread.node_id,"environment":thread.environment_id,"generation":generation,"directory":thread.workspace_dir,"source":thread.source.as_ref().and_then(|value|value.get("source")),"worktree":thread.source.as_ref().and_then(|value|value.get("worktree")),"edits":edits}),
-    )
 }
 
 // An absent historical origin keeps its existing path. A present invalid origin never becomes
@@ -537,16 +435,6 @@ fn with_creator_origin(
     input: Option<Id>,
     previous: Option<&Json>,
 ) -> Json {
-    for field in ["workspace_edits", "prepared_source"] {
-        if value.get(field).is_none()
-            && let Some(saved) = value
-                .get("native_plan")
-                .and_then(|plan| plan.get(field))
-                .cloned()
-        {
-            value[field] = saved;
-        }
-    }
     if let Some(origin) = origin {
         value["creator_origin"] = json!(origin);
     }
@@ -625,32 +513,6 @@ pub async fn begin(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<JobRow, MakeError> {
     begin_before(conn, plan, now, || Ok(())).await
-}
-
-/// Publish the new attempt and retire the failure it replaces under the same thread lock.
-async fn set_preparing_source(
-    conn: &mut Conn,
-    thread: &threads::ThreadRow,
-    next: &Json,
-    seq: orch_types::Seq,
-) -> Result<(), orch_db::DbError> {
-    use threads::thread_state;
-
-    source::set_source(conn, thread.node_id, next, seq).await?;
-    if thread.state == thread_state::BLOCKED
-        && thread.blocked_reason.as_deref() == Some("source_failed")
-    {
-        // Ordinary preflight decides whether a waiting input can enter preparation, including any Stop hold.
-        threads::set_state(
-            conn,
-            thread.node_id,
-            &[thread_state::BLOCKED],
-            &threads::StateChange::plain(thread_state::IDLE),
-            seq,
-        )
-        .await?;
-    }
-    Ok(())
 }
 
 /// The same native writer with a live cut after its complete native preparation and before INSERT.
@@ -782,7 +644,7 @@ pub async fn begin_before(
             .stamp(thread)
             .await
             .map_err(|error| orch_db::DbError::Other(sqlx::Error::Decode(error.into())))?;
-        set_preparing_source(&mut *unit.conn, &row, &with_creator_origin(json!({ "info": info, "source": frozen, "prepare": true,
+        source::set_source(&mut *unit.conn, row.node_id, &with_creator_origin(json!({ "info": info, "source": frozen, "prepare": true,
             "caller": plan.caller, "token": plan.token, "credential_home": row.topic_id, "native_plan": plan }), plan.creator_origin.as_ref(), plan.scheduled_input, row.source.as_ref()), seq).await?;
         unit.finish()
             .await
@@ -815,9 +677,9 @@ pub async fn begin_before(
             .stamp(thread)
             .await
             .map_err(|error| orch_db::DbError::Other(sqlx::Error::Decode(error.into())))?;
-        set_preparing_source(
+        source::set_source(
             &mut *unit.conn,
-            &row,
+            thread,
             &with_creator_origin(
                 json!({ "info": info, "source": frozen, "prepare": true, "worktree": body.choice,
             "caller": plan.caller, "token": plan.token, "native_plan": plan }),
@@ -920,15 +782,6 @@ pub(crate) async fn load_principal(
     token: Option<Id>,
 ) -> Result<Principal, Stop> {
     let row = job.row().await?;
-    if row.kind == orch_db::queries::jobs::kind::ENVIRONMENT_RESTART
-        && !crate::jobs::lifecycle_commands::environment::owns_recipe(&row)?
-    {
-        return Err(Failure::new(
-            "access.denied",
-            "The original restart operation source is unavailable.",
-        )
-        .into());
-    }
     if crate::jobs::lifecycle_commands::environment::present(&row) {
         let checked = crate::jobs::lifecycle_commands::environment::principal(
             conn,
@@ -1012,14 +865,13 @@ pub async fn check(job: &Job, plan: &Plan) -> Result<(), Stop> {
 }
 
 fn requires_write(plan: &Plan) -> bool {
-    !plan.workspace_edits.is_empty()
-        || !matches!(
-            plan.action,
-            Action::Prepare {
-                destination: SourceDestination::MissingDirectory,
-                ..
-            }
-        )
+    !matches!(
+        plan.action,
+        Action::Prepare {
+            destination: SourceDestination::MissingDirectory,
+            ..
+        }
+    )
 }
 
 // The initial files run before running publication. Only that provisioning job can use its
@@ -1411,9 +1263,6 @@ pub async fn creator_command_authorized(
         // evidence cannot be lent to an older, still unacknowledged command.
         return Ok(false);
     }
-    if matches!(kind, "fs.write" | "git.prepare") && native.get("body") != Some(body) {
-        return Ok(false);
-    }
     let plan: Plan = serde_json::from_value(native.get("plan").cloned().unwrap_or(Json::Null))?;
     if plan.creator_origin.is_none() && plan.scheduled_input.is_none() {
         return Ok(false);
@@ -1594,9 +1443,6 @@ pub async fn creator_command_current_callers(
 }
 
 fn creator_body(plan: &Plan, job: Id, kind: &str, body: &Json) -> Result<bool, EngineError> {
-    if kind == "fs.write" {
-        return workspace_files::command_matches(plan, job, body);
-    }
     let expected = match &plan.action {
         Action::Prepare {
             directory,
@@ -1606,13 +1452,11 @@ fn creator_body(plan: &Plan, job: Id, kind: &str, body: &Json) -> Result<bool, E
             effect_id,
         } => match kind {
             "fs.stat" => json!(FsStat {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: plan.environment,
                 mount: None,
                 path: directory.clone()
             }),
             "fs.mkdir" if !directory.is_empty() => json!(FsMkdir {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: plan.environment,
                 path: directory.clone()
             }),
@@ -1620,19 +1464,7 @@ fn creator_body(plan: &Plan, job: Id, kind: &str, body: &Json) -> Result<bool, E
                 let Some(url) = &source.repository_url else {
                     return Ok(false);
                 };
-                let work = body
-                    .get("work")
-                    .cloned()
-                    .map(serde_json::from_value::<orch_link_contract::commands::WorkReport>)
-                    .transpose()?;
-                if work
-                    .as_ref()
-                    .is_none_or(|work| work.job_id != job || work.timeout_secs == 0)
-                {
-                    return Ok(false);
-                }
                 json!(GitPrepare {
-                    work,
                     environment_id: plan.environment,
                     job_id: effect_id.unwrap_or(job),
                     directory: directory.clone(),
@@ -1686,7 +1518,6 @@ pub(crate) async fn lock_attempt_at(
         || value.get("worktree").filter(|value| !value.is_null())
             != worktree.map(|choice| json!(choice)).as_ref()
         || value.get("native_plan") != Some(&native_plan)
-        || staged_edits(value)? != plan.workspace_edits
     {
         return Ok(None);
     }
@@ -1745,7 +1576,6 @@ impl Preparing {
     /// Keep the original source recipe attached to the exact job command before the ordinary
     /// job runner records active_command and makes it visible to the durable dispatcher.
     async fn command(&self, job: &Job, command: Outgoing) -> Result<Json, Stop> {
-        let mut command = job.prepare_command(command).await?;
         if self.plan.creator_origin.is_some() || self.plan.scheduled_input.is_some() {
             check_with_write(
                 job,
@@ -1770,13 +1600,14 @@ impl Preparing {
                 &mut tx,
                 job.id(),
                 &json!({"creator_command": {
-                    "id": command.id, "plan": self.plan, "runtime": self.provisioning_runtime,"body":command.body,
+                    "id": command.id, "plan": self.plan, "runtime": self.provisioning_runtime,
                 }}),
                 job.now(),
             )
             .await?;
             tx.commit().await.map_err(orch_db::DbError::from)?;
         }
+        let mut command = job.prepare_command(command).await?;
         if let Some(origin) = &self.operation {
             let row = job.row().await?;
             let authority = operation::SourceCommand::capture(&row, origin, &command)?;
@@ -1919,11 +1750,6 @@ impl Preparing {
             )
             .await?;
         }
-        if let Some(prepared) = &self.plan.prepared_source {
-            job.remember(&json!({"file_result":prepared,"file_source_attempt":self.plan}))
-                .await?;
-            return Ok(Done::Finished);
-        }
         let mut result = match &self.plan.action {
             Action::Prepare {
                 directory,
@@ -1948,7 +1774,6 @@ impl Preparing {
                             self.plan.machine,
                             SerialKey::Environment(self.plan.environment),
                             &FsStat {
-                                access: orch_link_contract::commands::FsAccess::roots(),
                                 environment_id: self.plan.environment,
                                 mount: None,
                                 path: directory.clone(),
@@ -1986,7 +1811,6 @@ impl Preparing {
                             .into());
                         }
                         let command = GitPrepare {
-                            work: None,
                             environment_id: self.plan.environment,
                             job_id: effect,
                             directory: directory.clone(),
@@ -2029,7 +1853,6 @@ impl Preparing {
                                     self.plan.machine,
                                     SerialKey::Environment(self.plan.environment),
                                     &FsMkdir {
-                                        access: orch_link_contract::commands::FsAccess::roots(),
                                         environment_id: self.plan.environment,
                                         path: directory.clone(),
                                     },
@@ -2203,28 +2026,19 @@ impl Preparing {
                 Action::Worktree { body, .. } => Some(&body.choice),
                 _ => None,
             };
-            let wait_for_files =
-                self.provisioning_runtime.is_some() && !self.plan.workspace_edits.is_empty();
-            let prepared = info.clone();
-            if wait_for_files {
-                info.state = SourceState::Pending;
-            }
-            let mut consumed_plan = self.plan.clone();
-            if !wait_for_files {
-                consumed_plan.workspace_edits.clear();
-                consumed_plan.prepared_source = None;
-            }
-            let mut next_source = with_creator_origin(
-                json!({ "info": info, "source": frozen, "prepare": true, "worktree": worktree,
-                    "caller": self.plan.caller, "token": self.plan.token, "native_plan": consumed_plan }),
-                self.plan.creator_origin.as_ref(),
-                self.plan.scheduled_input,
-                row.source.as_ref(),
-            );
-            if wait_for_files {
-                next_source["prepared_source"] = json!(prepared);
-            }
-            source::set_source(&mut *unit.conn, thread, &next_source, seq).await?;
+            source::set_source(
+                &mut *unit.conn,
+                thread,
+                &with_creator_origin(
+                    json!({ "info": info, "source": frozen, "prepare": true, "worktree": worktree,
+                "caller": self.plan.caller, "token": self.plan.token, "native_plan": self.plan }),
+                    self.plan.creator_origin.as_ref(),
+                    self.plan.scheduled_input,
+                    row.source.as_ref(),
+                ),
+                seq,
+            )
+            .await?;
             if let Some(segment) = row.current_segment_id {
                 let by = crate::views::user_ref_json(&mut *unit.conn, self.plan.caller).await?;
                 crate::ingest::add_marker(&mut unit, thread, segment, None,
@@ -2432,10 +2246,7 @@ pub(crate) async fn publish_creator_generation(
         };
         if current.environment_id != Some(environment)
             || current.workspace_dir != info.directory
-            || !(info.state == SourceState::Ready
-                || info.state == SourceState::Pending
-                    && value.get("prepared_source").is_some()
-                    && !staged_edits(value)?.is_empty())
+            || !matches!(info.state, SourceState::Ready)
         {
             continue;
         }
@@ -2608,8 +2419,6 @@ pub async fn provision_files(
                     .and_then(|value| serde_json::from_value(value).ok()),
                 creator_origin: creator_origin(value)?,
                 scheduled_input: scheduled_input(value)?,
-                workspace_edits: staged_edits(value)?,
-                prepared_source: None,
                 action,
             },
         };
@@ -2807,7 +2616,6 @@ impl Phased for Preparing {
                 check(job, &self.plan).await?;
                 Ok(Done::Finished)
             }
-            "files" => workspace_files::apply(self, job).await,
             "commit" => self.commit(job).await,
             _ => Err(Failure::new(
                 "internal",
@@ -2836,16 +2644,6 @@ impl Phased for Preparing {
         };
         let why = &stored_reason;
         let mut retry_plan = self.plan.clone();
-        let keep_workspace = job
-            .plan()
-            .await
-            .ok()
-            .and_then(|value| {
-                value
-                    .get("workspace_file_review_keep")
-                    .and_then(Json::as_bool)
-            })
-            .unwrap_or(false);
         let mut cleanup = None;
         if let Action::Prepare {
             directory,
@@ -2855,11 +2653,9 @@ impl Phased for Preparing {
             ..
         } = &self.plan.action
             && let Some(url) = &source.repository_url
-            && !keep_workspace
         {
             let cleaned = async {
                 let original = GitPrepare {
-                    work: None,
                     environment_id: self.plan.environment,
                     job_id: effect_id.unwrap_or(job.id()),
                     directory: directory.clone(),
@@ -2896,9 +2692,7 @@ impl Phased for Preparing {
             }
             cleanup = Some(cleaned);
         }
-        if let Action::Worktree { body, .. } = &self.plan.action
-            && !keep_workspace
-        {
+        if let Action::Worktree { body, .. } = &self.plan.action {
             let cleaned = async {
                 let command = Outgoing::new(
                     crate::ids::derived(
@@ -2948,9 +2742,6 @@ impl Phased for Preparing {
                 } else { row.source.as_ref().and_then(|source| source.get("native_result")) };
                 let native_result = if cleanup.as_ref().is_some_and(|result| result.as_ref().is_ok_and(|result| result.removed)) { Json::Null }
                     else { retained.cloned().unwrap_or(Json::Null) };
-                if keep_workspace && !native_result.is_null() {
-                    retry_plan.prepared_source=serde_json::from_value(native_result.clone()).ok();
-                }
                 let native_started = !cleanup.as_ref().is_some_and(|result| result.as_ref().is_ok_and(|result| result.removed))
                     && (owner.plan.get("file_prepare_started") == Some(&json!(self.plan))
                         || native_result.get("kind").and_then(Json::as_str).is_some_and(|kind| matches!(kind, "repository" | "worktree"))
@@ -3056,11 +2847,8 @@ mod tests {
                 thread,
                 world.environment,
                 "web",
-                CreationChoice {
-                    prepare: Some(true),
-                    worktree: None,
-                    workspace_edits: &[],
-                },
+                Some(true),
+                None,
             )
             .await
             .unwrap();

@@ -354,11 +354,10 @@ pub struct DocumentTreeOperationBody {
     /// One explicit new basename/title.
     pub name: Option<String>,
     /// Actor-scoped request identity.
-    #[schemars(extend("x-storage-exact" = true))]
     pub client_id: String,
     /// Earlier version only for RestoreVersion.
     pub version: Option<i32>,
-    /// Full or protected current deletion confirmation: required for MoveOut, optional for Delete.
+    /// Full or protected current deletion confirmation, for Delete or MoveOut.
     pub deletion_plan: Option<DocumentTreeDeletion>,
 }
 
@@ -371,7 +370,6 @@ pub struct DocumentContainerCreateBody {
     /// New single component.
     pub name: String,
     /// Replay identity.
-    #[schemars(extend("x-storage-exact" = true))]
     pub client_id: String,
 }
 

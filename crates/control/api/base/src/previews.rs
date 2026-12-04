@@ -45,8 +45,6 @@ use serde::Serialize;
 use std::collections::VecDeque;
 
 use std::io::Cursor;
-
-use std::future::Future;
 /// Cached replies contain only derived bytes and metadata, never an original or an authority grant.
 #[derive(Default)]
 pub struct Cache {
@@ -233,65 +231,6 @@ async fn derived(
     media_type: String,
     limits: Limits,
 ) -> ApiResult<Bytes> {
-    let cache = blobs.previews().lock_owned().await;
-    derived_with_cache(blobs, cache, hash, size, name, media_type, limits).await
-}
-
-/// Uses the same decoder/cache while original transit bytes live only in an ephemeral memory store.
-pub async fn serve_bytes(
-    ctx: &Ctx,
-    bytes: impl Future<Output = ApiResult<Bytes>>,
-    name: &str,
-    media_type: &str,
-    policy: Policy,
-    facts: Option<orch_api_contract::workspace::FileSourceFacts>,
-) -> ApiResult<Response> {
-    let limits = policy.0;
-    // Queue before collecting an original as well as before decoding it. Readers cannot pile up
-    // whole source files behind the shared decoder while their relay slots are already released.
-    let cache = ctx.app.blobs.previews().lock_owned().await;
-    let bytes = bytes.await?;
-    let size = i64::try_from(bytes.len()).map_err(ApiError::internal)?;
-    if size > limits.source {
-        return unavailable(
-            ctx,
-            size,
-            media_type,
-            crate::media::is_text_by_name(name),
-            true,
-            policy,
-            facts,
-        )
-        .await;
-    }
-    let hash = Hash::of(&bytes);
-    let ephemeral = Blobs::in_memory();
-    let _publication = ephemeral
-        .put_bytes(bytes)
-        .await
-        .map_err(ApiError::internal)?;
-    let derived = derived_with_cache(
-        ephemeral,
-        cache,
-        hash,
-        size,
-        name.to_owned(),
-        media_type.to_owned(),
-        limits,
-    )
-    .await?;
-    source_reply(derived, facts)
-}
-
-async fn derived_with_cache(
-    blobs: Blobs,
-    mut cache: tokio::sync::OwnedMutexGuard<Cache>,
-    hash: Hash,
-    size: i64,
-    name: String,
-    media_type: String,
-    limits: Limits,
-) -> ApiResult<Bytes> {
     let key = format!(
         "{hash}:{media_type}:{}:{}:{}:{}:{}:{}:{:?}",
         limits.source,
@@ -303,6 +242,7 @@ async fn derived_with_cache(
         limits.defaults
     );
     // One decode at a time per store also bounds aggregate pixel allocation and coalesces same-hash requests.
+    let mut cache = blobs.previews().lock_owned().await;
     cache.trim(limits.cache);
     if let Some(bytes) = cache.take(&key) {
         return Ok(bytes);
@@ -508,13 +448,6 @@ pub async fn serve_source(
         policy.0,
     )
     .await?;
-    source_reply(bytes, facts)
-}
-
-fn source_reply(
-    bytes: Bytes,
-    facts: Option<orch_api_contract::workspace::FileSourceFacts>,
-) -> ApiResult<Response> {
     let mut preview: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(ApiError::internal)?;
     preview["facts"] = serde_json::to_value(facts).map_err(ApiError::internal)?;
@@ -752,19 +685,13 @@ pub mod tests {
 
     #[async_trait::async_trait]
     impl BlobStore for HeldStore {
-        fn lifetimes(&self) -> &orch_blob_contract::lifetime::Lifetimes {
-            self.inner.lifetimes()
-        }
-
-        async fn put_held(
+        async fn put(
             &self,
             hash: &Hash,
             size: Option<i64>,
             bytes: ByteStream,
-            publication: &orch_blob_contract::lifetime::Publication,
         ) -> Result<Stored, BlobError> {
-            publication.check(self.lifetimes(), hash)?;
-            self.inner.put_held(hash, size, bytes, publication).await
+            self.inner.put(hash, size, bytes).await
         }
         async fn get(&self, hash: &Hash, range: Option<ByteRange>) -> Result<BlobRead, BlobError> {
             self.reads.fetch_add(1, Ordering::SeqCst);
@@ -779,13 +706,8 @@ pub mod tests {
         async fn size(&self, hash: &Hash) -> Result<Option<i64>, BlobError> {
             self.inner.size(hash).await
         }
-        async fn delete_held(
-            &self,
-            hash: &Hash,
-            retirement: &orch_blob_contract::lifetime::Retirement,
-        ) -> Result<bool, BlobError> {
-            retirement.check(self.lifetimes(), hash)?;
-            self.inner.delete_held(hash, retirement).await
+        async fn delete(&self, hash: &Hash) -> Result<bool, BlobError> {
+            self.inner.delete(hash).await
         }
     }
 

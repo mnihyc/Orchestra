@@ -77,7 +77,7 @@ async fn accept_as(world: &World, target: SummaryTarget, issuer: Id) -> Id {
         range: None,
     })
     .unwrap();
-    let source = json!({"target":target,"range":selected.pinned_range(),"snapshot":selected.material.snapshot,"policy":selected.policy.fingerprint,"selection":selected.backend_selection().unwrap()});
+    let source = json!({"target":target,"range":selected.pinned_range(),"snapshot":selected.material.snapshot,"policy":selected.policy.fingerprint});
     let accepted = rows::enqueue(
         &mut tx,
         cache.id,
@@ -172,95 +172,9 @@ async fn chosen(world: &World) {
         .set(
             world.topic,
             "auto.summarizer",
-            json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":world.provider,"offering":MODEL}}}),
+            json!({"kind":"model","provider_id":world.provider,"model_name":MODEL}),
         )
         .await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_real_summary_keeps_its_cut_and_measured_zero_after_the_default_changes() {
-    let world = World::on_a_key("synthetic-summary-conformance-key").await;
-    world.engine().stop();
-    chosen(&world).await;
-    world
-        .set(
-            world.topic,
-            "summary.targets",
-            json!({"document":{"automatic":false,"output_chars":10}}),
-        )
-        .await;
-    let document = world
-        .document_beside(world.topic, "A bounded result", &["Material to summarize."])
-        .await;
-    let target = SummaryTarget::Document { id: document };
-    let count = Arc::new(AtomicUsize::new(0));
-    let observed = count.clone();
-    world
-        .machine
-        .handler
-        .on(CommandKind::ProviderComplete, move |_| {
-            observed.fetch_add(1, Ordering::SeqCst);
-            Ok(CommandResult::ProviderComplete(ProviderCompleteResult {
-                text: "  alpha  beta\ngamma delta  ".into(),
-                usage: orch_agent_contract::events::TokenUsage::from_parts(
-                    orch_api_contract::threads::TokensReportedApart {
-                        input: 9,
-                        output: 0,
-                        ..Default::default()
-                    },
-                ),
-                request_ref: Some("synthetic-summary-conformance".into()),
-                timing: orch_api_contract::usage::RequestTiming {
-                    reported_tokens: Some(orch_api_contract::usage::RequestTokens {
-                        input_tokens: Some(9),
-                        output_tokens: Some(0),
-                        total_tokens: Some(9),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-            }))
-        });
-    let request = accept(&world, target).await;
-    world.engine().summarize_resources().await.unwrap();
-    eventually("the conformed result publishes once", || async {
-        state(&world, request).await == "done"
-    })
-    .await;
-    let (text, captured): (String, Option<serde_json::Value>) = sqlx::query_as(
-        "SELECT text,result_facts FROM resource_summaries WHERE document_id=$1 AND viewer_id=$2",
-    )
-    .bind(document)
-    .bind(world.ada)
-    .fetch_one(world.pool.pool())
-    .await
-    .unwrap();
-    assert_eq!(text, "alpha beta");
-    let captured = captured.expect("publication keeps the actual native conformance");
-    assert_eq!(captured["flattened"], json!(true));
-    assert_eq!(captured["removed_characters"], json!(12));
-    assert_eq!(
-        captured["captured_usage"]["output_tokens"],
-        json!(0),
-        "a measured zero is not missing usage"
-    );
-    world
-        .set(
-            world.topic,
-            "summary.targets",
-            json!({"document":{"automatic":false,"output_chars":1000}}),
-        )
-        .await;
-    let later: Option<serde_json::Value> = sqlx::query_scalar(
-        "SELECT result_facts FROM resource_summaries WHERE document_id=$1 AND viewer_id=$2",
-    )
-    .bind(document)
-    .bind(world.ada)
-    .fetch_one(world.pool.pool())
-    .await
-    .unwrap();
-    assert_eq!(later.as_ref(), Some(&captured));
-    assert_eq!(count.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -578,21 +492,6 @@ async fn a_document_changed_during_model_io_discards_only_the_answer_and_keeps_i
         "source_changed",
         "the person is told why there is no current paragraph and can summarize again"
     );
-    let discarded = rows::request(&mut world.pool.acquire().await.unwrap(), request)
-        .await
-        .unwrap()
-        .unwrap();
-    let receipt = discarded
-        .attempt_facts
-        .expect("the paid discarded attempt keeps its own receipt");
-    assert_eq!(receipt["provider_id"], json!(world.provider));
-    assert_eq!(receipt["usage_owner_id"], json!(world.ada));
-    assert_eq!(receipt["producer"]["offering"], json!(MODEL));
-    assert!(
-        receipt["captured_usage"].is_null(),
-        "unreported timing is unknown, not the zero-filled legacy total"
-    );
-    assert_eq!(receipt["result_facts"]["removed_characters"], json!(0));
     assert_eq!(
         rows::get(
             &mut world.pool.acquire().await.unwrap(),

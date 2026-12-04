@@ -392,7 +392,7 @@ impl Source for HostRequest {
                 .fetch_optional(&mut *conn)
                 .await
                 .map_err(DbError::from)?;
-            let _ = sqlx::query("SELECT id FROM machines WHERE id=$1 FOR KEY SHARE")
+            let _ = sqlx::query("SELECT id FROM machines WHERE id=$1 FOR SHARE")
                 .bind(input.origin.machine)
                 .fetch_optional(&mut *conn)
                 .await
@@ -471,8 +471,6 @@ impl UpdateCommand {
         self.current_issue_callers(
             conn,
             &NewCommand {
-                content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine_id,
                 kind: &command.kind,

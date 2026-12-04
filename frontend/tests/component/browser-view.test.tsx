@@ -1,6 +1,6 @@
 /** The Browser view: open browsers before profiles, a watcher told who drives, watching that sends nothing, Drive on a socket of its own, keys given back by Ctrl+Alt+Esc, what a page asks shown to whoever drives, and each way of being off or of finding nothing. */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,7 +13,6 @@ import type { BrowserControlFrame, BrowserSocketState } from '@/features/browser
 import type { Browser, Environment, EnvironmentBrowsers } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { show } from './support';
-import { client } from '@/api/client';
 
 const made = vi.hoisted(() => ({ connections: [] as { control: boolean; sent: BrowserControlFrame[]; state: StoreApi<BrowserSocketState> }[], list: null as EnvironmentBrowsers | null }));
 
@@ -146,24 +145,4 @@ describe('what is on and what was found are two things', () => {
     draw(['browser.view', 'browser.manage']);
     expect(await screen.findByText(/Browsers are switched off for Main/)).toBeInTheDocument();
   });
-});
-
-it('opens retained closed browsers through the state choice and searches without opening another socket', async () => {
-  const originalSession = client.session.getState();
-  act(() => client.session.setState({ status: 'signed_in', userId: 'retained-viewer' }));
-  try {
-  made.list = list({ profiles: [], browsers: [browser('Live', {}), ...Array.from({ length: 12 }, (_, n) => browser(`Retained ${n}`, {
-    state: 'closed', close_reason: 'environment_stopped', closed_at: '2026-10-14T10:00:00.000Z' }))] });
-  draw(['browser.view']);
-  await screen.findByRole('list', { name: 'Browsers and profiles' });
-  await userEvent.click(screen.getByRole('combobox', { name: 'State' }));
-  await userEvent.click(screen.getByRole('option', { name: 'Closed' }));
-  const rows = await screen.findByRole('list', { name: 'Browsers and profiles' });
-  expect(rows).toHaveTextContent('Retained 11');
-  expect(screen.queryByRole('button', { name: 'Drive' })).not.toBeInTheDocument();
-  await userEvent.type(screen.getByRole('searchbox', { name: 'Search retained work' }), 'Retained 11');
-  expect(rows).toHaveTextContent('Retained 11');
-  expect(rows).not.toHaveTextContent('Retained 10');
-  expect(made.connections).toHaveLength(1);
-  } finally { act(() => client.session.setState(originalSession)); }
 });

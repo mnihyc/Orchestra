@@ -208,9 +208,9 @@ mod tests {
     }
 
     #[test]
-    fn auto_declares_the_native_classifier_and_ask_rules_are_still_cards() {
+    fn auto_is_not_declared_before_the_real_trial_and_ask_rules_are_still_cards() {
         let descriptor = crate::descriptor::descriptor("2.1.296", false);
-        assert!(descriptor.approval_modes.contains(&ApprovalMode::Auto));
+        assert!(!descriptor.approval_modes.contains(&ApprovalMode::Auto));
         assert_eq!(
             crate::approvals::permission_mode(ApprovalMode::Auto),
             "auto"

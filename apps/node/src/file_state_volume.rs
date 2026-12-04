@@ -185,7 +185,6 @@ mod tests {
         states.refresh(&files, &index, None, true).unwrap();
         let at: orch_types::Time = "2026-10-14T10:00:00.000Z".parse().unwrap();
         let request = FsRecord {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: orch_types::new_id(),
             snapshot_id: orch_types::new_id(),
             directory: String::new(),

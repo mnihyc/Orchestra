@@ -5,13 +5,11 @@
 use crate::{descriptor, prompts};
 use async_trait::async_trait;
 use orch_agent_contract::events::TokenUsage;
-use orch_link_contract::commands::{CompletionPurpose, ProviderComplete, ProviderCompleteResult};
-use orch_provider_contract::capabilities::BackendRef;
+use orch_link_contract::commands::{ProviderComplete, ProviderCompleteResult};
 use orch_summarizer_contract::descriptor::{SummarizerDescriptor, SummaryField};
 use orch_summarizer_contract::result::{SummaryResult, UsageEvent};
 use orch_summarizer_contract::summarizer::{SummarizeError, Summarizer, SummaryRequest};
 use orch_types::Id;
-use orch_types::Json;
 use std::sync::Arc;
 
 /// What a model's own parameters say about reasoning.
@@ -31,93 +29,15 @@ impl Default for Reasoning {
     }
 }
 
-/// A selected backend and its rendered material, before a native transport has been chosen.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CompletionRequest {
-    /// Exact route, account offering and adapter references; never acting authority.
-    pub backend: BackendRef,
-    /// Existing summary accounting purpose.
-    pub purpose: CompletionPurpose,
-    /// Explicit model options; current defaults are resolved by the bound host.
-    pub params: Option<Json>,
-    /// The producer's field-specific instructions.
-    pub system: String,
-    /// The checked material supplied by the producer.
-    pub input: String,
-    /// The configured answer allowance.
-    pub max_output_tokens: i64,
-}
-
-impl CompletionRequest {
-    /// Only the installed API route becomes an API command; a native route cannot change its bill.
-    pub fn into_api(self) -> Result<ProviderComplete, SummarizeError> {
-        if self.backend.route != crate::capabilities::ROUTE {
-            return Err(SummarizeError::Skipped(
-                "The selected backend does not use the API completion port.".into(),
-            ));
-        }
-        self.backend
-            .validate()
-            .map_err(|reason| SummarizeError::Config(reason.into()))?;
-        if !(self.backend.config.is_null()
-            || self
-                .backend
-                .config
-                .as_object()
-                .is_some_and(serde_json::Map::is_empty))
-        {
-            return Err(SummarizeError::Config(
-                "The API summary route has no adapter placement options.".into(),
-            ));
-        }
-        let offering = self.backend.offering.ok_or_else(|| {
-            SummarizeError::Config("The summary backend needs an account offering.".into())
-        })?;
-        Ok(ProviderComplete {
-            model_parameters: None,
-            provider_id: offering.provider,
-            purpose: self.purpose,
-            protocol: String::new(),
-            model_name: offering.offering,
-            params: self.params,
-            system: self.system,
-            input: self.input,
-            max_output_tokens: self.max_output_tokens,
-        })
-    }
-}
-
-/// An answer from the selected transport; absent measurements remain unknown.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompletionAnswer {
-    /// Actual returned text before field conformance.
-    pub text: String,
-    /// Reported use only; the host owns the authoritative ledger.
-    pub usage: Option<TokenUsage>,
-    /// Stable actual request or native receipt reference.
-    pub request_ref: Option<String>,
-}
-
-impl From<ProviderCompleteResult> for CompletionAnswer {
-    fn from(answer: ProviderCompleteResult) -> Self {
-        Self {
-            text: answer.text,
-            usage: Some(answer.usage),
-            request_ref: answer.request_ref,
-        }
-    }
-}
-
-/// The host's source-bound completion port; backend facts confer no source authority.
+/// The host's permission-checked API-provider completion port.
 #[async_trait]
 pub trait Complete: Send + Sync {
-    /// Executes only through this producer's actual current authority and selected backend.
+    /// Calls the selected provider for work at this node without opening a harness.
     async fn complete(
         &self,
         node: Id,
-        request: CompletionRequest,
-    ) -> Result<CompletionAnswer, SummarizeError>;
+        request: ProviderComplete,
+    ) -> Result<ProviderCompleteResult, SummarizeError>;
 
     /// Reasoning room and allowed tuning for work at this node. A host with no model facts reserves
     /// the configured room and offers no effort control.
@@ -171,10 +91,9 @@ impl Summarizer for Model {
             request.activity = crate::context::fill(input, budget, None, total)?.activity;
         }
         let (system, input) = prompts::render(&request, &config);
-        let offering = config.offering()?;
         let reasoning = self
             .complete
-            .reasoning(request.node.id, offering.provider, &offering.offering)
+            .reasoning(request.node.id, config.provider_id, &config.model_name)
             .await?;
         let answer = self
             .complete
@@ -188,9 +107,9 @@ impl Summarizer for Model {
                 ),
             )
             .await?;
-        let model = config.offering()?.offering.clone();
-        let usage = answer.usage.map(|tokens| UsageEvent {
-            model,
+        let tokens: TokenUsage = answer.usage;
+        let usage = Some(UsageEvent {
+            model: config.model_name,
             tokens,
             request_ref: answer.request_ref,
         });
@@ -199,14 +118,12 @@ impl Summarizer for Model {
                 text: None,
                 tags: serde_json::from_str::<Vec<String>>(&answer.text).ok(),
                 usage,
-                conformance: None,
             }
         } else {
             SummaryResult {
                 text: Some(answer.text),
                 tags: None,
                 usage,
-                conformance: None,
             }
         };
         Ok(result

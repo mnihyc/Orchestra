@@ -1,6 +1,6 @@
 /** The first turn of a new thread: the beginning is one line, the harness's own state is drawn only under Diagnostics, and an answer said twice stands once. */
 import { createRef, useImperativeHandle } from 'react';
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as Personal from '@/api/personal';
@@ -81,7 +81,7 @@ function held(said: Item[] = []): string {
 }
 
 const drawn = (view: { container: HTMLElement }): string => view.container.textContent;
-const MACHINERY = /MCP server status|session status|collaboration mode|collaboration instructions|sent an update that Orch cannot show yet|Applies to future turns|its effort/;
+const MACHINERY = /MCP server status|session status|collaboration mode|collaboration instructions|Unrecognized|Applies to future turns|its effort/;
 
 it('draws the beginning as one line, then his message and the answer, in Normal', async () => {
   const id = held();
@@ -104,10 +104,6 @@ it('opens the start line into the lines it stands for, with its creator and time
   expect(screen.getByText(/created this thread/)).toBeVisible();
   expect(screen.getByText(/prepared the source in repo/)).toBeVisible();
   expect(screen.getByText(/Started Codex with OpenAI-API-R4/)).toBeVisible();
-  const start = line.closest('[data-thread-start]');
-  if (!(start instanceof HTMLElement)) throw new Error('The expanded start group is required');
-  expect(within(start).getAllByText('Not reported').length).toBeGreaterThan(0);
-  expect(within(start).queryByRole('button', { name: 'Details' })).not.toBeInTheDocument();
 });
 
 it('draws the same turn as a message and an answer in Normal and Verbose', async () => {
@@ -135,9 +131,9 @@ it('draws every line of the turn under Diagnostics, each with its time under the
   const id = held();
   wire.state = { timeline: { threads: { [id]: { work_detail: 'diagnostics' } } } };
   const view = show(<Timeline threadId={id} item={null} empty={null} />);
-  await waitFor(() => expect(screen.getAllByText(/Codex sent an update that Orch cannot show yet/).length).toBe(2));
-  expect(screen.getByText('Codex sent an update that Orch cannot show yet (warning)')).toBeVisible();
-  expect(screen.getByText('Codex sent an update that Orch cannot show yet (thread/readState/changed)')).toBeVisible();
+  await waitFor(() => expect(screen.getAllByText(/Unrecognized Codex event/).length).toBe(2));
+  expect(screen.getByText(/Unrecognized Codex event warning/)).toBeVisible();
+  expect(screen.getByText(/Unrecognized Codex event thread\/readState\/changed/)).toBeVisible();
   expect(screen.getAllByText(/MCP server status/).length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText(/reported its collaboration mode as/)).toBeVisible();
   expect(screen.getByText(/reported its session status as Active/)).toBeVisible();

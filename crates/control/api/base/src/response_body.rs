@@ -40,22 +40,41 @@ where
     ))
 }
 
-/// The typed JSON transport has made its one finite body before this check: it is checked once, before its
-/// headers, and delivered as it was checked, as a read past its credential's check finishes. A current-source
-/// check may give the whole body anew; only then do the original length and identity no longer apply. Raw
-/// streams, whose frames may still be coming, keep the per-frame path above.
-pub(crate) async fn checked_once<F, Fut>(response: Response, check: F) -> ApiResult<Response>
+/// The typed JSON transport produces one finite data frame. Its current-source check may
+/// replace that entire frame, including after a header/backpressure wait; raw streams keep
+/// the original-frame path above and never enter this adapter.
+pub(crate) async fn checked_rebuilding<F, Fut>(
+    response: Response,
+    mut check: F,
+) -> ApiResult<Response>
 where
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = ApiResult<Option<bytes::Bytes>>>,
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: Future<Output = ApiResult<Option<bytes::Bytes>>> + Send + 'static,
 {
-    let Some(replacement) = check().await? else {
-        return Ok(response);
-    };
-    let (mut parts, _) = response.into_parts();
+    let replacement = check().await?;
+    let (mut parts, body) = response.into_parts();
+    // A later current body can have another length or identity after the headers are ready.
     parts.headers.remove(http::header::CONTENT_LENGTH);
     parts.headers.remove(http::header::ETAG);
-    Ok(Response::from_parts(parts, Body::from(replacement)))
+    let body = replacement.map_or(body, Body::from);
+    let frames = futures::stream::try_unfold((body, check), |(mut body, mut check)| async move {
+        let Some(frame) = body.frame().await else {
+            return Ok::<_, BodyError>(None);
+        };
+        let frame = frame.map_err(|error| Box::new(error) as BodyError)?;
+        let replacement = check()
+            .await
+            .map_err(|error| Box::new(error) as BodyError)?;
+        let frame = match replacement {
+            Some(bytes) => hyper::body::Frame::data(bytes),
+            None => frame,
+        };
+        Ok(Some((frame, (body, check))))
+    });
+    Ok(Response::from_parts(
+        parts,
+        Body::new(StreamBody::new(frames)),
+    ))
 }
 
 #[cfg(any(test, feature = "test-support"))]

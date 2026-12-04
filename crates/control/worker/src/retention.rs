@@ -57,16 +57,14 @@ pub async fn raw_events(db: &Db, clock: &dyn Clock) -> Result<Option<RawEvents>,
     let days = orch_settings::get::<i64>(&mut tx, Place::System, "diagnostics.retention_days")
         .await?
         .unwrap_or(DEFAULT_RAW_EVENT_DAYS);
-    orch_db::queries::raw_events::lock_retention(&mut tx).await?;
     migrations::ensure_partitions(&mut tx, now).await?;
     // A cutoff before the clock can represent keeps every frame; it never shortens retention.
     let cutoff = chrono::Duration::try_days(days).and_then(|age| now.checked_sub_signed(age));
     let kept = if let Some(cutoff) = cutoff {
-        orch_db::queries::raw_events::expire_partitions_before(&mut tx, cutoff, now).await?;
         RawEvents {
             partitions_dropped: migrations::drop_partitions_before(&mut tx, "raw_events", cutoff)
                 .await?,
-            rows_trimmed: upkeep::trim_raw_events(&mut tx, cutoff, now).await?,
+            rows_trimmed: upkeep::trim_raw_events(&mut tx, cutoff).await?,
         }
     } else {
         RawEvents::default()

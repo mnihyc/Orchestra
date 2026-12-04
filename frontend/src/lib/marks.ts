@@ -10,8 +10,6 @@
  * Tabs (`tab/`, `switch/`): `tab/opened` a tab was opened for an address; `switch/click` a tab was chosen; `switch/shown` its
  * body was put in its place; `switch/painted` the frame after that.
  */
-import { openingShown } from '@/api/openingPlan';
-
 const PREFIX = 'orch/';
 const contentReaders = new Set<string>();
 const contentWaiters = new Set<{ key: string; finish: (shown: boolean) => void }>();
@@ -37,9 +35,6 @@ export function mark(name: string, detail?: Record<string, string>): void {
     for (const waiter of [...contentWaiters]) waiter.finish(false);
   } else if (name === 'page/content' && detail?.user !== undefined && detail.reader !== undefined) {
     const key = contentKey(detail.user, detail.reader);
-    // The first content of a page (not the empty workbench) ends the document's opening: what it asked is what its address
-    // asks next time.
-    if (detail.view !== '' && detail.view !== undefined) openingShown(detail.user);
     contentReaders.add(key);
     for (const waiter of [...contentWaiters]) if (waiter.key === key) waiter.finish(true);
   }

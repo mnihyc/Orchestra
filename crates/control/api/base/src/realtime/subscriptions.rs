@@ -141,8 +141,6 @@ pub struct SubState {
     pub(crate) thread_projection: Option<orch_api_contract::threads::ThreadContinuationProjection>,
     /// An execution-scope change stops this subscription until a newly scoped HTTP cut/subscription.
     pub(crate) thread_reset: bool,
-    /// The independent Stop version and canonical cut delivered to this exact reader.
-    pub(crate) thread_stop: Option<(i64, Seq)>,
     /// Highest raw number admitted to this exact segment source, seeded at subscription.
     pub(crate) raw_after: i64,
     /// Commit-ordered usage changes already projected for this connection (never sent to it).
@@ -153,8 +151,6 @@ pub struct SubState {
     pub(crate) resource_read: Option<orch_types::Hash>,
     /// The last session-personalized document metadata view; never a cross-reader rich cache.
     pub(crate) document_tree: Option<super::document_tree::State>,
-    /// The reader's page intent survives a same-reader credential refresh, but rich fingerprints do not.
-    pub(crate) hierarchy: super::document_tree::HierarchyWindows,
     /// How far rows were read and sent.
     pub(crate) cursor: SendCursor,
     /// The highest number whose rows were read for it.
@@ -205,7 +201,6 @@ pub struct Subscription {
     refreshing: AtomicBool,
     inspecting: AtomicBool,
     typing: Mutex<RateLimit>,
-    pub(super) deliveries: super::ephemeral::Deliveries,
     pub(crate) state: tokio::sync::Mutex<SubState>,
 }
 
@@ -247,17 +242,14 @@ impl Subscription {
             refreshing: AtomicBool::new(false),
             inspecting: AtomicBool::new(false),
             typing: Mutex::new(send_limit()),
-            deliveries: Default::default(),
             state: tokio::sync::Mutex::new(SubState {
                 thread_projection: None,
                 thread_reset: false,
-                thread_stop: None,
                 raw_after: 0,
                 usage_read: None,
                 health_read: None,
                 resource_read: None,
                 document_tree: None,
-                hierarchy: super::document_tree::HierarchyWindows::default(),
                 cursor: SendCursor::starting_at(0),
                 read: 0,
                 epoch: 0,
@@ -436,7 +428,7 @@ impl Subscription {
     }
 }
 
-pub(super) fn metric_kind(feed: &Feed) -> &'static str {
+fn metric_kind(feed: &Feed) -> &'static str {
     match feed {
         Feed::Thread(_) | Feed::ThreadRaw(_) | Feed::ThreadBackground(_) | Feed::ThreadGit(_) => {
             "thread"
@@ -445,9 +437,6 @@ pub(super) fn metric_kind(feed: &Feed) -> &'static str {
         Feed::Org(_) => "org",
         Feed::User => "user",
         Feed::Chat(_) => "chat",
-        Feed::DocumentTree(
-            orch_realtime_contract::document_tree::DocumentTreeView::Hierarchy { .. },
-        ) => "org",
         Feed::Doc(_) | Feed::DocumentTree(_) => "document",
         Feed::Env(_)
         | Feed::EnvStats(_)
@@ -603,7 +592,7 @@ pub(crate) async fn reader_of(
     let app = inner
         .app()
         .ok_or_else(|| Fail::other("the realtime application is unavailable"))?;
-    let mut identity = match super::server::delivery_identity(&app, conn, &viewing.credential).await
+    let mut identity = match super::server::current_identity(&app, conn, &viewing.credential).await
     {
         Ok(identity) => identity,
         Err(error)
@@ -994,44 +983,6 @@ pub(crate) async fn subscribe(
             return Ok(());
         }
     };
-    if let Some(window) = frame.window {
-        let Some(sub) = connection
-            .subscription(id)
-            .filter(|sub| sub.feed() == &feed)
-        else {
-            refuse(
-                connection,
-                id,
-                SocketErrorCode::NotFound,
-                "That metadata subscription is no longer open.",
-            );
-            return Ok(());
-        };
-        if !matches!(
-            feed,
-            Feed::DocumentTree(
-                orch_realtime_contract::document_tree::DocumentTreeView::Hierarchy { .. }
-            )
-        ) || frame.raw_segment_id.is_some()
-            || frame.continuation_id.is_some()
-            || frame.projection_revision.is_some()
-            || frame.since.is_some()
-            || frame.sub_streams.is_some()
-        {
-            refuse(
-                connection,
-                id,
-                SocketErrorCode::BadFeed,
-                "Page selectors belong only to current hierarchy metadata.",
-            );
-            return Ok(());
-        }
-        let mut st = sub.state.lock().await;
-        if st.open {
-            super::document_tree::update_window(inner, &sub, &mut st, window).await?;
-        }
-        return Ok(());
-    }
     let raw = matches!(feed, Feed::ThreadRaw(_));
     if raw
         && (frame.raw_segment_id.is_none()
@@ -1131,7 +1082,6 @@ pub(crate) async fn subscribe(
     if require_full {
         // An incremental cursor cannot clear private fields retained under an older grant.
         let text = ServerFrame::Subscribed(SubscribedFrame {
-            personal_revision: None,
             raw: None,
             projection: None,
             id,
@@ -1341,7 +1291,6 @@ async fn begin(
             return super::raw_traffic::begin(inner, sub, st).await;
         }
         let text = ServerFrame::Subscribed(SubscribedFrame {
-            personal_revision: None,
             raw: None,
             projection: None,
             id: sub.tag().id,
@@ -1387,25 +1336,7 @@ async fn begin(
         answer.mode = SubscribeMode::Reload;
         answer.seq = Some(head.seq);
     }
-    // Registration and this cut are ordered by the state lock: later notices wait
-    // behind the accepted frame, while a prior missed notice moves this native cut.
-    let personal_revision = if matches!(feed, Feed::User) {
-        let mut conn = inner.db.acquire().await?;
-        orch_db::sequences::personal_revision(&mut conn, connection.user)
-            .await?
-            .map(
-                |(personal, inbox, meta, authority)| orch_api_contract::auth::PersonalRevision {
-                    personal,
-                    inbox,
-                    meta,
-                    authority,
-                },
-            )
-    } else {
-        None
-    };
     let text = ServerFrame::Subscribed(SubscribedFrame {
-        personal_revision,
         raw: None,
         projection: st.thread_projection.clone(),
         id: sub.tag().id,
@@ -1433,9 +1364,6 @@ async fn begin(
     inner
         .deliver(sub, st, head.seq, &mut Cache::default())
         .await?;
-    if let Feed::Thread(thread) = feed {
-        super::thread_stops::changed(inner, *thread);
-    }
     Ok(true)
 }
 

@@ -51,19 +51,9 @@ it('shows one compact row for each target, every one off until it is turned on',
   for (const name of rows) expect(document.querySelector(`[data-summary-target="${name}"]`)).not.toBeNull();
   expect(screen.getAllByRole('switch')).toHaveLength(rows.length);
   for (const toggle of screen.getAllByRole('switch')) expect(toggle).not.toBeChecked();
-  // The off state shows its effective numbers without editable fields.
+  // What is not automatic has nothing more to say.
   expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
   expect(screen.queryByRole('group')).not.toBeInTheDocument();
-});
-
-it.each([1440, 400])('shows all effective numbers while a target is off at %i px', (width) => {
-  vi.stubGlobal('innerWidth', width);
-  try {
-    show(<Draft inherited={{ thread: { automatic: false, context_tokens: 48123 } }} />);
-    for (const text of ['120', '48,123', '600']) expect(rowOf('thread').getByText(text, { exact: true })).toBeVisible();
-    expect(rowOf('topic').getByText('32,000', { exact: true })).toBeVisible();
-    expect(rowOf('thread').queryByRole('spinbutton')).not.toBeInTheDocument();
-  } finally { vi.unstubAllGlobals(); }
 });
 
 it('shows 900 for a topic\'s interval when nothing is set, and the other defaults the same way', async () => {

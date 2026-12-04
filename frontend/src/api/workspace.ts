@@ -27,7 +27,6 @@ import type {
   FetchState,
   FileListSource,
   FileMatch,
-  FileRenameResult,
   FileSearchNames,
   FileStat,
   FileTransferReply,
@@ -86,12 +85,12 @@ export function keepEnvironmentAwake(id: string, _door?: Door): Promise<Environm
 // ---------------------------------------------------------------- looking
 
 /** What lies directly in a directory: live when the environment is online, else from the last list of its tree. */
-export function listDirectory(door: Door, path: string, options: { source?: FileListSource; cursor?: string | null; limit?: number; prefix?: string; signal?: AbortSignal } = {}): Promise<DirListing> {
+export function listDirectory(door: Door, path: string, options: { source?: FileListSource; cursor?: string | null; limit?: number; signal?: AbortSignal } = {}): Promise<DirListing> {
   return ok(
     api.GET('/environments/{id}/files', {
       params: {
         path: pathOf(door),
-        query: { path, ...through(door), ...(options.prefix === undefined ? {} : { prefix: options.prefix }), ...(options.source === undefined ? {} : { source: options.source }),
+        query: { path, ...through(door), ...(options.source === undefined ? {} : { source: options.source }),
           ...(options.cursor === undefined ? {} : { cursor: options.cursor }), ...(options.limit === undefined ? {} : { limit: options.limit }) },
       },
       ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -171,7 +170,7 @@ export function writeFile(door: Door, path: string, content: string | Uint8Array
 export interface UploadWriteAttempt { id: string; sent?: boolean; terminal?: boolean }
 
 /** A completed upload is a durable native job; an HTTP abort never substitutes for its stopped result. */
-export async function writeUploadedFile(door: Door, path: string, blob: string, expectedHash: string | null, signal: AbortSignal, uploadBatch?: string, report?: (work: UploadWork) => void, attempt: UploadWriteAttempt = { id: crypto.randomUUID() }, relay?: string): Promise<FileStat> {
+export async function writeUploadedFile(door: Door, path: string, blob: string, expectedHash: string | null, signal: AbortSignal, uploadBatch?: string, report?: (work: UploadWork) => void, attempt: UploadWriteAttempt = { id: crypto.randomUUID() }): Promise<FileStat> {
   signal.throwIfAborted();
   const reader = client.session.getState().readerVersion;
   const current = () => { if (client.session.getState().readerVersion !== reader) throw new DOMException('Upload reader changed', 'AbortError'); };
@@ -180,7 +179,7 @@ export async function writeUploadedFile(door: Door, path: string, blob: string, 
   // Creation must settle even when Cancel arrives before its reply; the durable identity is already known.
   const creation = ok(api.POST('/environments/{id}/files/uploads/{upload_id}/write', {
     params: { path: { ...pathOf(door), upload_id: attempt.id }, query: through(door) },
-    body: { path, blob, ...(relay === undefined ? {} : { relay }), upload_batch: uploadBatch ?? attempt.id, ...(expectedHash === null ? {} : { expected_hash: expectedHash }) },
+    body: { path, blob, upload_batch: uploadBatch ?? attempt.id, ...(expectedHash === null ? {} : { expected_hash: expectedHash }) },
     ...repeatable(attempt.id),
   }));
   let admissionRefused = false;
@@ -258,12 +257,19 @@ export async function finishWorkspaceUpload(door: Door, id: string, body: Enviro
   await ok(api.POST('/environments/{id}/files/uploads/{upload_id}/finish', { params: { path: { ...pathOf(door), upload_id: id }, query: through(door) }, body, ...repeatable(id) }));
 }
 
+/** The file as it stands, which a refused write carries so that the writer is shown the newer version. */
+export function currentOf(error: unknown): FileStat | null {
+  if (!(error instanceof ApiError) || !error.is('conflict.stale_revision')) return null;
+  const current: unknown = (error.problem as unknown as Record<string, unknown>).current;
+  return typeof current === 'object' && current !== null ? (current as FileStat) : null;
+}
+
 export async function makeDirectory(door: Door, path: string, key: string): Promise<void> {
   await accepted(api.POST('/environments/{id}/files/mkdir', { params: { path: pathOf(door), query: through(door) }, body: { path }, ...repeatable(key) }));
 }
 
 /** Moves a file or a directory; it is also how one is renamed. */
-export function renameFile(door: Door, from: string, to: string): Promise<FileRenameResult> {
+export function renameFile(door: Door, from: string, to: string): Promise<FileStat> {
   return ok(api.POST('/environments/{id}/files/rename', { params: { path: pathOf(door), query: through(door) }, body: { from, to } }));
 }
 

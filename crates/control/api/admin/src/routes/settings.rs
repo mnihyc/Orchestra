@@ -238,7 +238,6 @@ fn merge_of(merge: registry::Merge) -> api::SettingMerge {
         registry::Merge::All => api::SettingMerge::All,
         registry::Merge::Any => api::SettingMerge::Any,
         registry::Merge::Stricter => api::SettingMerge::Stricter,
-        registry::Merge::MapStricter => api::SettingMerge::MapStricter,
     }
 }
 
@@ -488,25 +487,12 @@ pub(crate) async fn add_mode_choices(
     }
     let mut approval = Vec::<ApprovalMode>::new();
     let mut applied = Vec::<ApprovalMode>::new();
-    let mut choices = Vec::<api::ApprovalModeChoice>::new();
     let mut sandbox = Vec::<SandboxMode>::new();
     for agent in agents {
         // A global Auto registration does not prove another program or build. Preserve the
         // existing union of usable profiles, each limited by its current native build evidence.
-        let descriptor = match thread
-            .as_ref()
-            .and_then(|thread| thread.provider_id.map(|provider| (thread, provider)))
-        {
-            Some((thread, provider)) => match profiles::provider(conn, provider).await? {
-                Some(provider) => {
-                    orch_engine::harnesses::descriptor_for_thread(conn, &agent, &provider, thread)
-                        .await
-                }
-                None => orch_engine::harnesses::current_descriptor(conn, &agent).await,
-            },
-            None => orch_engine::harnesses::current_descriptor(conn, &agent).await,
-        };
-        let Ok(Some(descriptor)) = descriptor else {
+        let Ok(Some(descriptor)) = orch_engine::harnesses::current_descriptor(conn, &agent).await
+        else {
             continue;
         };
         for mode in &descriptor.approval_modes {
@@ -514,10 +500,10 @@ pub(crate) async fn add_mode_choices(
                 approval.push(*mode);
             }
         }
-        for choice in ctx
+        for mode in ctx
             .app
             .engine
-            .approval_choices_with_binding(
+            .offered_approval_modes_with_binding(
                 conn,
                 environment,
                 &descriptor,
@@ -535,17 +521,8 @@ pub(crate) async fn add_mode_choices(
             .await
             .map_err(ApiError::internal)?
         {
-            if choice.available {
-                let mode: ApprovalMode = serde_json::from_value(Json::String(choice.mode.clone()))
-                    .map_err(ApiError::internal)?;
-                if !applied.contains(&mode) {
-                    applied.push(mode);
-                }
-            }
-            match choices.iter_mut().find(|held| held.mode == choice.mode) {
-                Some(held) if !held.available && choice.available => *held = choice,
-                Some(_) => {}
-                None => choices.push(choice),
+            if !applied.contains(&mode) {
+                applied.push(mode);
             }
         }
         for mode in &descriptor.sandbox_modes {
@@ -566,9 +543,6 @@ pub(crate) async fn add_mode_choices(
     let applied = words(serde_json::to_value(applied).map_err(ApiError::internal)?);
     let sandbox = words(serde_json::to_value(sandbox).map_err(ApiError::internal)?);
     for row in rows {
-        if row.key == keys::APPROVAL_MODE {
-            row.approval_choices = Some(choices.clone());
-        }
         row.available_values = match row.key.as_str() {
             keys::APPROVAL_MODE => Some(applied.clone()),
             keys::APPROVAL_ALLOWED_MODES => Some(approval.clone()),
@@ -660,9 +634,6 @@ pub(crate) async fn write_failed(
         // These native failure operands contain existing content. Their sparse form keeps
         // the same failure without invoking the rich current-value/reference renderer.
         match &error {
-            WriteError::Ceiling { .. } => {
-                return invalid("value", "exceeds the inherited maximum");
-            }
             WriteError::Stale { .. } => {
                 return ApiError::new(
                     ErrorCode::ConflictStaleRevision,
@@ -706,17 +677,6 @@ pub(crate) async fn write_failed(
                 .collect(),
         )
         .into(),
-        WriteError::Ceiling { current } => {
-            let setting = match shown_read_only(conn, principal, *current).await {
-                Ok(setting) => setting,
-                Err(error) => return error,
-            };
-            let refusal = invalid("value", "exceeds the inherited maximum");
-            match setting.inherited {
-                Some(ceiling) => refusal.with("ceiling", ceiling),
-                None => refusal,
-            }
-        }
         WriteError::SideThread => thread_is_side(conn, node).await,
         WriteError::Locked { by } => locked(conn, by.node).await,
         WriteError::Lock(refusal) => ApiError::new(

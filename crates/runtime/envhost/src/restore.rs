@@ -394,7 +394,6 @@ fn apply_with_checkpoints(
             files,
             &observed.indexed,
             &orch_link_contract::source::FsRecord {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: request.environment_id,
                 snapshot_id: request.undo_snapshot_id,
                 directory: plan.directory.clone(),
@@ -665,7 +664,7 @@ pub struct PathVersion {
     /// The device on which the path was observed.
     pub device: u64,
     /// Its filesystem identity, where the platform has one.
-    pub inode: crate::platform::FileNumber,
+    pub inode: u64,
     /// The last metadata/content change time, where the platform has one.
     pub changed_at: i64,
 }
@@ -959,7 +958,6 @@ pub fn plan(
         files,
         &crate::index::Index::new(orch_link_contract::commands::IndexMode::Live, 0),
         &orch_link_contract::source::FsRecordRead {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: request.environment_id,
             snapshot_id: request.snapshot_id,
             path: None,
@@ -1252,7 +1250,6 @@ mod tests {
             .record(
                 &files,
                 &FsRecord {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: environment,
                     snapshot_id: snapshot,
                     directory: String::new(),
@@ -1270,7 +1267,6 @@ mod tests {
             files,
             states,
             FsRestorePlan {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 touched: None,
                 environment_id: environment,
                 snapshot_id: snapshot,
@@ -1300,7 +1296,6 @@ mod tests {
             .record(
                 &files,
                 &FsRecord {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: original.environment_id,
                     snapshot_id: snapshot,
                     directory: String::new(),
@@ -1571,7 +1566,6 @@ mod tests {
         result: &FsRestorePlanResult,
     ) -> orch_link_contract::source::FsRestore {
         orch_link_contract::source::FsRestore {
-            access: orch_link_contract::commands::FsAccess::roots(),
             work: None,
             recovery_only: None,
             environment_id: request.environment_id,
@@ -1637,7 +1631,6 @@ mod tests {
                 .record(
                     &files,
                     &FsRecord {
-                        access: orch_link_contract::commands::FsAccess::roots(),
                         environment_id: request.environment_id,
                         snapshot_id: request.snapshot_id,
                         directory: String::new(),
@@ -1864,7 +1857,6 @@ mod tests {
     fn restore_undo_metadata_never_falls_back_to_recording_an_unrelated_current_baseline() {
         let (_dir, files, states, request) = fixture();
         let undo = orch_link_contract::source::FsRecord {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: request.environment_id,
             snapshot_id: new_id(),
             directory: request.directory,
@@ -2113,7 +2105,6 @@ mod tests {
             .record(
                 &files,
                 &FsRecord {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: request.environment_id,
                     snapshot_id: request.snapshot_id,
                     directory: String::new(),

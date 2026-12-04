@@ -12,12 +12,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { interruptTurn } from '@/api/threads';
+import type { Turn } from '@/generated/api-types';
 import { useFormatContext } from '@/lib/appearance';
 import { formatSpan, useRunningClock } from '@/lib/time';
 import { runningTurn, threadWriter, useThreadPart } from '@/realtime/stores/thread';
-import { stoppingSince } from '@/lib/threadStopping';
-import { threadReceipt } from '@/realtime/threadScope';
-import { useStopRequest } from './stopState';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { Button } from '@/ui/Button';
 import { ErrorAlert } from '@/ui/ErrorState';
@@ -27,30 +25,34 @@ import { SplitButton } from '@/ui/SplitButton';
 /** The second press of Esc has to come within this long after the first. */
 export const ESC_AGAIN_WITHIN_MS = 2_000;
 
+/** Since when a stop has been asked for and the program has not stopped: the turn's own mark where it has one, else what the thread says
+ * (a Stop that waits for the thread's row, or the Stop of a start that has no turn); null while nobody is stopping it. */
+export function stoppingSince(turn: Turn | null, thread: string | null): string | null {
+  return turn !== null && turn.interrupted_by !== null ? turn.interrupted_at ?? thread : thread;
+}
+
 /** The stop of a turn, or of a start that has no turn yet (`starting`), and the Esc that does it. */
 export function useStop(threadId: string, turnId: string | null, live: boolean, starting = false) {
   const read = useThreadReadRef(threadId);
   const [armed, setArmed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const request = useStopRequest(threadId);
-  const storedSince = useThreadPart(threadId, (view) => stoppingSince(view.thread, runningTurn(view), view.stopping));
+  const storedSince = useThreadPart(threadId, (view) => stoppingSince(runningTurn(view), view.thread?.stopping_since ?? null));
   const stop = useMutation({
-    mutationKey: request.key,
     mutationFn: () => interruptTurn(read, turnId),
     onSuccess: (answer) => {
-      if (answer.stopping !== null && answer.stopping !== undefined) threadWriter.stopping(read, answer.stopping, threadReceipt(answer));
       if (answer.turn !== undefined && answer.turn !== null) threadWriter.apply(read, { turns: [answer.turn] });
     },
   });
-  const may = turnId !== null || starting || storedSince !== null;
-  const since = storedSince;
-  const pending = request.pending;
+  const may = turnId !== null || starting;
+  const answeredTurn = stop.data?.turn;
+  const answerNamesTarget = answeredTurn?.id === turnId || starting && (answeredTurn === null || answeredTurn === undefined);
+  const since = storedSince ?? (may && answerNamesTarget && stop.data?.state === 'stopping' ? stop.data.requested_at : null);
   const reset = stop.reset;
   useEffect(() => { if (!may) reset(); }, [may, reset]);
   useEffect(() => () => clearTimeout(timer.current), []);
   /** Called for an Esc in an empty box: the first press arms, the second stops. */
   const escape = useCallback(() => {
-    if (!may || !live || pending || since !== null) return;
+    if (!may || !live || stop.isPending) return;
     if (armed) {
       clearTimeout(timer.current);
       setArmed(false);
@@ -59,15 +61,15 @@ export function useStop(threadId: string, turnId: string | null, live: boolean, 
     }
     setArmed(true);
     timer.current = setTimeout(() => setArmed(false), ESC_AGAIN_WITHIN_MS);
-  }, [armed, may, live, pending, since, stop]);
-  return { stop, armed, escape, since, may, pending };
+  }, [armed, may, live, stop]);
+  return { stop, armed, escape, since, may };
 }
 
 /** What the Stop button says: its own word, and while the stop is under way "Stopping…" with the time once it lasts more than a second. */
 function useStopLabel(stop: ReturnType<typeof useStop>): { label: string; stopping: boolean } {
   const { t } = useTranslation();
   const format = useFormatContext();
-  const stopping = stop.pending || stop.since !== null;
+  const stopping = stop.stop.isPending || stop.since !== null;
   const now = useRunningClock(stopping);
   if (!stopping) return { label: t('composer.stop'), stopping };
   const since = stop.since === null ? Number.NaN : Date.parse(stop.since);
@@ -92,7 +94,7 @@ export function StopControl({ stop, entries, disabled = false, menuDisabled, rea
       {entries === undefined ? <Button size="sm" data-tutorial-target="thread-stop" variant="secondary" icon={<Square aria-hidden />} pending={stopping} disabled={disabled} onClick={() => stop.stop.mutate()}>
         {label}
       </Button> : <SplitButton size="sm" variant="secondary" className={compact ? '[&_button]:gap-1 [&_button]:px-1 [&_button]:text-xs [&_button[data-action=stop]>svg:not(.animate-spin)]:hidden' : undefined} icon={<Square aria-hidden />} pending={stopping} disabled={disabled}
-        menuDisabled={(menuDisabled ?? disabled) || stop.pending} tutorialTarget="thread-stop" menuLabel={t('composer.deliveryMenu')} entries={entries} onClick={() => stop.stop.mutate()} {...(reason === undefined ? {} : { reason })}>
+        menuDisabled={(menuDisabled ?? disabled) || stop.stop.isPending} tutorialTarget="thread-stop" menuLabel={t('composer.deliveryMenu')} entries={entries} onClick={() => stop.stop.mutate()} {...(reason === undefined ? {} : { reason })}>
         {label}
       </SplitButton>}
       {inlineFeedback && <StopFeedback stop={stop} />}

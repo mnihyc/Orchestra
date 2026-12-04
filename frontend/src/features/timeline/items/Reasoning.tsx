@@ -1,8 +1,7 @@
 /** Available reasoning summaries.
  *
  * The agent's thinking, as one line: "Thought for 4 s", which opens to the summary of it in quiet
- * type. Where the upstream kept the full reasoning back, the line says so; where it gave no words at all, the line
- * alone stands, and does not open.
+ * type. Where the upstream kept the full reasoning back, the line says so.
  */
 import { ChevronDown, ChevronRight, Lock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -42,11 +41,9 @@ export function Reasoning({ item }: { item: ReasoningItem }) {
           className="flex w-fit items-center gap-1 rounded-md text-left hover:text-text disabled:cursor-default disabled:hover:text-text-muted"
         >
           {canOpen ? open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden /> : <span className="size-4" />}
-          {running ? t('timeline.reasoning.thinking', { duration: formatSpan(took, context) })
-            : took < 1000 ? t('timeline.reasoning.thoughtBriefly') : t('timeline.reasoning.thought', { duration: formatSpan(took, context) })}
+          {running ? t('timeline.reasoning.thinking', { duration: formatSpan(took, context) }) : t('timeline.reasoning.thought', { duration: formatSpan(took, context) })}
         </button>
-        {/* Where the program gave no words at all the line alone says it thought; the note is for a summary whose whole is kept back. */}
-        {hidden && canOpen && (
+        {hidden && (
           <p className="ml-[calc(1rem+var(--spacing-1))] flex items-center gap-1 text-text-subtle">
             <Lock aria-hidden /> {t('timeline.reasoning.hidden')}
           </p>

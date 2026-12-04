@@ -87,7 +87,6 @@ pub async fn operation_audience(
                     ..Default::default()
                 });
             entry.threads.insert(thread.thread_id);
-            entry.direct_threads.insert(thread.thread_id);
         }
         let topics = defaults
             .iter()
@@ -128,14 +127,14 @@ pub async fn operation_audience(
     for provider in providers {
         let bound:Vec<(Id,Id)>=sqlx::query_as("SELECT t.node_id,n.owner_id FROM threads t JOIN nodes n ON n.id=t.node_id WHERE t.provider_id=$1 AND n.deleted_at IS NULL ORDER BY t.node_id").bind(provider).fetch_all(&mut *conn).await.map_err(orch_db::DbError::from)?;
         for (thread, user) in &bound {
-            let entry = recipients
+            recipients
                 .entry(*user)
                 .or_insert_with(|| OperationRecipient {
                     user: *user,
                     ..Default::default()
-                });
-            entry.threads.insert(*thread);
-            entry.direct_threads.insert(*thread);
+                })
+                .threads
+                .insert(*thread);
         }
         for user in managers(
             conn,
@@ -203,12 +202,14 @@ pub async fn operation_thread_audience(
             users.push(row.owner_id);
         }
         for user in users {
-            let entry = people.entry(user).or_insert_with(|| OperationRecipient {
-                user,
-                ..Default::default()
-            });
-            entry.threads.insert(site.id);
-            entry.direct_threads.insert(site.id);
+            people
+                .entry(user)
+                .or_insert_with(|| OperationRecipient {
+                    user,
+                    ..Default::default()
+                })
+                .threads
+                .insert(site.id);
         }
     }
     let ids = people.keys().copied().collect::<Vec<_>>();
@@ -233,54 +234,7 @@ pub async fn extend_operation_audience(
         .drain(..)
         .map(|person| (person.user, person))
         .collect::<BTreeMap<_, _>>();
-    let nodes: Vec<_> = resources
-        .iter()
-        .filter(|(object, _)| object.kind.node().is_some())
-        .collect();
-    if !nodes.is_empty() {
-        let ids: Vec<_> = nodes.iter().map(|(object, _)| object.id).collect();
-        let graph = orch_authz::engine::Graph::load(conn, &ids).await?;
-        let mut asked = Vec::new();
-        let mut sites = Vec::new();
-        let mut permissions = Vec::new();
-        for (object, permission) in nodes {
-            if let Some(site) = graph.site_of(object.id) {
-                sites.push(site);
-                permissions.push(*permission);
-                if !asked.contains(permission) {
-                    asked.push(*permission);
-                    asked.extend(permission.held_through());
-                }
-            }
-        }
-        let frame = orch_authz::engine::Frame::load(
-            conn,
-            principal,
-            Default::default(),
-            graph,
-            &sites,
-            &asked,
-        )
-        .await?;
-        for (site, permission) in sites.iter().zip(permissions) {
-            for user in
-                orch_authz::holders::who_holds_for_notifications(conn, &frame, site, permission)
-                    .await?
-            {
-                all.entry(user)
-                    .or_insert_with(|| OperationRecipient {
-                        user,
-                        ..Default::default()
-                    })
-                    .resources
-                    .insert((site.kind.as_str().into(), site.id));
-            }
-        }
-    }
-    for (object, permission) in resources
-        .iter()
-        .filter(|(object, _)| object.kind.node().is_none())
-    {
+    for (object, permission) in resources {
         for user in managers(conn, principal, *object, *permission).await? {
             all.entry(user)
                 .or_insert_with(|| OperationRecipient {
@@ -363,7 +317,7 @@ pub async fn notify_operation(
                         .iter()
                         .any(|topic| unavailable_defaults.contains(topic))));
         // A resource manager may know the work count without being able to read its threads.
-        let data = json!({"operation_id":operation.id,"operation_version":1,"operation_roots":disclosure.roots,"operation_kind":operation.kind,"actor":operation.actor,"name":disclosure.name,"state":state,"environment_ids":person.environments,"thread_count":person.threads.len(),"default_topics":person.defaults,"provider_ids":person.providers,"resource_ids":person.resources,"path":path,"loss":operation.kind=="lost","default_lost":default_lost,"at":Time::new(at)});
+        let data = json!({"operation_id":operation.id,"operation_version":1,"operation_roots":disclosure.roots,"operation_kind":operation.kind,"name":disclosure.name,"state":state,"environment_ids":person.environments,"thread_count":person.threads.len(),"default_topics":person.defaults,"provider_ids":person.providers,"resource_ids":person.resources,"path":path,"loss":operation.kind=="lost","default_lost":default_lost,"at":Time::new(at)});
         let title = format!("{}: {}", disclosure.name, operation.kind);
         let notice = NewNotification {
             user_id: person.user,
@@ -430,24 +384,6 @@ pub(crate) async fn operation_job_finished(
     else {
         return Ok(false);
     };
-    // The job result also commits when its optional inbox update is unavailable.
-    use sqlx::Connection;
-    let mut notice = conn.begin().await.map_err(orch_db::DbError::from)?;
-    match finish_notice(&mut notice, id, at).await {
-        Ok(()) => notice.commit().await.map_err(orch_db::DbError::from)?,
-        Err(error) => {
-            notice.rollback().await.map_err(orch_db::DbError::from)?;
-            tracing::warn!(operation = %id, %error, "Could not update the operation notice");
-        }
-    }
-    Ok(true)
-}
-
-async fn finish_notice(
-    conn: &mut Conn,
-    id: Id,
-    at: chrono::DateTime<chrono::Utc>,
-) -> Result<(), EngineError> {
     let value = rows::lock(conn, id).await?.ok_or_else(|| {
         EngineError::unreadable("the operation's accepted notification choice is missing")
     })?;
@@ -457,5 +393,5 @@ async fn finish_notice(
         let failed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE plan->>'notification_operation'=$1 AND state IN ('failed','lost','cancelled'))").bind(operation.id.to_string()).fetch_one(&mut *conn).await.map_err(orch_db::DbError::from)?;
         notify_operation(conn, &operation, if failed { "failed" } else { "done" }, at).await?;
     }
-    Ok(())
+    Ok(true)
 }

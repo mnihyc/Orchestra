@@ -290,7 +290,7 @@ impl OrchCalls {
         if let Some(ledger) = &self.ledger {
             ledger.try_keep_retained_calls(retained).map_err(|error| {
                 tracing::error!(%error,"the own-tool replay identity could not be retained");
-                ToolError { rate_limit: None,code:"unavailable".into(),message:"The connector could not retain this call's identity. Nothing new was submitted. Check free space and write access in its data directory, then retry.".into()}
+                ToolError {code:"unavailable".into(),message:"The connector could not retain this call's identity. Nothing new was submitted. Check free space and write access in its data directory, then retry.".into()}
             })?;
         }
         Ok(())
@@ -339,7 +339,7 @@ impl OrchCalls {
                     && call.tool == key.tool
                     && call.arguments_hash == key.arguments_hash
             }) {
-                return (key,Begun::Answered(Err(ToolError { rate_limit: None,code:"source_unconfirmed".into(),
+                return (key,Begun::Answered(Err(ToolError {code:"source_unconfirmed".into(),
                     message:"A retained call has no recorded native source. Its result or effect cannot be assigned to this turn. Nothing new was submitted. Inspect the target before repeating the operation after that record expires.".into()})),None);
             }
             let call_ref = format!("{CALL_PREFIX}{}", new_id());
@@ -374,7 +374,6 @@ impl OrchCalls {
             return (
                 key,
                 Begun::Answered(Err(ToolError {
-                    rate_limit: None,
                     code: "unavailable".into(),
                     message: "The connector did not admit this call. Nothing new was submitted."
                         .into(),
@@ -1064,7 +1063,6 @@ fn result_of_at(tool: &str, arguments: &Json, outcome: Result<Json, ToolError>, 
                         tool,
                         arguments,
                         Err(ToolError {
-                            rate_limit: None,
                             code: "too_large".into(),
                             message: message.into(),
                         }),
@@ -1094,7 +1092,6 @@ fn result_of_at(tool: &str, arguments: &Json, outcome: Result<Json, ToolError>, 
                         tool,
                         arguments,
                         Err(ToolError {
-                            rate_limit: None,
                             code: "too_large".to_owned(),
                             message: message.to_owned(),
                         }),
@@ -1102,10 +1099,6 @@ fn result_of_at(tool: &str, arguments: &Json, outcome: Result<Json, ToolError>, 
                     ),
                 }
             }
-        }
-        Err(refusal) if refusal.rate_limit.is_some() => {
-            let shown = json!({"error":refusal});
-            json!({"content":[{"type":"text","text":shown.to_string()}],"structuredContent":shown,"isError":true})
         }
         Err(refusal) => json!({
             "content": [{ "type": "text", "text": bounded_error(&refusal.code, &refusal.message, orch_agent_contract::tool_answers::max_bytes(arguments)) }],
@@ -1240,12 +1233,12 @@ impl OrchEndpoint {
                 .and_then(|bytes| usize::try_from(bytes).ok())
                 .is_some_and(|bytes| bytes > 0)
         }) {
-            return json!({"jsonrpc":"2.0","id":id,"result":self.result_of(name,&arguments,Err(ToolError { rate_limit: None,code:"invalid".to_owned(),message:"max_bytes is a positive integer; no call was made.".to_owned()}))});
+            return json!({"jsonrpc":"2.0","id":id,"result":self.result_of(name,&arguments,Err(ToolError {code:"invalid".to_owned(),message:"max_bytes is a positive integer; no call was made.".to_owned()}))});
         }
         let thread = session.thread_id;
         let current = self.native_source(session);
         let Some(source) = received.filter(|source| current == Some(*source)) else {
-            return json!({ "jsonrpc": "2.0", "id": id, "result": self.result_of(name, &arguments, Err(ToolError { rate_limit: None,
+            return json!({ "jsonrpc": "2.0", "id": id, "result": self.result_of(name, &arguments, Err(ToolError {
                 code: if received.is_some() {"changed"} else {"invalid"}.to_owned(),
                 message: if received.is_some() {
                     "The native turn that admitted this request changed or ended before it could be submitted. Nothing new was submitted."
@@ -1268,7 +1261,7 @@ impl OrchEndpoint {
         };
         let Some(answer) = answer else {
             return json!({ "jsonrpc": "2.0", "id": id, "result": self.result_of(name, &arguments,
-                Err(ToolError { rate_limit: None,code:"unavailable".into(),message:"The connector could not register this call's answer. Nothing new was submitted.".into()})) });
+                Err(ToolError {code:"unavailable".into(),message:"The connector could not register this call's answer. Nothing new was submitted.".into()})) });
         };
         // begin registers the exact-source waiter before exposing the reference to any answer.
         if !carry {
@@ -1320,7 +1313,6 @@ impl OrchEndpoint {
 
 fn unreachable_error(tool: &str) -> ToolError {
     ToolError {
-        rate_limit: None,
         code: "unavailable".to_owned(),
         message: if matches!(
             tool,
@@ -1760,7 +1752,6 @@ mod tests {
             "edit_document",
             &json!({"max_bytes":1000}),
             Err(ToolError {
-                rate_limit: None,
                 code: "changed".to_owned(),
                 message,
             }),
@@ -1891,30 +1882,11 @@ mod tests {
     }
 
     #[test]
-    fn a_rate_refusal_carries_the_same_recorded_facts_in_native_text_and_structured_output() {
-        let refusal = json!({"code":"rate_limited","message":"Wait before retrying","rate_limit":{
-            "allowed_calls":2,"period_secs":60,"retry_at":"2026-11-15T00:01:00.000Z","observed_at":"2026-11-15T00:00:00.000Z",
-            "source":{"scope":"default","node":null}
-        }});
-        let answer = result_of(
-            "announce",
-            &json!({}),
-            Err(serde_json::from_value(refusal.clone()).unwrap()),
-        );
-        assert_eq!(answer["isError"], true);
-        assert_eq!(answer["structuredContent"]["error"], refusal);
-        let text: Json =
-            serde_json::from_str(answer["content"][0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(text, answer["structuredContent"]);
-    }
-
-    #[test]
     fn a_refusal_is_a_result_marked_as_an_error_whose_text_begins_with_its_code() {
         let refusal = result_of(
             "edit_document",
             &json!({}),
             Err(ToolError {
-                rate_limit: None,
                 code: "rate_limited".to_owned(),
                 message: "Wait 12 seconds.".to_owned(),
             }),

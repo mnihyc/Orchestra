@@ -33,8 +33,6 @@ export const PAGE_ROUTES = [
   "/resources/mcp/",
   "/resources/mounts/$id/",
   "/resources/mounts/",
-  "/resources/pools/$id/",
-  "/resources/pools/",
   "/resources/providers/$id/",
   "/resources/providers/",
   "/resources/skills/$id/",

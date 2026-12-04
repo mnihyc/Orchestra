@@ -58,20 +58,6 @@ it('does not use even a cached address for a concealed source', () => {
   expect(server.read).not.toHaveBeenCalled();
 });
 
-it('keeps a captured default labelled as default while its explicit editable place owns the destination', () => {
-  const client = new QueryClient();
-  client.setQueryData(['node', 'org-id'], { id: 'org-id', kind: 'org', name: 'Research', address: 'acme.research' });
-  const content = (defaultTarget: typeof source.node | undefined) => <QueryClientProvider client={client}>
-    <SourceSettingLink source={{ scope: 'default', node: null }} def={def} target={target} fallback="Web" defaultToSystem defaultTarget={defaultTarget} />
-  </QueryClientProvider>;
-  const view = show(content(undefined));
-  expect(screen.getByRole('link', { name: 'Default' })).toHaveAttribute('href', '/admin/settings?setting=agent.instructions');
-  view.rerender(content(source.node));
-  expect(screen.getByRole('link', { name: 'Default' })).toHaveAttribute('href', '/org/acme.research/settings/defaults?setting=agent.instructions');
-  expect(server.read).not.toHaveBeenCalled();
-  expect(server.open).not.toHaveBeenCalled();
-});
-
 it('does not open a source after the row that requested it has gone away', async () => {
   let answer: (value: { id: string; name: string; kind: 'org'; address: string }) => void = () => { throw new Error('No source read is pending'); };
   const pending = new Promise<{ id: string; name: string; kind: 'org'; address: string }>((resolve) => { answer = resolve; });

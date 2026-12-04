@@ -282,7 +282,6 @@ impl Native {
             .capture(
                 &self.files,
                 &FsRecord {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: fixture.world.environment,
                     snapshot_id: snapshot,
                     directory: "repo".into(),
@@ -817,7 +816,6 @@ async fn inline_from_now_recovers_complete_and_expired_capture_with_its_full_rec
                 &native.files,
                 &Index::new(orch_link_contract::commands::IndexMode::Live, 0),
                 &orch_link_contract::source::FsRecordRead {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: fixture.world.environment,
                     snapshot_id: snapshot,
                     path: None,
@@ -1032,7 +1030,6 @@ async fn inline_retained_native_success_preserves_repository_identity_with_a_mar
         };
         let effect = effect_id.ok_or("inline effect absent")?;
         let body = GitPrepare {
-            work: None,
             environment_id: preparing.plan.environment,
             job_id: effect,
             directory: directory.clone(),

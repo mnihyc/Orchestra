@@ -49,7 +49,6 @@ function Wizard() {
   const { target, options, asked } = current;
   const kind = options.kind;
   if (target.kind === 'provider' && kind === 'update' && open) return <Updates key={asked} targets={{ environments: [], providers: [target.id] }} onClose={hide} />;
-  if (target.kind === 'providers' && kind === 'update' && open) return <Updates key={asked} targets={{ environments: [], providers: target.ids }} onClose={hide} />;
   if (target.kind === 'environments' && kind === 'update' && open) return <Updates key={asked} targets={{ environments: target.ids, node: target.node }} onClose={hide} />;
 
   if (kind === 'move' && target.kind === 'environments' && open) {
@@ -63,7 +62,7 @@ function Wizard() {
     return <ThreadLocation key={asked} threadId={target.id} open={open} onClose={hide} />;
   }
   if (target.kind === 'thread' && (kind === 'switch' || kind === 'fork' || kind === 'move-out' || kind === 'progress')) {
-    return <ThreadChange key={asked} threadId={target.id} initialDestination={options.destination} kind={kind === 'move-out' ? 'move-out' : kind === 'fork' ? 'fork' : 'switch'} toTurn={options.toTurn ?? null} focus={options.focus ?? null} chosen={{ provider: options.provider ?? null, agent: options.agent ?? null, model: options.model ?? null }} job={options.job ?? null} say={options.say ?? null} open={open} onClose={hide} />;
+    return <ThreadChange key={asked} threadId={target.id} kind={kind === 'move-out' ? 'move-out' : kind === 'fork' ? 'fork' : 'switch'} toTurn={options.toTurn ?? null} focus={options.focus ?? null} chosen={{ provider: options.provider ?? null, agent: options.agent ?? null, model: options.model ?? null }} job={options.job ?? null} say={options.say ?? null} open={open} onClose={hide} />;
   }
   // Several threads: from a selection, a topic, a provider or an environment; or the progress of a batch that was started.
   if (kind === 'switch' || (kind === 'progress' && options.batch !== undefined)) {

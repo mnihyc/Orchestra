@@ -1,6 +1,6 @@
 /** One subject's authorized facts, beside its value or inside its already open menu. */
 import { Info } from 'lucide-react';
-import { Children, type HTMLAttributes, type ReactNode, type Ref, useRef } from 'react';
+import { Children, type ReactNode, type Ref, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconButton } from '@/ui/IconButton';
 import { Popover } from '@/ui/Popover';
@@ -29,7 +29,7 @@ export interface FactGroup {
   facts: readonly DisclosureFact[];
 }
 
-export interface FactDisclosureBodyProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children'> {
+export interface FactDisclosureBodyProps {
   /** Omit an unauthorized/inapplicable group; an uncaptured value within a group stays explicit. */
   groups: readonly (FactGroup | null | undefined | false)[];
   header?: ReactNode;
@@ -41,9 +41,9 @@ export interface FactDisclosureBodyProps extends Omit<HTMLAttributes<HTMLDivElem
 const present = (value: ReactNode): boolean => Children.toArray(value).some((part) => typeof part !== 'string' || part.trim() !== '');
 
 /** Use this body directly in an open picker/menu, without another popover or read. */
-export function FactDisclosureBody({ groups, header, children, className, ref, tabIndex = -1, onKeyDown, ...rest }: FactDisclosureBodyProps) {
+export function FactDisclosureBody({ groups, header, children, className, ref }: FactDisclosureBodyProps) {
   const { t } = useTranslation();
-  return <div {...rest} ref={ref} tabIndex={tabIndex} data-fact-disclosure-body onKeyDown={(event) => { onKeyDown?.(event); if (rest.role === 'menuitem' && event.key === 'Tab') event.stopPropagation(); }} className={cx('flex min-w-0 flex-col gap-2 p-1 outline-none', className)}>
+  return <div ref={ref} tabIndex={-1} data-fact-disclosure-body className={cx('flex min-w-0 flex-col gap-2 p-1 outline-none', className)}>
     {header}
     {children}
     {groups.map((group) => {
@@ -64,7 +64,7 @@ export function FactDisclosureBody({ groups, header, children, className, ref, t
   </div>;
 }
 
-export interface FactDisclosureProps extends Pick<FactDisclosureBodyProps, 'groups' | 'header' | 'children'> {
+export interface FactDisclosureProps extends Omit<FactDisclosureBodyProps, 'className' | 'ref'> {
   label?: string;
   /** One current exception/applied-outcome fragment; routine healthy work supplies none. */
   fragment?: ReactNode;

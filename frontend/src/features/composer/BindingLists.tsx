@@ -9,13 +9,11 @@
  */
 import { Link } from '@tanstack/react-router';
 import type { TFunction } from 'i18next';
-import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ChoiceChip, type PickGroup, type PickRow } from '@/features/composer/PickList';
-import { providerSetupWords } from '@/features/resources/providers/state';
 import { arrangementWhy, reasonWords } from '@/features/start/words';
-import type { Arrangement, BindingOptions, BindingProviderSetup, MissingAccess, ProviderStatus, UserRef } from '@/generated/api-types';
+import type { Arrangement, BindingOptions, MissingAccess, ProviderStatus, UserRef } from '@/generated/api-types';
 
 export interface ProviderChoice {
   id: string;
@@ -23,7 +21,6 @@ export interface ProviderChoice {
   /** Where it comes from, as the short names of its home and its owner. */
   address: string;
   status: ProviderStatus;
-  setup?: BindingProviderSetup | null | undefined;
   usable: boolean;
   reason: string | null;
   /** Whoever the request for its use is put to. */
@@ -47,15 +44,13 @@ export type ProviderAccess = 'use' | 'ask' | 'off';
 export function providerAccess(choice: ProviderChoice): ProviderAccess {
   const ready = choice.status === 'ready' || choice.status === 'exhausted';
   if (choice.usable && ready) return 'use';
-  if (ready && !choice.usable && (choice.reason === null || choice.reason === 'no_use' || choice.reason === 'shared_for_ask_only') && choice.owner !== null) return 'ask';
+  if (ready && !choice.usable && (choice.reason === null || choice.reason === 'no_use') && choice.owner !== null) return 'ask';
   return 'off';
 }
 
 /** Why a provider is unavailable, in a few words. */
 export function providerWhy(choice: ProviderChoice, t: TFunction): string {
-  if (choice.status === 'needs_setup') return providerSetupWords(choice.setup, t);
   if (choice.status !== 'ready' && choice.status !== 'exhausted') return t(`composer.pick.provider.why.${choice.status}`);
-  if(choice.reason==='shared_for_ask_only')return t('composer.model.reason.shared_for_ask_only');
   return choice.reason === 'provider_not_allowed' ? t('composer.pick.provider.why.notAllowed') : t('composer.pick.provider.why.noUse');
 }
 
@@ -102,7 +97,7 @@ export function agentChangedWords(next: AgentChoice, was: string, provider: stri
 
 /** The providers of an answer to what a thread could be bound to. */
 export function providerChoicesOf(options: Pick<BindingOptions, 'providers'>): ProviderChoice[] {
-  return options.providers.map((entry) => ({ id: entry.provider.id, name: entry.provider.name, address: entry.provider.address, status: entry.provider.status, setup: entry.setup,
+  return options.providers.map((entry) => ({ id: entry.provider.id, name: entry.provider.name, address: entry.provider.address, status: entry.provider.status,
     usable: entry.usable, reason: entry.reason, owner: entry.owner }));
 }
 
@@ -136,32 +131,28 @@ interface ChipProps {
 const link = 'px-2 text-sm text-link hover:underline';
 
 /** The agent, as a control that shows its name alone and opens the list. */
-export function AgentChip({ choices, value, name, provider, onChoose, pending = false, loaded = true, facts, fragment, below, ...chip }: ChipProps & {
-  facts?: ReactNode;
-  fragment?: ReactNode;
+export function AgentChip({ choices, value, name, provider, onChoose, pending = false, loaded = true, ...chip }: ChipProps & {
   choices: readonly AgentChoice[];
   value: string;
   /** The name of the provider the agents have to work with. */
   provider: string;
   /** The list has been read: before that it holds the agent that is chosen alone, which says nothing of what else works. */
   loaded?: boolean;
-  /** The current binding's facts within this same opening. */
-  below?: ReactNode;
   onChoose: (choice: AgentChoice) => void;
 }) {
   const { t } = useTranslation();
   const fit = choices.filter((choice) => choice.fits);
   // A provider that runs one agent only has nothing to choose among.
   const only = loaded && choices.length > 0 && fit.length === 1 && fit[0]?.id === value && fit[0].usable;
-  return <><ChoiceChip what={t('composer.row.agentName')} value={name} title={name} control="agent" {...chip} disabled={facts === undefined && below === undefined && (chip.disabled === true || only)}
+  return <ChoiceChip what={t('composer.row.agentName')} value={name} title={name} control="agent" {...chip} disabled={chip.disabled === true || only}
     reason={only ? t('composer.pick.agent.only') : chip.reason}
-    groups={agentGroups(choices, value, provider, t).map((group) => ({ ...group, rows: group.rows.map((row) => chip.disabled === true || only ? { ...row, disabled: true } : row) }))} searchLabel={t('composer.pick.find')}
-    below={<>{facts}{value === '' ? null : <Link to="/resources/agents/$id" params={{ id: value }} className={link}>{t('composer.pick.agent.open')}</Link>}{below}</>}
+    groups={agentGroups(choices, value, provider, t)} searchLabel={t('composer.pick.find')}
+    below={value === '' ? undefined : <Link to="/resources/agents/$id" params={{ id: value }} className={link}>{t('composer.pick.agent.open')}</Link>}
     empty={<p role="status" className="px-2 text-sm text-text-muted">{pending ? t('common.loading') : t('start.agent.none')}</p>}
     onChoose={(row, close) => {
       const choice = choices.find((one) => one.id === row.id);
-      if (chip.disabled === true || only || choice === undefined || !choice.fits || !choice.usable) return;
+      if (choice === undefined || !choice.fits || !choice.usable) return;
       if (choice.id !== value) onChoose(choice);
       close();
-    }} />{fragment}</>;
+    }} />;
 }

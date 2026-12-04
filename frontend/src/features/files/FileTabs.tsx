@@ -52,14 +52,7 @@ export function fileOf(tab: Tab): FileTabOf | null {
 }
 
 export const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
-export const parentOf = (path: string): string => {
-  path = path.replaceAll('\\', '/');
-  const slash = path.lastIndexOf('/');
-  if (slash < 0) return '';
-  if (slash === 0) return '/';
-  if (slash === 2 && path[1] === ':') return path.slice(0, 3);
-  return path.slice(0, slash);
-};
+export const parentOf = (path: string): string => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 
 // ---------------------------------------------------------------- where a line is asked for
 
@@ -194,10 +187,10 @@ function FileBody({ tab, of, userId, access }: { tab: Tab; of: FileTabOf; userId
   const shown = useViewShown();
   const queryClient = useQueryClient();
   const { door } = access;
+  const { head, error, loading, reload } = useFileHead(door, of.path);
   const { environment } = useEnvironment(door.environmentId);
   const parent = parentOf(of.path);
   const binding = environment === undefined ? null : workspaceBinding(environment);
-  const { head, error, loading, reload } = useFileHead(door, of.path, binding);
   const { directories, capacity, tree } = useDirectoryTree(door, parent, binding);
   const directory = directories.get(directoryKey(door.environmentId, parent));
   const [override, setOverride] = useState<ViewerId | null>(null);
@@ -221,7 +214,7 @@ function FileBody({ tab, of, userId, access }: { tab: Tab; of: FileTabOf; userId
     observed.current = { binding, generation: directory.generation, stamp };
     if (before !== null && (before.binding !== binding || before.generation !== directory.generation)
       || entry !== undefined && (entry.mtime !== head.stat.mtime || entry.size !== head.stat.size)) {
-      void invalidateHead(queryClient, door, of.path, binding);
+      void invalidateHead(queryClient, door, of.path);
     }
   }, [binding, directory?.generation, directory?.page, directory?.invalidated, entry?.mtime, entry?.size, head?.stat.mtime, head?.stat.size, shown]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -247,7 +240,7 @@ function FileBody({ tab, of, userId, access }: { tab: Tab; of: FileTabOf; userId
 
   const facts = factsOf(head.stat);
   const reason = whyReadOnly(access.mayManage, environment, access.environment.name, directory?.asOf ?? null, viewer, head.stat.is_text);
-  const props: ViewerProps = { door, path: of.path, head, workspaceBinding: binding, line: jump?.line ?? null, endLine: fileLine(of.endLine), lineRequest: jump?.nonce, tabId: tab.id, whyReadOnly: reason, thread: access.thread, openAs: setOverride };
+  const props: ViewerProps = { door, path: of.path, head, line: jump?.line ?? null, endLine: fileLine(of.endLine), lineRequest: jump?.nonce, tabId: tab.id, whyReadOnly: reason, thread: access.thread, openAs: setOverride };
   const choices = viewersFor(facts);
   const savedViewer = VIEWERS.find((candidate) => candidate.id === choiceObservation?.saved);
   const observation = choiceObservation === undefined ? undefined : { ...choiceObservation, effective: viewer.id,
@@ -321,7 +314,7 @@ function FileBody({ tab, of, userId, access }: { tab: Tab; of: FileTabOf; userId
             fallback={(failure, retry) => <ErrorState compact className="h-full" error={failure} title={t('files.viewers.failed')} onRetry={retry} />}
           >
             <Suspense fallback={<SkeletonRows rows={8} />}>
-              <ViewerSlot key={binding} viewer={viewer} props={props} />
+              <ViewerSlot viewer={viewer} props={props} />
             </Suspense>
           </ErrorBoundary>
         </div>

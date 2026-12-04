@@ -4,11 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NOT_PICKING, TimelineContextValue, type TimelineContext } from '@/features/timeline/context';
 import { RawCall, RawCallView } from '@/features/timeline/RawCall';
-import { ItemStorageFacts } from '@/features/timeline/ItemStorageFacts';
-import { ErrorRow } from '@/features/timeline/items/Error';
-import { outputRetention } from '@/features/timeline/output';
 import { i18n, setLocale } from '@/i18n';
-import { agentMessage, errorItem, rawOf, toolCall } from '../doubles/thread-rows';
+import { rawOf, toolCall } from '../doubles/thread-rows';
 import { show } from './support';
 
 const request = vi.hoisted(() => vi.fn<(path: string, options?: RequestInit) => Promise<Response>>());
@@ -22,40 +19,6 @@ beforeEach(() => {
     image: null, text: 'Complete tool source', width: null, height: null, duration_seconds: null, entry_count: null })));
 });
 afterEach(async () => { await setLocale('en'); });
-
-it.each(['en', 'zh-CN'] as const)('opens a repaired or incomplete item’s facts without showing invalid source text (%s)', async (locale) => {
-  await setLocale(locale);
-  const item = { ...agentMessage('repaired', ''), text_replacements: 2,
-    storage_gap: { sqlstate: '22P05', event_seq: 17, at: '2026-11-15T22:00:00Z' } };
-  show(<ItemStorageFacts item={item} />);
-  expect(screen.getByText(i18n.t('timeline.storage.incomplete'))).toBeVisible();
-  expect(screen.queryByText('22P05')).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: i18n.t('timeline.storage.details') }));
-  expect(screen.getByText(i18n.t('timeline.storage.replacements'))).toBeVisible();
-  expect(screen.getByText('2')).toBeVisible();
-  expect(screen.getByText('22P05')).toBeVisible();
-  expect(screen.getByText('17')).toBeVisible();
-});
-
-it('keeps healthy items free of storage disclosure and uses source bytes for a repaired preview', () => {
-  const view = show(<ItemStorageFacts item={agentMessage('healthy', 'Done')} />);
-  expect(view.container.querySelector('[data-fact-disclosure-fragment]')).toBeNull();
-  expect(screen.queryByRole('button', { name: i18n.t('timeline.storage.details') })).not.toBeInTheDocument();
-  expect(outputRetention({ inline: 'A�B', inline_source_len: 3, total_len: 10, truncated: true, blob: null }).missing)
-    .toEqual([{ from: 0, to: 7 }]);
-});
-
-it.each(['en', 'zh-CN'] as const)('keeps a synthetic storage gap to one compact explanation (%s)', async (locale) => {
-  await setLocale(locale);
-  const row = errorItem('storage-gap', 'Part of the output could not be stored.', { code: 'storage.data' });
-  if (row.kind !== 'error') throw new Error('An error fixture is required');
-  show(<TimelineContextValue.Provider value={retained}><ErrorRow item={{ ...row, storage_gap: {
-    sqlstate: '22P05', event_seq: 2, at: '2026-11-15T22:00:00Z',
-  } }} /></TimelineContextValue.Provider>);
-  expect(screen.getByText(i18n.t('timeline.storage.incomplete'))).toBeVisible();
-  expect(screen.getByRole('button', { name: i18n.t('timeline.storage.details') })).toBeVisible();
-  expect(screen.queryByText(i18n.t('timeline.storage.failed'))).not.toBeInTheDocument();
-});
 
 it.each(['en', 'zh-CN'] as const)('opens the declared whole output without claiming its excerpt is all that was kept (%s)', async (locale) => {
   await setLocale(locale);

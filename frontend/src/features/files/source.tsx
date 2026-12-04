@@ -163,7 +163,7 @@ export const sourceHeadQuery = (source: FileSource) => queryOptions({
   ...sourceQueryAuthority(source),
   queryKey: ['file-source-head', source.url, source.version ?? null, ...sourceReaderKey(source)] as const,
   queryFn: async ({ client }): Promise<FileHead> => {
-    if (source.workspace !== undefined) return client.query({ ...headQuery(source.workspace.door, source.workspace.path, undefined, source.workspace.mount), ...READ_NOW });
+    if (source.workspace !== undefined) return client.query({ ...headQuery(source.workspace.door, source.workspace.path, source.workspace.mount), ...READ_NOW });
     // Opening rechecks authority; a cached thumbnail alone never authorizes a new original view.
     const preview = await client.query({ ...previewQuery(source), ...READ_NOW });
     return {

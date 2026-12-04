@@ -9,7 +9,7 @@ import { show } from './support';
 
 afterEach(async () => { cleanup(); await setLocale('en'); });
 const mode = { suggest: true, respectDefaults: true };
-const unset = { provider_id: null, agent_id: null, model_name: null, effort: null, locks: { provider: false, agent: false, model: false, effort: false } };
+const unset = { provider_id: null, agent_id: null, model_name: null, effort: null, locked: false };
 
 function summary(resolved: Resolved) {
   const name = i18n.t('start.quick.label.topic');

@@ -15,7 +15,8 @@ import { UsageSection } from '@/features/usage/Board';
 import type { Topic } from '@/generated/api-types';
 import { canCreateIn } from '@/lib/permissions';
 import { boxClasses, Section } from '@/shell/Page';
-import { TopicEnvironments } from '@/features/topic/Environments';
+import { EmptyState } from '@/ui/EmptyState';
+import { EnvironmentDot } from '@/ui/EnvironmentDot';
 import { RelativeTime } from '@/ui/RelativeTime';
 import { UserChip } from '@/ui/UserChip';
 
@@ -54,7 +55,18 @@ export function TopicOverview({ topic, place, q, onQuery }: { topic: Topic; plac
           </dl>
         </Section>
         <Section id="topic-environments" title={t('places.topic.environments')}>
-          <TopicEnvironments topic={topic} compact />
+          <div className={`${boxClasses} flex flex-col gap-2 p-4`}>
+            {topic.environments.length === 0 ? (
+              <EmptyState compact title={t('places.environments.empty')} />
+            ) : (
+              topic.environments.map((environment) => (
+                <div key={environment.id} className="flex items-center justify-between gap-3">
+                  <span className="truncate text-base text-text">{environment.name}</span>
+                  <EnvironmentDot status={environment.status} showLabel />
+                </div>
+              ))
+            )}
+          </div>
         </Section>
       </div>
       <TopicSchedules topic={topic} />

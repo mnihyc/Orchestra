@@ -105,7 +105,6 @@ impl Rig {
         })
         .await?;
         let request = FsRecord {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: environment,
             snapshot_id: new_id(),
             directory: String::new(),
@@ -146,7 +145,6 @@ impl Rig {
 
     fn read(&self) -> FsRecordRead {
         FsRecordRead {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: self.request.environment_id,
             snapshot_id: self.request.snapshot_id,
             path: Some("code.bin".to_owned()),
@@ -266,7 +264,6 @@ async fn file_state_import_holds_admission_while_its_source_is_paused_and_releas
             .host
             .fs_data_export(
                 &FsDataExport {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     work: None,
                     environment_id: rig.request.environment_id,
                     job_id: new_id(),
@@ -283,7 +280,6 @@ async fn file_state_import_holds_admission_while_its_source_is_paused_and_releas
             gate: Arc::clone(&gate),
         };
         let body = FsDataImport {
-            access: orch_link_contract::commands::FsAccess::roots(),
             work: None,
             environment_id: rig.request.environment_id,
             job_id: new_id(),

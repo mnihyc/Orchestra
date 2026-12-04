@@ -16,7 +16,6 @@ import { Checkbox } from '@/ui/Checkbox';
 import { useFocusFirst } from '@/features/change/Sentence';
 import { Input } from '@/ui/Input';
 import { SegmentedControl } from '@/ui/SegmentedControl';
-import { MemoryPlanFacts } from './MemoryFacts';
 import { ChoiceFieldHelp } from '@/ui/ChoiceField';
 
 /** The values the options start from while the plan does not say them yet: the settings as shipped. */
@@ -157,9 +156,8 @@ export function Options({ choices, onChange, applied, plan, topic, defaultPage =
         </Row>
       )}
       {notes !== null && (
-        <Row title={t('fork.notes.title')} resetLabel={t('changeCompact.reset.notes')} changed={choices.memory !== null} onReset={() => onChange({ memory: null })} help={<MemoryPlanFacts memory={notes} />}>
-          <Checkbox label={notes.files === null ? t('placeFacts.carryNotes') : t('fork.notes.take', { count: notes.files })} checked={choices.memory ?? notes.carried} onCheckedChange={(memory) => onChange({ memory })}
-            disabled={notes.proposal?.proposed_fate === 'off'} tooltip={notes.proposal?.proposed_fate === 'off' ? t('placeFacts.notesFates.off') : undefined} />
+        <Row title={t('fork.notes.title')} resetLabel={t('changeCompact.reset.notes')} changed={choices.memory !== null} onReset={() => onChange({ memory: null })}>
+          <Checkbox label={t('fork.notes.take', { count: notes.files })} checked={choices.memory ?? notes.carried} onCheckedChange={(memory) => onChange({ memory })} />
         </Row>
       )}
       {fork && (

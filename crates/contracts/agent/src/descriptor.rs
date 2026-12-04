@@ -707,33 +707,6 @@ impl Capabilities {
     }
 }
 
-/// The current result of the program's Auto approval conformance case.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AutoApprovalState {
-    NotProven,
-    NeedsHost,
-    Failed,
-    Passed,
-    Unavailable,
-}
-
-/// Server-owned Auto evidence. Profile overrides cannot supply or change it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct AutoApprovalCheck {
-    /// Whether the unfiltered program declaration offered Auto.
-    pub declared: bool,
-    pub state: AutoApprovalState,
-    /// Whether a kept build has the program's Auto case available to run.
-    pub check_available: bool,
-    /// The physical machine selected for a check of this build.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine_id: Option<orch_types::Id>,
-    /// Checksum of the candidate build on the selected platform.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sha256: Option<String>,
-}
-
 /// Everything an adapter declares about its harness.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentDescriptor {
@@ -771,16 +744,9 @@ pub struct AgentDescriptor {
     /// Policy and confinement still apply.
     #[serde(default)]
     pub approval_modes: Vec<ApprovalMode>,
-    /// Current Auto proof, attached by the server rather than declared by a profile.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approval_auto: Option<AutoApprovalCheck>,
     /// What its own sandbox can enforce; `["open"]` is none.
     #[serde(default)]
     pub sandbox_modes: Vec<SandboxMode>,
-    /// Why its own sandbox enforces no more than `sandbox_modes` where it runs, in one sentence, when the program
-    /// can confine its commands elsewhere: what a person reads before running with Open.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sandbox_reason: Option<String>,
     /// How a side conversation can read without acting, as verified on this build and configuration; empty
     /// where nothing is verified, and a side conversation is then refused with why.
     #[serde(default)]
@@ -1050,12 +1016,6 @@ impl AgentDescriptor {
     pub fn with_overrides(&self, overrides: &Json) -> Result<Self, serde_json::Error> {
         let mut merged = serde_json::to_value(self)?;
         merge_patch(&mut merged, overrides);
-        if let Some(merged) = merged.as_object_mut() {
-            merged.insert(
-                "approval_auto".to_owned(),
-                serde_json::to_value(&self.approval_auto)?,
-            );
-        }
         // Native profile mappings describe the program's real syntax, and the options that hold back a turn's end
         // the program's real behaviour: neither is an overrideable limit.
         for key in [
@@ -1153,28 +1113,6 @@ fn merge_patch(target: &mut Json, patch: &Json) {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn a_profile_cannot_make_an_unproved_auto_choice_pass_its_check() {
-        let mut declaration = codex();
-        declaration["approval_modes"] = json!(["on_request"]);
-        declaration["approval_auto"] =
-            json!({"declared":true,"state":"not_proven","check_available":true});
-        let descriptor: AgentDescriptor = serde_json::from_value(declaration).unwrap();
-        let changed = descriptor
-            .with_overrides(&json!({"approval_modes":["auto"],
-            "approval_auto":{"declared":true,"state":"passed","check_available":true}}))
-            .unwrap();
-        assert_eq!(changed.approval_auto, descriptor.approval_auto);
-        assert!(!changed.approval_modes.contains(&ApprovalMode::Auto));
-        assert_eq!(
-            descriptor
-                .with_overrides(&json!({"approval_auto":null}))
-                .unwrap()
-                .approval_auto,
-            descriptor.approval_auto
-        );
-    }
 
     #[test]
     fn each_programs_feature_defaults_are_overlaid_by_explicit_place_choices() {

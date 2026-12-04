@@ -11,7 +11,6 @@ import { client } from '@/api/client';
 import { captureThreadRead, selectThreadContinuation } from '@/api/threadRead';
 import type * as Draft from '@/features/composer/Draft';
 import { useComposerStore } from '@/features/composer/Draft';
-import { takeMentions } from '@/features/chat/discuss';
 import { ThreadScreen } from '@/features/thread/Thread';
 import { ViewCompactContext } from '@/features/workbench/Narrow';
 import type { MissingAccess, Thread, ThreadLimits, ThreadParameters } from '@/generated/api-types';
@@ -26,9 +25,7 @@ import { World } from '../doubles/world';
 import { threadInput } from '../doubles/thread-rows';
 import { CATALOGUE } from '../unit/general-access-fixtures';
 import { A, B, projection, snapshot } from '../unit/continuation-fixtures';
-import { show, skipOverflowFallback } from './support';
-
-skipOverflowFallback();
+import { show } from './support';
 
 const pending = vi.hoisted(() => ({ edit: vi.fn<typeof ThreadsApi.updateInput>(), remove: vi.fn<typeof ThreadsApi.cancelInput>() }));
 const calls = vi.hoisted(() => ({ request: vi.fn<typeof AccessApi.requestAccess>(), reload: vi.fn(), submit: vi.fn<typeof Draft.submitInput>(), draft: vi.fn<typeof Draft.useDraftSync>() }));
@@ -39,7 +36,7 @@ vi.mock('@/shell/org', async (loadOriginal) => ({ ...await loadOriginal<object>(
 vi.mock('@/features/inbox/Counters', async (loadOriginal) => ({ ...await loadOriginal<object>(), useReadWhenOpened: () => undefined }));
 vi.mock('@/features/thread/Header', () => ({ ThreadHeader: ({ thread }: { thread: Thread }) => <header><h1>{thread.name}</h1></header> }));
 vi.mock('@/features/thread/ConnectionBanner', () => ({ ConnectionBanner: () => null }));
-vi.mock('@/features/schedules/PendingAgentSchedules', () => ({ PendingAgentSchedules: () => null }));
+vi.mock('@/features/schedules/Schedules', () => ({ PendingAgentSchedules: () => null }));
 vi.mock('@/features/thread/BlockedBanner', () => ({ BlockedBanner: () => null }));
 vi.mock('@/features/thread/LockBanner', () => ({ LockBanner: () => null }));
 vi.mock('@/features/thread/ContinuationNotice', () => ({ ContinuationNotice: () => null }));
@@ -161,7 +158,7 @@ describe.each(modes)('a live viewer at $width px in $theme', mode => {
     const dialog = screen.getByRole('dialog', { name: i18n.t('access.request.title') });
     expect(within(dialog).getByText(i18n.t('access.request.goesTo', { names: native.owner.display_name }))).toBeVisible();
     expect(within(dialog).queryByRole('radiogroup', { name: i18n.t('access.request.choose') })).not.toBeInTheDocument();
-    fireEvent.change(within(dialog).getByRole('textbox', { name: i18n.t('access.request.reason') }), { target: { value: 'Please let me work here.' } });
+    await user.type(within(dialog).getByRole('textbox', { name: i18n.t('access.request.reason') }), 'Please let me work here.');
     await user.click(within(dialog).getByRole('button', { name: i18n.t('access.request.send') }));
     await waitFor(() => expect(calls.request).toHaveBeenCalledOnce());
     expect(calls.request.mock.calls[0]?.[0]).toEqual({
@@ -204,7 +201,7 @@ describe.each(modes)('a live viewer at $width px in $theme', mode => {
     expect(screen.queryByRole('group', { name: i18n.t('thread.watching.label') })).not.toBeInTheDocument();
     const box = screen.getByRole('textbox', { name: i18n.t('composer.label') });
     expect(box).toBeEnabled();
-    fireEvent.change(box, { target: { value: 'Hold this input for model access.' } });
+    await user.type(box, 'Hold this input for model access.');
     await user.click(screen.getByRole('button', { name: i18n.t('composer.send') }));
     expect(calls.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(thread.id), [{ type: 'text', text: 'Hold this input for model access.' }], 'queue', undefined, undefined, false);
     expect(calls.request).not.toHaveBeenCalled();
@@ -235,20 +232,6 @@ it.each(['en', 'zh-CN'] as const)('shows the disabled placeholder, model, effort
   const effort = screen.getByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('composer.effort.title'), value: high }) });
   expect(effort).toBeDisabled(); expect(effort).toHaveTextContent(high);
   expect(screen.getByRole('button', { name: i18n.t('access.request.title') })).toBeEnabled();
-});
-
-it.each(['en', 'zh-CN'] as const)('lets an environment viewer ask its owner in chat with one click in %s', async locale => {
-  await setLocale(locale);
-  if (native.environment === null) throw new Error('The viewer fixture needs its environment');
-  const thread: Thread = { ...native, input_access: { allowed: false, missing: [...native.input_access.missing, {
-    object: { kind: 'environment', id: native.environment.id, name: native.environment.name, owner: native.owner },
-    permissions: ['environment.use'], options: null, ask: [native.owner], ask_more: 0, override: false, closed: null,
-  }] } };
-  draw(modes[0], thread);
-  await userEvent.click(screen.getByRole('button', { name: i18n.t('access.request.askInChat') }));
-  expect(takeMentions(thread.chat_id)).toEqual([{ name: native.owner.display_name, target: { kind: 'user', id: native.owner.id } }]);
-  expect(calls.request).not.toHaveBeenCalled();
-  expect(calls.submit).not.toHaveBeenCalled();
 });
 
 describe.each(modes)('the thread dock at $width px in $theme', mode => {

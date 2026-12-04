@@ -4,11 +4,10 @@ import type { ResourceKind } from './trail';
 
 export const INVENTORY_KINDS: Record<ResourceKind, EverythingKind> = {
   providers: 'provider', agents: 'agent', environments: 'environment', hosts: 'host',
-  machines: 'machine', templates: 'template', mcp: 'mcp_server', mounts: 'mount', skills: 'skill', pools: 'pool',
+  machines: 'machine', templates: 'template', mcp: 'mcp_server', mounts: 'mount', skills: 'skill',
 };
 
 export const resourceReaders = {
-  pools: (row: ResourceListRow) => row.kind === 'pool' ? row.value : null,
   providers: (row: ResourceListRow) => row.kind === 'provider' ? row.value : null,
   agents: (row: ResourceListRow) => row.kind === 'agent' ? row.value : null,
   environments: (row: ResourceListRow) => row.kind === 'environment' ? row.value : null,

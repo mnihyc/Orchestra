@@ -10,7 +10,6 @@ import type * as SourceApi from '@/api/source';
 import type * as ThreadsApi from '@/api/threads';
 import { composerWriter, DRAFT_SAVE_AFTER_MS, persistComposerDraft, submitInput, useBox, useComposerDraftGuard, useComposerStore, useDraftSync } from '@/features/composer/Draft';
 import type * as ToastModule from '@/ui/Toast';
-import { toastActs } from '@/ui/Toast';
 import type { ContentPart, Draft } from '@/generated/api-types';
 import { threadWriter } from '@/realtime/stores/thread';
 import { threadInput } from '../doubles/thread-rows';
@@ -87,7 +86,7 @@ describe('a draft shared by an aside lane and its panel', () => {
     view.unmount(); await advance(0);
     expect(calls.save).toHaveBeenCalledTimes(1);
     expect(calls.toast.mock.lastCall?.[0].tone).toBe('danger');
-    expect(toastActs(calls.toast.mock.lastCall?.[0].action)[0]?.run).toBeTypeOf('function');
+    expect(calls.toast.mock.lastCall?.[0].action?.run).toBeTypeOf('function');
     render(showEditors(false, true)); await advance(1);
     expect(screen.getByRole('status', { name: 'panel' })).toHaveTextContent('Private words kept while browsing / failed');
     calls.save.mockResolvedValue(saved);
@@ -114,7 +113,7 @@ describe('a draft shared by an aside lane and its panel', () => {
     const view = render(showEditors(true, false)); await advance(1);
     act(() => composerWriter.setText(THREAD, 'Private to the first reader'));
     view.unmount(); await advance(0);
-    const retry = toastActs(calls.toast.mock.lastCall?.[0].action)[0]?.run;
+    const retry = calls.toast.mock.lastCall?.[0].action?.run;
     expect(retry).toBeTypeOf('function');
     act(() => { for (const listener of calls.session) listener({ type: 'signed_out' }); });
     await act(async () => { retry?.(); await Promise.resolve(); });

@@ -8,7 +8,6 @@ const object = (value: unknown): Record<string, unknown> => typeof value === 'ob
 
 export function resourceListRow(resource: EverythingResource): ResourceListRow {
   switch (resource.kind) {
-    case 'pool': return {kind:'pool',value:resource.value};
     case 'agent': {
       const row = resource.value;
       const value = { ...pick(row, ["id", "name", "address", "harness_kind", "harness", "machine", "disabled", "owner", "home", "profile", "revision", "access" , "org_id"]), list_row: true };

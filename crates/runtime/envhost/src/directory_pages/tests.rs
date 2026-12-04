@@ -59,63 +59,6 @@ impl Rig {
 }
 
 #[tokio::test]
-async fn a_directory_page_marks_a_denied_file_and_a_vanished_sibling_beside_a_readable_file()
--> Proof {
-    use std::os::unix::fs::PermissionsExt;
-
-    let rig = Rig::new()?;
-    for name in ["a-first", "b-private", "c-vanishing", "d-readable"] {
-        std::fs::write(rig.root.join(name), name)?;
-    }
-    let first = rig.read(rig.binding.clone(), None, 1).await?;
-    assert_eq!(first.entries[0].name, "a-first");
-    let cursor = first
-        .next_cursor
-        .as_deref()
-        .ok_or("expected another page")?;
-    let private = rig.root.join("b-private");
-    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o000))?;
-    std::fs::remove_file(rig.root.join("c-vanishing"))?;
-    let page = rig.read(rig.binding.clone(), Some(cursor), 4).await?;
-    // A connector running as root may still read a file with mode zero.
-    let denied = std::fs::File::open(&private)
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
-    let expected = if denied { "permission_denied" } else { "file" };
-    let rows = serde_json::to_value(page.entries)?;
-    assert_eq!(rows.as_array().ok_or("expected a listing")?.len(), 3);
-    for (index, (name, kind)) in [
-        ("b-private", expected),
-        ("c-vanishing", "vanished"),
-        ("d-readable", "file"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        assert_eq!(rows[index]["name"], name);
-        assert_eq!(rows[index]["type"], kind);
-    }
-
-    let attachment = Attachment::new();
-    let operation = attachment.begin(&rig.cache, None).await?;
-    let completion = rig
-        .cache
-        .read_prefixed_in(
-            &operation,
-            rig.binding.clone(),
-            rig.files.clone(),
-            RelPath::root(),
-            None,
-            4,
-            "b-",
-        )
-        .await?;
-    let rows = serde_json::to_value(completion.entries)?;
-    assert_eq!(rows[0]["name"], "b-private");
-    assert_eq!(rows[0]["type"], expected);
-    Ok(())
-}
-
-#[tokio::test]
 async fn every_sibling_is_discoverable_in_sorted_bounded_pages_of_one_revision() -> Proof {
     let rig = Rig::new()?;
     std::fs::create_dir(rig.root.join("Z-dir"))?;
@@ -433,7 +376,6 @@ fn page_outcome(value: &Result<Page>) -> &'static str {
         Ok(_) => "Ok(Page)",
         Err(error) => match error {
             HostError::Cancelled => "Cancelled",
-            HostError::FileReachDenied => "FileReachDenied",
             HostError::NotFound(_) => "NotFound",
             HostError::Ignored(_) => "Ignored",
             HostError::Exists(_) => "Exists",
@@ -448,7 +390,6 @@ fn page_outcome(value: &Result<Page>) -> &'static str {
             HostError::ExecNotOffered(_) => "ExecNotOffered",
             HostError::McpImportDisabled => "McpImportDisabled",
             HostError::McpAddDisabled => "McpAddDisabled",
-            HostError::CloneStalled(_) => "CloneStalled",
             HostError::Timeout(_) => "Timeout",
             HostError::Busy(_) => "Busy",
             HostError::Content(_) => "Content",
@@ -725,7 +666,6 @@ async fn recent_name_candidates_are_charged_and_backpressured_before_they_are_cl
             rig.binding.clone(),
             rig.files.clone(),
             FsSearch {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: rig.binding.environment,
                 path: String::new(),
                 query: "needle".into(),
@@ -736,7 +676,7 @@ async fn recent_name_candidates_are_charged_and_backpressured_before_they_are_cl
                 glob: None,
                 limit: 1_000_000,
             },
-            Some(Arc::clone(&index)),
+            Arc::clone(&index),
         )
         .await?;
     let rows = page.names.as_ref().ok_or("name results absent")?.len();

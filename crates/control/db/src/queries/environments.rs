@@ -57,95 +57,6 @@ pub struct Activity {
     pub open_shells: i64,
 }
 
-/// The latest native observation can be used only on the attachment and session that produced it.
-pub async fn record_load_sample(
-    conn: &mut Conn,
-    environment: Id,
-    machine: Id,
-    session: Id,
-    report: &orch_link_contract::events::EnvironmentSample,
-    now: orch_types::Time,
-    max_age_secs: u64,
-) -> Result<bool, DbError> {
-    let observed = report.sample.at.get();
-    let horizon = i64::try_from(max_age_secs)
-        .ok()
-        .and_then(chrono::Duration::try_seconds);
-    let expires = horizon
-        .and_then(|duration| observed.checked_add_signed(duration))
-        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
-    if observed > now.get() || expires < now.get() {
-        return Ok(false);
-    }
-    let cpu_start = report
-        .cpu_interval_started_at
-        .map(orch_types::Time::get)
-        .filter(|start| horizon.is_none_or(|age| observed.signed_duration_since(*start) <= age));
-    let written = sqlx::query(
-        "WITH attached AS (
-             SELECT e.id,e.generation,m.session_started_at FROM environments e JOIN machines m ON m.id=e.machine_id
-             WHERE e.id=$1 AND m.id=$2 AND m.current_session_id=$3 AND e.generation::bigint=$4
-               AND e.status='running' AND e.deleted_at IS NULL AND e.lost_at IS NULL
-               AND m.online AND m.status='active' AND m.deleted_at IS NULL AND m.lost_at IS NULL
-               AND $5 >= m.session_started_at
-             FOR SHARE OF e,m
-         )
-         INSERT INTO environment_load_samples AS old
-             (environment_id,machine_id,session_id,generation,observed_at,expires_at,sample,cpu_interval_measured)
-         SELECT id,$2,$3,generation,$5,$6,$7,
-                COALESCE($8::timestamptz BETWEEN session_started_at AND $5,false) FROM attached
-         ON CONFLICT (environment_id) DO UPDATE SET machine_id=EXCLUDED.machine_id,
-             session_id=EXCLUDED.session_id,generation=EXCLUDED.generation,
-             observed_at=EXCLUDED.observed_at,expires_at=EXCLUDED.expires_at,sample=EXCLUDED.sample,
-             cpu_interval_measured=EXCLUDED.cpu_interval_measured
-         WHERE (old.machine_id,old.session_id,old.generation) IS DISTINCT FROM
-               (EXCLUDED.machine_id,EXCLUDED.session_id,EXCLUDED.generation)
-               OR old.observed_at < EXCLUDED.observed_at",
-    )
-    .bind(environment)
-    .bind(machine)
-    .bind(session)
-    .bind(report.generation)
-    .bind(observed)
-    .bind(expires)
-    .bind(sqlx::types::Json(&report.sample))
-    .bind(cpu_start)
-    .execute(conn)
-    .await?;
-    Ok(written.rows_affected() == 1)
-}
-
-/// Thread activity is current even when this environment has no usable machine sample.
-#[derive(sqlx::FromRow)]
-pub struct EnvironmentLoad {
-    pub threads: i64,
-    pub cpu_interval_measured: bool,
-    pub sample: Option<sqlx::types::Json<orch_api_contract::processes::ResourceSample>>,
-}
-
-pub async fn current_load(
-    conn: &mut Conn,
-    environment: Id,
-    now: orch_types::Time,
-) -> Result<Option<EnvironmentLoad>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT (SELECT count(*) FROM threads t JOIN nodes n ON n.id=t.node_id
-                 WHERE t.environment_id=e.id AND t.side_of IS NULL AND t.state='running'
-                   AND n.deleted_at IS NULL) AS threads,s.sample,COALESCE(s.cpu_interval_measured,false) AS cpu_interval_measured
-         FROM environments e
-         LEFT JOIN machines m ON m.id=e.machine_id AND m.online AND m.status='active'
-              AND m.deleted_at IS NULL AND m.lost_at IS NULL
-         LEFT JOIN environment_load_samples s ON s.environment_id=e.id AND s.machine_id=m.id
-              AND s.session_id=m.current_session_id AND s.generation=e.generation
-              AND e.status='running' AND e.lost_at IS NULL AND $2 BETWEEN s.observed_at AND s.expires_at
-         WHERE e.id=$1 AND e.deleted_at IS NULL",
-    )
-    .bind(environment)
-    .bind(now.get())
-    .fetch_optional(conn)
-    .await?)
-}
-
 /// Reads counts in three grouped scans for any number of environments, including observed zeroes.
 pub async fn activity(conn: &mut Conn, environments: &[Id]) -> Result<Vec<Activity>, DbError> {
     Ok(sqlx::query_as(
@@ -245,17 +156,6 @@ pub async fn lock_environment_entries(conn: &mut Conn, entries: &[Id]) -> Result
             constraint: "environment_capacity_requires_transaction".into(),
         });
     }
-    let mut audiences = entries.to_vec();
-    audiences.sort_unstable();
-    audiences.dedup();
-    for entry in audiences {
-        // Lending rows and permission rows share the same count fence. Locking in
-        // identity order also serializes requests whose bounded audiences overlap.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))")
-            .bind(entry)
-            .execute(&mut *conn)
-            .await?;
-    }
     let _: Vec<Id> = sqlx::query_scalar(
         "SELECT id FROM permission_entries WHERE id=ANY($1) ORDER BY id FOR NO KEY UPDATE",
     )
@@ -279,48 +179,13 @@ pub async fn other_environments_made_through(
     existing: Option<Id>,
 ) -> Result<i64, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT count(*) FROM (
-           SELECT id FROM environments WHERE host_entry_id=ANY($1) AND deleted_at IS NULL
-           UNION SELECT e.id FROM environment_creation_entries a
-             JOIN environments e ON e.id=a.environment_id
-             WHERE a.entry_id=ANY($1) AND e.deleted_at IS NULL
-           UNION SELECT p.id FROM provider_creation_entries a
-             JOIN providers p ON p.id=a.provider_id
-             WHERE a.entry_id=ANY($1) AND p.deleted_at IS NULL
-         ) audience WHERE $2::uuid IS NULL OR id<>$2",
+        "SELECT count(*) FROM environments WHERE host_entry_id = ANY($1) AND deleted_at IS NULL
+         AND ($2::uuid IS NULL OR id <> $2)",
     )
     .bind(entries)
     .bind(existing)
     .fetch_one(conn)
     .await?)
-}
-
-/// Persist all actual pool and lending audiences in the same transaction as registration.
-pub async fn record_creation_entries(
-    conn: &mut Conn,
-    environment: Id,
-    entries: &[Id],
-) -> Result<(), DbError> {
-    sqlx::query(
-        "INSERT INTO environment_creation_entries(environment_id,entry_id)
-        SELECT $1,unnest($2::uuid[]) ON CONFLICT DO NOTHING",
-    )
-    .bind(environment)
-    .bind(entries)
-    .execute(conn)
-    .await?;
-    Ok(())
-}
-
-/// Provider units reserve the same real Host/Pool audiences at their native placement admission.
-pub async fn record_provider_creation_entries(
-    conn: &mut Conn,
-    provider: Id,
-    entries: &[Id],
-) -> Result<(), DbError> {
-    sqlx::query("INSERT INTO provider_creation_entries(provider_id,entry_id) SELECT $1,unnest($2::uuid[]) ON CONFLICT DO NOTHING")
-        .bind(provider).bind(entries).execute(conn).await?;
-    Ok(())
 }
 
 /// A machine that holds a location of a mount, with whose it is and which host it is.
@@ -513,8 +378,6 @@ pub mod thread_engine {
     /// An environment, as far as a turn needs it.
     #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
     pub struct EnvironmentRow {
-        /// The metadata revision observed with this exact environment association.
-        pub revision: i64,
         /// Its identifier.
         pub id: Id,
         /// Its name.
@@ -551,14 +414,8 @@ pub mod thread_engine {
 
     /// The environment `id`.
     pub async fn environment(conn: &mut Conn, id: Id) -> Result<Option<EnvironmentRow>, DbError> {
-        use crate::queries::read_facts::with_opening;
-        if let Some(row) =
-            with_opening(conn, |facts| facts.environments.get(&id).cloned()).flatten()
-        {
-            return Ok(Some(row));
-        }
         let mut found: Option<EnvironmentRow> = sqlx::query_as(
-            "SELECT revision, id, name, owner_id, org_id, placement, home_node_id, workspace_root, config, machine_id, template_id,
+            "SELECT id, name, owner_id, org_id, placement, home_node_id, workspace_root, config, machine_id, template_id,
                     generation, status, status_detail, facts, remove_at, deleted_at
                FROM environments WHERE id = $1",
         )
@@ -572,9 +429,6 @@ pub mod thread_engine {
                 row.facts = serde_json::json!({});
             }
             row.facts["environment_descriptor"] = machine.descriptor.unwrap_or(Json::Null);
-        }
-        if let Some(row) = &found {
-            let _ = with_opening(conn, |facts| facts.environments.insert(id, row.clone()));
         }
         Ok(found)
     }
@@ -950,8 +804,7 @@ pub mod routes {
         ids: &[Id],
     ) -> Result<Vec<(Id, Json)>, DbError> {
         Ok(sqlx::query_as(
-            "SELECT id, jsonb_build_object('policy',facts->'policy','harnesses',facts->'harnesses',
-                                           'program_checks',facts->'program_checks')
+            "SELECT id, jsonb_build_object('policy',facts->'policy','harnesses',facts->'harnesses')
                FROM machines WHERE id = ANY($1)",
         )
         .bind(ids)
@@ -1701,8 +1554,6 @@ pub mod hosting {
     /// A runtime, as stored.
     #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
     pub struct RuntimeFull {
-        /// The host's latest complete report says that this unit no longer exists.
-        pub loss_missing: bool,
         /// Exact owned installed-files source, retained even when its archived unit is absent.
         #[sqlx(default)]
         pub kept_image: Option<Json>,
@@ -1746,7 +1597,7 @@ pub mod hosting {
         pub updated_at: DateTime<Utc>,
     }
 
-    const RUNTIME_COLUMNS: &str = "id, kind, host_id, machine_id, unit_name, successor_of, provider_id, environment_id, loss_missing,
+    const RUNTIME_COLUMNS: &str = "id, kind, host_id, machine_id, unit_name, successor_of, provider_id, environment_id,
         driver, template_id, spec_hash, generation, state, state_detail, remove_at, volumes, kept_image, last_active_at,
         created_at, updated_at";
 
@@ -1906,31 +1757,6 @@ pub mod hosting {
         Ok(())
     }
 
-    /// Whether the host said, the last time it spoke of this runtime, that it holds no unit for it: a unit
-    /// that is stopped and missing is made again by the next start, not started.
-    pub async fn unit_missing(conn: &mut Conn, id: Id) -> Result<bool, DbError> {
-        Ok(sqlx::query_scalar::<_, bool>(
-            "SELECT COALESCE(loss_missing, false) FROM runtimes WHERE id = $1",
-        )
-        .bind(id)
-        .fetch_optional(conn)
-        .await?
-        .unwrap_or(false))
-    }
-
-    /// Writes down whether the host holds no unit for this runtime: it said so in what it reported, or it answered
-    /// the stop of the unit with "no such unit".
-    pub async fn set_unit_missing(conn: &mut Conn, id: Id, missing: bool) -> Result<(), DbError> {
-        sqlx::query(
-            "UPDATE runtimes SET loss_missing = $2 WHERE id = $1 AND loss_missing IS DISTINCT FROM $2",
-        )
-        .bind(id)
-        .bind(missing)
-        .execute(conn)
-        .await?;
-        Ok(())
-    }
-
     /// Retires a runtime: replaced, or its environment removed, and waiting for the reaper from `at`.
     pub async fn retire_runtime(
         conn: &mut Conn,
@@ -1959,8 +1785,8 @@ pub mod hosting {
         detail: &str,
         again_at: DateTime<Utc>,
         at: DateTime<Utc>,
-    ) -> Result<bool, DbError> {
-        let moved = sqlx::query(
+    ) -> Result<(), DbError> {
+        sqlx::query(
             "UPDATE runtimes SET remove_at = $3, state_detail = $2, updated_at = $4 WHERE id = $1",
         )
         .bind(id)
@@ -1968,9 +1794,8 @@ pub mod hosting {
         .bind(again_at)
         .bind(at)
         .execute(conn)
-        .await?
-        .rows_affected();
-        Ok(moved > 0)
+        .await?;
+        Ok(())
     }
 
     /// The retired runtimes whose time has come, and the runtimes of environments whose removal is
@@ -2249,8 +2074,8 @@ pub mod hosting {
         detail: &str,
         again_at: DateTime<Utc>,
         at: DateTime<Utc>,
-    ) -> Result<bool, DbError> {
-        let moved = sqlx::query(
+    ) -> Result<(), DbError> {
+        sqlx::query(
             "UPDATE environments SET remove_at = $2, status_detail = $3, updated_at = $4
               WHERE id = $1 AND deleted_at IS NULL",
         )
@@ -2259,9 +2084,8 @@ pub mod hosting {
         .bind(detail)
         .bind(at)
         .execute(conn)
-        .await?
-        .rows_affected();
-        Ok(moved > 0)
+        .await?;
+        Ok(())
     }
 
     /// The root org of a node that is not deleted.
@@ -2440,16 +2264,12 @@ pub mod hosting {
         pub remove_at: Option<DateTime<Utc>>,
         /// The session of its machine that `env.attach` was last done in.
         pub attached_session: Option<DateTime<Utc>>,
-        /// The retry boundary retained with the last refusal, independent of metadata edits.
-        pub attach_retry_at: Option<DateTime<Utc>>,
         /// Whether its machine has a session now, and the system accepts it.
         pub here: bool,
         /// Whether its machine takes the role of an environment.
         pub serves: bool,
         /// When the session of its machine began: the moment of the last word about its presence.
         pub session: Option<DateTime<Utc>>,
-        /// The environment configuration selected by this attach attempt.
-        pub revision: i64,
     }
 
     impl Connected {
@@ -2465,7 +2285,7 @@ pub mod hosting {
 
     const CONNECTED_SELECT: &str =
         "SELECT e.id, e.machine_id, e.workspace_root, e.status, e.status_detail, e.updated_at,
-               e.remove_at, e.attached_session, e.attach_retry_at, e.revision,
+               e.remove_at, e.attached_session,
                (m.online AND m.status = 'active' AND m.deleted_at IS NULL) AS here,
                ('environment' = ANY(m.roles)) AS serves,
                COALESCE(m.session_started_at,m.last_seen_at) AS session
@@ -2484,12 +2304,12 @@ pub mod hosting {
     /// The environments on people's machines whose status does not follow their machine: one that
     /// says it is up while its machine has no session, and one whose machine has a session that the
     /// attach was not tried in (or that stands `none` or `offline` in one). One that failed to attach
-    /// in the session its machine has is only listed again once its captured retry time has passed;
-    /// in a later session it is listed at once. An environment whose removal is scheduled is
+    /// in the session its machine has is only listed again once `retry_before` has passed since it
+    /// did; in a later session it is listed at once. An environment whose removal is scheduled is
     /// left alone.
     pub async fn connected_out_of_step(
         conn: &mut Conn,
-        now: DateTime<Utc>,
+        retry_before: DateTime<Utc>,
         limit: i64,
     ) -> Result<Vec<Connected>, DbError> {
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -2504,11 +2324,11 @@ pub mod hosting {
                    OR (m.online AND m.status = 'active' AND m.deleted_at IS NULL
                        AND (e.attached_session IS DISTINCT FROM COALESCE(m.session_started_at,m.last_seen_at)
                             OR e.status IN ('none', 'offline')
-                            OR (e.status = 'failed' AND (e.attach_retry_at IS NULL OR e.attach_retry_at <= $1))))
+                            OR (e.status = 'failed' AND e.updated_at <= $1)))
                     )
               ORDER BY e.id LIMIT $2"
         )))
-        .bind(now)
+        .bind(retry_before)
         .bind(limit)
         .bind(CONNECTED_STATUSES.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>())
         .fetch_all(conn)
@@ -2527,7 +2347,7 @@ pub mod hosting {
     ) -> Result<bool, DbError> {
         let moved = sqlx::query(
             "UPDATE environments
-                SET status = CASE WHEN status='stopped' THEN 'stopped' ELSE 'running' END, status_detail = NULL, attached_session = $2, attach_retry_at = NULL, environment_preparation=NULL, facts = $3, updated_at = $4
+                SET status = CASE WHEN status='stopped' THEN 'stopped' ELSE 'running' END, status_detail = NULL, attached_session = $2, facts = $3, updated_at = $4
               WHERE id = $1 AND placement = 'connected' AND deleted_at IS NULL AND remove_at IS NULL
                 AND status = ANY($5)",
         )
@@ -2545,28 +2365,6 @@ pub mod hosting {
         Ok(moved > 0)
     }
 
-    /// A new machine session has its own immediate attempt, not the old session's retry wait.
-    pub async fn connected_attempting(
-        conn: &mut Conn,
-        id: Id,
-        session: Option<DateTime<Utc>>,
-        at: DateTime<Utc>,
-    ) -> Result<(), DbError> {
-        let moved = sqlx::query(
-            "UPDATE environments SET attach_retry_at=NULL, facts=facts-'attach_retry'
-            WHERE id=$1 AND attached_session IS DISTINCT FROM $2 AND attach_retry_at IS NOT NULL",
-        )
-        .bind(id)
-        .bind(session)
-        .execute(&mut *conn)
-        .await?
-        .rows_affected();
-        if moved > 0 {
-            stamp_environment(conn, id, at).await?;
-        }
-        Ok(())
-    }
-
     /// Records that an environment on a person's machine could not be attached in the session of its
     /// machine that began at `session`: it is `failed`, with why, and is tried again once a while has
     /// passed or when the machine has another session. Returns whether it was still one that the
@@ -2577,18 +2375,12 @@ pub mod hosting {
         session: Option<DateTime<Utc>>,
         detail: &str,
         at: DateTime<Utc>,
-        retry_at: DateTime<Utc>,
-        revision: i64,
     ) -> Result<bool, DbError> {
         let moved = sqlx::query(
             "UPDATE environments
-                SET status = 'failed', status_detail = $2, attached_session = $5, updated_at = $3,
-                    attach_retry_at = $6, environment_preparation=NULL,
-                    facts = facts || jsonb_build_object('attach_retry', jsonb_build_object(
-                        'last_attempt_at', $3::timestamptz, 'next_eligible_at', $6::timestamptz,
-                        'last_problem', $2::text, 'revision', $7::bigint))
+                SET status = 'failed', status_detail = $2, attached_session = $5, updated_at = $3
               WHERE id = $1 AND placement = 'connected' AND deleted_at IS NULL AND remove_at IS NULL
-                AND status = ANY($4) AND revision = $7",
+                AND status = ANY($4)",
         )
         .bind(id)
         .bind(detail)
@@ -2600,8 +2392,6 @@ pub mod hosting {
                 .collect::<Vec<_>>(),
         )
         .bind(session)
-        .bind(retry_at)
-        .bind(revision)
         .execute(&mut *conn)
         .await?
         .rows_affected();
@@ -2902,7 +2692,7 @@ pub mod changes {
         keep: bool,
         now: DateTime<Utc>,
     ) -> Result<(), DbError> {
-        sqlx::query("UPDATE environments SET config = jsonb_set(config,'{env.host_id}',CASE WHEN $2::uuid IS NULL THEN 'null'::jsonb ELSE jsonb_build_object('type','single','resource',jsonb_build_object('kind','host','id',$2::uuid)) END),updated_at = $3 WHERE id = $1")
+        sqlx::query("UPDATE environments SET config = jsonb_set(config,'{env.host_id}',COALESCE(to_jsonb($2::uuid),'null'::jsonb)),updated_at = $3 WHERE id = $1")
             .bind(environment).bind(host).bind(now).execute(&mut *conn).await?;
         if keep {
             sqlx::query("UPDATE runtimes SET remove_at = NULL WHERE id = $1")

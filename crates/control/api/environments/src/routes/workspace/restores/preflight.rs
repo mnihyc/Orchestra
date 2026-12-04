@@ -365,11 +365,8 @@ impl Effect for ReviewPlan {
                 token: actor.caller().grant().and_then(|grant| grant.token()),
                 creator_origin: None,
                 scheduled_input: None,
-                workspace_edits: Vec::new(),
-                prepared_source: None,
                 action: Action::Restore {
                     body: FsRestore {
-                        access: orch_link_contract::commands::FsAccess::roots(),
                         work: None,
                         recovery_only: None,
                         environment_id: environment,
@@ -608,8 +605,6 @@ impl Initial for ReviewPlan {
                 let dispatcher = ctx.app.link.dispatcher();
                 dispatcher
                     .issue_stored(crate::dispatch::StoredCommand {
-                        content_transit: false,
-                        native_target: command.native_target.clone(),
                         id: Some(command.id),
                         machine: command.machine,
                         kind: command.kind.as_str().to_owned(),

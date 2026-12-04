@@ -38,7 +38,7 @@ export function EntryOptionFacts({ options, word }: { options: unknown; word: (t
 
 function EntryFacts({ entries, target }: { entries: readonly Entry[]; target: AccessTarget }) {
   const { t } = useTranslation();
-  const word=(text:string)=> text === 'roots' || text === 'machine' ? t(`fileReach.${text}`) : offeredChoice(t,'arrangement',text)?.name??offeredChoice(t,'effort',text)?.name??text;
+  const word=(text:string)=>offeredChoice(t,'arrangement',text)?.name??offeredChoice(t,'effort',text)?.name??text;
   return entries.length === 0 ? <EmptyState compact title={t('shareReview.noEntries')} /> : <ul className="flex flex-col gap-2">{entries.map((entry) => <li key={entry.id} className="flex flex-col gap-1">
     <HolderView holder={entry.holder} target={target} />
     <p>{entry.expires_at === null ? t('shareReview.noExpiry') : <RelativeTime at={entry.expires_at} />}</p>

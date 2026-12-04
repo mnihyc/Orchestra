@@ -23,9 +23,7 @@ use orch_types::Json;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use orch_api_contract::settings::{
-    ParameterRequirement, WithheldChoice, WithheldParameter, WithheldReason,
-};
+use orch_api_contract::settings::{WithheldChoice, WithheldParameter, WithheldReason};
 
 use crate::credentials::CredentialPath;
 use crate::descriptor::{Placement, ProviderKind};
@@ -271,8 +269,7 @@ pub enum Condition {
 
 /// Model entries and rates are the API's types, including their eligibility helpers.
 pub use orch_api_contract::resources::{
-    ModelOffered as Offered, ModelParameters, ModelPurpose, ModelReport, Rate,
-    RateAbove as RateStep, ServiceTier,
+    ModelOffered as Offered, ModelParameters, ModelReport, Rate, RateAbove as RateStep, ServiceTier,
 };
 
 /// What is known when it is asked whether a parameter exists for a thread.
@@ -291,117 +288,6 @@ pub struct Eligibility {
 }
 
 impl Condition {
-    /// Safe declaration facts, apart from the private values used to evaluate them.
-    fn requirement(&self, ctx: &Eligibility) -> ParameterRequirement {
-        use orch_api_contract::settings::{
-            ParameterModelFeature as Feature, ParameterModelList as List, ParameterPlacement,
-        };
-        match self {
-            Self::All(parts) => ParameterRequirement::All {
-                requirements: parts.iter().map(|part| part.requirement(ctx)).collect(),
-            },
-            Self::Any(parts) => ParameterRequirement::Any {
-                alternatives: parts.iter().map(|part| part.requirement(ctx)).collect(),
-            },
-            Self::Not(part) => ParameterRequirement::Not {
-                requirement: Box::new(part.requirement(ctx)),
-            },
-            Self::CredentialPath(path) => ParameterRequirement::CredentialPath {
-                actual: Some(match ctx.credential_path {
-                    CredentialPath::Native => orch_api_contract::binding::CredentialPath::Native,
-                    CredentialPath::Forwarded => {
-                        orch_api_contract::binding::CredentialPath::Forwarded
-                    }
-                    CredentialPath::Shared => orch_api_contract::binding::CredentialPath::Shared,
-                    CredentialPath::Handover => {
-                        orch_api_contract::binding::CredentialPath::Handover
-                    }
-                }),
-                path: match path {
-                    CredentialPath::Native => orch_api_contract::binding::CredentialPath::Native,
-                    CredentialPath::Forwarded => {
-                        orch_api_contract::binding::CredentialPath::Forwarded
-                    }
-                    CredentialPath::Shared => orch_api_contract::binding::CredentialPath::Shared,
-                    CredentialPath::Handover => {
-                        orch_api_contract::binding::CredentialPath::Handover
-                    }
-                },
-            },
-            Self::ProviderKind(kind) => ParameterRequirement::ProviderKind {
-                actual: Some(match ctx.provider_kind {
-                    ProviderKind::Api => orch_api_contract::resources::ProviderKind::Api,
-                    ProviderKind::Subscription => {
-                        orch_api_contract::resources::ProviderKind::Subscription
-                    }
-                }),
-                provider_kind: match kind {
-                    ProviderKind::Api => orch_api_contract::resources::ProviderKind::Api,
-                    ProviderKind::Subscription => {
-                        orch_api_contract::resources::ProviderKind::Subscription
-                    }
-                },
-            },
-            Self::EnvironmentPlacement(placement) => ParameterRequirement::Placement {
-                actual: Some(match ctx.environment_placement {
-                    Placement::Managed => ParameterPlacement::Managed,
-                    Placement::Connected => ParameterPlacement::Connected,
-                }),
-                placement: match placement {
-                    Placement::Managed => ParameterPlacement::Managed,
-                    Placement::Connected => ParameterPlacement::Connected,
-                },
-            },
-            Self::ModelHas(feature) => ParameterRequirement::ModelFeature {
-                feature: match feature {
-                    ModelFeature::WebSearch => Feature::WebSearch,
-                    ModelFeature::Efforts => Feature::Efforts,
-                    ModelFeature::ServiceTiers => Feature::ServiceTiers,
-                    ModelFeature::AccessPrograms => Feature::AccessPrograms,
-                    ModelFeature::InputImages => Feature::InputImages,
-                    ModelFeature::ContextMax => Feature::ContextMax,
-                },
-            },
-            Self::ModelIncludes(includes) => ParameterRequirement::ModelValue {
-                list: match includes.field {
-                    ModelField::Efforts => List::Efforts,
-                    ModelField::ServiceTiers => List::ServiceTiers,
-                    ModelField::AccessPrograms => List::AccessPrograms,
-                },
-                value: includes.value.clone(),
-            },
-            Self::HarnessVersion(range) => ParameterRequirement::ProgramVersion {
-                actual: ctx.harness_version.clone(),
-                range: range.clone(),
-            },
-        }
-    }
-
-    fn missing_requirement(&self, ctx: &Eligibility) -> ParameterRequirement {
-        match self {
-            Self::All(parts) => {
-                let missing: Vec<_> = parts
-                    .iter()
-                    .filter(|part| !part.holds(ctx))
-                    .map(|part| part.missing_requirement(ctx))
-                    .collect();
-                match missing.as_slice() {
-                    [one] => one.clone(),
-                    _ => ParameterRequirement::All {
-                        requirements: missing,
-                    },
-                }
-            }
-            Self::Any(parts) => ParameterRequirement::Any {
-                alternatives: parts
-                    .iter()
-                    .map(|part| part.missing_requirement(ctx))
-                    .collect(),
-            },
-            _ => self.requirement(ctx),
-        }
-    }
-
     /// Whether the condition holds for `ctx`. An empty `all` holds, an empty `any` does not; a range that
     /// is no semver range, or a harness whose version is not known, does not hold.
     #[must_use]
@@ -619,23 +505,6 @@ impl ParameterDef {
             });
         }
         (!self.is_shown(ctx, features)).then_some(WithheldReason::Provider)
-    }
-
-    fn withheld_requirement(
-        &self,
-        ctx: &Eligibility,
-        features: &BTreeMap<String, bool>,
-    ) -> Option<ParameterRequirement> {
-        if !self.is_eligible(ctx) {
-            return self
-                .eligible_when
-                .as_ref()
-                .map(|condition| condition.missing_requirement(ctx));
-        }
-        if !self.is_enabled(features) {
-            return Some(ParameterRequirement::Feature);
-        }
-        (!self.is_shown(ctx, features)).then_some(ParameterRequirement::Provider)
     }
 
     /// What it is in the thread's place that makes its condition fail: the first of the credential path,
@@ -1170,8 +1039,6 @@ pub fn withheld(
                 choice,
                 key: None,
                 reason: WithheldReason::Agent,
-                requirement: Some(ParameterRequirement::Agent),
-                inapplicable_selected_value: None,
             });
             continue;
         };
@@ -1179,20 +1046,10 @@ pub fn withheld(
             continue;
         }
         if let Some(reason) = first.withheld_reason(ctx, features) {
-            let alternatives: Vec<_> = declared
-                .iter()
-                .filter_map(|def| def.withheld_requirement(ctx, features))
-                .collect();
             withheld.push(WithheldParameter {
                 choice,
                 key: Some(first.key.clone()),
                 reason,
-                requirement: match alternatives.as_slice() {
-                    [] => None,
-                    [one] => Some(one.clone()),
-                    _ => Some(ParameterRequirement::Any { alternatives }),
-                },
-                inapplicable_selected_value: None,
             });
         }
     }
@@ -1468,15 +1325,6 @@ mod tests {
         let program = |reason| WithheldParameter {
             choice: WithheldChoice::Access,
             key: Some("cyber_access_program".to_owned()),
-            requirement: Some(match &reason {
-                WithheldReason::Feature { .. } => ParameterRequirement::Feature,
-                WithheldReason::Access => ParameterRequirement::CredentialPath {
-                    path: orch_api_contract::binding::CredentialPath::Native,
-                    actual: Some(orch_api_contract::binding::CredentialPath::Shared),
-                },
-                _ => ParameterRequirement::Provider,
-            }),
-            inapplicable_selected_value: None,
             reason,
         };
         // The switch of the feature is off.
@@ -1499,9 +1347,7 @@ mod tests {
             [WithheldParameter {
                 choice: WithheldChoice::Access,
                 key: None,
-                reason: WithheldReason::Agent,
-                requirement: Some(ParameterRequirement::Agent),
-                inapplicable_selected_value: None,
+                reason: WithheldReason::Agent
             }]
         );
         // A program that is only on offer is not opened, so there is nothing to say of it.
@@ -1514,32 +1360,6 @@ mod tests {
                 .map(|one| one.choice)
                 .collect::<Vec<_>>(),
             [WithheldChoice::Speed, WithheldChoice::Context]
-        );
-    }
-
-    #[test]
-    fn a_withheld_choice_keeps_the_real_alternatives_instead_of_guessing_from_its_reason() {
-        let mut speed = service_tier();
-        speed.eligible_when = Some(Condition::Any(vec![
-            Condition::EnvironmentPlacement(Placement::Connected),
-            Condition::ProviderKind(ProviderKind::Api),
-        ]));
-        let ctx = context(json!({ "service_tiers": [{ "id": "fast", "label": "Fast" }] }));
-        let missing = withheld(std::slice::from_ref(&speed), &ctx, &BTreeMap::new());
-        assert_eq!(
-            serde_json::to_value(&missing).unwrap()[0]["requirement"],
-            json!({"kind":"any","alternatives":[
-                {"kind":"placement","placement":"connected","actual":"managed"},
-                {"kind":"provider_kind","provider_kind":"api","actual":"subscription"}
-            ]})
-        );
-        let mut connected = ctx.clone();
-        connected.environment_placement = Placement::Connected;
-        assert!(withheld(std::slice::from_ref(&speed), &connected, &BTreeMap::new()).is_empty());
-        speed.eligible_when = Some(Condition::CredentialPath(CredentialPath::Shared));
-        assert_eq!(
-            serde_json::to_value(withheld(&[speed], &ctx, &BTreeMap::new())).unwrap()[0]["requirement"],
-            json!({"kind":"credential_path","path":"shared","actual":"native"})
         );
     }
 

@@ -39,16 +39,9 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Proof<Self> {
-        Self::with_entries(&[]).await
-    }
-
-    async fn with_entries(names: &[&str]) -> Proof<Self> {
         let directory = tempfile::tempdir()?;
         let root = directory.path().join("workspace");
         std::fs::create_dir(&root)?;
-        for name in names {
-            std::fs::write(root.join(name), name)?;
-        }
         let settings =
             HostSettings::connected(directory.path().join("connector"), vec![root.clone()]);
         let (reports, receiver) = Reports::channel(256);
@@ -90,8 +83,6 @@ impl Rig {
 
     fn request(&self, watch: Id) -> FsList {
         FsList {
-            prefix: None,
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: self.environment,
             path: String::new(),
             mount: None,
@@ -497,9 +488,10 @@ async fn admitted_loss_and_rule_changes_fence_current_cursors_without_any_stat_c
         Change::Unavailable,
         Change::Paths(vec![RelPath::root().join(crate::ignore::IGNORE_FILE)?]),
     ] {
-        // Seed before native activation: this case injects admission itself and must not
-        // race delayed create/close events from its own baseline files.
-        let rig = Rig::with_entries(&["a", "b"]).await?;
+        let rig = Rig::new().await?;
+        for name in ["a", "b"] {
+            std::fs::write(rig.root.join(name), name)?;
+        }
         let watch = new_id();
         let mut body = rig.request(watch);
         body.page = Some(orch_link_contract::commands::FsListPage {

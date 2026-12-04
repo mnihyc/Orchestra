@@ -8,7 +8,7 @@
 import { redirect } from '@tanstack/react-router';
 import { QueryObserver } from '@tanstack/react-query';
 
-import { metaKey, signOut } from '@/api/auth';
+import { signOut } from '@/api/auth';
 import { admissionMetaQuery } from '@/shell/admission';
 import { client } from '@/api/client';
 import { queryClient } from '@/api/query';
@@ -125,10 +125,7 @@ async function admissionFacts(): Promise<{ meta: Meta | null; signedIn: boolean 
  * enter. A failure to ask is thrown as it is, and the root route shows it with a way to try again.
  */
 export async function admit(visit: Visit): Promise<void> {
-  // A public form can be used with its actual policy while the private cookie is being checked.
-  const delivered = visit.needs === 'signed_out' && /^\/login\/?$/.test(visit.pathname) && client.session.getState().status === 'unknown'
-    ? queryClient.getQueryData<Meta>(metaKey) : undefined;
-  const { meta, signedIn } = delivered?.may_create_org === false ? { meta: delivered, signedIn: false } : await admissionFacts();
+  const { meta, signedIn } = await admissionFacts();
   if (meta !== null) setSystemName(meta.name);
 
   // A system with no user has one screen, and everything leads to it.

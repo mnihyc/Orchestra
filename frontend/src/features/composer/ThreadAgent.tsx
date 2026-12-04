@@ -9,7 +9,6 @@ import { useTranslation } from 'react-i18next';
 
 import { threadBindingOptionsQuery } from '@/api/start';
 import { type AgentChoice, AgentChip, agentChoicesOf } from '@/features/composer/BindingLists';
-import { ConfigurationFacts } from '@/features/thread/ConfigurationFacts';
 import { openChange } from '@/features/change/target';
 import type { Thread } from '@/generated/api-types';
 import { Button } from '@/ui/Button';
@@ -27,13 +26,9 @@ export function ThreadAgentChip({ thread, canBind, reason, onSetUp }: { thread: 
   }
   const own: AgentChoice = { id: binding.agent.id, name: binding.agent.name, fits: true, usable: true, reason: null };
   const choices = options.data === undefined ? [own] : agentChoicesOf(options.data, binding.provider.id);
-  const application = binding.configuration_application;
-  const fragment = application?.deferred_by_background === true ? t('placeFacts.backgroundDefers') : (application?.pending_kinds?.length ?? 0) > 0 ? t('placeFacts.nextSession') : null;
-  return <><AgentChip choices={choices} value={binding.agent.id} name={fragment === null || !canBind ? binding.agent.name : `${binding.agent.name} · ${fragment}`} provider={binding.provider.name} disabled={!canBind} reason={reason}
-    below={canBind ? <ConfigurationFacts application={application} inline /> : undefined}
+  return <><AgentChip choices={choices} value={binding.agent.id} name={binding.agent.name} provider={binding.provider.name} disabled={!canBind} reason={reason}
     pending={opened && options.isPending} loaded={options.data !== undefined} onOpenChange={(next) => { if (next) setOpened(true); }}
     onChoose={(choice) => openChange({ kind: 'thread', id: thread.id, name: thread.name }, { kind: 'switch', focus: 'provider', agent: choice.id })} />
-    {!canBind && <ConfigurationFacts application={application} />}
     {options.isError && <ErrorAlert error={options.error} action={<Button size="sm" pending={options.isFetching} onClick={() => { void options.refetch(); }}>{t('common.tryAgain')}</Button>} />}
   </>;
 }

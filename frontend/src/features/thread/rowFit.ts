@@ -35,40 +35,37 @@ export function useRowFit(row: RefObject<HTMLElement | null>, ids: readonly stri
   const [hidden, setHidden] = useState<ReadonlySet<string>>(NOTHING);
   // What each item measured the last time it was drawn: a hidden item is not drawn.
   const widths = useRef(new Map<string, number>());
-  const lastFit = useRef<{ row: HTMLElement; key: string } | null>(null);
   const key = ids.join('|');
   useLayoutEffect(() => {
     const element = row.current;
     if (element === null) return;
     const order = key === '' ? [] : key.split('|');
-    const selector = '[data-fold], [data-fold-fixed], [data-fold-title]';
-    const folds = new Map<string, HTMLElement>();
-    const fixedItems = new Set<HTMLElement>();
-    let title: HTMLElement | null = null;
     const measure = () => {
       const available = element.clientWidth;
       // A renderer without layout (a test) keeps every item.
       if (available <= 0) return;
-      lastFit.current = { row: element, key };
       const style = getComputedStyle(element);
       const gap = pixels(style.columnGap);
       for (const id of order) {
-        const item = folds.get(id);
-        if (item !== undefined && !item.hidden) {
+        const item = element.querySelector<HTMLElement>(`[data-fold="${id}"]`);
+        if (item !== null && !item.hidden) {
           const width = item.getBoundingClientRect().width;
           if (width > 0) widths.current.set(id, width);
         }
       }
       let fixed = 0;
-      for (const item of fixedItems) {
+      let count = 0;
+      for (const item of element.querySelectorAll<HTMLElement>('[data-fold-fixed]')) {
         fixed += item.getBoundingClientRect().width;
+        count += 1;
       }
       // The title keeps the room its name needs, up to half of the row, and never less than its own least width.
+      const title = element.querySelector<HTMLElement>('[data-fold-title]');
       const heading = title === null ? null : title.querySelector('h1');
       const natural = heading === null ? 0 : heading.scrollWidth + RENAME_MARK_PX;
       const least = title === null ? 0 : Math.max(pixels(getComputedStyle(title).minWidth), Math.min(natural, available / 2));
       // The row's own padding is outside what `clientWidth` offers to children.
-      const room = available - pixels(style.paddingLeft) - pixels(style.paddingRight) - fixed - least - (fixedItems.size + 1) * gap;
+      const room = available - pixels(style.paddingLeft) - pixels(style.paddingRight) - fixed - least - (count + 1) * gap;
       const fits = fitCount(room, order.map((id) => widths.current.get(id) ?? 0), gap);
       const next = new Set(order.slice(fits));
       const focused = document.activeElement instanceof Element ? document.activeElement.closest<HTMLElement>('[data-fold]') : null;
@@ -77,29 +74,15 @@ export function useRowFit(row: RefObject<HTMLElement | null>, ids: readonly stri
     };
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     const observed = new Set<Element>();
-    const observe = (retained = false) => {
-      const current = new Set<Element>([element]);
-      folds.clear(); fixedItems.clear(); title = null;
-      for (const item of element.querySelectorAll<HTMLElement>(selector)) {
-        current.add(item);
-        if (item.dataset.fold !== undefined) folds.set(item.dataset.fold, item);
-        if (item.hasAttribute('data-fold-fixed')) fixedItems.add(item);
-        if (item.hasAttribute('data-fold-title')) title = item;
-      }
+    const observe = () => {
+      const current = new Set<Element>([element, ...element.querySelectorAll('[data-fold], [data-fold-fixed]')]);
       for (const item of observed) if (!current.has(item)) { observer?.unobserve(item); observed.delete(item); }
       for (const item of current) if (!observed.has(item)) { observer?.observe(item); observed.add(item); }
-      if (!retained) measure();
+      measure();
     };
-    // A newly attached ResizeObserver reports the current size before the browser paints.
-    // Until that delivery the same retained row can use its last fit without forcing layout.
-    observe(observer !== null && lastFit.current?.row === element && lastFit.current.key === key);
-    const containsPart = (node: Node) => node instanceof Element && (node.matches(selector) || node.querySelector(selector) !== null);
-    const inserted = typeof MutationObserver === 'undefined' ? null : new MutationObserver((changes) => {
-      if (changes.some((change) => change.type === 'attributes' || [...change.addedNodes, ...change.removedNodes].some(containsPart))) observe();
-      // ResizeObserver handles changes to existing controls. A title's text can grow inside the same box.
-      else if (observer === null || changes.some((change) => title?.contains(change.target))) measure();
-    });
-    inserted?.observe(element, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-fold', 'data-fold-title', 'data-fold-fixed'] });
+    observe();
+    const inserted = typeof MutationObserver === 'undefined' ? null : new MutationObserver(observe);
+    inserted?.observe(element, { childList: true, subtree: true });
     return () => { inserted?.disconnect(); observer?.disconnect(); };
   }, [row, key]);
   return hidden;

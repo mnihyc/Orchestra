@@ -2344,10 +2344,7 @@ mod tests {
             SessionReopenReason::ProgramReloads,
             SessionReopenReason::SideHistory,
         ] {
-            let marker = super::MarkerPayload::SessionReopened(MarkerSessionReopened {
-                reason,
-                outcome: None,
-            });
+            let marker = super::MarkerPayload::SessionReopened(MarkerSessionReopened { reason });
             assert!(super::marker_words(&marker).starts_with("Session opened again: "));
         }
     }

@@ -52,15 +52,6 @@ async fn render_selected(
             .remove(&id),
         None => None,
     };
-    let translation_scope = match context.settings.translation_scope {
-        Some(id) => value
-            .projection
-            .names
-            .refs(conn, principal, &[id])
-            .await?
-            .remove(&id),
-        None => None,
-    };
     let defaults = defaults_of(conn, principal, id).await?;
     let mut providers = providers_from(
         conn,
@@ -73,92 +64,12 @@ async fn render_selected(
             offers,
             orch_tools: &context.orch_tools,
             scope: scope.as_ref(),
-            translation_scope: translation_scope.as_ref(),
         },
         &value.providers,
         Some(&value.inputs),
         Some(&value.projection),
     )
     .await?;
-    let preference = orch_settings::resolve(conn, Place::Node(id), keys::APPROVAL_MODE)
-        .await
-        .map_err(ApiError::internal)?;
-    let preferred = context.settings.approval_mode;
-    let source = preference.resolved.source;
-    let mut source_node = match source.node {
-        Some(node) => node_view::refs(conn, principal, &[node], Policy::default())
-            .await?
-            .remove(&node),
-        None => None,
-    };
-    if let Some(node) = &mut source_node {
-        bound_ref(node, &value.projection.names);
-    }
-    let source = orch_api_contract::settings::SettingSource {
-        scope: serde_json::from_value(
-            serde_json::to_value(source.scope).map_err(ApiError::internal)?,
-        )
-        .map_err(ApiError::internal)?,
-        node: source_node,
-    };
-    for provider in &mut providers {
-        for agent in &mut provider.agents {
-            let Some(descriptor) = value
-                .inputs
-                .agents
-                .iter()
-                .find(|(row, _)| row.id == agent.agent.id)
-                .and_then(|(_, descriptor)| descriptor.as_ref())
-            else {
-                continue;
-            };
-            let effective = orch_engine::binding::offered_approval_mode(descriptor, preferred).ok();
-            let reason = if effective.is_none() {
-                Some(orch_api_contract::binding::ApprovalDefaultReason::NoOrdinaryMode)
-            } else if effective != Some(preferred) {
-                Some(orch_api_contract::binding::ApprovalDefaultReason::NotDeclared)
-            } else {
-                None
-            };
-            let revision = blake3::hash(
-                &serde_json::to_vec(&(preferred, &source, &descriptor.approval_modes))
-                    .map_err(ApiError::internal)?,
-            )
-            .to_hex()
-            .to_string();
-            let mode = |mode| {
-                serde_json::to_value(mode)
-                    .map_err(ApiError::internal)
-                    .and_then(|value| {
-                        value
-                            .as_str()
-                            .map(str::to_owned)
-                            .ok_or_else(|| ApiError::internal("an approval mode is not a string"))
-                    })
-            };
-            agent.approval_resolution =
-                Some(orch_api_contract::binding::ApprovalDefaultResolution {
-                    preferred: mode(preferred)?,
-                    effective: effective.map(mode).transpose()?,
-                    reason,
-                    source: source.clone(),
-                    revision,
-                });
-        }
-    }
-    // A visible provider can still be requested. None of its models can start work here
-    // until the person has a Work entry permitting this placement.
-    for provider in &mut providers {
-        if matches!(
-            provider.reason.as_deref(),
-            Some(NO_USE | NOT_ALLOWED_WHERE | SUBSCRIPTION_NOT_SHARED)
-        ) {
-            for model in provider.models.iter_mut().filter(|model| model.allowed) {
-                model.allowed = false;
-                model.reason = Some(ModelOptionReason::ExcludedByEntry);
-            }
-        }
-    }
     let mut environments = environments_from(
         conn,
         principal,
@@ -209,14 +120,9 @@ async fn render_selected(
     let chosen_host = match value.query.host_id {
         Some(id) => Some(id),
         None if value.query.host_auto => None,
-        None => setting::<orch_provider_contract::pools::Target>(
-            conn,
-            Place::Node(id),
-            keys::ENV_HOST_ID,
-        )
-        .await
-        .map_err(ApiError::internal)?
-        .and_then(|target| target.single_host()),
+        None => setting::<Id>(conn, Place::Node(id), keys::ENV_HOST_ID)
+            .await
+            .map_err(ApiError::internal)?,
     };
     if environment.is_some_and(|row| row.id.is_nil())
         && value.can_create.allowed
@@ -465,7 +371,6 @@ async fn template_ground_source(
     };
     // No row is made for a preview. Nil identifies this template promise to the shared projector.
     let environment = environments::EnvironmentRow {
-        revision: 0,
         id: Id::nil(),
         template_id: Some(id),
         name: String::new(),

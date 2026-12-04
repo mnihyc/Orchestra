@@ -41,9 +41,6 @@ pub(crate) use operations::{Attachment, Operation};
 pub(crate) const PAGE_BYTES: usize = 2 * 1024 * 1024;
 // One existing client-frame allowance covers paths, cursors and result/status envelopes.
 const ENTRY_BYTES: usize = PAGE_BYTES - orch_realtime_contract::version::MAX_CLIENT_FRAME_BYTES;
-// At delivery any captured row can become a name-only marker. Its zeroed metadata occupies
-// no more space than the original, but its type can grow from "dir" to "permission_denied".
-const STATUS_BYTES: usize = "permission_denied".len() - "dir".len();
 #[cfg(all(test, target_os = "linux"))]
 const SLOTS: usize = 256;
 
@@ -434,27 +431,7 @@ impl DirectoryPages {
         limit: u32,
     ) -> Result<Page> {
         operation.check()?;
-        self.read_directory_in(operation, binding, files, path, None, limit, None)
-            .await
-    }
-
-    /// Prefix completion uses the same live one-level reader and its owned observation budget.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one directory read retains its owned operation, target, cursor and name selection"
-    )]
-    pub(crate) async fn read_prefixed_in(
-        self: &Arc<Self>,
-        operation: &Operation,
-        binding: Binding,
-        files: Files,
-        path: RelPath,
-        cursor: Option<&str>,
-        limit: u32,
-        prefix: &str,
-    ) -> Result<Page> {
-        operation.check()?;
-        self.read_directory_in(operation, binding, files, path, cursor, limit, Some(prefix))
+        self.read_directory_in(operation, binding, files, path, None, limit)
             .await
     }
 
@@ -470,7 +447,7 @@ impl DirectoryPages {
         operation.check()?;
         if cursor.is_some_and(searches::is_cursor) {
             return self
-                .read_directory_in(operation, binding, files, path, cursor, limit, None)
+                .read_directory_in(operation, binding, files, path, cursor, limit)
                 .await;
         }
         let began = self.clock.time();
@@ -509,7 +486,7 @@ impl DirectoryPages {
                     ));
                 }
                 self.reap().await?;
-                self.read_directory_in(operation, binding, files, path, None, limit, None)
+                self.read_directory_in(operation, binding, files, path, None, limit)
                     .await
             }
             result => result,
@@ -642,12 +619,7 @@ impl DirectoryPages {
                 if cache.expired(&snapshot) && files.directory_version(&path)? != snapshot.version {
                     return Err(stale());
                 }
-                let directory = files.listed_directory(&path, &location)?;
-                let mut page = cache.page(&snapshot, offset, limit, &token, deadline)?;
-                directory.check_page(&mut page.entries, || check(&token, deadline))?;
-                check(&token, deadline)?;
-                page.validate()?;
-                Ok(page)
+                cache.page(&snapshot, offset, limit, &token, deadline)
             })
             .await;
         drop(reader);
@@ -839,7 +811,7 @@ impl DirectoryPages {
             let Some(row) = next_record(&mut reader)? else {
                 break;
             };
-            let cost = row.bytes.len() + STATUS_BYTES + usize::from(!entries.is_empty());
+            let cost = row.bytes.len() + usize::from(!entries.is_empty());
             if entries.len() >= limit as usize || bytes + cost > page_bytes {
                 if entries.is_empty() {
                     return Err(too_large(row.bytes.len()));
@@ -950,17 +922,17 @@ pub(crate) fn preview(files: &Files, path: &RelPath) -> Result<crate::files::Lis
     let mut bytes = 1; // One plus each row's bytes/comma equals the encoded nonempty array.
     let mut frontier: Option<Record> = None;
     let mut truncated = false;
-    let version = files.visit_directory(path, &mut |entry| {
+    files.visit_directory(path, &mut |entry| {
         let row = Record::new(entry)?;
         if frontier.as_ref().is_some_and(|frontier| row >= *frontier) {
             truncated = true;
             return Ok(());
         }
-        bytes += row.bytes.len() + STATUS_BYTES + 1;
+        bytes += row.bytes.len() + 1;
         rows.push(row);
         while rows.len() > FS_LIST_MAX_ENTRIES as usize || bytes > ENTRY_BYTES {
             if let Some(removed) = rows.pop() {
-                bytes -= removed.bytes.len() + STATUS_BYTES + 1;
+                bytes -= removed.bytes.len() + 1;
                 truncated = true;
                 if frontier.as_ref().is_none_or(|frontier| removed < *frontier) {
                     frontier = Some(Record {
@@ -982,13 +954,10 @@ pub(crate) fn preview(files: &Files, path: &RelPath) -> Result<crate::files::Lis
         reject_duplicate(Order::Name, &mut previous, row)?;
     }
     rows.sort_by(Record::compare);
-    let mut entries = rows
+    let entries = rows
         .into_iter()
         .map(|row| serde_json::from_slice(&row.bytes).map_err(HostError::from))
         .collect::<Result<Vec<_>>>()?;
-    files
-        .listed_directory(path, &version.location)?
-        .check_page(&mut entries, || Ok(()))?;
     Ok(crate::files::Listing { entries, truncated })
 }
 

@@ -119,7 +119,6 @@ impl PartialOrd for Candidate {
 
 /// At most one response window is retained, even when the cached manifest has millions of paths.
 pub(crate) struct Window {
-    prefix: Option<String>,
     after: Option<Key>,
     limit: usize,
     bytes: usize,
@@ -140,7 +139,6 @@ impl Window {
             })
             .transpose()?;
         Ok(Self {
-            prefix: None,
             after,
             limit: limit as usize,
             bytes: 1,
@@ -150,18 +148,7 @@ impl Window {
         })
     }
 
-    pub(crate) fn prefixed(mut self, prefix: Option<&str>) -> Self {
-        self.prefix = prefix.map(str::to_lowercase);
-        self
-    }
     pub(crate) fn push(&mut self, entry: DirEntry) -> ApiResult<()> {
-        if self
-            .prefix
-            .as_ref()
-            .is_some_and(|prefix| !entry.name.to_lowercase().starts_with(prefix))
-        {
-            return Ok(());
-        }
         let key = Key::of(&entry);
         if self.after.as_ref().is_some_and(|after| key <= *after) {
             return Ok(());
@@ -290,7 +277,6 @@ pub mod tests {
 
     fn binding() -> Binding {
         Binding {
-            prefix: None,
             environment: orch_types::new_id(),
             generation: 1,
             machine: None,

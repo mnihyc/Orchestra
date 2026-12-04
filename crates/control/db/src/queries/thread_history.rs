@@ -502,7 +502,7 @@ pub async fn search_projections(
 ) -> Result<Vec<crate::queries::thread_continuations::Projection>, DbError> {
     Ok(sqlx::query_as("SELECT t.node_id AS thread_id,c.id AS viewed_continuation_id,
       t.active_continuation_id,t.execution_revision,c.projection_revision,($2::uuid IS NULL) AS follows_active,
-      c.current_segment_id AS viewed_segment_id,c.queue_revision AS viewed_queue_revision FROM threads t JOIN thread_continuations c ON c.thread_id=t.node_id
+      c.current_segment_id AS viewed_segment_id FROM threads t JOIN thread_continuations c ON c.thread_id=t.node_id
         AND c.id=COALESCE($2,t.active_continuation_id) WHERE t.node_id=ANY($1)")
         .bind(threads).bind(view).fetch_all(conn).await?)
 }

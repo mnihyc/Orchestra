@@ -6,7 +6,7 @@
  * an agent, a model or an effort, so a person meets one way of choosing.
  */
 import { Check, ChevronDown } from 'lucide-react';
-import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { Fragment, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useCompactControls } from '@/features/workbench/Narrow';
@@ -28,8 +28,6 @@ export interface PickRow {
   place?: string | undefined;
   /** The muted second line. */
   detail?: ReactNode;
-  /** A recovery act beside a disabled choice. */
-  action?: ReactNode;
   /** More words the search reads. */
   keywords?: string | undefined;
   checked?: boolean;
@@ -63,13 +61,12 @@ function moveFocus(event: KeyboardEvent<HTMLUListElement>): void {
 }
 
 function Row({ row, tabStop, onFocused, onChoose }: { row: PickRow; tabStop: boolean; onFocused: () => void; onChoose: () => void }) {
-  const { t } = useTranslation();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const disabled = row.disabled === true;
   const name = <span className="flex min-w-0 items-center gap-2">
     <span className="min-w-0 truncate">{row.name}</span>
-    {row.place !== undefined && row.place !== '' && <span className="min-w-0 truncate text-xs font-normal text-text-muted">{t('startFlow.separator')}{row.place}</span>}
+    {row.place !== undefined && row.place !== '' && <span className="min-w-0 truncate text-xs font-normal text-text-muted">{row.place}</span>}
     {row.mark}
   </span>;
   return <Choice presentation="picker" compact name={name} description={row.detail} className={cx('w-full', disabled ? 'text-text-disabled' : 'text-text')}>
@@ -105,9 +102,6 @@ export function PickList({ label, searchLabel, groups, onChoose, above, below, e
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [focusKey, setFocusKey] = useState<string | null>(null);
-  const [typing, setTyping] = useState(false);
-  const frame = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (typing) frame.current?.querySelector('input')?.focus(); }, [typing]);
   const menu = useRef<HTMLUListElement>(null);
   const total = groups.reduce((sum, group) => sum + group.rows.length, 0);
   const needle = fold(query.trim());
@@ -120,12 +114,8 @@ export function PickList({ label, searchLabel, groups, onChoose, above, below, e
     ?? rows.find((row) => row.checked === true && row.disabled !== true)?.id ?? rows.find((row) => row.disabled !== true)?.id ?? null;
   // A header names a group among others: a single group needs none.
   const headers = shown.length > 1;
-  return <div ref={frame} className={cx('flex min-h-0 w-72 max-w-full flex-col gap-2', className)} onKeyDownCapture={(event) => {
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || isComposing(event.nativeEvent) || event.key.length !== 1 || event.key.trim() === '') return;
-    if (!(event.target instanceof HTMLElement) || event.target.closest('[role="menu"]') === null) return;
-    event.preventDefault(); event.stopPropagation(); setQuery((before) => before + event.key); setTyping(true);
-  }}>
-    {(total > SEARCH_FROM || typing) && <Input label={searchLabel ?? t('composer.pick.find')} hideLabel placeholder={searchLabel ?? t('composer.pick.find')} value={query} autoComplete="off"
+  return <div className={cx('flex min-h-0 w-72 max-w-full flex-col gap-2', className)}>
+    {total > SEARCH_FROM && <Input label={searchLabel ?? t('composer.pick.find')} hideLabel placeholder={searchLabel ?? t('composer.pick.find')} value={query} autoComplete="off"
       onChange={(event) => setQuery(event.target.value)}
       onKeyDown={(event) => {
         if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || isComposing(event.nativeEvent) || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
@@ -143,7 +133,6 @@ export function PickList({ label, searchLabel, groups, onChoose, above, below, e
           {(headers || group.always === true) && group.label !== null && group.label !== '' && <li role="presentation" data-pick-group={group.id} className="px-2 pt-1 text-xs font-medium text-text-subtle">{group.label}</li>}
           {group.rows.map((row) => <li key={row.id} role="none" className="flex w-full flex-col">
             <Row row={row} tabStop={row.id === stop} onFocused={() => setFocusKey(row.id)} onChoose={() => onChoose(row)} />
-            {row.action}
           </li>)}
         </Fragment>)}
       </ul>}
@@ -156,10 +145,8 @@ export interface ChoiceChipProps extends Omit<PickListProps, 'label' | 'classNam
   onChoose: (row: PickRow, close: () => void) => void;
   /** What the control chooses ("Model", "Effort"): its name for the list and, with the value, for the button. */
   what: string;
-  /** The current choice. */
+  /** What is chosen now: the only words on the button. */
   value: string;
-  /** Show the subject beside values such as “None” that need their context. */
-  showSubject?: boolean;
   /** Another name for the button's tooltip, such as the full value of a cut one. */
   title?: string;
   /** The control cannot be used, and says why on hover and focus. */
@@ -175,8 +162,8 @@ export interface ChoiceChipProps extends Omit<PickListProps, 'label' | 'classNam
   className?: string;
 }
 
-/** A control that shows its current choice and opens its list. */
-export function ChoiceChip({ what, value, showSubject = false, title, reason, disabled = false, open, onOpenChange, side = 'top', ariaLabel, control, className, onChoose, ...list }: ChoiceChipProps) {
+/** A control that shows its value alone and opens its list. */
+export function ChoiceChip({ what, value, title, reason, disabled = false, open, onOpenChange, side = 'top', ariaLabel, control, className, onChoose, ...list }: ChoiceChipProps) {
   const { t } = useTranslation();
   const compact = useCompactControls();
   const [own, setOwn] = useState(false);
@@ -185,20 +172,12 @@ export function ChoiceChip({ what, value, showSubject = false, title, reason, di
   const name = t('composer.chip.value', { what, value });
   const trigger = <Button size="sm" variant="ghost" bounded disabled={disabled} reason={reason ?? title} aria-label={ariaLabel ?? name}
     className={cx('min-w-0 max-w-(--chip-width)', compact ? 'gap-1 px-1 text-xs' : 'gap-2 px-2 text-sm', className)}>
-    <span className="min-w-0 truncate">{showSubject ? name : value === '' ? t('composer.chip.unset') : value}</span>
+    <span className="min-w-0 truncate">{value === '' ? t('composer.chip.unset') : value}</span>
     <ChevronDown aria-hidden className={cx('size-4 shrink-0', compact && 'hidden')} />
   </Button>;
   return <span className="inline-flex min-w-0 max-w-full" data-composer-chip={control}>
     <Popover label={what} open={disabled ? false : shown} onOpenChange={change} side={side} scroll="children" className="max-w-[min(20rem,calc(100vw-2rem))]"
-      trigger={trigger} onOpenAutoFocus={(event) => {
-        const card = event.target;
-        if (!(card instanceof HTMLElement)) return;
-        const choice = card.querySelector<HTMLElement>('input:not(:disabled)')
-          ?? card.querySelector<HTMLElement>('[role="menuitemradio"][tabindex="0"]:not(:disabled)')
-          ?? card.querySelector<HTMLElement>('[role="menu"][tabindex="0"]');
-        event.preventDefault();
-        (choice ?? card).focus();
-      }}>
+      trigger={trigger}>
       <PickList {...list} label={what} onChoose={(row) => onChoose(row, () => change(false))} />
     </Popover>
   </span>;

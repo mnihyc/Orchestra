@@ -310,8 +310,7 @@ async fn checked(
             .provider_use(
                 conn,
                 &ProviderUse {
-                    pool: None,
-                    purpose: orch_access_contract::permissions::UsagePurpose::Turn,
+                    purpose: orch_access_contract::permissions::ProviderPurpose::Turn,
                     person: caller.user(),
                     node: topic,
                     provider,
@@ -349,7 +348,7 @@ async fn checked(
             .await
             .map_err(ApiError::engine)?;
         orch_engine::models::check_allowed(row.as_ref(), settings.models_allowed.as_deref(), model)
-            .map_err(|why| super::model_refusal(model, why))?;
+            .map_err(|_| ApiError::new(ErrorCode::ModelNotAllowed, "the model is not allowed"))?;
         if let Some(effort) = body.effort.as_deref() {
             let row = row.ok_or_else(|| {
                 ApiError::new(ErrorCode::ModelNotAllowed, "the model is not allowed")

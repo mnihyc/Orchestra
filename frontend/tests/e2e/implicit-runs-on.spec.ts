@@ -51,8 +51,8 @@ async function openChange(page: Page, t: TFunction, kind: 'switch' | 'fork') {
   return page.getByRole('dialog', { name: t(kind === 'switch' ? 'change.title.switch' : 'change.title.fork', { name: 'Main thread' }), exact: true });
 }
 for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const) {
-  // Thread → Switch → inspect refused profiles with each provider → choose a profile → retained model/effort → disabled model → explicit different model → native preview → Cancel.
-  // 会话 → 切换 → 按提供方查看不可用配置的原因 → 选择配置 → 沿用模型与推理强度 → 已停用模型 → 手动改选其他模型 → 原生预览 → 取消。
+  // Thread → Switch → inspect disabled/unreported/non-keeper pairs → choose a valid pair → retained model/effort → disabled model → explicit different model → native preview → Cancel.
+  // 会话 → 切换 → 查看已停用、未报告及非保管配置的原因 → 选择有效组合 → 沿用模型与推理强度 → 已停用模型 → 手动改选其他模型 → 原生预览 → 取消。
   test(`switch keeps refusals and explains retained choices ${locale}/${width}/${theme}`, async ({ page, request }, info) => {
     await scenario(); await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: theme });
     const t = await language(page, request, locale, theme); const { previews, admitted } = await availability(page);

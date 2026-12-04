@@ -3,8 +3,6 @@
  * The row's own revision, lock and saving stay the only writer: this hands back the whole value each time.
  */
 import { useTranslation } from 'react-i18next';
-import { useState } from 'react';
-import { SettingsSuggestion } from '@/features/settings/SettingsSuggestion';
 import type { TFunction } from 'i18next';
 
 import { ProviderDefaultChoice, ProviderDefaultName } from '@/features/settings/ProviderChoice';
@@ -59,7 +57,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 export function EmbeddingsChoice(props: ValueControlProps) {
   const { t } = useTranslation();
-  const [suggested,setSuggested]=useState<string|null>(null);
   const { shape, value, onChange, disabled } = props;
   const labelField = memberLabel(t);
   if (shape.type !== 'object') return <ValueControl {...props} />;
@@ -77,17 +74,11 @@ export function EmbeddingsChoice(props: ValueControlProps) {
         showLabel
         hideLabel
         disabled={disabled === true}
-        onChange={(next) => {setSuggested(null);onChange({ ...held, [PROVIDER_MEMBER]: next, [MODEL_MEMBER]: '' });}}
-        proposal={disabled===true || provider!=='' && model!=='' ? undefined : <SettingsSuggestion request={{kind:'model',purpose:'embedding',...(provider===''?{}:{provider})}} onUse={(choice)=>{
-          if(choice.kind!=='model')return;
-          setSuggested(`${choice.provider.id}:${choice.model.model_name}`);props.onEdited?.();
-          onChange({...held,[PROVIDER_MEMBER]:choice.provider.id,[MODEL_MEMBER]:choice.model.model_name});
-        }}/>}
+        onChange={(next) => onChange({ ...held, [PROVIDER_MEMBER]: next, [MODEL_MEMBER]: '' })}
         {...(props.onEdited === undefined ? {} : { onEdited: props.onEdited })}
       />
-      <ProviderModelChoice purpose="embedding" providerId={provider} value={model} label={labelField(MODEL_MEMBER)} disabled={disabled === true}
-        onChange={(next) => {setSuggested(null); props.onEdited?.(); onChange({ ...held, [MODEL_MEMBER]: next }); }} />
-      {suggested===`${provider}:${model}` && <span className="text-sm text-text-muted">{t('settingsSuggestions.source')}</span>}
+      <ProviderModelChoice providerId={provider} value={model} label={labelField(MODEL_MEMBER)} disabled={disabled === true}
+        onChange={(next) => { props.onEdited?.(); onChange({ ...held, [MODEL_MEMBER]: next }); }} />
       <ValueControl
         {...props}
         shape={rest}

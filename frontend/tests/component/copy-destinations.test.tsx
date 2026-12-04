@@ -1,6 +1,4 @@
 /** Disabled candidates retain native causes and recovery; choosing never probes with a write. */
-import type * as SearchApi from '@/api/search';
-import { namedPlace, placeNamePage } from './picker-name-fixture';
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -15,18 +13,13 @@ import { org, me, userRef } from '../doubles/fixtures';
 import { treeNode } from '../doubles/tree-node';
 import { show } from './support';
 const calls = vi.hoisted(() => ({ judge: vi.fn<typeof Destinations.judgeCopyDestinations>(), access: vi.fn<(...args: unknown[]) => void>() }));
-vi.mock('@/api/search', async (original) => ({ ...await original<typeof SearchApi>(), pickerNamesQuery: (search: SearchApi.NameSearch) => {
-  const root = namedPlace('root','org','Team');
-  const places = [root,namedPlace('choose','project','Choose',root),namedPlace('blocked','project','Blocked',root)];
-  return placeNamePage(search, places);
-} }));
 vi.mock('@/features/access/AccessDialog', async (loadOriginal) => ({ ...await loadOriginal<object>(), openAccess: calls.access }));
 vi.mock('@/api/copyDestinations', async (original) => ({ ...await original<typeof Destinations>(),
   copyDestinationsQuery: (request: Destinations.CopyDestinationsRequest, reader: readonly unknown[]) => ({ queryKey: ['copy-destinations', reader, request], queryFn: ({ signal }: { signal: AbortSignal }) => calls.judge(request, signal), retry: false, gcTime: 0 }),
 }));
 vi.mock('@/api/nodes', async (original) => ({ ...await original<typeof Nodes>(),
   orgsQuery: { queryKey: ['judged-orgs'], queryFn: () => Promise.resolve([org('root', 'team', 'Team', userRef(me(1, 'reader', 'Reader')))]) },
-  fetchTreePage: () => Promise.resolve({ seq: 1, since: null, complete: true, hidden: [], nodes: [treeNode({ id: 'root', kind: 'org', parent_id: null, name: 'Team' }), treeNode({ id: 'choose', kind: 'project', parent_id: 'root', name: 'Choose' }), treeNode({ id: 'blocked', kind: 'project', parent_id: 'root', name: 'Blocked' })] }),
+  fetchTree: () => Promise.resolve({ seq: 1, since: null, complete: true, hidden: [], nodes: [treeNode({ id: 'root', kind: 'org', parent_id: null, name: 'Team' }), treeNode({ id: 'choose', kind: 'project', parent_id: 'root', name: 'Choose' }), treeNode({ id: 'blocked', kind: 'project', parent_id: 'root', name: 'Blocked' })] }),
 }));
 function Picker() {
   const [value, setValue] = useState<PickedPlace | null>(null);

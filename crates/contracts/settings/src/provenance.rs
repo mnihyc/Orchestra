@@ -45,8 +45,6 @@ words! {
         ProviderOwn = "provider_own",
         /// The host's own maintenance value.
         HostOwn = "host_own",
-        /// The pool's own routing defaults.
-        PoolOwn = "pool_own",
     }
 }
 
@@ -64,7 +62,7 @@ impl SourceScope {
             Self::Project => 4,
             Self::Topic => 5,
             Self::Thread => 6,
-            Self::EnvironmentOwn | Self::ProviderOwn | Self::HostOwn | Self::PoolOwn => 7,
+            Self::EnvironmentOwn | Self::ProviderOwn | Self::HostOwn => 7,
         }
     }
 
@@ -82,8 +80,7 @@ impl SourceScope {
             | Self::Environment
             | Self::EnvironmentOwn
             | Self::ProviderOwn
-            | Self::HostOwn
-            | Self::PoolOwn => None,
+            | Self::HostOwn => None,
         }
     }
 }
@@ -100,7 +97,6 @@ impl From<Scope> for SourceScope {
             Scope::Environment => Self::EnvironmentOwn,
             Scope::Provider => Self::ProviderOwn,
             Scope::Host => Self::HostOwn,
-            Scope::Pool => Self::PoolOwn,
         }
     }
 }

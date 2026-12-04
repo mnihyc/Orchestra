@@ -46,7 +46,6 @@ pub(super) fn raw_result(
     let kept = orch_agent_contract::output::tail(&raw, limit);
     let retained = ctx.outputs.put(kept.as_bytes()).ok()?;
     let output = OutputRef {
-        inline_source_len: None,
         inline_limit: None,
         inline: String::new(),
         total_len: total,

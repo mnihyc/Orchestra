@@ -4,15 +4,17 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as Documents from '@/api/documents';
 import { HistoryDrawer } from '@/features/documents/History';
-import type { Author, Document, DocumentChanges, DocumentHistoryRetention, DocumentVersion, DocumentVersionListReply } from '@/generated/api-types';
+import type { Author, Document, DocumentChanges, DocumentVersion } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
 import { World } from '../doubles/world';
 import { deferred } from './deferred';
 import { show } from './support';
 
+interface VersionsPage { items: DocumentVersion[]; next_cursor: string | null }
+
 const calls = vi.hoisted(() => ({
-  versions: vi.fn<(id: string, author: string | null, cursor: string | null) => Promise<DocumentVersionListReply>>(),
+  versions: vi.fn<(id: string, author: string | null, cursor: string | null) => Promise<VersionsPage>>(),
   changes: vi.fn<(id: string, from: string, to: number | null) => Promise<DocumentChanges>>(),
 }));
 vi.mock('@/api/documents', async (load) => {
@@ -123,7 +125,7 @@ it.each(['en', 'zh-CN'] as const)('keeps an empty author result separate from gl
 
 it.each(['en', 'zh-CN'] as const)('makes no version count or retention claim before a read succeeds in %s', async (locale) => {
   await setLocale(locale);
-  const pending = deferred<DocumentVersionListReply>();
+  const pending = deferred<VersionsPage>();
   calls.versions.mockReturnValue(pending.promise);
   show(<HistoryDrawer doc={doc} open onOpenChange={vi.fn()} />);
   const claim = /Loaded \d+ versions|已加载.*个版本|No version has been kept|尚未保留任何版本/;
@@ -131,68 +133,4 @@ it.each(['en', 'zh-CN'] as const)('makes no version count or retention claim bef
   await act(async () => { pending.reject(new Error('History read failed')); await pending.promise.catch(() => undefined); });
   await screen.findByRole('alert');
   expect(screen.queryByText(claim)).not.toBeInTheDocument();
-});
-
-const retained = (over: Partial<DocumentHistoryRetention> = {}): DocumentHistoryRetention => ({
-  global_oldest_restorable: '2026-10-01T02:01:00Z', effective_version_allowance: 9, byte_allowance: 1048576,
-  version_source: { scope: 'topic', node: doc.node }, byte_source: { scope: 'system', node: null },
-  measured_at: '2026-10-20T02:00:00Z', ...over,
-});
-
-function factBody(): HTMLElement {
-  const body = document.querySelector<HTMLElement>('[data-fact-disclosure-body]');
-  if (body === null) throw new Error('The history facts must open in the shared disclosure');
-  return body;
-}
-
-it.each(['en', 'zh-CN'] as const)('keeps global retention separate from loaded pages and uses the newest returned observation in %s', async (locale) => {
-  await setLocale(locale);
-  const user = userEvent.setup();
-  const earlier = retained();
-  const later = retained({ global_oldest_restorable: '2026-10-03T02:01:00Z', effective_version_allowance: 4, measured_at: '2026-10-21T02:00:00Z' });
-  calls.versions.mockImplementation((_id, _author, cursor) => Promise.resolve(cursor === null
-    ? { items: [version(7)], next_cursor: 'older', retention: earlier }
-    : { items: [version(2)], next_cursor: null, retention: later }));
-  show(<HistoryDrawer doc={doc} open onOpenChange={vi.fn()} />);
-  await screen.findByRole('list', { name: i18n.t('documents.history.entries') });
-  expect(screen.queryByText(locale === 'en' ? 'Oldest restorable' : '最早可恢复时间')).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: i18n.t('common.details') }));
-  expect(factBody().querySelector('time')).toHaveAttribute('datetime', earlier.global_oldest_restorable);
-  expect(factBody()).toHaveTextContent(locale === 'en' ? '9 versions' : '9 个版本');
-  expect(calls.versions).toHaveBeenCalledTimes(1);
-  await user.keyboard('{Escape}');
-  await user.click(screen.getByRole('button', { name: i18n.t('ui.pagination.more') }));
-  await screen.findByText(locale === 'en' ? 'Loaded 2 versions' : '已加载 2 个版本');
-  await user.click(screen.getByRole('button', { name: i18n.t('common.details') }));
-  expect(factBody().querySelector('time')).toHaveAttribute('datetime', later.global_oldest_restorable);
-  expect(factBody()).toHaveTextContent(locale === 'en' ? '4 versions' : '4 个版本');
-  expect(calls.versions).toHaveBeenCalledTimes(2);
-  expect(calls.changes).not.toHaveBeenCalled();
-});
-
-it.each(['en', 'zh-CN'] as const)('does not fill missing retention facts from page dates or a current default in %s', async (locale) => {
-  await setLocale(locale);
-  const user = userEvent.setup();
-  calls.versions.mockResolvedValue({ items: [version(7)], next_cursor: null });
-  show(<HistoryDrawer doc={doc} open onOpenChange={vi.fn()} />);
-  await screen.findByRole('list', { name: i18n.t('documents.history.entries') });
-  await user.click(screen.getByRole('button', { name: i18n.t('common.details') }));
-  expect(within(factBody()).getAllByText(i18n.t('factDisclosure.notReported'))).toHaveLength(3);
-  expect(factBody().querySelector('time')).toBeNull();
-  expect(calls.versions).toHaveBeenCalledTimes(1);
-});
-
-it.each(['en', 'zh-CN'] as const)('withholds an unreadable retention source without substituting its identifier in %s', async (locale) => {
-  await setLocale(locale);
-  const user = userEvent.setup();
-  calls.versions.mockResolvedValue({ items: [], next_cursor: null, retention: retained({ global_oldest_restorable: null,
-    version_source: { scope: 'topic', node: { ...doc.node, id: 'withheld-retention-source', name: null, redacted: true } },
-  }) });
-  show(<HistoryDrawer doc={doc} open onOpenChange={vi.fn()} />);
-  await screen.findByText(locale === 'en' ? 'Loaded 0 versions' : '已加载 0 个版本');
-  await user.click(screen.getByRole('button', { name: i18n.t('common.details') }));
-  expect(within(factBody()).getByText(locale === 'en' ? 'Not shared' : '未共享')).toBeVisible();
-  expect(factBody()).not.toHaveTextContent('withheld-retention-source');
-  expect(within(factBody()).queryByRole('link', { name: /withheld-retention-source/ })).not.toBeInTheDocument();
-  expect(within(factBody()).queryByText(i18n.t('factDisclosure.notReported'))).not.toBeInTheDocument();
 });

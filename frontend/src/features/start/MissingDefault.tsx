@@ -197,7 +197,7 @@ export function MissingDefault({ place, node, options, resolved, picks, onPick, 
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
             {(choice.kind === 'provider' || choice.kind === 'model' || picks.provider !== null || picks.model !== null) && (
-              <StartModelChoice options={options} resolved={resolved} names={providerNames} disabled={missingProviderContext}
+              <StartModelChoice options={options} resolved={resolved} names={providerNames} disabled={options.defaults.locked || missingProviderContext}
                 onPick={(patch, notice) => { setAgentNotice(notice); onPick(patch); }} />
             )}
             {chosenProvider !== null && resolved.agents.some((row) => row.startable) && (choice.kind === 'agent' || picks.agent !== null) && (

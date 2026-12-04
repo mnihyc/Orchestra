@@ -3,7 +3,6 @@ import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FactDisclosure, FactDisclosureBody, type FactGroup } from '@/ui/FactDisclosure';
-import { Menu, MenuItem } from '@/ui/Menu';
 import { i18n, setLocale } from '@/i18n';
 import { show } from './support';
 
@@ -85,23 +84,4 @@ it('does not open a nested identity card just because the fact body opens', asyn
 it('has no empty opening when no authorized fact group is supplied', () => {
   show(<FactDisclosure groups={[null, undefined]} />);
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
-});
-
-it('keeps inline menu facts and their setting link reachable without selecting an act', async () => {
-  const act = vi.fn(), source = vi.fn();
-  show(<Menu label="Actions" trigger={<button>Actions</button>} content={<>
-    <MenuItem onSelect={act}>Existing act</MenuItem>
-    <MenuItem asChild onSelect={(event) => event.preventDefault()}>
-      <FactDisclosureBody groups={[{ key: 'setting', kind: 'current_setting', facts: [{ key: 'source', label: 'Source', value: <a href="/admin/settings" onClick={(event) => { event.preventDefault(); source(); }}>Source row</a> }] }]} />
-    </MenuItem>
-  </>} />);
-  await userEvent.click(screen.getByRole('button', { name: 'Actions' }));
-  const item = await screen.findByRole('menuitem', { name: 'Existing act' });
-  item.focus(); await userEvent.keyboard('{ArrowDown}');
-  expect(document.activeElement).toHaveAttribute('data-fact-disclosure-body');
-  await userEvent.tab();
-  expect(screen.getByRole('link', { name: 'Source row' })).toHaveFocus();
-  await userEvent.keyboard('{Enter}');
-  expect(source).toHaveBeenCalledTimes(1);
-  expect(act).not.toHaveBeenCalled();
 });

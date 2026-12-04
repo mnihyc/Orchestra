@@ -349,7 +349,6 @@ impl Snapshotting {
             machine,
             SerialKey::Environment(self.plan.environment),
             &FsSnapshot {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 work: None,
                 environment_id: self.plan.environment,
                 job_id: job.id(),
@@ -571,14 +570,9 @@ impl Engine {
         }
         if !kind::WORKSPACE.contains(&row.kind.as_str())
             || row.plan.get("workspace_upload").is_some()
-            || row
-                .plan
-                .pointer("/active_command/kind")
-                .and_then(Json::as_str)
-                == Some("git.prepare")
         {
-            // Uploads and source clones report only their active command's counters.
-            // The controller completes the phase after the native result and cleanup.
+            // A single-file upload uses the active command's counters; only its controller
+            // finishes the phase, after the native result and filesystem cleanup.
             return crate::jobs::runner::report_progress(
                 conn,
                 machine,
@@ -594,12 +588,6 @@ impl Engine {
             return Ok(());
         };
         let (before, _) = read_progress(&row);
-        let deadline = crate::jobs::runner::reported_deadline(
-            &row,
-            command_id,
-            reported.activity.as_ref(),
-            before.activity.as_ref(),
-        );
         if reported.files_done != before.files_done
             || reported.bytes_done != before.bytes_done
             || reported.phase != before.phase
@@ -607,7 +595,6 @@ impl Engine {
             || reported.message != before.message
         {
             reported.activity = Some(orch_api_contract::workspace::JobActivity {
-                captured_deadline: deadline.clone(),
                 waiting_for: None,
                 updated_at: orch_types::Time::new(self.inner.clock.now()),
                 stall_after_seconds: 0,
@@ -619,9 +606,6 @@ impl Engine {
             });
         } else {
             reported.activity = before.activity.clone();
-        }
-        if let Some(activity) = &mut reported.activity {
-            activity.captured_deadline = deadline;
         }
         reported.percent = reported.percent.max(before.percent);
         if row.kind == kind::SNAPSHOT {
@@ -771,7 +755,7 @@ impl Engine {
             .ok_or_else(|| EngineError::unreadable("no store of content is attached"))?;
         let hash = Hash::of(&bytes);
         let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
-        let _publication = store
+        store
             .put(
                 &hash,
                 Some(size),
@@ -779,7 +763,7 @@ impl Engine {
             )
             .await
             .map_err(EngineError::unreadable)?;
-        storage::register_owned_blob(conn, &hash, size, self.inner.clock.now()).await?;
+        storage::register_blob(conn, &hash, size, self.inner.clock.now()).await?;
         Ok(BlobMeta { hash, size })
     }
 }

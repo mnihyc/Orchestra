@@ -57,7 +57,7 @@ function groupsOf({ facts, asOf, showSource = false, allowance, imageDelivery, t
   if (showSource || facts !== null && facts !== undefined) {
     const policy = facts?.policy;
     groups.push({ key: 'source', facts: [
-      { key: 'kind', label: t('fileFacts.source'), value: policy === undefined ? null : t(policy.kind === 'machine' ? 'fileReach.machine' : policy.kind === 'mount' ? 'fileFacts.readOnlyMount' : policy.kind === 'owned_data' ? 'fileFacts.ownedWhole' : 'fileFacts.workspace') },
+      { key: 'kind', label: t('fileFacts.source'), value: policy === undefined ? null : t(policy.kind === 'mount' ? 'fileFacts.readOnlyMount' : policy.kind === 'owned_data' ? 'fileFacts.ownedWhole' : 'fileFacts.workspace') },
       { key: 'exclusions', label: t('fileFacts.workspaceExclusions'), value: policy === undefined ? null : t(policy.workspace_exclusions ? 'fileFacts.applied' : 'fileFacts.wholeRoot') },
       { key: 'writes', label: t('fileFacts.writes'), value: policy === undefined ? null : t(policy.writable ? 'fileFacts.requiresPermission' : 'fileFacts.readOnly') },
       { key: 'observed', label: t('files.panel.observed'), value: !reported(observedAt) ? null : formatDateTime(observedAt, format) },
@@ -108,12 +108,12 @@ export function FilePolicyDisclosure({ policy }: { policy?: FileSourcePolicy | n
   const groups = groupsOf({ showSource: true }, t, format).slice(0, 1);
   if (reported(policy)) {
     groups[0] = { key: 'copy-source', facts: [
-      { key: 'source', label: t('fileFacts.source'), value: t(policy.kind === 'machine' ? 'fileReach.machine' : policy.kind === 'mount' ? 'fileFacts.readOnlyMount' : policy.kind === 'owned_data' ? 'fileFacts.ownedWhole' : 'fileFacts.workspace') },
+      { key: 'source', label: t('fileFacts.source'), value: t(policy.kind === 'mount' ? 'fileFacts.readOnlyMount' : policy.kind === 'owned_data' ? 'fileFacts.ownedWhole' : 'fileFacts.workspace') },
       { key: 'exclusions', label: t('fileFacts.workspaceExclusions'), value: t(policy.workspace_exclusions ? 'fileFacts.applied' : 'fileFacts.wholeRoot') },
       { key: 'writes', label: t('fileFacts.writes'), value: t(policy.writable ? 'fileFacts.requiresPermission' : 'fileFacts.readOnly') },
     ] };
   }
-  return <FactDisclosure fragment={policy?.kind === 'machine' ? t('fileReach.machine') : policy?.kind === 'owned_data' ? t('fileFacts.ownedWhole') : policy?.kind === 'mount' ? t('fileFacts.readOnlyMount') : undefined} groups={groups} />;
+  return <FactDisclosure fragment={policy?.kind === 'owned_data' ? t('fileFacts.ownedWhole') : policy?.kind === 'mount' ? t('fileFacts.readOnlyMount') : undefined} groups={groups} />;
 }
 
 /** One source opening reads only its small authorized transfer row, once per explicit opening. */
@@ -131,7 +131,7 @@ export function FileSourceDisclosure({ door, readTransfer, ...props }: FactsProp
   const transfer = !query.isFetching && query.error === null ? query.data?.transfer : undefined;
   const source = props.facts?.policy.kind;
   const fragment = privateSource ? undefined : transfer?.state === 'interrupted' && transfer.expires_at !== null
-    ? t('fileFacts.transferExpires', { at: formatDateTime(transfer.expires_at, format) }) : source === 'machine' ? t('fileReach.machine') : source === 'mount' ? t('fileFacts.readOnlyMount') : source === 'owned_data' ? t('fileFacts.ownedWhole') : undefined;
+    ? t('fileFacts.transferExpires', { at: formatDateTime(transfer.expires_at, format) }) : source === 'mount' ? t('fileFacts.readOnlyMount') : source === 'owned_data' ? t('fileFacts.ownedWhole') : undefined;
   return <FactDisclosure open={open} onOpenChange={setOpen} fragment={fragment}
     groups={privateSource ? [{ key: 'private', facts: [{ key: 'source', label: t('fileFacts.source'), value: t('fileFacts.notShared') }] }] : groupsOf({ ...props, showSource: true, transfer }, t, format)}>
     {query.error !== null && !privateSource && <ErrorAlert error={query.error} />}

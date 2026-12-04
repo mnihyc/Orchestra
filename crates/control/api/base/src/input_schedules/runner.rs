@@ -351,7 +351,6 @@ async fn claim(app: &AppState, id: Id) -> ApiResult<bool> {
         input_id: None,
         turn_id: None,
         reason: None,
-        outcome: None,
         topic_seq: 0,
         created_at: now,
         started_at: None,
@@ -360,30 +359,15 @@ async fn claim(app: &AppState, id: Id) -> ApiResult<bool> {
         return Ok(false);
     }
     let mut accepted_input = None;
-    let mut outcome = InputScheduleOccurrenceOutcome {
-        timing_policy: Some(InputTimingPolicy::of(&timing)),
-        reason_code: InputScheduleOccurrenceReason::AdmissionFailed,
-        coalesced_count: 0,
-        scheduled_for: occurrence.scheduled_for.map(Time::new),
-        accepted_input_ref: None,
-        zone: match &timing {
-            InputTiming::Once { zone, .. }
-            | InputTiming::Repeat { zone, .. }
-            | InputTiming::Cron { zone, .. } => zone.clone(),
-        },
-    };
     if !agent::allows_due(&row, now)? {
         run.state = "skipped".to_owned();
         run.reason = Some("schedule_ended".to_owned());
-        outcome.reason_code = InputScheduleOccurrenceReason::ScheduleEnded;
     } else if occurrence.scheduled_for.is_none() {
         run.state = "skipped".to_owned();
         run.reason = Some("nonexistent_local_time".to_owned());
-        outcome.reason_code = InputScheduleOccurrenceReason::NonexistentLocalTime;
     } else if pending {
         run.state = "skipped".to_owned();
         run.reason = Some("previous_input_pending".to_owned());
-        outcome.reason_code = InputScheduleOccurrenceReason::PreviousInputPending;
     } else {
         let mut trial = tx.begin().await.map_err(DbError::from)?;
         let accepted = accept(app, &mut trial, &row, &run, occurrence.date).await;
@@ -393,12 +377,11 @@ async fn claim(app: &AppState, id: Id) -> ApiResult<bool> {
                 run.thread_id = Some(submitted.input.thread_id);
                 run.input_id = Some(submitted.input.id);
                 run.turn_id = submitted.input.turn_id;
-                outcome.reason_code = InputScheduleOccurrenceReason::Accepted;
-                outcome.coalesced_count = missed;
-                outcome.accepted_input_ref = Some(submitted.input.id);
                 if submitted.input.state_detail.is_some() {
                     run.state = "blocked".to_owned();
                     run.reason = Some("input_held".to_owned());
+                } else if missed > 0 {
+                    run.reason = Some(format!("coalesced {missed} earlier occurrences"));
                 }
                 trial.commit().await.map_err(DbError::from)?;
                 accepted_input = Some(taken);
@@ -424,7 +407,6 @@ async fn claim(app: &AppState, id: Id) -> ApiResult<bool> {
     row.revision += 1;
     row.topic_seq = stamp(&mut tx, row.topic_id).await?;
     run.topic_seq = row.topic_seq;
-    run.outcome = Some(json!(outcome));
     rows::update_run(&mut tx, &run).await?;
     rows::update(&mut tx, &row).await?;
     if run.input_id.is_some() {

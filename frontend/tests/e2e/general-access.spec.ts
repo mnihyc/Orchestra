@@ -67,7 +67,7 @@ test('a topic member can view the new thread but cannot send, and a person added
     await page.getByRole('option', { name: 'Can manage', exact: true }).click();
     await sharing(page).getByRole('button', { name: 'Add', exact: true }).click();
     await expect(sharing(page).getByRole('group', { name: 'Can manage' })).toContainText('Vera Rubin');
-    await selectGeneral(page, 'Interact');
+    await selectGeneral(page, 'Take part');
     await selectGeneral(page, 'View');
     await expect(sharing(page).getByRole('group', { name: 'Can manage' })).toContainText('Vera Rubin');
     await member.reload();

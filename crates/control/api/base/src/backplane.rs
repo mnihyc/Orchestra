@@ -169,7 +169,6 @@ use std::collections::HashSet;
 
 use std::net::IpAddr;
 
-use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 
 use std::sync::atomic::Ordering;
@@ -310,27 +309,6 @@ pub enum ApplyError {
 /// to run twice on the same events, as the rules of the link allow.
 #[async_trait]
 pub trait EventApplier: Send + Sync {
-    /// Retains the reason before a deterministic refusal is acknowledged and later events continue.
-    async fn storage_gap(
-        &self,
-        conn: &mut Conn,
-        machine: Id,
-        delivery: &Delivery,
-        code: &str,
-    ) -> Result<(), ApplyError> {
-        for event in &delivery.events {
-            orch_db::queries::machine_streams::record_storage_gap(
-                conn,
-                machine,
-                &delivery.stream.to_string(),
-                event.seq,
-                code,
-                event.at.get(),
-            )
-            .await?;
-        }
-        Ok(())
-    }
     /// Learns installed harness descriptors from committed facts, outside the event transaction.
     async fn discover(&self, _machine: Id, _retry: bool) -> Result<(), ApplyError> {
         Ok(())
@@ -401,7 +379,7 @@ pub struct Report {
 #[derive(Debug, Clone)]
 pub struct LinkSettings {
     /// Placement samples expire on the existing live-link silence horizon.
-    pub placement_sample_max_age_secs: u64,
+    pub gateway_sample_max_age_secs: u64,
     /// Close unused auxiliary transports after this operator-selected interval.
     pub tunnel_session_idle_secs: u64,
     /// The limits every session states.
@@ -427,7 +405,7 @@ impl LinkSettings {
             ports: orch_link::ports::limits_of(&config.link),
         };
         Self {
-            placement_sample_max_age_secs: config.link.dead_after_secs,
+            gateway_sample_max_age_secs: config.link.dead_after_secs,
             tunnel_session_idle_secs: config.link.tunnel_session_idle_secs,
             limits,
             versions: ConnectorVersions::of_release(release_version),
@@ -600,15 +578,13 @@ struct Tracked {
 
 #[derive(Default)]
 struct EntryState {
-    database_retries: HashMap<String, orch_engine::database_retry::Episode>,
-    rejected_events: HashMap<String, (i64, String)>,
     gateway_samples: Option<tunnel_routing::GatewaySamples>,
     route: Option<SessionRoute>,
     pending_fingerprint: Option<String>,
     supports_tunnel_attachments: bool,
     tracked: HashMap<Id, Tracked>,
     /// Explicit request-owned observations have no durable queue row or replay body.
-    observations: HashMap<Id, Option<Json>>,
+    observations: HashSet<Id>,
     discovering: bool,
     received_through: HashMap<String, i64>,
     discarded_through: HashMap<String, i64>,
@@ -658,22 +634,12 @@ impl Drop for Observation<'_> {
 impl MachineEntry {
     fn observation(&self) -> Observation<'_> {
         let id = orch_types::new_id();
-        lock(&self.state).observations.insert(id, None);
+        lock(&self.state).observations.insert(id);
         Observation { entry: self, id }
     }
 
     pub fn owns_observation(&self, id: Id) -> bool {
-        lock(&self.state).observations.contains_key(&id)
-    }
-
-    pub(crate) fn observation_facts(&self, id: Id) -> Option<Json> {
-        lock(&self.state).observations.get(&id).cloned().flatten()
-    }
-
-    fn keep_observation_facts(&self, id: Id, facts: Json) {
-        if let Some(accepted) = lock(&self.state).observations.get_mut(&id) {
-            *accepted = Some(facts);
-        }
+        lock(&self.state).observations.contains(&id)
     }
 
     fn route(&self) -> Option<SessionRoute> {
@@ -737,9 +703,6 @@ type PortQuery = (
 pub struct LinkInner {
     tunnel_attachments: Mutex<HashMap<Id, tunnel_routing::PendingAttachment>>,
     tool_gateways: Mutex<HashMap<Id, tunnel_routing::ToolGateway>>,
-    tool_ready: AtomicBool,
-    tool_wait_ms: AtomicU64,
-    tool_publish: Mutex<()>,
     port_queries: Mutex<HashMap<Id, PortQuery>>,
     pub(crate) db: Db,
     pub(crate) clock: Arc<dyn Clock>,
@@ -833,22 +796,13 @@ impl Link {
             authority,
             CertificateSettings::from_config(&config),
         );
-        let tickets = Tickets::new(
-            orch_pki::tickets::TicketSigner::from_secret(master_key.link_ticket_seed()),
-            Arc::clone(&clock),
-        );
         let secrets: Arc<dyn SecretSource> = Arc::new(StoredSecrets::new(db.clone(), master_key));
         Self {
             inner: Arc::new(LinkInner {
                 tunnel_attachments: Mutex::new(HashMap::new()),
                 tool_gateways: Mutex::new(HashMap::new()),
-                tool_ready: AtomicBool::new(false),
-                tool_publish: Mutex::new(()),
-                tool_wait_ms: AtomicU64::new(
-                    orch_link_contract::tool_sessions::DEFAULT_ADMISSION_TIMEOUT_MS,
-                ),
                 port_queries: Mutex::new(HashMap::new()),
-                tickets,
+                tickets: Tickets::generate(Arc::clone(&clock)),
                 settings: LinkSettings::from_config(&config, &release_version),
                 store_metrics: config.metrics.store,
                 machine_requests: Mutex::new(None),
@@ -921,19 +875,10 @@ impl Link {
         self.inner.certificates.load_gateway_catalogue().await?;
         {
             let mut conn = self.inner.db.acquire().await?;
-            orch_db::queries::public_addresses::read(
-                &mut conn,
-                &self.inner.certificates.settings().address_seed,
-                self.inner.clock.now(),
-            )
-            .await?;
             resources::reset_presence(&mut conn).await?;
         }
-        let tool_notices = self.prepare_tool_control().await?;
         let link = self.clone();
         tokio::spawn(async move { link.tick_loop().await });
-        let link = self.clone();
-        tokio::spawn(async move { link.tool_session_loop(Some(tool_notices)).await });
         if let Some(out) = lock(&self.inner.terminal_out).take() {
             #[cfg(feature = "test-observers")]
             let observed = lock(&self.inner.terminal_observed).take();
@@ -1051,16 +996,16 @@ impl Link {
         }
         let deadline = Time::new(self.inner.clock.now() + chrono::Duration::seconds(30));
         let observation = entry.observation();
-        let cmd = self
-            .observation_command(
-                &entry,
+        let mut handle = entry
+            .controller
+            .commands()
+            .issue_typed(
                 observation.id,
                 &SerialKey::Thread(body.thread_id),
                 deadline,
                 body,
             )
-            .await?;
-        let mut handle = entry.controller.commands().issue(cmd);
+            .map_err(|_| EntryError::Database)?;
         let id = handle.id();
         let result = tokio::time::timeout(
             WAIT,
@@ -1076,57 +1021,12 @@ impl Link {
             .map_err(|_| EntryError::Database)
     }
 
-    async fn observation_command<B: orch_link_contract::commands::CommandBody>(
-        &self,
-        entry: &MachineEntry,
-        id: Id,
-        key: &SerialKey,
-        deadline: Time,
-        body: &B,
-    ) -> Result<Cmd, EntryError> {
-        let mut cmd = Cmd::new(id, key, deadline, body).map_err(|_| EntryError::Database)?;
-        if let Some(action) =
-            orch_link_contract::native_target::session_action(&cmd.kind, &cmd.body)
-        {
-            let (thread, segment) =
-                orch_link_contract::native_target::session_address(&cmd.kind, &cmd.body)
-                    .ok_or(EntryError::Database)?;
-            let facts = if action == orch_link_contract::native_target::SessionAction::Model {
-                let mut tx = self.inner.db.begin().await?;
-                let facts = orch_db::queries::session_dependencies::admit_transport(
-                    &mut tx, id, entry.id, &cmd.body,
-                )
-                .await?;
-                tx.commit().await.map_err(DbError::from)?;
-                facts
-            } else {
-                let mut conn = self.inner.db.acquire().await?;
-                let target =
-                    orch_db::queries::session_dependencies::target(&mut conn, thread, segment)
-                        .await?;
-                serde_json::json!({"native_target":target})
-            };
-            cmd.native_target = facts
-                .get("native_target")
-                .cloned()
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|_| EntryError::Database)?;
-            entry.keep_observation_facts(id, facts);
-        }
-        Ok(cmd)
-    }
-
-    /// Rebinds an open session's model transport without a durable API command or replay. The outer
-    /// error is the link's (the machine is unknown, has no session, or its record could not be read);
-    /// the inner one is the machine's own answer, kept with its code and words, so that the caller can
-    /// open the session anew instead of taking a refusal for an outage.
+    /// Rebinds an open session's model transport without a durable API command or replay.
     pub async fn session_transport(
         &self,
         machine: Id,
         body: &orch_link_contract::commands::SessionOpen,
-    ) -> Result<Result<orch_link_contract::commands::SessionOpenResult, CommandError>, EntryError>
-    {
+    ) -> Result<orch_link_contract::commands::SessionOpenResult, EntryError> {
         // Like a roster read, this changes only the live session and makes no vendor request.
         const WAIT: Duration = Duration::from_secs(15);
         let entry = self.entry(machine).await?;
@@ -1135,16 +1035,16 @@ impl Link {
         }
         let deadline = Time::new(self.inner.clock.now() + chrono::Duration::seconds(15));
         let observation = entry.observation();
-        let cmd = self
-            .observation_command(
-                &entry,
+        let mut handle = entry
+            .controller
+            .commands()
+            .issue_typed(
                 observation.id,
                 &SerialKey::Thread(body.thread_id),
                 deadline,
                 body,
             )
-            .await?;
-        let mut handle = entry.controller.commands().issue(cmd);
+            .map_err(|_| EntryError::Database)?;
         let id = handle.id();
         let result = tokio::time::timeout(
             WAIT,
@@ -1155,19 +1055,9 @@ impl Link {
             entry.controller.commands().cancel(id);
         }
         entry.controller.commands().forget_ended();
-        Ok(match result {
-            Ok(Ok(rebound)) => Ok(rebound),
-            Ok(Err(orch_link::commands::CommandFailure::Failed(error))) => Err(error),
-            Ok(Err(orch_link::commands::CommandFailure::Expired)) => Err(CommandError::new(
-                ErrorCode::Timeout,
-                "the program did not take the new model connection in time",
-            )),
-            Ok(Err(other)) => Err(CommandError::new(ErrorCode::Internal, other.to_string())),
-            Err(_) => Err(CommandError::new(
-                ErrorCode::Timeout,
-                "the program did not take the new model connection in time",
-            )),
-        })
+        result
+            .map_err(|_| EntryError::Database)?
+            .map_err(|_| EntryError::Database)
     }
 
     /// Reads a native session through the live command route without a database result or replay.
@@ -1183,16 +1073,16 @@ impl Link {
         }
         let deadline = Time::new(self.inner.clock.now() + chrono::Duration::seconds(15));
         let observation = entry.observation();
-        let cmd = self
-            .observation_command(
-                &entry,
+        let mut handle = entry
+            .controller
+            .commands()
+            .issue_typed(
                 observation.id,
                 &SerialKey::Thread(body.thread_id),
                 deadline,
                 body,
             )
-            .await?;
-        let mut handle = entry.controller.commands().issue(cmd);
+            .map_err(|_| EntryError::Database)?;
         let id = handle.id();
         let result = tokio::time::timeout(
             WAIT,
@@ -1223,16 +1113,16 @@ impl Link {
         }
         let deadline = Time::new(self.inner.clock.now() + chrono::Duration::seconds(25));
         let observation = entry.observation();
-        let cmd = self
-            .observation_command(
-                &entry,
+        let mut handle = entry
+            .controller
+            .commands()
+            .issue_typed(
                 observation.id,
                 &SerialKey::Thread(body.thread_id),
                 deadline,
                 body,
             )
-            .await?;
-        let mut handle = entry.controller.commands().issue(cmd);
+            .map_err(|_| EntryError::Database)?;
         let id = handle.id();
         let result = tokio::time::timeout(
             WAIT,
@@ -1837,8 +1727,6 @@ impl Link {
                 ip,
             });
         }
-        let synced = self.publish_machine_tool_sessions(machine).await.is_ok();
-        self.publish_machine_tool_control(gateway, machine, synced);
         entry.controller.session_up(session);
     }
 
@@ -2091,7 +1979,7 @@ impl Link {
         self.sync_commands(&entry).await;
     }
 
-    async fn up(&self, gateway: &Arc<GatewayConn>, machine: Id, session: Id, mut frame: UpFrame) {
+    async fn up(&self, gateway: &Arc<GatewayConn>, machine: Id, session: Id, frame: UpFrame) {
         let mut entry = lock(&self.inner.machines)
             .get(&machine)
             .and_then(|cell| cell.get().cloned());
@@ -2378,23 +2266,18 @@ impl Link {
         }
         let touches_commands = matches!(frame, UpFrame::CmdAck(_) | UpFrame::CmdRes(_));
         if let UpFrame::CmdRes(result) = &frame {
-            let key = format!("command-reply:{}", result.id);
-            if !Self::database_ready(&entry, &key) {
-                return;
-            }
             let confirmed = async {
                 let mut tx = self.inner.db.begin().await?;
-                let rejected:Option<String>=sqlx::query_scalar("SELECT g.sqlstate FROM command_storage_gaps g JOIN commands c ON c.id=g.command_id WHERE c.id=$1 AND c.machine_id=$2")
-                    .bind(result.id).bind(entry.id).fetch_optional(&mut *tx).await.map_err(DbError::from)?;
-                if let Some(code)=rejected {return Err(ApplyError::Db(DbError::Data {code}));}
-                retain_native_reply(
-                    &mut tx,
-                    entry.id,
-                    result.id,
-                    &result.outcome,
-                    self.inner.clock.now(),
-                )
-                .await?;
+                if let Ok(written) = &result.outcome {
+                    orch_engine::jobs::workspace_upload::retain_native_result(
+                        &mut tx,
+                        entry.id,
+                        result.id,
+                        written,
+                        self.inner.clock.now(),
+                    )
+                    .await?;
+                }
                 let applier = Arc::clone(&lock(&self.inner.applier));
                 applier.command_reply(&mut tx, entry.id, result).await?;
                 sqlx::query(
@@ -2412,34 +2295,11 @@ impl Link {
             }
             .await;
             if let Err(error) = confirmed {
-                if let ApplyError::Db(ref error) = error
-                    && let Some(code) = error.data_code()
-                {
-                    let code = code.to_owned();
-                    let recorded = async {
-                        let mut conn = self.inner.db.acquire().await?;
-                        queries::record_command_storage_gap(
-                            &mut conn,
-                            result.id,
-                            &code,
-                            self.inner.clock.now(),
-                        )
-                        .await
-                    }
-                    .await;
-                    if recorded.is_err() {
-                        self.database_failed(&entry, &key).await;
-                        return;
-                    }
-                    if let UpFrame::CmdRes(result) = &mut frame {
-                        result.outcome = Err(command_storage_error(&code));
-                    }
-                } else {
-                    self.database_failed(&entry, &key).await;
-                    return;
-                }
+                tracing::warn!(%error, "a machine stop acknowledgement could not be saved");
+                // Its journal keeps the reply until acknowledgement. Let it
+                // resend rather than losing accounting after a transient failure.
+                return;
             }
-            lock(&entry.state).database_retries.remove(&key);
         }
         entry.controller.up(session, frame);
         if touches_commands {
@@ -2488,42 +2348,18 @@ impl Link {
                     });
                 }
                 Notice::Reset(notice) => self.apply_reset(&entry, &notice).await,
-                Notice::Report { session_id, eph } => {
+                Notice::Report(eph) => {
                     let allowed = async {
                         let Ok(stream) = eph.stream.parse::<Stream>() else {
                             return Ok(false);
                         };
-                        let mut conn = self.inner.db.acquire().await?;
-                        let allowed = orch_db::queries::machine_reports::accepts(
-                            &mut conn,
+                        orch_db::queries::machine_reports::accepts(
+                            &mut *self.inner.db.acquire().await?,
                             entry.id,
                             &stream,
                             &[(eph.kind.as_str(), &eph.body)],
                         )
-                        .await?;
-                        if allowed && eph.kind == "stats.sample"
-                            && let Stream::Env { environment_id } = stream
-                        {
-                            use orch_link_contract::events::EnvironmentSample;
-                            let Ok(report) = serde_json::from_value::<EnvironmentSample>(eph.body.clone())
-                            else {
-                                return Ok(false);
-                            };
-                            if let Err(error) = orch_db::queries::environments::record_load_sample(
-                                &mut conn,
-                                environment_id,
-                                entry.id,
-                                session_id,
-                                &report,
-                                self.inner.clock.time(),
-                                self.inner.settings.placement_sample_max_age_secs,
-                            )
-                            .await
-                            {
-                                tracing::warn!(%error, %environment_id, "environment load could not be retained for placement");
-                            }
-                        }
-                        Ok(allowed)
+                        .await
                     }
                     .await;
                     if !matches!(allowed, Ok::<_, DbError>(true)) {
@@ -2539,7 +2375,6 @@ impl Link {
                         }
                         continue;
                     }
-                    self.record_spool_status(entry.id, &eph).await;
                     let report = Report {
                         machine_id: entry.id,
                         eph,
@@ -2575,16 +2410,10 @@ impl Link {
         &self,
         machine: Id,
         controller: &ControllerLink,
-        mut delivery: Delivery,
+        delivery: Delivery,
     ) -> bool {
-        if !matches!(delivery.stream, Stream::Session { .. }) {
-            for event in &mut delivery.events {
-                orch_engine::ingest::storable_event_body(&event.kind, &mut event.body);
-            }
-        }
         enum Taken {
-            /// Applied, with how many of its reports were refused beside the applied ones.
-            Applied(Option<crate::realtime::raw_traffic::Boundary>, usize),
+            Applied(Option<crate::realtime::raw_traffic::Boundary>),
             Refused,
             Waits,
             CursorMismatch,
@@ -2595,36 +2424,16 @@ impl Link {
             return true;
         };
         let expected = first.seq - 1;
-        let rejected = self.loaded_entry(machine).and_then(|entry| {
-            let state = lock(&entry.state);
-            state
-                .rejected_events
-                .get(&stream)
-                .filter(|(last, _)| *last == delivery.last_seq)
-                .map(|(_, code)| code.clone())
-        });
         // How long the delivery waited for a pooled connection and held its transaction (C-turns).
         let entered = std::time::Instant::now();
         let mut begun = entered;
         // The development guard names a machine's delivery in what it reports.
         let result = orch_db::pool::serving("machine delivery", async {
-            if let Some(code) = rejected.as_deref() {
-                return if self
-                    .keep_rejected_delivery(machine, &delivery, expected, code)
-                    .await?
-                {
-                    Ok(Taken::Applied(None, 0))
-                } else {
-                    Ok(Taken::CursorMismatch)
-                };
-            }
             let mut tx = self.inner.db.begin().await?;
             begun = std::time::Instant::now();
             // Reports can change provider availability or discover owned resources: what they change
             // moves the authorization epochs at commit; nothing is locked for it here.
             orch_db::queries::transaction_guard::lock_authority(&mut tx).await?;
-            // A host's own reports, where others of the same delivery are refused.
-            let mut own: Option<Delivery> = None;
             if !orch_db::queries::machine_reports::accepts(
                 &mut tx,
                 machine,
@@ -2647,33 +2456,8 @@ impl Link {
                 {
                     return Ok(Taken::Waits);
                 }
-                // A host's stream also carries what it reports about itself (its drivers, capacity and load):
-                // when the same delivery reports on a runtime or job of another host, such as a unit an earlier
-                // install left on the same Docker, only those reports are refused and its own are taken.
-                if delivery.stream == Stream::Node {
-                    let mut kept = Vec::new();
-                    for event in &delivery.events {
-                        if orch_db::queries::machine_reports::accepts(
-                            &mut tx,
-                            machine,
-                            &Stream::Node,
-                            &[(event.kind.as_str(), &event.body)],
-                        )
-                        .await?
-                        {
-                            kept.push(event.clone());
-                        }
-                    }
-                    if !kept.is_empty() {
-                        own = Some(delivery.only(kept));
-                    }
-                }
-                if own.is_none() {
-                    return Ok(Taken::Refused);
-                }
+                return Ok(Taken::Refused);
             }
-            let applied = own.as_ref().unwrap_or(&delivery);
-            let refused = delivery.events.len() - applied.events.len();
             if delivery
                 .events
                 .iter()
@@ -2685,70 +2469,14 @@ impl Link {
             }
             let raw_boundary = crate::realtime::raw_traffic::before(&mut tx, &delivery).await?;
             let now = self.inner.clock.now();
+            self.apply_machine_facts(&mut tx, machine, &delivery, now)
+                .await?;
+            self.apply_component_updates(&mut tx, machine, &delivery)
+                .await?;
+            self.apply_found_providers(&mut tx, machine, &delivery, now)
+                .await?;
             let applier = Arc::clone(&lock(&self.inner.applier));
-            sqlx::query("SAVEPOINT event_batch")
-                .execute(&mut *tx)
-                .await
-                .map_err(DbError::from)?;
-            match self
-                .apply_delivery_effects(&mut tx, machine, applied, now, &*applier)
-                .await
-            {
-                Ok(()) => {
-                    sqlx::query("RELEASE SAVEPOINT event_batch")
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(DbError::from)?;
-                }
-                Err(ApplyError::Db(ref error)) if error.data_code().is_some() => {
-                    sqlx::query("ROLLBACK TO SAVEPOINT event_batch")
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(DbError::from)?;
-                    sqlx::query("RELEASE SAVEPOINT event_batch")
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(DbError::from)?;
-                    for event in &applied.events {
-                        let isolated = applied.isolated(event);
-                        sqlx::query("SAVEPOINT isolated_event")
-                            .execute(&mut *tx)
-                            .await
-                            .map_err(DbError::from)?;
-                        match self
-                            .apply_delivery_effects(&mut tx, machine, &isolated, now, &*applier)
-                            .await
-                        {
-                            Ok(()) => {
-                                sqlx::query("RELEASE SAVEPOINT isolated_event")
-                                    .execute(&mut *tx)
-                                    .await
-                                    .map_err(DbError::from)?;
-                            }
-                            Err(ApplyError::Db(error)) if error.data_code().is_some() => {
-                                sqlx::query("ROLLBACK TO SAVEPOINT isolated_event")
-                                    .execute(&mut *tx)
-                                    .await
-                                    .map_err(DbError::from)?;
-                                sqlx::query("RELEASE SAVEPOINT isolated_event")
-                                    .execute(&mut *tx)
-                                    .await
-                                    .map_err(DbError::from)?;
-                                applier
-                                    .storage_gap(
-                                        &mut tx,
-                                        machine,
-                                        &isolated,
-                                        error.data_code().unwrap_or("22000"),
-                                    )
-                                    .await?;
-                            }
-                            Err(error) => return Err(error),
-                        }
-                    }
-                }
-                Err(error) => return Err(error),
-            }
+            applier.apply(&mut tx, machine, &delivery).await?;
             let skipped = self.loaded_entry(machine).is_some_and(|entry| {
                 lock(&entry.state)
                     .discarded_through
@@ -2774,7 +2502,7 @@ impl Link {
                 return Ok(Taken::CursorMismatch);
             }
             tx.commit().await.map_err(DbError::from)?;
-            applier.committed(machine, applied);
+            applier.committed(machine, &delivery);
             if delivery.stream == Stream::Machine
                 && delivery
                     .events
@@ -2783,42 +2511,12 @@ impl Link {
             {
                 applier.component_update_finished(machine);
             }
-            Ok::<_, ApplyError>(Taken::Applied(raw_boundary, refused))
+            Ok::<_, ApplyError>(Taken::Applied(raw_boundary))
         })
         .await;
-        let result = match result {
-            Err(ApplyError::Db(error)) if error.data_code().is_some() => {
-                let code = error.data_code().unwrap_or("22000");
-                if let Some(entry) = self.loaded_entry(machine) {
-                    lock(&entry.state)
-                        .rejected_events
-                        .insert(stream.clone(), (delivery.last_seq, code.to_owned()));
-                }
-                // Even a refusal at commit moves to safe gap work, never another native-value attempt.
-                self.keep_rejected_delivery(machine, &delivery, expected, code)
-                    .await
-                    .map(|advanced| {
-                        if advanced {
-                            Taken::Applied(None, 0)
-                        } else {
-                            Taken::CursorMismatch
-                        }
-                    })
-            }
-            other => other,
-        };
         let ended = std::time::Instant::now();
         match result {
-            Ok(Taken::Applied(boundary, refused)) => {
-                if let Some(entry) = self.loaded_entry(machine) {
-                    let mut state = lock(&entry.state);
-                    state.database_retries.remove(&stream);
-                    state.rejected_events.remove(&stream);
-                }
-                if refused > 0 {
-                    self.record_report_refusal(machine, &delivery.stream, refused)
-                        .await;
-                }
+            Ok(Taken::Applied(boundary)) => {
                 self.committed_gateway_samples(machine, &delivery);
                 let kind = delivery.stream.family().prefix();
                 metrics::counter!("orch_link_events_total","stream_kind"=>kind)
@@ -2903,89 +2601,12 @@ impl Link {
                 self.rebuild(machine).await;
                 false
             }
-            Err(_error) => {
-                let entry = self.loaded_entry(machine);
-                if let Some(entry) = &entry {
-                    let missing = !lock(&entry.state).database_retries.contains_key(&stream);
-                    if missing {
-                        let policy =
-                            orch_engine::database_retry::Policy::load(&self.inner.db).await;
-                        lock(&entry.state)
-                            .database_retries
-                            .entry(stream.clone())
-                            .or_insert_with(|| policy.episode());
-                    }
-                    let (pause, report) = {
-                        let mut state = lock(&entry.state);
-                        state
-                            .database_retries
-                            .get_mut(&stream)
-                            .map(|episode| episode.failed())
-                            .unwrap_or_default()
-                    };
-                    if let Some(failures) = report {
-                        tracing::warn!(%machine,stream,failures,"event storage is waiting for database recovery");
-                    }
-                    // The failed transaction and its connection are gone before waiting.
-                    if !orch_engine::database_retry::wait(pause, &self.inner.shutdown).await {
-                        return false;
-                    }
-                } else {
-                    tracing::debug!(%machine,stream,"an event storage owner retired");
-                }
+            Err(error) => {
+                tracing::warn!(%error, %machine, stream, "events could not be applied; they will be sent again");
                 controller.abandoned(&delivery);
                 false
             }
         }
-    }
-
-    async fn apply_delivery_effects(
-        &self,
-        conn: &mut Conn,
-        machine: Id,
-        delivery: &Delivery,
-        now: chrono::DateTime<chrono::Utc>,
-        applier: &dyn EventApplier,
-    ) -> Result<(), ApplyError> {
-        self.apply_machine_facts(conn, machine, delivery, now)
-            .await?;
-        self.apply_component_updates(conn, machine, delivery)
-            .await?;
-        self.apply_found_providers(conn, machine, delivery, now)
-            .await?;
-        applier.apply(conn, machine, delivery).await
-    }
-
-    async fn keep_rejected_delivery(
-        &self,
-        machine: Id,
-        delivery: &Delivery,
-        expected: i64,
-        code: &str,
-    ) -> Result<bool, ApplyError> {
-        let mut tx = self.inner.db.begin().await?;
-        orch_db::queries::transaction_guard::lock_authority(&mut tx).await?;
-        if !orch_db::queries::machine_reports::owns(&mut tx, machine, &delivery.stream).await? {
-            return Ok(false);
-        }
-        let applier = Arc::clone(&lock(&self.inner.applier));
-        applier
-            .storage_gap(&mut tx, machine, delivery, code)
-            .await?;
-        if !queries::advance_cursor(
-            &mut tx,
-            machine,
-            &delivery.stream.to_string(),
-            expected,
-            delivery.last_seq,
-            self.inner.clock.now(),
-        )
-        .await?
-        {
-            return Ok(false);
-        }
-        tx.commit().await.map_err(DbError::from)?;
-        Ok(true)
     }
 
     fn discover(&self, entry: &Arc<MachineEntry>, retry: bool) {
@@ -3439,11 +3060,6 @@ impl Link {
     /// command went through since the last time, all on one pooled connection (a busy pool is waited for
     /// once a pass, not once a command). Whoever waits for a command that ended is told.
     pub async fn sync_commands(&self, entry: &MachineEntry) {
-        const RETRY_KEY: &str = "command-storage";
-        if !Self::database_ready(entry, RETRY_KEY) {
-            return;
-        }
-        let mut failed = false;
         let (handed_over, changes): (Vec<Id>, Vec<(Id, Progress, Mirrored)>) = {
             let mut state = lock(&entry.state);
             let handed_over = std::mem::take(&mut state.handed_over);
@@ -3466,9 +3082,7 @@ impl Link {
                     // that stands (each write moves a row only forward).
                     for id in handed_over {
                         if let Err(error) = queries::mark_sent(&mut conn, id, now).await {
-                            let _ = error;
-                            failed = true;
-                            lock(&entry.state).handed_over.push(id);
+                            tracing::warn!(%error, command = %id, "a hand-over could not be written");
                         }
                     }
                     for (id, progress, before) in changes {
@@ -3481,8 +3095,7 @@ impl Link {
                             write_progress(&mut conn, id, &progress, self.inner.clock.as_ref())
                                 .await
                         {
-                            let _ = error;
-                            failed = true;
+                            tracing::warn!(%error, command = %id, "the state of a command could not be written");
                             if let Some(tracked) = lock(&entry.state).tracked.get_mut(&id) {
                                 tracked.mirrored = before;
                             }
@@ -3495,8 +3108,7 @@ impl Link {
                     }
                 }
                 Err(error) => {
-                    let _ = error;
-                    failed = true;
+                    tracing::warn!(%error, machine = %entry.id, "the states of commands could not be written");
                     let mut state = lock(&entry.state);
                     state.handed_over.extend(handed_over);
                     for (id, _, before) in changes {
@@ -3507,36 +3119,7 @@ impl Link {
                 }
             }
         }
-        if failed {
-            self.database_failed(entry, RETRY_KEY).await;
-        } else {
-            lock(&entry.state).database_retries.remove(RETRY_KEY);
-        }
         entry.controller.commands().forget_ended();
-    }
-
-    fn database_ready(entry: &MachineEntry, key: &str) -> bool {
-        lock(&entry.state)
-            .database_retries
-            .get(key)
-            .is_none_or(orch_engine::database_retry::Episode::ready)
-    }
-
-    async fn database_failed(&self, entry: &MachineEntry, key: &str) {
-        if !lock(&entry.state).database_retries.contains_key(key) {
-            let policy = orch_engine::database_retry::Policy::load(&self.inner.db).await;
-            lock(&entry.state)
-                .database_retries
-                .entry(key.to_owned())
-                .or_insert_with(|| policy.episode());
-        }
-        let report = lock(&entry.state)
-            .database_retries
-            .get_mut(key)
-            .and_then(|episode| episode.failed().1);
-        if let Some(failures) = report {
-            tracing::warn!(machine=%entry.id,operation=key,failures,"command storage is waiting for database recovery");
-        }
     }
 
     /// Tells whoever waits for command `id` that its row says it is over.
@@ -3786,13 +3369,6 @@ impl Link {
             limits: self.inner.settings.limits,
             versions: self.inner.settings.versions.clone(),
         }));
-        gateway.send(BackplaneFrame::ToolSessionControl(
-            orch_link_contract::tool_sessions::ToolSessionControl {
-                refreshing: false,
-                available: self.inner.tool_ready.load(Ordering::Acquire),
-                admission_timeout_ms: self.inner.tool_wait_ms.load(Ordering::Acquire),
-            },
-        ));
         self.heartbeat(&hello.version, &gateway).await;
 
         let writer_closed = gateway.closed.clone();
@@ -3983,36 +3559,6 @@ impl Link {
                     let _ = answer.send(reply.connections);
                 }
             }
-            BackplaneFrame::ToolSessionQuery(query) => {
-                let link = self.clone();
-                let gateway = Arc::clone(gateway);
-                let permit = Arc::clone(&self.inner.machine_request_slots).try_acquire_owned();
-                if self.inner.tool_ready.load(Ordering::Acquire)
-                    && let Ok(permit) = permit
-                {
-                    tokio::spawn(async move {
-                        let _permit = permit;
-                        let wait =
-                            Duration::from_millis(link.inner.tool_wait_ms.load(Ordering::Acquire));
-                        let reply = tokio::time::timeout(wait, link.authorize_tool_session(&query))
-                            .await
-                            .unwrap_or(orch_link_contract::tool_sessions::ToolSessionReply {
-                                n: query.n,
-                                allowed: false,
-                                revision: 0,
-                            });
-                        gateway.send(BackplaneFrame::ToolSessionReply(reply));
-                    });
-                } else {
-                    gateway.send(BackplaneFrame::ToolSessionReply(
-                        orch_link_contract::tool_sessions::ToolSessionReply {
-                            n: query.n,
-                            allowed: false,
-                            revision: 0,
-                        },
-                    ));
-                }
-            }
             BackplaneFrame::AuthQuery(query) => {
                 let link = self.clone();
                 let gateway = Arc::clone(gateway);
@@ -4077,9 +3623,6 @@ impl Link {
             }
             BackplaneFrame::GwHello(_)
             | BackplaneFrame::ApiHello(_)
-            | BackplaneFrame::ToolSessionReply(_)
-            | BackplaneFrame::ToolSessionUpdate(_)
-            | BackplaneFrame::ToolSessionControl(_)
             | BackplaneFrame::AuthReply(_)
             | BackplaneFrame::Down(_)
             | BackplaneFrame::Kick(_)
@@ -4246,66 +3789,9 @@ impl Drop for PortQueryRegistration<'_> {
     }
 }
 
-/// Records native receipts before publishing terminal command state.
-pub(crate) async fn retain_native_reply(
-    conn: &mut Conn,
-    machine: Id,
-    command: Id,
-    outcome: &Result<Json, CommandError>,
-    at: DateTime<Utc>,
-) -> Result<(), DbError> {
-    if let Ok(written) = outcome {
-        orch_engine::operation_scope::upload_session::retain_verified(
-            conn, machine, command, written, at,
-        )
-        .await?;
-        orch_engine::jobs::workspace_upload::retain_native_result(
-            conn, machine, command, written, at,
-        )
-        .await?;
-    }
-    orch_db::queries::provider_relay::command_done(conn, machine, command, at).await?;
-    Ok(())
-}
-
 /// Writes one state of a command into its row, on a connection the caller holds. Each write moves a row
 /// only forward, whatever was written before it.
 pub(crate) async fn write_progress(
-    conn: &mut Conn,
-    id: Id,
-    progress: &Progress,
-    clock: &dyn orch_types::Clock,
-) -> Result<(), DbError> {
-    if !progress.is_final() {
-        return write_progress_in(conn, id, progress, clock).await;
-    }
-    use sqlx::Connection as _;
-    let mut tx = conn.begin().await.map_err(DbError::from)?;
-    match write_progress_in(&mut tx, id, progress, clock).await {
-        Ok(()) => tx.commit().await.map_err(DbError::from),
-        Err(error) if error.data_code().is_some() => {
-            let code = error.data_code().unwrap_or("22000").to_owned();
-            tx.rollback().await.map_err(DbError::from)?;
-            let mut tx = conn.begin().await.map_err(DbError::from)?;
-            queries::record_command_storage_gap(&mut tx, id, &code, clock.now()).await?;
-            let failure = Progress::Failed(command_storage_error(&code));
-            write_progress_in(&mut tx, id, &failure, clock).await?;
-            tx.commit().await.map_err(DbError::from)
-        }
-        Err(error) => Err(error),
-    }
-}
-
-fn command_storage_error(code: &str) -> CommandError {
-    CommandError {
-        code: "storage.data".to_owned(),
-        detail: "The native reply could not be stored.".to_owned(),
-        retryable: false,
-        details: Some(serde_json::json!({"sqlstate":code})),
-    }
-}
-
-async fn write_progress_in(
     conn: &mut Conn,
     id: Id,
     progress: &Progress,
@@ -4385,11 +3871,6 @@ async fn write_progress_in(
 }
 
 fn native_import_error(error: orch_engine::EngineError) -> DbError {
-    if let Some(code) = error.data_code() {
-        return DbError::Data {
-            code: code.to_owned(),
-        };
-    }
     match error {
         orch_engine::EngineError::Db(error) => error,
         error => DbError::Other(sqlx::Error::Protocol(error.to_string())),
@@ -4460,12 +3941,7 @@ pub mod machine_report_tests;
 
 #[path = "backplane/report_refusals.rs"]
 pub mod report_refusals;
-#[path = "backplane/spool_status.rs"]
-mod spool_status;
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "backplane/command_admission_tests.rs"]
 pub mod command_admission_tests;
-
-#[path = "backplane/tool_sessions.rs"]
-mod tool_sessions;

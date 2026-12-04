@@ -149,22 +149,6 @@ async fn load_place(conn: &mut Conn, place: Place) -> Result<PlaceFacts, Error> 
                 environment: None,
             }
         }
-        Place::Pool(id) => {
-            let row: Option<(Id, Json, i64)> = sqlx::query_as(
-                "SELECT home_id,definition->'config',revision FROM pools WHERE id=$1 AND deleted_at IS NULL"
-            ).bind(id).fetch_optional(&mut *conn).await.map_err(orch_db::DbError::from)?;
-            let (home, values, revision) = row.ok_or(Error::NotFound)?;
-            PlaceFacts {
-                scope: Scope::Pool,
-                chain: chain_to(conn, home).await?,
-                own: Some(OwnValues {
-                    scope: Scope::Pool,
-                    values,
-                    revision,
-                }),
-                environment: None,
-            }
-        }
         Place::Host(id) => {
             let row: Option<(Option<i64>, i64)> =
                 sqlx::query_as("SELECT cleanup_keep_days,revision FROM hosts WHERE id=$1")
@@ -497,60 +481,6 @@ pub async fn get_at_nodes<T: DeserializeOwned>(
             reason: error.to_string(),
         })?;
         result.insert(*id, value);
-    }
-    Ok(result)
-}
-
-/// Full native settings snapshots for a page of nodes. The shared rows still
-/// resolve separately through each node's own ancestry, locks and supplied facts.
-pub async fn snapshots_at_nodes(
-    conn: &mut Conn,
-    ids: &[Id],
-    keys: &[&str],
-) -> Result<std::collections::HashMap<Id, Snapshot>, Error> {
-    let defs = keys
-        .iter()
-        .map(|key| registry::get(key).ok_or_else(|| Error::UnknownKey((*key).to_owned())))
-        .collect::<Result<Vec<_>, _>>()?;
-    if ids.is_empty() {
-        return Ok(std::collections::HashMap::new());
-    }
-    let nodes = hierarchy::with_ancestors(conn, ids).await?;
-    let ancestors = nodes.iter().map(|node| node.id).collect::<Vec<_>>();
-    let mut names = defs
-        .iter()
-        .flat_map(|def| std::iter::once(def.key).chain(dependencies(def)))
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    names.sort_unstable();
-    names.dedup();
-    let rows = Arc::new(Rows::new(
-        queries::rows_on_chain(conn, &ancestors, Some(&names)).await?,
-    ));
-    let mut result = std::collections::HashMap::new();
-    let mut contexts = Vec::new();
-    for id in ids {
-        let chain = chain_of(&nodes, *id)?;
-        let scope = chain.last().map(|link| link.scope).ok_or(Error::NotFound)?;
-        let snapshot = Snapshot {
-            place: Place::Node(*id),
-            scope,
-            chain,
-            rows: rows.clone(),
-            own: None,
-            supplies: Supplies::default(),
-            defs: defs.clone(),
-        };
-        contexts.push(supplied::NodeContext {
-            id: *id,
-            is_thread: scope == Scope::Thread,
-            model_for_effort: snapshot.model_for_effort(scope == Scope::Thread),
-        });
-        result.insert(*id, snapshot);
-    }
-    let mut supplies = supplied::load_at_nodes(conn, &contexts, &defs).await?;
-    for (id, snapshot) in &mut result {
-        snapshot.supplies = supplies.remove(id).unwrap_or_default();
     }
     Ok(result)
 }

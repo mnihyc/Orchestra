@@ -31,8 +31,6 @@ async fn machine(world: &World, owner: Id) -> (Id, Id) {
     link::insert_command(
         &mut conn,
         &NewCommand {
-            content_transit: false,
-            native_target: None,
             id: command,
             machine_id: machine,
             kind: "machine.probe",

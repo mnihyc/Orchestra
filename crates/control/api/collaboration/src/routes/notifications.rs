@@ -123,7 +123,7 @@ pub(crate) fn notifiers() -> &'static Notifiers {
 pub(crate) fn surroundings(ctx: &Ctx) -> Surroundings {
     Surroundings {
         system_name: ctx.app.config.system.name.clone(),
-        address_seed: ctx.app.config.system.address_seed(),
+        public_url: ctx.app.config.system.public_url.clone(),
     }
 }
 
@@ -198,7 +198,7 @@ pub fn mount(registry: &mut Registry) {
         .on_snapshot_read_with_optional_operation(
             NotificationChannelList,
             crate::key_operations::native::selected::<channels::list_read::Channels>,
-            channels::list,
+            crate::key_operations::native::selected_read::<channels::list_read::Channels>,
         )
         .on(AdminNotificationChannelCreate, channels::create_system)
         .on(OrgNotificationChannelCreate, channels::create_org)

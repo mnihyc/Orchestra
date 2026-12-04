@@ -962,13 +962,7 @@ export class ThreadWorld implements Part {
     // What the person said at once waits as the first input of the thread.
     const first = body.first_input as { content?: unknown; client_id?: string } | undefined;
     if (first?.content !== undefined) this.queue(person, row.id, { content: first.content, delivery: 'queue', client_id: first.client_id });
-    const thread = this.thread(person, this.rowOf(row.id));
-    this.world.settings.handle(person, 'PUT', '/me/state/thread_setup', new URLSearchParams(), {
-      place: topicId, picks: { provider: providerId, agent: binding?.agent_id ?? null, model, effort: thread.effort,
-        environment: environmentId, arrangement },
-    });
-    this.world.settings.handle(person, 'POST', '/me/model-recents', new URLSearchParams(), { provider_id: providerId, model_name: model });
-    return thread;
+    return this.thread(person, this.rowOf(row.id));
   }
 
   private history(person: Person, threadId: string, turns: boolean, query: URLSearchParams): unknown {
@@ -1023,7 +1017,7 @@ export class ThreadWorld implements Part {
     const row = this.rowOf(threadId);
     const thread = this.thread(person, row);
     const providerId = thread.binding?.provider.id ?? '';
-    const options = this.world.resources.modelsOf(providerId).map((entry) => ({ ...MODEL_ESTIMATE, ...(entry.purpose === undefined ? {} : { purpose: entry.purpose }), allowed: entry.enabled, display_name: entry.display_name, model_name: entry.model_name, ...(entry.groups.length === 0 ? {} : { groups: entry.groups }), parameters: entry.parameters, reason: entry.enabled ? null : 'disabled' }));
+    const options = this.world.resources.modelsOf(providerId).map((entry) => ({ ...MODEL_ESTIMATE, allowed: entry.enabled, display_name: entry.display_name, model_name: entry.model_name, ...(entry.groups.length === 0 ? {} : { groups: entry.groups }), parameters: entry.parameters, reason: entry.enabled ? null : 'disabled' }));
     const writable = this.places.access(person, threadId).permissions.includes('thread.manage');
     const source = { scope: 'default', node: null };
     const held = this.held(threadId);
@@ -1042,7 +1036,6 @@ export class ThreadWorld implements Part {
       });
     return {
       composer: {
-        ...this.world.settings.composerModes(person, threadId),
         default_delivery: this.world.settings.valueAt(threadId, 'collab.default_delivery').value,
         paste_inline_context_share: this.world.settings.valueAt(threadId, 'composer.paste_inline_context_share').value,
         plan_first: this.world.settings.valueAt(threadId, 'thread.plan_first').value,

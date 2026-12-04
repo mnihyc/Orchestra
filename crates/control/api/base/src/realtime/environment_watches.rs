@@ -118,11 +118,7 @@ fn failed(error: crate::dispatch::RunError) -> DirectoryWatchError {
         .problem;
     DirectoryWatchError {
         retryable: problem.status >= 500
-            || matches!(
-                problem.code,
-                orch_api_contract::common::ErrorCode::ConflictStaleRevision
-                    | orch_api_contract::common::ErrorCode::ConflictConcurrentChange
-            ),
+            || problem.code == orch_api_contract::common::ErrorCode::ConflictStaleRevision,
         code: problem.code,
         reason: problem
             .extra
@@ -159,7 +155,6 @@ fn directory_binding(
         return Err(Fail::other("a directory result needs a directory feed"));
     };
     Ok(crate::routes::workspace::pages::Binding {
-        prefix: None,
         environment: *environment_id,
         generation,
         machine: Some(machine),
@@ -498,8 +493,6 @@ impl Sources {
                     machine,
                     &SerialKey::None,
                     &FsList {
-                        prefix: None,
-                        access: orch_link_contract::commands::FsAccess::roots(),
                         environment_id: *environment_id,
                         mount: None,
                         path: path.clone(),
@@ -610,7 +603,6 @@ impl Sources {
                     machine,
                     &SerialKey::None,
                     &GitStatus {
-                        access: orch_link_contract::commands::FsAccess::roots(),
                         environment_id: target.0,
                         path: Some(target.1.clone()),
                         watch_id: Some(watch),
@@ -651,21 +643,7 @@ impl Sources {
             return Ok(());
         }
         let (feed, data) = match eph.kind.as_str() {
-            "stats.sample" => {
-                let report: orch_link_contract::events::EnvironmentSample =
-                    serde_json::from_value(eph.body).map_err(Fail::other)?;
-                if self
-                    .online
-                    .get(&id)
-                    .is_none_or(|(_, _, generation)| i64::from(*generation) != report.generation)
-                {
-                    return Ok(());
-                }
-                (
-                    Feed::EnvStats(id),
-                    serde_json::to_value(report.sample).map_err(Fail::other)?,
-                )
-            }
+            "stats.sample" => (Feed::EnvStats(id), eph.body),
             "procs.snapshot" => (Feed::EnvProcs(id), eph.body),
             "terminals.snapshot" => {
                 let _: orch_link_contract::commands::PtyStatusResult =

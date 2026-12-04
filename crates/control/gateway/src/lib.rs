@@ -164,7 +164,6 @@ pub(crate) struct Inner {
     pub(crate) pinned_tls: Arc<rustls::ServerConfig>,
     pub(crate) edge_tls: Arc<rustls::ServerConfig>,
     pub(crate) upstream_tls: Arc<rustls::ClientConfig>,
-    pub(crate) content_client: content::Client,
     pub(crate) shutdown: CancellationToken,
     pub(crate) bytes_relayed: AtomicU64,
     /// When this gateway was made, which is when its process started: its heartbeat says it.
@@ -241,7 +240,6 @@ impl Gateway {
                 identity,
                 pinned_tls,
                 edge_tls,
-                content_client: content::Client::new(Arc::clone(&upstream_tls)),
                 upstream_tls,
                 shutdown: CancellationToken::new(),
                 bytes_relayed: AtomicU64::new(0),

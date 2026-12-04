@@ -13,7 +13,7 @@
 import { approvalSnapshot } from '@/features/approvals/snapshot';
 import { isTurnAnswer } from '@/features/timeline/answers';
 import type { SendingInput } from '@/features/composer/Draft';
-import type { Item, RetainedInput, RetainedInputContinuation, ThreadInput, Turn } from '@/generated/api-types';
+import type { Item, ThreadInput, Turn } from '@/generated/api-types';
 import { type ThreadView, waitingInputs } from '@/realtime/stores/thread';
 import { hiddenFailureItem } from './failures';
 import { hiddenConversationItems, inlineMarker, rowKind } from './rowKinds';
@@ -25,8 +25,6 @@ export type WorkDetail = 'normal' | 'verbose' | 'diagnostics';
 export const MARKERS_JOINED_WITHIN_MS = 60_000;
 
 export type Row =
-  | { kind: 'retained'; key: string; input: RetainedInput }
-  | { kind: 'retainedMore'; key: string; group: RetainedInputContinuation }
   /** An item drawn on its own: a message, a step, a plan, an approval, an error. `answer`: the last thing the agent said in a turn that is over; `named`: a person's message in a thread that more than one person wrote in. */
   | { kind: 'item'; key: string; id: string; answer?: true; named?: true }
   /** The work of a turn between two things that are said: its steps and the sentences between them, drawn as one line that opens into them. `last`: no more work of the turn follows; `live`: the turn is still at it; `only`: it is all the work of its turn. */
@@ -42,9 +40,7 @@ export type Row =
   /** Where what an adopted session held before Orch took it in begins: the heading of those items. */
   | { kind: 'before'; key: string }
   /** How the thread began: it was created, its source prepared, its agent started; drawn as one line that opens into those lines. */
-  | { kind: 'start'; key: string; ids: readonly string[] }
-  /** A person's message whose turn ended before its agent took it (the start failed): drawn where that turn begins, so that it is never lost. */
-  | { kind: 'unsent'; key: string; inputId: string };
+  | { kind: 'start'; key: string; ids: readonly string[] };
 
 export interface RowOptions {
   detail: WorkDetail;
@@ -124,13 +120,7 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
     if (source?.kind === 'tool_call' && source.thread_id === item.thread_id && source.turn_id === item.turn_id) contentSources.add(source.id);
   }
   // A content card owns its native work detail. Keep the item in the store, not a second question row.
-  const retained = new Map<string | null, RetainedInput[]>();
-  for (const input of view.retainedInputs.values()) {
-    const group = retained.get(input.after_item);
-    if (group === undefined) retained.set(input.after_item, [input]);
-    else group.push(input);
-  }
-  const order = view.order.filter((id) => !contentSources.has(id) || options.revealed?.has(id) === true || retained.has(id) || view.retainedCursors.has(id));
+  const order = view.order.filter((id) => !contentSources.has(id) || options.revealed?.has(id) === true);
   const rows: Row[] = [];
 
   const hiddenIds = hiddenConversationItems(view.order, items, options);
@@ -174,28 +164,14 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
     if (item.kind === 'user_message' && entry.inputItemId === undefined) entry.inputItemId = item.id;
   });
 
-  // A turn that ended before its agent took its message has no message of its own: the message is drawn from the input it was for.
-  const spokenTurns = new Set<string>();
-  for (const id of order) { const item = items.get(id); if (item?.kind === 'user_message' && item.turn_id !== null) spokenTurns.add(item.turn_id); }
-  const unsent = new Map<string, string>();
-  for (const turn of turns.values()) {
-    const input = view.inputs.get(turn.input_id);
-    if (isOver(turn) && !spokenTurns.has(turn.id) && input?.state === 'failed' && input.turn_id === turn.id && input.source === 'user') unsent.set(turn.id, input.id);
-  }
-
   // Explicit commentary stays work after a turn ends. Unmarked programs contribute only their last trailing message as the answer.
   const { answers, visible: replies } = classifyAgentMessages({ ...view, order });
   const members = new Set<string>();
   const lastMember = new Map<string, string>();
-  const withdrawnAtLoss = (item: Item): boolean => {
-    if (item.kind !== 'approval' || item.status !== 'cancelled' || item.turn_id === null) return false;
-    const turn = turns.get(item.turn_id);
-    return turn?.error?.code === 'turn_lost' && item.updated_at === turn.completed_at;
-  };
   for (const id of order) {
     const item = items.get(id);
     if (item === undefined || (hiddenIds.has(id) && options.revealed?.has(id) !== true) || item.turn_id === null) continue;
-    if ((isStep(item) && !withdrawnAtLoss(item)) || item.kind === 'agent_message' && item.payload.text.trim() !== '' && !replies.has(id)) {
+    if (isStep(item) || item.kind === 'agent_message' && item.payload.text.trim() !== '' && !replies.has(id)) {
       members.add(id);
       lastMember.set(item.turn_id, id);
     }
@@ -277,32 +253,14 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
     pendingMarkers = [];
   };
 
-  const showRetained = (anchor: string | null) => {
-    const inputs = retained.get(anchor);
-    const cursor = view.retainedCursors.get(anchor);
-    if (inputs === undefined && cursor === undefined) return;
-    flushMarkers();
-    if (inputs !== undefined) {
-      inputs.sort((a, b) => a.seq_created - b.seq_created || a.id.localeCompare(b.id));
-      for (const input of inputs) push({ kind: 'retained', key: `retained:${input.id}`, input });
-    }
-    if (cursor !== undefined) push({ kind: 'retainedMore', key: `retained-more:${anchor ?? ''}`, group: { after_item: anchor, cursor } });
-  };
-  if (!view.hasOlder) showRetained(null);
   order.forEach((id, index) => {
     const item = items.get(id);
     if (item === undefined) return;
     const preceding = sideBefore.get(index);
     if (preceding !== undefined) { flushMarkers(); push(...preceding); }
-    const lost = item.turn_id === null ? undefined : unsent.get(item.turn_id);
-    if (lost !== undefined && item.turn_id !== null) {
-      unsent.delete(item.turn_id);
-      flushMarkers();
-      push({ kind: 'unsent', key: `unsent:${lost}`, inputId: lost });
-    }
     // What stays out of the reading (the harness's own state, an answer said twice) leaves no line, no divider and no heading.
     const requested = options.revealed?.has(id) === true;
-    const hidden = (hiddenIds.has(id) || contentSources.has(id)) && !requested;
+    const hidden = hiddenIds.has(id) && !requested;
     // Items of a sub-agent's stream are not in the order; the order is the main stream.
     if (!hidden) placeDivider(item);
 
@@ -314,10 +272,7 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
       push({ kind: 'before', key: 'before-orch' });
     }
 
-    if (item.storage_gap !== undefined && item.storage_gap !== null) {
-      flushMarkers();
-      push({ kind: 'item', key: id, id });
-    } else if (requested && (hiddenIds.has(id) || item.kind === 'marker') && !(item.kind === 'marker' && (item.payload.marker === 'side_started' || item.payload.marker === 'side_closed'))) {
+    if (requested && (hiddenIds.has(id) || item.kind === 'marker') && !(item.kind === 'marker' && (item.payload.marker === 'side_started' || item.payload.marker === 'side_closed'))) {
       flushMarkers();
       push({ kind: 'item', key: id, id });
     } else if (startLines.has(id)) {
@@ -366,7 +321,7 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
       }
     } else {
       flushMarkers();
-      if ((!diagnostics || item.kind === 'error' && item.payload.code === 'turn_lost') && hiddenFailureItem(view, item)) {
+      if (!diagnostics && hiddenFailureItem(view, item)) {
         // Its footer, or the final native row of this failure, owns the one error line.
       } else if (grouped && item.turn_id !== null && members.has(id)) {
         if (run?.turnId !== item.turn_id) {
@@ -374,8 +329,8 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
           run = { turnId: item.turn_id, ids: [], lifted: [] };
         }
         run.ids.push(id);
-      } else if (grouped && item.kind === 'approval' && (item.status === 'pending' || withdrawnAtLoss(item)) && run !== null && run.turnId === item.turn_id) {
-        // Keep the request beside the work while it waits and when loss of that turn withdraws it.
+      } else if (grouped && item.kind === 'approval' && item.status === 'pending' && run !== null && run.turnId === item.turn_id) {
+        // Waiting for a person: it stands whole under the group until it is decided, and then it is one of its steps.
         run.lifted.push({ kind: 'item', key: id, id });
       } else {
         const turn = item.turn_id === null ? undefined : turns.get(item.turn_id);
@@ -395,7 +350,6 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
           ...(answers.has(item.turn_id) ? { answered: true as const } : {}), ...(worked.has(item.turn_id) || run?.turnId === item.turn_id ? { lined: true as const } : {}) });
       }
     }
-    showRetained(id);
     const following = sideAfter.get(index);
     if (following !== undefined) { flushMarkers(); push(...following); }
   });
@@ -439,9 +393,6 @@ export function sendingInTray(view: ThreadView, sending: readonly SendingInput[]
 /** What a row is taken to measure before it has been drawn, in pixels. */
 export function estimateRow(row: Row, items: ReadonlyMap<string, Item>): number {
   switch (row.kind) {
-    case 'retained':
-      return 80;
-    case 'retainedMore':
     case 'divider':
     case 'markers':
       return 32;
@@ -449,8 +400,6 @@ export function estimateRow(row: Row, items: ReadonlyMap<string, Item>): number 
       return 56;
     case 'start':
       return 32;
-    case 'unsent':
-      return 80;
     case 'side':
       // A folded aside is an ordinary control row; open lanes are measured by the list.
       return 36;
