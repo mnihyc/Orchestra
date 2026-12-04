@@ -24,6 +24,19 @@ use crate::platform;
 /// loses very little: the link itself sends pieces of between 64 KiB and 4 MiB.
 pub const READ_CHUNK_BYTES: usize = 1024 * 1024;
 
+/// The least a scratch buffer holds: one page, so that a read never asks for nothing.
+const SCRATCH_FLOOR_BYTES: usize = 4096;
+
+/// A zeroed buffer to read a file of `size` bytes through, in pieces of at most `most` bytes.
+///
+/// The buffer is as large as the file where the file is smaller than one piece: a walk over
+/// two hundred thousand small files must not zero a mebibyte for each of them (two hundred
+/// gigabytes), and the memory it takes and gives back stays the size of what is read.
+pub(crate) fn scratch(size: u64, most: usize) -> Vec<u8> {
+    let wanted = usize::try_from(size).unwrap_or(usize::MAX);
+    vec![0u8; wanted.min(most).max(SCRATCH_FLOOR_BYTES.min(most))]
+}
+
 /// Why content could not be given or taken.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BlobError {
@@ -136,9 +149,17 @@ impl BlobReader for FileReader {
 
 /// Reads up to `len` bytes at `offset`, fewer only where the file ends.
 pub(crate) fn read_exact_or_end(file: &File, offset: u64, len: usize) -> io::Result<Bytes> {
-    let mut buffer = vec![0u8; len];
+    // The buffer grows with what the file gives, so that a piece asked for beyond the end of a
+    // small file (up to sixteen mebibytes) is not allocated and zeroed whole.
+    let mut buffer = Vec::new();
     let mut filled = 0usize;
     while filled < len {
+        if buffer.len() == filled {
+            buffer.resize(
+                filled.saturating_mul(2).max(SCRATCH_FLOOR_BYTES).min(len),
+                0,
+            );
+        }
         let at = offset + filled as u64;
         let count = platform::read_at(file, &mut buffer[filled..], at)?;
         if count == 0 {
@@ -261,7 +282,10 @@ pub(crate) fn hash_file(file: &File) -> io::Result<Hash> {
 /// identity afterwards, so a growing file cannot make a bounded read run on.
 pub(crate) fn hash_file_prefix(file: &File, length: u64) -> io::Result<Hash> {
     let mut hasher = Hash::hasher();
-    let mut buffer = vec![0u8; READ_CHUNK_BYTES];
+    let size = file
+        .metadata()
+        .map_or(READ_CHUNK_BYTES as u64, |meta| meta.len());
+    let mut buffer = scratch(size.min(length), READ_CHUNK_BYTES);
     let mut offset = 0u64;
     while offset < length {
         crate::error::check_cancelled().map_err(io::Error::other)?;
@@ -577,5 +601,50 @@ mod tests {
         let size = download_checked(&store, hash, &mut writer).await.unwrap();
         assert_eq!(size, 3 * 1024 * 1024);
         assert_eq!(writer.into_bytes().len(), 3 * READ_CHUNK_BYTES);
+    }
+
+    #[test]
+    fn a_scratch_buffer_is_the_size_of_the_file_up_to_one_piece() {
+        assert_eq!(scratch(0, READ_CHUNK_BYTES).len(), SCRATCH_FLOOR_BYTES);
+        assert_eq!(scratch(10_000, READ_CHUNK_BYTES).len(), 10_000);
+        assert_eq!(scratch(u64::MAX, READ_CHUNK_BYTES).len(), READ_CHUNK_BYTES);
+        assert_eq!(scratch(10_000_000, 64 * 1024).len(), 64 * 1024);
+        assert_eq!(scratch(3, 100).len(), 100.min(SCRATCH_FLOOR_BYTES));
+    }
+
+    #[test]
+    fn files_of_every_size_hash_and_read_as_they_did_with_a_whole_piece() {
+        use std::io::Write;
+        for size in [
+            0usize,
+            1,
+            4095,
+            4096,
+            4097,
+            65_536,
+            READ_CHUNK_BYTES,
+            2 * READ_CHUNK_BYTES + 5,
+        ] {
+            let bytes: Vec<u8> = (0..size).map(|index| (index % 251) as u8).collect();
+            let mut file = tempfile::tempfile().unwrap();
+            file.write_all(&bytes).unwrap();
+            assert_eq!(hash_file(&file).unwrap(), Hash::of(&bytes), "{size}");
+            if size > 3 {
+                assert_eq!(
+                    hash_file_prefix(&file, 3).unwrap(),
+                    Hash::of(&bytes[..3]),
+                    "{size}"
+                );
+            }
+            // A piece asked for beyond the end gives what the file has, as before.
+            let piece = read_exact_or_end(&file, 0, 16 * 1024 * 1024).unwrap();
+            assert_eq!(piece.as_ref(), bytes.as_slice(), "{size}");
+            let tail = read_exact_or_end(&file, (size / 2) as u64, 100).unwrap();
+            assert_eq!(
+                tail.as_ref(),
+                &bytes[size / 2..(size / 2 + 100).min(size)],
+                "{size}"
+            );
+        }
     }
 }
