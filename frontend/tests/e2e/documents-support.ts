@@ -3,7 +3,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 import { id } from '../doubles/fixtures.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** The documents the team starts with: a plan with a block of every kind, notes by a developer, and one that is private. */
 export const DOCS = { plan: id(7, 1), notes: id(7, 2), private: id(7, 3) } as const;
