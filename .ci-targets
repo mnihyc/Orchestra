@@ -1,0 +1,1 @@
+test -p orch-api-core --test notifications_destinations --test org_changed --test org_terms --test page_transfer_operation_scopes --test people_posting --test person_shares --test profiles --test provider_credit_schema --test provider_name_operation_scopes --test provider_setup_scopes --test realtime_daily_work --test realtime_origins
