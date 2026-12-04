@@ -1,0 +1,4 @@
+web typecheck
+web lint
+web test
+web-e2e tests/e2e/background-runs.spec.ts tests/e2e/background-overlap.spec.ts tests/e2e/thread.spec.ts --retries=0 --reporter=line
