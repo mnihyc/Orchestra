@@ -72,7 +72,6 @@ import { RelativeTime } from '@/ui/RelativeTime';
 import { Skeleton, SkeletonGroup } from '@/ui/Skeleton';
 import { toast } from '@/ui/Toast';
 import { AuthorChip } from '@/ui/AuthorChip';
-import { useShortcutActs } from '@/features/navigation/shortcuts';
 
 // The Comments view of the right bar is this part's: it takes the place of the note the workbench shows until then.
 
@@ -361,7 +360,6 @@ function PageBar({ doc, editor, fieldSave, onHistory, onFind, onDialog, me, plac
   const canManage = holds(doc.access, 'doc.manage');
   const canShare = holds(doc.access, 'access.manage');
   const readme = useReadmeEntry(doc, place);
-  const shortcuts = useShortcutActs({ kind: 'document', id: doc.id, name: doc.title });
   const entries: MenuEntry[] = [
     // The bar's icon acts, by name, for keyboard and touch.
     ...(onFind === null ? [] : [{ id: 'find', label: t('search.find.document'), icon: <Search aria-hidden />, onSelect: onFind }]),
@@ -369,7 +367,6 @@ function PageBar({ doc, editor, fieldSave, onHistory, onFind, onDialog, me, plac
     { type: 'separator', id: 'sep-0' },
     { id: 'files', label: t('documents.files.menu'), onSelect: () => onDialog('files') },
     ...duplicateEntries(t, { kind: 'document', id: doc.id, name: doc.title, directory: doc.location.parent }),
-    ...(doc.deleted ? [] : shortcuts),
     { type: 'separator', id: 'sep-1' },
     doc.page === 'restricted'
       ? { id: 'open', action: 'inheritAccess', label: t('documents.menu.openAgain'), disabled: canShare ? false : t('documents.menu.needsManage'), onSelect: () => onDialog('private') }

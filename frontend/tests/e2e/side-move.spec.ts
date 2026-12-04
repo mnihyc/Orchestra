@@ -27,13 +27,12 @@ for (const [locale, label, reason] of [
     const response = await route.fetch({ url: url.toString() });
     expect(response.ok()).toBe(true);
     const sync = await response.json() as ThreadSync;
-    const opening: ThreadOpening = { sync, screen: { status: 'ready', data: { silent_after_secs: 120, plan_answered_by: 'writers' } }, draft: null, parameters: null, limits: null };
+    const opening: ThreadOpening = { sync, draft: null, parameters: null, limits: null };
     await route.fulfill({ json: opening });
   });
   await page.goto(`/thread/${MAIN}`);
   await screenReady(page, locale, 'light');
-  await page.locator('[data-thread-header] [data-thread-more]').click();
-  await page.getByRole('menuitem', { name: words('side.menu.ask'), exact: true }).click();
+  await page.locator('[data-thread-header]').getByRole('button', { name: words('side.menu.ask'), exact: true }).click();
   const ask = page.getByRole('dialog', { name: words('side.ask.title'), exact: true });
   await ask.getByRole('textbox', { name: words('side.ask.label'), exact: true }).fill('A question to keep on the side');
   const made = arrived(page.waitForResponse((response) => response.request().method() === 'POST'

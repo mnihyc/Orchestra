@@ -64,8 +64,7 @@ pub(crate) fn denied_because(reason: &str, message: impl Into<String>) -> ApiErr
 pub(crate) fn mount(registry: &mut Registry) {
     registry
         .creation(api::AskCreate, creation::conversation())
-        .creation(api::AskKeep, creation::keep())
-        .creation(api::AskMoveOut, creation::moved());
+        .creation(api::AskKeep, creation::keep());
     registry
         .on_with_operation(api::AskAttachmentCreate, files::prepare, files::create)
         .on_raw_read_with_operation(
@@ -99,12 +98,6 @@ pub(crate) fn mount(registry: &mut Registry) {
             delete,
         )
         .on_with_operation(api::AskKeep, keep::prepare, keep::keep)
-        .on_with_operation(
-            api::AskMoveOutPreview,
-            moving::prepare_preview,
-            moving::preview,
-        )
-        .on_with_operation(api::AskMoveOut, moving::prepare_move, moving::run)
         .on_with_operation(
             api::AskUpdate,
             crate::key_operations::direct::declared,
@@ -194,7 +187,7 @@ async fn root_of_context(
     if let Some(context) = context {
         if context.starts_with('/') || context.starts_with("http:") || context.starts_with("https:")
         {
-            let path = tools::own_path(ctx, conn, context).await?;
+            let path = tools::own_path(ctx, context)?;
             if !matches!(
                 path.trim_start_matches('/').split('/').next(),
                 Some(
@@ -866,7 +859,7 @@ async fn delete(ctx: Ctx, (): (), (): ()) -> ApiResult<()> {
         Some(turn) => rows::calls(&mut tx, turn).await?,
         None => vec![],
     };
-    rows::delete(&mut tx, row.id, ctx.now).await?;
+    rows::delete(&mut tx, row.id).await?;
     tx.commit().await.map_err(orch_db::DbError::from)?;
     ctx.app
         .engine
@@ -954,8 +947,6 @@ pub mod files;
 
 #[path = "ask/keep.rs"]
 pub mod keep;
-#[path = "ask/moving.rs"]
-pub mod moving;
 
 #[path = "ask/models.rs"]
 pub mod models;

@@ -1,7 +1,7 @@
 /** File references keep their environment and line, show a readable card, and copy words an agent can follow. */
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as References from '@/api/references';
 import type * as Share from '@/api/share';
@@ -18,8 +18,6 @@ import { i18n } from '@/i18n';
 import { Markdown } from '@/ui/Markdown';
 import { ORCH_REFERENCE } from '@/lib/drop';
 import { show } from './support';
-import { applyRow } from '@/api/cache';
-import { detailEnvironment } from './resource-detail-fixtures';
 
 const ENV = '0199d1a8-7f3c-7a1e-8b3a-1c2d3e4f5e10';
 const FILE = '0199d1a8-7f3c-7a1e-8b3a-1c2d3e4f5e11';
@@ -30,14 +28,14 @@ const preview: ReferencePreview = {
   part:{part:{line:42},number:42,anchor:null,text:'fn authenticate() {}',by:null},
   file:fileInfo,
 };
-const calls = vi.hoisted(() => ({ preview:vi.fn<(reference:TypedReference) => Promise<ReferencePreview>>(), copy:vi.fn(), open:vi.fn(), mayView:true, cwd:'/workspace/web', environment:undefined as ThreadEnvironment | undefined, parameters:vi.fn<(id:string) => Promise<Pick<ThreadParameters,'environment'>>>(), fullEnvironment:vi.fn(), sharedEntries:[] as {id:string;name:string;path:string;kind:string;redacted:boolean;readable:boolean}[], sharedAsked:[] as string[] }));
+const calls = vi.hoisted(() => ({ preview:vi.fn<(reference:TypedReference) => Promise<ReferencePreview>>(), copy:vi.fn(), open:vi.fn(), mayView:true, cwd:'/workspace/web', environment:undefined as ThreadEnvironment | undefined, parameters:vi.fn<(id:string) => Promise<Pick<ThreadParameters,'environment'>>>(), fullEnvironment:vi.fn(), sharedEntries:[] as {id:string;name:string;path:string;kind:string;redacted:boolean;readable:boolean}[] }));
 vi.mock('@/api/references', async (original) => {
   const actual = await original<typeof References>();
   return {...actual,referencePreviewQuery:(reference:TypedReference) => ({...actual.referencePreviewQuery(reference),queryFn:() => calls.preview(reference)})};
 });
 vi.mock('@/api/share', async (original) => {
   const actual = await original<typeof Share>();
-  return {...actual,sharedTreeQuery:(thread:string,path='/') => ({...actual.sharedTreeQuery(thread,path),queryFn:() => { calls.sharedAsked.push(path); return Promise.resolve({entries:calls.sharedEntries}); }})};
+  return {...actual,sharedTreeQuery:(thread:string,path='/') => ({...actual.sharedTreeQuery(thread,path),queryFn:() => Promise.resolve({entries:calls.sharedEntries})})};
 });
 vi.mock('@/api/workspace', async (original) => {
   const actual=await original<typeof Workspace>();
@@ -51,7 +49,7 @@ vi.mock('@/realtime/stores/thread', async (original) => ({...await original(),us
 vi.mock('@/features/files/FileTabs', async (original) => ({...await original(),openFile:calls.open}));
 vi.mock('@/ui/clipboard', () => ({copyText:calls.copy}));
 
-beforeEach(() => { vi.clearAllMocks(); calls.mayView=true; calls.cwd='/workspace/web'; calls.environment={id:ENV,registered_root:'/workspace',workspace_root:'/workspace',generation:1}; calls.parameters.mockImplementation(() => Promise.resolve({environment:calls.environment})); calls.sharedEntries=[]; calls.sharedAsked=[]; calls.preview.mockResolvedValue(preview); });
+beforeEach(() => { vi.clearAllMocks(); calls.mayView=true; calls.cwd='/workspace/web'; calls.environment={id:ENV,registered_root:'/workspace',workspace_root:'/workspace',generation:1}; calls.parameters.mockImplementation(() => Promise.resolve({environment:calls.environment})); calls.sharedEntries=[]; calls.preview.mockResolvedValue(preview); });
 afterEach(() => cleanup());
 
 function RefreshingFileReference() {
@@ -160,14 +158,6 @@ it('opens backquoted workspace paths from compact thread facts at the named line
   expect(calls.fullEnvironment).not.toHaveBeenCalled();
 });
 
-it('links a path in the thread\u2019s own directory and Orch\u2019s own folder as workspace files without asking the shared tree', async () => {
-  show(<AgentReferences threadId="writer"><Markdown text="Under `/workspace/web/src/auth.rs:42` and `.orch/memory/`, then `docs/plan.md`." /></AgentReferences>);
-  expect(await screen.findByRole('button', { name: '/workspace/web/src/auth.rs:42' })).toBeVisible();
-  expect(await screen.findByRole('button', { name: '.orch/memory/' })).toBeVisible();
-  // Only the path that may name a place of the shared tree is asked about.
-  await waitFor(() => expect(calls.sharedAsked).toEqual(['docs/']));
-});
-
 it('leaves a prose file link plain without files access', () => {
   calls.mayView=false;
   show(<FileLink threadId="writer" path="src/auth.rs" line={42}>src/auth.rs:42</FileLink>);
@@ -211,22 +201,6 @@ it('uses the registered fallback when the native thread has withdrawn its report
   show(<AgentReferences threadId="writer"><Markdown text="Read `/registered/web/src/auth.rs:2`." /></AgentReferences>);
   await user.click(await screen.findByRole('button',{name:'/registered/web/src/auth.rs:2'}));
   expect(calls.open).toHaveBeenCalledWith({environmentId:ENV,threadId:'writer',path:'web/src/auth.rs',line:2,permanent:false});
-});
-
-it('keeps an absolute thread file usable when a full environment view arrives elsewhere', async () => {
-  calls.cwd = '/registered/web';
-  calls.environment = { id: ENV, registered_root: '/registered', workspace_root: '/native', generation: 7 };
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = show(<FileLink threadId="writer" path="/native/web/src/auth.rs" line={2}>auth.rs:2</FileLink>, cache);
-  try {
-    await screen.findByRole('button', { name: 'auth.rs:2' });
-    act(() => applyRow(cache, { kind: 'environment', id: ENV, value: {
-      ...detailEnvironment, id: ENV, workspace_root: '/registered', generation: 7,
-      facts: { workspace_root: '/native', generation: 7 }, access: { ...detailEnvironment.access, permissions: ['environment.view', 'files.view'] },
-    } }));
-    await userEvent.click(screen.getByRole('button', { name: 'auth.rs:2' }));
-    expect(calls.open).toHaveBeenCalledWith({ environmentId: ENV, threadId: 'writer', path: 'web/src/auth.rs', line: 2, permanent: false });
-  } finally { view.unmount(); cache.clear(); }
 });
 
 it('round trips stored file addresses and copied paths with spaces and a selection first line', () => {

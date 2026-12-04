@@ -158,11 +158,6 @@ fn master_key() -> ApiResult<&'static MasterKey> {
 pub fn mount(registry: &mut Registry) {
     registry
         .on(api::SettingRegistryGet, registry_get)
-        .on_snapshot_body_read_with_optional_operation(
-            api::SettingParameterFormResolve,
-            parameter_forms::prepare,
-            parameter_forms::form,
-        )
         .on(api::NodeSettingList, setting_list)
         .on(api::NodeSettingReachGet, reach::at_node)
         .on_with_operation(
@@ -182,30 +177,21 @@ pub fn mount(registry: &mut Registry) {
 orch_api_base::__api_bind_d9260d2301!();
 
 /// The registry, as the API's definitions.
-pub(crate) async fn registry_get(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<api::SettingDef>> {
-    registry_definitions(Some(&ctx.app.engine))
+pub(crate) async fn registry_get(_ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<api::SettingDef>> {
+    registry_definitions()
 }
 
 /// Static registry projection for readers with their own SystemRead admission.
-pub(crate) fn registry_definitions(
-    engine: Option<&orch_engine::Engine>,
-) -> ApiResult<Vec<api::SettingDef>> {
+pub(crate) fn registry_definitions() -> ApiResult<Vec<api::SettingDef>> {
     registry::all()
         .iter()
         .map(|def| {
-            let mut schema = offered_schema(def);
-            if def.key == keys::AUTO_SUMMARIZER
-                && let Some(engine) = engine
-            {
-                schema["x-summarizers"] = serde_json::to_value(engine.summarizer_descriptors())
-                    .map_err(ApiError::internal)?;
-            }
             Ok(api::SettingDef {
                 key: def.key.to_owned(),
                 title: def.title.to_owned(),
                 description: def.description.to_owned(),
                 group: def.group.as_str().to_owned(),
-                schema,
+                schema: offered_schema(def),
                 class: same(&def.class).ok_or_else(|| ApiError::internal("a class is none"))?,
                 scopes: def
                     .scopes
@@ -238,7 +224,6 @@ fn merge_of(merge: registry::Merge) -> api::SettingMerge {
         registry::Merge::All => api::SettingMerge::All,
         registry::Merge::Any => api::SettingMerge::Any,
         registry::Merge::Stricter => api::SettingMerge::Stricter,
-        registry::Merge::MapStricter => api::SettingMerge::MapStricter,
     }
 }
 
@@ -488,25 +473,12 @@ pub(crate) async fn add_mode_choices(
     }
     let mut approval = Vec::<ApprovalMode>::new();
     let mut applied = Vec::<ApprovalMode>::new();
-    let mut choices = Vec::<api::ApprovalModeChoice>::new();
     let mut sandbox = Vec::<SandboxMode>::new();
     for agent in agents {
         // A global Auto registration does not prove another program or build. Preserve the
         // existing union of usable profiles, each limited by its current native build evidence.
-        let descriptor = match thread
-            .as_ref()
-            .and_then(|thread| thread.provider_id.map(|provider| (thread, provider)))
-        {
-            Some((thread, provider)) => match profiles::provider(conn, provider).await? {
-                Some(provider) => {
-                    orch_engine::harnesses::descriptor_for_thread(conn, &agent, &provider, thread)
-                        .await
-                }
-                None => orch_engine::harnesses::current_descriptor(conn, &agent).await,
-            },
-            None => orch_engine::harnesses::current_descriptor(conn, &agent).await,
-        };
-        let Ok(Some(descriptor)) = descriptor else {
+        let Ok(Some(descriptor)) = orch_engine::harnesses::current_descriptor(conn, &agent).await
+        else {
             continue;
         };
         for mode in &descriptor.approval_modes {
@@ -514,10 +486,10 @@ pub(crate) async fn add_mode_choices(
                 approval.push(*mode);
             }
         }
-        for choice in ctx
+        for mode in ctx
             .app
             .engine
-            .approval_choices_with_binding(
+            .offered_approval_modes_with_binding(
                 conn,
                 environment,
                 &descriptor,
@@ -535,17 +507,8 @@ pub(crate) async fn add_mode_choices(
             .await
             .map_err(ApiError::internal)?
         {
-            if choice.available {
-                let mode: ApprovalMode = serde_json::from_value(Json::String(choice.mode.clone()))
-                    .map_err(ApiError::internal)?;
-                if !applied.contains(&mode) {
-                    applied.push(mode);
-                }
-            }
-            match choices.iter_mut().find(|held| held.mode == choice.mode) {
-                Some(held) if !held.available && choice.available => *held = choice,
-                Some(_) => {}
-                None => choices.push(choice),
+            if !applied.contains(&mode) {
+                applied.push(mode);
             }
         }
         for mode in &descriptor.sandbox_modes {
@@ -566,9 +529,6 @@ pub(crate) async fn add_mode_choices(
     let applied = words(serde_json::to_value(applied).map_err(ApiError::internal)?);
     let sandbox = words(serde_json::to_value(sandbox).map_err(ApiError::internal)?);
     for row in rows {
-        if row.key == keys::APPROVAL_MODE {
-            row.approval_choices = Some(choices.clone());
-        }
         row.available_values = match row.key.as_str() {
             keys::APPROVAL_MODE => Some(applied.clone()),
             keys::APPROVAL_ALLOWED_MODES => Some(approval.clone()),
@@ -660,9 +620,6 @@ pub(crate) async fn write_failed(
         // These native failure operands contain existing content. Their sparse form keeps
         // the same failure without invoking the rich current-value/reference renderer.
         match &error {
-            WriteError::Ceiling { .. } => {
-                return invalid("value", "exceeds the inherited maximum");
-            }
             WriteError::Stale { .. } => {
                 return ApiError::new(
                     ErrorCode::ConflictStaleRevision,
@@ -706,17 +663,6 @@ pub(crate) async fn write_failed(
                 .collect(),
         )
         .into(),
-        WriteError::Ceiling { current } => {
-            let setting = match shown_read_only(conn, principal, *current).await {
-                Ok(setting) => setting,
-                Err(error) => return error,
-            };
-            let refusal = invalid("value", "exceeds the inherited maximum");
-            match setting.inherited {
-                Some(ceiling) => refusal.with("ceiling", ceiling),
-                None => refusal,
-            }
-        }
         WriteError::SideThread => thread_is_side(conn, node).await,
         WriteError::Locked { by } => locked(conn, by.node).await,
         WriteError::Lock(refusal) => ApiError::new(
@@ -1382,9 +1328,6 @@ pub mod editing;
 #[path = "settings/reach.rs"]
 pub mod reach;
 
-#[path = "settings/parameter_forms.rs"]
-mod parameter_forms;
-
 #[path = "settings/readers.rs"]
 pub mod readers;
 
@@ -1394,7 +1337,7 @@ pub mod tests {
     use super::*;
     #[cfg(any(test, feature = "test-support"))]
     fn every_registry_definition_and_merge_word_has_the_same_api_contract() -> ApiResult<()> {
-        let definitions = registry_definitions(None)?;
+        let definitions = registry_definitions()?;
         assert_eq!(definitions.len(), registry::all().len());
         for (definition, native) in definitions.iter().zip(registry::all()) {
             assert_eq!(definition.key, native.key);

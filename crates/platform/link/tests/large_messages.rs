@@ -10,15 +10,11 @@
 
 use chrono::TimeZone;
 use orch_link::commands::Progress;
-use orch_link::framing::{
-    Inbound, LinkMeter, PeerInfo, memory_pair, queues, read_loop, write_loop,
-};
 use orch_link::machine::LinkStatus;
 use orch_link::spool::SpoolOptions;
 use orch_link::streams::{PublishError, StreamSender};
 use orch_link_contract::commands::{
-    Command, CommandError, CommandKind, CommandResult, ErrorCode, GitDiff, GitDiffResult, ProcList,
-    SerialKey, TurnInterrupt,
+    Command, CommandError, CommandKind, CommandResult, ErrorCode, GitDiff, GitDiffResult, SerialKey,
 };
 use orch_link_contract::events::{Event, SessionTitle};
 use orch_link_contract::frames::Frame;
@@ -26,88 +22,13 @@ use orch_link_contract::session::Role;
 use orch_link_contract::streams::{Ack, ResetReason, Stream};
 use orch_link_contract::version::Limits;
 use orch_testkit::doubles::controller::ScriptedController;
-use orch_testkit::doubles::link::{Direction, Hub, Shape, TestPki};
+use orch_testkit::doubles::link::{Direction, Hub, TestPki};
 use orch_testkit::doubles::machine::{MachineSpec, ScriptedMachine};
 use orch_types::{Clock, Id, ManualClock, Time, new_id};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
 
 const MIB: usize = 1_048_576;
-
-#[tokio::test]
-async fn every_previously_unbounded_command_kind_crosses_in_parts_past_one_message() {
-    use orch_testkit::doubles::link::large_messages::{KINDS, example_for_side};
-    let limits = Limits::default();
-    assert_eq!(
-        CommandKind::ALL
-            .iter()
-            .copied()
-            .filter(|kind| kind.is_paged())
-            .collect::<Vec<_>>(),
-        KINDS
-    );
-    for kind in KINDS {
-        for answer in [false, true] {
-            let fixed = if answer {
-                kind == CommandKind::OrchToolResult
-            } else {
-                matches!(
-                    kind,
-                    CommandKind::AgentDiscoverSessions
-                        | CommandKind::AgentHistoryHomeCleanup
-                        | CommandKind::ProcList
-                        | CommandKind::NodeRuntimeStop
-                        | CommandKind::NodeResourcesList
-                )
-            };
-            if fixed {
-                continue;
-            }
-            let frame = example_for_side(kind, limits.message_bytes() + 1, answer)
-                .expect("every growing direction has its typed over-message case");
-            let expected = serde_json::to_vec(&frame).unwrap();
-            assert!(expected.len() > limits.message_bytes(), "{kind}");
-            let (out, queued) = queues(limits);
-            let (sending, receiving) = memory_pair(PeerInfo::default(), PeerInfo::default());
-            let (inbound, mut received) = mpsc::unbounded_channel();
-            let end = CancellationToken::new();
-            let writer = tokio::spawn(write_loop(
-                sending.sink,
-                queued,
-                LinkMeter::new(),
-                limits.frame_bytes(),
-                end.clone(),
-            ));
-            let reader = tokio::spawn(read_loop(
-                receiving.source,
-                inbound,
-                limits,
-                LinkMeter::new(),
-                Duration::from_secs(30),
-            ));
-            if matches!(&frame, Frame::Cmd(_)) {
-                out.control(&frame).unwrap();
-            } else {
-                out.control_paged(&frame).unwrap();
-            }
-            let delivered = within(30, received.recv()).await.unwrap();
-            let Inbound::Frame(actual) = delivered else {
-                panic!("{kind}: {delivered:?}")
-            };
-            assert_eq!(
-                serde_json::to_vec(actual.as_ref()).unwrap(),
-                expected,
-                "{kind}"
-            );
-            end.cancel();
-            writer.await.unwrap().unwrap();
-            reader.abort();
-            let _ = reader.await;
-        }
-    }
-}
 
 struct Rig {
     clock: ManualClock,
@@ -128,10 +49,6 @@ fn rig(limits: Limits) -> Rig {
 /// The same, with the machine let into the hub at once or not: one that is not spools what it is given until
 /// the hub lets it in.
 fn rig_connecting(limits: Limits, connect: bool) -> Rig {
-    rig_with_heartbeat(limits, connect, 1)
-}
-
-fn rig_with_heartbeat(limits: Limits, connect: bool, heartbeat_secs: u32) -> Rig {
     let clock = ManualClock::new(
         chrono::Utc
             .with_ymd_and_hms(2026, 10, 8, 14, 0, 0)
@@ -140,12 +57,7 @@ fn rig_with_heartbeat(limits: Limits, connect: bool, heartbeat_secs: u32) -> Rig
     );
     let shared: Arc<dyn Clock> = Arc::new(clock.clone());
     let pki = TestPki::new(Arc::clone(&shared));
-    let hub = Hub::with_limits(
-        Arc::clone(&shared),
-        pki.certificate(),
-        limits,
-        heartbeat_secs,
-    );
+    let hub = Hub::with_limits(Arc::clone(&shared), pki.certificate(), limits, 1);
     let id = new_id();
     let identity = pki.machine(id);
     let controller = ScriptedController::attach(
@@ -195,7 +107,6 @@ fn answer_as_long_as_the_path_says(command: &Command) -> Result<CommandResult, C
         .and_then(|path| path.parse::<usize>().ok())
         .unwrap_or(0);
     Ok(CommandResult::GitDiff(GitDiffResult {
-        next_cursor: None,
         text: "d".repeat(size),
         truncated: false,
     }))
@@ -207,7 +118,6 @@ fn answer_with_the_length_of_the_path(command: &Command) -> Result<CommandResult
         return Err(CommandError::new(ErrorCode::Internal, "not a diff"));
     };
     Ok(CommandResult::GitDiff(GitDiffResult {
-        next_cursor: None,
         text: body.path.as_deref().map_or(0, str::len).to_string(),
         truncated: false,
     }))
@@ -215,9 +125,6 @@ fn answer_with_the_length_of_the_path(command: &Command) -> Result<CommandResult
 
 fn diff(rig: &Rig, path: String) -> GitDiff {
     GitDiff {
-        access: orch_link_contract::commands::FsAccess::roots(),
-        cursor: None,
-        max_bytes: None,
         environment_id: rig.environment,
         path: Some(path),
         staged: None,
@@ -298,16 +205,6 @@ async fn two_large_replies_interleave_with_small_ones_and_each_arrives_whole() {
     rig.machine
         .handler
         .on(CommandKind::GitDiff, answer_as_long_as_the_path_says);
-    // At one Mbit/s neither large reply can finish within the small reply's
-    // two-second wait. Serializing the large replies ahead of it must fail this case.
-    rig.hub.faults().shape(
-        Direction::Up,
-        Some(Shape {
-            delay: Duration::ZERO,
-            bytes_per_second: 125_000,
-            loss: 0.0,
-        }),
-    );
     let mut asked = vec![(
         ask_for(&rig, &SerialKey::None, "600000".to_owned()),
         600_000,
@@ -322,13 +219,6 @@ async fn two_large_replies_interleave_with_small_ones_and_each_arrives_whole() {
     for size in 11..=20 {
         asked.push((ask_for(&rig, &SerialKey::None, size.to_string()), size));
     }
-    let Progress::Succeeded(small) = within(2, rig.controller.wait_command(asked[1].0)).await
-    else {
-        panic!("the small reply did not pass the large replies");
-    };
-    assert_eq!(small["text"].as_str().unwrap().len(), 1);
-    assert!(!rig.controller.progress(asked[0].0).unwrap().is_final());
-    assert!(!rig.controller.progress(asked[11].0).unwrap().is_final());
     for (id, size) in asked {
         assert_eq!(text_of(&rig, id).await.len(), size);
     }
@@ -343,45 +233,6 @@ async fn a_command_of_a_megabyte_reaches_the_machine_whole() {
         .on(CommandKind::GitDiff, answer_with_the_length_of_the_path);
     let id = ask_for(&rig, &SerialKey::None, "p".repeat(MIB));
     assert_eq!(text_of(&rig, id).await, MIB.to_string());
-}
-
-#[tokio::test]
-async fn a_large_command_on_a_slow_line_succeeds_once_instead_of_failing_before_it_arrives() {
-    // The liveness wait exceeds this transfer, independently of the shorter command ACK wait.
-    let rig = rig_with_heartbeat(Limits::default(), false, 60);
-    // 8,192 initial 4-KiB parts let a socket accept two twelve-MiB attempts ahead of the line.
-    rig.hub.faults().buffer_frames(8_192);
-    // Twelve MiB takes more than the two acknowledgement waits on a one-Mbit line,
-    // while staying inside the command's five-minute deadline.
-    rig.hub.faults().shape(
-        Direction::Down,
-        Some(Shape {
-            delay: Duration::ZERO,
-            bytes_per_second: 125_000,
-            loss: 0.0,
-        }),
-    );
-    rig.hub.faults().refuse_connections(0);
-    rig.machine.link.connected().await;
-    rig.machine
-        .handler
-        .on(CommandKind::GitDiff, answer_with_the_length_of_the_path);
-    let id = ask_for(&rig, &SerialKey::None, "p".repeat(12 * MIB));
-    for _ in 0..2 {
-        tokio::time::sleep(Duration::from_secs(31)).await;
-        rig.controller
-            .link()
-            .commands()
-            .tick(tokio::time::Instant::now());
-    }
-    assert_eq!(rig.controller.progress(id), Some(Progress::Sent));
-    assert_eq!(rig.machine.handler.runs_of(id), 0, "it is still arriving");
-    let Progress::Succeeded(body) = within(120, rig.controller.wait_command(id)).await else {
-        panic!("the command did not succeed after its transfer");
-    };
-    assert_eq!(body["text"], (12 * MIB).to_string());
-    assert_eq!(rig.machine.handler.runs_of(id), 1);
-    assert_eq!(rig.hub.faults().connections(), 1);
 }
 
 #[tokio::test]
@@ -407,45 +258,6 @@ async fn a_small_command_stays_behind_a_large_one_of_its_key_that_was_sent_befor
         [large, small],
         "the machine took them in the order they were sent"
     );
-}
-
-#[tokio::test]
-async fn another_threads_interrupt_arrives_while_a_large_command_is_still_crossing_the_line() {
-    let rig = rig(Limits::default());
-    rig.machine.link.connected().await;
-    rig.machine
-        .handler
-        .on(CommandKind::GitDiff, answer_with_the_length_of_the_path);
-    rig.hub.faults().shape(
-        Direction::Down,
-        Some(Shape {
-            delay: Duration::ZERO,
-            bytes_per_second: 125_000,
-            loss: 0.0,
-        }),
-    );
-    let large = ask_for(&rig, &SerialKey::Thread(new_id()), "p".repeat(4 * MIB));
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let thread = new_id();
-    let interrupt = rig.controller.issue(
-        &SerialKey::Thread(thread),
-        deadline(&rig.clock, 30),
-        &TurnInterrupt {
-            thread_id: thread,
-            turn_id: new_id(),
-        },
-    );
-    assert!(matches!(
-        within(5, rig.controller.wait_command(interrupt)).await,
-        Progress::Succeeded(_)
-    ));
-    assert_eq!(
-        rig.machine.handler.runs_of(large),
-        0,
-        "the large request is still arriving"
-    );
-    assert_eq!(text_of(&rig, large).await, (4 * MIB).to_string());
-    assert_eq!(rig.machine.handler.runs_of(interrupt), 1);
 }
 
 #[tokio::test]
@@ -582,38 +394,6 @@ async fn a_session_cut_in_the_middle_of_a_large_reply_gives_the_reply_once_on_th
         1,
         "the command ran once; its answer came again from what was written down"
     );
-}
-
-#[tokio::test]
-async fn a_paged_reply_cut_midway_is_replayed_whole_without_running_the_command_twice() {
-    let rig = rig(Limits::default());
-    rig.machine.link.connected().await;
-    let Frame::CmdRes(example) = orch_testkit::doubles::link::large_messages::example(
-        CommandKind::ProcList,
-        Limits::default().message_bytes() + 1,
-    ) else {
-        panic!("a reply")
-    };
-    let expected = Arc::new(example.outcome.unwrap());
-    let reply = Arc::clone(&expected);
-    rig.machine.handler.on(CommandKind::ProcList, move |_| {
-        Ok(CommandResult::decode(CommandKind::ProcList, (*reply).clone()).unwrap())
-    });
-    rig.hub.faults().cut_after(Direction::Up, Some("part"), 3);
-    let id = rig.controller.issue(
-        &SerialKey::None,
-        deadline(&rig.clock, 300),
-        &ProcList {
-            environment_id: rig.environment,
-        },
-    );
-    let Progress::Succeeded(actual) = within(120, rig.controller.wait_command(id)).await else {
-        panic!("the paged answer did not complete after reconnecting");
-    };
-    assert_eq!(&actual, expected.as_ref());
-    assert_eq!(rig.hub.faults().fired(), 1);
-    assert!(rig.hub.faults().connections() >= 2);
-    assert_eq!(rig.machine.handler.runs_of(id), 1);
 }
 
 #[tokio::test]

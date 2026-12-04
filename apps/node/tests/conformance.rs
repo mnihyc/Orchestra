@@ -15,21 +15,6 @@ use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 async fn a_scripted_build_cannot_certify_another_version_and_its_unit_is_removed() {
-    check(Some("orch-dev-harness")).await;
-}
-
-#[tokio::test]
-async fn a_fresh_host_prepares_its_check_image_and_runs_isolated_cases_without_a_preload_setting() {
-    check(None).await;
-}
-
-fn conformance_runner() -> std::path::PathBuf {
-    std::env::var_os("ORCH_TEST_CONFORMANCE_NODE")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| env!("CARGO_BIN_EXE_orch-node").into())
-}
-
-async fn check(image: Option<&str>) {
     let docker = bollard::Docker::connect_with_local_defaults().unwrap();
     docker
         .inspect_image("orch-dev-harness")
@@ -63,8 +48,12 @@ readline.on('line', line => {
             "orch.conformance_test".to_owned(),
             directory.path().display().to_string(),
         )]),
-        live_helper_binary: Some(conformance_runner()),
-        conformance_image: image.map(str::to_owned),
+        live_helper_binary: Some(
+            std::env::var_os("ORCH_TEST_CONFORMANCE_NODE")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| env!("CARGO_BIN_EXE_orch-node").into()),
+        ),
+        conformance_image: Some("orch-dev-harness".to_owned()),
         ..Default::default()
     };
     let request = NodeToolConformance {
@@ -72,7 +61,7 @@ readline.on('line', line => {
         version: "0.171.0".to_owned(),
         programs: vec!["codex".to_owned()],
         case_timeout_secs: 5,
-        timeout_secs: if image.is_some() { 60 } else { 1_800 },
+        timeout_secs: 60,
     };
     let began = std::time::Instant::now();
     let result = orch_node::conformance_unit::run(
@@ -101,7 +90,7 @@ readline.on('line', line => {
                 .is_some_and(|error| error.contains("0.170.0") && error.contains("0.171.0"))),
         "{result:?}"
     );
-    assert!(began.elapsed() < Duration::from_secs(u64::from(request.timeout_secs)));
+    assert!(began.elapsed() < Duration::from_secs(60));
     let units = docker
         .list_containers(Some(
             bollard::query_parameters::ListContainersOptionsBuilder::default()
@@ -148,9 +137,7 @@ async fn an_unavailable_check_image_is_named_without_hiding_a_daemon_failure() {
             bollard::API_DEFAULT_VERSION,
         )
         .unwrap();
-        let runner = conformance_runner();
         let config = DockerConfig {
-            live_helper_binary: Some(runner.clone()),
             conformance_image: Some("checks.example/native:missing".to_owned()),
             ..Default::default()
         };
@@ -165,7 +152,7 @@ async fn an_unavailable_check_image_is_named_without_hiding_a_daemon_failure() {
             &docker,
             &config,
             &request,
-            &runner,
+            std::path::Path::new("unused-program"),
             &CancellationToken::new(),
         )
         .await

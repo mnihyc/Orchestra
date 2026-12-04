@@ -2,7 +2,7 @@ import { unjudgedProvenance } from '../doubles/resource-grouping';
 /** Native provider observations for card, privacy and guarded-reset tests. */
 import { maybeHarnessName } from '../doubles/harness-names';
 import type { QueryClient } from '@tanstack/react-query';
-import { providerFactsModelsKey } from '../../src/api/resourceKeys.ts';
+import { providerFactsModelsKey } from '@/api/resources';
 import type { PlanProvider } from '@/features/resources/providers/plan';
 import type { ModelSuggestion } from '@/generated/api-types';
 

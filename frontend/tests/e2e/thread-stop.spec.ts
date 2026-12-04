@@ -164,7 +164,7 @@ for (const width of [1440, 400]) {
       await expect(page.getByRole('alert')).toHaveCount(0);
     });
 
-    for (const [failure, words] of [['the server fails', 'The server could not complete this request. Try again.'], ['the network is lost', 'Connection failed before a response']] as const) {
+    for (const [failure, words] of [['the server fails', 'The server could not complete this request. Try again.'], ['the network is lost', 'The server could not be reached. Try again.']] as const) {
       test(`a Stop that fails because ${failure} is told, and Stop is offered again and works (${width})`, async ({ page }) => {
         let failing = true;
         await page.route(INTERRUPT, async (route: Route) => {

@@ -32,17 +32,6 @@ it('says what holds a command up when other work stands in the line of its envir
   expect(waitingWords(unknown, t)).toContain(t('thread.starting.other.work'));
 });
 
-it.each(['en', 'zh-CN'] as const)('names the lifecycle state that blocks a start in %s', (locale) => {
-  const translate = i18n.getFixedT(locale);
-  for (const status of ['offline', 'removed', 'moving', 'recreating'] as const) {
-    const failed = failedStart().thread;
-    if (failed.environment === null) throw new Error('the fixture has an environment');
-    const blocked: Thread = { ...failed, pending_inputs: 0, environment: { ...failed.environment, status },
-      blocked: { reason: 'environment_unavailable', detail: status, sandbox: null } };
-    expect(waitingWords(blocked, translate)).toContain(translate(`environments.status.${status}`));
-  }
-});
-
 it('has no time to show for a thread that is not starting or waits for nothing in particular', () => {
   expect(waitingSince(null)).toBeNull();
   expect(waitingSince(starting({}))).toBeNull();
@@ -68,27 +57,4 @@ it.each(['en', 'zh-CN'] as const)('reads the structured source reason in both pr
       if (locale === 'zh-CN') expect(words).toMatch(/\p{Script=Han}/u);
     }
   } finally { await setLocale('en'); }
-});
-
-
-it.each(['en', 'zh-CN'] as const)('names a removed provider without presenting its engine diagnostic in %s', async (locale) => {
-  await setLocale(locale);
-  try {
-    const thread: Thread = { ...failedStart().thread, state: 'blocked', lock: null,
-      blocked: { reason: 'provider_unavailable', detail: 'deleted', sandbox: null } };
-    expect(waitingWords(thread, i18n.t.bind(i18n))).toBe(i18n.t('resourceImpact.providerRemoved'));
-    const unavailable: Thread = { ...thread, blocked: { reason: 'provider_unavailable', detail: 'offline', sandbox: null } };
-    expect(waitingWords(unavailable, i18n.t.bind(i18n))).not.toBe(i18n.t('resourceImpact.providerRemoved'));
-  } finally { await setLocale('en'); }
-});
-
-for (const locale of ['en', 'zh-CN'] as const) it(`uses only an actual attach producer for the directory stage (${locale})`, async () => {
-  await i18n.changeLanguage(locale);
-  const ordinary = { id: 'thread', state: 'starting', starting_step: 'environment', starting_work: null, lock: null,
-    environment: { id: 'environment', name: 'Workspace', status: 'offline' }, binding: null, program: null } as Thread;
-  expect(waitingWords(ordinary, i18n.t.bind(i18n))).not.toContain(i18n.t('placeFacts.environmentStages.attach'));
-  const actual = { ...ordinary, environment_preparation: { kind: 'attach' as const, environment: ordinary.environment!, actual_job: null,
-    actual_command: 'real-attach', observed_at: '2026-11-15T10:00:00.000Z' } };
-  expect(waitingWords(actual, i18n.t.bind(i18n))).toContain(i18n.t('placeFacts.environmentStages.attach'));
-  await i18n.changeLanguage('en');
 });

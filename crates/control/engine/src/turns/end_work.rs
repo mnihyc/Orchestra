@@ -83,11 +83,9 @@ fn failure_class(error: &EngineError) -> (&'static str, Option<String>) {
     use orch_db::DbError;
     match error {
         EngineError::Capability(_) => ("capability", None),
-        EngineError::CapabilityPacketUnavailable(_) => ("capability_packet_unavailable", None),
         EngineError::CapabilityPaused(_) => ("capability_paused", None),
         EngineError::AskContextTooLong(_) => ("ask_context_too_long", None),
         EngineError::AskTurnTooLong(_) => ("ask_turn_too_long", None),
-        EngineError::AskRefused { .. } => ("ask_refused", None),
         EngineError::BeforeEffect(_) => ("before_effect", None),
         EngineError::BackgroundRunning(_) => ("background_running", None),
         EngineError::Db(DbError::Unique { .. }) => ("db_unique", Some("23505".into())),
@@ -95,13 +93,7 @@ fn failure_class(error: &EngineError) -> (&'static str, Option<String>) {
         EngineError::Db(DbError::Check { .. }) => ("db_check", Some("23514".into())),
         EngineError::Db(DbError::Rule { .. }) => ("db_rule", None),
         EngineError::Db(DbError::Retry) => ("db_retry", None),
-        EngineError::Db(DbError::Data { code }) => ("db_database", Some(code.clone())),
-        EngineError::Db(
-            DbError::Other(error)
-            | DbError::Timeout {
-                source: orch_db::pool::DatabaseTimeout { source: error, .. },
-            },
-        ) => {
+        EngineError::Db(DbError::Other(error)) => {
             if let Some(database) = error.as_database_error() {
                 let code = database
                     .code()
@@ -263,15 +255,8 @@ impl Engine {
             turn_state::RUNNING
         }
         .to_owned();
-        crate::notifications::turn_ended(
-            &mut unit,
-            &thread,
-            &before,
-            &end,
-            work.watching_author,
-            self.inner.live.as_ref(),
-        )
-        .await?;
+        crate::notifications::turn_ended(&mut unit, &thread, &before, &end, work.watching_author)
+            .await?;
         let context = if work.native_completed {
             self.prepare_context_at_end(unit.conn, id).await?
         } else {
@@ -321,15 +306,6 @@ impl Engine {
             .ok_or_else(|| EngineError::unreadable("the terminal follow-up's turn disappeared"))?;
         terminal_end(&turn)?;
         let mut unit = Unit::new(&mut tx, self.inner.clock.now());
-        // The receipt was committed with recipient work before this phase locked the
-        // thread. Publish it now without moving activity or reversing that lock order.
-        let seq = unit.stamp(thread_id).await?;
-        sqlx::query("UPDATE turns SET seq_updated=GREATEST(seq_updated,$2) WHERE id=$1")
-            .bind(turn.id)
-            .bind(seq)
-            .execute(&mut *unit.conn)
-            .await
-            .map_err(orch_db::DbError::from)?;
         let effects: EndEffects = serde_json::from_value(saved["effects"].clone())?;
         if let Some(context) = effects.context {
             entering!("context");
@@ -378,15 +354,6 @@ impl Engine {
 #[cfg(test)]
 mod diagnostics_tests {
     use super::*;
-
-    #[test]
-    fn a_refused_question_has_a_diagnostic_category_without_the_persons_words() {
-        let refusal = EngineError::AskRefused {
-            reason: "no_use".into(),
-            message: "Synthetic private question context".into(),
-        };
-        assert_eq!(failure_class(&refusal), ("ask_refused", None));
-    }
 
     #[test]
     fn failure_metadata_excludes_error_values_and_constraint_text() {

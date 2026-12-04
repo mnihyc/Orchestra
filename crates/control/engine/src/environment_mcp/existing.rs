@@ -1,6 +1,6 @@
 //! The stored server and actual offering used by either existing-definition import.
 
-use super::{ImportSelection, may_import};
+use super::{ImportSelection, may_import, select_import};
 use crate::{
     EngineError,
     operation_scope::{
@@ -327,14 +327,13 @@ pub async fn select<K: Kind>(
         {
             continue;
         }
-        let selected = super::select_import_from(
+        let selected = select_import(
             conn,
             environment,
             origin["source"].as_str().unwrap_or_default(),
             scope.clone(),
             origin["directory"].as_str().map(str::to_owned),
             origin["name"].as_str().unwrap_or_default(),
-            origin["origin"].as_str(),
         )
         .await
         .map_err(native)?;
@@ -496,7 +495,7 @@ impl<K: Kind> Source for Stored<K> {
                 .fetch_optional(&mut *conn)
                 .await
                 .map_err(DbError::from)?;
-            sqlx::query("SELECT id FROM machines WHERE id=$1 FOR KEY SHARE")
+            sqlx::query("SELECT id FROM machines WHERE id=$1 FOR SHARE")
                 .bind(input.machine)
                 .fetch_optional(&mut *conn)
                 .await
@@ -723,7 +722,6 @@ impl Command {
                 scope: &self.input.scope,
                 directory: self.input.command.directory.as_deref(),
                 name: &self.input.command.name,
-                origin: super::command_origin(&self.input.command),
             }
             .spec(reply, self.origin.user(), Time::new(now));
             if selected {
@@ -791,8 +789,6 @@ impl Command {
             orch_db::queries::link::insert_command_with_authority(
                 conn,
                 &orch_db::queries::link::NewCommand {
-                    content_transit: false,
-                    native_target: None,
                     id,
                     machine_id: cleanup.machine,
                     kind: cleanup.kind.as_str(),
@@ -911,8 +907,6 @@ impl Command {
         self.current_issue_callers(
             conn,
             &orch_db::queries::link::NewCommand {
-                content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine_id,
                 kind: &command.kind,

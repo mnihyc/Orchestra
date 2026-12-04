@@ -26,7 +26,6 @@ import { holds } from '@/lib/permissions';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { adminSpec } from '@/ui/AdminAct';
 import { toast } from '@/ui/Toast';
-import { ApplicationTip } from '@/features/storage/Impact';
 
 export interface Asked {
   what: 'edit' | 'rename' | 'disable' | 'delete';
@@ -175,7 +174,7 @@ export function useTemplateActs(options: { onTab?: (template: Template, tab: Tem
         error={switchOff.error ?? undefined}
         onConfirm={() => asked !== null && switchOff.mutate(asked.template)}
       >
-        <span className="flex min-w-0 flex-col gap-2"><span>{t('templates.danger.disableBody', { count: asked?.template.units ?? 0 })}</span>{asked && <ApplicationTip target={{object:{kind:'template',id:asked.template.id},model_id:null}} kind="disable" />}</span>
+        {t('templates.danger.disableBody', { count: asked?.template.units ?? 0 })}
       </ConfirmDialog>
       <ConfirmDialog
         open={asked?.what === 'delete'}
@@ -194,7 +193,6 @@ export function useTemplateActs(options: { onTab?: (template: Template, tab: Tem
       >
         <span className="flex flex-col gap-2">
           <span>{t('templates.danger.deleteBody')}</span>
-          {asked && <ApplicationTip target={{object:{kind:'template',id:asked.template.id},model_id:null}} kind="delete" />}
           {inUse && <span>{t('templates.danger.inUse')}</span>}
         </span>
       </ConfirmDialog>

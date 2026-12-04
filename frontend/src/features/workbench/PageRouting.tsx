@@ -85,11 +85,8 @@ export function PageRouting({ onAddressed }: { onAddressed?: () => void }) {
           fresh.change((value) => mapGroups(value, (group) => ({ ...group, tabs: group.tabs.map((tab) => tab.id === legacy.id ? { ...tab, ...resource } : tab) })));
           fresh.focus(legacy.id); id = legacy.id;
         } else id = requested === null ? fresh.openTab(resource.view, resource.of) : openPage(href);
-        if (id !== null) {
-          setPageFailure(id, rejected);
-          const opened = findTab(useWorkbench.getState().layout, id)?.tab;
-          if (opened !== undefined) startPageReads(opened);
-        } else publishFocus();
+        if (id !== null) setPageFailure(id, rejected);
+        else publishFocus();
       };
       const restored = first && state.activeContent !== null ? findTab(state.layout, state.activeContent)?.tab : undefined;
       const restoredHref = restored === undefined ? null : pageAddress(restored);

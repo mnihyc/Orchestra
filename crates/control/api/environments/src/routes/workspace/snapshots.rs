@@ -342,26 +342,17 @@ async fn require_where_it_runs(
 
 // ---------------------------------------------------------------- the snapshots of a thread
 
-fn snapshot_list_source(ctx: &Ctx) -> ApiResult<String> {
-    Ok(format!(
-        "snapshots:{}:{}:{}",
-        ctx.route.name,
-        ctx.user()?.id(),
-        ctx.id("id")?
-    ))
+/// A cursor over a thread's snapshots: where the last of the page before was.
+fn cursor_of(row: &SnapshotRow) -> String {
+    format!("{}.{}", row.created_at.timestamp_micros(), row.id)
 }
-fn cursor_of(
-    ctx: &Ctx,
-    query: &orch_api_contract::common::CollectionQuery,
-    row: &SnapshotRow,
-) -> ApiResult<String> {
-    crate::collection::cursor(query, &snapshot_list_source(ctx)?, (row.created_at, row.id))
-}
-fn after_of(
-    ctx: &Ctx,
-    query: &orch_api_contract::common::CollectionQuery,
-) -> ApiResult<Option<(chrono::DateTime<chrono::Utc>, Id)>> {
-    crate::collection::after(query, &snapshot_list_source(ctx)?)
+
+fn after_of(cursor: &str) -> ApiResult<(chrono::DateTime<chrono::Utc>, Id)> {
+    let bad = || ApiError::invalid("cursor", "this is not a place in the list");
+    let (micros, id) = cursor.split_once('.').ok_or_else(bad)?;
+    let at = chrono::DateTime::from_timestamp_micros(micros.parse().map_err(|_| bad())?)
+        .ok_or_else(bad)?;
+    Ok((at, id.parse().map_err(|_| bad())?))
 }
 
 /// A label for a snapshot that was not given one.
@@ -568,24 +559,13 @@ async fn get(ctx: Ctx, (): (), (): ()) -> ApiResult<Snapshot> {
 
 // ---------------------------------------------------------------- what a snapshot holds
 
-struct RecordedRead {
-    result: orch_link_contract::source::FsRecordReadResult,
-    held: Option<orch_api_base::transit::CommandTransfer>,
-}
-impl std::ops::Deref for RecordedRead {
-    type Target = orch_link_contract::source::FsRecordReadResult;
-    fn deref(&self) -> &Self::Target {
-        &self.result
-    }
-}
-
 async fn recorded_read(
     ctx: &Ctx,
     row: &SnapshotRow,
     path: Option<String>,
     export: bool,
     read: &snapshot_read::Read,
-) -> ApiResult<RecordedRead> {
+) -> ApiResult<orch_link_contract::source::FsRecordReadResult> {
     use crate::thread_engine::DispatchCommands;
     use orch_engine::archive::snapshot_authority::SnapshotReadAuthority;
     use orch_engine::commands::{CommandAuthority, Commands, Outgoing};
@@ -615,12 +595,11 @@ async fn recorded_read(
                 .await?
                 .ok_or_else(ApiError::not_found)?;
             let machine = live::require_live(&ctx, &mut tx, &environment).await?;
-            let mut command = Outgoing::new(
+            let command = Outgoing::new(
                 orch_types::new_id(),
                 machine,
                 orch_link_contract::commands::SerialKey::None,
                 &FsRecordRead {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: source.row.environment_id,
                     snapshot_id: source.row.id,
                     path,
@@ -628,24 +607,6 @@ async fn recorded_read(
                 },
             )
             .map_err(ApiError::internal)?;
-            command.content_transit = orch_engine::transfers::relay_on(
-                &mut tx,
-                orch_settings::Place::Environment(source.row.environment_id),
-            )
-            .await;
-            let seconds = orch_settings::get::<i64>(
-                &mut tx,
-                orch_settings::Place::System,
-                orch_settings_contract::registry::keys::JOB_IO_TIMEOUT_SECS,
-            )
-            .await
-            .map_err(ApiError::internal)?
-            .ok_or_else(|| ApiError::internal("the recorded file IO allowance is missing"))?;
-            command.deadline = Some(orch_types::Time::new(
-                chrono::Duration::try_seconds(seconds)
-                    .and_then(|wait| ctx.app.clock.now().checked_add_signed(wait))
-                    .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
-            ));
             let origin = SnapshotReadAuthority::capture(
                 principal.caller(),
                 &source.row,
@@ -670,24 +631,6 @@ async fn recorded_read(
         )
         .with("snapshot_id", row.id)
     };
-    let held = if command.content_transit {
-        Some(
-            ctx.app
-                .blobs
-                .command_transfer(
-                    ctx.app.db.clone(),
-                    Arc::clone(&ctx.app.clock),
-                    dispatcher.clone(),
-                    id,
-                    command.deadline.ok_or_else(|| {
-                        ApiError::internal("the recorded read has no captured deadline")
-                    })?,
-                )
-                .await?,
-        )
-    } else {
-        None
-    };
     DispatchCommands::new(dispatcher.clone())
         .issue(command)
         .await
@@ -702,7 +645,7 @@ async fn recorded_read(
     storage::register_blob(&mut conn, &result.blob, result.size, ctx.app.clock.now()).await?;
     drop(conn);
     read.check().await?;
-    Ok(RecordedRead { result, held })
+    Ok(result)
 }
 
 /// The list of a snapshot, if it has one.
@@ -745,7 +688,6 @@ async fn file_list(ctx: Ctx, query: SnapshotPathQuery, (): ()) -> ApiResult<DirL
     let truncated = listing::cut(&mut entries);
     read.check().await?;
     Ok(DirListing {
-        facts: None,
         path,
         mount: None,
         source: orch_api_contract::forks::FilesSource::Cached,
@@ -767,14 +709,11 @@ async fn file_content(ctx: Ctx, query: SnapshotPathQuery, _: Body) -> ApiResult<
     let tree = tree_of(&ctx, &row).await;
     read.check().await?;
     let tree = tree?;
-    let entry = tree
+    let hash = tree
         .get(&path)
-        .ok_or_else(|| ApiError::not_found().with("reason", "not_found"))?;
-    let hash = (entry.kind == EntryKind::File)
-        .then_some(entry.hash)
-        .flatten()
+        .filter(|entry| entry.kind == EntryKind::File)
+        .and_then(|entry| entry.hash)
         .ok_or_else(ApiError::not_found)?;
-    let mut held = None;
     if row.storage == "environment" {
         let pulled = recorded_read(&ctx, &row, Some(path.clone()), false, &read).await?;
         if pulled.blob != hash {
@@ -784,7 +723,6 @@ async fn file_content(ctx: Ctx, query: SnapshotPathQuery, _: Body) -> ApiResult<
             )
             .with("reason", "store_changed"));
         }
-        held = pulled.held;
     }
     let name = paths::name_of(&path);
     read.check().await?;
@@ -797,23 +735,7 @@ async fn file_content(ctx: Ctx, query: SnapshotPathQuery, _: Body) -> ApiResult<
     )
     .await;
     read.check().await?;
-    let mut response = response?;
-    // An empty file still has an observed version for a later conditional edit.
-    if response.status() == StatusCode::RANGE_NOT_SATISFIABLE {
-        response.headers_mut().insert(
-            header::ETAG,
-            HeaderValue::from_str(&format!("\"{hash}\"")).map_err(ApiError::internal)?,
-        );
-        response.headers_mut().insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("private, no-cache"),
-        );
-    }
-    let served = read.response(response).await?;
-    Ok(match held {
-        Some(held) => held.response(served),
-        None => served,
-    })
+    read.response(response?).await
 }
 
 // ---------------------------------------------------------------- as one stream
@@ -997,7 +919,6 @@ fn write_zip(
 async fn archive(ctx: Ctx, query: SnapshotArchiveGetQuery, _: Body) -> ApiResult<Response> {
     let (source, authority) = snapshot_read::open(&ctx, true).await?;
     let row = source.row;
-    let mut held = None;
     if row.storage == "environment" {
         let read = recorded_read(&ctx, &row, None, true, &authority).await?;
         if Some(read.blob) != row.manifest_blob {
@@ -1007,7 +928,6 @@ async fn archive(ctx: Ctx, query: SnapshotArchiveGetQuery, _: Body) -> ApiResult
             )
             .with("reason", "store_changed"));
         }
-        held = read.held;
     }
     let tree = tree_of(&ctx, &row).await;
     authority.check().await?;
@@ -1070,11 +990,7 @@ async fn archive(ctx: Ctx, query: SnapshotArchiveGetQuery, _: Body) -> ApiResult
     )) {
         headers.insert(header::CONTENT_DISPOSITION, value);
     }
-    let response = authority.response(response).await?;
-    Ok(match held {
-        Some(held) => held.response(response),
-        None => response,
-    })
+    authority.response(response).await
 }
 
 #[path = "snapshots/creation.rs"]

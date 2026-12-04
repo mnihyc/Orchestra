@@ -15,7 +15,7 @@ export const MODEL_SUMMARIZER = 'model';
 export const NO_SUMMARIZER: Readonly<Record<string, unknown>> = { kind: '' };
 
 /** The members of a model summarizer that are numbers of at least one, whose absence means the built-in count. */
-export const SUMMARIZER_COUNTS = ['answer_max_output_tokens', 'context_tokens'] as const;
+export const SUMMARIZER_COUNTS = ['max_output_tokens', 'context_tokens'] as const;
 
 /** Whether a summarizer value says "none here". */
 export function noSummarizer(value: unknown): boolean {
@@ -28,11 +28,8 @@ const positive = (value: unknown): boolean => typeof value === 'number' && Numbe
 export function summarizerProblems(value: unknown): string[] {
   if (!isRecord(value) || value.kind !== MODEL_SUMMARIZER) return [];
   const problems: string[] = [];
-  const backend = isRecord(value.backend) ? value.backend : {};
-  const offering = isRecord(backend.offering) ? backend.offering : {};
-  if (typeof backend.route !== 'string' || backend.route.trim() === '') problems.push('backend/route');
-  if (typeof offering.provider !== 'string' || offering.provider === '') problems.push('backend/offering/provider');
-  if (typeof offering.offering !== 'string' || offering.offering.trim() === '') problems.push('backend/offering/offering');
+  if (typeof value.provider_id !== 'string' || value.provider_id === '') problems.push('provider_id');
+  if (typeof value.model_name !== 'string' || value.model_name.trim() === '') problems.push('model_name');
   for (const member of SUMMARIZER_COUNTS) if (member in value && !positive(value[member])) problems.push(member);
   return problems;
 }

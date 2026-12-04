@@ -13,26 +13,6 @@ use serde_json::json;
 pub(crate) const OFF: &str = "background_wake_off";
 const PREFIX: &str = "background:";
 
-/// One indexed read of the native work that holds a batch of environment idle stops.
-pub(crate) async fn running_environments(
-    conn: &mut Conn,
-    environments: &[Id],
-) -> Result<Vec<Id>, EngineError> {
-    if environments.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(sqlx::query_scalar::<_, Id>(
-        r#"SELECT DISTINCT s.environment_id FROM items i JOIN segments s ON s.id=i.segment_id
-        WHERE i.kind='tool_call'
-          AND i.payload @? '$.background_tasks.*.task.state ? (@ == "running")'
-          AND s.environment_id=ANY($1::uuid[])"#,
-    )
-    .bind(environments)
-    .fetch_all(conn)
-    .await
-    .map_err(orch_db::DbError::from)?)
-}
-
 /// The sparse timeline index keeps idle supervision proportional to live native work.
 pub(crate) async fn running(
     conn: &mut Conn,
@@ -200,7 +180,7 @@ async fn clear_awaiting(
         )
         .bind(input.thread_id)
         .bind(task.origin_turn)
-        .bind(orch_types::storable::encode_key(&task.native_item_ref))
+        .bind(&task.native_item_ref)
         .fetch_optional(&mut *unit.conn)
         .await
         .map_err(orch_db::DbError::from)?;
@@ -397,19 +377,6 @@ async fn save_item(unit: &mut Unit<'_>, item: &ItemRow, payload: &Json) -> Resul
     )
     .await?;
     threads::set_seq_state(unit.conn, item.thread_id, seq).await?;
-    let running = |value: &Json| {
-        value
-            .get("background_tasks")
-            .and_then(Json::as_object)
-            .is_some_and(|tasks| {
-                tasks
-                    .values()
-                    .any(|task| task["task"]["state"] == "running")
-            })
-    };
-    if running(&item.payload) != running(payload) {
-        unit.background_work_changed(item.segment_id);
-    }
     Ok(())
 }
 
@@ -440,31 +407,16 @@ pub async fn status(
     } else {
         setting
     };
-    if orch_db::queries::source::background_known_empty(conn, row) {
-        return Ok(BackgroundWakeStatus {
-            setting,
-            effective,
-            refresh_deferred: false,
-            tasks: Vec::new(),
-            held_completions: 0,
-        });
-    }
     type RecordedWork = (Id, Id, Option<Id>, Id, Option<Id>, bool, Json);
     let rows: Vec<RecordedWork> = sqlx::query_as(
-            "WITH picked AS (
-                SELECT i.id FROM segments s JOIN items i ON i.segment_id=s.id AND i.thread_id=$1
-                WHERE s.thread_id=$1 AND s.continuation_id=$2 AND i.kind='tool_call'
-                    AND i.payload @? '$.background_tasks.*.task.state ? (@ == \"running\")'
-                UNION SELECT i.id FROM items i WHERE i.thread_id=$1 AND i.segment_id=$3 AND i.kind='tool_call'
-                    AND i.payload @? '$.background_tasks.*.task.state ? (@ == \"lost\")'
-             ) SELECT i.id,i.segment_id,s.environment_id,t.input_id,q.author_id,
+            "SELECT i.id,i.segment_id,s.environment_id,t.input_id,q.author_id,
              s.ended_at IS NULL AND s.native_session_ref IS NOT NULL,
              jsonb_build_object('background_tasks',i.payload->'background_tasks')
-             FROM picked JOIN items i ON i.id=picked.id JOIN segments s ON s.id=i.segment_id
+             FROM items i JOIN segments s ON s.id=i.segment_id
              JOIN turns t ON t.id=i.turn_id JOIN thread_inputs q ON q.id=t.input_id
-             WHERE s.continuation_id=$2
+             WHERE i.thread_id=$1 AND s.continuation_id=$2 AND i.kind='tool_call' AND i.payload ? 'background_tasks'
              ORDER BY i.seq_created")
-            .bind(row.node_id).bind(row.active_continuation_id).bind(row.current_segment_id).fetch_all(&mut *conn).await.map_err(orch_db::DbError::from)?;
+            .bind(row.node_id).bind(row.active_continuation_id).fetch_all(&mut *conn).await.map_err(orch_db::DbError::from)?;
     let mut tasks = Vec::new();
     let people = crate::views::People::load(
         conn,
@@ -520,12 +472,9 @@ pub async fn status(
         }
     }
     let held_completions: i64 = sqlx::query_scalar(
-            "WITH held AS MATERIALIZED (
-                SELECT CASE WHEN client_id ~ '^background:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-                    THEN substring(client_id FROM length('background:')+1)::uuid END AS item_id
-                FROM thread_inputs WHERE thread_id=$1 AND continuation_id=$2 AND state='pending' AND state_detail='background_stopped'
-             ) SELECT COALESCE(sum(jsonb_array_length(m.payload->'data'->'causes')),0)::bigint
-             FROM held JOIN items m ON m.id=held.item_id")
+            "SELECT COALESCE(sum(jsonb_array_length(m.payload->'data'->'causes')),0)::bigint FROM thread_inputs q
+             JOIN items m ON q.client_id='background:'||m.id::text
+             WHERE q.thread_id=$1 AND q.continuation_id=$2 AND q.state='pending' AND q.state_detail='background_stopped'")
             .bind(row.node_id).bind(row.active_continuation_id).fetch_one(&mut *conn).await.map_err(orch_db::DbError::from)?;
     let refresh_deferred = tasks
         .iter()
@@ -540,9 +489,7 @@ pub async fn status(
 }
 
 /// The held completions that an ordinary input reports with itself: wakes the setting or the author's access
-/// refused, and those of the tasks of a turn a person stopped, which the controller admitted as inputs of their own
-/// and which no native follow-up carries. A stopped turn's task never starts a turn by itself (it is shown as
-/// finished, and its result arrives with the next input a person lets run).
+/// refused, which the controller admitted as inputs of their own and which no native follow-up carries.
 async fn held_for(conn: &mut Conn, input: &InputRow) -> Result<Vec<InputRow>, EngineError> {
     let mut held = Vec::new();
     if is_wake(input) {
@@ -552,7 +499,7 @@ async fn held_for(conn: &mut Conn, input: &InputRow) -> Result<Vec<InputRow>, En
         if !pending.queue_held
             && matches!(
                 pending.state_detail.as_deref(),
-                Some(OFF | "model_use_required" | "author_lost_access" | "background_stopped")
+                Some(OFF | "model_use_required" | "author_lost_access")
             )
             && of_input(conn, &pending)
                 .await?
@@ -968,24 +915,15 @@ async fn call_of(
     thread: Id,
     cause: &BackgroundTask,
 ) -> Result<Option<(Id, Option<Json>)>, EngineError> {
-    let row = sqlx::query_as::<_, (Id, Option<Json>)>(
+    Ok(sqlx::query_as::<_, (Id, Option<Json>)>(
         "SELECT id, payload->'tool'->'output' FROM items WHERE thread_id=$1 AND turn_id=$2 AND native_ref=$3",
     )
     .bind(thread)
     .bind(cause.origin_turn)
-    .bind(orch_types::storable::encode_key(&cause.native_item_ref))
+    .bind(&cause.native_item_ref)
     .fetch_optional(&mut *conn)
     .await
-    .map_err(orch_db::DbError::from)?;
-    row.map(|(item, output)| {
-        output
-            .map(orch_types::storable::decode_exact)
-            .transpose()
-            .map(|output| (item, output))
-    })
-    .transpose()
-    .map_err(orch_db::DbError::from)
-    .map_err(Into::into)
+    .map_err(orch_db::DbError::from)?)
 }
 
 /// What a finished command printed, as far as the item of its call keeps it: the end of the output, at most what
@@ -1098,6 +1036,48 @@ impl Engine {
         Ok(())
     }
 
+    /// A new human input releases only the completion hold; ordinary Stop queue holds remain.
+    pub(crate) async fn release_background_wakes(
+        &self,
+        unit: &mut Unit<'_>,
+        thread: Id,
+    ) -> Result<(), EngineError> {
+        let released_turn = sqlx::query("UPDATE turns SET background_wake_held=false WHERE thread_id=$1 AND background_wake_held")
+            .bind(thread).execute(&mut *unit.conn).await.map_err(orch_db::DbError::from)?
+            .rows_affected() > 0;
+        let rows: Vec<Id> = sqlx::query_scalar(
+            r#"SELECT id FROM items WHERE thread_id=$1 AND kind='tool_call'
+            AND payload @? '$.background_tasks.*.wake_held ? (@ == true)'"#,
+        )
+        .bind(thread)
+        .fetch_all(&mut *unit.conn)
+        .await
+        .map_err(orch_db::DbError::from)?;
+        let pending: Vec<Id> = sqlx::query_scalar("SELECT id FROM thread_inputs WHERE thread_id=$1 AND state='pending' AND state_detail='background_stopped'")
+            .bind(thread).fetch_all(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
+        if !released_turn && rows.is_empty() && pending.is_empty() {
+            return Ok(());
+        }
+        for id in rows {
+            if let Some(item) = threads::item(unit.conn, id).await? {
+                let mut payload = item.payload.clone();
+                if let Some(tasks) = payload["background_tasks"].as_object_mut() {
+                    for task in tasks.values_mut() {
+                        task["wake_held"] = json!(false);
+                    }
+                }
+                save_item(unit, &item, &payload).await?;
+            }
+        }
+        if !pending.is_empty() {
+            let seq = unit.stamp(thread).await?;
+            sqlx::query("UPDATE thread_inputs SET state_detail=NULL,queue_held=false,seq_updated=$2 WHERE id=ANY($1) AND state='pending' AND state_detail='background_stopped'")
+                .bind(&pending).bind(seq).execute(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
+        }
+        unit.wake(thread);
+        Ok(())
+    }
+
     /// Runs under the event-ingestion thread lock after exact native End is confirmed.
     pub(crate) async fn background_ended(
         &self,
@@ -1203,7 +1183,11 @@ impl Engine {
         }
         let mut eligible = Vec::new();
         let mut wake_held = false;
-        for task in &report.tasks {
+        for task in report
+            .tasks
+            .iter()
+            .take(orch_link_contract::background::SNAPSHOT_COMMANDS)
+        {
             let Some(item) =
                 threads::item_by_native_ref(unit.conn, segment.id, &task.native_item_ref).await?
             else {

@@ -1,4 +1,4 @@
-//! Per-session configuration, remote execution, native local tool definitions, isolated managed homes, instruction roots and forks.
+//! Per-session configuration, remote environment binding, the project root that puts `AGENTS.md` of the thread's directory on the harness's path, the servers of the home's own configuration switched off, its memories kept off, and a fork for a side thread.
 //!
 //! A session is a thread of the harness, and everything that belongs to it is stated when it is opened and
 //! again whenever it is opened anew, because the harness keeps nothing of it that Orch relies on. The home's
@@ -10,8 +10,8 @@
 //!   `ORCH_LLM_TOKEN`), or none
 //!   where the harness uses its own sign-in;
 //! * the **MCP servers** it is given, each at `/mcp/<session key>/<name>` with the token found in
-//!   `ORCH_MCP_TOKEN`; a person's local home retains its native definitions, while managed homes and remote
-//!   executors isolate the delivered set;
+//!   `ORCH_MCP_TOKEN`, and the servers of the home's own configuration switched off, so that none is used
+//!   that nobody imported;
 //! * instruction files use native discovery until a verified workspace root can be supplied;
 //! * the **review model**, which is the session's model, so that the harness's own review steps stay on it;
 //! * the **trust** of each directory from the workspace root to where the session works, where the workspace
@@ -27,7 +27,7 @@
 //! **environment** of the harness's naming: the connection to the environment's exec server at
 //! `/exec/<session key>`, named for the environment, its generation and the session, and used for every turn.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use orch_agent_contract::loopback::Loopback;
 use orch_agent_contract::session::{
@@ -652,7 +652,6 @@ pub fn thread_config(
             );
         }
         ProviderAccess::Native { .. } => {}
-        ProviderAccess::Shared { form, .. } if form == crate::copied_token::FORM => {}
         ProviderAccess::Shared { .. } | ProviderAccess::Handover { .. } => {
             return Err(AdapterError::Unsupported("credentials".to_owned()));
         }
@@ -776,8 +775,6 @@ pub struct OpenContext {
     /// The servers of the configuration the harness reads that the session switches off, each as the entry that
     /// does so ([`crate::discovery::switch_off_entries`]).
     pub switched_off: BTreeMap<String, Json>,
-    /// Native names retained by a local program in its person's own home.
-    pub native_mcp: BTreeSet<String>,
     /// The provider the harness uses when the session names none: the vendor's, or the one the person's own
     /// configuration says.
     pub default_provider: Option<String>,
@@ -865,16 +862,6 @@ pub fn open_plan(
         json!(parameters::sandbox_word(settings.sandbox_mode)),
     );
     let mut config = thread_config(spec, loopback, &context.switched_off)?;
-    if let Some(servers) = config.get_mut("mcp_servers").and_then(Json::as_object_mut) {
-        for name in &spec.mcp {
-            if context.native_mcp.contains(name)
-                && (name != orch_agent_contract::loopback::ORCH_SERVER
-                    || spec.settings.orch_tools.is_empty())
-            {
-                servers.remove(name);
-            }
-        }
-    }
     if let (Some(projects), Json::Object(members)) = (&context.projects, &mut config) {
         members.insert("projects".to_owned(), projects.clone());
     }
@@ -1309,10 +1296,7 @@ mod tests {
 
     fn spec(mode: SessionMode) -> SessionSpec {
         SessionSpec {
-            opening_id: orch_types::new_id(),
-            opening_command: None,
             settings: SessionSettings {
-                output_capture_bytes: 67_108_864,
                 native_model: None,
                 agent_id: id(1),
                 thread_id: id(2),

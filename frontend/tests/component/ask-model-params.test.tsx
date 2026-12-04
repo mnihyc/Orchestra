@@ -52,9 +52,6 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     fireEvent.click(screen.getByRole('button', { name: i18n.t('ask.model') }));
     const picker = await screen.findByRole('dialog', { name: i18n.t('ask.model') });
     const temperature = await within(picker).findByRole('spinbutton', { name: 'Temperature' });
-    expect(temperature).not.toBeVisible();
-    fireEvent.click(within(picker).getByText(i18n.t('providerOptions.title'), { exact: true }));
-    expect(temperature).toBeVisible();
     expect(temperature).toHaveAttribute('min', '0'); expect(temperature).toHaveAttribute('max', '1');
     expect(within(picker).queryByRole('textbox', { name: 'Wrong interface' })).not.toBeInTheDocument();
     expect(within(picker).queryByRole('combobox', { name: 'Effort' })).not.toBeInTheDocument();

@@ -176,7 +176,7 @@ where
         } else {
             return Err(refuse(
                 StatusCode::BAD_REQUEST,
-                &format!("the subprotocol {SUBPROTOCOL} is required"),
+                "the subprotocol orch-link.v1 is required",
             ));
         };
         response
@@ -356,9 +356,9 @@ impl TlsDialer {
             .and_then(|value| value.to_str().ok())
             == Some(protocol);
         if !agreed {
-            return Err(DialError::Upgrade(format!(
-                "the gateway does not speak {protocol}"
-            )));
+            return Err(DialError::Upgrade(
+                "the gateway does not speak orch-link.v1".to_owned(),
+            ));
         }
         Ok(connection_of(
             websocket,

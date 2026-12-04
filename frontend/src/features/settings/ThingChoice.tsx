@@ -28,7 +28,6 @@ import { Combobox } from '@/ui/Combobox';
 import { ErrorState } from '@/ui/ErrorState';
 import { IconButton } from '@/ui/IconButton';
 import { ResourcePicker } from '@/ui/ResourcePicker';
-import { Pagination } from '@/ui/Pagination';
 import { Select } from '@/ui/Select';
 
 /** The settings that name one thing, and the kind of thing each names. */
@@ -44,7 +43,7 @@ const missing = (error: unknown): boolean => error instanceof ApiError && [404, 
 const hidden = (error: unknown): boolean => error instanceof ApiError && [401, 403].includes(error.status);
 
 /** One environment or one agent profile, chosen by name. */
-export function ThingSettingChoice({ settingKey, value, label, onChange, onEdited, onClear, disabled = false, error, inheritance }: ValueControlProps & { settingKey: ThingSetting; onClear?: () => void }) {
+export function ThingSettingChoice({ settingKey, value, label, onChange, onEdited, disabled = false, error }: ValueControlProps & { settingKey: ThingSetting }) {
   const { t } = useTranslation();
   const kind = THING_SETTINGS[settingKey];
   const [open, setOpen] = useState(false);
@@ -59,13 +58,13 @@ export function ThingSettingChoice({ settingKey, value, label, onChange, onEdite
   const gone = selected !== '' && missing(chosen.error);
   const name = chosen.data === undefined ? undefined : chosen.data.name;
   return <div className="flex min-w-0 flex-col gap-2" data-thing-choice={kind}>
-    <ResourcePicker inheritance={inheritance} pickerKey={`settings.thing.${settingKey}`} label={label} hideLabel size="sm" value={selected} open={open && (!list.isError || inheritance !== undefined)} onOpenChange={setOpen}
+    <ResourcePicker pickerKey={`settings.thing.${settingKey}`} label={label} hideLabel size="sm" value={selected} open={open && !list.isError} onOpenChange={setOpen}
       valueLabel={selected === '' ? undefined : gone ? t('settingsEditors.thing.gone') : hidden(chosen.error) ? t('settings.compact.managed') : name ?? t(chosen.isError ? 'settings.resourceChoice.unavailable' : 'common.loading')}
       placeholder={open && list.isPending ? t('common.loading') : t('settings.resourceChoice.choose')} disabled={disabled} error={error} loading={list.isFetching}
-      options={list.isError ? [] : options} onValueChange={(next) => { onEdited?.(); onChange(next); }} />
+      options={options} onValueChange={(next) => { onEdited?.(); onChange(next); }} />
     {gone && <div className="flex flex-wrap items-center gap-2 text-sm text-text-muted">
       <span>{t('settingsEditors.thing.goneAbout', { kind: t(`settingsEditors.thing.kinds.${kind}`) })}</span>
-      {onClear !== undefined && <Button size="sm" variant="ghost" disabled={disabled} onClick={onClear}>{t('settingsEditors.thing.clear')}</Button>}
+      <Button size="sm" variant="ghost" disabled={disabled} onClick={() => { onEdited?.(); onChange(null); }}>{t('settingsEditors.thing.clear')}</Button>
     </div>}
     {list.isError && <ErrorState compact error={list.error} retrying={list.isRefetching} onRetry={() => { setOpen(false); void list.refetch(); }} />}
   </div>;
@@ -140,16 +139,14 @@ export function DocumentSetChoice({ value, label, onChange, onEdited, disabled =
     })}</ul>}
     <Combobox label={t('settingsEditors.thing.addDocument')} hideLabel query={typed} onQueryChange={setTyped} minChars={1} disabled={disabled} error={error}
       placeholder={t('settingsEditors.thing.searchDocuments')} loading={search.isFetching} empty={t('ui.combobox.empty')}
-      footer={settled === '' || disabled ? undefined : <Pagination hasMore={search.hasNextPage} loading={search.isFetchingNextPage}
-        error={search.isFetchNextPageError ? search.error : undefined} onMore={() => void search.fetchNextPage({ cancelRefetch: false })} />}
       groups={[{ id: 'documents', label: '', options: found.map((row) => ({ value: row.id, label: row.name ?? '', text: row.name ?? '' })) }]}
       onSelect={(option) => { setTyped(''); write([...ids, option.value]); }} />
-    {search.isError && !search.isFetchNextPageError && <ErrorState compact error={search.error} retrying={search.isRefetching} onRetry={() => void search.refetch()} />}
+    {search.isError && <ErrorState compact error={search.error} retrying={search.isRefetching} onRetry={() => void search.refetch()} />}
   </div>;
 }
 
 /** The environment or the agent profile a setting names, as the thing's chip with its name. */
-export function ThingName({ settingKey, value, plain = false }: { settingKey: ThingSetting; value: unknown; plain?: boolean }) {
+export function ThingName({ settingKey, value }: { settingKey: ThingSetting; value: unknown }) {
   const { t } = useTranslation();
   const kind = THING_SETTINGS[settingKey];
   const id = typeof value === 'string' ? value : '';
@@ -159,8 +156,8 @@ export function ThingName({ settingKey, value, plain = false }: { settingKey: Th
   if (id === '') return <span>{t('settings.compact.none')}</span>;
   if (missing(read.error)) return <span>{t('settingsEditors.thing.gone')}</span>;
   if (hidden(read.error)) return <span>{t('settings.compact.managed')}</span>;
-  if (environment.data !== undefined && kind === 'environment') return plain ? <span>{environment.data.name}</span> : <ResourceChip subject={{ kind: 'environment', environment: environment.data }} hint={false} />;
-  if (agent.data !== undefined && kind === 'agent') return plain ? <span>{agent.data.name}</span> : <ResourceChip subject={{ kind: 'agent', agent: agent.data }} hint={false} />;
+  if (environment.data !== undefined && kind === 'environment') return <ResourceChip subject={{ kind: 'environment', environment: environment.data }} hint={false} />;
+  if (agent.data !== undefined && kind === 'agent') return <ResourceChip subject={{ kind: 'agent', agent: agent.data }} hint={false} />;
   return <span>{t(read.isError ? 'settings.resourceChoice.unavailable' : 'common.loading')}</span>;
 }
 

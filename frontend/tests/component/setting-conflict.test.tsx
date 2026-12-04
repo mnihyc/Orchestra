@@ -20,8 +20,8 @@ vi.mock('@/api/threads', async (importOriginal) => ({
   parametersQuery: (id: string) => ({ queryKey: ['thread-parameters', id], queryFn: () => Promise.resolve(server.parameters), staleTime: Infinity }),
   setThreadSetting: (id: string, key: string, body: NodeSettingSetBody) => server.write(id, key, body),
 }));
-vi.mock('@/realtime/live', async (loadOriginal) => ({ ...await loadOriginal<object>(), refreshThread: vi.fn() }));
-vi.mock('@/features/help/open', async (loadOriginal) => ({ ...await loadOriginal<object>(), useHelpOpener: () => vi.fn() }));
+vi.mock('@/realtime/live', () => ({ refreshThread: vi.fn() }));
+vi.mock('@/features/help/open', () => ({ useHelpOpener: () => vi.fn() }));
 
 const row = (key: string, value: unknown, revision: number): ResolvedSetting => ({ key, value, own: revision === 0 ? null : { value, revision, locked: false }, source: { scope: 'thread', node: null }, locked_by: null, writable: true, parts: [] });
 const options = ['alpha', 'bravo'].map((model_name) => ({ ...MODEL_ESTIMATE, model_name, display_name: model_name === 'alpha' ? 'Alpha' : 'Bravo', allowed: true, reason: null, parameters: {} }));

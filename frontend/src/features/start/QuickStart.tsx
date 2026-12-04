@@ -8,7 +8,6 @@
  * the default; typing is never held back, only the sending, and nothing is made until it can be sent. What was typed
  * stays where a step failed, with what was made so far said.
  */
-import { useSetupChoiceFacts } from './SetupChoiceFacts';
 import { Send } from 'lucide-react';
 import { type KeyboardEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,7 +17,7 @@ import type { Project, Topic } from '@/generated/api-types';
 import { canCreateIn } from '@/lib/permissions';
 import { isComposing } from '@/lib/shortcuts';
 import { Button } from '@/ui/Button';
-import { EnvironmentAccessChoice } from '@/features/access/GeneralAccess';
+import { Checkbox } from '@/ui/Checkbox';
 import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
 import { InlineAlert } from '@/ui/InlineAlert';
 import { Skeleton } from '@/ui/Skeleton';
@@ -55,9 +54,8 @@ function Composer({ node }: { node: Topic | Project }) {
   const [picks, setPicks] = useState<Picks>(NO_PICKS);
   const [keepChosen, setKeepChosen] = useState<string | null | undefined>(undefined);
   const [changing, setChanging] = useState(false);
-  const { setupObservation, options, resolved, loading, failed, refreshing, retry } = useStartOptions(node.id, picks, QUICK_SETUP, true, undefined,
-    node.kind === 'topic' ? node.default_environment_id : undefined, true);
-  const setupFacts = useSetupChoiceFacts(options, resolved, setupObservation);
+  const { options, resolved, loading, failed, refreshing, retry } = useStartOptions(node.id, picks, QUICK_SETUP, true, undefined,
+    node.kind === 'topic' ? node.default_environment_id : undefined);
   const viewers = useViewerDefault(node.id, options);
   // This same options failure is already rendered once beneath the composer.
   const agentAccess = useOfferedAgentAccess({ at: node.id, offer: options?.agent_access, pending: loading || refreshing, retry });
@@ -102,8 +100,7 @@ function Composer({ node }: { node: Topic | Project }) {
   const why = ready ? null : loading || refreshing || checkingScopes ? t('start.quick.checking') : failed !== null ? t('start.quick.failed') : !viewers.ready ? t('startImplicit.checkingViewerDefault') : resolved?.missing[0] !== undefined ? t('start.quick.missingWhy') : null;
   const kindKey = node.kind === 'topic' ? 'topic' : 'project';
   return (
-    // The starter stands beside the place's content: the place is shown while its choices are still being checked.
-    <section aria-label={t(`start.quick.label.${kindKey}`)} className="flex flex-col gap-2" data-quick-start data-after-content>
+    <section aria-label={t(`start.quick.label.${kindKey}`)} className="flex flex-col gap-2" data-quick-start>
       <form
         className="flex items-end gap-2"
         onSubmit={(event) => {
@@ -139,7 +136,7 @@ function Composer({ node }: { node: Topic | Project }) {
       ) : (
         <>
           <p className="flex min-h-(--control-sm) flex-wrap items-center gap-x-2 text-sm text-text-muted" data-runs-on>
-            <span aria-live="polite" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">{make.pending && make.step !== null ? t(`start.making.${make.step}`) : <StartValues resolved={resolved} facts={setupFacts} />}</span>
+            <span aria-live="polite" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">{make.pending && make.step !== null ? t(`start.making.${make.step}`) : <StartValues resolved={resolved} />}</span>
             {refreshing && <span role="status">{t('start.quick.checking')}</span>}
             <Button size="sm" variant="ghost" disabled={make.pending} onClick={() => setChanging(true)}>
               {t('start.quick.change')}
@@ -154,7 +151,7 @@ function Composer({ node }: { node: Topic | Project }) {
       {options !== null && resolved !== null && <NewAudienceSummary place={node.kind === 'project' ? t('places.project.newTopic') : place.name}
         summary={resolved.environment?.environment.placement === 'connected' ? options.access.connected : options.access.managed}
          />}
-      {options !== null && resolved !== null && viewers.value !== undefined && <EnvironmentAccessChoice
+      {options !== null && resolved !== null && viewers.value !== undefined && <Checkbox label={t('access.general.letIn')}
         checked={viewers.value} onCheckedChange={viewers.onChange} disabled={make.pending}
         tooltip={make.pending ? make.step===null?t('start.why.checking'):t(`start.making.${make.step}`) : viewers.tooltip} />}
       <CreationAgentAccess access={agentAccess} disabled={make.pending} />

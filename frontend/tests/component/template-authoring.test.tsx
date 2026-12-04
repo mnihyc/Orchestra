@@ -13,7 +13,7 @@ import { hostTemplateSchema, templateSchema } from '../doubles/template-specs';
 import { show } from './support';
 
 const { openGuide } = vi.hoisted(() => ({ openGuide: vi.fn() }));
-vi.mock('@/features/help/open', async (loadOriginal) => ({ ...await loadOriginal<object>(), useHelpOpener: () => openGuide }));
+vi.mock('@/features/help/open', () => ({ useHelpOpener: () => openGuide }));
 vi.mock('@/api/resources', async (original) => ({ ...await original<object>(), checkTemplate: vi.fn() }));
 vi.mock('@/ui/CodeView', () => ({ CodeView: ({ text, label, onChange }: { text: string; label: string; onChange?: (text: string) => void }) => <textarea aria-label={label} value={text} onChange={(event) => onChange?.(event.target.value)} /> }));
 

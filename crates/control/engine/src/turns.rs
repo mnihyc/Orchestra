@@ -64,68 +64,15 @@ use std::time::Duration;
 
 mod end_work;
 mod offline;
-mod pool_uses;
-mod start_wait;
 mod stops;
 
 pub use stops::Stopped;
-
-pub(crate) async fn native_image_policy(
-    conn: &mut orch_db::Conn,
-    thread: Id,
-) -> Result<
-    (
-        i64,
-        Option<orch_api_contract::settings::SettingSource>,
-        Json,
-    ),
-    EngineError,
-> {
-    let view = orch_settings::resolve(
-        conn,
-        orch_settings::Place::Node(thread),
-        orch_settings_contract::registry::keys::FILES_NATIVE_IMAGE_BYTES,
-    )
-    .await?;
-    let bytes = view
-        .value()
-        .and_then(Json::as_i64)
-        .ok_or_else(|| EngineError::unreadable("the native image size has no resolved value"))?;
-    let scope = view.resolved.source.scope;
-    let origin = serde_json::json!({"scope":scope,"node":view.resolved.source.node});
-    let source = match scope {
-        orch_settings_contract::provenance::SourceScope::Default => {
-            Some(orch_api_contract::settings::SettingScope::Default)
-        }
-        orch_settings_contract::provenance::SourceScope::System => {
-            Some(orch_api_contract::settings::SettingScope::System)
-        }
-        _ => None,
-    }
-    .map(|scope| orch_api_contract::settings::SettingSource { scope, node: None });
-    Ok((bytes, source, origin))
-}
-
-/// Private setting identity remains captured; the typed public receipt serves only safe references.
-pub(crate) fn capture_image_origin(receipt: Option<Json>, origin: &Json) -> Option<Json> {
-    receipt.map(|mut receipt| {
-        if let Some(images) = receipt.as_array_mut() {
-            for image in images {
-                image["source_record"] = origin.clone();
-            }
-        }
-        receipt
-    })
-}
 
 type TurnText = (instructions::InputText, Vec<ModelBlock>);
 
 /// This exact cause belongs to retained terminal follow-up, not to a person's Stop
 /// or another failure. Successful follow-up may clear only this cause.
 pub(crate) const END_FOLLOWUP_FAILED: &str = "The last turn ended, but its usage and notifications could not be saved. Check the agent profile or storage.";
-
-/// The step of a starting thread whose turn's start was handed to the harness: it waits for the agent to begin.
-const TURN_STEP: &str = "turn";
 
 /// How many turns an input is given to start: it goes back to waiting once
 /// after a start that failed for a reason that may pass, and stays failed
@@ -147,8 +94,7 @@ pub(crate) const SESSION_ATTEMPTS: u32 = SESSION_REPAIRS + 1;
 pub enum InputAfter {
     /// It was taken (or was never in doubt): it stays as it is.
     Keep,
-    /// It was interrupted before delivery and returns without spending a failed-start attempt; where a
-    /// person's Stop holds the queue it waits under that hold until somebody resumes it.
+    /// It was interrupted before delivery and returns without spending a failed-start attempt.
     Return,
     /// It waits again where it stood, if the failure may be retried and it has
     /// not failed twice; otherwise it stays failed.
@@ -256,111 +202,7 @@ fn item_status(state: &str) -> &'static str {
     }
 }
 
-struct SessionOpenObservation {
-    skill_opening: Id,
-    reason: Option<SessionReopenReason>,
-    verified_resume: bool,
-    publish_resume: bool,
-}
-
 impl Engine {
-    /// A deterministic storage refusal ends only the affected work, retaining a safe visible reason.
-    pub(crate) async fn fail_storage_work(
-        &self,
-        thread_id: Id,
-        code: &str,
-    ) -> Result<(), EngineError> {
-        let mut tx = self.inner.db.begin().await?;
-        let Some(thread) = threads::lock(&mut tx, thread_id).await? else {
-            return Ok(());
-        };
-        let Some(turn_id) = thread.current_turn_id else {
-            if let Some(input) = threads::pending_inputs(&mut tx, thread_id)
-                .await?
-                .into_iter()
-                .find(|input| !input.is_held())
-            {
-                let mut unit = Unit::new(&mut tx, self.inner.clock.now());
-                let seq = unit.stamp(thread_id).await?;
-                threads::change_input(
-                    unit.conn,
-                    input.id,
-                    &[input_state::PENDING],
-                    &InputChange {
-                        state: input_state::FAILED,
-                        detail: Some("start_failed"),
-                        ..InputChange::default()
-                    },
-                    seq,
-                )
-                .await?;
-                if let Some(segment) = thread.current_segment_id {
-                    ingest::add_error_item(
-                        &mut unit,
-                        thread_id,
-                        segment,
-                        None,
-                        "storage.data",
-                        "The input could not be stored.",
-                        false,
-                    )
-                    .await?;
-                    let item:Option<Id>=sqlx::query_scalar("SELECT id FROM items WHERE thread_id=$1 AND kind='error' AND payload->>'code'='storage.data' AND seq_created>$2 ORDER BY seq_created DESC LIMIT 1")
-                        .bind(thread_id).bind(seq).fetch_optional(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
-                    if let Some(item) = item
-                        && let Some(item) = threads::item(unit.conn, item).await?
-                    {
-                        self.record_item_storage_gap(&mut unit, &item, code, None)
-                            .await?;
-                    }
-                }
-                unit.wake(thread_id);
-                let finished = unit.finish().await?;
-                self.commit(tx, finished).await?;
-            }
-            return Ok(());
-        };
-        let Some(turn) = threads::turn(&mut tx, turn_id).await? else {
-            return Ok(());
-        };
-        let mut unit = Unit::new(&mut tx, self.inner.clock.now());
-        ingest::add_error_item(
-            &mut unit,
-            thread_id,
-            turn.segment_id,
-            Some(turn.id),
-            "storage.data",
-            "The output could not be stored.",
-            false,
-        )
-        .await?;
-        let item=sqlx::query_scalar::<_,Id>("SELECT id FROM items WHERE thread_id=$1 AND turn_id=$2 AND kind='error' ORDER BY seq_created DESC LIMIT 1")
-            .bind(thread_id).bind(turn_id).fetch_one(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
-        if let Some(item) = threads::item(unit.conn, item).await? {
-            self.record_item_storage_gap(&mut unit, &item, code, None)
-                .await?;
-        }
-        self.end_turn(
-            &mut unit,
-            &thread,
-            &turn,
-            TurnEnd {
-                state: turn_state::FAILED,
-                error: Some(error_json(
-                    "storage.data",
-                    "The output could not be stored.",
-                    false,
-                )),
-                input: InputAfter::Retry { retryable: false },
-                then_block: None,
-            },
-        )
-        .await?;
-        unit.wake(thread_id);
-        let finished = unit.finish().await?;
-        self.commit(tx, finished).await?;
-        Ok(())
-    }
     /// Commits a transaction and takes up the follow-up work it asked for.
     pub(crate) async fn commit(
         &self,
@@ -538,7 +380,6 @@ impl Engine {
         // Earlier cleanup can stamp queue markers and approvals. Publish the
         // thread row after those changes so readers see the whole end.
         let seq = unit.stamp(thread_id).await?;
-        self.retire_unit_turn(unit, thread, turn, seq).await?;
         threads::set_current(
             &mut *unit.conn,
             thread_id,
@@ -668,20 +509,13 @@ impl Engine {
     /// the session, then `turn.start`. Every step looks at the database
     /// again first, so it is safe to call at any time and from any process;
     /// it returns when the turn has been handed to the harness, or has failed.
-    pub(crate) async fn drive_start(&self, thread_id: Id) -> Result<(), EngineError> {
-        crate::summaries::with_program_source_checks(|| self.drive_start_in_scope(thread_id)).await
-    }
-
     // A repair raises `repairs` and continues the outer `'driving` loop, which starts a new range from it.
     #[allow(
         clippy::mut_range_bound,
         reason = "the outer driving loop rebuilds the range after a state change"
     )]
-    async fn drive_start_in_scope(&self, thread_id: Id) -> Result<(), EngineError> {
+    pub(crate) async fn drive_start(&self, thread_id: Id) -> Result<(), EngineError> {
         let mut repairs: u32 = 0;
-        // Set once the open session refused the turn's new model connection: the session is then opened
-        // again for this turn, as for a first turn, instead of being given the connection in place.
-        let mut renewing = false;
         'driving: loop {
             if self.is_stopped() {
                 return Ok(());
@@ -710,13 +544,7 @@ impl Engine {
                 }
                 StartLoad::Ready(snap) => *snap,
             };
-            if !self.program_context_released_for_start(&snap).await? {
-                return Ok(());
-            }
-            let frozen = self.frozen_program_input(&snap).await?;
-            if frozen.is_none() {
-                self.scope_agent_history_notices(&mut snap).await?;
-            }
+            self.scope_agent_history_notices(&mut snap).await?;
             let own_side_recovery = self.agent_history_side_recipient(&snap).await?;
             if snap.segment.native_session_ref.is_some()
                 && self.agent_history_was_removed(snap.segment.id).await?
@@ -746,13 +574,12 @@ impl Engine {
                 if snap.turn.interrupted_by.is_some() {
                     return Ok(());
                 }
-                let captured_wait =
-                    start_wait::Receipt::of(&snap.turn, ids::turn_start(snap.turn.id, attempt))?;
                 // Admission and link adoption are separate commits. A process
                 // can stop between them while the machine link stays up.
                 if info.stage == Stage::Queued {
-                    let due = captured_wait
-                        .due(orch_api_contract::threads::ThreadStartWaitStage::Acceptance);
+                    let due = info.issued_at
+                        + chrono::Duration::from_std(self.inner.config.start_timeout)
+                            .unwrap_or_else(|_| chrono::Duration::zero());
                     if self.inner.clock.now() >= due {
                         self.inner
                             .commands
@@ -779,7 +606,10 @@ impl Engine {
                 let outcome = match info.outcome {
                     Some(outcome) => outcome,
                     None => {
-                        let left = captured_wait.remaining(self.inner.clock.now());
+                        let due = info.issued_at
+                            + chrono::Duration::from_std(self.inner.config.start_timeout)
+                                .unwrap_or_else(|_| chrono::Duration::zero());
+                        let left = (due - self.inner.clock.now()).to_std().unwrap_or_default();
                         match tokio::time::timeout(
                             left,
                             self.inner
@@ -815,34 +645,17 @@ impl Engine {
                     self.forget_notices_said(&snap).await;
                     self.forget_cut_said(&snap).await;
                     let now = self.inner.clock.now();
-                    let hearing = self.still_hearing_start(
-                        snap.key.machine,
-                        thread_id,
-                        snap.segment.id,
-                        &captured_wait,
-                        now,
-                    );
-                    if now
-                        >= captured_wait
-                            .due(orch_api_contract::threads::ThreadStartWaitStage::Start)
-                        && !hearing
+                    if now >= self.started_due(info.issued_at)
+                        && !self.still_hearing_start(
+                            snap.key.machine,
+                            thread_id,
+                            snap.segment.id,
+                            info.issued_at,
+                            now,
+                        )
                     {
                         return self.fail_start_as(&snap, never_began()).await;
                     }
-                    self.observe_start_wait(
-                        &snap,
-                        ids::turn_start(snap.turn.id, attempt),
-                        if hearing
-                            && now
-                                >= captured_wait
-                                    .due(orch_api_contract::threads::ThreadStartWaitStage::Start)
-                        {
-                            orch_api_contract::threads::ThreadStartWaitStage::Events
-                        } else {
-                            orch_api_contract::threads::ThreadStartWaitStage::Start
-                        },
-                    )
-                    .await?;
                     return Ok(());
                 }
                 if matches!(&outcome, Outcome::Failed(_)) && snap.input.native_action.is_some() {
@@ -878,9 +691,7 @@ impl Engine {
                 }
             }
             // The directory the thread works in, where it is not made yet.
-            if frozen.is_none() {
-                self.make_thread_directory(&snap).await?;
-            }
+            self.make_thread_directory(&snap).await?;
             // The harness process.
             if !self.harness_is_online(snap.key).await? {
                 self.set_step(thread_id, "harness").await?;
@@ -942,14 +753,10 @@ impl Engine {
                     .and_then(|wake| wake.native_wake);
             // The skills the thread is given now. A program takes its skills when its session opens, so a change
             // reaches the thread by opening its session anew before this turn.
-            let mut skills = if frozen.is_some() {
-                Default::default()
-            } else {
-                self.skills_for_thread(thread_id).await?
-            };
-            let skills_supported = snap.descriptor.capabilities.skills
-                != orch_agent_contract::descriptor::SkillsSupport::None;
-            if !skills_supported {
+            let mut skills = self.skills_for_thread(thread_id).await?;
+            if snap.descriptor.capabilities.skills
+                == orch_agent_contract::descriptor::SkillsSupport::None
+            {
                 // A program that takes no skills is given none, and its screens say so.
                 skills.skills.clear();
             }
@@ -963,51 +770,13 @@ impl Engine {
                 None,
             )
             .await?;
-            // Stored acknowledgements support comparisons, while native reuse is still verified.
-            self.restore_setup_hints(&snap).await?;
-            let (configuration_known, mut configuration_changed, mut pending_kinds) = {
+            // A server that started again knows the session of this segment from what was kept of its opening.
+            self.restore_session_hints(&snap).await?;
+            let (configuration_known, mut configuration_changed) = {
                 let sessions = lock(&self.inner.sessions);
-                use orch_api_contract::threads::SessionConfigurationKind as Kind;
-                let known = sessions.configuration_known(snap.segment.id);
-                let pending = known.then(|| {
-                    [
-                        (
-                            Kind::Configuration,
-                            sessions.configuration_changed(snap.segment.id, &configuration),
-                        ),
-                        (
-                            Kind::Instructions,
-                            sessions
-                                .instructions_changed(snap.segment.id, &snap.instructions().text),
-                        ),
-                        (
-                            Kind::Limits,
-                            sessions.subagent_limits_changed(
-                                snap.segment.id,
-                                snap.settings.subagent_limits,
-                            ),
-                        ),
-                        (
-                            Kind::Mcp,
-                            sessions.mcp_changed(snap.segment.id, mcp_revision),
-                        ),
-                        (
-                            Kind::Tools,
-                            sessions.orch_tools_changed(snap.segment.id, orch_tools_revision),
-                        ),
-                        (
-                            Kind::Skills,
-                            sessions.skills_changed(snap.segment.id, &skills_fingerprint),
-                        ),
-                    ]
-                    .into_iter()
-                    .filter_map(|(kind, changed)| changed.then_some(kind))
-                    .collect()
-                });
                 (
-                    known,
+                    sessions.configuration_known(snap.segment.id),
                     sessions.configuration_changed(snap.segment.id, &configuration),
-                    pending,
                 )
             };
             if background_running && !configuration_known {
@@ -1022,20 +791,7 @@ impl Engine {
                 configuration_changed = accepted.as_ref().is_some_and(|accepted| {
                     Some(accepted) != serde_json::to_value(&configuration).ok().as_ref()
                 });
-                if accepted.is_some() {
-                    pending_kinds = Some(if configuration_changed {
-                        vec![orch_api_contract::threads::SessionConfigurationKind::Configuration]
-                    } else {
-                        Vec::new()
-                    });
-                }
             }
-            self.record_configuration_pending(
-                &snap,
-                pending_kinds,
-                background_running || native_wake.is_some(),
-            )
-            .await?;
             if background_running && native_wake.is_none() && configuration_changed {
                 self.defer_background_refresh(&snap).await?;
                 return Ok(());
@@ -1051,8 +807,6 @@ impl Engine {
                     Some(SessionReopenReason::SideHistory)
                 } else if !sessions.is_open(snap.segment.id, snap.key) {
                     Some(SessionReopenReason::Unknown)
-                } else if frozen.is_some() {
-                    None
                 } else if sessions.instructions_changed(snap.segment.id, &snap.instructions().text)
                 {
                     Some(SessionReopenReason::Instructions)
@@ -1079,9 +833,16 @@ impl Engine {
                     None
                 }
             };
-            let open = !background_running
-                && native_wake.is_none()
-                && (first || reason.is_some() || renewing);
+            let open = !background_running && native_wake.is_none() && (first || reason.is_some());
+            // A program that opens its session at every turn by its own declaration (it reads the directory's files
+            // then) is not told at every turn: that is how it works, not something that happened to this thread.
+            if open
+                && !first
+                && let Some(reason) = reason
+                && reason != SessionReopenReason::ProgramReloads
+            {
+                self.note_session_reopened(&snap, reason).await?;
+            }
             if open {
                 self.set_step(thread_id, "session").await?;
                 // A session that exists already (a person began it by hand) is opened as one that was adopted
@@ -1120,12 +881,8 @@ impl Engine {
                     Err(error) => return Err(error),
                 };
                 let mut body = sessions::session_open_body_importing(&snap, mode, &import)?;
-                if let Some(frozen) = &frozen {
-                    self.prepare_program_body(&snap, &mut body, frozen).await?;
-                } else {
-                    body.mcp = self.mcp_for_session(snap.environment.id, thread_id).await?;
-                    body.skills = crate::skills::session_open_skills(&skills);
-                }
+                body.mcp = self.mcp_for_session(snap.environment.id, thread_id).await?;
+                body.skills = crate::skills::session_open_skills(&skills);
                 body.raw_after = orch_db::queries::raw_events::last_number(
                     &mut *self.inner.db.acquire().await?,
                     snap.segment.id,
@@ -1133,7 +890,6 @@ impl Engine {
                 .await?;
                 if snap.descriptor.capabilities.instruction_root_marker
                     && body.exec.executor.is_none()
-                    && frozen.is_none()
                 {
                     let marker = Outgoing::new(
                         ids::instruction_root(snap.turn.id, repairs),
@@ -1142,7 +898,6 @@ impl Engine {
                         })?,
                         SerialKey::Environment(snap.environment.id),
                         &FsMkdir {
-                            access: orch_link_contract::commands::FsAccess::roots(),
                             environment_id: snap.environment.id,
                             path: orch_agent_contract::session::INSTRUCTION_ROOT_MARKER.to_owned(),
                         },
@@ -1181,11 +936,6 @@ impl Engine {
                     )
                 };
                 // What the session is opened with is kept before it is sent; nothing is sent where it cannot be.
-                let (instructions, tools) = if frozen.is_some() {
-                    (Vec::new(), Vec::new())
-                } else {
-                    (snap.instruction_blocks(), snap.tool_blocks())
-                };
                 let record = self
                     .record_model_input(
                         &Delivery {
@@ -1196,7 +946,7 @@ impl Engine {
                             purpose: "session",
                             reference: &opening.to_string(),
                         },
-                        &instructions,
+                        &snap.instruction_blocks(),
                     )
                     .await?;
                 let tool_record = self
@@ -1209,59 +959,26 @@ impl Engine {
                             purpose: "tool",
                             reference: &format!("{opening}/tools"),
                         },
-                        &tools,
+                        &snap.tool_blocks(),
                     )
                     .await?;
                 let command = {
-                    let mut tx = self.inner.db.begin().await?;
-                    let (command, finished) = {
-                        let mut unit = Unit::new(&mut tx, self.inner.clock.now());
-                        if threads::lock(unit.conn, thread_id).await?.is_none() {
-                            return Err(EngineError::unreadable("the thread no longer exists"));
-                        }
-                        let prepared = crate::skills::outcomes::prepare(
-                            unit.conn,
-                            crate::skills::outcomes::Opening {
-                                revision: opening,
-                                thread: thread_id,
-                                segment: snap.segment.id,
-                                at: self.inner.clock.now(),
-                                supported: skills_supported,
-                                skills: &skills,
-                            },
-                        )
-                        .await?;
-                        let command = crate::commands::session_open(
-                            unit.conn,
-                            opening,
-                            snap.key.machine,
-                            &body,
-                            snap.segment
-                                .native_session_ref
-                                .as_ref()
-                                .filter(|_| frozen.is_none())
-                                .map(|native| orch_agent_contract::history::NativePrefixSource {
-                                    thread_id,
-                                    segment_id: snap.segment.id,
-                                    native_session_ref: native.clone(),
-                                }),
-                        )
-                        .await?;
-                        if prepared {
-                            let seq = unit.stamp(thread_id).await?;
-                            sqlx::query("UPDATE segments SET seq_updated=$2 WHERE id=$1")
-                                .bind(snap.segment.id)
-                                .bind(seq)
-                                .execute(&mut *unit.conn)
-                                .await
-                                .map_err(orch_db::DbError::from)?;
-                        }
-                        (command, unit.finish().await?)
-                    };
-                    self.commit(tx, finished).await?;
-                    command
+                    let mut conn = self.inner.db.acquire().await?;
+                    crate::commands::session_open(
+                        &mut conn,
+                        opening,
+                        snap.key.machine,
+                        &body,
+                        snap.segment.native_session_ref.as_ref().map(|native| {
+                            orch_agent_contract::history::NativePrefixSource {
+                                thread_id,
+                                segment_id: snap.segment.id,
+                                native_session_ref: native.clone(),
+                            }
+                        }),
+                    )
+                    .await?
                 };
-                let command = command.with_session_offer(snap.orch_tools_offer.clone());
                 let command = match if recovering_history {
                     if own_side_recovery {
                         self.admit_agent_history_side(&snap, command).await
@@ -1303,16 +1020,6 @@ impl Engine {
                 match outcome {
                     Outcome::Succeeded(result) => {
                         let result: SessionOpenResult = serde_json::from_value(result)?;
-                        if mode == SessionMode::Resume && !recovering_history && !result.resumed {
-                            // A fresh conversation confirms the same missing-session repair as a refused input.
-                            repairs = repairs.max(1);
-                            let closed = self.close_missing_agent_history(&snap).await?;
-                            if !matches!(closed, Outcome::Succeeded(_)) {
-                                return self.fail_start(&snap, &closed).await;
-                            }
-                            self.lose_segment(&snap).await?;
-                            continue;
-                        }
                         // What an adopted session held before was read from its harness when it was adopted and is
                         // on the thread already, from the session before Orch: nothing is asked of it again here.
                         self.record_session_open(
@@ -1320,25 +1027,10 @@ impl Engine {
                             &result.native_session_ref,
                             &result.instruction_sources,
                             result.approval_reviewer.as_ref(),
-                            frozen.is_some(),
-                            SessionOpenObservation {
-                                skill_opening: opening,
-                                reason: reason.filter(|reason| {
-                                    !first && *reason != SessionReopenReason::ProgramReloads
-                                }),
-                                verified_resume: mode == SessionMode::Resume
-                                    && result.resumed
-                                    && !recovering_history,
-                                // A session opened again only to take the turn's new model connection, which
-                                // it refused in place, is the same conversation and nothing a person changed:
-                                // like a program that reloads at every turn, the thread does not say so.
-                                publish_resume: !renewing
-                                    && (first
-                                        || reason != Some(SessionReopenReason::ProgramReloads)),
-                            },
                         )
                         .await?;
-                        // The acknowledged setup stays available after restart without asserting native presence.
+                        // What the opening was asked is kept with the segment: a server that starts again reads it back
+                        // and does not ask for the session again while the harness still holds it.
                         let hints = crate::harnesses::SessionHints::of(
                             thread_id,
                             snap.key,
@@ -1348,22 +1040,10 @@ impl Engine {
                             orch_tools_revision,
                             skills_fingerprint,
                         );
-                        let accepted_offer = self
-                            .inner
-                            .commands
-                            .retained_session_offer(command.id)
-                            .await?
-                            .map(|mut offer| {
-                                offer.summary.accepted_at = self.inner.clock.time();
-                                offer
-                            });
-                        self.record_configuration_accepted(
-                            &snap,
-                            &accepted_configuration,
-                            &hints,
-                            accepted_offer.as_ref(),
-                        )
-                        .await?;
+                        sqlx::query("UPDATE segments SET background_wake=$2,session_configuration=$3,session_hints=$4 WHERE id=$1")
+                            .bind(snap.segment.id).bind(accepted_configuration.background_wake).bind(serde_json::to_value(&accepted_configuration)?)
+                            .bind(serde_json::to_value(hints)?)
+                            .execute(&mut *self.db().acquire().await?).await.map_err(orch_db::DbError::from)?;
                         let mut sessions = lock(&self.inner.sessions);
                         sessions.mcp_requested(snap.segment.id, mcp_revision);
                         sessions.orch_tools_requested(snap.segment.id, orch_tools_revision);
@@ -1372,11 +1052,10 @@ impl Engine {
                     }
                     Outcome::Failed(ref failure)
                         if failure.known() == Some(ErrorCode::SessionNotFound)
-                            && matches!(mode, SessionMode::Resume | SessionMode::Adopt) =>
+                            && matches!(mode, SessionMode::Resume | SessionMode::Adopt)
+                            && repairs < SESSION_REPAIRS =>
                     {
-                        // A refused input and this confirmation share one repair. The replacement
-                        // still uses the next input attempt rather than spending another slot here.
-                        repairs = repairs.max(1);
+                        repairs += 1;
                         let closed = self.close_missing_agent_history(&snap).await?;
                         if !matches!(closed, Outcome::Succeeded(_)) {
                             return self.fail_start(&snap, &closed).await;
@@ -1444,85 +1123,43 @@ impl Engine {
                     SerialKey::Thread(thread_id),
                     &body,
                 )?;
-                // Giving the open session the connection in place only saves an opening. Where that ends
-                // without the program's answer, for any reason but the engine stopping or its database being
-                // down (the link could not admit it, for one because the session it knew was closed or
-                // changed since), it is taken as a refusal: the session is opened again, and the same is not
-                // asked again without end.
-                let outcome = match self.inner.commands.observe(command).await {
-                    Ok(outcome) => outcome,
-                    Err(
-                        error @ (crate::commands::CommandsError::Stopping
-                        | crate::commands::CommandsError::Database(_)),
-                    ) => return Err(error.into()),
-                    Err(error) => Outcome::Failed(orch_link_contract::commands::CommandError::new(
-                        ErrorCode::Conflict,
-                        format!(
-                            "the open session could not be given the new model connection: {error}"
-                        ),
-                    )),
-                };
+                let outcome = self.inner.commands.observe(command).await?;
                 if !matches!(outcome, Outcome::Succeeded(_)) {
-                    // The program kept the session but did not take this turn's model connection in place.
-                    // Where nothing holds the session (no background work, no native wake), the turn opens
-                    // it again with the connection, as a first turn does; otherwise, or where that was
-                    // tried already, the start fails with the program's own words.
-                    if !renewing && !background_running && native_wake.is_none() {
-                        tracing::warn!(thread = %thread_id, turn = %snap.turn.id, refusal = ?outcome, "the open session did not take the turn's model connection; it is opened again");
-                        renewing = true;
-                        continue 'driving;
-                    }
                     return self.fail_start(&snap, &outcome).await;
                 }
             }
             if !self.revalidate_native_start(&snap, false).await? {
                 return Ok(());
             }
+            // The files of the input, written into the thread's directory before the turn begins.
+            let Some(placement) = self.deliver_input_files(&snap).await? else {
+                return Ok(());
+            };
+            // Copies have now been verified in this environment; their first-reading index can
+            // accompany this very first input rather than waiting until the following turn.
+            snap.material = {
+                let mut conn = self.inner.db.acquire().await?;
+                self.topic_material(&mut conn, thread_id).await?
+            };
             // The turn. A plan is never worked as ordinary work: a program that lost plan mode since the
             // message was taken fails the turn instead, and the message can be sent again without it.
             if snap.turn.plan && !snap.descriptor.capabilities.plan_mode {
                 return self.fail_start_as(&snap, no_plan_mode()).await;
             }
-            // The step `turn` is said by the transaction that admits the turn's start (`admit_turn_start`).
-            let (text, blocks) = if let Some(frozen) = &frozen {
-                let text = frozen.text.clone();
-                let blocks = vec![ModelBlock::new(
-                    "input",
-                    "input",
-                    frozen.recorded.clone().unwrap_or_else(|| text.text.clone()),
-                )];
-                (text, blocks)
-            } else {
-                let Some(placement) = self.deliver_input_files(&snap).await? else {
-                    return Ok(());
-                };
-                // Copies have now been verified in this environment; their first-reading index can
-                // accompany this very first input rather than waiting until the following turn.
-                snap.material = {
-                    let mut conn = self.inner.db.acquire().await?;
-                    self.topic_material(&mut conn, thread_id).await?
-                };
-                // The turn records the skill versions its session accepted: a reused session supplies
-                // the versions it was opened with, whatever the settings ask for now.
-                orch_db::queries::session_skills::record_turn(
-                    &mut *self.db().acquire().await?,
-                    snap.turn.id,
-                    snap.segment.id,
-                )
-                .await?;
-                self.scope_agent_history_notices(&mut snap).await?;
-                threads::notices::pin_delivery(
-                    &mut *self.db().acquire().await?,
-                    snap.thread.node_id,
-                    snap.turn.id,
-                    &snap.pending_notice_positions,
-                )
-                .await?;
-                // A concurrent retry uses the first prepared page, and exact lane checks still apply.
-                self.scope_agent_history_notices(&mut snap).await?;
-                self.turn_text(&snap, &placement).await?
-            };
-            let image_delivery = text.image_delivery.clone();
+            self.set_step(thread_id, "turn").await?;
+            // The turn records the skill versions it was given.
+            self.record_turn_skills(snap.turn.id, &skills).await?;
+            self.scope_agent_history_notices(&mut snap).await?;
+            threads::notices::pin_delivery(
+                &mut *self.db().acquire().await?,
+                snap.thread.node_id,
+                snap.turn.id,
+                &snap.pending_notice_positions,
+            )
+            .await?;
+            // A concurrent retry uses the first prepared page, and exact lane checks still apply.
+            self.scope_agent_history_notices(&mut snap).await?;
+            let (text, blocks) = self.turn_text(&snap, &placement).await?;
             let body = TurnStart {
                 native_model: snap.native_model.clone(),
                 native_wake,
@@ -1582,10 +1219,8 @@ impl Engine {
                 .await?;
             // What of where the agent is goes with it, given once the harness says the turn began.
             let reference = snap.turn.id.to_string();
-            if frozen.is_none() {
-                self.context_sending(snap.segment.id, &reference, &snap.context_lines())
-                    .await?;
-            }
+            self.context_sending(snap.segment.id, &reference, &snap.context_lines())
+                .await?;
             // What the model is given is kept before it is sent; nothing is sent where it cannot be.
             let record = self
                 .record_model_input(
@@ -1611,29 +1246,14 @@ impl Engine {
                 }
                 Err(error) => return Err(error),
             };
-            let Some((command, captured_wait)) = self
-                .admit_turn_start(&snap, command, image_delivery.as_ref())
-                .await?
-            else {
+            let Some(command) = self.admit_turn_start(&snap, command).await? else {
                 self.settle_model_input(thread_id, record, Sent::Unknown)
                     .await;
                 return Ok(());
             };
-            // The engine can give up before the transport lifetime ends, including a zero wait.
-            // Neither first dispatch nor recovery may adopt an already expired admission.
-            if self.inner.clock.now()
-                >= captured_wait.due(orch_api_contract::threads::ThreadStartWaitStage::Acceptance)
-            {
-                self.inner.commands.cancel(id).await?;
-                self.settle_model_input(thread_id, record, Sent::Unknown)
-                    .await;
-                return self.fail_start(&snap, &Outcome::Expired).await;
-            }
-            #[cfg(test)]
-            crate::tools::source::tests::pause_program_start(thread_id).await;
             self.inner.commands.issue(command).await?;
             let waited = tokio::time::timeout(
-                captured_wait.remaining(self.inner.clock.now()),
+                self.inner.config.start_timeout,
                 self.inner.commands.wait(id),
             )
             .await;
@@ -1641,10 +1261,7 @@ impl Engine {
                 Ok(Ok(outcome)) => sent_of(outcome),
                 Ok(Err(_)) | Err(_) => Sent::Unknown,
             };
-            // A start the harness took is settled with its next stage below, in one write.
-            if sent != Sent::Taken {
-                self.settle_model_input(thread_id, record, sent).await;
-            }
+            self.settle_model_input(thread_id, record, sent).await;
             match waited {
                 Err(_elapsed) => {
                     self.inner.commands.cancel(id).await?;
@@ -1654,13 +1271,6 @@ impl Engine {
                     Outcome::Succeeded(_) => {
                         self.forget_notices_said(&snap).await;
                         self.forget_cut_said(&snap).await;
-                        self.observe_start_wait_settling(
-                            &snap,
-                            id,
-                            orch_api_contract::threads::ThreadStartWaitStage::Start,
-                            Some((record, Sent::Taken)),
-                        )
-                        .await?;
                         return Ok(());
                     }
                     Outcome::Failed(_) if snap.input.native_action.is_some() => {
@@ -1766,18 +1376,11 @@ impl Engine {
                 "the retained turn start has another recipient",
             ));
         }
-        let due = start_wait::Receipt::of(
-            turn.as_ref()
-                .ok_or_else(|| EngineError::unreadable("the admitted turn disappeared"))?,
-            id,
-        )?
-        .due(orch_api_contract::threads::ThreadStartWaitStage::Acceptance);
+        let due = row.created_at
+            + chrono::Duration::from_std(self.inner.config.start_timeout)
+                .unwrap_or_else(|_| chrono::Duration::zero());
         let command = Outgoing {
-            content_transit: false,
-            native_target: None,
             authority: None,
-            input_facts: None,
-            session_offer: None,
             id,
             machine: row.machine_id,
             key,
@@ -1800,8 +1403,7 @@ impl Engine {
         &self,
         snap: &StartSnapshot,
         mut command: Outgoing,
-        image_delivery: Option<&Json>,
-    ) -> Result<Option<(Outgoing, start_wait::Receipt)>, EngineError> {
+    ) -> Result<Option<Outgoing>, EngineError> {
         let mut tx = self.db().begin().await?;
         let Some(thread) = threads::lock(&mut tx, snap.thread.node_id).await? else {
             return Ok(None);
@@ -1839,45 +1441,13 @@ impl Engine {
             return Ok(None);
         }
         let old = orch_db::queries::link::command(&mut tx, command.id).await?;
-        if old.is_none()
-            && !crate::calls::admit_recovery_turn(
-                &mut tx,
-                thread.node_id,
-                snap.input.id,
-                snap.turn.id,
-                snap.provider.id,
-                &snap.turn.model,
-                self.inner.clock.now(),
-            )
-            .await?
-        {
-            drop(tx);
-            let message =
-                "The selected pool member is no longer ready; review its current choice".to_owned();
-            self.fail_start_as(
-                snap,
-                StartFailure {
-                    code: "unavailable",
-                    blocked: Blocked::new("error", message.clone()),
-                    message,
-                    retryable: true,
-                },
-            )
-            .await?;
-            return Ok(None);
-        }
-        let captured_wait = if old.is_some() {
-            start_wait::Receipt::of(
-                turn.as_ref()
-                    .ok_or_else(|| EngineError::unreadable("the admitted turn disappeared"))?,
-                command.id,
-            )?
-        } else {
-            self.capture_start_wait_in(&mut tx, thread.node_id, command.id, self.inner.clock.now())
-                .await?
-        };
         let deadline = old.as_ref().map_or_else(
-            || Time::new(captured_wait.dispatch_due(command.kind)),
+            || {
+                Time::new(
+                    self.inner.clock.now()
+                        + chrono::Duration::seconds(i64::from(command.kind.deadline_secs())),
+                )
+            },
             |row| Time::new(row.deadline_at),
         );
         command.deadline = Some(deadline);
@@ -1885,8 +1455,6 @@ impl Engine {
         orch_db::queries::link::insert_command(
             &mut tx,
             &orch_db::queries::link::NewCommand {
-                content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine,
                 kind: command.kind.as_str(),
@@ -1909,48 +1477,8 @@ impl Engine {
                 "the admitted turn start changed identity",
             ));
         }
-        let finished = {
-            let mut unit = Unit::new(&mut tx, self.inner.clock.now());
-            // The thread says that it waits for the agent to begin in the transaction that admits the turn's start,
-            // under the lock it holds already, rather than in one of its own before the turn's text is made.
-            let step_due = thread.state == thread_state::STARTING
-                && thread.starting_step.as_deref() != Some(TURN_STEP);
-            if old.is_none() || step_due {
-                if old.is_none()
-                    && let Some(receipt) = image_delivery
-                {
-                    threads::keep_native_image_delivery(
-                        unit.conn,
-                        snap.input.id,
-                        command.id,
-                        receipt,
-                    )
-                    .await?;
-                }
-                let seq = unit.stamp(thread.node_id).await?;
-                if old.is_none() {
-                    sqlx::query("UPDATE turns SET start_wait=$2, seq_updated=$3 WHERE id=$1")
-                        .bind(snap.turn.id)
-                        .bind(serde_json::to_value(&captured_wait)?)
-                        .bind(seq)
-                        .execute(&mut *unit.conn)
-                        .await
-                        .map_err(orch_db::DbError::from)?;
-                }
-                if step_due {
-                    threads::set_starting_step(
-                        &mut *unit.conn,
-                        thread.node_id,
-                        Some(TURN_STEP),
-                        seq,
-                    )
-                    .await?;
-                }
-            }
-            unit.finish().await?
-        };
-        self.commit(tx, finished).await?;
-        Ok(Some((command, captured_wait)))
+        tx.commit().await.map_err(orch_db::DbError::from)?;
+        Ok(Some(command))
     }
 
     /// Rechecks the loaded selector before file delivery; a changed mapping preserves the waiting input.
@@ -2083,7 +1611,6 @@ impl Engine {
             machine,
             SerialKey::Environment(snap.environment.id),
             &FsMkdir {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: snap.environment.id,
                 path,
             },
@@ -2112,14 +1639,21 @@ impl Engine {
         placement: &crate::delivery::Placement,
     ) -> Result<(instructions::InputText, Vec<ModelBlock>), EngineError> {
         let content: Vec<ContentPart> = serde_json::from_value(snap.input.content.clone())?;
-        let (content, native_image_bytes, native_image_source, native_image_origin) = {
+        let (content, native_image_bytes) = {
             let mut conn = self.inner.db.acquire().await?;
             let content = self
                 .copied_content_for_agent(&mut conn, snap.thread.node_id, &content)
                 .await?;
-            let (bytes, source, origin) =
-                native_image_policy(&mut conn, snap.thread.node_id).await?;
-            (content, bytes, source, origin)
+            let bytes = orch_settings::get::<i64>(
+                &mut conn,
+                orch_settings::Place::Node(snap.thread.node_id),
+                orch_settings_contract::registry::keys::FILES_NATIVE_IMAGE_BYTES,
+            )
+            .await?
+            .ok_or_else(|| {
+                EngineError::unreadable("the native image size has no resolved value")
+            })?;
+            (content, bytes)
         };
         let parameters = snap.model_parameters()?;
         let images_pass = snap.descriptor.capabilities.input_images && parameters.takes_images();
@@ -2144,17 +1678,6 @@ impl Engine {
                 placement,
             },
         );
-        text.image_delivery = capture_image_origin(
-            instructions::image_delivery_receipt(
-                &content,
-                images_pass,
-                native_image_bytes,
-                placement,
-                native_image_source,
-                self.inner.clock.time(),
-            ),
-            &native_image_origin,
-        );
         let mut blocks: Vec<ModelBlock> = Vec::new();
         // Where the agent is goes first of all (T3): whole with a session's first input and after a compaction, and
         // otherwise what changed of it since it was last told. It is a message, not a new session.
@@ -2171,11 +1694,8 @@ impl Engine {
         if let Some(reading) = snap.thread.side_reading.as_deref()
             && snap.turn.ordinal == 1
         {
-            let block = if reading == "acting" {
-                self.acting_side_context(snap).await?
-            } else {
-                instructions::side_reading_block(reading == "no_tools", &snap.settings.messages)
-            };
+            let block =
+                instructions::side_reading_block(reading == "no_tools", &snap.settings.messages);
             blocks.push(ModelBlock::new(
                 instructions::SIDE_READING_KEY,
                 "orch",
@@ -2326,8 +1846,6 @@ impl Engine {
         native_ref: &str,
         reported: &[orch_agent_contract::session::InstructionFile],
         reviewer: Option<&orch_agent_contract::review::ApprovalReviewer>,
-        isolated: bool,
-        observation: SessionOpenObservation,
     ) -> Result<(), EngineError> {
         let mut tx = self.inner.db.begin().await?;
         let finished = {
@@ -2353,70 +1871,24 @@ impl Engine {
                 let seq = unit.stamp(snap.thread.node_id).await?;
                 threads::set_native_session_ref(&mut *unit.conn, snap.segment.id, native_ref, seq)
                     .await?;
-                orch_db::queries::session_skills::accept(
-                    unit.conn,
-                    observation.skill_opening,
-                    snap.segment.id,
-                    seq,
-                    self.inner.clock.now(),
-                )
-                .await?;
-                let pending_reconstruction: bool = sqlx::query_scalar("SELECT agent_history_recovery IS NOT NULL AND agent_history_recovery->>'done' IS DISTINCT FROM 'true' FROM segments WHERE id=$1")
-                    .bind(snap.segment.id).fetch_one(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
-                let verified =
-                    (observation.verified_resume && !pending_reconstruction).then(|| {
-                        orch_api_contract::threads::NativeSessionOutcome {
-                        kind: orch_api_contract::threads::NativeSessionOutcomeKind::VerifiedResume,
-                        reason: observation.reason,
-                        carried_method: None,
-                        coverage: orch_api_contract::threads::NativeSessionCoverage {
-                            recorded_turns:
-                                orch_api_contract::threads::SessionHistoryCoverage::NotApplicable,
-                            transcript_file:
-                                orch_api_contract::threads::SessionHistoryCoverage::NotApplicable,
-                        },
-                        at: Time::new(unit.now()),
-                    }
-                    });
-                sqlx::query("UPDATE segments SET session_outcome=$2 WHERE id=$1")
-                    .bind(snap.segment.id)
-                    .bind(verified.as_ref().map(serde_json::to_value).transpose()?)
-                    .execute(&mut *unit.conn)
-                    .await
-                    .map_err(orch_db::DbError::from)?;
-                if observation.reason.is_some()
-                    || (observation.publish_resume && verified.is_some())
-                {
-                    Self::note_session_reopened_in(
-                        &mut unit,
-                        snap,
-                        observation.reason.unwrap_or(SessionReopenReason::Unknown),
-                        verified,
-                    )
-                    .await?;
-                }
                 // What the session was opened with, source by source: what the agent reads, for its readers.
-                let sources = if isolated {
-                    json!([])
-                } else {
-                    let current: Json =
-                        sqlx::query_scalar("SELECT instruction_sources FROM segments WHERE id=$1")
-                            .bind(snap.segment.id)
-                            .fetch_one(&mut *unit.conn)
-                            .await
-                            .map_err(orch_db::DbError::from)?;
-                    let early_reports = current
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter(|source| source["evidence"] == "reported")
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    crate::instruction_sources::merge(
-                        &snap.instruction_sources(reported),
-                        &early_reports,
-                    )
-                };
+                let current: Json =
+                    sqlx::query_scalar("SELECT instruction_sources FROM segments WHERE id=$1")
+                        .bind(snap.segment.id)
+                        .fetch_one(&mut *unit.conn)
+                        .await
+                        .map_err(orch_db::DbError::from)?;
+                let early_reports = current
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|source| source["evidence"] == "reported")
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let sources = crate::instruction_sources::merge(
+                    &snap.instruction_sources(reported),
+                    &early_reports,
+                );
                 threads::set_instruction_sources(&mut *unit.conn, snap.segment.id, &sources, seq)
                     .await?;
                 // A session that was waiting to be adopted is adopted now.
@@ -2435,58 +1907,88 @@ impl Engine {
         self.commit(tx, finished).await?;
         let mut opened = lock(&self.inner.sessions);
         opened.opened(snap.segment.id, snap.thread.node_id, snap.key);
-        if isolated {
-            opened.instructions_requested(snap.segment.id, "");
-        } else {
-            opened.instructions_requested(snap.segment.id, &snap.instructions().text);
-        }
+        opened.instructions_requested(snap.segment.id, &snap.instructions().text);
         opened.subagent_limits_requested(snap.segment.id, snap.settings.subagent_limits);
         Ok(())
     }
 
     /// Says on the thread that this turn opens the session again, and why: a line of its history, once for the turn.
-    async fn note_session_reopened_in(
-        unit: &mut Unit<'_>,
+    async fn note_session_reopened(
+        &self,
         snap: &StartSnapshot,
         reason: SessionReopenReason,
-        outcome: Option<orch_api_contract::threads::NativeSessionOutcome>,
     ) -> Result<(), EngineError> {
         let thread_id = snap.thread.node_id;
-        let payload = json!({ "marker": "session_reopened", "data": { "reason": reason, "outcome":outcome } });
-        ingest::add_marker(
-            unit,
-            thread_id,
-            snap.segment.id,
-            Some(snap.turn.id),
-            &payload,
-            &format!("session_reopened:{}", snap.turn.id),
-        )
-        .await?;
+        let payload = json!({ "marker": "session_reopened", "data": { "reason": reason } });
+        let mut tx = self.inner.db.begin().await?;
+        let finished = {
+            let mut unit = Unit::new(&mut tx, self.inner.clock.now());
+            if threads::lock(&mut *unit.conn, thread_id).await?.is_none() {
+                return Ok(());
+            }
+            ingest::add_marker(
+                &mut unit,
+                thread_id,
+                snap.segment.id,
+                Some(snap.turn.id),
+                &payload,
+                &format!("session_reopened:{}", snap.turn.id),
+            )
+            .await?;
+            unit.finish().await?
+        };
+        self.commit(tx, finished).await?;
         Ok(())
     }
 
-    /// Restores comparison evidence only; persisted setup never makes a native session live.
-    async fn restore_setup_hints(&self, snap: &StartSnapshot) -> Result<(), EngineError> {
+    /// Clears the records of the sessions this process closed, so that no record brings a closed session back.
+    pub(crate) async fn clear_forgotten_sessions(&self) -> Result<(), EngineError> {
+        let forgotten = lock(&self.inner.sessions).take_forgotten();
+        if forgotten.is_empty() {
+            return Ok(());
+        }
+        let cleared = sqlx::query("UPDATE segments SET session_hints=NULL WHERE id = ANY($1)")
+            .bind(&forgotten)
+            .execute(&mut *self.db().acquire().await?)
+            .await;
+        if let Err(error) = cleared {
+            // Looked at again at the next call: the segments are put back to be cleared.
+            lock(&self.inner.sessions).put_back_forgotten(forgotten);
+            return Err(orch_db::DbError::from(error).into());
+        }
+        Ok(())
+    }
+
+    /// Takes up the record of an earlier opening of the segment's session, where this process does not know that
+    /// session: the harness the session was opened in is still the one the thread uses and is online, and then the
+    /// turn is started in it as it was before the server started again. A record that is out of date is found out by
+    /// the harness (`SessionNotFound`), and the session is opened as usual.
+    async fn restore_session_hints(&self, snap: &StartSnapshot) -> Result<(), EngineError> {
+        self.clear_forgotten_sessions().await?;
         if snap.segment.native_session_ref.is_none()
-            || lock(&self.inner.sessions).configuration_known(snap.segment.id)
+            || !lock(&self.inner.sessions).is_unseen(snap.segment.id)
         {
             return Ok(());
         }
         let kept: Option<(Option<Json>, Option<Json>)> =
-            sqlx::query_as("SELECT session_hints,session_configuration FROM segments WHERE id=$1")
+            sqlx::query_as("SELECT session_hints, session_configuration FROM segments WHERE id=$1")
                 .bind(snap.segment.id)
                 .fetch_optional(&mut *self.db().acquire().await?)
                 .await
                 .map_err(orch_db::DbError::from)?;
-        let Some((Some(hints), Some(configuration))) = kept else {
+        let Some((Some(hints), configuration)) = kept else {
             return Ok(());
         };
         let Ok(hints) = serde_json::from_value::<crate::harnesses::SessionHints>(hints) else {
             return Ok(());
         };
-        if hints.belongs_to(snap.thread.node_id, snap.key) && configuration.is_object() {
-            lock(&self.inner.sessions).restore_setup(snap.segment.id, hints, configuration);
+        if hints.harness != snap.key
+            || hints.thread != snap.thread.node_id
+            || !self.harness_is_online(snap.key).await?
+        {
+            return Ok(());
         }
+        lock(&self.inner.sessions).restore(snap.segment.id, hints, configuration);
         Ok(())
     }
 
@@ -2602,18 +2104,6 @@ impl Engine {
     /// the failure may be retried, and the thread is blocked for the reason
     /// the failure says.
     async fn fail_start(&self, snap: &StartSnapshot, outcome: &Outcome) -> Result<(), EngineError> {
-        if matches!(outcome, Outcome::Failed(_)) {
-            let mut tx = self.db().begin().await?;
-            crate::resource_choice::health::outcome(
-                &mut tx,
-                snap.turn.id,
-                false,
-                None,
-                self.inner.clock.now(),
-            )
-            .await?;
-            tx.commit().await.map_err(orch_db::DbError::from)?;
-        }
         self.fail_start_as(snap, classify(outcome)).await
     }
 
@@ -2827,13 +2317,21 @@ impl Engine {
             return Ok(());
         }
         let machine = facts.machine;
-        let (content, native_image_bytes, native_image_source, native_image_origin) = {
+        let (content, native_image_bytes) = {
             let mut conn = self.inner.db.acquire().await?;
             let content = self
                 .copied_content_for_agent(&mut conn, thread_id, &facts.content)
                 .await?;
-            let (bytes, source, origin) = native_image_policy(&mut conn, thread_id).await?;
-            (content, bytes, source, origin)
+            let bytes = orch_settings::get::<i64>(
+                &mut conn,
+                orch_settings::Place::Node(thread_id),
+                orch_settings_contract::registry::keys::FILES_NATIVE_IMAGE_BYTES,
+            )
+            .await?
+            .ok_or_else(|| {
+                EngineError::unreadable("the native image size has no resolved value")
+            })?;
+            (content, bytes)
         };
         // What changed of where the agent is since it was last told goes with the steer too, first of all.
         let place = {
@@ -2852,7 +2350,7 @@ impl Engine {
             }
             None => false,
         };
-        let mut text = instructions::input_text(
+        let text = instructions::input_text(
             &content,
             facts.name.as_deref(),
             &InputRules {
@@ -2868,17 +2366,6 @@ impl Engine {
                 directory: &facts.directory,
                 placement: &placement,
             },
-        );
-        text.image_delivery = capture_image_origin(
-            instructions::image_delivery_receipt(
-                &content,
-                images_pass,
-                native_image_bytes,
-                &placement,
-                native_image_source,
-                self.inner.clock.time(),
-            ),
-            &native_image_origin,
         );
         let named = facts.attribute && facts.name.is_some();
         let changed = place.as_ref().and_then(|snap| {
@@ -2900,7 +2387,6 @@ impl Engine {
             ));
         }
         blocks.push(ModelBlock::new("input", "input", text.text));
-        let image_delivery = text.image_delivery.clone();
         let body = TurnSteer {
             thread_id,
             turn_id: turn.id,
@@ -2941,18 +2427,11 @@ impl Engine {
             )
             .await?;
         let id = ids::turn_steer(input.id);
-        let image_facts =
-            image_delivery.map(|native_image_delivery| crate::commands::InputCommandFacts {
-                thread: thread_id,
-                input: input.id,
-                native_image_delivery,
-            });
         self.inner
             .commands
             .issue(
                 Outgoing::new(id, machine, SerialKey::Thread(thread_id), &body)?
-                    .with_authority(crate::commands::CommandAuthority::input_steer(input.id))
-                    .with_input_facts(image_facts),
+                    .with_authority(crate::commands::CommandAuthority::input_steer(input.id)),
             )
             .await?;
         let outcome = self.inner.commands.wait(id).await?;
@@ -3221,7 +2700,7 @@ impl Engine {
 
     // ------------------------------------------------------------ interrupting
 
-    /// Stops the current turn for a person who may drive the thread. A turn the harness has not yet
+    /// Stops the turn `turn_id` of a thread for a person who may drive it. A turn the harness has not yet
     /// taken is ended on the spot; one it runs is asked to stop, and ended by the engine if it does not within
     /// the wait that is configured. The Stop is recorded at once and carried out under the thread's row as soon
     /// as it is free: see [`Engine::stop_thread`].
@@ -3411,7 +2890,7 @@ impl Engine {
                 .await?;
             }
             let resource_pause: bool = sqlx::query_scalar(
-                "SELECT COALESCE(interrupt_cause IN ('resource_disabled','pool_access_changed'),false) FROM turns WHERE id=$1",
+                "SELECT COALESCE(interrupt_cause='resource_disabled',false) FROM turns WHERE id=$1",
             )
             .bind(turn.id)
             .fetch_one(&mut *unit.conn)
@@ -3567,15 +3046,14 @@ impl Engine {
             && let Some(episode) = threads::offline::episode(unit.conn, turn).await?
         {
             let online: Option<bool> =
-                sqlx::query_scalar("SELECT online FROM machines WHERE id=$1 FOR KEY SHARE")
+                sqlx::query_scalar("SELECT online FROM machines WHERE id=$1 FOR SHARE")
                     .bind(episode.machine)
                     .fetch_optional(&mut *unit.conn)
                     .await
                     .map_err(orch_db::DbError::from)?;
             if online == Some(true) {
                 let seq = unit.stamp(thread.node_id).await?;
-                let at = unit.now();
-                threads::offline::clear(unit.conn, turn, at, seq).await?;
+                threads::offline::clear(unit.conn, turn).await?;
                 sqlx::query("UPDATE threads SET seq_state=$2 WHERE node_id=$1")
                     .bind(thread.node_id)
                     .bind(seq)
@@ -3597,7 +3075,7 @@ impl Engine {
         let waiting =
             approval_queries::count_pending_of_thread(&mut *unit.conn, thread.node_id).await? > 0;
         let (to, step) = match (turn.state.as_str(), waiting) {
-            (turn_state::STARTING, _) => (thread_state::STARTING, Some(TURN_STEP)),
+            (turn_state::STARTING, _) => (thread_state::STARTING, Some("turn")),
             (_, true) => (thread_state::WAITING_APPROVAL, None),
             _ => (thread_state::RUNNING, None),
         };
@@ -3621,7 +3099,6 @@ impl Engine {
     // ------------------------------------------------------------ supervision
 
     // Construct each concrete phase inside this factory so reconciliation stores only its boxed interface.
-    #[inline(never)]
     fn reconciliation_phase<'a, F>(
         &'a self,
         make: impl FnOnce() -> F + Send + 'a,
@@ -3629,10 +3106,12 @@ impl Engine {
     where
         F: std::future::Future<Output = Result<(), EngineError>> + Send + 'a,
     {
-        if self.is_stopped() {
-            return Box::pin(std::future::ready(Ok(())));
-        }
-        Box::pin(make())
+        Box::pin(async move {
+            if self.is_stopped() {
+                return Ok(());
+            }
+            make().await
+        })
     }
 
     /// Looks at a thread and does what is outstanding for it.
@@ -3647,7 +3126,7 @@ impl Engine {
                 .await?;
             return Err(error);
         }
-        // Seal the last native observation; complete publication continues independently.
+        // The end of the last turn first: the next one waits for it.
         self.reconciliation_phase(|| self.drive_end_observation(thread_id))
             .await?;
         // A configured final outage deadline precedes any further start/delivery work.
@@ -3690,9 +3169,7 @@ impl Engine {
                     // is the thread's own (its binding, its place) and still there.
                     thread_state::BLOCKED => {
                         let may_clear = match row.blocked_reason.as_deref() {
-                            // Cap waiters are admitted by the ordered pass. A late per-thread wake
-                            // must not give a younger input the slot another turn just released.
-                            Some("error" | "quota_exceeded") => false,
+                            Some("error") => false,
                             Some("source_failed") => crate::source::ready(&row)?,
                             _ => true,
                         };
@@ -3704,7 +3181,7 @@ impl Engine {
             }
         };
         if worth {
-            self.preflight_thread(thread_id, true).await?;
+            self.preflight(thread_id).await?;
         }
         Ok(())
     }
@@ -3809,10 +3286,10 @@ pub enum InterruptError {
     /// There is no such thread, or no such turn in it.
     #[error("there is no such thread or turn")]
     NotFound,
-    /// The thread has no current work and the request did not name its latest turn.
+    /// The turn is over and is not the one that just ended, or another turn runs now.
     #[error("the turn is not running")]
     NotRunning {
-        /// The current turn, when known.
+        /// The turn that runs now, if one does: a stale Stop never stops it.
         current_turn_id: Option<Id>,
     },
     /// The caller may not drive the thread.
@@ -3957,20 +3434,33 @@ pub fn never_began() -> StartFailure {
 }
 
 impl Engine {
+    /// When a turn whose `turn.start` was issued at `issued_at` and answered must have begun: the latest moment
+    /// the command could have been answered, and the wait for `turn.started` after it.
+    fn started_due(
+        &self,
+        issued_at: chrono::DateTime<chrono::Utc>,
+    ) -> chrono::DateTime<chrono::Utc> {
+        let config = &self.inner.config;
+        let wait = config.start_timeout.saturating_add(config.started_wait);
+        issued_at + chrono::Duration::from_std(wait).unwrap_or_else(|_| chrono::Duration::zero())
+    }
+
     /// Whether a turn whose start is due is waited for still, because the system has not taken in all that
     /// the machine of its harness said on its session (C-turns): its `turn.started` may be among it. Under
     /// load a hundred sessions' events were taken in a minute and more after they came, and turns their
     /// harness had begun at once were given up as never begun, their threads blocked. The wait ends all the
-    /// same after its captured event-ingestion grace: a session that far behind is stuck, not busy.
+    /// same ten waits for `turn.started` past the due time: a session that far behind is stuck, not busy.
     fn still_hearing_start(
         &self,
         machine: Id,
         thread_id: Id,
         segment_id: Id,
-        captured: &start_wait::Receipt,
+        issued_at: chrono::DateTime<chrono::Utc>,
         now: chrono::DateTime<chrono::Utc>,
     ) -> bool {
-        now < captured.due(orch_api_contract::threads::ThreadStartWaitStage::Events)
+        let longest = chrono::Duration::from_std(self.inner.config.started_wait.saturating_mul(10))
+            .unwrap_or_else(|_| chrono::Duration::zero());
+        now < self.started_due(issued_at) + longest
             && self.inner.commands.hears_behind(
                 machine,
                 &orch_link_contract::streams::Stream::Session {
@@ -4017,8 +3507,6 @@ pub struct OwnUse<'a> {
 /// What a model call Orch made for itself was for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnPurpose {
-    /// A direct model API call governed by the provider's original root org.
-    Relay,
     /// A personal question: its topic operand is the fixed governing root org.
     Ask,
     /// A title, a description, tags or a handoff: put down to its topic and thread.
@@ -4054,10 +3542,7 @@ impl Engine {
         context: Option<(Id, Id)>,
     ) -> Result<bool, EngineError> {
         use orch_db::usage::ledger::{SummaryAttribution, summary_place};
-        let (org, project) = if matches!(
-            own.purpose,
-            OwnPurpose::Embeddings | OwnPurpose::Ask | OwnPurpose::Relay
-        ) {
+        let (org, project) = if matches!(own.purpose, OwnPurpose::Embeddings | OwnPurpose::Ask) {
             (own.topic, own.topic)
         } else {
             let Some(place) = summary_place(conn, own.topic).await? else {
@@ -4109,10 +3594,9 @@ impl Engine {
             OwnPurpose::PageFetch => "page_fetch",
             OwnPurpose::ImageGeneration => "image_generation",
             OwnPurpose::Ask => purpose::ASK,
-            OwnPurpose::Relay => purpose::RELAY,
         };
         let rate = crate::caps::own_rate(conn, own.provider, own.model).await?;
-        let rate_place = if matches!(own.purpose, OwnPurpose::Ask | OwnPurpose::Relay) {
+        let rate_place = if own.purpose == OwnPurpose::Ask {
             own.topic
         } else {
             own.thread.unwrap_or(own.topic)

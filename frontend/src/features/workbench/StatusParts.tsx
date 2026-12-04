@@ -21,7 +21,7 @@ import { changesQuery, gitStatusQuery } from '@/api/workspace';
 import { useThreadDoor } from '@/features/files/door';
 import { capSentence, capTitle, usedWords } from '@/features/usage/words';
 import { useHarnessNames } from '@/features/resources/harnesses';
-import { ProviderDegradedPart } from '@/features/usage/ProviderHealth';
+import { ProviderDegradedPart } from '@/features/usage/PerformancePlaces';
 import { revealView } from '@/features/workbench/openView';
 import { isolationWords, nearLimit, workspaceWords } from '@/features/workbench/statusFacts';
 import { changeTotals } from '@/features/workbench/Summaries';
@@ -35,6 +35,8 @@ import { useSocketStatus } from '@/realtime/live';
 import { StatusPart } from '@/ui/StatusBar';
 import { StatusPlace } from '@/features/status-items/StatusPlace';
 
+/** Above this round trip a connection is called slow: the latency pages are commonly measured under. */
+export const SLOW_ABOVE_MS = 150;
 
 /** How long the socket may be gone before anything says so: a line that comes and goes does not make the screen flicker. */
 export const LOST_SAID_AFTER_MS = 2_000;
@@ -42,7 +44,7 @@ export const LOST_SAID_AFTER_MS = 2_000;
 /** A connection that has been down this long says so, with how long and what to check, in place of the short status. */
 export const RECONNECT_ELAPSED_AFTER_MS = 10_000;
 
-/** The connection warns only when it became worse than this reader's measured usual. */
+/** The connection: nothing while it is there and quick. */
 export function ConnectionPart() {
   const { t } = useTranslation();
   const locale = useAppearance((state) => state.locale);
@@ -68,9 +70,9 @@ export function ConnectionPart() {
       </StatusPart>
     );
   }
-  if (status.roundTripMs === null || !status.slow || typeof status.usualRoundTripMs !== 'number') return <StatusPart icon={<CircleCheck size={16} aria-hidden />} hint={t('workbench.status.connectedHint')}>{t('workbench.status.connected')}</StatusPart>;
+  if (status.roundTripMs === null || status.roundTripMs <= SLOW_ABOVE_MS) return <StatusPart icon={<CircleCheck size={16} aria-hidden />} hint={t('workbench.status.connectedHint')}>{t('workbench.status.connected')}</StatusPart>;
   return (
-    <StatusPart tone="warning" icon={<Gauge size={16} aria-hidden />} hint={t('workbench.status.slowHint', { ms: formatNumber(Math.round(status.usualRoundTripMs), locale) })}>
+    <StatusPart tone="warning" icon={<Gauge size={16} aria-hidden />} hint={t('workbench.status.slowHint')}>
       {t('workbench.status.slow', { ms: formatNumber(Math.round(status.roundTripMs), locale) })}
     </StatusPart>
   );

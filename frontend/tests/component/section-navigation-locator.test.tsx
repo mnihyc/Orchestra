@@ -8,7 +8,7 @@ import { LISTED } from '@/features/admin/sections';
 import { managementSections, placeSettingsSections, settingsNavigation } from '@/features/settings/navigation';
 import { sectionLabel } from '@/features/settings/sectionLabels';
 import { i18n, setLocale } from '@/i18n';
-import { SectionContent, SectionNav } from '@/ui/SectionNav';
+import { SectionNav } from '@/ui/SectionNav';
 import { show, skipOverflowFallback } from './support';
 
 skipOverflowFallback();
@@ -99,48 +99,4 @@ for (const scope of scopes) it.each(['en', 'zh-CN'] as const)(`keeps the exact s
   expect(router.state.location.search).toEqual(scope.search); expect(reads).toHaveBeenCalledTimes(2);
   const changed = await screen.findByRole('navigation', { name: 'Scoped sections' });
   current(changed, name); expect(within(changed).queryByRole('combobox')).not.toBeInTheDocument();
-});
-
-
-it.each(modes)('finds a Management section locally and follows it by keyboard in %s/%s', async (locale, theme) => {
-  await setLocale(locale); document.documentElement.dataset.theme = theme;
-  const user = userEvent.setup();
-  const { router, reads } = draw('/admin/overview');
-  const nav = await screen.findByRole('navigation', { name: i18n.t('admin.nav.label') });
-  const search = within(nav).getByRole('searchbox');
-  await user.type(search, i18n.t('admin.sections.audit.title'));
-  expect(reads).toHaveBeenCalledTimes(1);
-  expect(within(nav).getAllByRole('link')).toHaveLength(1);
-  await user.keyboard('{Escape}');
-  expect(within(nav).getAllByRole('link')).toHaveLength(24);
-  await user.type(search, i18n.t('admin.sections.audit.title'));
-  await user.keyboard('{ArrowDown}{Enter}');
-  await waitFor(() => expect(router.state.location.pathname).toBe('/admin/audit'));
-  await waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
-});
-
-it.each(['responsive', 'sidebar', 'nested'] as const)('keeps long section lists searchable with their own scroller in %s navigation', async (presentation) => {
-  const user = userEvent.setup();
-  const items = Array.from({ length: 12 }, (_, index) => ({ id: `section-${index}`, label: `Section ${index}`, link: <a href={`#section-${index}`} /> }));
-  const navigation = <SectionNav label="Settings groups" current="section-0" items={items} presentation={presentation === 'sidebar' ? 'sidebar' : 'responsive'} />;
-  show(presentation === 'nested' ? <SectionContent>{navigation}</SectionContent> : navigation);
-  const nav = screen.getByRole('navigation', { name: 'Settings groups' });
-  await user.type(within(nav).getByRole('searchbox'), 'Section 11');
-  expect(within(nav).getAllByRole('link')).toHaveLength(1);
-  expect(within(nav).getByRole('link', { name: 'Section 11' })).toHaveAttribute('href', '#section-11');
-  if (presentation === 'nested') expect(nav).toHaveAttribute('data-section-strip', 'true');
-  if (presentation === 'sidebar') expect(nav).toHaveClass('overflow-y-auto');
-  else expect(nav.querySelector('ul')).toHaveClass('overflow-x-auto');
-});
-
-it('opens a section list that shows every name without asking any style of it', () => {
-  const items = Array.from({ length: 4 }, (_, index) => ({ id: `section-${index}`, label: `Section ${index}`, link: <a href={`#section-${index}`} /> }));
-  const styles = vi.spyOn(window, 'getComputedStyle');
-  show(<SectionNav label="Settings groups" current="section-3" items={items} />);
-  // Only what opening asked: finding elements by role below reads their styles too.
-  const asked = styles.mock.calls.map(([element]) => element);
-  styles.mockRestore();
-  const nav = screen.getByRole('navigation', { name: 'Settings groups' });
-  expect(within(nav).getByRole('link', { name: 'Section 3' })).toHaveAttribute('aria-current', 'page');
-  expect(asked.filter((element) => nav.contains(element))).toHaveLength(0);
 });

@@ -8,9 +8,6 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { targetSettingsQuery, type SettingsTarget } from '@/api/settings';
-import { providerModelsQuery } from '@/api/resources';
-import { ParameterInput } from '@/features/models/ParameterInput';
-import { effortDisplayName } from '@/features/models/names';
 import { ProviderModelChoice } from '@/features/settings/ProviderModelChoice';
 import type { ValueControlProps } from '@/features/settings/ValueControl';
 
@@ -24,25 +21,9 @@ function useProviderInForce(target: SettingsTarget): string {
   return typeof row?.value === 'string' ? row.value : '';
 }
 
-export function AgentModelChoice({ target, value, label, onChange, onEdited, disabled = false, error, inheritance }: ValueControlProps & { target: SettingsTarget }) {
+export function AgentModelChoice({ target, value, label, onChange, onEdited, disabled = false, error }: ValueControlProps & { target: SettingsTarget }) {
   const { t } = useTranslation();
   const provider = useProviderInForce(target);
-  return <ProviderModelChoice inheritance={inheritance} allowTyped providerId={provider} label={label} value={typeof value === 'string' ? value : ''} disabled={disabled} error={error}
+  return <ProviderModelChoice allowTyped providerId={provider} label={label} value={typeof value === 'string' ? value : ''} disabled={disabled} error={error}
     placeholder={t(provider === '' ? 'settingsEditors.model.name' : 'settingsEditors.model.choose')} onChange={(model) => { onEdited?.(); onChange(model); }} />;
-}
-
-/** Effort remains its own setting, chosen among the selected model's declared efforts. */
-export function AgentEffortChoice({ target, value, label, onChange, onEdited, disabled = false, error, inheritance }: ValueControlProps & { target: SettingsTarget }) {
-  const { t } = useTranslation();
-  const settings = useQuery({ ...targetSettingsQuery(target), staleTime: Infinity });
-  const provider = settings.data?.find((row) => row.key === 'agent.default_provider_id')?.value;
-  const model = settings.data?.find((row) => row.key === 'agent.model')?.value;
-  const models = useQuery({ ...providerModelsQuery(typeof provider === 'string' ? provider : ''), enabled: typeof provider === 'string' && typeof model === 'string', retry: false });
-  const chosen = models.data?.find((entry) => entry.model_name === model && entry.enabled);
-  return <div className="flex min-w-0 flex-col gap-1">
-    <ParameterInput inheritance={inheritance} parameterKey="agent.effort" value={value} constraint={null} disabled={disabled || inheritance === undefined && (chosen === undefined || (chosen.parameters.efforts?.length ?? 0) === 0)}
-      info={{ title: label, description: '', group: 'model', type: 'enum', options: (chosen?.parameters.efforts ?? []).map((effort) => ({ value: effort, label: effortDisplayName(effort, t) })) }}
-      onChange={(next) => { onEdited?.(); onChange(next); }} />
-    {error !== undefined && <p role="alert" className="text-sm text-danger-text">{error}</p>}
-  </div>;
 }

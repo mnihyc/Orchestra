@@ -1,22 +1,12 @@
 /** An object or a list is edited as a draft that only its own Save writes: nothing else on the page saves, closes or hides it. */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Activity, Profiler, useRef, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as SettingsApi from '@/api/settings';
-import { putSetting, targetSettingsKey } from '@/api/settings';
-import { KeptQueryScope } from '@/features/workbench/KeptQueries';
-import { Settings } from '@/features/admin/Settings';
+import { putSetting } from '@/api/settings';
 import { SettingsEditor } from '@/features/settings/Editor';
-import { DetailPages, DetailSections, DETAIL_PAGE_ROWS } from '@/features/resources/DetailSections';
-import { SectionNav } from '@/ui/SectionNav';
 import { useUnsavedDrafts } from '@/features/settings/drafts';
-import { CloseViews } from '@/features/workbench/CloseViews';
-import { ViewInstanceProvider } from '@/features/workbench/instance';
-import { allTabs } from '@/features/workbench/layout';
-import { useWorkbench } from '@/features/workbench/store';
-import { SETTINGS_REGISTRY } from '@/generated/settings-registry';
 import type { ResolvedSetting, SettingDef } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { show } from './support';
@@ -30,7 +20,7 @@ vi.mock('@/api/settings', async (load) => {
   };
 });
 vi.mock('@tanstack/react-router', async (load) => ({ ...await load<object>(), useLocation: () => ({ pathname: '/topic/topic', searchStr: '?tab=settings&section=defaults' }) }));
-vi.mock('@/features/help/open', async (loadOriginal) => ({ ...await loadOriginal<object>(), useHelpOpener: () => vi.fn() }));
+vi.mock('@/features/help/open', () => ({ useHelpOpener: () => vi.fn() }));
 
 const target = { kind: 'node', id: 'topic' } as const;
 const place = { name: 'login', kind: 'topic', owner: { display_name: 'Ada Lovelace' }, access: { permissions: ['topic.view'] } };
@@ -62,7 +52,6 @@ const editorOf = (name: string) => screen.getByRole('button', { name: i18n.t('se
 
 beforeEach(async () => {
   await setLocale('en'); vi.clearAllMocks();
-  useWorkbench.getState().leave();
   Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, writable: true, value: vi.fn() });
   server.definitions.mockResolvedValue([flag, targets]);
   server.values.mockResolvedValue([row(flag, false), row(targets, SHIPPED)]);
@@ -70,109 +59,8 @@ beforeEach(async () => {
     own: { value: body.value, locked: false, revision: 1 }, source: here }));
 });
 afterEach(async () => {
-  cleanup();
-  useWorkbench.getState().leave();
   if (scroll === undefined) Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); else Object.defineProperty(Element.prototype, 'scrollIntoView', scroll);
   await setLocale('en');
-});
-
-/** Real close plans and Activity pauses, with one independent settings body per workbench instance. */
-function SettingsView({ id, hidden = false, presentation = 'editor' }: { id: string; hidden?: boolean; presentation?: 'editor' | 'section' | 'page' | 'navigation' }) {
-  const root = useRef<HTMLDivElement>(null);
-  const live = useWorkbench((state) => allTabs(state.layout).some((tab) => tab.id === id));
-  if (!live) return null;
-  return <ViewInstanceProvider value={{ id, root, target: null, headingOwner: null, content: true, focusedContent: true }}>
-    <section aria-label={id}><Activity mode={hidden ? 'hidden' : 'visible'}><Count /><SettingsBody presentation={presentation} /></Activity></section>
-  </ViewInstanceProvider>;
-}
-
-function SettingsBody({ presentation }: { presentation: 'editor' | 'section' | 'page' | 'navigation' }) {
-  const [section, setSection] = useState('defaults');
-  const unsaved = useUnsavedDrafts() > 0;
-  const editor = <SettingsEditor target={target} scope="topic" place={place} />;
-  if (presentation === 'section') return <DetailSections label="Resource sections" sections={[{ value: 'defaults', label: 'Defaults', panel: editor }, { value: 'other', label: 'Other', panel: <p>Other section</p> }]} />;
-  if (presentation === 'page') return <DetailPages items={Array.from({ length: DETAIL_PAGE_ROWS + 1 }, (_, index) => index)}>{(items) => items[0] === 0 ? editor : <p>Other page</p>}</DetailPages>;
-  if (presentation === 'navigation') return <><SectionNav label="Place sections" current={section} unsaved={unsaved} items={['defaults', 'other'].map((id) => ({ id, label: id === 'defaults' ? 'Defaults' : 'Other', link: <a href={`#${id}`} onClick={(event) => { event.preventDefault(); setSection(id); }} /> }))} />{section === 'defaults' ? editor : <p>Other section</p>}</>;
-  return editor;
-}
-
-it.each(['section', 'page'] as const)('keeps a draft protected while its resource %s is hidden', async (presentation) => {
-  const user = userEvent.setup();
-  const id = useWorkbench.getState().openTab('page', { href: '/topic/topic?tab=settings' });
-  show(<><SettingsView id={id} presentation={presentation} /><CloseViews /></>);
-  await user.click(await screen.findByRole('button', { name: i18n.t('settings.compact.editValue', { name: targets.title }) }));
-  await user.click(screen.getByRole('switch', { name: 'Thread: Automatic' }));
-  if (presentation === 'section') await user.click(screen.getByRole('link', { name: 'Other' }));
-  else await user.click(screen.getByRole('button', { name: i18n.t('resourceDetails.layout.next') }));
-  expect(useWorkbench.getState().unsaved.has(id)).toBe(true);
-  act(() => useWorkbench.getState().close({ kind: 'tab', tab: id }));
-  const question = await screen.findByRole('dialog');
-  await user.click(within(question).getByRole('button', { name: i18n.t('workbench.workspace.saveAll') }));
-  await waitFor(() => expect(putSetting).toHaveBeenCalledExactlyOnceWith(target, targets.key, { value: { thread: { automatic: true } }, expectedRevision: null }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-});
-
-it('uses the view loss decision when changing settings sections and discards only that view', async () => {
-  const user = userEvent.setup();
-  const a = useWorkbench.getState().openTab('page', { href: '/topic/topic?tab=settings' }, 'new');
-  const b = useWorkbench.getState().openTab('page', { href: '/topic/topic?tab=settings' }, 'beside');
-  show(<><SettingsView id={a} presentation="navigation" /><SettingsView id={b} /><CloseViews /></>);
-  const left = within(screen.getByRole('region', { name: a }));
-  const right = within(screen.getByRole('region', { name: b }));
-  await user.click(await left.findByRole('button', { name: i18n.t('settings.compact.editValue', { name: targets.title }) }));
-  await user.click(left.getByRole('switch', { name: 'Thread: Automatic' }));
-  await user.click(await right.findByRole('button', { name: i18n.t('settings.compact.editValue', { name: targets.title }) }));
-  await user.click(right.getByRole('switch', { name: 'Topic: Automatic' }));
-  await user.click(left.getByRole('link', { name: 'Other' }));
-  const question = await screen.findByRole('dialog');
-  await user.click(within(question).getByRole('button', { name: i18n.t('workbench.workspace.discard') }));
-  expect(await left.findByText('Other section')).toBeVisible();
-  expect(useWorkbench.getState().unsaved.has(a)).toBe(false);
-  expect(useWorkbench.getState().unsaved.has(b)).toBe(true);
-  expect(right.getByRole('switch', { name: 'Topic: Automatic' })).toBeChecked();
-  expect(putSetting).not.toHaveBeenCalled();
-});
-
-it('asks before closing a hidden settings view and saves its retained draft', async () => {
-  const user = userEvent.setup();
-  const id = useWorkbench.getState().openTab('page', { href: '/topic/topic?tab=settings' });
-  const view = show(<><SettingsView id={id} /><CloseViews /></>);
-  await user.click(await screen.findByRole('button', { name: i18n.t('settings.compact.editValue', { name: targets.title }) }));
-  await user.click(screen.getByRole('switch', { name: 'Thread: Automatic' }));
-  view.rerender(<><SettingsView id={id} hidden /><CloseViews /></>);
-  expect(useWorkbench.getState().unsaved.has(id)).toBe(true);
-  act(() => useWorkbench.getState().close({ kind: 'tab', tab: id }));
-  const question = await screen.findByRole('dialog');
-  await user.click(within(question).getByRole('button', { name: i18n.t('workbench.workspace.saveAll') }));
-  await waitFor(() => expect(putSetting).toHaveBeenCalledExactlyOnceWith(target, targets.key, { value: { thread: { automatic: true } }, expectedRevision: null }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  expect(allTabs(useWorkbench.getState().layout).some((tab) => tab.id === id)).toBe(false);
-});
-
-it.each(['save', 'discard'] as const)('lets a view %s its own draft without changing another view of the same setting', async (action) => {
-  const user = userEvent.setup();
-  const a = useWorkbench.getState().openTab('page', { href: '/topic/topic?tab=settings' }, 'new');
-  const b = useWorkbench.getState().openTab('page', { href: '/topic/topic?tab=settings' }, 'beside');
-  show(<><SettingsView id={a} /><SettingsView id={b} /><CloseViews /></>);
-  const left = within(screen.getByRole('region', { name: a }));
-  const right = within(screen.getByRole('region', { name: b }));
-  await user.click(await left.findByRole('button', { name: i18n.t('settings.compact.editValue', { name: targets.title }) }));
-  await user.click(left.getByRole('switch', { name: 'Thread: Automatic' }));
-  expect(useWorkbench.getState().unsaved.has(a)).toBe(true);
-  expect(useWorkbench.getState().unsaved.has(b)).toBe(false);
-  await user.click(await right.findByRole('button', { name: i18n.t('settings.compact.editValue', { name: targets.title }) }));
-  await user.click(right.getByRole('switch', { name: 'Topic: Automatic' }));
-  expect(left.getByLabelText('Open drafts')).toHaveTextContent('1');
-  expect(right.getByLabelText('Open drafts')).toHaveTextContent('1');
-  act(() => useWorkbench.getState().close({ kind: 'tab', tab: a }));
-  const question = await screen.findByRole('dialog');
-  await user.click(within(question).getByRole('button', { name: i18n.t(action === 'save' ? 'workbench.workspace.saveAll' : 'workbench.workspace.discard') }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  expect(right.getByRole('switch', { name: 'Topic: Automatic' })).toBeChecked();
-  expect(right.getByLabelText('Open drafts')).toHaveTextContent('1');
-  expect(useWorkbench.getState().unsaved.has(b)).toBe(true);
-  if (action === 'save') expect(putSetting).toHaveBeenCalledExactlyOnceWith(target, targets.key, { value: { thread: { automatic: true } }, expectedRevision: null });
-  else expect(putSetting).not.toHaveBeenCalled();
 });
 
 it('keeps an object draft through another row\'s switch and the Only-set-here filter, and writes it whole once by Save', async () => {
@@ -297,73 +185,4 @@ it('says beside Save why it is off: nothing has changed, or a value that cannot 
   if (unsaved === null) throw new Error('The unsaved draft has no Save beside its words');
   expect(within(unsaved).getByRole('button', { name: i18n.t('common.save') })).toBeDisabled();
   expect(reasons.some((reason) => unsaved.textContent.includes(reason))).toBe(true);
-});
-
-
-it('keeps shared automation defaults when a registry provenance part is served and only Automatic is changed', async () => {
-  const user = userEvent.setup();
-  server.values.mockResolvedValue([
-    row(flag, false),
-    { ...row(targets, SHIPPED), parts: [{ source: { scope: 'default', node: null }, value: SHIPPED, locked: false, ignored: false }] },
-    { ...row(targets, { min_interval_secs: 600, on: ['interval'] }), key: 'auto.triggers', source: here },
-    { ...row(targets, { kind: 'model', context_tokens: 64_000 }), key: 'auto.summarizer', source: here },
-  ]);
-  draw();
-  await user.click(await screen.findByRole('button', { name: i18n.t('settings.compact.editValue', { name: targets.title }) }));
-  await user.click(screen.getByRole('switch', { name: 'Thread: Automatic' }));
-  const thread = document.querySelector<HTMLElement>('[data-summary-target="thread"]');
-  if (thread === null) throw new Error('The thread target must have a row.');
-  const controls = within(thread);
-  const interval = controls.getByRole('spinbutton', { name: i18n.t('settingsEditors.targets.min_interval_secs') });
-  expect(interval).toHaveValue(null);
-  expect(interval).toHaveAttribute('placeholder', '600');
-  expect(controls.getByRole('spinbutton', { name: i18n.t('settingsEditors.targets.context_tokens') })).toHaveAttribute('placeholder', '64,000');
-  expect(controls.getByRole('button', { name: 'Interval' })).toHaveAttribute('aria-pressed', 'true');
-  await user.type(interval, '42');
-  await user.clear(interval);
-  expect(interval).toHaveAttribute('placeholder', '600');
-  await user.click(screen.getByRole('button', { name: i18n.t('common.save') }));
-  await waitFor(() => expect(putSetting).toHaveBeenCalledExactlyOnceWith(target, targets.key, { value: { thread: { automatic: true } }, expectedRevision: null }));
-});
-
-
-it('keeps an edited view protected when its write permission changes until its draft is discarded', async () => {
-  const user = userEvent.setup();
-  const id = useWorkbench.getState().openTab('page', { href: '/topic/topic?tab=settings' });
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } });
-  show(<><SettingsView id={id} /><CloseViews /></>, cache);
-  await user.click(await screen.findByRole('button', { name: i18n.t('settings.compact.editValue', { name: targets.title }) }));
-  await user.click(screen.getByRole('switch', { name: 'Thread: Automatic' }));
-  act(() => { cache.setQueryData<ResolvedSetting[]>(targetSettingsKey(target), (rows) => rows?.map((entry) => entry.key === targets.key ? { ...entry, writable: false } : entry)); });
-  await waitFor(() => expect(screen.queryByRole('switch', { name: 'Thread: Automatic' })).not.toBeInTheDocument());
-  expect(useWorkbench.getState().unsaved.has(id)).toBe(true);
-  act(() => useWorkbench.getState().close({ kind: 'tab', tab: id }));
-  const question = await screen.findByRole('dialog');
-  await user.click(within(question).getByRole('button', { name: i18n.t('workbench.workspace.discard') }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  expect(putSetting).not.toHaveBeenCalled();
-  expect(allTabs(useWorkbench.getState().layout).some((tab) => tab.id === id)).toBe(false);
-});
-
-it('profiles Management settings updates without visiting unrelated cached reads', async () => {
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } });
-  for (let i = 0; i < 5_000; i++) cache.setQueryData(['background', i], i);
-  const key = targetSettingsKey({ kind: 'system' });
-  const definitions = SETTINGS_REGISTRY.filter((def) => def.group === 'collaboration' && def.scopes.includes('system'));
-  const values = definitions.map((def) => row(def, def.default));
-  cache.setQueryData(['settings-registry'], definitions);
-  cache.setQueryData(key, values);
-  const durations: number[] = [];
-  const view = show(<KeptQueryScope shown><Profiler id="management-settings" onRender={(_id, _phase, ms) => durations.push(ms)}>
-    <Settings />
-  </Profiler></KeptQueryScope>, cache);
-  try {
-    await waitFor(() => expect(view.container.querySelector('[data-setting="thread.plan_first"]')).not.toBeNull());
-    durations.length = 0;
-    const scans = vi.spyOn(cache.getQueryCache(), 'getAll');
-    act(() => { cache.setQueryData(key, values.map((value) => value.key === 'thread.plan_first' ? { ...value, value: true } : value)); });
-    await waitFor(() => expect(durations.length).toBeGreaterThan(0));
-    process.stdout.write(`Management settings React updates ${JSON.stringify({ settings: definitions.length, commits: durations.length, maxMs: Math.max(...durations) })}\n`);
-    expect(scans).not.toHaveBeenCalled();
-  } finally { view.unmount(); cache.clear(); }
 });

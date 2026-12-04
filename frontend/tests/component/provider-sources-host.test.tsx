@@ -13,8 +13,8 @@ import { SECRET_DOTS } from '@/ui/SecretField';
 import { planProvider, SOURCE_DESCRIPTOR } from '../unit/provider-plan-fixtures';
 import { show } from './support';
 
-vi.mock('@/features/help/open', async (loadOriginal) => ({ ...await loadOriginal<object>(),useHelpOpener:() => vi.fn()}));
-vi.mock('@tanstack/react-router', async (loadOriginal) => ({ ...await loadOriginal<object>(),Link:({children}:{children:ReactNode}) => <a href="#machine-policy">{children}</a>}));
+vi.mock('@/features/help/open', () => ({useHelpOpener:() => vi.fn()}));
+vi.mock('@tanstack/react-router', () => ({Link:({children}:{children:ReactNode}) => <a href="#machine-policy">{children}</a>}));
 vi.mock('@/api/settings', async (load) => ({...await load<typeof SettingsApi>(),settingsQuery:(id:string) => ({queryKey:['settings',id],queryFn:() => Promise.resolve([])})}));
 vi.mock('@/api/resources', async (load) => ({...await load<typeof ResourcesApi>(),
   providerSetupQuery:vi.fn((org:string,provider?:string) => ({queryKey:['provider-setup',org,provider],queryFn:() => Promise.resolve(servedSetup)})),
@@ -100,5 +100,5 @@ it('shows what a template program reported after it ran, retaining its registere
   expect(secret).toHaveAttribute('type', 'password');
   expect(secret).toHaveValue('');
   expect(group.getByText('python /opt/reports.py')).toBeVisible();
-  expect(group.queryByText('What it reports will be known once the program has started and reported its details.')).not.toBeInTheDocument();
+  expect(group.queryByText('What it reports will be known after its runtime starts and describes it.')).not.toBeInTheDocument();
 });

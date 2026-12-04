@@ -62,12 +62,12 @@ async fn a_fork_into_an_environment_to_be_made_on_a_host_is_held_to_the_hosts_th
     let thread = rig.world.thread("Parent source").await;
     let mut request = rig.fork();
     request.environment = Some(ForkEnvironment::New {
-        new: Box::new(ForkNewEnvironment {
+        new: ForkNewEnvironment {
             template_id: Some(template),
-            host_id: Some(Some(orch_provider_contract::pools::Target::host(host.id))),
+            host_id: Some(Some(host.id)),
             files: Some(FileSelection::Nothing),
             ..ForkNewEnvironment::default()
-        }),
+        },
     });
     // The entry names the host, and an environment made on it later is covered.
     rig.world.access.use_through(
@@ -96,12 +96,12 @@ async fn the_job_of_a_fork_into_an_environment_to_be_made_asks_for_the_host_it_i
         let thread = rig.world.thread("Job source").await;
         let mut request = rig.fork();
         request.environment = Some(ForkEnvironment::New {
-            new: Box::new(ForkNewEnvironment {
+            new: ForkNewEnvironment {
                 template_id: Some(template),
-                host_id: Some(Some(orch_provider_contract::pools::Target::host(host.id))),
+                host_id: Some(Some(host.id)),
                 files: Some(FileSelection::Nothing),
                 ..ForkNewEnvironment::default()
-            }),
+            },
         });
         // The entry names the host the environment is made on and nothing the source runs in: the
         // plan passes.

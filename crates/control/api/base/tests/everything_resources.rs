@@ -72,42 +72,6 @@ fn query(kind: &str) -> EverythingListQuery {
     }
 }
 
-#[tokio::test]
-async fn profiles_without_a_home_are_selected_before_paging_the_management_list() {
-    let world = World::new().await;
-    let owner = person(&world, "profile-manager").await;
-    let home = make_org(&world, &owner, "Placed profiles", "profiles")
-        .await
-        .base
-        .id;
-    for number in 0..51 {
-        resource(&world, &owner, home, "agent", &format!("Alpha {number:03}")).await;
-    }
-    let target = resource(&world, &owner, home, "agent", "Zulu system profile").await;
-    sqlx::query("UPDATE agents SET home_id=NULL,org_id=NULL WHERE id=$1")
-        .bind(target)
-        .execute(&world.db.pool)
-        .await
-        .unwrap();
-    // A profile without a home is a system profile: its creator no longer reads it, system administrators do.
-    let manager = admin(&world, "system-profiles").await;
-    let page = read(
-        &world,
-        &manager,
-        &EverythingListQuery {
-            resource_kind: Some("system".to_owned()),
-            ..query("agent")
-        },
-    )
-    .await;
-    assert_eq!(page.items.len(), 1);
-    assert_eq!(page.items[0].id, target.to_string());
-    assert!(page.next_cursor.is_none());
-    assert!(
-        matches!(&page.items[0].resource, Some(EverythingResource::Agent(value)) if value.home.is_none())
-    );
-}
-
 async fn read(world: &World, by: &Who, query: &EverythingListQuery) -> Page<EverythingRow> {
     eprintln!(
         "resource inventory kind={:?} view={:?}",
@@ -1443,88 +1407,6 @@ async fn a_row_of_the_providers_list_holds_what_its_table_draws_and_leaves_out_w
 }
 
 #[tokio::test]
-async fn provider_table_rows_do_not_parse_the_models_only_a_detail_page_uses() {
-    let world = World::new().await;
-    let owner = person(&world, "metadata-reader").await;
-    let home = make_org(&world, &owner, "Metadata home", "metadata-home")
-        .await
-        .base
-        .id;
-    let provider = resource(&world, &owner, home, "provider", "Metadata provider").await;
-    let mut conn = world.conn().await;
-    sqlx::query("INSERT INTO provider_models(id,provider_id,model_name,display_name,parameters,enabled,source,created_by) VALUES($1,$2,'unopened-model','Unopened model',$3,true,'manual',$4)")
-        .bind(new_id()).bind(provider)
-        .bind(serde_json::json!({"context_window":"a future declaration this screen does not read",
-            "request_options":{"openai-responses":{"type":"object","description":"unopened schema ".repeat(20_000)}}}))
-        .bind(owner.id()).execute(&mut *conn).await.unwrap();
-    drop(conn);
-    let reply = world
-        .app
-        .call(EverythingList, &[])
-        .token(&owner.token)
-        .query(&EverythingListQuery {
-            resource_details: None,
-            resource_rows: Some(true),
-            ..query("provider")
-        })
-        .send_bytes()
-        .await;
-    assert_eq!(
-        reply.status,
-        http::StatusCode::OK,
-        "metadata must not materialize an unopened model: {}",
-        String::from_utf8_lossy(&reply.raw)
-    );
-    let page: Page<EverythingRow> = serde_json::from_slice(&reply.raw).unwrap();
-    assert_eq!(page.items.len(), 1);
-    let row = serde_json::to_value(page.items[0].resource_row.as_ref().unwrap()).unwrap();
-    assert_eq!(row["value"]["models_count"], 1);
-    assert_eq!(row["value"]["enabled_models_count"], 1);
-    assert!(row["value"].get("models").is_none());
-}
-
-#[tokio::test]
-async fn environment_table_rows_do_not_parse_the_index_only_a_detail_page_uses() {
-    let world = World::new().await;
-    let owner = person(&world, "environment-metadata-reader").await;
-    let home = make_org(
-        &world,
-        &owner,
-        "Environment metadata",
-        "environment-metadata",
-    )
-    .await
-    .base
-    .id;
-    let environment = resource(&world, &owner, home, "environment", "Metadata workspace").await;
-    sqlx::query("UPDATE environments SET facts=jsonb_build_object('index',jsonb_build_object('future','not a table column')) WHERE id=$1")
-        .bind(environment).execute(&mut *world.conn().await).await.unwrap();
-    let reply = world
-        .app
-        .call(EverythingList, &[])
-        .token(&owner.token)
-        .query(&EverythingListQuery {
-            resource_details: None,
-            resource_rows: Some(true),
-            ..query("environment")
-        })
-        .send_bytes()
-        .await;
-    assert_eq!(
-        reply.status,
-        http::StatusCode::OK,
-        "metadata must not materialize an unopened index: {}",
-        String::from_utf8_lossy(&reply.raw)
-    );
-    let page: Page<EverythingRow> = serde_json::from_slice(&reply.raw).unwrap();
-    assert_eq!(page.items.len(), 1);
-    let row = serde_json::to_value(page.items[0].resource_row.as_ref().unwrap()).unwrap();
-    assert_eq!(row["value"]["id"], environment.to_string());
-    assert_eq!(row["value"]["threads_count"], 0);
-    assert!(row["value"].get("facts").is_none());
-}
-
-#[tokio::test]
 async fn each_resource_list_reads_its_row_without_requesting_the_resource_page() {
     let world = World::new().await;
     let owner = person(&world, "list-row-owner").await;
@@ -1581,50 +1463,6 @@ async fn each_resource_list_reads_its_row_without_requesting_the_resource_page()
             "{kind} rows retain the version a full editor must reach"
         );
         assert!(row["access"].is_object());
-        if matches!(kind, "provider" | "environment") {
-            let full = read(&world, &owner, &query(kind)).await;
-            let full = full
-                .items
-                .iter()
-                .find(|entry| entry.id == id.to_string())
-                .unwrap();
-            let full = serde_json::to_value(full.resource.as_ref().unwrap()).unwrap();
-            let full = &full["value"];
-            for member in [
-                "id",
-                "name",
-                "status",
-                "owner",
-                "home",
-                "access",
-                "revision",
-                "status_detail",
-                "machine",
-                "job",
-                "threads_hidden",
-                "template",
-                "host",
-                "updates",
-                "update_required",
-                "connector_update",
-                "removal",
-                "remove_at",
-                "last_activity_at",
-                "runtime_support",
-            ] {
-                assert_eq!(
-                    row.get(member),
-                    full.get(member),
-                    "{kind} keeps its {member} column and action facts"
-                );
-            }
-            if kind == "environment" {
-                assert_eq!(
-                    row["threads_count"],
-                    full["threads"].as_array().unwrap().len()
-                );
-            }
-        }
         for member in [
             "config",
             "descriptor",

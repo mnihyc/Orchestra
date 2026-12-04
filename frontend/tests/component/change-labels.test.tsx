@@ -1,10 +1,10 @@
-/** Ordinary picker values are display names; changing one still sends its original identifier. */
+/** UA-21: ordinary picker values are display names; changing one still sends its original identifier. */
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { initialChoices, requestOf, type Choices } from '@/features/change/choices';
+import { initialChoices, type Choices } from '@/features/change/choices';
 import { RunsOn, useModelFor } from '@/features/change/RunsOn';
 import type { Thread } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
@@ -101,29 +101,12 @@ it('settles a switch when the new provider lists the same model as the current p
   expect(changed).toHaveBeenCalledWith({ model: 'private_route_to', effort: null, automaticRuns: { model: { providerId: 'target-provider', model: 'private_route_to', by: 'retained', replaced: false }, effort: { providerId: 'target-provider', model: 'private_route_to', value: null, by: 'unreported', replaced: false } } });
 });
 
-it('settles the missing compatible agent in a drafted provider before writing its next model choice', async () => {
-  function Form() {
-    const [choices, setChoices] = useState<Choices>({ ...initialChoices('replace'), providerId: 'target-provider', model: 'private_route_to' });
-    return <><RunsOn thread={earlier} choices={choices} onChange={(patch) => setChoices((current) => ({ ...current, ...patch }))} />
-      <output aria-label="Native change">{JSON.stringify(requestOf(choices))}</output></>;
-  }
-  show(<Form />);
-  const user = userEvent.setup();
-  await user.click(await modelChip());
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Second Model' }));
-  expect(JSON.parse(screen.getByRole('status', { name: 'Native change' }).textContent)).toMatchObject({
-    to: { provider_id: 'target-provider', agent_id: 'agent', model: 'private_route_other' },
-  });
-});
-
 for (const locale of ['en', 'zh-CN'] as const) it(`keeps routing and harness keys out of the form and the open model list (${locale})`, async () => {
   await setLocale(locale);
   const thread = { model: 'private_route_from', model_display: 'Earlier Model', effort: null, binding: { provider: { id: 'source-provider', name: 'Source' }, agent: { id: 'source-agent', name: 'Source agent' } } } as unknown as Thread;
   const changed = vi.fn();
-  let current: Choices | undefined;
   function Form() {
     const [choices, setChoices] = useState<Choices>({ ...initialChoices('replace'), providerId: 'target-provider', model: 'private_route_to' });
-    current = choices;
     return <RunsOn thread={thread} choices={choices} onChange={(patch) => { setChoices((current) => ({ ...current, ...patch })); changed(patch); }} />;
   }
   const { container } = show(<Form />);
@@ -139,9 +122,8 @@ for (const locale of ['en', 'zh-CN'] as const) it(`keeps routing and harness key
   expect(screen.queryByText('private_route_to')).toBeNull();
   expect(screen.queryByText('private_route_other')).toBeNull();
   await user.click(screen.getByRole('menuitemradio', { name: 'Second Model' }));
-  const automaticRuns = { profile: { providerId: 'target-provider', agentId: 'agent', by: 'first', previous: 'unavailable' }, effort: { providerId: 'target-provider', model: 'private_route_other', value: null, by: 'unreported', replaced: false } };
-  expect(current).toMatchObject({ providerId: 'target-provider', agentId: 'agent', model: 'private_route_other', effort: null, arrangement: null, automaticRuns });
-  expect(changed).toHaveBeenLastCalledWith({ providerId: 'target-provider', agentId: 'agent', model: 'private_route_other', effort: null, arrangement: null, automaticRuns });
+  expect(changed).toHaveBeenLastCalledWith({ providerId: 'target-provider', agentId: 'agent', model: 'private_route_other', effort: null, arrangement: null,
+    automaticRuns: { profile: { providerId: 'target-provider', agentId: 'agent', by: 'first', previous: 'unavailable' }, effort: { providerId: 'target-provider', model: 'private_route_other', value: null, by: 'unreported', replaced: false } } });
   expect(picker).toHaveTextContent('Second Model');
 });
 
@@ -156,26 +138,4 @@ it('does not read model choices or apply a default when the plan is no longer sh
   show(<HiddenChoices />);
   expect(reported.reads).not.toHaveBeenCalled();
   expect(changed).not.toHaveBeenCalled();
-});
-
-it('keeps a compatible agent explicitly selected for the chosen provider when another model is picked', async () => {
-  const agents = reported.agents;
-  const first = agents[0];
-  if (first === undefined) throw new Error('The provider declares its compatible profiles');
-  reported.agents = [...agents, { ...first, id: 'kept-agent', name: 'Kept agent' }];
-  let current: Choices | undefined;
-  const changed = vi.fn();
-  function Form() {
-    const [choices, setChoices] = useState<Choices>({ ...initialChoices('replace'), providerId: 'target-provider', agentId: 'kept-agent', model: 'private_route_to' });
-    current = choices;
-    return <RunsOn thread={earlier} choices={choices} onChange={(patch) => { changed(patch); setChoices((value) => ({ ...value, ...patch })); }} />;
-  }
-  try {
-    show(<Form />);
-    await userEvent.click(await modelChip());
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Second Model' }));
-    expect(current).toMatchObject({ providerId: 'target-provider', agentId: 'kept-agent', model: 'private_route_other' });
-    expect(changed).toHaveBeenLastCalledWith({ model: 'private_route_other', effort: null,
-      automaticRuns: { effort: { providerId: 'target-provider', model: 'private_route_other', value: null, by: 'unreported', replaced: false } } });
-  } finally { reported.agents = agents; }
 });

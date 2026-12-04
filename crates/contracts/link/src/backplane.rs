@@ -17,7 +17,7 @@
 //! that are open. When it is back, the gateway reports every session it
 //! holds.
 
-use crate::commands::{Cmd, CmdAck, CmdCancel, CmdRes, CmdSeen};
+use crate::commands::{Cmd, CmdAck, CmdCancel, CmdRes};
 use crate::frames::{Frame, FrameError, tagged};
 use crate::session::{Role, TlsMode};
 use crate::streams::{Ack, Eph, Ev, Evb, Nak, Reset};
@@ -342,12 +342,6 @@ tagged! {
         AuthQuery(AuthQuery) = "auth_query",
         /// The system's answer to it.
         AuthReply(AuthReply) = "auth_reply",
-        /// Current authorization of one verified session tool Open or Resume.
-        ToolSessionQuery(crate::tool_sessions::ToolSessionQuery) = "tool_session_query",
-        ToolSessionReply(crate::tool_sessions::ToolSessionReply) = "tool_session_reply",
-        /// Monotone current session membership and liveness facts.
-        ToolSessionUpdate(crate::tool_sessions::ToolSessionUpdate) = "tool_session_update",
-        ToolSessionControl(crate::tool_sessions::ToolSessionControl) = "tool_session_control",
         /// A gateway's word that a machine has a session.
         MachineUp(MachineUp) = "machine_up",
         /// A gateway's word that a session ended.
@@ -393,33 +387,12 @@ pub enum BackplaneSide {
 }
 
 impl BackplaneFrame {
-    /// Whether the logical value may span message allowances on the authenticated backplane.
-    #[must_use]
-    pub fn is_paged(&self) -> bool {
-        match self {
-            Self::Down(Down {
-                frame: DownFrame::Cmd(cmd),
-                ..
-            }) => cmd
-                .kind
-                .parse::<crate::commands::CommandKind>()
-                .is_ok_and(crate::commands::CommandKind::is_paged),
-            // The machine's command server applies the kind's policy before journalling.
-            Self::Up(Up {
-                frame: UpFrame::CmdRes(_),
-                ..
-            }) => true,
-            _ => false,
-        }
-    }
-
     /// Whether `side` is one that sends frames of this type.
     #[must_use]
     pub const fn sent_by(&self, side: BackplaneSide) -> bool {
         match self {
             Self::GwHello(_)
             | Self::AuthQuery(_)
-            | Self::ToolSessionQuery(_)
             | Self::MachineUp(_)
             | Self::MachineDown(_)
             | Self::Up(_)
@@ -430,9 +403,6 @@ impl BackplaneFrame {
             | Self::PortConnectionsReply(_) => matches!(side, BackplaneSide::Gateway),
             Self::ApiHello(_)
             | Self::AuthReply(_)
-            | Self::ToolSessionReply(_)
-            | Self::ToolSessionUpdate(_)
-            | Self::ToolSessionControl(_)
             | Self::Down(_)
             | Self::Kick(_)
             | Self::TunOpen(_)
@@ -476,8 +446,6 @@ tagged! {
         Reset(Reset) = "reset",
         /// A machine's word that it has a command.
         CmdAck(CmdAck) = "cmd_ack",
-        /// The complete command arrived at the machine.
-        CmdSeen(CmdSeen) = "cmd_seen",
         /// How a command ended.
         CmdRes(CmdRes) = "cmd_res",
     }
@@ -487,10 +455,6 @@ tagged! {
     /// A text frame of the system that is for a machine, and that a
     /// gateway therefore passes down.
     DownFrame {
-        /// The original source machine's committed physical scope withdrawal.
-        ToolSessionUpdate(crate::tool_sessions::ToolSessionUpdate) = "tool_session_update",
-        /// Current API control availability for local session tools.
-        ToolSessionControl(crate::tool_sessions::ToolSessionControl) = "tool_session_control",
         /// Authenticated installation metadata refresh for a primary.
         Gateways(crate::gateways::GatewayAdvertisement) = "gateways",
         /// Frozen carrier metadata.
@@ -550,7 +514,6 @@ impl TryFrom<Frame> for UpFrame {
             Frame::Eph(body) => Ok(Self::Eph(body)),
             Frame::Reset(body) => Ok(Self::Reset(body)),
             Frame::CmdAck(body) => Ok(Self::CmdAck(body)),
-            Frame::CmdSeen(body) => Ok(Self::CmdSeen(body)),
             Frame::CmdRes(body) => Ok(Self::CmdRes(body)),
             other => Err(Box::new(other)),
         }
@@ -561,8 +524,6 @@ impl From<DownFrame> for Frame {
     fn from(frame: DownFrame) -> Self {
         match frame {
             DownFrame::Gateways(body) => Self::Gateways(body),
-            DownFrame::ToolSessionUpdate(body) => Self::ToolSessionUpdate(body),
-            DownFrame::ToolSessionControl(body) => Self::ToolSessionControl(body),
             DownFrame::TunnelRouteAnswer(body) => Self::TunnelRouteAnswer(body),
             DownFrame::TunnelAttach(body) => Self::TunnelAttach(body),
             DownFrame::TunnelPrepareAnswer(body) => Self::TunnelPrepareAnswer(body),
@@ -724,14 +685,6 @@ mod tests {
     }
 
     #[test]
-    fn complete_arrival_is_distinct_from_durable_acceptance() {
-        round_trip(json!({"t":"up", "machine_id":MACHINE, "session_id":SESSION,
-            "frame":{"t":"cmd_seen", "id":OTHER}}));
-        round_trip(json!({"t":"up", "machine_id":MACHINE, "session_id":SESSION,
-            "frame":{"t":"cmd_ack", "id":OTHER, "key_phase":"queued"}}));
-    }
-
-    #[test]
     fn frames_between_a_machine_and_the_system_cross_wrapped_and_whole() {
         let up = round_trip(json!({
             "t": "up", "machine_id": MACHINE, "session_id": SESSION,
@@ -745,14 +698,13 @@ mod tests {
         round_trip(json!({
             "t": "down", "machine_id": MACHINE,
             "frame": { "t": "cmd", "id": OTHER, "k": "machine.probe", "key": "machine",
-                       "deadline": "2026-10-08T17:04:35.000Z", "authority_until": null, "b": {} }
+                       "deadline": "2026-10-08T17:04:35.000Z", "b": {} }
         }));
     }
 
     #[test]
     fn only_frames_for_the_system_are_passed_up() {
         let event: Frame = Ev {
-            native_opening_id: None,
             stream: "machine".into(),
             seq: 5,
             at: "2026-10-08T17:04:05.000Z".parse().unwrap(),

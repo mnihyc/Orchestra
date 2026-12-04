@@ -31,7 +31,6 @@ import type {
   Thread,
   ThreadSideCreateBody,
   ThreadSideCreateReply,
-  ThreadMoveOutPreviewResponse,
 } from '@/generated/api-types';
 
 export const forkKeys = {
@@ -77,34 +76,6 @@ export async function forkNow(threadId: string, key: string, toTurn?: number, ag
 /** Carries a plan out: the job it makes, with the thread locked from this moment where it is a switch. */
 export function startFork(threadId: string, body: ForkCreateBody, key: string): Promise<ForkCreateResponse> {
   return accepted(api.POST('/threads/{id}/forks', { params: { path: { id: threadId } }, body, ...repeatable(key) }));
-}
-
-export interface OriginalMoveReview {
-  deletePlan: NonNullable<ThreadMoveOutPreviewResponse['delete_plan']>;
-  notification: ThreadMoveOutPreviewResponse['notification'];
-  openSides: ThreadMoveOutPreviewResponse['open_side_threads'];
-}
-
-export type ReviewedThreadPlan = ForkPlan & { original?: OriginalMoveReview };
-
-/** A native full-copy plan and the original's deletion are reviewed together; no browser Delete follows it. */
-export async function planThreadMoveOut(threadId: string, request: ForkRequest, signal?: AbortSignal): Promise<ForkPlan & { original: OriginalMoveReview }> {
-  const result = await ok(api.POST('/threads/{id}/move-out/preview', {
-    params: { path: { id: threadId } }, body: request, ...(signal === undefined ? {} : { signal }),
-  }));
-  if ('projection' in result.plan || result.delete_plan === null) throw new Error('The move was prepared, but its full copy and deletion details are no longer available.');
-  const source = result.delete_plan.subject;
-  const destination = result.delete_plan.destination;
-  if (result.plan.source.id !== threadId || source.kind !== 'thread' || source.id !== threadId
-    || request.topic_id !== undefined && request.topic_id !== null && (destination.kind !== 'node' || destination.id !== request.topic_id)) {
-    throw new Error('The move review did not match its original and destination.');
-  }
-  return { ...result.plan, original: { deletePlan: result.delete_plan, notification: result.notification, openSides: result.open_side_threads } };
-}
-
-/** The confirmed native job alone copies and deletes; a sparse job acknowledgement stays accepted. */
-export function startThreadMoveOut(threadId: string, body: ForkCreateBody, key: string): Promise<ForkCreateResponse> {
-  return accepted(api.POST('/threads/{id}/move-out', { params: { path: { id: threadId } }, body, ...repeatable(key) }));
 }
 
 /** What switching several threads at once would do: one plan for each, each with its own blockers. */
@@ -159,6 +130,7 @@ export const placesQuery = (nodeId: string, template: string | null = null) =>
     queryKey: forkKeys.places(nodeId, template),
     queryFn: ({ signal }): Promise<Place[]> =>
       ok(api.GET('/nodes/{id}/places', { params: { path: { id: nodeId }, query: template === null ? {} : { template_id: template } }, signal })),
+    staleTime: 30_000,
   });
 
 // ---------------------------------------------------------------- side threads

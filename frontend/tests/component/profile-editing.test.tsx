@@ -13,13 +13,13 @@ import type { NameSearch } from '@/api/search';
 import { ProfileSettingsPage } from '@/features/profile/Settings';
 import { ProfilePage } from '@/features/profile/Page';
 import { CardDetails } from '@/features/profile/CardDetails';
-import type { NameHit, Shortcut, UserProfile } from '@/generated/api-types';
+import type { Favorite, NameHit, UserProfile } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { ADA } from '../doubles/chat-rows';
 import { MADE_AT, me } from '../doubles/fixtures';
 import { show } from './support';
 
-const calls = vi.hoisted(() => ({ read: vi.fn<() => Promise<UserProfile>>(), save: vi.fn<typeof ProfileApi.updateProfile>(), pins: vi.fn<typeof ProfileApi.replaceProfilePins>(), search: vi.fn<(q: string) => Promise<NameHit[]>>(), favorites: vi.fn<() => Promise<Shortcut[]>>() }));
+const calls = vi.hoisted(() => ({ read: vi.fn<() => Promise<UserProfile>>(), save: vi.fn<typeof ProfileApi.updateProfile>(), pins: vi.fn<typeof ProfileApi.replaceProfilePins>(), search: vi.fn<(q: string) => Promise<NameHit[]>>(), favorites: vi.fn<() => Promise<Favorite[]>>() }));
 vi.mock('@/api/profile', async (original) => {
   const actual = await original<typeof ProfileApi>();
   return { ...actual, profileQuery: (username: string) => ({ queryKey: actual.profileKey(username), queryFn: calls.read, retry: false }), updateProfile: calls.save, replaceProfilePins: calls.pins };
@@ -27,7 +27,7 @@ vi.mock('@/api/profile', async (original) => {
 vi.mock('@/api/auth', async (original) => ({ ...await original<typeof AuthApi>(), meQuery: { queryKey: ['editing-me'], queryFn: () => Promise.resolve(me(1, 'ada', 'Ada Lovelace')) } }));
 vi.mock('@/api/personal', async (original) => ({ ...await original<typeof PersonalApi>(), favoritesQuery: { queryKey: ['editing-favorites'], queryFn: calls.favorites } }));
 vi.mock('@/api/search', async (original) => ({ ...await original<typeof SearchApi>(), namesQuery: (search: NameSearch) => ({ queryKey: ['editing-names', search.q], queryFn: () => calls.search(search.q), placeholderData: (previous: NameHit[] | undefined) => previous }) }));
-vi.mock('@/shell/screen', async (loadOriginal) => ({ ...await loadOriginal<object>(), useScreenHeading: vi.fn() }));
+vi.mock('@/shell/screen', () => ({ useScreenHeading: vi.fn() }));
 vi.mock('@/shell/Page', () => ({ Page: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock('@/features/settings/PersonalFrame', () => ({ PersonalFrame: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock('@/features/access/AdminReachNotice', () => ({ AdminReachNotice: () => null }));

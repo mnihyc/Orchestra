@@ -147,7 +147,7 @@ export function RegisterProviderDialog({ machine, open, onClose }: { machine: Ma
           />
           <HomePicker value={home} onChange={setHome} disabled={pending}
             defaultChoice={t(defaultHomeName===''?'resourceGroups.machineHome':'resourceGroups.machineHomeNamed',{name:defaultHomeName})}
-            places={(machineHome.home === null || machineHome.home === undefined) || machineHome.home.redacted ? [] : [{id:machineHome.home.id,name:defaultHomeName,kind:machineHome.home.kind}]} />
+            places={(machineHome.home === null || machineHome.home === undefined) || machineHome.home.redacted ? [] : [{id:machineHome.home.id,name:defaultHomeName}]} />
           {uses === 'login' ? (
             <ResourcePicker pickerKey="machine-provider-profile"
               label={t('machines.provider.profile')}

@@ -27,7 +27,6 @@ use crate::commands::{Outcome, Outgoing};
 use crate::engine::Engine;
 use crate::error::EngineError;
 use crate::ids;
-use crate::redaction::presentation;
 use crate::unit::Unit;
 use orch_access_contract::decisions::{Decision, Refusal};
 use orch_access_contract::permissions::Permission;
@@ -862,8 +861,8 @@ impl Engine {
         unit: &mut Unit<'_>,
         thread_id: Id,
         segment_id: Id,
+        _machine: Id,
         requested: &ApprovalRequested,
-        masker: &orch_chat::redaction::Redactor,
     ) -> Result<(), EngineError> {
         let Some(turn) = threads::turn(&mut *unit.conn, requested.turn_id)
             .await?
@@ -879,31 +878,16 @@ impl Engine {
             self.begin_turn_for(unit, thread_id, &turn).await?;
         }
         let (stored, request) = request_of(requested)?;
-        let mut public = presentation::approval(&stored, masker)?;
-        let mut replacements = presentation::repair_approval(&mut public)?;
-        let id = new_id();
-        let native_request = if public == stored {
-            None
-        } else {
-            Some(presentation::seal(
-                &format!("native-approval:{id}"),
-                &stored,
-            )?)
-        };
-        let mut title = masker.mask_native(&requested.title, false);
-        replacements =
-            replacements.saturating_add(orch_types::storable::normalize_text(&mut title));
         let now = unit.now();
         let Some(row) = queries::insert_harness_approval(
             &mut *unit.conn,
             &NewHarnessApproval {
-                id,
+                id: new_id(),
                 thread_id,
                 turn_id: turn.id,
                 native_ref: &requested.request_ref,
-                title: &title,
-                request: &public,
-                native_request: native_request.as_deref(),
+                title: &requested.title,
+                request: &stored,
                 at: now,
             },
         )
@@ -952,14 +936,6 @@ impl Engine {
         .await?;
         if let Some(item) = &item {
             queries::set_item(&mut *unit.conn, row.id, item.id).await?;
-            if replacements > 0 {
-                sqlx::query("UPDATE items SET text_replacements=text_replacements+$2 WHERE id=$1")
-                    .bind(item.id)
-                    .bind(i64::try_from(replacements).unwrap_or(i64::MAX))
-                    .execute(&mut *unit.conn)
-                    .await
-                    .map_err(orch_db::DbError::from)?;
-            }
         }
         if let Some((rule, option)) = &by_rule {
             let decision = json!({ "option_id": option });
@@ -1325,82 +1301,26 @@ impl Engine {
             if approval.state != "pending" {
                 return Err(ApprovalError::AlreadyDecided);
             }
-            let original =
-                presentation::approval_original(unit.conn, approval.id, &approval.request).await?;
-            let request: HarnessRequest =
-                serde_json::from_value(original.clone()).map_err(|_| {
-                    EngineError::unreadable("a private native request could not be read")
+            let request: HarnessRequest = serde_json::from_value(approval.request.clone())
+                .map_err(|error| {
+                    EngineError::unreadable(format!("a stored request does not read: {error}"))
                 })?;
-            let public_request: HarnessRequest = serde_json::from_value(approval.request.clone())
-                .map_err(|_| {
-                EngineError::unreadable("a public native request could not be read")
-            })?;
-            settle(&public_request, decision)?;
-            let mut native = decision.clone();
-            match (&public_request.detail, &request.detail, &mut native) {
-                (
-                    HarnessRequestDetail::UserInput(shown),
-                    HarnessRequestDetail::UserInput(actual),
-                    ApprovalDecision::Answers(answers),
-                ) => {
-                    for (public, original) in shown.questions.iter().zip(&actual.questions) {
-                        if let Some(values) = answers.answers.get_mut(&public.id) {
-                            for value in values {
-                                if let (Some(offered), Some(private)) =
-                                    (&public.options, &original.options)
-                                    && let Some(index) =
-                                        offered.iter().position(|option| option.label == *value)
-                                    && let Some(option) = private.get(index)
-                                {
-                                    *value = option.label.clone();
-                                }
-                            }
-                        }
-                    }
-                }
-                (
-                    HarnessRequestDetail::McpElicitation(_),
-                    HarnessRequestDetail::McpElicitation(_),
-                    ApprovalDecision::Elicitation(answer),
-                ) => {
-                    if let Some(content) = &mut answer.content
-                        && let (Some(shown), Some(actual)) = (
-                            approval.request.pointer("/detail/schema"),
-                            original.pointer("/detail/schema"),
-                        )
-                    {
-                        presentation::restore_answer(shown, actual, content);
-                    }
-                }
-                _ => {}
-            }
-            let settled = settle(&request, &native)?;
-            let masker = crate::redaction::load(unit.conn, &thread, thread.environment_id).await?;
-            let (stored, replacements) = presentation::decision(
-                &serde_json::to_value(decision).map_err(EngineError::from)?,
-                &masker,
-            )?;
-            let private = if stored == settled.for_harness {
-                None
-            } else {
-                Some(presentation::seal(
-                    &format!("native-decision:{}", approval.id),
-                    &settled.for_harness,
-                )?)
-            };
+            let settled = settle(&request, decision)?;
+            let stored = serde_json::to_value(decision).map_err(EngineError::from)?;
             if !queries::record_harness_decision(
                 &mut *unit.conn,
                 approval.id,
                 settled.state,
                 caller.user(),
-                (&stored, private.as_deref()),
-                &json!({"binding":decision_binding(&thread),"text_replacements":replacements}),
+                &stored,
+                &decision_binding(&thread),
                 now,
             )
             .await?
             {
                 return Err(ApprovalError::AlreadyDecided);
             }
+            let _ = settled.for_harness;
             crate::audit_facts::person(
                 &mut *unit.conn,
                 caller.user(),
@@ -1465,69 +1385,39 @@ impl Engine {
                 let Some(row) = queries::lock(&mut *unit.conn, row.id).await? else {
                     continue;
                 };
-                if let Some(binding) = queries::decision_settlement(&mut *unit.conn, row.id).await?
+                let Some(binding) = queries::decision_settlement(&mut *unit.conn, row.id).await?
+                else {
+                    continue;
+                };
+                crate::notifications::approval_settled(&mut unit, row.id).await?;
+                if binding == decision_binding(&thread)
+                    && let (Some(decision), Some(by)) = (&row.decision, row.decided_by)
+                    && let ApprovalDecision::Option(chosen) =
+                        serde_json::from_value::<ApprovalDecision>(decision.clone())?
                 {
-                    crate::notifications::approval_settled(&mut unit, row.id).await?;
-                    if binding["binding"] == decision_binding(&thread)
-                        && let (Some(decision), Some(by)) = (&row.decision, row.decided_by)
-                        && let ApprovalDecision::Option(chosen) =
-                            serde_json::from_value::<ApprovalDecision>(decision.clone())?
+                    let request: HarnessRequest = serde_json::from_value(row.request.clone())?;
+                    if let Some(option) = request
+                        .options
+                        .iter()
+                        .find(|option| option.id == chosen.option_id)
                     {
-                        let request: HarnessRequest = serde_json::from_value(
-                            presentation::approval_original(unit.conn, row.id, &row.request)
-                                .await?,
-                        )
-                        .map_err(|_| {
-                            EngineError::unreadable("a private native request could not be read")
-                        })?;
-                        if let Some(option) = request
-                            .options
-                            .iter()
-                            .find(|option| option.id == chosen.option_id)
-                        {
-                            crate::approval_rules::keep(&mut unit, &thread, row.id, option, by)
-                                .await?;
-                        }
+                        crate::approval_rules::keep(&mut unit, &thread, row.id, option, by).await?;
                     }
-                    let seq = unit.stamp(thread_id).await?;
-                    if let Some(item) = row.item_id {
-                        let replacements =
-                            binding["text_replacements"].as_u64().unwrap_or_default();
-                        if replacements > 0 {
-                            sqlx::query(
-                                "UPDATE items SET text_replacements=text_replacements+$2 WHERE id=$1",
-                            )
-                            .bind(item)
-                            .bind(i64::try_from(replacements).unwrap_or(i64::MAX))
-                            .execute(&mut *unit.conn)
-                            .await
-                            .map_err(orch_db::DbError::from)?;
-                        }
-                        let now = unit.now();
-                        threads::set_item_status(
-                            &mut *unit.conn,
-                            item,
-                            &["pending"],
-                            &row.state,
-                            now,
-                            seq,
-                        )
-                        .await?;
-                    }
-                    queries::finish_decision_settlement(&mut *unit.conn, row.id).await?;
                 }
-                if row.decision_delivery_sync {
-                    let readers = queries::delivery_readers(unit.conn, row.id).await?;
-                    unit.approvals_changed(&readers);
-                    if let Some(item) = row.item_id {
-                        let seq = unit.stamp(thread_id).await?;
-                        let now = unit.now();
-                        sqlx::query("UPDATE items SET seq_updated=$3,updated_at=$4 WHERE id=$1 AND thread_id=$2")
-                            .bind(item).bind(thread_id).bind(seq).bind(now)
-                            .execute(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
-                    }
-                    queries::finish_delivery_publication(unit.conn, row.id).await?;
+                let seq = unit.stamp(thread_id).await?;
+                if let Some(item) = row.item_id {
+                    let now = unit.now();
+                    threads::set_item_status(
+                        &mut *unit.conn,
+                        item,
+                        &["pending"],
+                        &row.state,
+                        now,
+                        seq,
+                    )
+                    .await?;
                 }
+                queries::finish_decision_settlement(&mut *unit.conn, row.id).await?;
             }
             self.after_approval_left_pending(&mut unit, thread_id)
                 .await?;
@@ -1552,16 +1442,29 @@ impl Engine {
     /// The threads whose decided approvals the harness has not yet been told
     /// of, or the answer to which is not yet known to have been received.
     pub(crate) async fn threads_with_decisions_to_deliver(&self) -> Result<Vec<Id>, EngineError> {
+        let since = crate::config::decisions_since(self.inner.clock.now());
         let rows = {
             let mut conn = self.inner.db.acquire().await?;
-            queries::decisions_to_deliver(&mut conn, None, self.inner.config.sweep_batch).await?
+            queries::decided_since(&mut conn, since, self.inner.config.sweep_batch).await?
         };
         let mut due = Vec::new();
         for row in rows {
             let Some(thread) = row.thread_id else {
                 continue;
             };
-            if !due.contains(&thread) {
+            let mut settled = false;
+            for attempt in 0..RESOLVE_ATTEMPTS {
+                if let Some(info) = self
+                    .inner
+                    .commands
+                    .status(ids::approval_resolve(row.id, attempt))
+                    .await?
+                    && matches!(info.outcome, Some(Outcome::Succeeded(_)))
+                {
+                    settled = true;
+                }
+            }
+            if !settled && row.state != "cancelled" && !due.contains(&thread) {
                 due.push(thread);
             }
         }
@@ -1571,12 +1474,15 @@ impl Engine {
     /// Hands the decisions that were taken to the harness, and settles an
     /// approval whose answer could not be given.
     pub(crate) async fn drive_approvals(&self, thread_id: Id) -> Result<(), EngineError> {
+        let since = crate::config::decisions_since(self.inner.clock.now());
         let rows = {
             let mut conn = self.inner.db.acquire().await?;
-            queries::decisions_to_deliver(&mut conn, Some(thread_id), self.inner.config.sweep_batch)
-                .await?
+            queries::decided_since(&mut conn, since, self.inner.config.sweep_batch).await?
         };
-        for row in rows {
+        for row in rows
+            .into_iter()
+            .filter(|row| row.thread_id == Some(thread_id) && row.state != "cancelled")
+        {
             self.deliver_decision(thread_id, &row).await?;
         }
         Ok(())
@@ -1594,27 +1500,9 @@ impl Engine {
         let Some(machine) = machine else {
             return Ok(());
         };
-        let mut last_problem = "delivery_failed";
-        let decision = {
-            let mut conn = self.inner.db.acquire().await?;
-            let cipher: Option<Vec<u8>> =
-                sqlx::query_scalar("SELECT native_decision FROM approvals WHERE id=$1")
-                    .bind(row.id)
-                    .fetch_one(&mut *conn)
-                    .await
-                    .map_err(orch_db::DbError::from)?;
-            match cipher {
-                Some(bytes) => presentation::open(&format!("native-decision:{}", row.id), &bytes)?,
-                None => decision,
-            }
-        };
         for attempt in 0..RESOLVE_ATTEMPTS {
             let id = ids::approval_resolve(row.id, attempt);
             if self.inner.commands.status(id).await?.is_none() {
-                {
-                    let mut conn = self.inner.db.acquire().await?;
-                    queries::decision_attempted(&mut conn, row.id, self.inner.clock.now()).await?;
-                }
                 let body = ApprovalResolve {
                     thread_id,
                     request_ref: request_ref.clone(),
@@ -1629,41 +1517,14 @@ impl Engine {
                         &body,
                     )?)
                     .await?;
-                self.spawn_decision_settlement(thread_id);
             }
             match self.inner.commands.wait(id).await? {
-                Outcome::Succeeded(_) => {
-                    let mut conn = self.inner.db.acquire().await?;
-                    queries::decision_delivered(&mut conn, row.id, self.inner.clock.now()).await?;
-                    self.spawn_decision_settlement(thread_id);
-                    return Ok(());
-                }
-                Outcome::Failed(ref failure) => {
-                    last_problem = if failure.retryable {
-                        "delivery_failed"
-                    } else {
-                        "rejected"
-                    };
-                    if !failure.retryable {
-                        break;
-                    }
-                }
-                Outcome::Cancelled => {
-                    last_problem = "cancelled";
-                    break;
-                }
-                Outcome::Expired => {
-                    last_problem = "timed_out";
-                }
+                Outcome::Succeeded(_) => return Ok(()),
+                Outcome::Failed(ref failure) if !failure.retryable => break,
+                Outcome::Cancelled => break,
+                _ => {}
             }
-            let mut conn = self.inner.db.acquire().await?;
-            queries::decision_delivery_problem(&mut conn, row.id, last_problem, false).await?;
         }
-        {
-            let mut conn = self.inner.db.acquire().await?;
-            queries::decision_delivery_problem(&mut conn, row.id, last_problem, true).await?;
-        }
-        self.spawn_decision_settlement(thread_id);
         self.give_up_decision(thread_id, row).await
     }
 
@@ -1753,7 +1614,7 @@ pub mod access {
     use crate::engine::Engine;
     use crate::notifications::{self, Event, Kind};
     use crate::views;
-    use chrono::{DateTime, Utc};
+    use chrono::{DateTime, Duration, Utc};
     use orch_access_contract::audit::AuditAction;
     use orch_access_contract::decisions::{Decision, ObjectRef, Refusal};
     use orch_access_contract::permissions::Permission;
@@ -1773,8 +1634,8 @@ pub mod access {
     use serde_json::json;
     use std::collections::HashMap;
 
-    /// How many minutes a request waits for an answer when no setting says.
-    pub(crate) const EXPIRY_MINUTES: i64 = 20160;
+    /// How many days a request waits for an answer when no setting says.
+    pub(crate) const EXPIRY_DAYS: i64 = 14;
     /// How many batches of requests one person may have waiting when no setting says.
     pub(crate) const MOST_WAITING: i64 = 10;
     /// How many requests that ran out are let lapse in one look.
@@ -1962,12 +1823,12 @@ pub mod access {
         words.join(", ")
     }
 
-    fn expiry(now: DateTime<Utc>, minutes: i64) -> DateTime<Utc> {
-        Time::new(now)
-            .checked_add_minutes(minutes)
-            .unwrap_or_else(Time::maximum)
-            .to_minute()
-            .get()
+    fn day(span: i64) -> Duration {
+        Duration::days(span)
+    }
+
+    fn expiry(now: DateTime<Utc>, days: i64) -> DateTime<Utc> {
+        now + day(days)
     }
 
     impl Engine {
@@ -2042,7 +1903,6 @@ pub mod access {
             for_thread: Option<Id>,
             requested_expires_at: Option<Time>,
         ) -> Result<PreparedAccessRequests, RaiseError> {
-            let requested_expires_at = requested_expires_at.map(Time::to_minute);
             let caller = principal.caller().clone();
             let caller = &caller;
             rows::lock_requester(&mut *conn, caller.user()).await?;
@@ -2054,15 +1914,6 @@ pub mod access {
             };
             let principal = &current;
             let now = principal.now().get();
-            if requested_expires_at.is_some_and(|end| end.get() <= now) {
-                return Err(RaiseError::Item {
-                    index: 0,
-                    error: AskError::Invalid {
-                        path: "expires_at",
-                        message: "must be in a future minute".to_owned(),
-                    },
-                });
-            }
             let mut objects = std::collections::HashSet::new();
             for (index, ask) in asks.iter().enumerate() {
                 if !objects.insert(ask.object.id) {
@@ -2099,14 +1950,14 @@ pub mod access {
                     waiting,
                 });
             }
-            let minutes: i64 = get(
+            let days: i64 = get(
                 &mut *conn,
                 SettingsPlace::System,
-                keys::ACCESS_REQUEST_EXPIRY_MINUTES,
+                keys::ACCESS_REQUEST_EXPIRY_DAYS,
             )
             .await
             .map_err(EngineError::from)?
-            .unwrap_or(EXPIRY_MINUTES);
+            .unwrap_or(EXPIRY_DAYS);
             if let Some(thread) = for_thread
                 && threads::thread(&mut *conn, thread)
                     .await
@@ -2170,7 +2021,7 @@ pub mod access {
                 who,
                 for_thread,
                 requested_expires_at,
-                expires_at: expiry(now, minutes),
+                expires_at: expiry(now, days),
                 items,
             })
         }
@@ -2403,11 +2254,6 @@ pub mod access {
             decided: &Decided,
             origin: &Origin,
         ) -> Result<ApprovalRow, DecideError> {
-            let normalized = Decided {
-                expires_at: decided.expires_at.map(Time::to_minute),
-                ..decided.clone()
-            };
-            let decided = &normalized;
             let body = orch_api_contract::approvals::ApprovalDecision::Capability(
                 orch_api_contract::approvals::CapabilityDecision {
                     approve: decided.approve,

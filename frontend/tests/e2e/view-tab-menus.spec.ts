@@ -21,7 +21,7 @@ for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const)
     const selected = strip.getByRole('tab', { selected: true });
     const qualifiedCaption = 'Main thread · Fix login';
     if (width === 400) {
-      await expect(page.getByRole('tree', { name: 'Organizations, projects, topics and threads', exact: true, includeHidden: true })).toHaveCount(0);
+      await expect(page.getByRole('tree', { name: 'Orgs, projects, topics and threads', exact: true, includeHidden: true })).toHaveCount(0);
       expect(requests.filter((request) => request === `GET /api/v1/orgs/${ACME.org}/tree`)).toEqual([]);
     }
     await expect(selected).toHaveText(width === 400 ? 'Main thread' : qualifiedCaption);

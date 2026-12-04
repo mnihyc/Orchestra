@@ -1,6 +1,4 @@
 /** One definition for each live value, its words, permitted places and inspection subject. */
-import { freeCpuWords, hostFreeCpuMillis } from '@/features/resources/hosts/words';
-import { stoppingSince } from '@/lib/threadStopping';
 import type { TFunction } from 'i18next';
 import type { Environment, Host, Provider, ResourceSample, Thread, ThreadProvider, Turn } from '@/generated/api-types';
 import type { ResourceSubject } from '@/features/resource-facts/facts';
@@ -35,10 +33,9 @@ export interface StatusContext extends TimeContext {
   sample: ResourceSample | null;
   host: Host | undefined;
   activeLabel?: string | undefined;
-  stopping?: boolean;
 }
 const currentTurn = (context: StatusContext) => context.turn !== null && context.thread.current_turn_id === context.turn.id && context.thread.state !== 'idle' && !context.thread.archived;
-export const generating = (context: StatusContext) => context.stopping !== true && stoppingSince(context.thread, context.turn) === null && currentTurn(context) && context.turn !== null && context.thread.state === 'running'
+export const generating = (context: StatusContext) => currentTurn(context) && context.turn !== null && context.thread.state === 'running'
   && context.turn.state === 'running' && !turnWaiting(context.turn) && context.turn.phase?.kind !== 'compacting';
 
 export function outputSpeed(context: StatusContext): { speed: number; estimated: boolean } | null {
@@ -78,22 +75,17 @@ function contextFill(c: StatusContext): StatusValue | null {
   if (window === null || window === undefined || window <= 0) return { text: c.t('statusItems.context', { value: `${mark}${formatTokens(used, c.locale)}` }), details: [{ name: c.t('resourceFacts.context'), value: formatTokens(used, c.locale) }] };
   return { text: c.t('statusItems.context', { value: `${mark}${formatPercent(used / window, c.locale)}` }), details: [{ name: c.t('resourceFacts.context'), value: `${formatTokens(used, c.locale)} / ${formatTokens(window, c.locale)}` }] };
 }
-function usageBreakdown(context: StatusContext): StatusValue | null {
+function tokens(context: StatusContext): StatusValue | null {
   if (!currentTurn(context) || context.turn === null) return null;
   const usage = context.turn.usage;
-  const models = (context.turn.usage_detail?.models ?? []).filter((model) => model.tokens_reported !== false);
-  const fields = (name: string | null, counts: Pick<NonNullable<Turn['usage']>, 'input_tokens' | 'cached_input_tokens' | 'output_tokens'>): { name: string; value: string }[] => [
-    { name: [name, context.t('statusItems.input')].filter((part) => part !== null).join(' · '), value: formatTokens(counts.input_tokens, context.locale) },
-    { name: [name, context.t('statusItems.cached')].filter((part) => part !== null).join(' · '), value: formatTokens(counts.cached_input_tokens, context.locale) },
-    { name: [name, context.t('statusItems.output')].filter((part) => part !== null).join(' · '), value: formatTokens(counts.output_tokens, context.locale) },
-  ];
-  if (models.length > 0) return { text: context.t('statusItems.usage'), details: models.flatMap((model) => fields(model.model, model.tokens)) };
-  if (usage !== null && usage.output_tokens > 0) return { text: context.t('statusItems.usage'), details: fields(null, usage) };
+  if (usage !== null && usage.output_tokens > 0) return { text: context.t('statusItems.tokens', { value: formatTokens(usage.total_tokens, context.locale) }), details: [
+    { name: context.t('statusItems.input'), value: formatTokens(usage.input_tokens, context.locale) },
+    { name: context.t('statusItems.output'), value: formatTokens(usage.output_tokens, context.locale) },
+  ] };
   const output = estimatedOutput(context);
-  if (output === null || output === 0) return usage === null ? null : { text: context.t('statusItems.usage'), details: fields(null, usage) };
-  return { hint: context.t('statusItems.textEstimateHint'), text: context.t('statusItems.usage'), details: [
+  if (output === null || output === 0) return usage === null ? null : { text: context.t('statusItems.tokens', { value: formatTokens(usage.total_tokens, context.locale) }) };
+  return { hint: context.t('statusItems.textEstimateHint'), text: usage === null ? `≈${context.t('statusItems.outputTokens', { value: formatTokens(output, context.locale) })}` : `≈${context.t('statusItems.tokens', { value: formatTokens(usage.input_tokens + output, context.locale) })}`, details: [
     { name: context.t('statusItems.input'), value: usage === null ? context.t('usagePerf.dash') : formatTokens(usage.input_tokens, context.locale) },
-    { name: context.t('statusItems.cached'), value: usage === null ? context.t('usagePerf.dash') : formatTokens(usage.cached_input_tokens, context.locale) },
     { name: context.t('statusItems.output'), value: `≈${formatTokens(output, context.locale)}` },
   ] };
 }
@@ -101,15 +93,15 @@ const everyPlace: readonly StatusPlace[] = STATUS_PLACES;
 export const STATUS_ITEMS = [
   { id: 'phase', title: 'statusItems.items.phase', places: everyPlace, place: 'live', shown: true,
     read: (c: StatusContext): StatusValue | null => generating(c) ? { text: c.activeLabel ?? c.t('statusItems.generating') } : null },
-  { id: 'speed', title: 'statusItems.items.speed', places: everyPlace, place: 'live', shown: false,
+  { id: 'speed', title: 'statusItems.items.speed', places: everyPlace, place: 'live', shown: true,
     read: (c: StatusContext): StatusValue | null => { const value = outputSpeed(c); return value === null ? null : { ...(value.estimated ? { hint: c.t('statusItems.textEstimateHint') } : {}), text: `${value.estimated ? '≈' : ''}${c.t('statusItems.speed', { value: formatNumber(value.speed, c.locale, { maximumFractionDigits: 1 }) })}`, details: [{ name: c.t('statusItems.source'), value: c.t(value.estimated ? 'statusItems.streamEstimate' : 'statusItems.reported') }] }; } },
   { id: 'elapsed', title: 'statusItems.items.elapsed', places: everyPlace, place: 'live', shown: true,
-    read: (c: StatusContext): StatusValue | null => { const elapsed = c.turn === null ? null : turnActiveMs(c.turn, c.now); return c.stopping !== true && stoppingSince(c.thread, c.turn) === null && currentTurn(c) && elapsed !== null ? { text: formatSpan(elapsed, c) } : null; } },
-  { id: 'usage', title: 'statusItems.items.usage', places: everyPlace, place: 'live', shown: false,
-    read: usageBreakdown },
+    read: (c: StatusContext): StatusValue | null => { const elapsed = c.turn === null ? null : turnActiveMs(c.turn, c.now); return currentTurn(c) && elapsed !== null ? { text: formatSpan(elapsed, c) } : null; } },
+  { id: 'tokens', title: 'statusItems.items.tokens', places: everyPlace, place: 'live', shown: true,
+    read: tokens },
   { id: 'turn_cost', title: 'statusItems.items.turn_cost', places: everyPlace, place: 'bar', shown: false, read: (c: StatusContext) => cost(c, 'turn') },
   { id: 'thread_cost', title: 'statusItems.items.thread_cost', places: everyPlace, place: 'bar', shown: false, read: (c: StatusContext) => cost(c, 'thread') },
-  { id: 'context', title: 'statusItems.items.context', places: everyPlace, place: 'bar', shown: false,
+  { id: 'context', title: 'statusItems.items.context', places: everyPlace, place: 'bar', shown: true,
     read: contextFill },
   { id: 'provider_window', title: 'statusItems.items.provider_window', places: everyPlace, place: 'bar', shown: true,
     read: (c: StatusContext): StatusValue | null => { if (c.provider === undefined) return null; const hint = providerHint(c.provider, c, 'window'); return hint.text === '' ? null : { text: hint.text, warning: hint.warning, subject: { kind: 'provider', provider: c.provider } }; } },
@@ -120,6 +112,6 @@ export const STATUS_ITEMS = [
   { id: 'environment_memory', title: 'statusItems.items.environment_memory', places: everyPlace, place: 'bar', shown: false,
     read: (c: StatusContext): StatusValue | null => c.environment === undefined || c.sample === null ? null : { text: c.t('statusItems.memory', { value: formatBytes(c.sample.memory_bytes, c.locale) }), subject: { kind: 'environment', environment: c.environment, sample: c.sample } } },
   { id: 'host_load', title: 'statusItems.items.host_load', places: everyPlace, place: 'bar', shown: false,
-    read: (c: StatusContext): StatusValue | null => c.host?.machine.online !== true || c.host.usage?.cpu_percent_milli === null || c.host.usage?.cpu_percent_milli === undefined ? null : { text: c.t('statusItems.hostLoad', { value: freeCpuWords(hostFreeCpuMillis(c.host), c.t, c.locale) }), subject: { kind: 'host', host: c.host } } },
+    read: (c: StatusContext): StatusValue | null => c.host?.machine.online !== true || c.host.usage?.cpu_percent_milli === null || c.host.usage?.cpu_percent_milli === undefined ? null : { text: c.t('statusItems.hostLoad', { value: formatPercent(c.host.usage.cpu_percent_milli / 100_000, c.locale) }), subject: { kind: 'host', host: c.host } } },
 ] as const;
 export type StatusItemId = typeof STATUS_ITEMS[number]['id'];

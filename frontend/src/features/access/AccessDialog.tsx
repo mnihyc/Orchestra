@@ -7,8 +7,6 @@
  * have the page and Agents. "By area…" turns the short form into the full one, in the same dialog.
  */
 import { create } from 'zustand';
-import { useTranslation } from 'react-i18next';
-import { DeferredDialog } from '@/ui/DeferredDialog';
 
 import type { AccessTarget } from '@/api/access';
 import { lazyPart } from '@/features/files/lazy';
@@ -72,7 +70,6 @@ export function openAccessToMany(targets: readonly AccessTarget[]): void {
 
 /** Draws the page that was asked for. Stands once in the frame of the application. */
 export function AccessHost() {
-  const { t } = useTranslation();
   const target = useHost((state) => state.target);
   const many = useHost((state) => state.many);
   const open = useHost((state) => state.open);
@@ -80,15 +77,7 @@ export function AccessHost() {
   const share = useHost((state) => state.share);
   const permission = useHost((state) => state.permission);
   const hide = useHost((state) => state.hide);
-  if (many !== null) {
-    const key = many.map((entry) => entry.id).join(',');
-    return <DeferredDialog open={open} onClose={hide} title={t('access.several.things', { count: many.length })} resetKey={key}>
-      <ShareSeveralDialog key={key} targets={many} open={open} onClose={hide} />
-    </DeferredDialog>;
-  }
+  if (many !== null) return <ShareSeveralDialog key={many.map((entry) => entry.id).join(',')} targets={many} open={open} onClose={hide} />;
   if (target === null) return null;
-  const key = `${target.kind}:${target.id}:${permission ?? ''}`;
-  return <DeferredDialog open={open} onClose={hide} title={t('access.title', { name: target.name || t('access.place.hidden') })} resetKey={key}>
-    <AccessDialog key={key} target={target} open={open} onClose={hide} initialTab={tab} share={share} initialPermission={permission} />
-  </DeferredDialog>;
+  return <AccessDialog key={`${target.kind}:${target.id}:${permission ?? ''}`} target={target} open={open} onClose={hide} initialTab={tab} share={share} initialPermission={permission} />;
 }

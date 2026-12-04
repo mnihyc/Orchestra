@@ -490,7 +490,6 @@ async fn an_access_program_a_manager_enabled_for_the_model_is_offered_at_shipped
     let mut parameters = declared();
     parameters[1]["feature"] = json!(orch_adapter_codex::parameters::CYBER_ACCESS_FEATURE);
     let mut descriptor = common::descriptor();
-    descriptor["features"] = json!({(orch_adapter_codex::parameters::CYBER_ACCESS_FEATURE):true});
     descriptor["parameters"] = parameters;
     world.declares(descriptor).await;
     entry(
@@ -691,34 +690,4 @@ async fn the_speed_of_a_turn_is_recorded_on_it_and_in_the_ledger_and_the_rollups
     .await
     .unwrap();
     assert_eq!(monthly, 1);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn another_programs_feature_ships_on_by_its_declaration_and_a_place_can_override_it() {
-    let world = World::observed().await;
-    let mut descriptor = common::descriptor();
-    let mut parameters = declared();
-    parameters[1]["feature"] = json!("fake.extra_controls");
-    descriptor["parameters"] = parameters;
-    descriptor["features"] = json!({"fake.extra_controls":true});
-    world.declares(descriptor).await;
-    entry(
-        &world,
-        MODEL,
-        json!({"access_programs":["blue"],"default_access_program":"blue"}),
-    )
-    .await;
-    let thread = world.thread("Own feature declaration").await;
-    let on = turn_as_declared(&world, thread, 0).await;
-    assert_eq!(sent(&on), json!({"access_program":"blue"}));
-    finish(&world, thread, &on, 0).await;
-    world
-        .set(
-            world.topic,
-            keys::AGENT_FEATURES,
-            json!({"fake.extra_controls":false}),
-        )
-        .await;
-    let off = turn_as_declared(&world, thread, 1).await;
-    assert_eq!(sent(&off), json!({}));
 }

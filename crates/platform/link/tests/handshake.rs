@@ -69,7 +69,6 @@ impl SessionAuthority for Registry {
                 .update_idle
                 .then(|| orch_link_contract::session::UpdatePermit {
                     recommended: "0.2.0".into(),
-                    automatic: true,
                 }),
             n: query.n,
             ok: true,
@@ -244,45 +243,31 @@ async fn an_old_gateway_gets_no_auxiliary_authentication() {
     let f = fixture(false);
     let mut identity = f.client("0.1.0", None);
     identity.purpose = orch_link_contract::gateways::SessionPurpose::Tunnel;
-    for protocol in [
-        orch_link_contract::version::ProtocolRange { min: 1, max: 1 },
-        orch_link_contract::version::ProtocolRange { min: 2, max: 2 },
-        orch_link_contract::version::ProtocolRange::SUPPORTED,
-    ] {
-        let (machine, mut old_gateway) = f.pair(None, HOST, HOST);
-        let hello = orch_link_contract::session::Hello {
-            capabilities: Vec::new(),
-            protocol,
-            nonce: orch_link_contract::session::encode_nonce(&[1; 32]),
-            server_time: f.clock.time(),
-            gateway_id: "gw".into(),
-            tls: orch_link_contract::session::TlsMode::Server,
-        };
-        old_gateway
-            .sink
-            .send(Message::Text(
-                frames::encode(&Frame::Hello(hello), 262_144).unwrap(),
-            ))
-            .await
-            .unwrap();
-        let result = connect(machine, &identity, &f.clock).await;
-        if protocol == orch_link_contract::version::ProtocolRange::SUPPORTED {
-            assert!(
-                matches!(result, Err(HandshakeError::Malformed(_))),
-                "a compatible gateway must still advertise tunnel-only attachments"
-            );
-        } else {
-            assert!(matches!(
-                result,
-                Err(HandshakeError::ProtocolUnsupported { min, max }) if min == protocol.min && max == protocol.max
-            ));
-        }
-        assert_eq!(
-            old_gateway.source.recv().await.unwrap(),
-            None,
-            "no authentication that the gateway could mistake for a primary"
-        );
-    }
+    let (machine, mut old_gateway) = f.pair(None, HOST, HOST);
+    let hello = orch_link_contract::session::Hello {
+        capabilities: Vec::new(),
+        protocol: orch_link_contract::version::ProtocolRange { min: 1, max: 1 },
+        nonce: orch_link_contract::session::encode_nonce(&[1; 32]),
+        server_time: f.clock.time(),
+        gateway_id: "gw".into(),
+        tls: orch_link_contract::session::TlsMode::Server,
+    };
+    old_gateway
+        .sink
+        .send(Message::Text(
+            frames::encode(&Frame::Hello(hello), 262_144).unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert!(matches!(
+        connect(machine, &identity, &f.clock).await,
+        Err(HandshakeError::Malformed(_))
+    ));
+    assert_eq!(
+        old_gateway.source.recv().await.unwrap(),
+        None,
+        "no auth that an old gateway could mistake for a primary"
+    );
 }
 
 #[tokio::test]
@@ -404,7 +389,7 @@ fn proof_auth(f: &Fixture, nonce: &str, sent_at: Time) -> Auth {
         endpoints: None,
         hosted_endpoints: None,
         machine_id: f.identity.machine_id,
-        protocol_version: orch_link_contract::version::PROTOCOL_VERSION,
+        protocol_version: 1,
         connector_version: "0.1.0".to_owned(),
         platform: Platform {
             os: Os::Linux,

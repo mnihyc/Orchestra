@@ -571,24 +571,9 @@ fn default_name(
     orch_provider_contract::choice::default_source(element, keeper(row), &endpoints, table)
 }
 
-#[derive(serde::Deserialize)]
-struct SourceAdapter {
-    #[serde(default)]
-    native_provider: Option<SourceNativeProvider>,
-    #[serde(default)]
-    capabilities: orch_agent_contract::descriptor::Capabilities,
-}
-
-#[derive(serde::Deserialize)]
-struct SourceNativeProvider {
-    title: String,
-    #[serde(default)]
-    plans: std::collections::BTreeMap<String, String>,
-}
-
 fn builtin_descriptor(
     name: &str,
-    adapter: Option<&SourceAdapter>,
+    adapter: Option<&orch_agent_contract::descriptor::AgentDescriptor>,
     table: &BuiltinSources,
 ) -> Option<orch_provider_contract::SourceDescriptor> {
     use orch_provider_contract::choice::builtin;
@@ -644,39 +629,40 @@ fn builtin_descriptor(
 
 /// Source declarations needed by a page of providers, read in two statements for any page size.
 pub(crate) struct SourceViews {
-    adapters: HashMap<Id, SourceAdapter>,
+    adapters: HashMap<Id, orch_agent_contract::descriptor::AgentDescriptor>,
     programs: HashMap<(Id, String), orch_provider_contract::SourceDescriptor>,
     profiles: Vec<(Id, Json)>,
 }
 
 impl SourceViews {
     pub(crate) async fn read(conn: &mut Conn, providers: &[rows::ProviderRow]) -> ApiResult<Self> {
-        let ids: Vec<_> = providers.iter().filter_map(|row| row.agent_id).collect();
-        // Project declarations in SQL, before profiles' parameter help or native login forms cross the connection.
-        let agents: Vec<(Id, bool, Json, Json)> = sqlx::query_as(
-            "SELECT id,disabled,
-                jsonb_build_object('attach',jsonb_build_object('home',profile#>'{attach,home}')),
-                jsonb_strip_nulls(jsonb_build_object(
-                    'native_provider',CASE WHEN jsonb_typeof(d.value->'native_provider')='object' THEN
-                        jsonb_build_object('title',d.value#>'{native_provider,title}',
-                            'plans',COALESCE(d.value#>'{native_provider,plans}','{}'::jsonb)) ELSE NULL END,
-                    'capabilities',d.value->'capabilities'))
-             FROM agents CROSS JOIN LATERAL (SELECT descriptor || descriptor_overrides AS value) d
-             WHERE id=ANY($1) AND deleted_at IS NULL",
-        ).bind(&ids).fetch_all(&mut *conn).await.map_err(orch_db::DbError::from)?;
+        let agents = rows::agents(
+            conn,
+            &providers
+                .iter()
+                .filter_map(|row| row.agent_id)
+                .collect::<Vec<_>>(),
+        )
+        .await?;
         // Declarations include disabled profiles; only enabled profiles select a home.
         let mut profiles: Vec<_> = agents
             .iter()
-            .filter(|(_, disabled, _, _)| !disabled)
-            .map(|(id, _, profile, _)| (*id, profile.clone()))
+            .filter(|row| !row.disabled)
+            .map(|row| (row.id, row.profile.clone()))
             .collect();
         profiles.sort_unstable_by_key(|(id, _)| *id);
         let adapters = agents
             .into_iter()
-            .filter_map(|(id, _, _, value)| {
-                serde_json::from_value::<SourceAdapter>(value)
+            .filter_map(|row| {
+                let mut value = row.descriptor;
+                if let (Some(fields), Some(overrides)) =
+                    (value.as_object_mut(), row.descriptor_overrides.as_object())
+                {
+                    fields.extend(overrides.clone());
+                }
+                serde_json::from_value::<orch_agent_contract::descriptor::AgentDescriptor>(value)
                     .ok()
-                    .map(|descriptor| (id, descriptor))
+                    .map(|descriptor| (row.id, descriptor))
             })
             .collect();
         let machine_ids: Vec<Id> = providers

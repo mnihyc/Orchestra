@@ -1,7 +1,4 @@
 /** The existing personal token page confirms modern limits and preserves its one-time secret. */
-import type { NameSearch } from '@/api/search';
-import { tokensPageQuery } from '@/api/users';
-import { pickerNamePage } from './picker-name-fixture';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -21,7 +18,7 @@ import { show } from './support';
 
 const calls = vi.hoisted(() => ({ create: vi.fn<(body: ApiTokenCreateBody, key: string) => Promise<TokenCreateResponse>>(), revoke: vi.fn<(id: string) => Promise<void>>(), name: vi.fn<(kind: NameKind, id: string) => Promise<NameHit | null>>(), names: vi.fn<() => Promise<NameHit[]>>() }));
 vi.mock('@/api/users', async (load) => ({ ...await load<typeof Users>(), createToken: calls.create, revokeToken: calls.revoke }));
-vi.mock('@/api/search', async (load) => ({ ...await load<typeof Search>(), nameByIdQuery: (kind: NameKind, id: string) => ({ queryKey: ['names', 'identity', kind, id], queryFn: () => calls.name(kind, id) }), pickerNamesQuery: (s: NameSearch) => pickerNamePage(s, () => calls.names()) }));
+vi.mock('@/api/search', async (load) => ({ ...await load<typeof Search>(), nameByIdQuery: (kind: NameKind, id: string) => ({ queryKey: ['names', 'identity', kind, id], queryFn: () => calls.name(kind, id) }), namesQuery: () => ({ queryKey: ['names-test'], queryFn: calls.names }) }));
 vi.mock('@tanstack/react-router', async (load) => ({ ...await load<typeof Router>(), Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a> }));
 
 const fresh: TokenCreateResponse = { projection: 'receipt', token_id: '00000000-0000-4000-8001-000000000099', token: 'fixture-first-secret', created_at: '2026-10-01T12:00:00Z', expires_at: null, already_created: false };
@@ -30,7 +27,7 @@ const clients: QueryClient[] = [];
 function open(rows: ApiTokenInfo[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } });
   client.setQueryData(['me'], me(1, 'ada', 'Ada'));
-  client.setQueryData(tokensPageQuery('').queryKey, {pages:[{items:rows,next_cursor:null}],pageParams:[null]});
+  client.setQueryData(['tokens'], rows);
   client.setQueryData(['permissions'], { permissions: [], choices: [] });
   clients.push(client);
   show(<QueryClientProvider client={client}><Tokens /></QueryClientProvider>);

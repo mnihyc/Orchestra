@@ -21,6 +21,7 @@ import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { Boxes, ChartColumn, CircleQuestionMark, HardDrive, Inbox, Keyboard, Link2, ListTree, LogOut, Monitor, Moon, Plus, Search, Settings, Share2, ShieldCheck, ShieldUser, Sun, UsersRound } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { screenBuilt } from '@/shell/availability';
 
 import { meKey, meQuery, metaQuery, updateMe } from '@/api/auth';
 import { useManagementAvailable } from '@/features/access/AdminMode';
@@ -54,12 +55,13 @@ import { toast } from '@/ui/Toast';
 import { Tooltip } from '@/ui/Tooltip';
 import { containerChoice, viewChoice } from '@/features/workbench/choiceWords';
 import { useCurrentHeading } from '@/shell/screen';
-import { useNodeOrg } from '@/realtime/stores/tree';
+import { useNodePath } from '@/realtime/stores/tree';
 
 /** Icons of navigation are drawn a little larger than those in the dense parts of the interface. */
 const NAVIGATION_ICON = 18;
 
 /** The direct shared screen has no offer until its body is built. */
+const SHARED_BUILT = screenBuilt('/shared');
 
 const STOP =
   'relative flex size-10 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-bg-muted hover:text-text';
@@ -319,9 +321,9 @@ export function Rail({ onShortcuts }: { onShortcuts: () => void }) {
   const joinOnly = useOrgMaking();
   const selected = useSelectedOrg((state) => state.orgId);
   const navigationOrg = useNavigationOrg();
-  const heading = useCurrentHeading(true, ({ nodeId, path }) => ({ nodeId, path }));
-  const treeOrg = useNodeOrg(heading?.nodeId);
-  const pageOrg = treeOrg ?? heading?.path?.find((node) => node.kind === 'org')?.id ?? (heading?.nodeId === selected ? selected : null);
+  const heading = useCurrentHeading();
+  const pagePath = useNodePath(heading?.nodeId);
+  const pageOrg = pagePath.orgId ?? heading?.path?.find((node) => node.kind === 'org')?.id ?? (heading?.nodeId === selected ? selected : null);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const resourcePage = pathname === '/resources' || pathname.startsWith('/resources/');
   const displayedHome = pathname.replace(/\/$/, '');
@@ -389,11 +391,11 @@ export function Rail({ onShortcuts }: { onShortcuts: () => void }) {
         {ordered.map((org) => (
           <OrgStop key={org.id} org={org} mark={marks.get(org.id) ?? ''} current={navigationInFront && org.id === navigationOrg} pageCurrent={org.id === pageOrg} homeInView={displayedHome === `/org/${encodeURIComponent(org.address)}`} called={labels.get(org.id) ?? org.name} />
         ))}
-        <li className="flex w-full justify-center">
+        {SHARED_BUILT && <li className="flex w-full justify-center">
           <RailLink to="/shared" label={t('screens.shared.title')}>
             <Share2 size={NAVIGATION_ICON} aria-hidden />
           </RailLink>
-        </li>
+        </li>}
         <li className="flex w-full justify-center">
           <Menu
             open={addOpen}

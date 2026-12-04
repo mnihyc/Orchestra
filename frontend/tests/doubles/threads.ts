@@ -36,7 +36,6 @@ import type {
   ThreadInputUpdateReply,
   ThreadLimits,
   ThreadSync,
-  ThreadScreenFacts,
   TreeNode,
   Turn,
 } from '../../src/generated/api-types.ts';
@@ -679,10 +678,6 @@ export class ThreadWorld implements Part {
     const route = `${method} ${path}`;
     let found: RegExpExecArray | null;
 
-    if ((found = /^GET \/threads\/([^/]+)\/screen-facts$/.exec(route))) {
-      return { status: 200, body: this.screenFacts(person, found[1] ?? '') };
-    }
-
     if ((found = /^GET \/threads\/([^/]+)\/gateway$/.exec(route))) {
       const id = found[1] ?? '';
       this.world.change.threadOf(person, id);
@@ -882,14 +877,6 @@ export class ThreadWorld implements Part {
   /** The whole output of commands whose output is longer than what is held inline, by item. */
   wholeOutput = new Map<string, string>();
 
-  screenFacts(person: Person, threadId: string): ThreadScreenFacts {
-    this.world.change.threadOf(person, threadId);
-    const silent = this.world.settings.valueAt(threadId, 'thread.silent_after_secs').value;
-    const answered = this.world.settings.valueAt(threadId, 'thread.plan_answered_by').value;
-    if (typeof silent !== 'number' || (answered !== 'writers' && answered !== 'managers')) throw new Error('The screen facts need their registered effective values');
-    return { silent_after_secs: silent, plan_answered_by: answered };
-  }
-
   settingsOf(nodeId: string): ResolvedSetting[] {
     const held = this.held(nodeId);
     const setting = (key: string, value: unknown): ResolvedSetting => ({ key, value, source: { scope: 'default', node: null }, own: null, locked_by: null, writable: true, parts: [] });
@@ -962,13 +949,7 @@ export class ThreadWorld implements Part {
     // What the person said at once waits as the first input of the thread.
     const first = body.first_input as { content?: unknown; client_id?: string } | undefined;
     if (first?.content !== undefined) this.queue(person, row.id, { content: first.content, delivery: 'queue', client_id: first.client_id });
-    const thread = this.thread(person, this.rowOf(row.id));
-    this.world.settings.handle(person, 'PUT', '/me/state/thread_setup', new URLSearchParams(), {
-      place: topicId, picks: { provider: providerId, agent: binding?.agent_id ?? null, model, effort: thread.effort,
-        environment: environmentId, arrangement },
-    });
-    this.world.settings.handle(person, 'POST', '/me/model-recents', new URLSearchParams(), { provider_id: providerId, model_name: model });
-    return thread;
+    return this.thread(person, this.rowOf(row.id));
   }
 
   private history(person: Person, threadId: string, turns: boolean, query: URLSearchParams): unknown {
@@ -1023,7 +1004,7 @@ export class ThreadWorld implements Part {
     const row = this.rowOf(threadId);
     const thread = this.thread(person, row);
     const providerId = thread.binding?.provider.id ?? '';
-    const options = this.world.resources.modelsOf(providerId).map((entry) => ({ ...MODEL_ESTIMATE, ...(entry.purpose === undefined ? {} : { purpose: entry.purpose }), allowed: entry.enabled, display_name: entry.display_name, model_name: entry.model_name, ...(entry.groups.length === 0 ? {} : { groups: entry.groups }), parameters: entry.parameters, reason: entry.enabled ? null : 'disabled' }));
+    const options = this.world.resources.modelsOf(providerId).map((entry) => ({ ...MODEL_ESTIMATE, allowed: entry.enabled, display_name: entry.display_name, model_name: entry.model_name, ...(entry.groups.length === 0 ? {} : { groups: entry.groups }), parameters: entry.parameters, reason: entry.enabled ? null : 'disabled' }));
     const writable = this.places.access(person, threadId).permissions.includes('thread.manage');
     const source = { scope: 'default', node: null };
     const held = this.held(threadId);
@@ -1042,7 +1023,6 @@ export class ThreadWorld implements Part {
       });
     return {
       composer: {
-        ...this.world.settings.composerModes(person, threadId),
         default_delivery: this.world.settings.valueAt(threadId, 'collab.default_delivery').value,
         paste_inline_context_share: this.world.settings.valueAt(threadId, 'composer.paste_inline_context_share').value,
         plan_first: this.world.settings.valueAt(threadId, 'thread.plan_first').value,
@@ -1050,7 +1030,7 @@ export class ThreadWorld implements Part {
       },
       agent: thread.binding === null ? undefined : { agent: thread.binding.agent, parameters: this.world.resources.declaredBy(thread.binding.agent.id) },
       environment: thread.environment === null || !thread.environment_permissions.includes('files.view') ? undefined : this.world.resources.workspaceRow(thread.environment.id),
-      provider: providerId === '' ? undefined : this.world.resources.providerForThread(person, providerId),
+      provider: providerId === '' ? undefined : this.world.resources.providerForFacts(person, providerId),
       effort: { source, supported: true, value: thread.effort, writable },
       model: { options, source, value: thread.model, writable },
       parameters: [...parameters, ...this.parameterViewsOf(person, threadId, thread.model)],

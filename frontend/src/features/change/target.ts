@@ -9,7 +9,6 @@
  */
 import { create } from 'zustand';
 import type { Environment } from '@/generated/api-types';
-import type { PickedPlace } from '@/features/settings/PlacePicker';
 import type { Choices } from './choices';
 
 /** What is done to the thing named. */
@@ -18,8 +17,6 @@ export type ChangeKind =
   | 'switch'
   /** A second thread made out of a thread, or out of a side thread kept. */
   | 'fork'
-  /** A complete native copy to another organization, then deletion of the original. */
-  | 'move-out'
   /** A unit brought up to what it would be made from now. */
   | 'update'
   /** A new unit with nothing new in it. */
@@ -43,8 +40,6 @@ export type ChangeTarget =
   | { kind: 'threads'; threads: { id: string; name: string }[]; from?: { kind: 'topic' | 'provider' | 'environment'; name: string } }
   | { kind: 'topic'; id: string; name?: string }
   | { kind: 'provider'; id: string; name?: string }
-  /** Several managed provider units reviewed by the existing update plan. */
-  | { kind: 'providers'; ids: string[] }
   | { kind: 'agent'; id: string; name?: string }
   | { kind: 'model'; providerId: string; id: string; name?: string }
   | { kind: 'environment'; id: string; name?: string }
@@ -58,7 +53,6 @@ export type ChangeTarget =
 /** How a change begins, beyond what it is. */
 export interface ChangeOptions {
   kind: ChangeKind;
-  destination?: PickedPlace;
   /** For a fork, the turn whose end it takes the history up to: "Fork from here". */
   toTurn?: number;
   /** For a switch, what the person came for: another provider, or another environment or directory. */

@@ -41,7 +41,6 @@ use orch_link_contract::streams::{Eph, Stream};
 use orch_link_contract::version::{Limits, RejectCode};
 use orch_pki::certificates::{Certificate, LeafKey};
 use orch_types::{Clock, Id};
-mod publication;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -158,7 +157,6 @@ enum Input {
         reply: oneshot::Sender<Result<(), PublishError>>,
     },
     Publish {
-        native_opening_id: Option<Id>,
         stream: Stream,
         // Environment facts carry discovery lists; keep other queue entries small.
         event: Box<Event>,
@@ -251,21 +249,11 @@ impl Input {
                     .ok()
                     .map(|bytes| bytes.len())
             }
-            Self::Publish {
-                stream,
-                event,
-                native_opening_id,
-                ..
-            } => {
+            Self::Publish { stream, event, .. } => {
                 let body = event.body().ok()?;
-                serde_json::to_vec(&(
-                    stream.to_string(),
-                    event.kind().as_str(),
-                    body,
-                    native_opening_id,
-                ))
-                .ok()
-                .map(|bytes| bytes.len())
+                serde_json::to_vec(&(stream.to_string(), event.kind().as_str(), body))
+                    .ok()
+                    .map(|bytes| bytes.len())
             }
             Self::Report { eph } => serde_json::to_vec(eph).ok().map(|bytes| bytes.len()),
             Self::Ready(start) => serde_json::to_vec(&start.ready)
@@ -310,7 +298,6 @@ struct SessionStart {
 
 #[derive(Debug)]
 struct Shared {
-    spool_status: watch::Sender<orch_api_contract::resources::SpoolStatus>,
     auxiliary: Arc<auxiliary::Pool>,
     incoming: Mutex<Option<IncomingTunnels>>,
     primary_attaching: Mutex<Option<String>>,
@@ -562,11 +549,6 @@ impl MachineLink {
         #[cfg(feature = "test-observers")]
         let observed_inputs = crate::test_observers::QueueGauge::new("machine.inputs");
         let (status_tx, status_rx) = watch::channel(LinkStatus::Starting);
-        let (spool_status, _) = watch::channel(orch_api_contract::resources::SpoolStatus {
-            problem: (!recovery.damaged.is_empty())
-                .then_some(orch_api_contract::resources::SpoolProblem::Damaged),
-            waiting_events: 0,
-        });
         let budget = Arc::new(tokio::sync::Semaphore::new(
             orch_link_contract::version::MAX_CHANNELS as usize,
         ));
@@ -596,7 +578,6 @@ impl MachineLink {
         let endpoints_now = Arc::new(Mutex::new(config.endpoints.clone()));
         let active_endpoint = Arc::new(Mutex::new(None));
         let shared = Arc::new_cyclic(|parent| Shared {
-            spool_status,
             auxiliary: auxiliary::Pool::new(
                 parent.clone(),
                 auxiliary::PoolConfig {
@@ -749,22 +730,11 @@ impl MachineLink {
         stream: &Stream,
         event: &Event,
     ) -> impl std::future::Future<Output = Result<(), PublishError>> + Send + 'static {
-        self.publish_from_now(None, stream, event)
-    }
-
-    /// Keeps the native producer with its observation before handing either to the queue.
-    pub fn publish_from_now(
-        &self,
-        native_opening_id: Option<Id>,
-        stream: &Stream,
-        event: &Event,
-    ) -> impl std::future::Future<Output = Result<(), PublishError>> + Send + 'static {
         let handed = if event.kind().travels_on(stream) {
             let (reply, answer) = oneshot::channel();
             let _ = send_input(
                 &self.shared.inputs,
                 Input::Publish {
-                    native_opening_id,
                     stream: *stream,
                     event: Box::new(event.clone()),
                     reply,
@@ -816,16 +786,6 @@ impl MachineLink {
         }
     }
 
-    /// Whether this instance durably completed this exact native command successfully.
-    #[must_use]
-    pub fn command_succeeded(
-        &self,
-        id: Id,
-        kind: orch_link_contract::commands::CommandKind,
-    ) -> bool {
-        self.shared.commands.succeeded(id, kind)
-    }
-
     /// Registers what carries the system's commands out.
     pub fn serve(&self, handler: Arc<dyn CommandHandler>) {
         self.shared.commands.serve(handler);
@@ -835,12 +795,6 @@ impl MachineLink {
     #[must_use]
     pub fn status(&self) -> watch::Receiver<LinkStatus> {
         self.shared.status.clone()
-    }
-
-    /// Output storage health remains observable while authoritative publication is held.
-    #[must_use]
-    pub fn spool_status(&self) -> watch::Receiver<orch_api_contract::resources::SpoolStatus> {
-        self.shared.spool_status.subscribe()
     }
 
     /// The latest authenticated gateway's minimum and recommended connector builds, retained while offline.
@@ -1537,16 +1491,16 @@ async fn run_session(
 }
 
 /// Forces the files of the spool to disk, where blocking is fine.
-async fn sync_files(files: crate::spool::SyncBatch) -> std::io::Result<crate::spool::SyncBatch> {
+async fn sync_files(files: Vec<std::fs::File>) {
     if files.is_empty() {
-        return Ok(files);
+        return;
     }
-    tokio::task::spawn_blocking(move || {
-        files.force()?;
-        Ok(files)
+    let _ = tokio::task::spawn_blocking(move || {
+        for file in files {
+            let _ = file.sync_data();
+        }
     })
-    .await
-    .map_err(std::io::Error::other)?
+    .await;
 }
 
 async fn core(
@@ -1565,19 +1519,14 @@ async fn core(
     let mut ticks: u32 = 0;
     let mut stall_after = Duration::from_secs(u64::from(HEARTBEAT_SECS));
     let mut shutdown: Option<oneshot::Sender<()>> = None;
-    let mut publications = publication::Publications::new(shared.spool_status.borrow().problem);
-    let mut last_problem = None;
-    let mut health_at = Instant::now();
 
     'running: loop {
-        let mut ticked = false;
         let first = tokio::select! {
             input = inputs.recv() => match input {
                 Some(input) => Some(input),
                 None => break 'running,
             },
-            _ = ticker.tick() => {ticked=true;None},
-            completed = publications.completed() => { publications.finish(completed,&mut streams);None },
+            _ = ticker.tick() => None,
         };
         let mut batch: Vec<Input> = first.into_iter().collect();
         #[cfg(feature = "test-observers")]
@@ -1591,7 +1540,7 @@ async fn core(
             batch.push(more);
         }
         let now = Instant::now();
-        if ticked {
+        if batch.is_empty() {
             ticks = ticks.wrapping_add(1);
             streams.on_stall(stall_after, now);
             if ticks.is_multiple_of(HOUSEKEEPING_EVERY) {
@@ -1613,12 +1562,31 @@ async fn core(
                     let _ = reply.send(streams.raw_after(&stream, after));
                 }
                 Input::Publish {
-                    native_opening_id,
                     stream,
                     event,
                     reply,
                 } => {
-                    publications.push(native_opening_id, stream, &event, clock.time(), reply);
+                    let outcome = match (event.body(), event.kind().as_str()) {
+                        (Ok(body), kind) => streams.publish(&stream, clock.time(), kind, body, now),
+                        (Err(error), _) => Err(PublishError::Spool(crate::spool::SpoolError::Io {
+                            path: "event".to_owned(),
+                            source: std::io::Error::other(error),
+                        })),
+                    };
+                    match outcome {
+                        Ok(frames) => {
+                            let _ = reply.send(Ok(()));
+                            send_all(session.as_ref(), frames);
+                        }
+                        Err(error) => {
+                            // The caller is given the refusal, and so is whoever reads the log.
+                            if let PublishError::TooLarge { bytes, max } = &error {
+                                tracing::error!(%stream, kind = event.kind().as_str(), bytes, max, "an event was not published: it is larger than a message may be");
+                                metrics::counter!("orch_link_events_refused_total", "kind" => event.kind().as_str()).increment(1);
+                            }
+                            let _ = reply.send(Err(error));
+                        }
+                    }
                 }
                 Input::Report { eph } => {
                     if let Some(open) = session.as_ref() {
@@ -1626,8 +1594,6 @@ async fn core(
                     }
                 }
                 Input::Ready(start) => {
-                    publications.session_changed();
-                    health_at = now;
                     let SessionStart {
                         retained_supported,
                         gateway_id,
@@ -1762,8 +1728,6 @@ async fn core(
                 Input::Data(data) => tunnels.on_data(data),
                 Input::Datagram(packet) => tunnels.on_datagram(packet),
                 Input::Ended => {
-                    commands.on_tool_session_refresh();
-                    publications.session_changed();
                     if let Some(ended) = session.take() {
                         *shared.meter.lock().unwrap_or_else(PoisonError::into_inner) =
                             Some(ended.meter().measurements());
@@ -1781,6 +1745,11 @@ async fn core(
                 }
                 Input::Shutdown(done) => {
                     shutdown = Some(done);
+                    #[cfg(feature = "test-observers")]
+                    if let Some(flight) = flight {
+                        flight.processed();
+                    }
+                    break;
                 }
             }
             #[cfg(feature = "test-observers")]
@@ -1788,55 +1757,24 @@ async fn core(
                 flight.processed();
             }
         }
-        publications.drive(&mut streams, now);
-        publications.force(&mut streams, session.as_ref(), now);
-        let storage = publications.status();
-        let previous = shared.spool_status.borrow().problem;
-        let changed = *shared.spool_status.borrow() != storage;
-        if changed {
-            shared.spool_status.send_replace(storage.clone());
-        }
-        if storage.problem != previous {
-            if let Some(reason) = storage.reason() {
-                tracing::warn!(
-                    reason,
-                    waiting = storage.waiting_events,
-                    "output publication needs attention"
-                );
-            } else {
-                tracing::info!("authoritative output publication resumed");
-            }
-        }
-        if let Some(open) = session.as_ref()
-            && (last_problem != Some(storage.problem) || now >= health_at)
-        {
-            match Eph::of(
-                &Stream::Machine,
-                clock.time(),
-                &Report::SpoolStatus(storage.clone()),
-            ) {
-                Ok(eph) => {
-                    noted(open.send_events(Frame::Eph(eph)), "output storage health");
-                }
-                Err(_) => tracing::error!("output storage health could not be encoded"),
-            }
-            last_problem = Some(storage.problem);
-            health_at = now + stall_after;
-        }
-        if shutdown.is_some() && publications.is_empty() && !streams.is_dirty() {
+        if shutdown.is_some() {
             break 'running;
+        }
+        if let Some(open) = session.as_ref() {
+            pump(&mut streams, open, now).await;
+        }
+        // Whatever was spooled is forced to disk within a tick, sent or not.
+        if streams.is_dirty()
+            && let Ok(files) = streams.sync_handles()
+        {
+            sync_files(files).await;
         }
     }
     if let Some(open) = session.as_ref() {
         open.end();
     }
     if let Ok(files) = streams.sync_handles() {
-        match sync_files(files).await {
-            Ok(batch) => streams.complete_sync(&batch),
-            Err(error) => {
-                tracing::error!(kind=?error.kind(), "the spool still owes durability at shutdown")
-            }
-        }
+        sync_files(files).await;
     }
     if let Some(done) = shutdown {
         let _ = done.send(());
@@ -1868,6 +1806,31 @@ fn send_all(session: Option<&SessionSender>, frames: Vec<Frame>) {
     }
 }
 
+/// Frames what may go on the wire and sends it, the files forced to disk
+/// first: nothing is on the wire that is not on disk.
+async fn pump(streams: &mut StreamSender, session: &SessionSender, now: Instant) {
+    let frames = match streams.pump(session.event_frame_bytes(), now) {
+        Ok(frames) => frames,
+        Err(error) => {
+            tracing::error!(%error, "the spool failed");
+            return;
+        }
+    };
+    if frames.is_empty() {
+        return;
+    }
+    if let Ok(files) = streams.sync_handles() {
+        sync_files(files).await;
+    }
+    // A frame that cannot be sent is said, and the ones behind it go on: the streams and the frames after
+    // it do not wait for it.
+    for frame in frames {
+        if !noted(session.send_events(frame), "a frame of events") {
+            return;
+        }
+    }
+}
+
 async fn dispatch(
     frame: Frame,
     streams: &mut StreamSender,
@@ -1888,14 +1851,6 @@ async fn dispatch(
         },
         Frame::Cmd(cmd) => commands.on_cmd(cmd).await,
         Frame::CmdCancel(cancel) => commands.on_cancel(cancel).await,
-        Frame::ToolSessionUpdate(update) => commands.on_tool_session_update(update).await,
-        Frame::ToolSessionControl(control) => {
-            if control.refreshing {
-                commands.on_tool_session_refresh();
-            } else {
-                commands.on_tool_session_control(control.available);
-            }
-        }
         other => tunnels.on_frame(other),
     }
 }

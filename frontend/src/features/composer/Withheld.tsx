@@ -12,17 +12,14 @@ import { useTranslation } from 'react-i18next';
 import { nodeQuery } from '@/api/nodes';
 import { openChange } from '@/features/change/target';
 import { ChoiceChip, type PickRow } from '@/features/composer/PickList';
-import { requirementWords, requirementActualWords } from '@/features/composer/ParameterRequirements';
 import { NONE } from '@/features/composer/SpeedAndAccess';
 import { formatContext } from '@/features/models/context';
 import { accessProgramDisplayName } from '@/features/models/names';
 import { SourceSettingLink } from '@/features/settings/SourceSettingLink';
 import { openWhere } from '@/features/thread/openWhere';
-import type { ModelParameters, ResolvedSetting, SettingSource, Thread, ThreadParameters, WithheldChoice, WithheldParameter } from '@/generated/api-types';
+import type { ModelParameters, Thread, ThreadParameters, WithheldChoice, WithheldParameter } from '@/generated/api-types';
 import { holds } from '@/lib/permissions';
 import { Button } from '@/ui/Button';
-import { FactDisclosureBody, type DisclosureFact } from '@/ui/FactDisclosure';
-import { i18n } from '@/i18n';
 
 /** The choice of a kind that the thread's parameters say is withheld, if one is. */
 export const withheldOf = (parameters: ThreadParameters | undefined, choice: WithheldChoice): WithheldParameter | undefined =>
@@ -30,9 +27,6 @@ export const withheldOf = (parameters: ThreadParameters | undefined, choice: Wit
 
 /** The reason, in a few words. */
 export function withheldWords(entry: WithheldParameter, agent: string, t: TFunction): string {
-  if (entry.requirement !== undefined && entry.requirement !== null && !['agent', 'feature', 'provider'].includes(entry.requirement.kind)) {
-    return t('composer.requirements.unavailable', { requirement: requirementWords(entry.requirement, t, i18n.resolvedLanguage ?? i18n.language) });
-  }
   switch (entry.reason.why) {
     case 'agent': return t('composer.withheld.agent', { agent });
     case 'access': return t('composer.withheld.access');
@@ -71,38 +65,11 @@ function WithheldAct({ thread, entry }: { thread: Thread; entry: WithheldParamet
   return null;
 }
 
-/** The feature's own contribution supplies its source, independently of other members of the joined map. */
-function featureSource(entry: WithheldParameter, settings: readonly ResolvedSetting[] | undefined): SettingSource | undefined {
-  if (entry.reason.why !== 'feature') return undefined;
-  const feature = entry.reason.feature;
-  const setting = settings?.find((row) => row.key === 'agent.features');
-  if (setting === undefined) return undefined;
-  const namesFeature = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value) && Object.hasOwn(value, feature);
-  return [...setting.parts].reverse().find((part) => !part.ignored && namesFeature(part.value))?.source
-    ?? (namesFeature(setting.value) ? setting.source : { scope: 'default', node: null });
-}
-
 /** What stands above the list of an off choice: why, and what to do about it. */
-export function WithheldNote({ thread, entry, settings }: { thread: Thread; entry: WithheldParameter; settings?: readonly ResolvedSetting[] | undefined }) {
-  const { t, i18n } = useTranslation();
-  const source = featureSource(entry, settings);
-  const locale = i18n.resolvedLanguage ?? i18n.language;
-  const facts: DisclosureFact[] = [{ key: 'required', label: t('composer.requirements.required'),
-    value: entry.requirement === undefined || entry.requirement === null ? undefined : requirementWords(entry.requirement, t, locale),
-    source: source === undefined ? undefined : <SourceSettingLink source={source} def={{ key: 'agent.features', class: 'policy' }} target={{ kind: 'node', id: thread.id }} fallback={t('settings.editor.from.default')} />,
-  }];
-  facts.push({ key: 'actual', label: t('composer.requirements.actual'), value: entry.requirement === undefined || entry.requirement === null ? undefined : requirementActualWords(entry.requirement, t, locale) });
-  if (Object.hasOwn(entry, 'inapplicable_selected_value') && entry.inapplicable_selected_value !== undefined) {
-    const value = entry.inapplicable_selected_value;
-    const label = value === null ? t(entry.choice === 'speed' ? 'composer.model.speed.standard' : 'composer.model.access.none')
-      : typeof value === 'number' ? formatContext(value, locale)
-      : typeof value === 'string' ? entry.choice === 'access' ? accessProgramDisplayName(value, t)
-        : value === 'fast' ? t('composer.requirements.fast') : value : t('factDisclosure.notReported');
-    facts.push({ key: 'chosen', label: t('composer.requirements.chosen'), value: <span>{label} · {t('composer.requirements.notApplied')}</span> });
-  }
+export function WithheldNote({ thread, entry }: { thread: Thread; entry: WithheldParameter }) {
+  const { t } = useTranslation();
   return <div className="flex flex-col items-start gap-1 px-2 text-sm" data-withheld={entry.choice}>
-    {(entry.requirement === undefined || entry.requirement === null) && <p className="text-text-muted">{withheldWords(entry, thread.binding?.agent.name ?? '', t)}</p>}
-    <FactDisclosureBody groups={[{ key: 'requirement', facts }]} />
+    <p className="text-text-muted">{withheldWords(entry, thread.binding?.agent.name ?? '', t)}</p>
     <WithheldAct thread={thread} entry={entry} />
   </div>;
 }
@@ -127,9 +94,9 @@ export function sizeRows(parameters: ModelParameters, locale: string): PickRow[]
 }
 
 /** A speed or an access program that the thread cannot use, as the control it would be, dimmed. */
-export function WithheldChip({ thread, entry, what, control, rows, settings, open, onOpenChange }: { thread: Thread; entry: WithheldParameter; settings?: readonly ResolvedSetting[] | undefined; open?: boolean; onOpenChange?: (open: boolean) => void; what: string; control: 'speed' | 'access'; rows: readonly PickRow[] }) {
+export function WithheldChip({ thread, entry, what, control, rows }: { thread: Thread; entry: WithheldParameter; what: string; control: 'speed' | 'access'; rows: readonly PickRow[] }) {
   const { t } = useTranslation();
-  return <ChoiceChip what={what} showSubject={control === 'access'} value={rows.find((row) => row.checked === true)?.name ?? ''} control={control} open={open} onOpenChange={onOpenChange} className="opacity-60"
+  return <ChoiceChip what={what} value={rows.find((row) => row.checked === true)?.name ?? ''} control={control} className="opacity-60"
     reason={withheldWords(entry, thread.binding?.agent.name ?? '', t)}
-    groups={[{ id: control, label: null, rows }]} above={<WithheldNote thread={thread} entry={entry} settings={settings} />} onChoose={() => undefined} />;
+    groups={[{ id: control, label: null, rows }]} above={<WithheldNote thread={thread} entry={entry} />} onChoose={() => undefined} />;
 }

@@ -14,9 +14,9 @@ import { ADA } from '../doubles/chat-rows';
 import { show } from './support';
 import type { Document as HeardDocument } from '@/generated/api-types';
 
-vi.mock('@/api/nodes', async (loadOriginal) => ({ ...await loadOriginal<object>(), nodeQuery: () => ({ queryKey: ['copy-place'], queryFn: () => Promise.resolve({ id: 'destination', name: 'Destination', path: [], access: { permissions: [] }, archived: false }) }), orgsQuery: { queryKey: ['copy-orgs'], queryFn: () => Promise.resolve([]) } }));
+vi.mock('@/api/nodes', () => ({ nodeQuery: () => ({ queryKey: ['copy-place'], queryFn: () => Promise.resolve({ id: 'destination', name: 'Destination', path: [], access: { permissions: [] }, archived: false }) }), orgsQuery: { queryKey: ['copy-orgs'], queryFn: () => Promise.resolve([]) } }));
 vi.mock('@/api/settings', () => ({ settingsQuery: () => ({ queryKey: ['copy-settings'], queryFn: () => Promise.resolve([]) }) }));
-vi.mock('@/realtime/live', async (loadOriginal) => ({ ...await loadOriginal<object>(), useOrgTreeFeed: () => undefined }));
+vi.mock('@/realtime/live', () => ({ useOrgTreeFeed: () => undefined }));
 vi.mock('@/features/search/NamePicker', () => ({ NamePicker: () => null }));
 
 vi.mock('@/api/people', async (original) => ({ ...(await original<typeof people>()), setDiscussionLevel: vi.fn(), documentReadersQuery: (id: string, q: string) => ({ queryKey: ['readers', id, q], queryFn: () => Promise.resolve({ items: q === '' || ADA.username.startsWith(q) ? [{ user: ADA, can_view: true }] : [], next_cursor: null }) }) }));

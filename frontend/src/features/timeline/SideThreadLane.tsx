@@ -28,7 +28,7 @@ import { NOT_PICKING, type PromptFocus, type SelectPromptVersion, type TimelineC
 import { usePromptFocus } from '@/features/timeline/usePromptFocus';
 import { useTimelineWindowKey } from '@/features/timeline/windowKey';
 import { ConversationLane } from '@/features/timeline/Lane';
-import { queuedInputs, sendingInTray, type WorkDetail } from '@/features/timeline/rows';
+import { recentTurns, queuedInputs, sendingInTray } from '@/features/timeline/rows';
 import { useTimelinePreferences } from '@/features/timeline/preferences';
 import { sideLaneKey, timelineUi, useThreadUi } from '@/features/timeline/state';
 import { revealView } from '@/features/workbench/openView';
@@ -36,7 +36,6 @@ import { useViewShown, type ViewProps } from '@/features/workbench/views';
 import type { ContentPart, MarkerSideClosed, NodeRef, Thread, UserRef } from '@/generated/api-types';
 import { UserChip } from '@/ui/UserChip';
 import { holds } from '@/lib/permissions';
-import { formatNumber } from '@/lib/format';
 import { isComposing } from '@/lib/shortcuts';
 import { forgetThreadRead, reloadThread, useSocketStatus, useThreadFeed } from '@/realtime/live';
 import { runningTurn, threadReadOnly, threadViewOf, threadWriter, useThreadPart, useThreadView } from '@/realtime/stores/thread';
@@ -78,7 +77,7 @@ function SideComposer({ thread, live }: { thread: Thread; live: boolean }) {
             event.preventDefault(); event.stopPropagation(); send();
           }
         }} />
-      <DraftMark status={draft} threadId={thread.id} />
+      <DraftMark status={draft} />
       {turn !== null && <StopControl stop={stop} disabled={!live} />}
       <Button size="sm" variant="primary" icon={<SendHorizontal aria-hidden />} disabled={!live || empty || thread.archived || thread.lock !== null} onClick={send}>
         {t(turn === null ? 'side.lane.send' : 'side.lane.queue')}
@@ -95,7 +94,7 @@ interface SideFocus { read: ThreadReadRef; reader: number | undefined; request: 
 interface SideConversationProps {
   parentId: string; sideId: string; panel?: boolean; by?: UserRef; at?: string; readOwner?: string;
   location?: SideLocation; onLocation?: (next: SideLocation) => void;
-  visibility?: { detail: WorkDetail; hideHistory: boolean };
+  visibility?: { diagnostics: boolean; hideHistory: boolean };
 }
 interface SideRequest {
   scope: AbortController | null; controller: AbortController; loading: boolean; error: unknown;
@@ -198,7 +197,7 @@ function SideConversationBody({ parentId, sideId, panel = false, by, at, readOwn
     void fetchItems(read, { around: itemId, stream: 'main' }, OLDER_ITEMS, request.controller.signal).then((page) => {
       if (!isCurrentThreadRead(captured, request.controller.signal)) return;
       if (!page.items.some((item) => item.id === itemId)) throw new Error('The selected message is no longer available in this history.');
-      threadWriter.window(read, page.items, page.has_older, page.has_newer, captured, page);
+      threadWriter.window(read, page.items, page.has_older, page.has_newer, captured);
     }).catch((error: unknown) => {
       if (isCurrentThreadRead(captured, request.controller.signal)) setAnchor({ ...request, loading: false, error });
     }).finally(() => {
@@ -225,7 +224,7 @@ function SideConversationBody({ parentId, sideId, panel = false, by, at, readOwn
     historyRead.current?.controller.abort(); historyRead.current = request; setHistory(request);
     try {
       const page = await fetchItems(read, { before: first.seq_created, stream: 'main' }, OLDER_ITEMS, request.controller.signal);
-      if (isCurrentThreadRead(captured, request.controller.signal)) threadWriter.older(read, page.items, page.has_older, captured, page);
+      if (isCurrentThreadRead(captured, request.controller.signal)) threadWriter.older(read, page.items, page.has_older, captured);
     } catch (error) {
       if (isCurrentThreadRead(captured, request.controller.signal)) setHistory({ ...request, loading: false, error });
     } finally {
@@ -235,12 +234,14 @@ function SideConversationBody({ parentId, sideId, panel = false, by, at, readOwn
   };
   const jump = () => { onVersionSelect(location.continuationId); reloadThread(read); };
   const thread = view.thread;
-  const detail = visibility?.detail ?? parent.detail;
+  const recent = useMemo(() => recentTurns(view.turns), [view.turns]);
+  const diagnostics = visibility?.diagnostics ?? parent.diagnostics ?? false;
   const hideHistory = visibility?.hideHistory ?? parent.hideHistory ?? false;
   const revealed = useMemo(() => itemId === null ? new Set<string>() : new Set([itemId]), [itemId]);
-  const context = useMemo<TimelineContext>(() => ({ threadId: sideId, threadName: thread?.name ?? '', detail, hideHistory, revealed, layout: parent.layout, setLayout: parent.setLayout,
+  const context = useMemo<TimelineContext>(() => ({ threadId: sideId, threadName: thread?.name ?? '', detail: 'steps', recent, layout: 'one', setLayout: () => undefined,
+    diagnostics, hideHistory, revealed,
     meId, canInteract: !readOnly && holds(thread?.access, 'thread.interact'), canManage: !readOnly && holds(thread?.access, 'thread.manage'), readOnly, live, lit: null, selection: NOT_PICKING,
-    onVersionSelect, laneThreads: [...(parent.laneThreads ?? []), sideId] }), [sideId, thread?.name, thread?.access, meId, live, parent.laneThreads, parent.layout, parent.setLayout, readOnly, onVersionSelect, detail, hideHistory, revealed]);
+    onVersionSelect, laneThreads: [...(parent.laneThreads ?? []), sideId] }), [sideId, thread?.name, thread?.access, recent, meId, live, parent.laneThreads, readOnly, onVersionSelect, diagnostics, hideHistory, revealed]);
   const queued = useThreadPart(sideId, useShallow(queuedInputs));
   const pending = useMemo(() => sendingInTray(view, sending), [view, sending]);
   if (view.closed === 'deleted') return <p className="text-sm text-text-muted">{t('side.lane.closedUnknown', { name: thread?.name ?? t('side.lane.unnamed') })}</p>;
@@ -254,7 +255,7 @@ function SideConversationBody({ parentId, sideId, panel = false, by, at, readOwn
   const mayDrive = context.canInteract && !thread.archived;
   const mayClose = (meId === thread.owner.id || context.canManage || parent.canManage) && live;
   return <ConversationLane kind="side" identity={sideId} label={t('side.lane.label', { name: thread.name })} activityLabel={t('side.lane.conversation')}
-    itemsRef={itemsRoot} context={context} ids={view.order} loading={view.loaded === 'none'} empty={t('side.lane.empty')}
+    itemsRef={itemsRoot} context={context} ids={view.order} loading={view.loaded === 'none'} empty={t('side.lane.empty')} agentHeads
     header={<>
       {panel && <><ThreadStateIcon display={thread.display} /><span className="min-w-0 wrap-anywhere font-medium">{thread.name}</span></>}
       {!panel && by !== undefined && <span data-side-started-by className="inline-flex min-w-0 flex-wrap items-center gap-1 text-sm text-text-muted"><UserChip user={by} /><span>{t('side.lane.started')}</span></span>}
@@ -286,8 +287,8 @@ function SideConversationBody({ parentId, sideId, panel = false, by, at, readOwn
 }
 
 /** A start marker stays at its source turn and closes to one historical row. Folded asides mount no feed. */
-export function SideLaneSlot({ side, by, at, closed, closedAt }: { side: NodeRef; by?: UserRef; at?: string; closed?: MarkerSideClosed; closedAt?: string }) {
-  const { t, i18n } = useTranslation();
+export function SideLaneSlot({ side, by, at, closed }: { side: NodeRef; by?: UserRef; at?: string; closed?: MarkerSideClosed }) {
+  const { t } = useTranslation();
   const parent = useTimelineContext();
   const shown = useViewShown();
   const parentRead = useThreadReadRef(parent.threadId);
@@ -299,10 +300,7 @@ export function SideLaneSlot({ side, by, at, closed, closedAt }: { side: NodeRef
   const open = ui.steps.get(sideLaneKey(side.id)) ?? false;
   if (!shown) return null;
   if (closed !== undefined) return <div data-side-closed={side.id} className="flex items-center gap-2 py-1 text-sm text-text-muted"><MessageSquareDashed aria-hidden />
-    <span className="wrap-anywhere">{t(closed.why === 'idle' ? 'side.lane.closedIdle' : 'side.lane.closed', {
-      name, count: closed.turns, turns: formatNumber(closed.turns, i18n.resolvedLanguage ?? i18n.language),
-    })}</span>
-    {closedAt !== undefined && <TimeOfDay at={closedAt} className="shrink-0" />}
+    <span className="wrap-anywhere">{t('side.lane.closed', { name, count: closed.turns })}</span>
   </div>;
   if (ended === 'deleted' && parent.inspection === undefined) return <p data-side-closed={side.id} className="py-1 text-sm text-text-muted">{t('side.lane.closedUnknown', { name })}</p>;
   if (parent.inspection !== undefined || parent.laneThreads?.includes(side.id) === true || side.redacted) return <p className="text-xs text-text-muted">{t('side.lane.retained')}</p>;
@@ -324,11 +322,11 @@ export function SideThreadLaneRow({ id, closedId, sourceTurn }: { id: string; cl
   const ended = useThreadPart(threadId, (view) => closedId === undefined ? undefined : view.items.get(closedId));
   const closed = ended?.kind === 'marker' && ended.payload.marker === 'side_closed' ? ended.payload.data : undefined;
   if (item?.kind !== 'marker') return null;
-  if (item.payload.marker === 'side_closed') return <SideLaneSlot side={item.payload.data.side} closed={item.payload.data} closedAt={item.created_at} />;
+  if (item.payload.marker === 'side_closed') return <SideLaneSlot side={item.payload.data.side} closed={item.payload.data} />;
   if (item.payload.marker !== 'side_started') return null;
   return <>
     {sourceTurn !== undefined && <p className="text-xs text-text-muted">{sourceTurn === 0 ? t('side.lane.beforeFirst') : t('side.lane.fromTurn', { number: sourceTurn })}</p>}
-    <SideLaneSlot side={item.payload.data.side} by={item.payload.data.by} at={item.created_at} {...(closed?.side.id === item.payload.data.side.id && ended !== undefined ? { closed, closedAt: ended.created_at } : {})} />
+    <SideLaneSlot side={item.payload.data.side} by={item.payload.data.by} at={item.created_at} {...(closed?.side.id === item.payload.data.side.id ? { closed } : {})} />
   </>;
 }
 
@@ -340,5 +338,5 @@ export function SideThreadPanel({ tab }: ViewProps) {
   const sideId = tab.of?.side;
   const preferences = useTimelinePreferences(parentId);
   return !shown || parentId === undefined || sideId === undefined ? null : <ScrollArea role="region" aria-label={t('side.panelTitle')} tabIndex={0}
-    className="focus-inset h-full p-3" data-side-panel={sideId}><SideConversation key={sideId} parentId={parentId} sideId={sideId} readOwner={tab.id} panel visibility={{ detail: preferences.detail, hideHistory: preferences.hideHistory }} location={{ continuationId: tab.of?.continuation === '' ? null : tab.of?.continuation ?? null, promptId: tab.of?.prompt, itemId: tab.of?.item ?? null }} /></ScrollArea>;
+    className="focus-inset h-full p-3" data-side-panel={sideId}><SideConversation key={sideId} parentId={parentId} sideId={sideId} readOwner={tab.id} panel visibility={{ diagnostics: preferences.diagnostics, hideHistory: preferences.hideHistory }} location={{ continuationId: tab.of?.continuation === '' ? null : tab.of?.continuation ?? null, promptId: tab.of?.prompt, itemId: tab.of?.item ?? null }} /></ScrollArea>;
 }

@@ -337,8 +337,8 @@ impl TurnSettings {
                 .filter(|value| allowed.is_none_or(|allowed| allowed.contains(value)))
                 .map(str::to_owned)
         };
-        // Model and provider constraints have already validated this choice. Send its actual name;
-        // an unsupported program must receive the vendor's refusal instead of silently becoming ordinary.
+        // The model list and provider access decide which names are allowed. Keep an admitted program as
+        // named instead of silently selecting the ordinary program when the vendor adds another one.
         let program = text(CYBER_ACCESS_PROGRAM, None);
         Self {
             service_tier: text(SERVICE_TIER, None),
@@ -820,7 +820,7 @@ mod tests {
     #[test]
     fn a_value_the_harness_does_not_take_is_not_sent() {
         let settings = TurnSettings::from_params(&json!({
-            "reasoning_summary": "verbose", "approvals_reviewer": 3, "cyber_access_program": 3, "service_tier": ""
+            "reasoning_summary": "verbose", "approvals_reviewer": 3, "cyber_access_program": 42, "service_tier": ""
         }));
         assert_eq!(settings, TurnSettings::default());
     }
@@ -846,14 +846,6 @@ mod tests {
             settings.cyber_access_program.as_deref(),
             Some("daybreakGreen")
         );
-    }
-
-    #[test]
-    fn a_provider_enabled_program_is_sent_without_a_name_prefix_assumption() {
-        let mut sent = Map::new();
-        TurnSettings::from_params(&json!({ "cyber_access_program": "researchPreview" }))
-            .put_into(&mut sent, None);
-        assert_eq!(sent["cyberAccessProgram"], "researchPreview");
     }
 
     #[test]

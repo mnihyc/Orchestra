@@ -24,10 +24,6 @@ pub fn suggested_links(payload: &orch_types::Json) -> Vec<orch_api_contract::sou
                 .and_then(orch_types::Json::as_str)
         })
         .unwrap_or_default();
-    suggested_links_in_text(text)
-}
-
-pub(crate) fn suggested_links_in_text(text: &str) -> Vec<orch_api_contract::source::ThreadLink> {
     let mut links = Vec::new();
     for word in text.split_whitespace() {
         for start in word.match_indices("http").map(|(offset, _)| offset) {
@@ -137,21 +133,6 @@ impl Engine {
             .await?;
         self.finish_git_read(environment, directory, request, at, status)
             .await
-    }
-
-    /// A watch already has its answer: one atomic write replaces the begin/finish pair.
-    /// Turn invalidations keep their own durable replay and never require a scan per report.
-    pub async fn remember_git_report(
-        &self,
-        environment: Id,
-        directory: &str,
-        at: Time,
-        status: &GitStatus,
-    ) -> Result<(), EngineError> {
-        let value = serde_json::to_value(from_status(status, at))?;
-        let mut conn = self.inner.db.acquire().await?;
-        source::remember_work_report(&mut conn, environment, directory, &value, at).await?;
-        Ok(())
     }
 
     /// A private request identity orders answers independently of a held or coarse clock.
@@ -301,7 +282,6 @@ impl Engine {
                 machine,
                 SerialKey::Environment(environment),
                 &GitStatusCommand {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: environment,
                     path: Some(directory.clone()),
                     watch_id: None,

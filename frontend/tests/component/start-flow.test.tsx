@@ -5,27 +5,20 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Router
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { effortDisplayName } from '@/features/models/names';
 import { ApiError, client } from '@/api/client';
 import type * as AccessApi from '@/api/access';
 import type { StartOptions } from '@/api/start';
 import { NewThreadDialog } from '@/features/start/BindingDialog';
-import { HostCapacityLine } from '@/features/start/PlaceCapacity';
 import { QuickStart } from '@/features/start/QuickStart';
-import type { LastSetup } from '@/features/start/lastSetup';
+import { rememberSetup } from '@/features/start/lastSetup';
 import { NO_PICKS } from '@/features/start/choices';
 import type { StartPlan } from '@/features/start/start';
 import type { Approval, CreateThread, Project, Topic } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 
-import { agent, arrangement, environment as environmentRow, host, model, options, provider } from '../unit/start-fixtures';
+import { agent, arrangement, environment as environmentRow, host, options, provider } from '../unit/start-fixtures';
 import { BEA, TOPIC } from '../unit/general-access-fixtures';
-import { show as renderWithProviders } from './support';
-import { modelMemoryClient } from './model-memory';
-
-const savedSetups = new Map<string, LastSetup>();
-const seedServerSetup = (person: string, setup: LastSetup) => savedSetups.set(person, setup);
-function show(ui: ReactNode) { return renderWithProviders(ui, modelMemoryClient(savedSetups.get(client.session.getState().userId ?? '') ?? null)); }
+import { show } from './support';
 
 const state = vi.hoisted(() => ({ answer: null as StartOptions | null, freshAnswer: null as StartOptions | null, existingAnswer: null as StartOptions | null, refusal: null as Error | null, refusedEnvironment: null as string | null, askFor: null as string | null, askClosed: false, approvals: [] as Approval[], request: vi.fn<typeof AccessApi.requestAccess>(), start: vi.fn<(plan: StartPlan) => void>(), reads: vi.fn<(environment: string | null) => void>() }));
 function answerForEnvironment(environment: string | null) {
@@ -51,32 +44,17 @@ vi.mock('@/api/access', async (original) => ({ ...await original<typeof AccessAp
 vi.mock('@/features/start/start', async (original) => ({ ...await original<object>(), useStart: () => ({ start: state.start, pending: false, error: null, step: null, standing: { topic: null, environment: null } }) }));
 vi.mock('@/api/resources', async (original) => ({ ...await original<object>(), providersQuery: () => ({ queryKey: ['start-flow-providers'], queryFn: () => Promise.resolve([]) }), machinesQuery: { queryKey: ['start-flow-machines'], queryFn: () => Promise.resolve([]) } }));
 vi.mock('@/api/nodes', async (original) => ({ ...await original<object>(), nodeQuery: (id: string) => ({ queryKey: ['start-flow-node', id], queryFn: () => Promise.resolve({ org_id: 'org', access: { permissions: [] } }) }) }));
-vi.mock('@/features/resources/harnesses', async (loadOriginal) => ({ ...await loadOriginal<object>(), useHarnessTitle: () => () => 'Reported harness' }));
+vi.mock('@/features/resources/harnesses', () => ({ useHarnessTitle: () => () => 'Reported harness' }));
 vi.mock('@/features/resources/providers/ProviderUsageCard', () => ({ ProviderUsageCard: () => null }));
 vi.mock('@/features/access/NewPage', async (original) => ({ ...await original<object>(), NewPage: () => <div data-access-options /> }));
-vi.mock('@/features/help/open', async (loadOriginal) => ({ ...await loadOriginal<object>(), useHelpOpener: () => vi.fn() }));
+vi.mock('@/features/help/open', () => ({ useHelpOpener: () => vi.fn() }));
 
 const topic = { id: 'topic', name: 'login', kind: 'topic', path: [], parent_id: null, archived: false, folder: false, status: 'open', access: { permissions: ['topic.interact', 'topic.start_threads'] } } as unknown as Topic;
 const parent = { id: topic.id, name: topic.name, kind: 'topic' as const, parentId: null, archived: false, folder: false, status: 'open' as const };
 // These cases exercise current-topic placement and access; More categories have their own tests.
 const environment: typeof environmentRow = (id, args) => ({ ...environmentRow(id, args), used: 'topic' });
-beforeEach(() => { savedSetups.clear(); vi.clearAllMocks(); localStorage.clear(); sessionStorage.clear(); state.refusal = null; state.refusedEnvironment = null; state.askFor = null; state.askClosed = false; state.approvals = []; state.freshAnswer = null; state.existingAnswer = null; state.answer = options(); state.request.mockResolvedValue({ batch_id: 'start-request', approvals: [] }); client.session.setState({ status: 'signed_in', userId: 'starter' }); });
+beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); sessionStorage.clear(); state.refusal = null; state.refusedEnvironment = null; state.askFor = null; state.askClosed = false; state.approvals = []; state.freshAnswer = null; state.existingAnswer = null; state.answer = options(); state.request.mockResolvedValue({ batch_id: 'start-request', approvals: [] }); client.session.setState({ status: 'signed_in', userId: 'starter' }); });
 afterEach(async () => { act(() => client.session.setState({ status: 'signed_out', userId: null })); await setLocale('en'); });
-
-it.each(['en', 'zh-CN'] as const)('opens the actual access form for one inaccessible model without changing the chosen model in %s', async (locale) => {
-  await setLocale(locale);
-  state.answer = options({ providers: [{ ...provider('p1', { models: [model('m1'), { ...model('m2'), allowed: false, reason: 'excluded_by_entry' }] }), owner: BEA }] });
-  const user = userEvent.setup();
-  show(<NewThreadDialog parent={parent} open onClose={() => undefined} draft={{ picks: NO_PICKS, message: 'Keep my first message' }} />);
-  await user.click(await screen.findByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('composer.model.chip'), value: 'M1' }) }));
-  await user.click(await screen.findByRole('menuitemradio', { name: /^M2/ }));
-  const reason = await screen.findByRole('textbox', { name: i18n.t('access.request.reason') });
-  await user.type(reason, 'Please enable this model');
-  await user.click(screen.getByRole('button', { name: i18n.t('access.request.send') }));
-  await waitFor(() => expect(state.request).toHaveBeenCalledTimes(1));
-  expect(state.request.mock.calls[0]?.[0]).toEqual({ items: [{ object: { kind: 'provider', id: 'p1' }, permissions: ['provider.use'], options: { purposes: ['work'], models: ['m2'] } }], reason: 'Please enable this model' });
-  expect(state.start).not.toHaveBeenCalled();
-});
 
 function submittedPlan(): StartPlan {
   expect(state.start).toHaveBeenCalledOnce();
@@ -95,53 +73,6 @@ async function showStarter(ui: ReactNode) {
 }
 
 for (const locale of ['en', 'zh-CN'] as const) {
-  it(`names the failed shared default in the existing quick-start refusal when no fresh environment can be made (${locale})`, async () => {
-    await setLocale(locale);
-    state.answer = options({ environments: [{ ...environment('spare', { usable: false }), reason: 'environment_failed' }],
-      default_environment: { environment: 'spare', from: null, reason: 'environment_failed' }, can_create: { allowed: false, missing: [] } });
-    await showStarter(<QuickStart node={topic} />);
-    const missing = await screen.findByRole('group', { name: i18n.t('start.missing.label') });
-    const reason = within(missing).getByRole('status');
-    expect(reason).toHaveTextContent(locale === 'en' ? 'Env spare unavailable' : 'Env spare 无法使用');
-    expect(reason).toHaveTextContent(i18n.t('start.reason.environment_failed'));
-    expect(reason).toHaveTextContent(locale === 'en' ? 'New environment unavailable' : '无法新建环境');
-    expect(screen.getByRole('button', { name: i18n.t('start.quick.send') })).toHaveAttribute('aria-disabled', 'true');
-    expect(state.start).not.toHaveBeenCalled();
-  });
-
-  it(`keeps the native locked default fixed in the full start dialog (${locale})`, async () => {
-    await setLocale(locale);
-    state.answer = options({ defaults: { provider_id: 'p1', agent_id: 'a1', model_name: 'm1', effort: null, locks: { provider: true, agent: true, model: true, effort: true } } });
-    const user = userEvent.setup();
-    show(<NewThreadDialog parent={parent} open onClose={() => undefined} />);
-    const picker = await screen.findByRole('button', { name: new RegExp(`^${i18n.t('start.model.model')}`) });
-    expect(picker).toBeDisabled();
-    await user.click(picker);
-    expect(screen.queryByRole('menu', { name: i18n.t('start.model.model') })).toBeNull();
-    await user.click(screen.getByRole('button', { name: i18n.t('start.create') }));
-    await waitFor(() => expect(state.start).toHaveBeenCalledOnce());
-    expect(submittedPlan()).toMatchObject({ resolved: { provider: { id: 'p1' } } });
-  });
-
-  it(`can choose another provider when the default has no allowed models (${locale})`, async () => {
-    await setLocale(locale);
-    state.answer = options({ providers: [
-      provider('p1', { models: [{ ...model('m1'), allowed: false, reason: 'excluded_by_policy' }] }),
-      provider('p2', { models: [model('other')] }),
-    ] });
-    const user = userEvent.setup();
-    show(<NewThreadDialog parent={parent} open onClose={() => undefined} />);
-    expect(await screen.findByText(i18n.t('start.model.none'))).toBeVisible();
-    await user.click(screen.getByRole('button', { name: new RegExp(`^${i18n.t('start.model.model')}`) }));
-    expect(screen.getByRole('menuitemradio', { name: /^M1/ })).toBeDisabled();
-    await user.click(screen.getByRole('menuitemradio', { name: /^OTHER/ }));
-    const create = screen.getByRole('button', { name: i18n.t('start.create') });
-    await waitFor(() => expect(create).toBeEnabled());
-    await user.click(create);
-    await waitFor(() => expect(state.start).toHaveBeenCalledOnce());
-    expect(submittedPlan()).toMatchObject({ resolved: { provider: { id: 'p2' }, model: { model_name: 'other' } } });
-  });
-
   it(`preselects an existing environment and judges that location when no host can make New (${locale})`, async () => {
     await setLocale(locale);
     state.answer = options({ environment_default: 'fresh', hosts: [], providers: [provider('p1', { agents: [agent('a1', { reason: 'no_host' })] })] });
@@ -192,7 +123,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
 
   it(`keeps one shared configured-default mark when it also matches the remembered setup (${locale})`,async()=>{
     await setLocale(locale);
-    seedServerSetup('starter',{place:'topic',picks:{...NO_PICKS,provider:'p1',agent:'a1',model:'m1',environment:'e2'}});
+    rememberSetup('starter',{place:'topic',picks:{...NO_PICKS,provider:'p1',agent:'a1',model:'m1',environment:'e2'}});
     show(<QuickStart node={topic} />);
     const setup=document.querySelector<HTMLElement>('[data-runs-on]');
     if(setup===null)throw new Error('The selected setup is required');
@@ -250,7 +181,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
   });
   it(`marks ranked values once and clears the mark after an explicit provider choice (${locale})`, async () => {
     await setLocale(locale);
-    state.answer = options({ defaults: { provider_id: null, agent_id: null, model_name: null, effort: null, locks: { provider: false, agent: false, model: false, effort: false } }, environments: [environment('ranked')], can_create: { allowed: false, missing: [] } });
+    state.answer = options({ defaults: { provider_id: null, agent_id: null, model_name: null, effort: null, locked: false }, environments: [environment('ranked')], can_create: { allowed: false, missing: [] } });
     show(<NewThreadDialog parent={parent} open onClose={() => undefined} />);
     const dialog = await screen.findByRole('dialog');
     const headings = within(dialog).getAllByRole('heading');
@@ -278,27 +209,14 @@ for (const locale of ['en', 'zh-CN'] as const) {
 
   it(`uses the person's last usable setup when defaults are absent, with a current-place location (${locale})`, async () => {
     await setLocale(locale);
-    state.answer = options({ defaults: { provider_id: null, agent_id: null, model_name: null, effort: null, locks: { provider: false, agent: false, model: false, effort: false } } });
-    seedServerSetup('starter', { place: 'elsewhere', picks: { ...NO_PICKS, provider: 'p2', agent: 'a2', model: 'm2', environment: 'foreign-directory', arrangement: 'key_separated' } });
+    state.answer = options({ defaults: { provider_id: null, agent_id: null, model_name: null, effort: null, locked: false } });
+    rememberSetup('starter', { place: 'elsewhere', picks: { ...NO_PICKS, provider: 'p2', agent: 'a2', model: 'm2', environment: 'foreign-directory', arrangement: 'key_separated' } });
     show(<QuickStart node={topic} />);
     expect(screen.queryByText(i18n.t('start.missing.provider', { place: topic.name }))).toBeNull();
     expect(screen.getAllByText(i18n.t('startImplicit.origin.last_used'), { exact: true })).toHaveLength(1);
     for (const field of ['provider','agent','model']) {
       expect(document.querySelector(`[data-start-value="${field}"]`)).not.toHaveTextContent(i18n.t('startImplicit.origin.last_used'));
     }
-    const source = document.querySelector<HTMLElement>('[data-runs-on]');
-    if (source === null) throw new Error('The selected setup owns its saved-choice facts');
-    expect(within(source).getAllByRole('button', { name: i18n.t('common.details') })).toHaveLength(1);
-    await waitFor(() => expect(state.reads).toHaveBeenCalledOnce());
-    const reads = state.reads.mock.calls.length;
-    await userEvent.click(within(source).getByRole('button', { name: i18n.t('common.details') }));
-    const facts = document.querySelector('[data-fact-disclosure-body]');
-    expect(facts).toHaveTextContent(i18n.t('startImplicit.savedSetup'));
-    expect(facts).toHaveTextContent(i18n.t('start.approvalFacts.preferred'));
-    expect(facts).not.toHaveTextContent(i18n.t('clientFacts.device.saves.saved'));
-    expect(facts).not.toHaveTextContent('foreign-directory');
-    expect(state.reads).toHaveBeenCalledTimes(reads); expect(state.start).not.toHaveBeenCalled();
-    await userEvent.keyboard('{Escape}');
     await userEvent.type(screen.getByRole('textbox', { name: i18n.t('start.quick.label.topic') }), 'Continue{Enter}');
     expect(submittedPlan()).toMatchObject({ resolved: { provider: { id: 'p2' }, agent: { id: 'a2' }, model: { model_name: 'm2' }, environment: { environment: { id: 'e1' } } } });
   });
@@ -344,7 +262,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
     await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${i18n.t('composer.row.agentName')}`) }));
     const profile = screen.getByRole('menuitemradio', { name: /^Agent a1/ });
     expect(profile).toBeDisabled();
-    expect(profile).toHaveAccessibleDescription('No compatible executor is installed.');
+    expect(profile.closest('li')).toHaveTextContent(i18n.t('composer.pick.agent.why.unavailable'));
     await userEvent.click(profile);
     await userEvent.keyboard('{Escape}');
     const create = screen.getByRole('button', { name: i18n.t('start.create') });
@@ -366,7 +284,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
     // The reason is the answer about the template: the choice says it once the answer has been applied.
     await waitFor(() => {
       expect(profile).toBeDisabled();
-      expect(profile).toHaveAccessibleDescription(i18n.t('start.reason.executor_missing'));
+      expect(profile.closest('li')).toHaveTextContent(i18n.t('composer.pick.agent.why.unavailable'));
     });
     await userEvent.click(profile);
     await userEvent.keyboard('{Escape}');
@@ -388,8 +306,8 @@ for (const locale of ['en', 'zh-CN'] as const) {
 }
 
 it('does not reuse another account’s setup', async () => {
-  state.answer = options({ defaults: { provider_id: null, agent_id: null, model_name: null, effort: null, locks: { provider: false, agent: false, model: false, effort: false } } });
-  seedServerSetup('someone-else', { place: topic.id, picks: { ...NO_PICKS, provider: 'p2', agent: 'a2', model: 'm2' } });
+  state.answer = options({ defaults: { provider_id: null, agent_id: null, model_name: null, effort: null, locked: false } });
+  rememberSetup('someone-else', { place: topic.id, picks: { ...NO_PICKS, provider: 'p2', agent: 'a2', model: 'm2' } });
   show(<QuickStart node={topic} />);
   await userEvent.type(screen.getByRole('textbox', { name: i18n.t('start.quick.label.topic') }), 'Start{Enter}');
   expect(submittedPlan()).toMatchObject({ resolved: { provider: { id: 'p1' } } });
@@ -616,7 +534,7 @@ it('does not submit cached options after the current read is refused', async () 
 
 it('reviews a remembered same-place directory against its own native options before reuse', async () => {
   state.answer = options({ environments: [environment('e2')], can_create: { allowed: false, missing: [] } });
-  seedServerSetup('starter', { place: topic.id, picks: { ...NO_PICKS, provider: 'p1', agent: 'a1', model: 'm1', environment: 'e2' } });
+  rememberSetup('starter', { place: topic.id, picks: { ...NO_PICKS, provider: 'p1', agent: 'a1', model: 'm1', environment: 'e2' } });
   show(<QuickStart node={topic} />);
   await waitFor(() => expect(state.reads).toHaveBeenCalledWith('e2'));
   // Starting waits for the answers about the place: Enter is pressed once the button says they are in.
@@ -672,101 +590,21 @@ it.each(['en', 'zh-CN'] as const)('asks nothing about Git in a place without a r
 it.each(['en', 'zh-CN'] as const)('chooses the host of a new environment from a menu that says why one cannot take it and what to know of one that can (%s)', async (locale) => {
   await setLocale(locale);
   state.answer = options({ environment_default: 'fresh', hosts: [
-    host('roomy', 'Roomy host', { automatic: true, warnings: ['no_room'], running_threads: 7, room: { cpu_free_millis: 2500, memory_free_bytes: 2 ** 30, observed_at: '2026-11-18T12:00:00.000Z' } }),
+    host('roomy', 'Roomy host', { automatic: true, warnings: ['no_room'] }),
     host('closed', 'Closed host', { usable: false, reasons: ['template_not_allowed'] }),
   ] });
   const user = userEvent.setup();
   show(<NewThreadDialog parent={parent} open onClose={() => undefined} />);
   expect(await screen.findByRole('combobox', { name: i18n.t('start.where.title') })).toHaveDisplayValue(i18n.t('start.where.newName'));
   const menu = screen.getByRole('combobox', { name: i18n.t('start.where.host') });
-  const environmentName = screen.getByRole('textbox', { name: i18n.t('start.where.environmentName') + ' ' + i18n.t('ui.field.optional') });
-  expect(environmentName.compareDocumentPosition(menu) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-  await user.type(environmentName, 'Analysis workspace');
   // Left alone it inherits the configured host; Most room is an explicit scheduler choice.
   expect(menu).toHaveDisplayValue(i18n.t('start.where.hostDefault'));
   await user.click(menu);
-  for (const name of ['Roomy host', i18n.t('start.where.hostAutoNamed', { host: 'Roomy host' })]) {
-    const row = screen.getByRole('option', { name });
-    expect(row).toHaveAccessibleDescription(expect.stringContaining(i18n.t('placeRoom.cpu', { count: 2.5, n: '2.5' })));
-    expect(row).toHaveAccessibleDescription(expect.stringContaining(i18n.t('placeRoom.threads', { count: 7, n: '7' })));
-  }
   expect(screen.getByText(i18n.t('change.where.hostReason.template_not_allowed'))).toBeVisible();
   expect(screen.getByText(i18n.t('change.where.hostWarning.no_room'))).toBeVisible();
   expect(screen.getByRole('option', { name: 'Closed host' })).toHaveAttribute('aria-disabled', 'true');
   await user.click(screen.getByRole('option', { name: 'Roomy host' }));
   await user.click(screen.getByRole('button', { name: i18n.t('start.create') }));
   await waitFor(() => expect(state.start).toHaveBeenCalledOnce());
-  expect(submittedPlan()).toMatchObject({ resolved: { fresh: true, newEnvironment: { name: 'Analysis workspace', host_id: { type: 'single', resource: { kind: 'host', id: 'roomy' } } } } });
-});
-
-it.each(['en', 'zh-CN'] as const)('keeps model selection available when only effort is locked in %s', async (locale) => {
-  await setLocale(locale);
-  state.answer = options({ providers: [provider('p1', { models: [model('m1', ['low', 'high']), model('m2', ['low', 'high'])] })],
-    defaults: { provider_id: 'p1', agent_id: 'a1', model_name: 'm1', effort: 'high', locks: { provider: false, agent: false, model: false, effort: true } } });
-  show(<NewThreadDialog parent={parent} open onClose={vi.fn()} />);
-  const user = userEvent.setup();
-  const current = await screen.findByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('start.model.model'), value: 'M1' }) });
-  expect(current).toBeEnabled();
-  await user.click(current);
-  const next = await screen.findByRole('menuitemradio', { name: 'M2' });
-  expect(next).toBeEnabled();
-  await user.click(next);
-  expect(current).toHaveTextContent('M2');
-  const effort = screen.getByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('composer.effort.title'), value: effortDisplayName('high', i18n.t) }) });
-  expect(effort).toBeDisabled();
-  expect(state.start).not.toHaveBeenCalled();
-});
-
-it('keeps models within a fixed provider selectable while withholding other providers', async () => {
-  state.answer = options({ providers: [provider('p1'), provider('p2', { models: [model('m3')] })],
-    defaults: { provider_id: 'p1', agent_id: 'a1', model_name: 'm1', effort: null, locks: { provider: true, agent: false, model: false, effort: false } } });
-  show(<NewThreadDialog parent={parent} open onClose={vi.fn()} />);
-  const user = userEvent.setup();
-  const current = await screen.findByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('start.model.model'), value: 'M1' }) });
-  await user.click(current);
-  expect(await screen.findByRole('menuitemradio', { name: 'M2' })).toBeEnabled();
-  const elsewhere = screen.getByRole('menuitemradio', { name: 'M3' });
-  expect(elsewhere).toBeDisabled(); expect(elsewhere.closest('li')).toHaveTextContent(i18n.t('start.provider.locked'));
-  await user.click(screen.getByRole('menuitemradio', { name: 'M2' }));
-  expect(current).toHaveTextContent('M2');
-});
-
-it('keeps effort independently writable under a fixed model', async () => {
-  state.answer = options({ providers: [provider('p1', { models: [model('m1', ['low', 'high']), model('m2')] })],
-    defaults: { provider_id: 'p1', agent_id: 'a1', model_name: 'm1', effort: 'low', locks: { provider: false, agent: false, model: true, effort: false } } });
-  show(<NewThreadDialog parent={parent} open onClose={vi.fn()} />);
-  const user = userEvent.setup();
-  const effort = await screen.findByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('composer.effort.title'), value: effortDisplayName('low', i18n.t) }) });
-  expect(effort).toBeEnabled(); await user.click(effort);
-  await user.click(await screen.findByRole('menuitemradio', { name: effortDisplayName('high', i18n.t) }));
-  expect(effort).toHaveTextContent(effortDisplayName('high', i18n.t));
-});
-
-it.each(['en', 'zh-CN'] as const)('keeps an inherited approval replacement inspectable with a locked sole agent in %s', async (locale) => {
-  await setLocale(locale);
-  const chosen = { ...agent('a1'), approval_resolution: { preferred: 'auto', effective: 'on_request', reason: 'not_declared' as const, revision: 'first', source: { scope: 'system' as const, node: null } } };
-  state.answer = options({ providers: [provider('p1', { agents: [chosen] })], defaults: { provider_id: 'p1', agent_id: 'a1', model_name: 'm1', effort: null, locks: { provider: false, agent: true, model: false, effort: false } } });
-  const user = userEvent.setup();
-  show(<NewThreadDialog parent={parent} open onClose={() => undefined} />);
-  const trigger = await screen.findByRole('button', { name: new RegExp(`^${i18n.t('composer.row.agentName')}`) });
-  await user.click(trigger);
-  expect(await screen.findByText(i18n.t('start.approvalFacts.preferred'))).toBeVisible();
-  expect(screen.getByText(i18n.t('start.approvalFacts.notDeclared'))).toBeVisible();
-  expect(screen.getByRole('menuitemradio', { name: /^Agent a1/ })).toBeDisabled();
-  expect(state.start).not.toHaveBeenCalled();
-});
-
-it.each(['en', 'zh-CN'] as const)('offers a host by the free space of the storage its environments use, not by its own data volume (%s)', async (locale) => {
-  await setLocale(locale);
-  try {
-    const place = host('node', 'orch-node', { capacity: { cpu_millis: 10_000, memory_mb: 36_929, disk_gb: 1081 }, used: { cpu_percent: 40, memory_mb: 30_851, disk_gb: 592 },
-      room: { cpu_free_millis: 700, memory_free_bytes: 16_000_000_000, observed_at: '2026-11-21T20:50:00Z' },
-      storages: [{ name: 'default', default: true, capacity_gb: 249, free_gb: 31, private_views: true }] });
-    const view = renderWithProviders(<HostCapacityLine host={place} />);
-    expect(view.container).toHaveTextContent(i18n.t('resourceFacts.diskFree', { free: '31', total: '249' }));
-    expect(view.container).not.toHaveTextContent(i18n.t('resourceFacts.diskFree', { free: '489', total: '1,081' }));
-    view.unmount();
-    const unknown = renderWithProviders(<HostCapacityLine host={{ ...place, storages: [] }} />);
-    expect(unknown.container).not.toHaveTextContent(/1,081|1081/u);
-  } finally { await setLocale('en'); }
+  expect(submittedPlan()).toMatchObject({ resolved: { fresh: true, newEnvironment: { host_id: 'roomy' } } });
 });

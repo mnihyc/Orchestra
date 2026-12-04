@@ -93,7 +93,7 @@ impl Office {
                 arch: Arch::X86_64,
             },
             connector_version: "0.1.0".into(),
-            protocol_versions: vec![orch_link_contract::version::PROTOCOL_VERSION],
+            protocol_versions: vec![1],
             roles: vec![Role::Environment],
         }
     }

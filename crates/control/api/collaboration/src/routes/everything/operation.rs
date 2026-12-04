@@ -633,7 +633,6 @@ pub(super) fn list<'a>(
                 &native.principal,
                 super::resources::scoped::Selection {
                     kind: &rows.kinds[0],
-                    thin: rows.rows,
                     rows: &rows.found,
                     grants: &rows.grants,
                     projection: &native.projection,

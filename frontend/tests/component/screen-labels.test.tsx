@@ -20,11 +20,11 @@ import { treeWriter, useTreeStore } from '@/realtime/stores/tree';
 import { ACME, acmeTree, me } from '../doubles/fixtures';
 import { show } from './support';
 
-vi.mock('@/features/navigation/NodeMenu', async (loadOriginal) => ({ ...await loadOriginal<object>(), useNodeMenu: () => [{ id: 'rename', label: 'Rename', onSelect: vi.fn() }] }));
-vi.mock('@tanstack/react-router', async (loadOriginal) => ({ ...await loadOriginal<object>(),
+vi.mock('@/features/navigation/NodeMenu', () => ({ useNodeMenu: () => [{ id: 'rename', label: 'Rename', onSelect: vi.fn() }] }));
+vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, activeOptions: _activeOptions, ...props }: ComponentProps<'a'> & { to: string; activeOptions?: unknown }) => <a href={to} {...props} />,
   useNavigate: () => vi.fn(),
-  useRouter: () => ({ history: { push: vi.fn() }, routesByPath: { '/project/$projectId/settings': {}, '/org/$slug/settings/$section': {}, '/admin/$section': {} } }),
+  useRouter: () => ({ history: { push: vi.fn() }, routesByPath: { '/project/$projectId/settings': {}, '/admin/$section': {} } }),
 }));
 afterEach(async () => { cleanup(); useTreeStore.setState({ byOrg: new Map() }); await setLocale('en'); });
 
@@ -50,28 +50,6 @@ it.each(['en', 'zh-CN'] as const)('finds email setup by SMTP and mail-server wor
       expect(found?.available?.()).toBe(true);
     }
   } finally { view.unmount(); cache.clear(); }
-});
-
-it.each(['en', 'zh-CN'] as const)('an org-only manager finds their own mail server by SMTP words in %s', async(locale) => {
-  await setLocale(locale);
-  const cache = new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
-  cache.setQueryData(meQuery.queryKey,{...me(2,'mail-manager','Mail manager'),is_system_admin:false});
-  const rows=acmeTree();
-  treeWriter.reset(ACME.org,rows,20);
-  const org=rows.find((row)=>row.id===ACME.org);
-  if(org===undefined)throw new Error('the fixture needs its root org');
-  cache.setQueryData(orgsQuery.queryKey,[]);
-  const view=show(<><GlobalCommands/><PlaceCommands place={placeOfRow(org)}/></>,cache);
-  try {
-    await waitFor(()=>expect(commandsNow().some((command)=>command.id==='go.place-settings.channels')).toBe(true));
-    expect(commandsNow().some((command)=>command.id==='go.admin.email')).toBe(false);
-    for(const text of ['SMTP','mail server','email',...(locale==='zh-CN'?['邮件服务器','邮箱']:[])]) {
-      const found=answer(commandEntries(commandsNow(),i18n.t),text).find(({item})=>item.id==='go.place-settings.channels')?.item;
-      expect(found,text).toBeDefined();
-      expect(found?.path).toContain('/settings/channels');
-      expect(found?.available?.()).toBe(true);
-    }
-  } finally {view.unmount();cache.clear();}
 });
 
 describe('places in Management and finder acts', () => {

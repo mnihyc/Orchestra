@@ -224,16 +224,6 @@ fn transport_of(definition: &Json) -> McpTransport {
 /// user's file holds for it and what the directory's `.mcp.json` holds.
 #[must_use]
 pub fn found_servers(user_file: Option<&Path>, search: &McpSearch) -> Vec<(McpFound, Json)> {
-    native_servers(user_file, search, true)
-}
-
-/// The person's own entries, with workspace files only when that workspace was admitted.
-#[must_use]
-pub fn native_servers(
-    user_file: Option<&Path>,
-    search: &McpSearch,
-    projects: bool,
-) -> Vec<(McpFound, Json)> {
     let mut found = Vec::new();
     let user = user_file.and_then(read_json);
     let add = |found: &mut Vec<(McpFound, Json)>,
@@ -244,7 +234,6 @@ pub fn native_servers(
         let parsed = definition_from(&def).ok();
         found.push((
             McpFound {
-                profile: None,
                 definition_fingerprint: parsed.as_ref().map(McpDefinition::definition_fingerprint),
                 name,
                 source: KIND.to_owned(),
@@ -280,10 +269,7 @@ pub fn native_servers(
                 );
             }
         }
-        if let Some(project) = projects
-            .then(|| read_json(&Path::new(directory).join(".mcp.json")))
-            .flatten()
-        {
+        if let Some(project) = read_json(&Path::new(directory).join(".mcp.json")) {
             for (name, def) in servers_in(project.get("mcpServers")) {
                 if !found.iter().any(|(known, _)| {
                     known.name == name && known.directory.as_deref() == Some(directory.as_str())

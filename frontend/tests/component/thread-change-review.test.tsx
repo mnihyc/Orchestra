@@ -14,10 +14,7 @@ import { i18n, setLocale } from '@/i18n';
 import { workspaceFile, workspaceGit } from '../doubles/workspace-file';
 import { AT, change } from '../doubles/thread-rows';
 import { snapshot } from '../unit/continuation-fixtures';
-import { show, skipOverflowFallback } from './support';
-
-// Native actions and scopes do not depend on measuring shortened text in jsdom.
-skipOverflowFallback();
+import { show } from './support';
 
 const wire = vi.hoisted(() => ({ access: null as WorkspaceAccess | null, rows: [] as EnvironmentChange[], git: null as GitStatus | null, gitRead: vi.fn(), text: 'new\n', read: vi.fn(), file: vi.fn(), difference: vi.fn(), copy: vi.fn(), write: vi.fn<typeof Workspace.writeFile>(), stat: vi.fn<typeof Workspace.statFile>() }));
 vi.mock('@/features/inspector/parts', async (original) => ({ ...await original<object>(), ThreadViewFrame: ({ children }: { children: (access: WorkspaceAccess) => ReactNode }) => wire.access === null ? null : children(wire.access) }));

@@ -11,14 +11,14 @@ import type { Thread } from '@/generated/api-types';
 import { show } from './support';
 
 const change = vi.hoisted(() => vi.fn());
-vi.mock('@/features/change/target', async (loadOriginal) => ({ ...await loadOriginal<object>(), openChange: change }));
+vi.mock('@/features/change/target', () => ({ openChange: change }));
 vi.mock('@/features/start/SetUpThread', () => ({ SetUpThread: () => <div role="dialog" aria-label="Set up thread" /> }));
 vi.mock('@/features/composer/ModelEffort', () => ({ ModelEffort: ({ readOnly }: { readOnly?: boolean }) => <button disabled={readOnly}>Model and effort</button> }));
 vi.mock('@/features/composer/ApprovalMode', () => ({ ApprovalModePicker: ({ readOnly }: { readOnly?: boolean }) => <button disabled={readOnly}>Approval mode</button>, ConfinementPicker: ({ readOnly }: { readOnly?: boolean }) => <button disabled={readOnly}>Sandbox</button> }));
 vi.mock('@/features/usage/context/ContextRing', () => ({ ContextRing: () => <button>Context breakdown</button> }));
-vi.mock('@/features/composer/runsWith', async (loadOriginal) => ({ ...await loadOriginal<object>(), useRunsWith: () => ({ parameters: undefined, states: [] }) }));
+vi.mock('@/features/composer/runsWith', () => ({ useRunsWith: () => ({ parameters: undefined, states: [] }) }));
 
-const thread = { id: 'thread-1', name: 'Repair login', archived: false, state: 'idle', side_of: null, lock: null, environment: null, directory: '',
+const thread = { id: 'thread-1', name: 'Repair login', archived: false, state: 'idle', side_of: null, lock: null,
   owner: { display_name: 'Ada' }, binding: { agent: { id: 'agent', name: 'Scripted agent' }, provider: { id: 'provider', name: 'Team subscription' } }, access: { permissions: ['thread.view', 'thread.manage', 'thread.interact'] },
 } as Thread;
 
@@ -100,11 +100,7 @@ it.each(['en', 'zh-CN'] as const)('shows a thread that is only looked at what it
   expect(change).not.toHaveBeenCalled();
 });
 
-it.each(['en', 'zh-CN'] as const)('keeps read-only context without inventing binding controls for an unbound thread in %s', async (locale) => {
-  await setLocale(locale);
-  show(<ThreadRunsLine thread={{ ...thread, binding: null, model: null, model_display: null, effort: null }} />);
-  const line = screen.getByRole('group', { name: i18n.t('composer.row.runsWith') });
-  expect(within(line).getByRole('button', { name: 'Context breakdown' })).toBeVisible();
-  expect([...line.querySelectorAll<HTMLElement>('[data-readonly-chip]')].map((chip) => chip.dataset.readonlyChip)).toEqual(['context']);
-  expect(change).not.toHaveBeenCalled();
+it('shows nothing for a thread that has no binding to run with', () => {
+  show(<ThreadRunsLine thread={{ ...thread, binding: null }} />);
+  expect(screen.queryByRole('group', { name: i18n.t('composer.row.runsWith') })).not.toBeInTheDocument();
 });

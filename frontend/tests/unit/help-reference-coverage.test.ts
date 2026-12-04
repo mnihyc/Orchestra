@@ -1,28 +1,11 @@
 // @vitest-environment node
 /** A new declaration must be documented, including nested fields and both authored languages. */
-import { SETTINGS_REGISTRY } from '@/generated/settings-registry';
 import { expect, it } from 'vitest';
 import { readHelpContent } from '../../build/help-content';
 import { checkReferenceCoverage, documentedReferences, requiredHelpReferences, schemaFieldPaths } from '@/help/referenceCoverage';
 import { readArticle, type Guide } from '@/help/guide';
 
 const content = readHelpContent();
-it('limits the model-add and default-delivery promises to their actual choices in both languages', () => {
-  const article = content.guide.articles.find((entry) => entry.id === 'settings-reference');
-  for (const language of ['en', 'zh-CN'] as const) {
-    const body = language === 'en' ? article?.body : article?.translations?.[language]?.body;
-    if (body === undefined) throw new Error('Both setting references must ship.');
-    const entries = documentedReferences(body);
-    const models = entries.find((entry) => entry.id === 'setting:models.add_switches_on')?.explanation ?? '';
-    const delivery = entries.find((entry) => entry.id === 'setting:collab.default_delivery')?.explanation ?? '';
-    expect(models).toContain(language === 'en' ? 'context sizes, speeds and access programs' : '上下文大小、速度和访问计划');
-    expect(models).toContain(language === 'en' ? 'configured separately' : '单独配置');
-    expect(models).not.toContain(language === 'en' ? 'everything it offers' : '它提供的全部内容');
-    expect(delivery).not.toMatch(/interrupt|中断/iu);
-    expect(delivery).toContain(language === 'en' ? 'steer' : '送入当前运行');
-  }
-});
-
 it('explains stopping and session reopening facts in both shipped languages', () => {
   const references = [
     'state:StopState.stopping', 'state:StopState.stopped', 'state:BlockedReason.source_failed',
@@ -30,8 +13,7 @@ it('explains stopping and session reopening facts in both shipped languages', ()
     ...['unknown', 'instructions', 'limits', 'configuration', 'mcp', 'tools', 'skills', 'program_reloads', 'side_history']
       .map((reason) => `state:SessionReopenReason.${reason}`),
     'option:ThreadInterruptBody.turn_id', 'option:ThreadStop.state', 'option:ThreadStop.requested_at',
-    'option:ThreadStop.turn', 'option:Thread.stopping', 'option:ThreadStop.stopping', 'option:Turn.interrupted_at',
-    ...['version', 'requested_at', 'pending', 'thread_seq', 'state_seq'].map((field) => `option:ThreadStopping.${field}`),
+    'option:ThreadStop.turn', 'option:Thread.stopping_since', 'option:Turn.interrupted_at',
     'option:MarkerSessionReopened.reason',
   ];
   for (const language of ['en', 'zh-CN'] as const) {
@@ -59,34 +41,19 @@ it('covers every currently declared setting, nested option, state and API error 
   expect(checkReferenceCoverage(content.guide, content.userArticles, content.references)).toEqual([]);
 });
 
-it('gives each public state a labelled destination in the same reading order in both languages', () => {
-  const article = content.guide.articles.find((one) => one.id === 'state-reference');
-  const anchors = (body: string) => [...body.matchAll(/^\| \[([^\]]+)\]\(#(state:[\w.]+)\)/gm)].map((match) => match[2]);
-  const english = anchors(article?.body ?? '');
-  expect(english).toEqual(anchors(article?.translations?.['zh-CN']?.body ?? ''));
-  expect(new Set(english).size).toBe(english.length);
-  expect(english).toEqual(expect.arrayContaining(content.references.filter((id) => id.startsWith('state:'))));
-  expect(article?.body).toContain('[Waiting for approval](#state:ThreadDisplayState.waiting_approval)');
-  expect(article?.body).toContain('[Offline](#state:MachineConnection.offline)');
-  expect(article?.translations?.['zh-CN']?.body).toContain('[已丢失](#state:MachineConnection.lost)');
-  expect(article?.body).toContain('Open Approvals or the thread to answer.');
-  expect(article?.translations?.['zh-CN']?.body).toContain('打开审批或会话来答复。');
-});
-
 it.each(['setting', 'option', 'state', 'error'])('refuses one removed %s entry without reducing the inventory', (kind) => {
   const id = content.references.find((id) => id.startsWith(`${kind}:`));
   if (id === undefined) throw new Error(`Missing native ${kind} inventory`);
   const guide: Guide = { articles: content.guide.articles.map((article) => ({ ...article,
-    body: article.body.split('\n').filter((line) => !line.startsWith(`| \`${id}\``) && !line.includes(`](#${id})`)).join('\n') })) };
+    body: article.body.split('\n').filter((line) => !line.startsWith(`| \`${id}\``)).join('\n') })) };
   expect(checkReferenceCoverage(guide, content.userArticles, content.references)).toContain(`reference.missing: en:${id}`);
 });
 
 it('rejects empty explanations, untranslated Chinese and rows hidden in code or comments', () => {
-  const body = '# Reference\n\n| Reference | Meaning |\n| --- | --- |\n| [Running](#state:JobState.running) | |\n';
+  const body = '# Reference\n\n| Reference | Meaning |\n| --- | --- |\n| `state:JobState.running` | |\n';
   const article = readArticle('reference', body);
   const guide: Guide = { articles: [{ ...article, translations: { 'zh-CN': { ...article, body: body.replace('| |', '| Running |') } } }] };
   const failures = checkReferenceCoverage(guide, ['reference'], ['state:JobState.running']);
-  expect(documentedReferences('| Status | Meaning |\n| --- | --- |\n| `state:JobState.running` | Running |')).toEqual([]);
   expect(failures).toContain('reference.explanation_missing: en:state:JobState.running');
   expect(failures).toContain('reference.explanation_missing: zh-CN:state:JobState.running');
   expect(documentedReferences(`\`\`\`md\n${body}\n\`\`\`\n<!--\n${body}\n-->`)).toEqual([]);
@@ -106,7 +73,7 @@ it('discovers additions and union/map fields from declarations rather than a cou
 
 
 it('does not count a comment as visible explanatory prose', () => {
-  expect(documentedReferences('| Reference | Meaning |\n| --- | --- |\n| [Running](#state:JobState.running) | <!-- 隐藏说明 --> |\n'))
+  expect(documentedReferences('| Reference | Meaning |\n| --- | --- |\n| `state:JobState.running` | <!-- 隐藏说明 --> |\n'))
     .toEqual([{ id: 'state:JobState.running', explanation: '' }]);
 });
 
@@ -143,15 +110,5 @@ it('documents view-opening choices and topic thread search in both shipped langu
     expect(documentedReferences(body).map((entry) => entry.id)).toEqual(expect.arrayContaining([
       'option:PersonalState.sidebar.open_links', 'option:TopicSearch.q',
     ]));
-  }
-});
-
-
-it('lists every registry ceiling in both shipped references', () => {
-  const keys = SETTINGS_REGISTRY.filter((def) => def.merge === 'min').map((def) => `setting:${def.key}`).sort();
-  expect(keys).toContain('setting:broadcast.thread_messages_per_hour');
-  const article = content.guide.articles.find((entry) => entry.id === 'settings-reference')!;
-  for (const [body, mark] of [[article.body, 'Inherited ceiling'], [article.translations?.['zh-CN']?.body, '继承上限']] as const) {
-    expect(documentedReferences(body ?? '').filter((entry) => entry.explanation.includes(mark)).map((entry) => entry.id).sort()).toEqual(keys);
   }
 });

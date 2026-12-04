@@ -6,7 +6,6 @@ import type * as NodesApi from '@/api/nodes';
 import type * as SettingsApi from '@/api/settings';
 import type * as ThreadsApi from '@/api/threads';
 import { ModelEffort } from '@/features/composer/ModelEffort';
-import { WithheldNote } from '@/features/composer/Withheld';
 import { ContextRing } from '@/features/usage/context/ContextRing';
 import type { ModelOption, ResolvedSetting, Thread, ThreadParameters, WithheldParameter } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
@@ -27,8 +26,8 @@ vi.mock('@/api/threads', async (load) => ({
 }));
 vi.mock('@/api/nodes', async (load) => ({ ...await load<typeof NodesApi>(), nodeQuery: (id: string) => ({ queryKey: ['node', id], staleTime: Infinity,
   queryFn: () => Promise.resolve({ id, kind: 'topic', name: 'Release', access: { permissions: server.manages ? ['topic.view', 'settings.manage'] : ['topic.view'] } }) }) }));
-vi.mock('@/features/change/target', async (loadOriginal) => ({ ...await loadOriginal<object>(), openChange: server.change }));
-vi.mock('@/features/help/open', async (loadOriginal) => ({ ...await loadOriginal<object>(), useHelpOpener: () => vi.fn() }));
+vi.mock('@/features/change/target', () => ({ openChange: server.change }));
+vi.mock('@/features/help/open', () => ({ useHelpOpener: () => vi.fn() }));
 
 const opened: ModelOption = { ...MODEL_ESTIMATE, model_name: 'alpha-routing', display_name: 'Alpha', allowed: true, reason: null,
   parameters: { efforts: ['low', 'high'], default_effort: 'high', service_tiers: [{ id: 'fast', label: 'Fast' }], access_programs: ['daybreakBlue'], context_window: 272_000, context_max: 1_000_000 } };
@@ -42,31 +41,6 @@ function serve(withheld: WithheldParameter[]) {
 }
 const chip = (what: string, value: string) => i18n.t('composer.chip.value', { what, value });
 const agent = () => native.binding?.agent.name ?? '';
-
-for (const locale of ['en', 'zh-CN'] as const) {
-  it(`keeps a saved inapplicable choice and its actual alternatives apart from later defaults in ${locale}`, async () => {
-    await setLocale(locale);
-    const entry = Object.assign<WithheldParameter, object>({ choice: 'speed', key: 'service_tier', reason: { why: 'placement' } }, {
-      requirement: { kind: 'any', alternatives: [{ kind: 'placement', placement: 'connected', actual: 'managed' }, { kind: 'provider_kind', provider_kind: 'api', actual: 'subscription' }] },
-      inapplicable_selected_value: 'fast',
-    });
-    const view = show(<WithheldNote thread={native} entry={entry} />);
-    const note = document.querySelector('[data-withheld="speed"]');
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.connected'));
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.api'));
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.managed'));
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.subscription'));
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.fast'));
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.notApplied'));
-    native = { ...native, model: 'later-model', model_display: 'Later model' };
-    view.rerender(<WithheldNote thread={native} entry={entry} />);
-    expect(note).toHaveTextContent(i18n.t('composer.requirements.fast'));
-    expect(note).not.toHaveTextContent('Later model');
-    view.rerender(<WithheldNote thread={native} entry={{ choice: 'speed', key: 'service_tier', reason: { why: 'placement' } }} />);
-    expect(note).toHaveTextContent(i18n.t('factDisclosure.notReported'));
-    expect(note).not.toHaveTextContent(i18n.t('composer.requirements.fast'));
-  });
-}
 
 beforeEach(() => {
   const world = new World(), person = world.people.get('ada'), row = world.places.rowOf(ACME.mainThread);
@@ -85,7 +59,6 @@ for (const locale of ['en', 'zh-CN'] as const) {
     serve([{ choice: 'access', key: 'cyber_access_program', reason: { why: 'feature', feature: 'codex.cyber_access' } }]);
     show(<ModelEffort thread={native} />);
     const control = await screen.findByRole('button', { name: chip(i18n.t('composer.model.access.title'), i18n.t('composer.model.access.none')) });
-    expect(control).toHaveTextContent(chip(i18n.t('composer.model.access.title'), i18n.t('composer.model.access.none')));
     expect(control).toHaveAttribute('aria-description', i18n.t('composer.withheld.feature'));
     expect(control).toBeEnabled();
     await user.click(control);
@@ -168,23 +141,4 @@ it('shows the context sizes that are switched on, off, in the context control of
   expect(within(list).getByText(i18n.t('composer.withheld.agent', { agent: agent() }))).toBeVisible();
   expect(within(list).getByRole('menuitemradio', { name: '1M' })).toBeDisabled();
   expect(within(list).getByRole('menuitemradio', { name: '272K', checked: true })).toBeDisabled();
-});
-
-for (const locale of ['en', 'zh-CN'] as const) it(`names the actual source of a withheld feature without borrowing another feature's source (${locale})`, async () => {
-  await setLocale(locale);
-  const source = { scope: 'topic' as const, node: native.path[1]! };
-  const unrelated = { scope: 'org' as const, node: native.path[0]! };
-  server.settings.set('agent.features', { ...setting('agent.features', { 'codex.cyber_access': false, other: true }, 1), source: unrelated,
-    parts: [{ value: { 'codex.cyber_access': false }, source, locked: false, ignored: false },
-      { value: { other: true }, source: unrelated, locked: false, ignored: false }] });
-  serve([{ choice: 'access', key: 'cyber_access_program', reason: { why: 'feature', feature: 'codex.cyber_access' } }]);
-  show(<ModelEffort thread={native} />);
-  await userEvent.click(await screen.findByRole('button', { name: chip(i18n.t('composer.model.access.title'), i18n.t('composer.model.access.none')) }));
-  const note = document.querySelector<HTMLElement>('[data-withheld="access"]');
-  if (note === null) throw new Error('The existing withheld reason remains beside the choice');
-  expect(within(note).getByText(i18n.t('composer.withheld.feature'), { exact: false })).toBeVisible();
-  const supplier = await within(note).findByRole('link', { name: i18n.t('settings.compact.setOn', { place: 'Release' }) });
-  expect(supplier).toHaveAttribute('href', '/topic/topic-1?tab=settings&section=defaults&setting=agent.features');
-  expect(note).not.toHaveTextContent('codex.cyber_access');
-  expect(within(note).queryByText('Acme', { exact: false })).not.toBeInTheDocument();
 });

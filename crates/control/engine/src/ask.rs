@@ -7,9 +7,7 @@
 pub mod admission;
 pub mod command;
 pub mod context;
-pub mod dialogue;
 pub mod model;
-pub mod program;
 
 use crate::commands::{Outcome, Outgoing};
 use crate::engine::Engine;
@@ -75,9 +73,12 @@ pub struct Step {
     /// Asking person, independent of the payer.
     pub person: Id,
     /// Credential-keeping machine.
-    pub machine: Option<Id>,
+    pub machine: Id,
     /// Fully constrained model request, without a credential.
-    pub request: dialogue::Request,
+    pub request: ProviderGenerate,
+    /// The tokens its model's window leaves after this request and the answer's most, for the answer's own
+    /// tool calls and their results; none where nothing bounds the request.
+    pub room: Option<i64>,
 }
 
 /// A completed tool response; its operation/reference witness is retained by
@@ -88,18 +89,8 @@ pub struct ToolAnswer {
     pub content: String,
     /// Whether the tool was refused or failed.
     pub is_error: bool,
-}
-
-/// A backend's result for one real model turn. Every result has already gone through its usage path.
-pub enum ModelReply {
-    Answer {
-        output: Box<GenerationOutput>,
-        room_for_next: bool,
-    },
-    ContextReduced,
-    InvalidFormat {
-        repairable: bool,
-    },
+    /// Where the whole source is, as a canonical link, to say so where the material has to be cut.
+    pub link: Option<String>,
 }
 
 /// The API's request-local authority and durable conversation adapter.
@@ -112,21 +103,13 @@ pub trait TurnHost: Send + Sync {
     /// Restore the original admitted identity, refresh every earlier tool result,
     /// then resolve today's model, payer, constraints, Use and usage caps. Retain
     /// the prepared command before returning, so provider deltas have an owner.
-    async fn prepare(&self, input: &GenerationInput, repair: bool) -> Result<Step, EngineError>;
-    /// Run one prepared request. A backend returns model output; only the host loop can invoke a read.
-    async fn generate(
-        &self,
-        engine: &Engine,
-        step: &Step,
-        repair: bool,
-    ) -> Result<ModelReply, EngineError>;
-    /// Close an unanswered step before refreshing its sources for a bounded format repair.
-    async fn discard(&self, step: &Step) -> Result<(), EngineError>;
+    async fn prepare(&self, input: &GenerationInput) -> Result<Step, EngineError>;
     /// Stop is checked before every tool as well as before each model step.
     async fn check_active(&self) -> Result<(), EngineError>;
-    /// A provider refused the combined input and answer allowance. Reduce the answer allowance first;
-    /// only a refusal with the smallest answer learns an input window and triggers compaction.
-    /// Return false when no smaller retry can be prepared.
+    /// A provider refused the request of `step` as longer than its model's context. Learn a window below the
+    /// request's size and settle the refused step, so that the next preparation makes the conversation shorter.
+    /// Whether it learned one: false where the request was no larger than a window already learned, so that
+    /// asking again would be asking the same.
     async fn window_exceeded(&self, step: &Step) -> Result<bool, EngineError>;
     /// Persist the finished assistant step before executing its requested tools.
     async fn assistant(&self, step: &Step, output: &GenerationOutput) -> Result<(), EngineError>;
@@ -344,7 +327,6 @@ impl Engine {
     /// Stop uses the exact retained command IDs, never a process or credential-wide match.
     pub async fn cancel_ask_calls(&self, calls: &[Id]) -> Result<(), EngineError> {
         for call in calls {
-            self.stop_program_ask(*call).await?;
             if self.inner.commands.status(*call).await?.is_some() {
                 self.inner.commands.cancel(*call).await?;
             }
@@ -527,12 +509,10 @@ impl Engine {
         )
         .await?
         {
-            let mut text = delta.text.clone();
-            orch_types::storable::normalize_text(&mut text);
             let data = orch_api_contract::ask::AskEventData::Delta {
                 message_id: item,
                 offset: delta.offset,
-                text,
+                text: delta.text.clone(),
             };
             orch_db::queries::ask::emit(unit.conn, thread, &serde_json::to_value(data)?).await?;
         }
@@ -548,75 +528,81 @@ impl Engine {
         limits: Limits,
     ) -> Result<GenerationStop, EngineError> {
         let mut calls = 0u32;
-        let mut repairing = false;
         for _ in 0..limits.steps {
             host.check_active().await?;
-            let step = host.prepare(&input, repairing).await?;
-            if (!step.summarizing && step.request.input().tools != input.tools)
-                || (step.summarizing && !step.request.input().tools.is_empty())
+            let step = host.prepare(&input).await?;
+            if (!step.summarizing && step.request.input.tools != input.tools)
+                || (step.summarizing && !step.request.input.tools.is_empty())
             {
                 return Err(EngineError::unreadable(
                     "Ask tool declarations changed during preparation",
                 ));
             }
-            let (output, may_continue) = match host.generate(self, &step, repairing).await? {
-                ModelReply::Answer {
-                    output,
-                    room_for_next,
-                } => {
-                    repairing = false;
-                    (output, room_for_next)
-                }
-                ModelReply::ContextReduced => continue,
-                ModelReply::InvalidFormat { repairable } => {
-                    host.discard(&step).await?;
-                    if repairing || !repairable {
-                        return Err(EngineError::unreadable(
-                            "The model returned an invalid Ask reply.",
-                        ));
+            let outgoing = Outgoing::new(step.id, step.machine, SerialKey::None, &step.request)
+                .map_err(|error| EngineError::unreadable(error.to_string()))?;
+            host.issue(self, outgoing).await?;
+            let outcome = self
+                .inner
+                .commands
+                .wait(step.id)
+                .await
+                .map_err(|error| EngineError::unreadable(error.to_string()))?;
+            let answer: ProviderGenerateResult = match outcome {
+                Outcome::Succeeded(value) => serde_json::from_value(value)?,
+                Outcome::Failed(error) => {
+                    self.count_failed_ask_step(&step, &error).await?;
+                    // A provider that says the request is longer than its model's context has shown a window
+                    // the estimate did not know: the next preparation makes the conversation shorter.
+                    if is_context_overflow(&error) && host.window_exceeded(&step).await? {
+                        continue;
                     }
-                    repairing = true;
-                    continue;
+                    return Err(EngineError::unreadable(error.detail));
+                }
+                Outcome::Cancelled => return Err(EngineError::unreadable("Ask was stopped")),
+                Outcome::Expired => {
+                    return Err(EngineError::unreadable("the Ask provider request expired"));
                 }
             };
-            output
+            let may_continue = self.count_ask_step(&step, &answer).await?;
+            answer
+                .output
                 .validate()
                 .map_err(|_| EngineError::unreadable("the model returned invalid tool calls"))?;
-            // Reserve the whole batch before any member can execute.
-            let requested = output
-                .message
-                .content
-                .iter()
-                .filter(|part| matches!(part, GenerationPart::ToolCall { .. }))
-                .count();
-            calls = u32::try_from(requested)
-                .ok()
-                .and_then(|n| calls.checked_add(n))
-                .filter(|&n| n <= limits.tools)
-                .ok_or_else(|| EngineError::unreadable("the Ask tool budget ended"))?;
             host.check_active().await?;
             if step.summarizing {
-                host.summary(&step, &output).await?;
+                host.summary(&step, &answer.output).await?;
             } else {
-                host.assistant(&step, &output).await?;
+                host.assistant(&step, &answer.output).await?;
             }
             if !may_continue {
                 return Err(EngineError::unreadable(
                     "A usage limit for Ask has been reached. Try again after it resets, or ask an administrator.",
                 ));
             }
-            if output.stop == GenerationStop::Refused {
+            if answer.output.stop == GenerationStop::Refused {
                 return Err(EngineError::unreadable("The model refused this question"));
             }
             if step.summarizing {
                 continue;
             }
-            input.messages.push(output.message.clone());
-            if output.stop != GenerationStop::Tools {
-                return Ok(output.stop);
+            input.messages.push(answer.output.message.clone());
+            if answer.output.stop != GenerationStop::Tools {
+                return Ok(answer.output.stop);
+            }
+            let model = step.request.model_name.as_str();
+            // What the window still holds after the request just sent and the reply to it; each result takes
+            // its part, and one that does not fit what is left is cut to it.
+            let mut room = step.room;
+            if let Some(left) = room {
+                room = Some(
+                    left - context::material(model, std::slice::from_ref(&answer.output.message))?,
+                );
             }
             let mut results = Vec::new();
-            for part in &output.message.content {
+            // Provider call IDs belong to one assistant step; the host journals
+            // a separate logical witness when a later step reuses the same ID.
+            let mut call_ids = std::collections::HashSet::new();
+            for part in &answer.output.message.content {
                 let GenerationPart::ToolCall {
                     id,
                     name,
@@ -625,17 +611,37 @@ impl Engine {
                 else {
                     continue;
                 };
+                if !call_ids.insert(id.clone()) {
+                    return Err(EngineError::unreadable(
+                        "the model reused a tool call identity",
+                    ));
+                }
                 host.check_active().await?;
-                let result = if input.tools.iter().any(|tool| tool.name == *name) {
+                calls = calls
+                    .checked_add(1)
+                    .ok_or_else(|| EngineError::unreadable("the Ask tool budget ended"))?;
+                if calls > limits.tools {
+                    return Err(EngineError::unreadable("the Ask tool budget ended"));
+                }
+                let mut result = if input.tools.iter().any(|tool| tool.name == *name) {
                     host.tool(id, name, arguments).await?
                 } else {
                     ToolAnswer {
                         content: "This read tool is not available.".into(),
                         is_error: true,
+                        link: None,
                     }
                 };
-                // Keep the complete checked read. The next preparation fits the page and history
-                // together with these results before any text is shortened for the model.
+                if let Some(left) = room {
+                    let overhead = context::result_overhead(model, id)?;
+                    fit_tool_result(
+                        model,
+                        &mut result.content,
+                        left - overhead,
+                        result.link.as_deref(),
+                    );
+                    room = Some(left - overhead - context::result_tokens(model, &result.content));
+                }
                 let witness = host.tool_answer(id, &result).await?;
                 results.push(GenerationPart::ToolResult {
                     call_id: id.clone(),
@@ -655,51 +661,6 @@ impl Engine {
         ))
     }
 
-    /// The credential keeper's model step, including its original accounting and context-window handling.
-    pub async fn generate_ask_api(
-        &self,
-        host: &dyn TurnHost,
-        step: &Step,
-    ) -> Result<ModelReply, EngineError> {
-        let outgoing = Outgoing::new(
-            step.id,
-            step.machine
-                .ok_or_else(|| EngineError::unreadable("The Ask API keeper is absent."))?,
-            SerialKey::None,
-            step.request.api()?,
-        )
-        .map_err(|error| EngineError::unreadable(error.to_string()))?;
-        host.issue(self, outgoing).await?;
-        let outcome = self
-            .inner
-            .commands
-            .wait(step.id)
-            .await
-            .map_err(EngineError::from)?;
-        let answer: ProviderGenerateResult = match outcome {
-            Outcome::Succeeded(value) => serde_json::from_value(value)?,
-            Outcome::Failed(error) => {
-                self.keep_ask_storage_gap(step).await?;
-                self.count_failed_ask_step(step, &error).await?;
-                // A provider that says the request is longer than its model's context has shown a window
-                // the estimate did not know: the next preparation makes the conversation shorter.
-                if is_context_overflow(&error) && host.window_exceeded(step).await? {
-                    return Ok(ModelReply::ContextReduced);
-                }
-                return Err(EngineError::unreadable(error.detail));
-            }
-            Outcome::Cancelled => return Err(EngineError::unreadable("Ask was stopped")),
-            Outcome::Expired => {
-                return Err(EngineError::unreadable("the Ask provider request expired"));
-            }
-        };
-        let may_continue = self.count_ask_step(step, &answer).await?;
-        Ok(ModelReply::Answer {
-            output: Box::new(answer.output),
-            room_for_next: may_continue,
-        })
-    }
-
     async fn count_ask_step(
         &self,
         step: &Step,
@@ -709,45 +670,6 @@ impl Engine {
         let room = self.count_ask_step_in(&mut tx, step, answer).await?;
         tx.commit().await.map_err(orch_db::DbError::from)?;
         Ok(room)
-    }
-
-    async fn keep_ask_storage_gap(&self, step: &Step) -> Result<(), EngineError> {
-        let mut tx = self.inner.db.begin().await?;
-        let code: Option<String> = sqlx::query_scalar(
-            "SELECT sqlstate FROM command_storage_gaps WHERE command_id=$1 AND NOT applied",
-        )
-        .bind(step.id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(orch_db::DbError::from)?;
-        let Some(code) = code else {
-            return Ok(());
-        };
-        orch_db::queries::threads::lock(&mut tx, step.thread).await?;
-        let item: Option<Id> =
-            sqlx::query_scalar("SELECT item_id FROM ask_calls WHERE id=$1 AND thread_id=$2")
-                .bind(step.id)
-                .bind(step.thread)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(orch_db::DbError::from)?;
-        let Some(item) = item else {
-            return Ok(());
-        };
-        let Some(item) = orch_db::queries::threads::item(&mut tx, item).await? else {
-            return Ok(());
-        };
-        let mut unit = crate::unit::Unit::new(&mut tx, self.inner.clock.now());
-        self.record_item_storage_gap(&mut unit, &item, &code, None)
-            .await?;
-        sqlx::query("UPDATE command_storage_gaps SET applied=true WHERE command_id=$1")
-            .bind(step.id)
-            .execute(&mut *unit.conn)
-            .await
-            .map_err(orch_db::DbError::from)?;
-        let finished = unit.finish().await?;
-        self.commit(tx, finished).await?;
-        Ok(())
     }
 
     /// Count the actual retained reply even after its controller outcome became
@@ -786,8 +708,10 @@ impl Engine {
             turn: call.turn_id,
             segment: call.segment_id,
             person: call.person_id,
-            machine: Some(call.machine_id),
-            request: dialogue::Request::Api(request),
+            machine: call.machine_id,
+            request,
+            // This step only counts an answer that came after its turn; it holds no tool results.
+            room: None,
         };
         self.count_ask_step_in(conn, &step, &answer)
             .await
@@ -815,7 +739,6 @@ impl Engine {
         step: &Step,
         answer: &ProviderGenerateResult,
     ) -> Result<bool, EngineError> {
-        let request = step.request.api()?;
         let tokens = answer.usage;
         self.count_own_use_context(
             conn,
@@ -829,11 +752,11 @@ impl Engine {
                     .map_or_else(|| self.inner.clock.now(), |time| time.get()),
                 topic: step.root,
                 thread: Some(step.thread),
-                provider: request.provider_id,
+                provider: step.request.provider_id,
                 entry: None,
                 person: Some(step.person),
-                model: &request.model_name,
-                protocol: Some(&request.protocol),
+                model: &step.request.model_name,
+                protocol: Some(&step.request.protocol),
                 tokens: orch_db::usage::ledger::Tokens {
                     input: tokens.input_tokens,
                     cached_input: tokens.cached_input_tokens,
@@ -850,15 +773,18 @@ impl Engine {
         // Count, warn and audit in the same transaction. This also covers a
         // final answer which has no following model step to perform admission.
         let tier = orch_model_contract::parameters::requested_tier_for_caps(
-            &request.protocol,
-            request.params.as_ref().unwrap_or(&orch_types::Json::Null),
+            &step.request.protocol,
+            step.request
+                .params
+                .as_ref()
+                .unwrap_or(&orch_types::Json::Null),
         );
         let room = self
             .room_for_ask(
                 conn,
                 step.root,
-                request.provider_id,
-                &request.model_name,
+                step.request.provider_id,
+                &step.request.model_name,
                 tier.as_deref(),
                 step.person,
                 Some(step.turn),

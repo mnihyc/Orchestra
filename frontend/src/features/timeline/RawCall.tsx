@@ -8,10 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { outputRetention } from './output';
 import { threadQueryRead } from '@/api/threadRead';
-import { readData, useReadRecovery } from '@/api/reads';
-import { useViewShown } from '@/features/workbench/viewOpening';
 import { fetchRaw } from '@/api/threads';
 import { traceRequest } from '@/api/trace';
 import { useTimelineContext } from '@/features/timeline/context';
@@ -19,10 +16,11 @@ import type { Item, RawCall as RawBody } from '@/generated/api-types';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { CodeBlock } from '@/ui/CodeBlock';
 import { CopyButton } from '@/ui/CopyButton';
-import { ReadFeedback } from '@/ui/ReadFeedback';
+import { ErrorState } from '@/ui/ErrorState';
 import { Input } from '@/ui/Input';
 import { InlineAlert } from '@/ui/InlineAlert';
 import { JsonTree } from '@/ui/JsonTree';
+import { SkeletonRows } from '@/ui/Skeleton';
 import { FileAttachment } from '@/features/files/FileChip';
 import { blobSource } from '@/features/files/source';
 
@@ -44,10 +42,8 @@ export function useRawCall(item: RawItem, enabled = true) {
   const { threadId, inspection } = useTimelineContext();
   const read = useThreadReadRef(threadId);
   const reading = threadQueryRead(read, ['thread-raw', threadId, item.id, item.seq_updated]);
-  const shown = useViewShown();
-  const key = inspection === undefined ? reading.key : ['inspection-raw', read.key, threadId, item.id, item.seq_updated, inspection.continuationId ?? null];
-  const query = useQuery({
-    queryKey: key,
+  return useQuery({
+    queryKey: inspection === undefined ? reading.key : ['inspection-raw', read.key, threadId, item.id, item.seq_updated, inspection.continuationId ?? null],
     queryFn: async ({ signal }): Promise<RawBody> => {
       if (inspection !== undefined) {
         const answer = await traceRequest(`/threads/${inspection.threadId}/items/${item.id}/raw?inspect_deleted=true${inspection.continuationId === undefined ? '' : `&continuation_id=${encodeURIComponent(inspection.continuationId)}`}`, { signal });
@@ -55,22 +51,19 @@ export function useRawCall(item: RawItem, enabled = true) {
       }
       return fetchRaw(read, item.id, signal, await reading.capture(signal));
     },
-    enabled: enabled && shown && (inspection !== undefined || reading.enabled),
+    enabled: enabled && (inspection !== undefined || reading.enabled),
     staleTime: Infinity,
   });
-  useReadRecovery(query, shown, key);
-  return query;
 }
 
 /** What it is read as: the call, once it is read; a line where it could not be, with Try again. */
 export function RawCall({ item }: { item: RawItem }) {
   const { t } = useTranslation();
   const raw = useRawCall(item);
-  const body = readData(raw);
-  if (body !== undefined) return <RawCallView item={item} raw={body} />;
+  if (raw.data !== undefined) return <RawCallView item={item} raw={raw.data} />;
   return (
     <div data-raw={item.id}>
-      <ReadFeedback read={raw} title={t('timeline.raw.readFailure')} pending />
+      {raw.isError ? <ErrorState compact title={t('timeline.raw.readFailure')} error={raw.error} retrying={raw.isRefetching} onRetry={() => void raw.refetch()} /> : <SkeletonRows read={raw} rows={3} />}
     </div>
   );
 }
@@ -81,8 +74,6 @@ export function RawCallView({ item, raw }: { item: RawItem; raw: RawBody }) {
   const input = parse(raw.input.inline);
   const output = raw.output;
   const result = output === null ? null : parse(output.inline);
-  const inputRetention = outputRetention(raw.input);
-  const retained = output === null ? null : outputRetention(output);
   return (
     <div className="flex flex-col gap-3" data-raw={item.id}>
       <p className="flex items-center gap-2 text-sm">
@@ -96,9 +87,8 @@ export function RawCallView({ item, raw }: { item: RawItem; raw: RawBody }) {
           {raw.input.inline !== '' && <CopyButton value={raw.input.inline} label={t(raw.input.truncated ? 'timeline.raw.copyInputShown' : 'timeline.raw.copyInput')} />}
         </h2>
         {raw.input.inline === '' && raw.input.blob !== null ? null : input.ok ? <JsonTree value={input.value} search={search} label={t('timeline.raw.input')} /> : <CodeBlock code={raw.input.inline} />}
-        {inputRetention.missing.map(({ from, to }) => <p key={`${from}/${to}`} className="text-xs text-text-subtle">{t('timeline.raw.missingRange', { from: String(from), to: String(to) })}</p>)}
-        {inputRetention.unknown && <p className="text-xs text-text-subtle">{t('timeline.command.retainedUnknown')}</p>}
-        {raw.input.blob !== null && <FileAttachment thumbnail={false} source={blobSource('thread', item.thread_id, raw.input.blob, t(inputRetention.full ? 'timeline.raw.fullInput' : 'timeline.raw.retainedInput'), inputRetention.retainedBytes ?? undefined, 'text/plain')} />}
+        {raw.input.truncated && raw.input.blob === null && <p className="text-xs text-text-subtle">{t('timeline.raw.cut')}</p>}
+        {raw.input.blob !== null && <FileAttachment thumbnail={false} source={blobSource('thread', item.thread_id, raw.input.blob, t('timeline.raw.fullInput'), raw.input.total_len, 'text/plain')} />}
       </section>
       <section className="flex flex-col gap-1">
         <h2 className="flex items-center justify-between text-xs font-medium text-text-muted">
@@ -113,9 +103,8 @@ export function RawCallView({ item, raw }: { item: RawItem; raw: RawBody }) {
         ) : (
           <CodeBlock code={output.inline} maxHeight="24rem" />
         )}
-        {retained?.missing.map(({ from, to }) => <p key={`${from}/${to}`} className="text-xs text-text-subtle">{t('timeline.raw.missingRange', { from: String(from), to: String(to) })}</p>)}
-        {retained?.unknown === true && <p className="text-xs text-text-subtle">{t('timeline.command.retainedUnknown')}</p>}
-        {output?.blob !== undefined && output.blob !== null && <FileAttachment thumbnail={false} source={blobSource('thread', item.thread_id, output.blob, t(retained?.full === true ? 'timeline.raw.fullOutput' : 'timeline.raw.retainedOutput'), retained?.retainedBytes ?? undefined, 'text/plain')} />}
+        {output?.truncated === true && output.blob === null && <p className="text-xs text-text-subtle">{t('timeline.raw.cut')}</p>}
+        {output?.blob !== undefined && output.blob !== null && <FileAttachment thumbnail={false} source={blobSource('thread', item.thread_id, output.blob, t('timeline.raw.fullOutput'), output.total_len, 'text/plain')} />}
       </section>
     </div>
   );

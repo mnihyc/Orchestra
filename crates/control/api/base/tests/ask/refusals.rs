@@ -54,82 +54,6 @@ async fn a_question_asked_after_leaving_the_organization_names_the_organization_
 }
 
 #[tokio::test]
-async fn a_running_question_keeps_its_specific_reason_when_provider_availability_or_use_changes() {
-    for reason in ["keeper_offline", "no_use"] {
-        let s = Scene::new().await;
-        let provider = configured_provider(&s).await;
-        s.rig.machine.handler.hold(CommandKind::ProviderGenerate);
-        s.rig
-            .machine
-            .handler
-            .on(CommandKind::ProviderGenerate, |_| {
-                let CommandResult::ProviderGenerate(mut answer) = simple_answer() else {
-                    unreachable!()
-                };
-                answer.output.message.content = vec![GenerationPart::ToolCall {
-                    id: "before-offline".into(),
-                    name: "docs".into(),
-                    arguments: json!({"query":"Ask"}),
-                }];
-                answer.output.stop = GenerationStop::Tools;
-                Ok(CommandResult::ProviderGenerate(answer))
-            });
-        let made = create(&s, &s.cai, None).await;
-        let receipt = ask(&s, &s.cai, made.conversation_id, "keeper-goes-offline")
-            .await
-            .ok();
-        eventually("the model's admitted step starts", || async {
-            s.rig
-                .machine
-                .handler
-                .executions()
-                .iter()
-                .any(|run| run.kind == CommandKind::ProviderGenerate)
-        })
-        .await;
-        if reason == "keeper_offline" {
-            sqlx::query("UPDATE machines SET online=false WHERE id=$1")
-                .bind(s.rig.machine_id)
-                .execute(s.rig.db.pool())
-                .await
-                .unwrap();
-        } else {
-            sqlx::query("UPDATE permission_entries SET removed_at=$3 WHERE object_kind='provider' AND object_id=$1 AND permission='provider.use' AND holder_kind='user' AND holder_id=$2")
-            .bind(provider).bind(s.cai.id()).bind(s.rig.world.now()).execute(s.rig.db.pool()).await.unwrap();
-        }
-        s.rig.machine.handler.release();
-        eventually("the current question settles with its refusal", || async {
-            sqlx::query_scalar::<_, bool>("SELECT ask_state='ready' FROM threads WHERE node_id=$1")
-                .bind(made.conversation_id)
-                .fetch_one(s.rig.db.pool())
-                .await
-                .unwrap()
-        })
-        .await;
-        let error: Json = sqlx::query_scalar("SELECT error FROM turns WHERE id=$1")
-            .bind(receipt.turn_id.unwrap())
-            .fetch_one(s.rig.db.pool())
-            .await
-            .unwrap();
-        assert_eq!(error["code"], format!("ask.{reason}"));
-        assert!(!error["message"].as_str().unwrap().contains("authz.denied:"));
-        let events: Vec<Json> = sqlx::query_scalar(
-            "SELECT body FROM ask_events WHERE thread_id=$1 AND body->>'kind'='error'",
-        )
-        .bind(made.conversation_id)
-        .fetch_all(s.rig.db.pool())
-        .await
-        .unwrap();
-        assert!(
-            events
-                .iter()
-                .any(|event| event["code"] == format!("ask.{reason}")),
-            "the stream carries the same specific reason"
-        );
-    }
-}
-
-#[tokio::test]
 async fn a_model_that_is_not_on_the_list_is_refused_in_plain_words() {
     // EN browser: choose a model that the organization has taken off Ask's list > Send; the panel
     // says that the model is not on the list, in words and without a setting's name.
@@ -150,7 +74,8 @@ async fn a_model_that_is_not_on_the_list_is_refused_in_plain_words() {
             }],
             context: None,
             model: Some(Some(AskModel {
-                backend: AskModelIdentity::api(new_id(), "a-model-nobody-listed".into()).backend,
+                provider_id: new_id(),
+                model: "a-model-nobody-listed".into(),
                 params: None,
             })),
         })

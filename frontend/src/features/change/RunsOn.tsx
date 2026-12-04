@@ -4,7 +4,7 @@
  * use, in groups under the providers' names (so that choosing a model chooses its provider; the providers that cannot be
  * used come last, with the reason), the agent profile that works with that provider, the effort of the model, and how
  * agent and provider are placed. A model and an effort alone are settings of the thread and need no change of what it
- * runs on. A model chosen on the current provider is saved as that setting; a fork carries it into the new thread.
+ * runs on, so the effort is offered only together with another provider or profile, where it has to be chosen again.
  */
 import { useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
@@ -12,16 +12,12 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { agentsQuery, providerModelsQuery, providersQuery } from '@/api/resources';
-import { hostChoiceTarget } from '@/features/resources/pools/hostTarget';
-import { startOptionsQuery, threadBindingOptionsQuery } from '@/api/start';
+import { threadBindingOptionsQuery } from '@/api/start';
 import type { Agent, ModelOption, Provider, ProviderModel, Thread } from '@/generated/api-types';
-import { agentChoicesOf, type AgentChoice, AgentChip } from '@/features/composer/BindingLists';
+import { type AgentChoice, AgentChip } from '@/features/composer/BindingLists';
 import { effortGroups } from '@/features/composer/modelRows';
 import { ChoiceChip } from '@/features/composer/PickList';
 import { ProviderModelChip, providerModelsOf } from '@/features/composer/ProviderModelChip';
-import { choiceOption } from '@/i18n/choices';
-import { arrangementWhy } from '@/features/start/words';
-import { RadioGroup } from '@/ui/RadioGroup';
 import { ProviderArrangementChoice } from '@/features/start/Arrangement';
 import { providerLabels } from '@/features/resources/providers/labels';
 import { ResourceCreationActions } from '@/features/resources/ResourceCreation';
@@ -59,28 +55,28 @@ export function runsOf(choices: Choices, thread: Thread): Runs {
 export const movesRuns = (choices: Choices): boolean => choices.providerId !== null || choices.agentId !== null;
 
 /**
- * Keep the currently selected profile when the provider offers it and it has reported its support;
- * otherwise choose the first available profile. `null` represents the thread's original profile.
+ * The agent profile that goes with another provider: the thread's own where the provider offers it and its harness has
+ * reported what it is, else the first that can be placed; `null` keeps the thread's own.
  */
-export function agentFor(provider: Provider | undefined, agents: readonly Agent[], thread: Thread, current = thread.binding?.agent.id): string | null {
-  const chosen = chosenProfileFor(provider, agents, current);
+export function agentFor(provider: Provider | undefined, agents: readonly Agent[], thread: Thread): string | null {
+  const chosen = chosenProfileFor(provider, agents, thread);
   return chosen === undefined || chosen.id === thread.binding?.agent.id ? null : chosen.id;
 }
 
-function chosenProfileFor(provider: Provider | undefined, agents: readonly Agent[], current: string | undefined): Agent | undefined {
+function chosenProfileFor(provider: Provider | undefined, agents: readonly Agent[], thread: Thread): Agent | undefined {
   const profiles = profilesFor(provider, agents).filter(hasReported);
-  return profiles.find((agent) => agent.id === current) ?? profiles[0];
+  return profiles.find((agent) => agent.id === thread.binding?.agent.id) ?? profiles[0];
 }
 
 /** Facts about the profile default, recorded when the selector actually applies it. */
-export function automaticProfileFor(provider: Provider | undefined, agents: readonly Agent[], thread: Thread, current = thread.binding?.agent.id): AutomaticRuns {
-  const previous = agents.find((agent) => agent.id === current);
-  const chosen = chosenProfileFor(provider, agents, current);
+export function automaticProfileFor(provider: Provider | undefined, agents: readonly Agent[], thread: Thread): AutomaticRuns {
+  const previous = agents.find((agent) => agent.id === thread.binding?.agent.id);
+  const chosen = chosenProfileFor(provider, agents, thread);
   if (provider === undefined || chosen === undefined) return {};
   const keeper = provider.protocols.length === 0 && provider.agent?.id === chosen.id;
   return { profile: { providerId: provider.id, agentId: chosen.id,
-    by: keeper ? 'keeper' : chosen.id === current ? 'retained' : 'first',
-    previous: chosen.id === current ? null : previous?.disabled === true ? 'disabled' : previous !== undefined && !hasReported(previous) ? 'unreported' : keeper ? 'keeper' : 'unavailable' } };
+    by: keeper ? 'keeper' : chosen.id === thread.binding?.agent.id ? 'retained' : 'first',
+    previous: chosen.id === thread.binding?.agent.id ? null : previous?.disabled === true ? 'disabled' : previous !== undefined && !hasReported(previous) ? 'unreported' : keeper ? 'keeper' : 'unavailable' } };
 }
 
 /** Refused readable profiles stay in the picker; this does not replace native compatibility review. */
@@ -160,61 +156,13 @@ export function useModelFor(thread: Thread, choices: Choices, onChange: (patch: 
 export interface RunsOnProps {
   thread: Thread;
   choices: Choices;
-  destinationTopic?: string | undefined;
   onChange: (patch: Partial<Choices>) => void;
   focus?: boolean;
-  /** A compact switch shows only the automatic profile explanation. */
+  /** A simple switch says in one line which agent went with the provider; the full wizard also says where the model and the effort came from. */
   compact?: boolean;
 }
 
-export function RunsOn(props: RunsOnProps) {
-  if (props.destinationTopic !== undefined) return <DestinationRuns {...props} topic={props.destinationTopic} />;
-  return <CurrentRuns {...props} />;
-}
-
-/** A moved thread is created in its target topic. Its model and profile offers belong to that topic and placement. */
-function DestinationRuns({ thread, topic, choices, onChange }: RunsOnProps & { topic: string }) {
-  const { t } = useTranslation();
-  const where = choices.where;
-  const environment = where.kind === 'same' ? thread.environment?.id ?? null : where.kind === 'use' ? where.id || null : 'new';
-  const options = useQuery(startOptionsQuery(topic, environment, undefined, where.kind === 'new' ? { host_id: where.hostId === null ? null : hostChoiceTarget(where.hostId) } : undefined));
-  const runs = runsOf(choices, thread);
-  const providers = options.data?.providers ?? [];
-  const selected = providers.find((entry) => entry.provider.id === runs.providerId);
-  const agentChoices = agentChoicesOf({ providers }, runs.providerId);
-  const model = selected?.models.find((entry) => entry.model_name === runs.model);
-  const arrangements = selected?.agents.find((entry) => entry.agent.id === runs.agentId)?.arrangements ?? [];
-  if (options.isError) return <ErrorState compact error={options.error} onRetry={() => void options.refetch()} />;
-  return <div className="flex flex-wrap items-center gap-2" data-change-runs>
-    <ProviderModelChip what={t('composer.model.chip')} searchLabel={t('composer.model.find')}
-      providers={providerModelsOf({ providers })} pending={options.isPending} current={{ provider: runs.providerId, model: runs.model }}
-      name={modelLabel(runs.model, selected?.models ?? [], runs.providerId === thread.binding?.provider.id ? thread.model_display : null, t)}
-      onModel={(provider, option, close) => {
-        const offered = providers.find((row) => row.provider.id === provider.id && row.usable);
-        if (offered === undefined || !option.allowed) return;
-        const agent = offered.agents.find((row) => row.usable && row.agent.id === runs.agentId) ?? offered.agents.find((row) => row.usable);
-        onChange({ providerId: provider.id, agentId: agent?.agent.id ?? choices.agentId, model: option.model_name,
-          effort: effortFor(option, runs.effort, provider.id).effort, arrangement: null });
-        close();
-      }} />
-    <AgentChip choices={agentChoices} value={runs.agentId} pending={options.isPending}
-      provider={selected?.provider.name ?? thread.binding?.provider.name ?? ''}
-      name={agentChoices.find((row) => row.id === runs.agentId)?.name ?? thread.binding?.agent.name ?? ''}
-      onChoose={(agent) => onChange({ agentId: agent.id, model: runs.model })} />
-    {model !== undefined && (model.parameters.efforts?.length ?? 0) > 0 && <ChoiceChip what={t('change.runs.effort')} value={effortLabel(runs.effort, t) ?? ''} control="effort"
-      groups={effortGroups(model, runs.effort, t)} onChoose={(row, close) => { onChange({ effort: row.id, model: runs.model }); close(); }} />}
-    {movesRuns(choices) && arrangements.length > 0 && <details className="basis-full text-sm">
-      <summary className="cursor-default rounded-sm text-text-muted">{t('change.runs.arrangement')}</summary>
-      <RadioGroup label={t('start.arrangement.label')} variant="list" presentation="compact" value={choices.arrangement ?? ''}
-        onValueChange={(value) => onChange({ arrangement: value === '' ? null : value })}
-        options={[{ value: '' as const, ...choiceOption(t, 'arrangement.default') }, ...arrangements.map((entry) => ({
-          value: entry.type, ...choiceOption(t, `arrangement.${entry.type}`), disabled: entry.available && entry.permitted ? false : arrangementWhy(entry, t),
-        }))]} />
-    </details>}
-  </div>;
-}
-
-function CurrentRuns({ thread, choices, onChange, focus = false, compact = false }: RunsOnProps) {
+export function RunsOn({ thread, choices, onChange, focus = false, compact = false }: RunsOnProps) {
   const { t } = useTranslation();
   const usable = useQuery(providersQuery('usable'));
   const everything = useQuery(providersQuery('all'));
@@ -256,33 +204,28 @@ function CurrentRuns({ thread, choices, onChange, focus = false, compact = false
     onChange({ agentId: agentId === thread.binding?.agent.id ? null : agentId, automaticRuns });
   };
   const chooseModel = (chosen: { id: string }, option: ModelOption, close: () => void) => {
-    const compatible = offered.some((agent) => agent.id === runs.agentId && profileWhy(provider, agent, t) === null);
-    const agentSettled = choices.agentId !== null || runs.providerId === thread.binding?.provider.id || compatible;
-    if (chosen.id === runs.providerId && agentSettled) {
-      // A deliberate profile stays selected; an automatic draft first needs a compatible profile.
+    if (chosen.id === (thread.binding?.provider.id ?? '') && choices.providerId === null && choices.agentId !== null) {
+      // Another agent on the provider the thread is on: its model is chosen with it, and the agent stays.
       const { effort, origin } = effortFor(option, runs.effort, chosen.id);
       const { model: _model, effort: _effort, ...kept } = choices.automaticRuns ?? {};
-      const unchanged = !moved && option.model_name === thread.model;
-      onChange({ model: unchanged ? null : option.model_name, effort: unchanged ? undefined : effort, automaticRuns: unchanged ? kept : { ...kept, effort: origin } });
+      onChange({ model: option.model_name, effort, automaticRuns: { ...kept, effort: origin } });
       close();
       return;
     }
-    const next = known.find((candidate) => candidate.id === chosen.id);
-    if (next === undefined || !usableIds.has(next.id) || providerWhy(next, true, t) !== null) return;
-    const agentId = agentFor(next, agents.data ?? [], thread, runs.agentId);
-    const same = next.id === thread.binding?.provider.id;
-    if (same && agentId === null) {
+    if (chosen.id === (thread.binding?.provider.id ?? '')) {
       setAgentNotice(null);
       onChange({ providerId: null, agentId: null, model: null, effort: undefined, arrangement: null, automaticRuns: {} });
       close();
       return;
     }
-    const selected = agentId ?? thread.binding?.agent.id ?? '';
-    setAgentNotice(selected === runs.agentId ? null : t('composer.pick.agent.changed', { agent: agentName(selected), was: agentName(runs.agentId), provider: names.get(next.id) ?? next.name }));
+    const next = known.find((candidate) => candidate.id === chosen.id);
+    if (next === undefined || !usableIds.has(next.id) || providerWhy(next, true, t) !== null) return;
+    const agentId = agentFor(next, agents.data ?? [], thread);
+    const now = agentId ?? thread.binding?.agent.id ?? '';
+    // A provider the agent does not work with takes the first that does, and the line says so.
+    setAgentNotice(now === runs.agentId ? null : t('composer.pick.agent.changed', { agent: agentName(now), was: agentName(runs.agentId), provider: names.get(next.id) ?? next.name }));
     const { effort, origin } = effortFor(option, runs.effort, next.id);
-    const { model: _model, effort: _effort, ...kept } = choices.automaticRuns ?? {};
-    const automaticRuns = next.id === runs.providerId && selected === runs.agentId ? kept : automaticProfileFor(next, agents.data ?? [], thread, runs.agentId);
-    onChange({ providerId: next.id === thread.binding?.provider.id ? null : next.id, agentId, model: option.model_name, effort, arrangement: next.id === runs.providerId ? choices.arrangement : null, automaticRuns: { ...automaticRuns, effort: origin } });
+    onChange({ providerId: next.id, agentId, model: option.model_name, effort, arrangement: null, automaticRuns: { ...automaticProfileFor(next, agents.data ?? [], thread), effort: origin } });
     close();
   };
 
@@ -292,16 +235,15 @@ function CurrentRuns({ thread, choices, onChange, focus = false, compact = false
       {everything.isError && <ErrorState compact error={everything.error} onRetry={() => { void everything.refetch(); }} retrying={everything.isFetching} />}
       {usable.isError && <ErrorState compact error={usable.error} onRetry={() => { void usable.refetch(); }} retrying={usable.isFetching} />}
       {agents.isError && <ErrorState compact error={agents.error} onRetry={() => { void agents.refetch(); }} retrying={agents.isFetching} />}
-      {wide.isError && <ErrorState compact error={wide.error} onRetry={() => { void wide.refetch(); }} retrying={wide.isFetching} />}
       {everything.isPending || everything.isError && known.length === 0 ? null : known.length === 0 ? (
         <InlineAlert tone="warning">{t('start.provider.none')}</InlineAlert>
       ) : (
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
-            <ProviderModelChip what={t('composer.model.chip')} searchLabel={t('composer.model.find')} providers={wide.data === undefined ? [] : providerModelsOf(wide.data)} pending={wide.isPending} failed={wide.isError}
+            <ProviderModelChip what={t('composer.model.chip')} searchLabel={t('composer.model.find')} providers={wide.data === undefined ? [] : providerModelsOf(wide.data)} pending={wide.isPending}
               current={{ provider: runs.providerId, model: runs.model }} name={modelLabel(runs.model, listed, runs.providerId === thread.binding?.provider.id ? thread.model_display : null, t)}
               onModel={chooseModel} />
-            {(moved || choices.model !== null) && efforts.length > 0 && <ChoiceChip what={t('change.runs.effort')} value={effortLabel(runs.effort, t) ?? ''} control="effort"
+            {moved && efforts.length > 0 && <ChoiceChip what={t('change.runs.effort')} value={effortLabel(runs.effort, t) ?? ''} control="effort"
               groups={effortGroups(model, runs.effort, t)} onChoose={(row, close) => {
                 const { effort: _effort, ...automaticRuns } = choices.automaticRuns ?? {};
                 onChange({ effort: row.id, automaticRuns });

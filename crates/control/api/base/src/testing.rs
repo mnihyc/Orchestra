@@ -58,7 +58,6 @@ use tower::ServiceExt;
 /// case holds, with its two first boundaries behind it, and the log of events held none of them.
 #[derive(Default)]
 pub struct Boundaries {
-    compare_summary_sources: bool,
     entered: std::sync::Mutex<Vec<(&'static str, &'static str, std::time::Instant)>>,
     held: std::sync::Mutex<Option<Hold>>,
 }
@@ -81,15 +80,6 @@ impl Boundaries {
     #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::default()
-    }
-
-    /// Record both decisions when a test compares a summary's source check with a rebuilt view.
-    #[must_use]
-    pub fn with_summary_comparison() -> Arc<Self> {
-        Arc::new(Self {
-            compare_summary_sources: true,
-            ..Self::default()
-        })
     }
 
     /// Runs `hold` where the followed request reaches a place that waits for a case (a read that is about to
@@ -165,16 +155,8 @@ pub async fn hold_boundary(operation: &'static str, phase: &'static str) {
     }
 }
 
-/// Whether the test recording this request asked to compare both summary source checks.
-#[must_use]
-pub fn comparing_summary_sources() -> bool {
-    FOLLOWED
-        .try_with(|log| log.compare_summary_sources)
-        .unwrap_or(false)
-}
-
 /// Writes a native boundary entered by the request that is being followed, if one is.
-pub fn note_boundary(operation: &'static str, phase: &'static str) {
+pub(crate) fn note_boundary(operation: &'static str, phase: &'static str) {
     let _ = FOLLOWED.try_with(|log| {
         log.entered
             .lock()
@@ -353,7 +335,7 @@ pub fn current_identity_query_pattern(
 ) -> &'static str {
     match surface {
         orch_api_contract::surface::HttpSurface::Browser => {
-            r"WITH watched AS MATERIALIZED (%FROM marked CROSS JOIN users u%JOIN sessions s%a.token\_hash = $3%FOR KEY SHARE OF s FOR SHARE OF a"
+            r"WITH watched AS MATERIALIZED (%FROM marked CROSS JOIN users u%JOIN sessions s%a.token\_hash = $3%FOR SHARE OF s, a"
         }
         orch_api_contract::surface::HttpSurface::Key => {
             r"WITH watched AS MATERIALIZED (%FROM marked CROSS JOIN users u%JOIN api\_tokens t%t.token\_hash = $3%FOR SHARE OF t"
@@ -443,7 +425,6 @@ impl TestApp {
         let cache = crate::cache::Cache::new(&config);
         let realtime = crate::realtime::Realtime::new(&db, &clock_handle, &config);
         let app: App = Arc::new(AppState {
-            metrics_listener_failed: Default::default(),
             host_ports: Default::default(),
             db,
             config,
@@ -850,34 +831,41 @@ impl TestApp {
                         });
                     let (app, behaviour) = (Arc::clone(&app), Arc::clone(&behaviour));
                     tokio::spawn(async move {
-                        let written = async {
-                            let outcome = behaviour.run(&cmd).await;
-                            let now = app.clock.now();
+                        let outcome = behaviour.run(&cmd).await;
+                        let Ok(mut conn) = app.db.acquire().await else {
+                            return;
+                        };
+                        let now = app.clock.now();
+                        let written = match &outcome {
+                            Ok(result) => {
+                                rows::finish_command(
+                                    &mut conn,
+                                    row.id,
+                                    &rows::Ending::Succeeded(result),
+                                    now,
+                                )
+                                .await
+                            }
+                            Err(error) => {
+                                let error = serde_json::to_value(error).unwrap_or_default();
+                                rows::finish_command(
+                                    &mut conn,
+                                    row.id,
+                                    &rows::Ending::Failed(&error),
+                                    now,
+                                )
+                                .await
+                            }
+                        };
+                        drop(conn);
+                        // A played command uses the same atomic receipt/stop boundary as its real machine.
+                        let _ = async {
                             let mut tx = app.db.begin().await?;
-                            crate::backplane::retain_native_reply(
-                                &mut tx, machine, row.id, &outcome, now,
-                            )
-                            .await?;
-                            match &outcome {
-                                Ok(result) => {
-                                    rows::finish_command(
-                                        &mut tx,
-                                        row.id,
-                                        &rows::Ending::Succeeded(result),
-                                        now,
-                                    )
-                                    .await?;
-                                }
-                                Err(error) => {
-                                    let error = serde_json::to_value(error).unwrap_or_default();
-                                    rows::finish_command(
-                                        &mut tx,
-                                        row.id,
-                                        &rows::Ending::Failed(&error),
-                                        now,
-                                    )
-                                    .await?;
-                                }
+                            if let Ok(result) = &outcome {
+                                orch_engine::jobs::workspace_upload::retain_native_result(
+                                    &mut tx, machine, row.id, result, now,
+                                )
+                                .await?;
                             }
                             sqlx::query("UPDATE commands SET stop_confirmed_at=$2 WHERE id=$1 AND machine_id=$3 AND stop_confirmed_at IS NULL")
                                 .bind(row.id).bind(now).bind(machine).execute(&mut *tx).await?;

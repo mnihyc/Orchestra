@@ -68,8 +68,6 @@ impl OrchToolsRevision {
 /// Session-only values which a turn cannot replace on an already open native conversation.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SessionConfiguration {
-    /// Retention allowance accepted by the native session.
-    pub output_capture_bytes: u64,
     /// The resolved absolute start directory.
     pub cwd: String,
     /// Explicit cache lifetime accepted by a program which declares it.
@@ -102,7 +100,6 @@ pub struct SessionConfiguration {
 impl From<&orch_link_contract::commands::SessionOpen> for SessionConfiguration {
     fn from(open: &orch_link_contract::commands::SessionOpen) -> Self {
         Self {
-            output_capture_bytes: open.output_capture_bytes,
             cwd: open.cwd.clone(),
             workspace_configuration: open.workspace_configuration.clone(),
             prompt_cache_ttl: open.prompt_cache_ttl,
@@ -145,20 +142,32 @@ impl From<&orch_link_contract::commands::SessionOpen> for SessionConfiguration {
     }
 }
 
-/// Credential-free comparison evidence from an acknowledged opening, not native liveness.
+/// What an accepted opening of a session was asked, as digests: kept with the segment (`segments.session_hints`) so that
+/// a server that starts again knows the sessions that are still open in the harnesses and asks for none of them
+/// again. A record that is out of date (the harness started again meanwhile) costs one turn start that the harness
+/// answers with `SessionNotFound`, after which the session is opened as it always was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct SessionHints {
-    thread: Id,
-    harness: HarnessKey,
-    instructions: orch_types::Hash,
-    subagent_limits: orch_agent_contract::session::SubagentLimits,
-    mcp: orch_types::Hash,
-    orch_tools: orch_types::Hash,
-    skills: orch_types::Hash,
+pub struct SessionHints {
+    /// The thread the segment belongs to.
+    pub thread: Id,
+    /// The harness process the session was opened in.
+    pub harness: HarnessKey,
+    /// The instructions the opening was given.
+    pub instructions: orch_types::Hash,
+    /// The sub-agent limits the opening was told to enforce.
+    pub subagent_limits: orch_agent_contract::session::SubagentLimits,
+    /// The external MCP definitions the opening was given.
+    pub mcp: orch_types::Hash,
+    /// The Orch tool catalogue the opening was given.
+    pub orch_tools: orch_types::Hash,
+    /// The skill versions the opening was given.
+    pub skills: orch_types::Hash,
 }
 
 impl SessionHints {
+    /// The hints of an opening that was accepted.
+    #[must_use]
     pub(crate) fn of(
         thread: Id,
         harness: HarnessKey,
@@ -178,10 +187,6 @@ impl SessionHints {
             skills,
         }
     }
-
-    pub(crate) fn belongs_to(&self, thread: Id, harness: HarnessKey) -> bool {
-        self.thread == thread && self.harness == harness
-    }
 }
 
 /// The sessions this process saw opened, and in which harness process.
@@ -193,9 +198,14 @@ pub struct OpenSessions {
     requested_orch_tools: HashMap<Id, OrchToolsRevision>,
     requested_subagent_limits: HashMap<Id, orch_agent_contract::session::SubagentLimits>,
     accepted_configuration: HashMap<Id, SessionConfiguration>,
-    /// Last captured setup for comparison; it never puts a session into by_segment.
+    /// What a record kept of the accepted configuration, for a segment this process did not see opened.
     restored_configuration: HashMap<Id, Json>,
     requested_skills: HashMap<Id, orch_types::Hash>,
+    /// The segments whose session this process has opened, closed or restored: a record kept with a segment is
+    /// read back only for one this process has not seen, so that what this process closed stays closed.
+    seen: std::collections::HashSet<Id>,
+    /// The segments this process closed since their records were last cleared.
+    forgotten: Vec<Id>,
 }
 
 impl OpenSessions {
@@ -207,7 +217,30 @@ impl OpenSessions {
 
     /// The session of a segment of `thread` was opened in `key`.
     pub fn opened(&mut self, segment: Id, thread: Id, key: HarnessKey) {
+        self.seen.insert(segment);
         self.by_segment.insert(segment, (thread, key));
+    }
+
+    /// Whether this process has not opened, closed or restored the session of a segment: a record of an earlier
+    /// opening, kept with the segment, may still say that it is open.
+    pub(crate) fn is_unseen(&self, segment: Id) -> bool {
+        !self.seen.contains(&segment)
+    }
+
+    /// The segments this process closed since the last call, whose records are to be cleared.
+    pub(crate) fn take_forgotten(&mut self) -> Vec<Id> {
+        std::mem::take(&mut self.forgotten)
+    }
+
+    /// Puts segments back whose records could not be cleared.
+    pub(crate) fn put_back_forgotten(&mut self, segments: Vec<Id>) {
+        self.forgotten.extend(segments);
+    }
+
+    /// Says that the sessions of these segments are not open any longer, and that no record may bring them back.
+    fn forget(&mut self, segments: Vec<Id>) {
+        self.seen.extend(segments.iter().copied());
+        self.forgotten.extend(segments);
     }
 
     /// Whether the effective cwd/notes plan differs from the last acknowledged opening.
@@ -215,23 +248,30 @@ impl OpenSessions {
     pub fn configuration_changed(&self, segment: Id, configuration: &SessionConfiguration) -> bool {
         match self.accepted_configuration.get(&segment) {
             Some(accepted) => accepted != configuration,
-            None => self
-                .restored_configuration
-                .get(&segment)
-                .is_none_or(|accepted| {
-                    serde_json::to_value(configuration).ok().as_ref() != Some(accepted)
-                }),
+            None => match self.restored_configuration.get(&segment) {
+                Some(stored) => serde_json::to_value(configuration).ok().as_ref() != Some(stored),
+                None => true,
+            },
         }
     }
 
-    /// A captured accepted setup supports comparison independently of live-session verification.
+    /// Whether the actual successful opening is known: this process observed it, or a record of it was read back.
     pub(crate) fn configuration_known(&self, segment: Id) -> bool {
         self.accepted_configuration.contains_key(&segment)
             || self.restored_configuration.contains_key(&segment)
     }
 
-    /// Restores only acknowledged comparisons; opening still needs native confirmation.
-    pub(crate) fn restore_setup(&mut self, segment: Id, hints: SessionHints, configuration: Json) {
+    /// Takes up what a record of an earlier opening says: the session of `segment` is open in `hints.harness`,
+    /// opened with what the digests say.
+    pub(crate) fn restore(
+        &mut self,
+        segment: Id,
+        hints: SessionHints,
+        configuration: Option<Json>,
+    ) {
+        self.seen.insert(segment);
+        self.by_segment
+            .insert(segment, (hints.thread, hints.harness));
         self.requested_instructions
             .insert(segment, hints.instructions);
         self.requested_subagent_limits
@@ -240,12 +280,13 @@ impl OpenSessions {
         self.requested_orch_tools
             .insert(segment, OrchToolsRevision(hints.orch_tools));
         self.requested_skills.insert(segment, hints.skills);
-        self.restored_configuration.insert(segment, configuration);
+        if let Some(configuration) = configuration {
+            self.restored_configuration.insert(segment, configuration);
+        }
     }
 
     /// Records only an actual successful SessionOpen body, never a requested or refused change.
     pub fn configuration_accepted(&mut self, segment: Id, configuration: SessionConfiguration) {
-        self.restored_configuration.remove(&segment);
         self.accepted_configuration.insert(segment, configuration);
     }
 
@@ -317,6 +358,13 @@ impl OpenSessions {
 
     /// No session of the thread is known to be open.
     pub fn forget_thread_sessions(&mut self, thread: Id) {
+        let dropped: Vec<Id> = self
+            .by_segment
+            .iter()
+            .filter(|(_, (held_by, _))| *held_by == thread)
+            .map(|(segment, _)| *segment)
+            .collect();
+        self.forget(dropped);
         self.by_segment.retain(|_, (held_by, _)| *held_by != thread);
         self.requested_instructions
             .retain(|id, _| self.by_segment.contains_key(id));
@@ -336,6 +384,7 @@ impl OpenSessions {
 
     /// The session of a segment is not open any longer.
     pub fn closed(&mut self, segment: Id) {
+        self.forget(vec![segment]);
         self.by_segment.remove(&segment);
         self.requested_instructions.remove(&segment);
         self.requested_mcp.remove(&segment);
@@ -349,6 +398,13 @@ impl OpenSessions {
     /// The harness process `key` was started anew or went away: none of the
     /// sessions it held is known to be open.
     pub fn restarted(&mut self, key: HarnessKey) {
+        let dropped: Vec<Id> = self
+            .by_segment
+            .iter()
+            .filter(|(_, (_, held))| *held == key)
+            .map(|(segment, _)| *segment)
+            .collect();
+        self.forget(dropped);
         self.by_segment.retain(|_, (_, held)| *held != key);
         self.requested_instructions
             .retain(|id, _| self.by_segment.contains_key(id));
@@ -377,6 +433,13 @@ impl OpenSessions {
 
     /// Every session on `machine` is gone from view: it went away.
     pub fn machine_lost(&mut self, machine: Id) {
+        let dropped: Vec<Id> = self
+            .by_segment
+            .iter()
+            .filter(|(_, (_, held))| held.machine == machine)
+            .map(|(segment, _)| *segment)
+            .collect();
+        self.forget(dropped);
         self.by_segment
             .retain(|_, (_, held)| held.machine != machine);
         self.requested_mcp
@@ -431,7 +494,7 @@ pub fn descriptor_of(agent: &AgentRow) -> Result<Option<AgentDescriptor>, Engine
 
 /// The selected runtime's declaration, or the profile's last declaration before that runtime reports.
 /// A reported version (or an exact pin for an unstarted runtime) remains a fact after display overrides.
-pub async fn descriptor_at(
+pub(crate) async fn descriptor_at(
     conn: &mut orch_db::Conn,
     agent: &AgentRow,
     provider: Id,
@@ -450,6 +513,7 @@ pub async fn descriptor_at(
     {
         selected.descriptor.clone_from(&report.descriptor);
     }
+    let mut descriptor = descriptor_of(&selected)?;
     let version = report
         .and_then(|report| report.harness_version)
         .or_else(|| {
@@ -466,52 +530,11 @@ pub async fn descriptor_at(
                 .and_then(Json::as_str)
                 .map(str::to_owned)
         });
-    if selected
-        .descriptor
-        .as_object()
-        .is_some_and(|members| !members.is_empty())
-    {
-        selected.descriptor["kind"] = Json::String(agent.harness_kind.clone());
-        if let Some(version) = &version {
-            selected.descriptor["harness"]["version"] = Json::String(version.clone());
-        }
-        selected.descriptor = crate::hosting::build_limits_on(conn, selected.descriptor, machine)
-            .await?
-            .0;
-    }
-    let mut descriptor = descriptor_of(&selected)?;
     if let Some(descriptor) = &mut descriptor {
         descriptor.kind.clone_from(&agent.harness_kind);
         if let Some(version) = version {
             descriptor.harness.version = version;
         }
-    }
-    Ok(descriptor)
-}
-
-/// Current native build evidence with the profile's current parameter definitions.
-pub async fn descriptor_for_thread(
-    conn: &mut orch_db::Conn,
-    agent: &AgentRow,
-    provider: &ProviderRow,
-    thread: &threads::ThreadRow,
-) -> Result<Option<AgentDescriptor>, EngineError> {
-    let environment_machine = match thread.environment_id {
-        Some(environment) => {
-            orch_db::queries::environments::thread_engine::environment(conn, environment)
-                .await?
-                .and_then(|environment| environment.machine_id)
-        }
-        None => None,
-    };
-    let machine = machine_of(thread.arrangement.as_deref(), provider, environment_machine);
-    let mut descriptor = descriptor_at(conn, agent, provider.id, machine).await?;
-    // A process report may precede a profile's parameter changes. Its native build and approval
-    // proof still govern admission, while the profile keeps the controls and recorded option meanings.
-    if let Some(descriptor) = &mut descriptor
-        && let Some(profile) = descriptor_of(agent)?
-    {
-        descriptor.parameters = profile.parameters;
     }
     Ok(descriptor)
 }
@@ -1072,168 +1095,6 @@ impl Engine {
             .await
     }
 
-    /// Build acquisition has the host tool allowance, separately from the ordinary process start budget.
-    pub(crate) async fn harness_start_timeout(
-        &self,
-        key: HarnessKey,
-    ) -> Result<std::time::Duration, EngineError> {
-        let mut conn = self.inner.db.acquire().await?;
-        let Some(machine) = orch_db::queries::resources::machine(&mut conn, key.machine).await?
-        else {
-            return Ok(self.inner.config.start_timeout);
-        };
-        if machine.placement != "connected"
-            || machine
-                .facts
-                .pointer("/build_fetch/supported")
-                .and_then(Json::as_bool)
-                != Some(true)
-            || machine
-                .facts
-                .get("policy")
-                .and_then(|policy| policy.get("agent.programs"))
-                .and_then(Json::as_bool)
-                != Some(true)
-        {
-            return Ok(self.inner.config.start_timeout);
-        }
-        let Some(agent) = resources::agent(&mut conn, key.agent).await? else {
-            return Ok(self.inner.config.start_timeout);
-        };
-        let explicit = machine
-            .facts
-            .get("policy")
-            .and_then(|policy| policy.get("agent.harnesses"))
-            .and_then(Json::as_array)
-            .is_some_and(|programs| {
-                programs.iter().any(|program| {
-                    program.get("kind").and_then(Json::as_str) == Some(agent.harness_kind.as_str())
-                })
-            });
-        let needs_binary = machine
-            .facts
-            .get("adapters")
-            .and_then(Json::as_array)
-            .and_then(|adapters| {
-                adapters.iter().find(|adapter| {
-                    adapter.get("kind").and_then(Json::as_str) == Some(agent.harness_kind.as_str())
-                })
-            })
-            .and_then(|adapter| adapter.get("needs_binary"))
-            .and_then(Json::as_bool)
-            != Some(false);
-        if explicit || !needs_binary {
-            return Ok(self.inner.config.start_timeout);
-        }
-        let seconds: u64 = orch_settings::get(
-            &mut conn,
-            orch_settings::Place::Provider(key.provider),
-            orch_settings_contract::registry::keys::AGENTS_HARNESS_FETCH_TIMEOUT_SECS,
-        )
-        .await?
-        .ok_or_else(|| EngineError::unreadable("the program download timeout is unset"))?;
-        self.inner
-            .config
-            .start_timeout
-            .checked_add(std::time::Duration::from_secs(seconds))
-            .ok_or_else(|| {
-                EngineError::unreadable(
-                    "the program download timeout exceeds the duration representation",
-                )
-            })
-    }
-
-    /// Resolve the same named, checked catalogue build used by a host, without choosing a machine or a path.
-    async fn harness_build(
-        &self,
-        key: HarnessKey,
-        agent: &AgentRow,
-    ) -> Result<Option<orch_link_contract::commands::NodeToolEnsure>, EngineError> {
-        let mut conn = self.inner.db.acquire().await?;
-        let Some(machine) = orch_db::queries::resources::machine(&mut conn, key.machine).await?
-        else {
-            return Ok(None);
-        };
-        let facts = &machine.facts;
-        let policy = facts.get("policy");
-        let installed = policy
-            .and_then(|policy| policy.get("agent.harnesses"))
-            .and_then(Json::as_array)
-            .is_some_and(|programs| {
-                programs.iter().any(|program| {
-                    program.get("kind").and_then(Json::as_str) == Some(agent.harness_kind.as_str())
-                })
-            });
-        let needs_binary = facts
-            .get("adapters")
-            .and_then(Json::as_array)
-            .and_then(|adapters| {
-                adapters.iter().find(|adapter| {
-                    adapter.get("kind").and_then(Json::as_str) == Some(agent.harness_kind.as_str())
-                })
-            })
-            .and_then(|adapter| adapter.get("needs_binary"))
-            .and_then(Json::as_bool)
-            != Some(false);
-        if machine.placement != "connected"
-            || installed
-            || !needs_binary
-            || facts
-                .pointer("/build_fetch/supported")
-                .and_then(Json::as_bool)
-                != Some(true)
-            || policy
-                .and_then(|policy| policy.get("agent.programs"))
-                .and_then(Json::as_bool)
-                != Some(true)
-        {
-            return Ok(None);
-        }
-        let Some(services) = self.host_services() else {
-            return Ok(None);
-        };
-        let request = crate::hosting::HarnessRequest {
-            kind: agent.harness_kind.clone(),
-            version: agent
-                .profile
-                .get("harness_version")
-                .and_then(Json::as_str)
-                .map(str::to_owned),
-            newest: None,
-        };
-        let versions: Option<Json> = orch_settings::get(
-            &mut conn,
-            orch_settings::Place::Provider(key.provider),
-            orch_settings_contract::registry::keys::AGENTS_HARNESS_VERSIONS,
-        )
-        .await?;
-        let requests: Vec<_> = crate::hosting::with_place_versions(
-            std::collections::BTreeSet::from([request]),
-            versions.as_ref(),
-        )
-        .into_iter()
-        .collect();
-        let builds = services
-            .requested_tools(
-                &mut conn,
-                &machine.platform_os,
-                &machine.platform_arch,
-                &requests,
-            )
-            .await
-            .map_err(EngineError::unreadable)?;
-        Ok(builds
-            .into_iter()
-            .find(|build| build.name == agent.harness_kind)
-            .map(|build| orch_link_contract::commands::NodeToolEnsure {
-                job_id: None,
-                name: build.name,
-                version: build.version,
-                url: build.url,
-                sha256: build.sha256,
-            }))
-    }
-
     /// The caller owns the harness serial lock for all process effects and database transactions.
     async fn ensure_harness_locked(
         &self,
@@ -1268,16 +1129,6 @@ impl Engine {
         let home = None;
         let (provider_kind, provider_config) =
             provider_start_options(&mut *self.inner.db.acquire().await?, key.provider).await?;
-        let mut runtime = crate::provider_runtime::harness_variables(
-            &mut *self.inner.db.acquire().await?,
-            key.provider,
-            key.agent,
-            key.machine,
-        )
-        .await?;
-        if let Some(build) = self.harness_build(key, agent).await? {
-            runtime.get_or_insert_with(Default::default).build = Some(build);
-        }
         let body = AgentStart {
             provider_id: key.provider,
             provider_kind,
@@ -1286,7 +1137,13 @@ impl Engine {
             profile: serde_json::from_value(self.profile_under_the_bound(agent).await?)?,
             home,
             provider_config,
-            runtime,
+            runtime: crate::provider_runtime::harness_variables(
+                &mut *self.inner.db.acquire().await?,
+                key.provider,
+                key.agent,
+                key.machine,
+            )
+            .await?,
         };
         let wanted = orch_types::Hash::of(&serde_json::to_vec(&body)?).to_string();
         let prior_configuration=sqlx::query_scalar::<_,Option<String>>("SELECT after_up_plan->>'configuration_hash' FROM harnesses WHERE provider_id=$1 AND agent_id=$2 AND machine_id=$3 AND start_command_id IS NULL")
@@ -1320,7 +1177,7 @@ impl Engine {
         let frozen = plan.request.is_some();
         let body = plan.request.clone().unwrap_or(body);
         let configuration = orch_types::Hash::of(&serde_json::to_vec(&body)?);
-        let mut outgoing = Outgoing::new(
+        let outgoing = Outgoing::new(
             command,
             key.machine,
             SerialKey::Harness {
@@ -1329,25 +1186,6 @@ impl Engine {
             },
             &body,
         )?;
-        if body
-            .runtime
-            .as_ref()
-            .is_some_and(|runtime| runtime.build.is_some())
-        {
-            let allowance = chrono::Duration::from_std(self.harness_start_timeout(key).await?)
-                .map_err(EngineError::unreadable)?;
-            let deadline = self
-                .inner
-                .clock
-                .now()
-                .checked_add_signed(allowance)
-                .ok_or_else(|| {
-                    EngineError::unreadable(
-                        "the program download deadline exceeds the time representation",
-                    )
-                })?;
-            outgoing.deadline = Some(orch_types::Time::new(deadline));
-        }
         let outgoing = match &plan.preparation {
             Some(preparation) => match preparation.command(self, key, outgoing).await {
                 Ok(outgoing) => outgoing,
@@ -1387,7 +1225,6 @@ impl Engine {
                     key.agent,
                     key.machine,
                     &resources::HarnessReport {
-                        home: None,
                         status: "error",
                         detail: Some(&detail),
                         version: Some(&result.harness_version),
@@ -1443,7 +1280,6 @@ impl Engine {
                     key.agent,
                     key.machine,
                     &resources::HarnessReport {
-                        home: None,
                         status: "error",
                         detail: Some(&detail),
                         version: Some(&result.harness_version),
@@ -1462,8 +1298,8 @@ impl Engine {
         );
         let now = self.inner.clock.now();
         let mut tx = self.inner.db.begin().await?;
-        let cleared=sqlx::query("UPDATE harnesses SET start_command_id=NULL,home=COALESCE(NULLIF(home,'null'::jsonb),$6),after_up_plan=jsonb_build_object('configuration_hash',$5::text) WHERE provider_id=$1 AND agent_id=$2 AND machine_id=$3 AND start_command_id=$4")
-            .bind(key.provider).bind(key.agent).bind(key.machine).bind(command).bind(frozen.then(||configuration.to_string())).bind(serde_json::to_value(&result.home)?)
+        let cleared=sqlx::query("UPDATE harnesses SET start_command_id=NULL,after_up_plan=jsonb_build_object('configuration_hash',$5::text) WHERE provider_id=$1 AND agent_id=$2 AND machine_id=$3 AND start_command_id=$4")
+            .bind(key.provider).bind(key.agent).bind(key.machine).bind(command).bind(frozen.then(||configuration.to_string()))
             .execute(&mut *tx).await.map_err(orch_db::DbError::from)?.rows_affected()>0;
         if !cleared {
             let online = resources::harness(&mut tx, key.provider, key.agent, key.machine)
@@ -1483,7 +1319,6 @@ impl Engine {
             key.agent,
             key.machine,
             &resources::HarnessReport {
-                home: None,
                 status: ONLINE,
                 detail: notice.as_deref(),
                 version: Some(&result.harness_version),
@@ -1565,14 +1400,12 @@ impl Engine {
         } else {
             status.detail.as_deref()
         };
-        let home = status.home.as_ref().map(serde_json::to_value).transpose()?;
         let before = resources::set_harness_status(
             &mut *unit.conn,
             provider,
             agent,
             machine,
             &resources::HarnessReport {
-                home: home.as_ref(),
                 status: effective,
                 detail,
                 version: status.harness_version.as_deref(),
@@ -1670,29 +1503,8 @@ pub async fn current_descriptor(
     agent: &AgentRow,
 ) -> Result<Option<AgentDescriptor>, EngineError> {
     let mut limited = agent.clone();
-    if limited
-        .descriptor
-        .as_object()
-        .is_some_and(|members| !members.is_empty())
-    {
-        limited.descriptor["kind"] = Json::String(agent.harness_kind.clone());
-        if let Some(version) = agent.profile.get("harness_version").and_then(Json::as_str) {
-            limited.descriptor["harness"]["version"] = Json::String(version.to_owned());
-        }
-    }
     limited.descriptor = crate::hosting::with_build_limits(conn, limited.descriptor).await?;
-    let mut descriptor = descriptor_of(&limited)?;
-    if let Some(descriptor) = &mut descriptor {
-        descriptor.kind.clone_from(&agent.harness_kind);
-        if let Some(version) = limited
-            .descriptor
-            .pointer("/harness/version")
-            .and_then(Json::as_str)
-        {
-            descriptor.harness.version = version.to_owned();
-        }
-    }
-    Ok(descriptor)
+    descriptor_of(&limited)
 }
 
 /// What bringing a harness process up anew came to.
@@ -1810,7 +1622,6 @@ impl Engine {
                 agent,
                 machine,
                 &resources::HarnessReport {
-                    home: None,
                     status: OFFLINE,
                     detail: None,
                     version: None,
@@ -1823,7 +1634,7 @@ impl Engine {
             lock(&self.inner.sessions).restarted(key);
             let command = orch_types::new_id();
             let started = tokio::time::timeout(
-                self.harness_start_timeout(key).await?,
+                self.inner.config.start_timeout,
                 self.ensure_harness(key, &profile, command),
             )
             .await;
@@ -1907,7 +1718,6 @@ impl Engine {
                     agent,
                     row.machine_id,
                     &resources::HarnessReport {
-                        home: None,
                         status: OFFLINE,
                         detail: None,
                         version: None,
@@ -2005,7 +1815,7 @@ impl Engine {
         let startup = preparation.cloned().map(preparation::Preparation::new);
         let command = orch_types::new_id();
         let started = tokio::time::timeout(
-            self.harness_start_timeout(key).await?,
+            self.inner.config.start_timeout,
             self.ensure_harness_with_preparation(key, &profile, command, startup.as_ref()),
         )
         .await;
@@ -2113,60 +1923,6 @@ mod tests {
     }
 
     #[test]
-    fn captured_setup_keeps_its_comparison_without_claiming_the_conversation_is_open()
-    -> serde_json::Result<()> {
-        let process = key(new_id());
-        let segment = new_id();
-        let configuration = SessionConfiguration {
-            cwd: "/workspace/retained".into(),
-            prompt_cache_ttl: None,
-            background_wake: true,
-            output_capture_bytes: 67_108_864,
-            web_action_wait_secs: 120,
-            image_generation: None,
-            native_configuration: Default::default(),
-            model_details: None,
-            restart_sensitive: None,
-            memory: None,
-            executor_version: None,
-            workspace_configuration: None,
-        };
-        let mcp = McpRevision::of(b"accepted external tools");
-        let tools = OrchToolsRevision::of(&serde_json::json!({"tools":[]}));
-        let skills = orch_types::Hash::of(b"accepted skills");
-        let limits = orch_agent_contract::session::SubagentLimits::default();
-        let hints = SessionHints::of(
-            new_id(),
-            process,
-            "accepted instructions",
-            limits,
-            mcp,
-            tools,
-            skills,
-        );
-        let mut sessions = OpenSessions::default();
-        sessions.restore_setup(segment, hints, serde_json::to_value(&configuration)?);
-        assert!(sessions.configuration_known(segment));
-        assert!(!sessions.configuration_changed(segment, &configuration));
-        assert!(!sessions.instructions_changed(segment, "accepted instructions"));
-        assert!(!sessions.subagent_limits_changed(segment, limits));
-        assert!(!sessions.mcp_changed(segment, mcp));
-        assert!(!sessions.orch_tools_changed(segment, tools));
-        assert!(!sessions.skills_changed(segment, &skills));
-        assert!(!sessions.is_open(segment, process));
-        assert!(sessions.of_provider(process.provider).is_empty());
-        let edited = SessionConfiguration {
-            background_wake: false,
-            ..configuration
-        };
-        assert!(sessions.configuration_changed(segment, &edited));
-        sessions.closed(segment);
-        assert!(!sessions.configuration_known(segment));
-        assert!(!sessions.is_open(segment, process));
-        Ok(())
-    }
-
-    #[test]
     fn accepted_session_configuration_expires_with_the_actual_process_or_lane() {
         let machine = new_id();
         let process = key(machine);
@@ -2176,7 +1932,6 @@ mod tests {
             cwd: "/workspace/child".into(),
             prompt_cache_ttl: None,
             background_wake: true,
-            output_capture_bytes: 67_108_864,
             web_action_wait_secs: 120,
             image_generation: None,
             native_configuration: Default::default(),
@@ -2375,118 +2130,5 @@ mod tests {
             assert!(sessions.mcp_changed(segment, external));
             assert!(sessions.orch_tools_changed(segment, own));
         }
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, reason = "fixture assertions")]
-mod acquisition_tests {
-    use super::*;
-    use crate::hosting::{Enrollment, EnrollmentAsk, HostServices, HostingError, ToolBuild};
-    use crate::test_common::World;
-    use orch_db::Conn;
-    use serde_json::json;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct Catalogue(AtomicUsize);
-    #[async_trait::async_trait]
-    impl HostServices for Catalogue {
-        async fn enrollment(
-            &self,
-            _conn: &mut Conn,
-            _ask: &EnrollmentAsk,
-        ) -> Result<Enrollment, HostingError> {
-            Err(HostingError::Failed(
-                "this catalogue makes no runtime".into(),
-            ))
-        }
-        async fn tools(
-            &self,
-            _conn: &mut Conn,
-            os: &str,
-            arch: &str,
-            harnesses: &[String],
-        ) -> Result<Vec<ToolBuild>, HostingError> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            assert_eq!((os, arch), ("linux", "x86_64"));
-            assert_eq!(harnesses, ["fake"]);
-            Ok(vec![ToolBuild {
-                name: "fake".into(),
-                version: "1.0.0".into(),
-                url: "https://artifacts.example/fake".into(),
-                sha256: "11".repeat(32),
-            }])
-        }
-    }
-
-    #[tokio::test]
-    async fn a_connected_harness_gets_its_pinned_catalogue_artifact_without_replacing_an_explicit_local_program()
-     {
-        let world = World::observed().await;
-        let engine = world.engine();
-        let catalogue = Arc::new(Catalogue(AtomicUsize::new(0)));
-        engine.attach_host_services(catalogue.clone());
-        let key = HarnessKey {
-            provider: world.provider,
-            agent: world.agent,
-            machine: world.machine_id,
-        };
-        let mut conn = world.pool.acquire().await.unwrap();
-        sqlx::query("UPDATE machines SET placement='connected',platform_os='linux',platform_arch='x86_64',facts=$2 WHERE id=$1")
-            .bind(world.machine_id).bind(json!({"adapters":[{"kind":"fake","needs_binary":true}],"build_fetch":{"supported":true,"reason":null},
-                "policy":{"agent.harnesses":[],"agent.programs":true,"tools.fetch":true}}))
-            .execute(&mut *conn).await.unwrap();
-        let mut agent = resources::agent(&mut conn, world.agent)
-            .await
-            .unwrap()
-            .unwrap();
-        agent.profile["harness_version"] = json!("1.0.0");
-        sqlx::query("UPDATE agents SET machine_id=$2 WHERE id=$1")
-            .bind(world.agent)
-            .bind(world.machine_id)
-            .execute(&mut *conn)
-            .await
-            .unwrap();
-        sqlx::query("DELETE FROM harnesses WHERE agent_id=$1 AND machine_id=$2")
-            .bind(world.agent)
-            .bind(world.machine_id)
-            .execute(&mut *conn)
-            .await
-            .unwrap();
-        drop(conn);
-        engine
-            .discover_descriptors_after_facts(world.machine_id, true)
-            .await
-            .unwrap();
-        assert_eq!(
-            catalogue.0.load(Ordering::SeqCst),
-            0,
-            "a passive machine report does not acquire a missing program"
-        );
-        let selected = engine.harness_build(key, &agent).await.unwrap().unwrap();
-        assert_eq!(selected.name, "fake");
-        assert_eq!(selected.version, "1.0.0");
-        assert_eq!(selected.sha256, "11".repeat(32));
-        assert!(selected.job_id.is_none());
-        assert!(
-            engine.harness_start_timeout(key).await.unwrap() > engine.inner.config.start_timeout
-        );
-        let mut conn = world.pool.acquire().await.unwrap();
-        sqlx::query(
-            "UPDATE machines SET facts=jsonb_set(facts,'{policy,agent.harnesses}',$2) WHERE id=$1",
-        )
-        .bind(world.machine_id)
-        .bind(json!([{"kind":"fake","path":"/owner/installed/fake"}]))
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-        drop(conn);
-        assert!(engine.harness_build(key, &agent).await.unwrap().is_none());
-        assert_eq!(
-            engine.harness_start_timeout(key).await.unwrap(),
-            engine.inner.config.start_timeout
-        );
-        assert_eq!(catalogue.0.load(Ordering::SeqCst), 1);
     }
 }

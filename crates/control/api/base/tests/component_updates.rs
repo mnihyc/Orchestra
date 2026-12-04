@@ -182,18 +182,11 @@ async fn machine_manage_requests_an_audited_update_and_views_keep_the_running_ve
 }
 
 #[tokio::test]
-async fn explicit_update_is_audited_without_enabling_auto_or_waiting_for_an_old_session() {
+async fn local_update_auto_off_is_a_visible_audited_refusal_without_a_drain_fence() {
     let world = World::new().await;
     let owner = person(&world, "owner").await;
     let machine = physical(&world, &owner, false).await;
-    let mut state = world.conn().await;
-    sqlx::query("UPDATE machines SET online=false WHERE id=$1")
-        .bind(machine)
-        .execute(&mut *state)
-        .await
-        .unwrap();
-    drop(state);
-    let requested = world
+    let refused = world
         .app
         .call(MachineUpdateNow, &[&machine])
         .token(&owner.token)
@@ -201,26 +194,19 @@ async fn explicit_update_is_audited_without_enabling_auto_or_waiting_for_an_old_
         .await
         .ok()
         .into_full()
-        .expect("an explicit update keeps its ordinary progress response");
-    assert_eq!(requested.status, "queued");
-    assert!(requested.behind);
+        .expect("ordinary explicit update retains its complete native progress");
+    assert_eq!(refused.status, "refused");
+    assert!(refused.behind);
+    let detail = refused.detail.unwrap();
+    assert!(detail.contains("update.auto"));
+    assert!(detail.contains("orch-connector update"));
     let mut conn = world.conn().await;
-    assert_eq!(
+    assert!(
         orch_db::queries::component_updates::pending(&mut conn)
             .await
             .unwrap()
-            .len(),
-        1
+            .is_empty()
     );
-    let held: serde_json::Value =
-        sqlx::query_scalar("SELECT facts->'policy' FROM machines WHERE id=$1")
-            .bind(machine)
-            .fetch_one(&mut *conn)
-            .await
-            .unwrap();
-    let policy: LocalPolicy = serde_json::from_value(held).unwrap();
-    assert!(!policy.update_auto, "Update now never enables Auto");
-    drop(conn);
     let shown = world
         .app
         .call(MachineGet, &[&machine])
@@ -230,7 +216,8 @@ async fn explicit_update_is_audited_without_enabling_auto_or_waiting_for_an_old_
         .ok()
         .software_update
         .unwrap();
-    assert_eq!(shown.status, "queued");
+    assert_eq!(shown.status, "refused");
+    assert_eq!(shown.detail.as_deref(), Some(detail.as_str()));
 }
 
 #[tokio::test]
@@ -269,10 +256,7 @@ async fn a_node_uses_its_host_manage_page_and_reports_its_own_version_and_comman
         .fetch_one(&mut *conn)
         .await
         .unwrap();
-    let policy = LocalPolicy {
-        update_auto: false,
-        ..LocalPolicy::default()
-    };
+    let policy = LocalPolicy::default();
     sqlx::query("UPDATE machines SET connector_version='0.0.0',online=true,roles=ARRAY['node'],facts=jsonb_build_object('policy',$2::jsonb) WHERE id=$1")
         .bind(machine).bind(serde_json::to_value(policy).unwrap()).execute(&mut *conn).await.unwrap();
     drop(conn);

@@ -7,7 +7,7 @@ import { type DuplicateAllowance } from '../../e2e/layout-rules-dom';
 import { inspectSettled, LAYOUT_INPUT } from '../../e2e/layout-rules-helpers';
 import { executionDisplay } from '../doubles/thread-display';
 import { RUNS_ON } from '../doubles/fixtures';
-import { ACME, bodySent, readsOneByOne, replySent, scenario, signIn, arrived } from './support';
+import { ACME, bodySent, replySent, scenario, signIn, arrived } from './support';
 
 import { environmentReferenceAllowance } from './environment-reference-audit';
 
@@ -102,7 +102,6 @@ for (const width of [1440, 400]) for (const locale of ['en', 'zh-CN'] as const) 
     let received!: (value: Record<string, unknown>) => void;
     const reopenedBootstrap = new Promise<Record<string, unknown>>((resolve) => { received = resolve; });
     const bootstrapPath = '**/api/v1/me/bootstrap';
-    await readsOneByOne(page);
     await page.route(bootstrapPath, async (route) => {
       const response = await route.fetch(); expect(response.status()).toBe(200);
       const startup = object(await response.json());

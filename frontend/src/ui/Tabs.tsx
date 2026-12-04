@@ -13,8 +13,6 @@ import { type ReactNode, useRef } from 'react';
 import { Badge } from '@/ui/Badge';
 import { cx } from '@/ui/cx';
 import { ContentBoundary } from '@/ui/ContentBoundary';
-import { deviceChoiceOf, offeredDeviceChoice } from '@/lib/viewChoiceFacts';
-import { DeviceChoiceFacts } from '@/ui/DeviceChoiceFacts';
 
 export interface TabDefinition<Value extends string> {
   value: Value;
@@ -54,9 +52,6 @@ export function Tabs<Value extends string>({
   label, value, onValueChange, tabs, navigation = true, className, listClassName, panelClassName,frame,
 }: TabsProps<Value>) {
   const list = useRef<HTMLDivElement>(null);
-  const receipt = deviceChoiceOf(onValueChange);
-  const selected = tabs.find((tab) => tab.value === value), saved = tabs.find((tab) => tab.value === receipt?.saved);
-  const observation = receipt === undefined ? undefined : offeredDeviceChoice(receipt, value, tabs.map((option) => option.value));
   const choose = (next: Value) => {
     onValueChange(next);
     requestAnimationFrame(() => {
@@ -83,7 +78,6 @@ export function Tabs<Value extends string>({
           {contents(tab)}
         </Primitive.Trigger>)}
       </Primitive.List>
-      {observation !== undefined && <span className="inline-flex min-w-0 items-center px-2"><DeviceChoiceFacts observation={observation} current={selected?.menuLabel ?? selected?.label} saved={saved?.menuLabel ?? saved?.label} /></span>}
     </div>;
   const panels=tabs.map((tab) => <Primitive.Content key={tab.value} value={tab.value} {...panelAttributes(tab)} className={cx('min-w-0', panelClassName)}>{tab.panelBoundary === false ? tab.panel : <ContentBoundary resetKey={tab.value}>{tab.panel}</ContentBoundary>}</Primitive.Content>);
   return <Primitive.Root value={value} onValueChange={(next) => onValueChange(next as Value)} className={cx('flex min-w-0 flex-col', className)}>

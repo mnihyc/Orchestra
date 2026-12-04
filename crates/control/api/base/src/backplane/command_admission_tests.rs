@@ -423,7 +423,6 @@ impl CommandHandler for Native {
                 self.writes.fetch_add(1, Ordering::SeqCst);
                 Ok(CommandResult::FsWrite(
                     orch_api_contract::workspace::FileStat {
-                        facts: None,
                         entry: orch_api_contract::workspace::DirEntry {
                             name: body.path.rsplit('/').next().unwrap_or_default().into(),
                             path: body.path,
@@ -592,7 +591,6 @@ impl CommandHandler for Native {
                 }
                 Ok(CommandResult::FsStat(
                     orch_api_contract::workspace::FileStat {
-                        facts: None,
                         entry: orch_api_contract::workspace::DirEntry {
                             name: body.path.clone(),
                             path: body.path,
@@ -618,8 +616,6 @@ impl CommandHandler for Native {
                 }
                 Ok(CommandResult::FsRecord(
                     orch_link_contract::source::FsRecordResult {
-                        indexing: None,
-
                         state: orch_link_contract::source::RecordState::Unavailable,
                         tree_ref: None,
                         repository_head: None,
@@ -706,14 +702,6 @@ fn peer(
                 return Err("the proof gateway received another machine's command".into());
             }
             match frame {
-                DownFrame::ToolSessionControl(control) => {
-                    if control.refreshing {
-                        server.on_tool_session_refresh();
-                    } else {
-                        server.on_tool_session_control(control.available);
-                    }
-                }
-                DownFrame::ToolSessionUpdate(update) => server.on_tool_session_update(update).await,
                 DownFrame::Cmd(command) => {
                     let id = command.id;
                     let await_ack_snapshot = GATES
@@ -740,7 +728,7 @@ fn peer(
                                             &gateway,
                                             machine,
                                             session,
-                                            UpFrame::CmdAck(CmdAck { id, key_phase: orch_link_contract::commands::CommandKeyPhase::Queued }),
+                                            UpFrame::CmdAck(CmdAck { id }),
                                         )
                                         .await;
                                         // Only an explicitly declared mirror gate needs an
@@ -915,7 +903,6 @@ impl Fixture {
 
     async fn original(&self) -> Proof<StoredCommand> {
         let body = FsWrite {
-            access: orch_link_contract::commands::FsAccess::roots(),
             work: None,
             environment_id: self.environment,
             path: "source.bin".into(),
@@ -935,8 +922,6 @@ impl Fixture {
             rows::insert_command(
                 &mut conn,
                 &rows::NewCommand {
-                    content_transit: false,
-                    native_target: None,
                     id,
                     machine_id: self.machine,
                     kind: CommandKind::FsWrite.as_str(),
@@ -949,8 +934,6 @@ impl Fixture {
             .await?
         );
         Ok(StoredCommand {
-            content_transit: false,
-            native_target: None,
             authority: None,
             id: Some(id),
             machine: self.machine,
@@ -1067,8 +1050,6 @@ async fn an_already_connected_dispatcher_adopts_a_retained_turn_start_only_when_
         plan: false,
     })?;
     let original = StoredCommand {
-        content_transit: false,
-        native_target: None,
         authority: None,
         id: Some(id),
         machine: fixture.machine,
@@ -1082,8 +1063,6 @@ async fn an_already_connected_dispatcher_adopts_a_retained_turn_start_only_when_
         rows::insert_command(
             &mut conn,
             &rows::NewCommand {
-                content_transit: false,
-                native_target: None,
                 id,
                 machine_id: original.machine,
                 kind: &original.kind,

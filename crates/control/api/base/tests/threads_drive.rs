@@ -22,64 +22,17 @@ use orch_api_contract::threads::{
     ThreadQueueResumeBody, ThreadSync, ThreadSyncGet, ThreadSyncGetQuery, ThreadTurnRetry,
     ThreadTurnRetryBody, TurnState,
 };
-use orch_link_contract::commands::{Command, CommandKind, CommandResult};
-use orch_link_contract::events::IndexingProgress;
+use orch_link_contract::commands::CommandKind;
 use orch_link_contract::events::TurnOutcome;
-use orch_link_contract::source::{FsRecordResult, RecordState};
 use orch_types::{Id, new_id};
 use places::{Who, missing_permissions};
 use rig::{Scene, message_began, message_grew, turn_began, turn_ended};
 use serde_json::json;
-use std::sync::{Arc, Mutex};
 
 fn text(words: &str) -> Vec<ContentPart> {
     vec![ContentPart::Text {
         text: words.to_owned(),
     }]
-}
-
-#[tokio::test]
-async fn a_creation_key_with_a_zero_does_not_reuse_a_literal_glyph_key() {
-    let s = Scene::new().await;
-    let thread = stuck(&s).await;
-    let first = s
-        .say(&s.ada, thread, "First", Delivery::Queue, "same\0key")
-        .await
-        .ok()
-        .input;
-    let second = s
-        .say(&s.ada, thread, "Second", Delivery::Queue, "same�key")
-        .await
-        .ok()
-        .input;
-    let replay = s
-        .say(&s.ada, thread, "First", Delivery::Queue, "same\0key")
-        .await
-        .ok()
-        .input;
-    assert_ne!(first.id, second.id);
-    assert_eq!(first.id, replay.id);
-    assert_eq!(first.client_id.as_deref(), Some("same\0key"));
-    assert_eq!(second.client_id.as_deref(), Some("same�key"));
-}
-
-#[tokio::test]
-async fn words_with_an_embedded_zero_reach_the_agent_and_keep_their_repair_receipt() {
-    let s = Scene::new().await;
-    let thread = s.thread().await.base.id;
-    running(&s, thread, 0, "Before\0after").await;
-    let view = synced(&s, thread, None).await;
-    let items = serde_json::to_value(&view.items).unwrap();
-    let message = items
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| {
-            item["kind"] == "user_message" && item["payload"]["parts"][0]["text"] == "Before�after"
-        })
-        .expect("the safe words remain in the conversation");
-    assert_eq!(message["text_replacements"], 1);
-    assert!(!s.rig.seen.of_kind(CommandKind::TurnStart).is_empty());
 }
 
 #[tokio::test]
@@ -1498,7 +1451,7 @@ async fn an_input_that_was_taken_up_is_refused_as_not_waiting_and_a_waiting_one_
 }
 
 #[tokio::test]
-async fn a_thread_stop_follows_the_running_turn_when_the_page_still_names_its_predecessor() {
+async fn a_turn_is_stopped_while_it_runs_and_cannot_be_once_it_is_over() {
     let s = Scene::new().await;
     let id = s.thread().await.base.id;
     // Dan drives the thread and has no use of its provider: stopping a turn asks nothing of him there.
@@ -1540,11 +1493,15 @@ async fn a_thread_stop_follows_the_running_turn_when_the_page_still_names_its_pr
         .expect("the Stop answer names the ended turn");
     assert_eq!(late.id, start.turn_id);
     assert_eq!(late.state, TurnState::Interrupted);
-    assert_eq!(stop(new_id()).await.problem().code, ErrorCode::NotFound);
+    // Once a newer turn runs, a Stop of the old one changes nothing and names the turn that stands.
     let next = running(&s, id, 1, "Again").await;
-    let stopped = stop(start.turn_id).await.ok().turn.unwrap();
-    assert_eq!(stopped.id, next.turn_id);
-    assert_eq!(stopped.interrupted_by.unwrap().id, s.dan.id());
+    let stale = stop(start.turn_id).await.problem();
+    assert_eq!(stale.code, ErrorCode::ThreadNotRunning);
+    assert_eq!(
+        stale.extra.get("current_turn_id"),
+        Some(&json!(next.turn_id))
+    );
+    assert_eq!(stop(new_id()).await.problem().code, ErrorCode::NotFound);
 }
 
 #[tokio::test]
@@ -1618,34 +1575,6 @@ async fn an_input_needs_the_senders_own_right_to_drive_the_thread_and_to_use_its
 async fn an_input_needs_the_senders_own_use_of_the_environment_its_agent_acts_in() {
     let s = Scene::new().await;
     let id = s.thread().await.base.id;
-    let recordings = Arc::new(Mutex::new(Vec::new()));
-    let recorded = Arc::clone(&recordings);
-    s.rig
-        .machine
-        .handler
-        .on(CommandKind::FsRecord, move |command| {
-            let Command::FsRecord(request) = command else {
-                unreachable!("a recording handler receives its own command");
-            };
-            recorded
-                .lock()
-                .unwrap()
-                .push((request.snapshot_id, request.wait_for_indexing));
-            Ok(CommandResult::FsRecord(FsRecordResult {
-                indexing: Some(IndexingProgress {
-                    done: 80_000,
-                    total: 200_000,
-                }),
-                state: RecordState::Unavailable,
-                tree_ref: None,
-                repository_head: None,
-                manifest_blob: None,
-                files: 0,
-                bytes: 0,
-                expires_at: None,
-                reason: Some("indexing".to_owned()),
-            }))
-        });
     // Both Use and Manage stop following the place: the developer otherwise inherits Manage,
     // which also grants Use. Eve is named in Manage on the page and still holds Use through it.
     {
@@ -1697,11 +1626,6 @@ async fn an_input_needs_the_senders_own_use_of_the_environment_its_agent_acts_in
         .await
         .problem();
     assert_eq!(missing_permissions(&dan), ["environment.use"]);
-    assert!(
-        recordings.lock().unwrap().is_empty(),
-        "a refused sender starts no file work on the owner's access"
-    );
-    assert!(s.rig.turn_starts(id).is_empty());
     // Named in the environment's Use row, he is heard.
     s.rig
         .lets_use(
@@ -1718,8 +1642,8 @@ async fn an_input_needs_the_senders_own_use_of_the_environment_its_agent_acts_in
         .ok()
         .input;
     assert_eq!(dan.state, InputState::Pending);
-    // Acceptance stays pending. The actual before-state and its indexing fallback are reported
-    // with the turn; a receipt does not guess a preparation phase that has not started yet.
+    // Admission includes before-state capture, even for a text-only input.
+    assert_eq!(dan.state_detail.as_deref(), Some("files"));
     let first = s.rig.run_turn(id, 0, "Dan finished").await;
     let first_input: Id = sqlx::query_scalar("SELECT input_id FROM turns WHERE id=$1")
         .bind(first.turn_id)
@@ -1735,6 +1659,7 @@ async fn an_input_needs_the_senders_own_use_of_the_environment_its_agent_acts_in
         .ok()
         .input;
     assert_eq!(eve.state, InputState::Pending);
+    assert_eq!(eve.state_detail.as_deref(), Some("files"));
     let second = s.rig.run_turn(id, 1, "Eve finished").await;
     let second_input: Id = sqlx::query_scalar("SELECT input_id FROM turns WHERE id=$1")
         .bind(second.turn_id)
@@ -1742,58 +1667,6 @@ async fn an_input_needs_the_senders_own_use_of_the_environment_its_agent_acts_in
         .await
         .unwrap();
     assert_eq!(second_input, eve.id);
-    let captures = recordings.lock().unwrap().clone();
-    assert_eq!(
-        captures.len(),
-        2,
-        "each sender keeps one source observation without waiting for the whole index"
-    );
-    assert!(
-        captures.iter().all(|(_, waits)| !waits),
-        "the default start never asks to wait for initial indexing"
-    );
-    for ((who, input, turn_id, notice), (snapshot, _)) in [
-        (&s.dan, dan.id, first.turn_id, Some("indexing")),
-        (&s.eve, eve.id, second.turn_id, None),
-    ]
-    .into_iter()
-    .zip(captures)
-    {
-        let visible = s
-            .rig
-            .world
-            .app
-            .call(ThreadSyncGet, &[&id])
-            .token(&who.token)
-            .query(&ThreadSyncGetQuery::default())
-            .send()
-            .await
-            .ok();
-        let turn = visible
-            .turns
-            .iter()
-            .find(|turn| turn.id == turn_id)
-            .unwrap();
-        assert_eq!(turn.input_id, input);
-        assert_eq!(turn.before_snapshot_id, Some(snapshot));
-        assert_eq!(
-            turn.recording_notice.as_deref(),
-            notice,
-            "coverage is explained once on the affected turn"
-        );
-        if notice.is_some() {
-            let progress = turn.recording_indexing.as_ref().unwrap();
-            assert_eq!((progress.done, progress.total), (80_000, 200_000));
-        }
-        let mut conn = s.rig.db.acquire().await.unwrap();
-        let source = orch_db::queries::storage::snapshot(&mut conn, snapshot)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(source.created_by, Some(who.id()));
-        assert_eq!(source.state, "unavailable");
-        assert_eq!(source.unavailable_reason.as_deref(), Some("indexing"));
-    }
 }
 
 #[tokio::test]
@@ -2184,7 +2057,7 @@ async fn input_receipt_scene() -> (Scene, Id) {
 
 async fn input_operation_key(scene: &Scene, thread: Id, allow: serde_json::Value) -> String {
     use orch_access_contract::key_scope::KeyScope;
-    use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+    use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
     use orch_db::queries::identity::{NewApiToken, create_api_token_scoped};
 
     let scope: KeyScope = serde_json::from_value(json!({
@@ -2199,15 +2072,14 @@ async fn input_operation_key(scene: &Scene, thread: Id, allow: serde_json::Value
         "a valid operation-bound key policy"
     );
     let stored = serde_json::to_value(scope).unwrap();
-    let issued_key_id = new_id();
-    let secret = new_api_token(issued_key_id);
+    let secret = new_token(API_TOKEN_PREFIX);
     let hash = token_hash(&secret);
     let now = scene.rig.world.now();
     let mut conn = scene.rig.world.conn().await;
     create_api_token_scoped(
         &mut conn,
         &NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: scene.ada.id(),
             name: "Input receipt control",
             token_hash: &hash,

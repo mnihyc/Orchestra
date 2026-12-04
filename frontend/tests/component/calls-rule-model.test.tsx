@@ -14,8 +14,8 @@ vi.mock('@/api/resources', async (original) => ({ ...await original<typeof Resou
   providerModelsQuery: (id: string) => ({ queryKey: ['rule-model-models', id], queryFn: () => Promise.resolve(models) }),
   providerQuery: (id: string) => ({ queryKey: ['rule-model-provider', id], queryFn: () => Promise.resolve({ id, kind: 'api', protocols: ['openai-responses'], agent: null, agent_id: null, harness_kind: null }) }),
   agentsQuery: () => ({ queryKey: ['rule-model-agents'], queryFn: () => Promise.resolve([]) }) }));
-vi.mock('@/features/change/target', async (loadOriginal) => ({ ...await loadOriginal<object>(), openChange: vi.fn() }));
-vi.mock('@/features/help/open', async (loadOriginal) => ({ ...await loadOriginal<object>(), useHelpOpener: () => vi.fn() }));
+vi.mock('@/features/change/target', () => ({ openChange: vi.fn() }));
+vi.mock('@/features/help/open', () => ({ useHelpOpener: () => vi.fn() }));
 
 const rule = (when: object) => ({ id: 'refused', when: { kind: 'model_refused', ...when }, steps: [{ type: 'wait', until: 'person' }] });
 const draw = (when: object, change = vi.fn()) => show(<CallsRules shape={{ type: 'json' }} value={[rule(when)]} label={i18n.t('calls.rules')} onChange={change} />);

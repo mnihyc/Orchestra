@@ -156,7 +156,6 @@ impl Prepared {
                     ResourceKind::McpServer => Permission::McpView,
                     ResourceKind::Mount => Permission::MountView,
                     ResourceKind::Skill => Permission::SkillView,
-                    ResourceKind::Pool => Permission::PoolView,
                 };
                 (
                     ObjectRef {

@@ -1,5 +1,4 @@
 /** Visible status values observe the thread and existing resource feeds; clocks never make HTTP reads. */
-import { useStopRequest } from '@/features/composer/stopState';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { parametersQuery } from '@/api/threads';
@@ -17,13 +16,12 @@ import { STATUS_ITEMS, type StatusContext, type StatusPlace } from './registry';
 
 export function useStatusValues(threadId: string, place: StatusPlace, activeLabel?: string) {
   const { t } = useTranslation(), format = useFormatContext();
-  const stopping = useStopRequest(threadId).pending;
   const thread = useThreadPart(threadId, (view) => view.thread);
   const turn = useThreadPart(threadId, runningTurn);
   const arrangement = useWorkbench((state) => state.statusItems);
   const selected = arrangement.filter((entry) => entry.place === place && entry.shown);
-  const needsSpeed = selected.some((entry) => entry.id === 'speed'), needsUsage = selected.some((entry) => entry.id === 'usage');
-  const needsText = (needsSpeed || needsUsage) && (turn?.usage?.output_tokens ?? 0) <= 0;
+  const needsSpeed = selected.some((entry) => entry.id === 'speed'), needsTokens = selected.some((entry) => entry.id === 'tokens');
+  const needsText = (needsSpeed || needsTokens) && (turn?.usage?.output_tokens ?? 0) <= 0;
   const outputCounts = useThreadPart(threadId, (view) => needsText && view.outputCounts.turnId === turn?.id ? view.outputCounts.counts : null);
   const environmentNeeded = selected.some((entry) => entry.id === 'environment_cpu' || entry.id === 'environment_memory' || entry.id === 'host_load');
   const hostNeeded = selected.some((entry) => entry.id === 'host_load');
@@ -44,7 +42,7 @@ export function useStatusValues(threadId: string, place: StatusPlace, activeLabe
   const host = useQuery({ ...hostQuery(hostId), enabled: hostNeeded && hostId !== '' });
   const now = useRunningClock(turn !== null && thread?.state === 'running' && selected.some((entry) => entry.id === 'speed' || entry.id === 'elapsed'));
   if (thread === null) return [];
-  const context: StatusContext = { ...format, t, now, thread, turn, outputCounts, tokenEstimate, provider: provider.data ?? supplied, environment: environment.data, sample, host: host.data, activeLabel, stopping };
+  const context: StatusContext = { ...format, t, now, thread, turn, outputCounts, tokenEstimate, provider: provider.data ?? supplied, environment: environment.data, sample, host: host.data, activeLabel };
   return selected.flatMap((entry) => {
     const definition = STATUS_ITEMS.find((item) => item.id === entry.id);
     if (!definition?.places.includes(place)) return [];
