@@ -72,9 +72,10 @@ function update(orgId: string, change: (tree: OrgTree) => OrgTree): void {
   });
 }
 
-/** Context can own a row without replacing a newer direct projection of that same row. */
+/** Context can own a row without replacing a newer direct projection of that same row. A row the reader saw deleted is not
+ * brought back by a page read before the deletion: only a newer row (a restore's) brings it back. */
 function mergeNode(current:TreeNode|undefined,incoming:TreeNode,contextBehindDirect=false):TreeNode {
-  if(current!==undefined&&(incoming.tree_seq<current.tree_seq||contextBehindDirect&&incoming.tree_seq===current.tree_seq))return current;
+  if(current!==undefined&&(incoming.tree_seq<current.tree_seq||(contextBehindDirect||current.deleted&&!incoming.deleted)&&incoming.tree_seq===current.tree_seq))return current;
   const display=currentThreadDisplay(incoming.thread?.display,current?.thread?.display);
   const folded=incoming.folded??current?.folded;
   const retained=folded===undefined?incoming:{...incoming,folded};
@@ -186,6 +187,35 @@ export const treeWriter = {
     });
   },
 
+  /**
+   * A place the reader just deleted leaves every tree that holds it at once, with everything under it: their rows read
+   * deleted, at the sequence they had, until the feed's own rows say how they stand. The deletion's rows are newer and keep
+   * them out; a restore's are newer again and bring them back. Nothing waits for the live connection to say it. Answers the
+   * rows it took out, the place's own among them where a tree held it.
+   */
+  drop(placeId: string): string[] {
+    const dropped = new Set<string>();
+    for (const [orgId, tree] of useTreeStore.getState().byOrg) {
+      if (tree.nodes.get(placeId)?.deleted !== false) continue;
+      update(orgId, (before) => {
+        let nodes: Map<string, TreeNode> | null = null;
+        for (const [id, row] of before.nodes) {
+          if (row.deleted) continue;
+          // The place itself, or a row that has it above.
+          let at: string | null = id;
+          const seen = new Set<string>();
+          while (at !== null && at !== placeId && !seen.has(at)) { seen.add(at); at = before.nodes.get(at)?.parent_id ?? null; }
+          if (at !== placeId) continue;
+          nodes ??= new Map(before.nodes);
+          nodes.set(id, { ...row, deleted: true });
+          dropped.add(id);
+        }
+        return nodes === null ? before : { ...before, nodes };
+      });
+    }
+    return [...dropped];
+  },
+
   /** Applies a personal icon update only to a thread this live tree already authorizes. */
   display(threadId: string, display: ThreadDisplay): void {
     for (const [orgId, tree] of useTreeStore.getState().byOrg) {
@@ -286,6 +316,19 @@ export function useTreeNode(nodeId: string | null | undefined): TreeNode | null 
       if (node !== undefined) return node.deleted ? null : node;
     }
     return null;
+  });
+}
+
+/** Whether a tree holds the node's row as deleted: what was deleted is known to be gone at once, before any list of what
+ * points to it is read again. False while no tree holds it. */
+export function useTreeNodeDeleted(nodeId: string | null | undefined): boolean {
+  return useTreeStore((state) => {
+    if (nodeId === null || nodeId === undefined) return false;
+    for (const tree of state.byOrg.values()) {
+      const node = tree.nodes.get(nodeId);
+      if (node !== undefined) return node.deleted;
+    }
+    return false;
   });
 }
 

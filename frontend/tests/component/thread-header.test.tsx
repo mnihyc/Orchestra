@@ -1,4 +1,4 @@
-import { executionDisplay } from '../doubles/thread-display';
+import { display, executionDisplay } from '../doubles/thread-display';
 /** The head is one row: the title, the state, Changes, Find and the way of reading; the session menu keeps every other act, and the lines that tell of the thread stand in the notes at the top of the conversation. */
 import { defaultThreadRead } from '@/realtime/threadScope';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
@@ -160,7 +160,7 @@ it.each(['en', 'zh-CN'] as const)('opens the exact thread Changes from the heade
   const view = screen.getByRole('menuitem', { name: i18n.t('thread.header.view') });
   act(() => view.focus()); await user.keyboard('{ArrowRight}');
   await user.click(await screen.findByRole('menuitem', { name: i18n.t('views.changes.title') }));
-  expect(changesView).toHaveBeenCalledExactlyOnceWith(thread.id, thread.current_turn_id ?? undefined);
+  expect(changesView).toHaveBeenCalledExactlyOnceWith(thread.id);
 });
 
 async function openRunningFromView(user: ReturnType<typeof userEvent.setup>, thread: Thread) {
@@ -671,7 +671,7 @@ it.each(['en', 'zh-CN'] as const)('opens the native move to another org from the
   expect(calls.change).toHaveBeenCalledExactlyOnceWith({ kind: 'thread', id: thread.id, name: thread.name }, { kind: 'move-out' });
 });
 
-it.each(['en', 'zh-CN'] as const)('shows only the counts of the turn that header Changes opens in %s', async (locale) => {
+it.each(['en', 'zh-CN'] as const)('counts the whole thread in the header Changes button and opens it on the thread in %s', async (locale) => {
   await setLocale(locale);
   for (const [id, added] of [['one', 100], ['two', 1]] as const) {
     const item = fileChange(`edit-${id}`, { turn: id, changes: [change(`${id}.ts`, '+line', { added, removed: 0 })] });
@@ -679,20 +679,11 @@ it.each(['en', 'zh-CN'] as const)('shows only the counts of the turn that header
     headerRows.turns.set(id, turn(id, { ordinal: id === 'one' ? 1 : 2, state: 'completed', inputId: `input-${id}` }));
   }
   const { header } = draw({ current_turn_id: null });
-  await userEvent.click(within(header).getByRole('button', { name: i18n.t('thread.frame.changesCounts', { added: 1, removed: 0 }) }));
-  expect(changesView).toHaveBeenCalledExactlyOnceWith('thread-1', 'two');
-  expect(header).not.toHaveTextContent('+101');
+  await userEvent.click(within(header).getByRole('button', { name: `${i18n.t('thread.turnFiles.reported', { count: 2 })} · ${i18n.t('thread.turnFiles.toolLines', { added: 101, removed: 0 })}` }));
+  expect(changesView).toHaveBeenCalledExactlyOnceWith('thread-1');
 });
 
-it('marks header change counts as unknown when only the end of its target turn is held', () => {
-  const item = fileChange('partial-edit', { turn: 'two', changes: [change('tail.ts', '+line')] });
-  calls.items.set(item.id, item); headerRows.order.push(item.id); headerRows.hasOlder = true;
-  headerRows.turns.set('two', turn('two', { ordinal: 2, state: 'completed', inputId: 'not-held' }));
-  const { header } = draw({ current_turn_id: null });
-  expect(within(header).getByRole('button', { name: i18n.t('thread.frame.changesUnknown') })).toHaveTextContent('–');
-});
-
-it('uses the main turn net diff for header counts without borrowing a child stream', () => {
+it('counts a main-stream net diff once, without adding a sub-agent stream it already holds', () => {
   const raw = fileChange('component-edit', { turn: 'two', changes: [change('component.ts', '+old', { added: 20, removed: 0 })] });
   const child = fileChange('child-edit', { turn: 'two', stream: 'child:review', changes: [change('child.ts', '+child', { added: 900, removed: 0 })] });
   const snapshot = marker('net-diff', { marker: 'harness_changed', data: {
@@ -704,6 +695,27 @@ it('uses the main turn net diff for header counts without borrowing a child stre
   headerRows.order.push(raw.id);
   headerRows.turns.set('two', turn('two', { ordinal: 2, state: 'completed', inputId: 'input-two' }));
   const { header } = draw({ current_turn_id: null });
-  expect(within(header).getByRole('button', { name: i18n.t('thread.frame.changesCounts', { added: 4, removed: 1 }) })).toBeVisible();
+  expect(within(header).getByRole('button', { name: `${i18n.t('thread.turnFiles.reported', { count: 1 })} · ${i18n.t('thread.turnFiles.toolLines', { added: 4, removed: 1 })}` })).toBeVisible();
   expect(header).not.toHaveTextContent('+920');
+});
+
+describe('the words of the thread head', () => {
+  it.each(['en', 'zh-CN'] as const)('says Idle for a thread whose last turn ended and waits for a message, however recently, in %s', async (locale) => {
+    await setLocale(locale);
+    const idle = i18n.t('state.idle');
+    // The server marks a turn nobody has read yet as finished; in its own head the thread is idle either way.
+    const { header } = draw({ display: display('finished', { finished_at: new Date().toISOString() }) });
+    expect(within(header).getByRole('img', { name: idle })).toBeVisible();
+    expect(header).not.toHaveTextContent(i18n.t('state.finished'));
+    cleanup();
+    const quiet = draw({ display: display('idle') });
+    expect(within(quiet.header).getByRole('img', { name: idle })).toBeVisible();
+  });
+
+  it('says what stops a thread that cannot start in the words its card uses, not the bare Blocked', () => {
+    const { header } = draw({ state: 'blocked', display: executionDisplay('blocked', { blocked_reason: 'agent_offline' }) });
+    const words = i18n.t('threadStates.blocked', { reason: i18n.t('thread.blockedWhy.agent_offline') });
+    expect(within(header).getByRole('img', { name: words })).toBeVisible();
+    expect(header).toHaveTextContent(words);
+  });
 });
