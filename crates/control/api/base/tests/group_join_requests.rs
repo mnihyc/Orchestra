@@ -341,6 +341,7 @@ async fn every_quick_grant_joins_the_group_and_expiry_removes_membership_and_gre
             .ok();
         assert!(live.unavailable.is_none());
         assert_eq!(live.refresh_at, expected.map(Time::new));
+        settle_approval_notifications(&room).await;
         let pending:i64=sqlx::query_scalar("SELECT count(*) FROM notifications WHERE approval_id=$1 AND read_at IS NULL AND kind='access.requested'").bind(id).fetch_one(&mut *room.world.conn().await).await.unwrap();
         assert_eq!(pending, 0);
         let late = room
@@ -396,5 +397,30 @@ async fn every_quick_grant_joins_the_group_and_expiry_removes_membership_and_gre
         }
         let notices:i64=sqlx::query_scalar("SELECT count(*) FROM notifications WHERE approval_id=$1 AND user_id=$2 AND kind='access.decided'").bind(id).bind(room.gus.id()).fetch_one(&mut *room.world.conn().await).await.unwrap();
         assert_eq!(notices, 1);
+    }
+}
+
+/// A decided approval's recipients are settled from queued work by the engine's sweep, which these tests do not
+/// run: this does that work, in the transaction the sweep uses for each receipt.
+async fn settle_approval_notifications(room: &Room) {
+    use orch_db::queries::notifications::inbox;
+    let pending = inbox::pending_approval_settlements(&mut *room.world.conn().await, 100)
+        .await
+        .unwrap();
+    for receipt in pending {
+        let mut tx = room.world.app.app.db.begin().await.unwrap();
+        let Some(work) = inbox::lock_approval_settlement(&mut tx, receipt)
+            .await
+            .unwrap()
+        else {
+            continue;
+        };
+        inbox::settle_approval(&mut tx, work.approval_id, work.settled_at)
+            .await
+            .unwrap();
+        inbox::finish_approval_settlement(&mut tx, work.id, chrono::Utc::now())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
     }
 }
