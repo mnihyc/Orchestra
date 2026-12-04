@@ -1,0 +1,1 @@
+test -p orch-api-core --test kadmin_tokens --test kfix_account --test kfix_provider_facts_view --test kguard_content
