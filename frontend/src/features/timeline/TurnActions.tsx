@@ -146,10 +146,9 @@ export function useTurnActs(turn: Turn, scope: TurnScope): TurnActs {
 }
 
 /** The toolbar of a turn that has no answer to carry it: copy, try again, fork, the time and what the turn used, and the rest of its acts in a menu. */
-export function TurnActions({ turn, children }: { turn: Turn; children?: (actions: ReactNode) => ReactNode }) {
+export function TurnActions({ turn, scope, children }: { turn: Turn; scope: TurnScope; children?: (actions: ReactNode) => ReactNode }) {
   const { t } = useTranslation();
   const { threadId } = useTimelineContext();
-  const scope = useTurnScope(threadId, turn.id);
   const acts = useTurnActs(turn, scope);
   const at = turn.completed_at ?? turn.started_at;
   const actions = <div className="group/turn flex min-h-(--control-sm) items-center">

@@ -26,10 +26,6 @@ vi.mock('@tanstack/react-router', async (original) => ({
   useMatches: () => fake.path,
   useRouterState: () => undefined,
 }));
-vi.mock('@/api/pickerRecents', async (original) => ({ ...await original<object>(),
-  pickerRecentsQuery: (person:string) => ({queryKey:['tutorial-recents',person],queryFn:() => Promise.resolve({choices:{},count:5})}),
-  recordPickerChoice: () => Promise.resolve({count:5,remembered:true}),
-}));
 vi.mock('@/api/environments', async (original) => ({ ...await original<object>(), environmentsQuery: () => ({ queryKey: ['tutorial-places-test'], queryFn: () => Promise.resolve(fake.rows) }) }));
 vi.mock('@/features/access/AccessDialog', async (loadOriginal) => ({ ...await loadOriginal<object>(), openAccess: fake.open }));
 vi.mock('@/features/help/Dismissed', () => ({ useDismissed: () => ({ isFinished: () => false, stepOf: () => 0, keepStep: fake.keep, finish: fake.finish, reopenAll: () => undefined }) }));
@@ -100,7 +96,7 @@ describe('QS-004 and QS-005: lessons for a new reader', () => {
     const choose = await screen.findByRole('combobox', { name: 'Choose one of your environments' });
     await userEvent.click(choose);
     expect(screen.queryByRole('option', { name: /Environment other/ })).not.toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('option', { name: /Environment mine/ }));
+    await userEvent.click(screen.getByRole('option', { name: /Environment mine/ }));
     expect(fake.push).toHaveBeenCalledWith('/resources/environments/mine?tab=settings');
     expect(fake.open).not.toHaveBeenCalled();
   });

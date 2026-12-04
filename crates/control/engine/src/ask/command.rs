@@ -123,7 +123,6 @@ pub struct CommandSource {
     person: Id,
     payer: Id,
     provider: Id,
-    backend: orch_provider_contract::capabilities::BackendRef,
     machine: Id,
     body: Hash,
     endpoint: Vec<u8>,
@@ -255,14 +254,7 @@ impl NativeSource for Source {
             }
             let request: ProviderGenerate =
                 serde_json::from_value(selected.call.request.clone()).map_err(EngineError::from)?;
-            let binding = rows::segment_binding(conn, input.thread, input.segment)
-                .await?
-                .ok_or(Error::Refused)?;
-            if request.provider_id != input.provider
-                || binding.provider_id != request.provider_id
-                || binding.model != request.model_name
-                || !matches!(&binding.transport, rows::DialogueTransport::Api{protocol, backend} if protocol==&request.protocol && backend==&input.backend)
-            {
+            if request.provider_id != input.provider {
                 return Err(Error::Refused);
             }
             let selected = match Box::pin(model::select(
@@ -270,7 +262,8 @@ impl NativeSource for Source {
                 &principal,
                 input.root,
                 AskModel {
-                    backend: input.backend.clone(),
+                    provider_id: request.provider_id,
+                    model: request.model_name.clone(),
                     params: request.params.clone(),
                 },
                 principal.now(),
@@ -308,9 +301,9 @@ impl NativeSource for Source {
                 Err(model::Error::Db(error)) => return Err(error.into()),
                 Err(model::Error::Native(error)) => return Err(error.into()),
             };
-            if chosen.machine != Some(input.machine)
+            if chosen.machine != input.machine
                 || chosen.payer != input.payer
-                || chosen.protocol.as_deref() != Some(request.protocol.as_str())
+                || chosen.protocol != request.protocol
                 || chosen.model.params != request.params
                 || chosen.parameters != request.model_parameters
             {
@@ -370,12 +363,6 @@ impl CommandSource {
             .await?
             .ok_or_else(closed)?;
         let request: ProviderGenerate = serde_json::from_value(call.request.clone())?;
-        let binding = rows::segment_binding(conn, call.thread_id, call.segment_id)
-            .await?
-            .ok_or_else(closed)?;
-        let rows::DialogueTransport::Api { protocol, backend } = binding.transport else {
-            return Err(closed());
-        };
         if call.thread_id != controller.thread
             || call.turn_id != controller.turn
             || call.person_id != caller.user()
@@ -390,14 +377,10 @@ impl CommandSource {
             || authored.turn_id != Some(controller.turn)
             || authored.run_as.is_some()
             || request.provider_id != call.provider_id
-            || binding.provider_id != request.provider_id
-            || binding.model != request.model_name
-            || protocol != request.protocol
         {
             return Err(closed());
         }
         Ok(Self {
-            backend,
             origin: CapturedOperation::capture(caller).map_err(EngineError::unreadable)?,
             call: call.id,
             thread: call.thread_id,
@@ -541,7 +524,6 @@ impl CommandSource {
             conn,
             &NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine_id,
                 kind: &command.kind,

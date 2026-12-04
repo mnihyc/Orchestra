@@ -399,32 +399,6 @@ async fn selected_directory_machines_keep_the_same_use_and_local_policy_checks()
 }
 
 #[tokio::test]
-async fn a_subscription_requires_the_provider_role_at_its_runtime_and_its_registered_keeper() {
-    let world = world().await;
-    let c = resources::company(&world).await;
-    let machine = directory(&world, &c.boss, c.acme).await;
-    let portable = agent(&world, &c.boss, c.acme, None).await;
-    let registered = agent(&world, &c.boss, c.acme, Some(machine)).await;
-    sqlx::query("UPDATE machines SET roles=ARRAY['environment','agent'] WHERE id=$1")
-        .bind(machine)
-        .execute(&world.db.pool)
-        .await
-        .unwrap();
-    for (body, location) in [
-        (
-            subscription(c.acme, portable, Some(machine)),
-            "runtime_location",
-        ),
-        (subscription(c.acme, registered, None), "keeper_machine_id"),
-    ] {
-        let refusal = create(&world, &c.boss.token, &body).await.problem();
-        assert_eq!(refusal.code, ErrorCode::RequestInvalid);
-        assert_eq!(refusal.extra["errors"][0]["path"], location);
-        assert_eq!(count(&world, "Scoped native creator").await, 0);
-    }
-}
-
-#[tokio::test]
 async fn native_creation_keeps_the_profiles_inferred_keeper_and_ordinary_agent_use() {
     let world = world().await;
     let c = resources::company(&world).await;

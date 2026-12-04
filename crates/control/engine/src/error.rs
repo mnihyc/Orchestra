@@ -18,9 +18,6 @@ pub enum EngineError {
     /// A capability returned a safe reported refusal, including its actual allowance reset.
     #[error("{0}")]
     Capability(Box<crate::tools::capability_service::CapabilityFailure>),
-    /// The temporary packet for this receipt is absent. Its consumer may already own the result.
-    #[error("The accepted result packet is no longer retained.")]
-    CapabilityPacketUnavailable(Box<crate::tools::capability_service::CapabilityResultReceipt>),
     /// A prepared capability follows an existing call-rule pause without an accepted result.
     #[error("The capability is paused under its current call rules.")]
     CapabilityPaused(Box<crate::tools::capability_service::CapabilityPause>),
@@ -107,29 +104,6 @@ impl EngineError {
         }
         None
     }
-    /// Whether what failed is the database (an outage that is waited out), and not a machine's answer, a
-    /// value that does not read or a part that refused: only such a failure is reported as one that waits
-    /// for the database to recover.
-    pub fn is_database(&self) -> bool {
-        if matches!(
-            self,
-            Self::Db(_)
-                | Self::Authz(orch_authz::Error::Db(_))
-                | Self::Settings(orch_settings::Error::Db(_))
-                | Self::Commands(CommandsError::Database(_))
-        ) {
-            return true;
-        }
-        let mut source = std::error::Error::source(self);
-        while let Some(error) = source {
-            if error.downcast_ref::<DbError>().is_some() {
-                return true;
-            }
-            source = error.source();
-        }
-        false
-    }
-
     /// A stored value or a machine's word that does not read.
     pub fn unreadable(what: impl std::fmt::Display) -> Self {
         Self::Unreadable(what.to_string())
@@ -139,24 +113,5 @@ impl EngineError {
 impl From<serde_json::Error> for EngineError {
     fn from(error: serde_json::Error) -> Self {
         Self::Unreadable(error.to_string())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_databases_own_failure_is_reported_as_waiting_for_its_recovery() {
-        assert!(EngineError::Db(DbError::Retry).is_database());
-        assert!(EngineError::Commands(CommandsError::Database(DbError::Retry)).is_database());
-        assert!(!EngineError::unreadable("what a machine answered does not read").is_database());
-        assert!(
-            !EngineError::Commands(CommandsError::Other(
-                "the machine's record could not be read just now".to_owned()
-            ))
-            .is_database()
-        );
-        assert!(!EngineError::Commands(CommandsError::Stopping).is_database());
     }
 }

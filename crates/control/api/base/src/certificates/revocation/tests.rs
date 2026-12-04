@@ -32,7 +32,6 @@ async fn machine(world: &World, owner: Id) -> (Id, Id) {
         &mut conn,
         &NewCommand {
             content_transit: false,
-            native_target: None,
             id: command,
             machine_id: machine,
             kind: "machine.probe",

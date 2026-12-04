@@ -14,15 +14,16 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
 /// The WebSocket subprotocol a session is opened with.
-pub const SUBPROTOCOL: &str = "orch-link.v3";
+pub const SUBPROTOCOL: &str = "orch-link.v1";
 /// The path under which an endpoint serves everything a machine reaches.
 pub const PATH_PREFIX: &str = "/link/v1";
 /// The path of the session socket on an endpoint.
 pub const SESSION_PATH: &str = "/link/v1/session";
 
 /// The protocol version this build speaks.
-pub const PROTOCOL_VERSION: u32 = 3;
-/// Both complete control records and their original native targets and authority deadlines are required.
+pub const PROTOCOL_VERSION: u32 = 2;
+/// Complete control records require the current framing on both peers. Earlier connector builds
+/// are refused during negotiation rather than appearing connected and losing a large request.
 pub const OLDEST_PROTOCOL_VERSION: u32 = PROTOCOL_VERSION;
 
 /// The most bytes of one frame, text or binary. A quarter of a mebibyte:
@@ -492,22 +493,8 @@ mod tests {
     }
 
     #[test]
-    fn peers_must_support_both_ordered_native_targets_and_complete_control_records() {
-        assert_eq!(ProtocolRange::SUPPORTED.choose(&[1, 2]), None);
-        assert_eq!(
-            ProtocolRange::SUPPORTED.choose(&[PROTOCOL_VERSION]),
-            Some(PROTOCOL_VERSION)
-        );
-    }
-
-    #[test]
-    fn a_gateway_requires_the_protocol_that_enforces_captured_native_targets() {
-        assert!(
-            !ProtocolRange::SUPPORTED.contains(1),
-            "an earlier receiver could silently ignore a native target"
-        );
-        assert_eq!(SUBPROTOCOL, "orch-link.v3");
-        assert_eq!(PROTOCOL_VERSION, 3);
+    fn a_gateway_requires_the_current_record_framing() {
+        assert_eq!(PROTOCOL_VERSION, 2);
         assert!(ProtocolRange::SUPPORTED.contains(PROTOCOL_VERSION));
         assert!(!ProtocolRange::SUPPORTED.contains(PROTOCOL_VERSION - 1));
         assert!(!ProtocolRange::SUPPORTED.contains(PROTOCOL_VERSION + 1));

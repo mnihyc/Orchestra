@@ -16,9 +16,9 @@
 //! - **The record is settled.** A unit that is stopped by force reads as stopped at once, with the reason that a
 //!   person forced it, and the provider has no machine.
 //! - **The host is told until it has said that it stopped the unit.** The record keeps the reason of a stop that
-//!   the host has not confirmed (`provider_forced_stop`). A restart resumes that command for the same
-//!   registration. A terminal refusal allows another attempt. When the host confirms the stop, the record
-//!   shows the ordinary reason for a person's stop.
+//!   the host has not confirmed (`provider_forced_stop`); the schedule tells a host that is online again and
+//!   again, with a new command each time, and when the host answers the reason is the plain one of a person's
+//!   stop.
 
 use crate::commands::{Outcome, Outgoing};
 use crate::engine::{Engine, lock};
@@ -29,10 +29,9 @@ use orch_db::queries::environments::hosting::{self as env_rows, RuntimeFull, run
 use orch_db::queries::jobs::{JobRow, kind as job_kind, provider_jobs};
 use orch_db::queries::resources::hosting as host_rows;
 use orch_db::queries::resources::provider_runtime as rows;
-use orch_db::queries::{runtime_controls, runtime_incarnations as incarnations};
 use orch_link_contract::commands::{NodeRuntimeStop, SerialKey};
 use orch_settings_contract::registry::keys;
-use orch_types::{Id, Json};
+use orch_types::{Id, Json, new_id};
 use std::time::Duration;
 
 /// How many units one look at the schedule tells their hosts of.
@@ -74,16 +73,12 @@ impl Engine {
         runtime: &RuntimeFull,
         interrupt: bool,
         why: StopWhy,
-        control: Option<&runtime_controls::Intent>,
     ) -> Result<(), RuntimeError> {
         let StopWhy::Person(by) = why else {
             return Err(RuntimeError::Unavailable(
                 "only a person stops a unit by force".to_owned(),
             ));
         };
-        let control = control.ok_or_else(|| {
-            RuntimeError::Unavailable("the forced Stop lost its original control".into())
-        })?;
         // A unit the record calls stopped has no turn to wait for; the person means the host.
         if !matches!(
             runtime.state.as_str(),
@@ -103,8 +98,7 @@ impl Engine {
         if !ended.is_empty() {
             tracing::warn!(%provider, runtime = %runtime.id, ended_jobs = ?ended, "work in the way of a forced stop of a provider's unit was ended");
         }
-        self.force_provider_stop(provider, runtime.id, control)
-            .await
+        self.force_provider_stop(provider, runtime.id).await
     }
 
     /// Ends the work of the provider's own that stands in the way of a forced act, and answers which jobs it ended.
@@ -277,7 +271,6 @@ impl Engine {
         &self,
         provider: Id,
         runtime: Id,
-        control: &runtime_controls::Intent,
     ) -> Result<(), RuntimeError> {
         let now = self.inner.clock.now();
         let mut tx = self.inner.db.begin().await?;
@@ -285,20 +278,6 @@ impl Engine {
         let Some(row) = env_rows::runtime(&mut tx, runtime).await? else {
             return Err(RuntimeError::NotFound);
         };
-        let Some(stop) = incarnations::stop(&mut tx, runtime).await? else {
-            return Err(RuntimeError::Unavailable(
-                "the original forced Stop disappeared".into(),
-            ));
-        };
-        if !stop.forced
-            || stop.control != *control
-            || !incarnations::withdrawn(&mut tx, runtime).await?
-            || !incarnations::begin_stop(&mut tx, runtime, control, now).await?
-        {
-            return Err(RuntimeError::Unavailable(
-                "the original provider registration or native control changed".into(),
-            ));
-        }
         // A unit that is being made, runs, or is being stopped is stopped in the record. One the record already
         // calls stopped or failed says that its host has not said that it stopped it, which is what a person who
         // forces its stop doubts.
@@ -371,8 +350,12 @@ impl Engine {
         if !lock(&self.inner.forced_stops).insert(runtime) {
             return;
         }
+        let mut pending = None;
         while !self.is_stopped() {
-            match self.ask_host_to_stop_forced(provider, runtime).await {
+            match self
+                .ask_host_to_stop_forced(provider, runtime, &mut pending)
+                .await
+            {
                 Ok(false) => break,
                 Ok(true) => {}
                 Err(error) => {
@@ -384,220 +367,140 @@ impl Engine {
         lock(&self.inner.forced_stops).remove(&runtime);
     }
 
-    /// Bind the HTTP caller while its request is still present. Internal engine requests use
-    /// the same native intent and target and have no HTTP identity to restore.
-    pub(crate) async fn retain_forced_command(
-        &self,
-        conn: &mut orch_db::Conn,
-        provider: Id,
-        runtime: Id,
-        previous: Option<&Outgoing>,
-    ) -> Result<(), RuntimeError> {
-        let stop = incarnations::stop(conn, runtime)
-            .await?
-            .ok_or(RuntimeError::NotFound)?;
-        let previous_host = match previous.and_then(|command| command.authority.as_ref()) {
-            Some(crate::commands::CommandAuthority::Http(http)) => match http.native_source() {
-                Some(
-                    crate::operation_scope::http_command_source::CommandEvidence::HostUnitStop(
-                        source,
-                    ),
-                ) => Some(source.as_ref()),
-                _ => None,
-            },
-            _ => None,
-        };
-        let command = if let Some(host) = previous_host {
-            Some(
-                crate::commands::host_unit::pending(
-                    conn,
-                    self.inner.clock.as_ref(),
-                    &stop,
-                    Some(host),
-                )
-                .await?,
-            )
-        } else {
-            crate::commands::provider_unit::pending(
-                conn,
-                self.inner.clock.as_ref(),
-                provider,
-                &stop,
-            )
-            .await?
-        };
-        if let Some(command) = command {
-            let saved = serde_json::to_value(command).map_err(EngineError::from)?;
-            if !incarnations::bind_provider_command(conn, &stop, &saved).await? {
-                return Err(RuntimeError::Unavailable(
-                    "the forced Stop changed before its command was retained".into(),
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    /// Resume the durable command of this Stop. Timeouts keep its ID. A terminal refusal
-    /// opens a fresh command phase on the original intent and registration.
+    /// Answers whether the host still owes confirmation. A local wait that runs out keeps following
+    /// its command; only a terminal answer makes room for another command with a fresh identifier.
     async fn ask_host_to_stop_forced(
         &self,
         provider: Id,
         runtime: Id,
+        pending: &mut Option<Id>,
     ) -> Result<bool, RuntimeError> {
-        let stop = {
-            let mut tx = self.inner.db.begin().await?;
-            rows::lock(&mut tx, provider).await?;
-            let Some(stop) = incarnations::stop(&mut tx, runtime).await? else {
+        let (row, host) = {
+            let mut conn = self.inner.db.acquire().await?;
+            let Some(row) = env_rows::runtime(&mut conn, runtime).await? else {
                 return Ok(false);
             };
-            if !stop.forced
-                || !stop.ready
-                || !incarnations::withdrawn(&mut tx, runtime).await?
-                || !env_rows::runtime(&mut tx, runtime)
-                    .await?
-                    .is_some_and(|row| {
-                        row.provider_id == Some(provider)
-                            && row.state == runtime_state::STOPPED
-                            && row.state_detail.as_deref() == Some(rows::STOPPED_FORCED)
-                    })
-            {
-                return Ok(false);
-            }
-            tx.commit().await.map_err(DbError::from)?;
-            stop
+            let host = host_rows::host(&mut conn, row.host_id).await?;
+            (row, host)
         };
-        let command = if stop.producer == incarnations::StopProducer::Unbound {
-            Outgoing::new(
-                stop.id,
-                stop.control.machine(),
+        // What was forced is settled meanwhile (the host said so, the unit was started again, taken away).
+        if row.state != runtime_state::STOPPED
+            || row.state_detail.as_deref() != Some(rows::STOPPED_FORCED)
+        {
+            return Ok(false);
+        }
+        let Some(host) = host else {
+            return Err(RuntimeError::Host("the host is gone".to_owned()));
+        };
+        let known = if let Some(id) = *pending {
+            match self
+                .inner
+                .commands
+                .status(id)
+                .await
+                .map_err(EngineError::from)?
+            {
+                Some(info) => info.outcome,
+                None => {
+                    // An issue that failed before retaining its command has nothing left to follow.
+                    *pending = None;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if !host.online && known.is_none() {
+            return Ok(true);
+        }
+        let id = if let Some(id) = *pending {
+            id
+        } else {
+            let command = Outgoing::new(
+                new_id(),
+                host.machine_id,
                 SerialKey::Runtime(runtime),
                 &NodeRuntimeStop {
                     runtime_id: runtime,
-                    reason: None,
+                    reason: Some(orch_driver_contract::runtime::UnitReason::Stop),
                 },
             )
-            .map_err(EngineError::from)?
-            .with_native_target(crate::commands::provider_unit::target(&stop))
-        } else {
-            crate::commands::provider_unit::restore(provider, &stop)?
-        };
-        let known = self
-            .inner
-            .commands
-            .status(stop.id)
-            .await
             .map_err(EngineError::from)?;
-        if known.is_none() {
-            let mut conn = self.inner.db.acquire().await?;
-            if !host_rows::host(&mut conn, stop.control.host())
-                .await?
-                .is_some_and(|host| host.online && host.machine_id == stop.control.machine())
-            {
-                return Ok(true);
-            }
-            drop(conn);
+            let id = command.id;
+            *pending = Some(id);
+            tracing::info!(%provider, %runtime, host = %row.host_id, command = %id, "the host is told to stop a unit that a person stopped by force");
             self.inner
                 .commands
-                .issue(command.clone())
+                .issue(command)
                 .await
                 .map_err(EngineError::from)?;
-        }
-        let outcome = if let Some(outcome) = known.and_then(|info| info.outcome) {
-            Some(outcome)
-        } else if let Ok(Ok(outcome)) = tokio::time::timeout(
-            self.inner.config.hosting.stop_wait,
-            self.inner.commands.wait(stop.id),
-        )
-        .await
-        {
-            Some(outcome)
-        } else {
-            self.inner
-                .commands
-                .status(stop.id)
-                .await
-                .map_err(EngineError::from)?
-                .and_then(|info| info.outcome)
+            id
         };
-        let Some(outcome) = outcome else {
-            return Ok(true);
-        };
-        let mut tx = self.inner.db.begin().await?;
-        let missing = matches!(&outcome, Outcome::Failed(error)
-            if error.code == orch_link_contract::commands::ErrorCode::NotFound.as_str());
-        let retry_origin = match &command.authority {
-            Some(crate::commands::CommandAuthority::Http(http))
-                if !missing && !matches!(outcome, Outcome::Succeeded(_)) =>
-            {
-                Some(
-                    http.delivery(&mut tx, self.inner.clock.as_ref(), stop.id)
-                        .await?,
+        let waited = match known {
+            Some(outcome) => Ok(Ok(outcome)),
+            None => {
+                tokio::time::timeout(
+                    self.inner.config.hosting.stop_wait,
+                    self.inner.commands.wait(id),
                 )
+                .await
             }
-            _ => None,
         };
+        let outcome = match waited {
+            Ok(Ok(outcome)) => Some(outcome),
+            _ => {
+                // A live waiter can fail after the command's answer was retained. That answer still
+                // confirms the stop, even when another part of carrying the waiter through failed.
+                self.inner
+                    .commands
+                    .status(id)
+                    .await
+                    .map_err(EngineError::from)?
+                    .and_then(|info| info.outcome)
+            }
+        };
+        // A host that has no such unit has nothing left to stop.
+        let missing = matches!(
+            &outcome,
+            Some(Outcome::Failed(error))
+                if error.code == orch_link_contract::commands::ErrorCode::NotFound.as_str()
+        );
+        if !(missing || matches!(&outcome, Some(Outcome::Succeeded(_)))) {
+            if outcome.is_some() {
+                *pending = None;
+            }
+            let reason = match &outcome {
+                Some(Outcome::Failed(error)) => format!("{}: {}", error.code, error.detail),
+                _ => "it did not answer in time".to_owned(),
+            };
+            tracing::warn!(%provider, %runtime, host = %row.host_id, %reason, "the host did not stop a unit that a person stopped by force; it is told again");
+            return Ok(true);
+        }
+        let mut tx = self.inner.db.begin().await?;
         rows::lock(&mut tx, provider).await?;
-        let confirmed = match &outcome {
-            Outcome::Succeeded(result) => runtime_controls::bind_stopped(
-                &mut tx,
-                &stop.control,
-                stop.id,
-                result,
-                Some(&stop.registration),
-            )
-            .await?
-            .is_some(),
-            Outcome::Failed(error) if missing => {
-                stop.command_row(&mut tx).await?.is_some_and(|row| {
-                    row.state == "failed"
-                        && row
-                            .error
-                            .as_ref()
-                            .and_then(|value| value.get("code"))
-                            .and_then(Json::as_str)
-                            == Some(error.code.as_str())
-                })
-            }
-            _ => false,
+        let Some(current) = env_rows::runtime(&mut tx, runtime).await? else {
+            return Ok(false);
         };
-        if incarnations::stop(&mut tx, runtime).await?.as_ref() != Some(&stop)
-            || !incarnations::withdrawn(&mut tx, runtime).await?
+        if current.state != runtime_state::STOPPED
+            || current.state_detail.as_deref() != Some(rows::STOPPED_FORCED)
         {
-            tx.commit().await.map_err(DbError::from)?;
             return Ok(false);
         }
-        if !confirmed {
-            if missing || matches!(outcome, Outcome::Succeeded(_)) {
-                tx.commit().await.map_err(DbError::from)?;
-                return Ok(false);
-            }
-            if incarnations::retry_stop(&mut tx, &stop).await?.is_none() {
-                return Ok(false);
-            }
-            if let Some(origin) = retry_origin {
-                origin
-                    .scope(self.retain_forced_command(&mut tx, provider, runtime, Some(&command)))
-                    .await?;
-            }
-            tx.commit().await.map_err(DbError::from)?;
-            return Ok(true);
-        }
-        let now = self.inner.clock.now();
-        if env_rows::set_runtime_state(
+        let moved = env_rows::set_runtime_state(
             &mut tx,
             runtime,
             &[runtime_state::STOPPED],
             runtime_state::STOPPED,
             Some(rows::STOPPED_PERSON),
-            now,
+            self.inner.clock.now(),
         )
-        .await?
-            && matches!(outcome, Outcome::Failed(_))
-        {
+        .await?;
+        if moved && missing {
             env_rows::set_unit_missing(&mut tx, runtime, true).await?;
         }
         tx.commit().await.map_err(DbError::from)?;
-        tracing::info!(%provider,%runtime,command=%stop.id,"the host confirmed the original forced stop");
+        *pending = None;
+        tracing::info!(%provider, %runtime, host = %row.host_id, missing, "the host stopped the unit that a person stopped by force");
         Ok(false)
     }
 }

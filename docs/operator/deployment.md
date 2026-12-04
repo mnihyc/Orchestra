@@ -31,7 +31,7 @@ A release is a directory of files and a `version.json` that lists them with the 
 **Files in a directory.** Download these five files from the [release page](https://github.com/mnihyc/Orchestra/releases/latest) into one directory. `ARCH` is `x86_64` or `aarch64`, whichever the Docker host's processor is:
 
 ```sh
-TAG=v0.1.3        # the tag you install, with the "v"
+TAG=v0.1.2        # the tag you install, with the "v"
 ARCH=$(uname -m)  # x86_64 or aarch64
 mkdir -p ~/orch-release && cd ~/orch-release
 for f in version.json orch-deploy-$TAG.tar.gz orch-frontend-dist.tar.gz orch-server-linux-$ARCH.zip orchctl-linux-$ARCH-musl; do
@@ -63,7 +63,7 @@ cd ~/orch/deploy
    ```
 
    The password has at least 24 characters of letters, digits, `-` and `_`. `update.sh` refuses a short one, one with other characters (it goes into a URL) and a placeholder. Keep `.env` readable by its owner alone.
-2. In `config/orch.toml`, set `public_url` in `[system]` to the HTTPS address people open (for a trial, `"http://127.0.0.1:5180"`). For a loopback trial, set `web_push_contact` in the same section to your public HTTPS contact page or `mailto:` address for delivery through push services that require a sender contact.
+2. In `config/orch.toml`, set `public_url` in `[system]` to the HTTPS address people open (for a trial, `"http://127.0.0.1:5180"`).
 3. In the same file, replace the example address in `[[gateway.endpoints]]` with an address that machines can reach on the gateway port, and that also answers from inside the stack. While the example is there, **Add machine** gives no command and environments cannot connect. The bundled node comes online without it. See [The HTTPS front](edge.md) for the addresses, and [Configuration](configuration.md#set-the-stacks-env) for the other settings of `.env`.
 
 ## 4. Start
@@ -79,9 +79,9 @@ cd ~/orch/deploy
 ok    secrets          11 password and secret files are accessible by their owner alone
 ok    config           read /etc/orch/orch.toml: Orch at https://orch.example.com
 ok    database         connected to postgres:5432/orch (PostgreSQL 17); 1 migrations applied
-ok    api              GET https://127.0.0.1:8443/health -> 200; /api/v1/meta -> release 0.1.3
-ok    gateway          heartbeat 5 s ago, release 0.1.3: the backplane to the API is connected
-ok    worker           heartbeat 5 s ago, release 0.1.3: alive
+ok    api              GET https://127.0.0.1:8443/health -> 200; /api/v1/meta -> release 0.1.2
+ok    gateway          heartbeat 5 s ago, release 0.1.2: the backplane to the API is connected
+ok    worker           heartbeat 5 s ago, release 0.1.2: alive
 wait  node             no host yet, and no one has signed up: the bundled node enrolls itself as soon as the first administrator exists
 all 7 checks passed
 ok    edge-page        GET / -> 200 text/html, with the content policy and the four other security headers
@@ -89,7 +89,7 @@ ok    edge-api         GET /health -> 200; GET /api/v1/meta -> 200, first admini
 ok    edge-link        upgraded /link/v1/session: the gateway answers with the subprotocol orch-link.v1
 all 3 checks passed
 
-Orch v0.1.3 is running.
+Orch v0.1.2 is running.
   Open https://orch.example.com and make the first administrator at /setup.
 ```
 

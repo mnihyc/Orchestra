@@ -40,8 +40,7 @@ interface BindingState {
 }
 
 /** What a thread made in a topic, or in a topic made in a project, could be bound to, and what the person's picks make of it. */
-/** `beside`: the starter stands beside the page's own content (a place's quick start), which is shown without waiting for it. */
-export function useStartOptions(nodeId: string, picks: Picks, mode: Mode, enabled = true, context?: CreationAccessContext, knownEnvironment?: string | null, beside = false): Started {
+export function useStartOptions(nodeId: string, picks: Picks, mode: Mode, enabled = true, context?: CreationAccessContext, knownEnvironment?: string | null): Started {
   const reader = useStore(client.session, (state) => `${state.userId}:${state.readerVersion}:${state.status}`);
   const [last, setupObservation] = useLastSetupObservation();
   const previous = last === null ? NO_PICKS : { ...last.picks, environment: last.place === nodeId ? last.picks.environment : null };
@@ -70,8 +69,7 @@ export function useStartOptions(nodeId: string, picks: Picks, mode: Mode, enable
   const waitingForNode = picks.environment === null && knownEnvironment === undefined && node === undefined && nodeRead.isFetching;
   const settling = picks.environment === null && knownEnvironment === undefined && node === undefined && committed !== scope;
   const paused = waitingForNode || settling;
-  const query = useQuery({ ...startOptionsQuery(nodeId, environment, context, picks.newEnvironment), enabled: enabled && !paused,
-    ...(beside ? { meta: { afterContent: true } } : {}) });
+  const query = useQuery({ ...startOptionsQuery(nodeId, environment, context, picks.newEnvironment), enabled: enabled && !paused });
   // Preserve the loaded form while its newly chosen environment is being checked.
   // A different place, audience or reader never inherits that display snapshot.
   const options = query.data ?? (held?.scope === scope ? held.options : null);

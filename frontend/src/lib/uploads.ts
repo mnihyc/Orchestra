@@ -7,7 +7,7 @@ import { NetworkError, newActKey, READ_RETRY_PAUSES_MS } from '@/lib/requests';
 export interface UploadTransport {
   begin: (file: File, signal: AbortSignal, key: string) => Promise<UploadSessionCreateReply>;
   status: (id: string, signal: AbortSignal) => Promise<UploadSessionStatus>;
-  put: (id: string, offset: number, bytes: Blob, signal: AbortSignal, sent?: (started: number) => void) => Promise<UploadSessionPutReply>;
+  put: (id: string, offset: number, bytes: Blob, signal: AbortSignal) => Promise<UploadSessionPutReply>;
   complete: (id: string, signal: AbortSignal) => Promise<UploadedBlob>;
   cancel?: (id: string) => Promise<void>;
   release?: (blob: string) => Promise<void>;
@@ -19,7 +19,10 @@ export interface UploadTransport {
 const transport: UploadTransport = {
   begin: beginUpload,
   status: (id, signal) => ok(api.GET('/uploads/sessions/{upload_id}', { params: { path: { upload_id: id } }, signal })),
-  put: (id, offset, bytes, signal, sent) => client.putFilePiece(id, offset, bytes, signal, sent),
+  put: async (id, offset, bytes, signal) => (await ok(api.PUT('/uploads/sessions/{upload_id}', {
+    params: { path: { upload_id: id }, query: { offset } },
+    body: '', bodySerializer: () => bytes, headers: { 'Content-Type': 'application/octet-stream' }, signal,
+  }))),
   complete: async (id, signal) => {
     for (;;) {
       signal.throwIfAborted();
@@ -81,7 +84,7 @@ function missing(ranges: UploadRange[], size: number, maximum: number): UploadRa
   }
   return start < size ? { start, len: Math.min(maximum, size - start) } : null;
 }
-interface Lease { range: UploadRange; sent: (started: number) => void; release: (received: boolean) => void }
+interface Lease { range: UploadRange; release: (received: boolean) => void }
 interface Waiting { policy: TransferPolicy; signal: AbortSignal; take: (maximum: number) => UploadRange | null; resolve: (lease: Lease | null) => void; reject: (reason: unknown) => void; cancel: () => void }
 /** FIFO byte and request admission; one sample first, then the measured bandwidth-delay window. */
 export class TransferWindow {
@@ -89,14 +92,13 @@ export class TransferWindow {
   private readonly active = new Map<Lease, TransferPolicy>();
   private bytes = 0;
   private rate = 0;
-  private sends: { start: number; firstEnd: number; end: number; bytes: number } | undefined;
   private rtt = Number.POSITIVE_INFINITY;
   private epoch = 0;
   private lastAck: number | undefined;
   private burstBase = 0;
   private burstBytes = 0;
   noteRoundTrip(ms: number): void { this.rtt = Math.max(0, ms); }
-  stoodStill(): void { this.rate = 0; this.sends = undefined; }
+  stoodStill(): void { this.rate = 0; }
   acquire(policy: TransferPolicy, signal: AbortSignal, take: Waiting['take']): Promise<Lease | null> {
     signal.throwIfAborted();
     return new Promise((resolve, reject) => {
@@ -114,41 +116,18 @@ export class TransferWindow {
       const entry = this.waiting[0];
       if (entry === undefined) return;
       const { policy } = entry;
-      const sends = this.sends;
-      const sendRate = sends === undefined ? 0 : sends.bytes * 1000 / Math.max(1, sends.end - sends.start);
-      const rate = Math.max(sendRate, this.rate);
-      const requests = rate > 0 ? Math.min(policy.requests, ...[...this.active.values()].map((held) => held.requests)) : Math.min(policy.initial_requests, policy.requests, ...[...this.active.values()].map((held) => Math.min(held.initial_requests, held.requests)));
+      const requests = this.rate > 0 ? Math.min(policy.requests, ...[...this.active.values()].map((held) => held.requests)) : Math.min(policy.initial_requests, policy.requests, ...[...this.active.values()].map((held) => Math.min(held.initial_requests, held.requests)));
       const ceiling = Math.min(policy.max_window_bytes, ...[...this.active.values()].map((held) => held.max_window_bytes));
-      const window = rate > 0 ? Math.min(ceiling, Math.max(policy.min_piece_bytes, Math.ceil(rate * (policy.target_window_ms + this.rtt * policy.window_rtts) / 1000))) : Math.min(ceiling, policy.initial_piece_bytes * Math.min(policy.initial_requests, policy.requests));
-      const freeSlots = requests - this.active.size;
-      const freeBytes = window - this.bytes;
-      if (freeSlots <= 0 || freeBytes < policy.min_piece_bytes) return;
-      // Existing requests keep their original sizes when the measured window grows.
-      // Divide the remaining bytes among the slots that can still use them.
-      const piece = rate > 0
-        ? Math.min(policy.max_piece_bytes, Math.max(policy.min_piece_bytes, Math.floor(freeBytes / freeSlots)))
-        : policy.initial_piece_bytes;
-      const range = entry.take(Math.min(piece, freeBytes));
+      const window = this.rate > 0 ? Math.min(ceiling, Math.max(policy.min_piece_bytes, Math.ceil(this.rate * (policy.target_window_ms + this.rtt * policy.window_rtts) / 1000))) : Math.min(ceiling, policy.initial_piece_bytes * Math.min(policy.initial_requests, policy.requests));
+      if (this.active.size >= requests || window - this.bytes < policy.min_piece_bytes) return;
+      const piece = this.rate > 0 ? Math.min(policy.max_piece_bytes, Math.max(policy.min_piece_bytes, Math.floor(window / policy.requests))) : policy.initial_piece_bytes;
+      const range = entry.take(Math.min(piece, window - this.bytes));
       this.waiting.shift(); entry.signal.removeEventListener('abort', entry.cancel);
       if (range === null) { entry.resolve(null); continue; }
       if (this.active.size === 0) { this.epoch = performance.now(); this.lastAck = undefined; this.burstBase = this.epoch; this.burstBytes = 0; }
-      const lease: Lease = { range, sent: (started) => {
-        if (!this.active.has(lease) || entry.signal.aborted) return;
-        const end = performance.now();
-        // Sends overlapping the first completion share one link. Their combined bytes
-        // crossed it during one interval, before the receiver finished its durable writes.
-        if (this.sends === undefined || started >= this.sends.firstEnd) {
-          this.sends = { start: started, firstEnd: end, end, bytes: range.len };
-        } else {
-          this.sends.start = Math.min(this.sends.start, started);
-          this.sends.end = end;
-          this.sends.bytes += range.len;
-        }
-        this.pump();
-      }, release: (received) => {
+      const lease: Lease = { range, release: (received) => {
         if (!this.active.delete(lease)) return;
         this.bytes -= range.len;
-        if (this.active.size === 0) this.sends = undefined;
         if (received) {
           // Batched ACKs count together over a real interval, rather than inventing zero-time bandwidth.
           const now = performance.now();
@@ -255,18 +234,15 @@ export class UploadTask {
         let received = false;
         try {
           const range = lease.range;
-          const {received: total, expires_at} = await this.requests.put(id, range.start, this.file.slice(range.start, range.start + range.len), signal, lease.sent);
+          const {received: total, expires_at} = await this.requests.put(id, range.start, this.file.slice(range.start, range.start + range.len), signal);
           if (!Number.isSafeInteger(total) || total < range.len || total > this.file.size) throw new Error('Invalid upload progress');
           if (this.session && Date.parse(expires_at)>Date.parse(this.session.expires_at)) this.session.expires_at=expires_at;
           this.ranges = merged([...this.ranges, range]); report(); received = true; failures = 0;
         } catch (error) {
           this.current(signal);
-          const rolledBack = error instanceof ApiError && error.is('conflict.concurrent_change');
-          if ((!rolledBack && !(error instanceof NetworkError)) || failures >= READ_RETRY_PAUSES_MS.length) throw error;
-          if (error instanceof NetworkError && error.failure === 'silent') this.window.stoodStill();
+          if (!(error instanceof NetworkError) || failures >= READ_RETRY_PAUSES_MS.length) throw error;
+          if (error.failure === 'silent') this.window.stoodStill();
           await pause(READ_RETRY_PAUSES_MS[failures] ?? 0, signal); failures += 1;
-          // The server rolled this piece back. Only a lost response needs a read of its durable ranges.
-          if (rolledBack) continue;
           try {
             const status = await this.requests.status(id, signal);
             this.accept([...this.ranges, ...status.ranges]); report();

@@ -263,26 +263,11 @@ impl Ctx {
     /// Ordinary browser openings have a read-only projection and independent visit bookkeeping.
     pub fn ordinary_browser_opening(&self) -> bool {
         self.route.name == "ThreadOpeningGet"
-            && self.operation_ceiling().is_none()
-            && self.ordinary_browser()
-    }
-
-    /// Opens a snapshot for a first-screen projection that only reads its sources.
-    /// Inspection, keys and operation ceilings retain their ordinary transaction.
-    pub async fn page_read_snapshot(&self) -> ApiResult<orch_db::Tx> {
-        if self.ordinary_browser() && self.operation_ceiling().is_none() {
-            self.app.db.begin_opening_snapshot().await
-        } else {
-            self.app.db.begin_snapshot().await
-        }
-        .map_err(Into::into)
-    }
-
-    fn ordinary_browser(&self) -> bool {
-        self.surface == Some(HttpSurface::Browser)
+            && self.surface == Some(HttpSurface::Browser)
             && self.ask_read.is_none()
             && !self.inspect_deleted
             && self.inspection.is_none()
+            && self.operation_ceiling().is_none()
             && self
                 .user()
                 .is_ok_and(|user| user.is_session() && !user.as_admin)
@@ -775,7 +760,6 @@ pub(crate) fn changes_authority(route: &Route) -> bool {
         "ChatMemberAdd" | "ChatMemberRemove" | "ChatAgentPostingSet" | "ChatPersonGrant" |
         // Shared resources, their home, availability and permission policies.
         "ProviderUpdate" | "ProviderDelete" |
-        "PoolDelete" | "PoolUpdate" | "PoolMemberPut" | "PoolMemberMetadata" | "PoolMemberDelete" | "PoolLendingPut" |
         "ProviderDisable" | "ProviderEnable" |
         // Credentials, their reported expiry and hosted availability can change what work may run.
         "ProviderKeySet" | "ProviderSecretSet" | "ProviderFactsOverridesSet" | "ProviderSourcesSet" |
@@ -788,7 +772,6 @@ pub(crate) fn changes_authority(route: &Route) -> bool {
         "AgentUpdate" | "AgentDelete" |
         "TemplateUpdate" | "TemplateDelete" |
         "McpServerUpdate" | "McpServerDelete" | "McpServerReimport" |
-        "MountDelete" |
         "SkillUpdate" | "SkillDelete" |
         "HostEnrollmentTokenCreate" | "HostUpdate" | "HostDelete" | "HostDeleteCreate" | "LossDeclare" | "EnvironmentRecoverCreate" | "McpOfferingUse" |
         "MachineRevoke" | "MachinePolicyUpdate" | "MachineProbe" |
@@ -831,7 +814,6 @@ pub(crate) fn changes_one_place(route: &Route) -> bool {
                 | "ThreadForkCreate"
                 | "ForkBatchCreate"
                 | "InvitationAccept"
-                | "MountDelete"
         )
 }
 
@@ -867,8 +849,8 @@ pub(crate) fn changes_standing(route: &Route) -> bool {
     )
 }
 
-// Personal writers order changes to the account's credentials. Each changed credential
-// orders the actions using it. A fresh child pins its parent.
+// Credential changes conflict with their own person's actions. A fresh child
+// cannot revoke authority on an existing object, and pins its parent instead.
 fn lock_scope(ctx: &Ctx) -> orch_db::queries::transaction_guard::Scope {
     use orch_db::queries::transaction_guard::Scope;
     if changes_authority(&ctx.route) {
@@ -1039,8 +1021,6 @@ async fn json_response(
 pub struct Registry {
     router: axum::Router<App>,
     key_router: axum::Router<App>,
-    landing_reads: axum::Router<App>,
-    page_reads: axum::Router,
     bound: Vec<Route>,
     creations: Arc<idempotency::Creations>,
     creation_claims: Arc<idempotency::Claims>,
@@ -2085,17 +2065,15 @@ impl Registry {
     }
 
     /// A typed JSON opening can share its encoded body through the usual request bookkeeping and publication checks.
-    pub fn on_thread_opening<S>(
-        &mut self,
-        openings: Arc<crate::key_operations::native::thread_openings::Openings>,
-    ) -> &mut Self
+    pub fn on_thread_opening<S>(&mut self) -> &mut Self
     where
         S: crate::key_operations::native::Selected<
                 Query = orch_api_contract::threads::ThreadOpeningGetQuery,
                 Reply = orch_api_contract::threads::ThreadOpening,
             >,
     {
-        use crate::key_operations::native::selected;
+        use crate::key_operations::native::{selected, thread_openings::Openings};
+        let openings = Arc::new(Openings::default());
         self.on_json_body(
             orch_api_contract::threads::ThreadOpeningGet,
             None,
@@ -2875,28 +2853,6 @@ impl Registry {
 
     fn add(&mut self, route: Route, method_router: axum::routing::MethodRouter<App>) -> &mut Self {
         if HttpSurface::Browser.serves(&route) {
-            // Keep the complete method table so a composed GET has the native route's 404 or 405.
-            // Only the matched handler needs application state when a read is dispatched.
-            let read = method_router.clone();
-            let endpoint = on(
-                filter(route.method),
-                move |axum::Extension(app): axum::Extension<App>, request: Request| {
-                    let service: axum::routing::MethodRouter = read.with_state(app);
-                    async move {
-                        tower::ServiceExt::oneshot(service, request)
-                            .await
-                            .unwrap_or_else(|never| match never {})
-                    }
-                },
-            );
-            let reads = std::mem::take(&mut self.page_reads);
-            self.page_reads = reads.route(route.path, endpoint);
-            if route.name == orch_api_contract::auth::MeBootstrapGet::ROUTE.name
-                || route.name == orch_api_contract::threads::ThreadOpeningGet::ROUTE.name
-            {
-                let reads = std::mem::take(&mut self.landing_reads);
-                self.landing_reads = reads.route(route.path, method_router.clone());
-            }
             let router = std::mem::take(&mut self.router);
             self.router = router.route(route.path, method_router.clone());
         }
@@ -2918,20 +2874,6 @@ impl Registry {
     /// Its caller must mount it under the browser/public path; account keys are never accepted.
     pub fn into_router(self) -> axum::Router<App> {
         self.into_router_for(HttpSurface::Browser)
-    }
-
-    /// Bind the shell and thread's two native services to the caller without rebuilding the entire API router on sign-in.
-    pub(crate) fn take_landing_reads(&mut self) -> axum::Router<App> {
-        Self::mounted(
-            std::mem::take(&mut self.landing_reads),
-            HttpSurface::Browser,
-        )
-    }
-
-    /// Every browser route bound so far, for answering a page's first reads inside one request exactly as each of them
-    /// answers on its own.
-    pub(crate) fn take_page_reads(&mut self) -> axum::Router {
-        Self::mounted(std::mem::take(&mut self.page_reads), HttpSurface::Browser)
     }
 
     /// One explicitly selected surface, for limited protocol subtrees such as internal downloads.
@@ -2959,10 +2901,7 @@ impl Registry {
         )
     }
 
-    fn mounted<S: Clone + Send + Sync + 'static>(
-        router: axum::Router<S>,
-        surface: HttpSurface,
-    ) -> axum::Router<S> {
+    fn mounted(router: axum::Router<App>, surface: HttpSurface) -> axum::Router<App> {
         router.layer(axum::Extension(surface)).fallback(|| async {
             ApiError::not_found().into_response_for(&orch_types::new_id().to_string())
         })

@@ -38,7 +38,7 @@ const shared = new Map<string, string>([
   ['@/features/browser/View', 'The common frame services call useBrowserRegistration.'],
   ['@/features/export/ExportHost', 'The common shell mounts ExportHost.'],
   ['@/features/help/Tutorial', 'The common frame services mount TutorialHost.'],
-  ['@/features/navigation/NodeDialogs', 'The rail and the dialog host share the requested place action.'],
+  ['@/features/navigation/NodeDialogs', 'The common shell mounts NodeDialogHost.'],
   ['@/features/vnc/View', 'The common frame services call useVncRegistration.'],
   ['@/features/workbench/choiceHelp', 'The common title bar reads useWorkbenchChoiceHelp.'],
   ['@/features/workbench/openView', 'The common shell holds view reveals at frame admission.'],
@@ -85,8 +85,7 @@ const shared = new Map<string, string>([
   ['@/realtime/threadReadContext', 'shell/RouteContext.tsx reads useThreadReadRef in the common frame.'],
   ['@/api/threadRead', 'shell/RouteContext.tsx reads selectThreadContinuation in the common frame.'],
   ['@/features/workbench/settingsTabTitle', 'shell/RouteContext.tsx reads useSettingsTabTitle in the common frame.'],
-  ['@/features/usage/Board', 'Org, project and topic overviews share UsageSection.'],
-  ['@/features/usage/useBoardParams', 'shell/RouteContext.tsx reads useUsageBoardParams, useWeeklyUsageParams in the common frame.'],
+  ['@/features/usage/Board', 'shell/RouteContext.tsx reads useUsageBoardParams, useWeeklyUsageParams in the common frame.'],
 ]);
 
 function moduleName(name: string, file: string): string {

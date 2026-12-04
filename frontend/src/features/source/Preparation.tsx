@@ -22,7 +22,7 @@ import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
 import { InlineAlert } from '@/ui/InlineAlert';
 import { Meter } from '@/ui/Meter';
 import { SkeletonRows } from '@/ui/Skeleton';
-import { preparationFailure, sourceFailure } from './words';
+import { sourceFailure } from './words';
 import { WorkspaceInstructions } from '@/features/start/WorkspaceInstructions';
 
 /** Preparing a repository needs management of its environment. */
@@ -45,8 +45,7 @@ export function SourcePreparation({ thread }: { thread: Thread }) {
   const environment = thread.environment;
   const again = useMutation({ mutationFn: () => prepareSource(environment?.id ?? '', thread.id, key.current) });
   const source = thread.source;
-  // A source in an environment that failed is never prepared: the thread's environment line says why and the ways on.
-  if (source === null || source.state === 'ready' || environment === null || environment.status === 'failed' || thread.state === 'blocked' && thread.blocked?.reason === 'environment_unavailable') return null;
+  if (source === null || source.state === 'ready' || environment === null || thread.state === 'blocked' && thread.blocked?.reason === 'environment_unavailable') return null;
   const mayPrepare = thread.environment_permissions.includes(PREPARE_PERMISSION);
   const job = source.job;
   const details = job === null ? undefined : <Button action="show" size="sm" variant="ghost" onClick={() => setJobDetails(job.id)}>{t('source.prepare.details')}</Button>;
@@ -62,7 +61,7 @@ export function SourcePreparation({ thread }: { thread: Thread }) {
             {details}
           {mayPrepare && (
             <Button action="retry" size="sm" pending={again.isPending} onClick={() => again.mutate()}>
-              {source.reason === 'clone_stalled' ? t('source.prepare.retry') : t('source.prepare.again')}
+              {t('source.prepare.again')}
             </Button>
           )}
           </span>
@@ -70,7 +69,7 @@ export function SourcePreparation({ thread }: { thread: Thread }) {
       >
         <span className="flex flex-col gap-1" data-source-state="failed">
           <span className="wrap-anywhere">{sourceLine(t, source)}</span>
-          {source.reason !== null && <span className="wrap-anywhere">{preparationFailure(t, source)}</span>}
+          {source.reason !== null && <span className="wrap-anywhere">{sourceFailure(t, source.reason)}</span>}
           <span>{t('source.prepare.held')}</span>
           <WorkspaceInstructions environmentId={environment.id} directory={thread.directory} recovery={{thread:thread.id,state:JSON.stringify([source.state,source.job?.id,source.job?.state])}}/>
           {!mayPrepare && <span className="text-text-muted">{workspaceDenial(t, PREPARE_PERMISSION, environment)}</span>}

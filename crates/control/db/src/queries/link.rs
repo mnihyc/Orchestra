@@ -119,8 +119,6 @@ pub struct CommandRow {
     /// Its protected serial queue identity, for a command that uses one.
     #[sqlx(try_from = "crate::storage::OptionalText")]
     pub serial_key: Option<String>,
-    /// Immutable physical target captured at admission and sent on each delivery.
-    pub native_target: Option<sqlx::types::Json<orch_link_contract::commands::NativeTarget>>,
     /// Content uploaded for this command belongs only to its transfer until another owner adopts it.
     pub content_transit: bool,
     /// Where it stands: `queued`, `sent`, `accepted`, `succeeded`,
@@ -139,8 +137,6 @@ pub struct CommandRow {
     pub attempts: i32,
     /// The moment after which it is not to be started.
     pub deadline_at: DateTime<Utc>,
-    /// Original credential/operation expiry, independent of the command's work budget.
-    pub authority_until: Option<DateTime<Utc>>,
     /// When it was made.
     pub created_at: DateTime<Utc>,
     /// When its state last changed.
@@ -164,15 +160,13 @@ impl CommandRow {
 /// The columns of a command, in the order [`CommandRow`] has them.
 macro_rules! command_columns {
     () => {
-        "id, machine_id, kind, body, serial_key, tool_session->'native_target' AS native_target, content_transit, key_phase, state, result, error, attempts, deadline_at, authority_until, created_at, updated_at"
+        "id, machine_id, kind, body, serial_key, content_transit, key_phase, state, result, error, attempts, deadline_at, created_at, updated_at"
     };
 }
 
 /// What a command is made with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewCommand<'a> {
-    /// The original physical operand, when its producer captured it before a later queue phase.
-    pub native_target: Option<&'a orch_link_contract::commands::NativeTarget>,
     /// Its identifier.
     pub id: Id,
     /// The machine it is for.
@@ -218,42 +212,6 @@ pub async fn insert_command_with_authority(
     at: DateTime<Utc>,
     authority: Option<&Json>,
 ) -> Result<bool, DbError> {
-    if !crate::queries::transaction_guard::in_transaction(conn) {
-        let mut tx = sqlx::Connection::begin(conn).await?;
-        let inserted = insert_command_on(&mut tx, command, at, authority).await?;
-        tx.commit().await?;
-        return Ok(inserted);
-    }
-    insert_command_on(conn, command, at, authority).await
-}
-
-async fn insert_command_on(
-    conn: &mut Conn,
-    command: &NewCommand<'_>,
-    at: DateTime<Utc>,
-    authority: Option<&Json>,
-) -> Result<bool, DbError> {
-    if command.native_target.is_some() {
-        let existing: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)")
-                .bind(command.id)
-                .fetch_one(&mut *conn)
-                .await?;
-        if existing {
-            return Ok(false);
-        }
-        if matches!(
-            command.native_target,
-            Some(orch_link_contract::native_target::NativeTarget::Session(_))
-        ) && orch_link_contract::native_target::session_action(command.kind, command.body)
-            .is_none()
-        {
-            return Err(DbError::Rule {
-                constraint: "native_target_command_kind".into(),
-            });
-        }
-    }
-    let lifecycle = crate::queries::runtime_controls::command_facts(&mut *conn, command).await?;
     let inserted = sqlx::query(
         "INSERT INTO commands (id, machine_id, kind, body, serial_key, deadline_at, created_at, updated_at, login_authority, authority_required, content_transit)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9, $10)
@@ -272,20 +230,9 @@ async fn insert_command_on(
     .execute(&mut *conn)
     .await?
     .rows_affected();
-    if inserted > 0
-        && let Some(target) = lifecycle
-    {
-        sqlx::query("UPDATE commands SET tool_session=COALESCE(tool_session,'{}'::jsonb)||jsonb_build_object('native_target',$2::jsonb) WHERE id=$1")
-            .bind(command.id).bind(target).execute(&mut *conn).await?;
-    } else if inserted > 0 {
-        crate::queries::session_dependencies::admit(
-            conn,
-            command.id,
-            command.kind,
-            command.body,
-            command.native_target,
-        )
-        .await?;
+    if inserted > 0 {
+        crate::queries::session_dependencies::admit(conn, command.id, command.kind, command.body)
+            .await?;
     }
     Ok(inserted > 0)
 }
@@ -328,17 +275,6 @@ pub async fn command_authority_required(conn: &mut Conn, id: Id) -> Result<bool,
             .await?
             .unwrap_or(false),
     )
-}
-
-/// Persist only a tighter original time bound; null is unbounded, never a reason to
-/// replace an earlier finite bound. This fact supplies no command or permission.
-pub async fn narrow_command_authority_until(
-    conn: &mut Conn,
-    id: Id,
-    until: Option<DateTime<Utc>>,
-) -> Result<Option<DateTime<Utc>>, DbError> {
-    Ok(sqlx::query_scalar("UPDATE commands SET authority_until=LEAST(authority_until,$2) WHERE id=$1 RETURNING authority_until")
-        .bind(id).bind(until).fetch_one(conn).await?)
 }
 
 /// Private controller completion of a real MCP copy, excluded from wire/public command rows.
@@ -528,21 +464,6 @@ pub async fn finish_command(
     ending: &Ending<'_>,
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
-    if !crate::queries::transaction_guard::in_transaction(conn) {
-        let mut tx = sqlx::Connection::begin(conn).await?;
-        let changed = finish_command_on(&mut tx, id, ending, at).await?;
-        tx.commit().await?;
-        return Ok(changed);
-    }
-    finish_command_on(conn, id, ending, at).await
-}
-
-async fn finish_command_on(
-    conn: &mut Conn,
-    id: Id,
-    ending: &Ending<'_>,
-    at: DateTime<Utc>,
-) -> Result<bool, DbError> {
     let (state, result, error) = match ending {
         Ending::Succeeded(result) => ("succeeded", Some(*result), None),
         Ending::Failed(error) => ("failed", None, Some(*error)),
@@ -567,14 +488,6 @@ async fn finish_command_on(
     {
         let body = orch_types::storable::decode_exact(body.clone())?;
         crate::queries::session_dependencies::record(conn, id, kind, &body, *issued, at).await?;
-    } else if let Some((kind, body, _)) = &changed {
-        crate::queries::session_dependencies::failed_open(
-            conn,
-            id,
-            kind,
-            &orch_types::storable::decode_exact(body.clone())?,
-        )
-        .await?;
     }
     Ok(changed.is_some())
 }
@@ -854,7 +767,6 @@ mod tests {
     fn new_command<'a>(machine: Id, body: &'a Json, deadline: DateTime<Utc>) -> NewCommand<'a> {
         NewCommand {
             content_transit: false,
-            native_target: None,
             id: new_id(),
             machine_id: machine,
             kind: "machine.probe",

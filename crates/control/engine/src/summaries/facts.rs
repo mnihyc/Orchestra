@@ -268,22 +268,7 @@ struct RecordedCall {
 pub(crate) async fn call(conn: &mut Conn, id: Id) -> Result<Option<CallFacts>, EngineError> {
     let row: Option<RecordedCall> = sqlx::query_as(
         "SELECT provider_id,model,user_id,measurement_states,at FROM usage_events WHERE id=$1 AND purpose='summary'",
-    ).bind(id).fetch_optional(&mut *conn).await.map_err(DbError::from)?;
-    // A program's physical turn has its own ledger identity. Follow the accepted call's
-    // original helper input for the model's final observation, including unreported usage.
-    let row = match row {
-        Some(row) => Some(row),
-        None => sqlx::query_as::<_,RecordedCall>(
-            "SELECT s.provider_id,t.model,w.person_id AS user_id,
-                    jsonb_build_object('reported_tokens',t.usage) AS measurement_states,t.completed_at AS at
-               FROM delegated_program_work w JOIN thread_inputs i ON i.id=w.initial_input_id AND i.thread_id=w.helper_id
-               JOIN turns t ON t.id=i.turn_id AND t.input_id=i.id AND t.thread_id=i.thread_id
-               JOIN segments s ON s.id=t.segment_id AND s.thread_id=t.thread_id
-              WHERE w.source_summary_call_id=$1 AND w.attempt_id=$1 AND w.purpose='summary'
-                AND s.credential_path='native' AND s.provider_id IS NOT NULL
-                AND t.started_at IS NOT NULL AND t.completed_at IS NOT NULL")
-            .bind(id).fetch_optional(&mut *conn).await.map_err(DbError::from)?,
-    };
+    ).bind(id).fetch_optional(conn).await.map_err(DbError::from)?;
     Ok(row.map(|row| CallFacts {
         provider: row.provider_id,
         model: row.model,

@@ -586,7 +586,6 @@ mod tests {
                 segment_id: orch_types::new_id(),
                 native_session_ref: "retained-native".into(),
             };
-            let opening = orch_types::new_id();
             let recovered = recover_turn(
                 &path,
                 MapperSettings {
@@ -595,7 +594,7 @@ mod tests {
                     raw_events: false,
                 },
                 clock(),
-                sink.for_opening(opening),
+                sink,
                 Recovery {
                     source: source.clone(),
                     admitted,
@@ -606,12 +605,10 @@ mod tests {
             )
             .await
             .unwrap();
-            drop(sink);
             assert_eq!(recovered, ended);
             let mut completions = 0;
             while let Some(event) = events.recv().await {
                 if let orch_agent_contract::adapter::AdapterEvent::Session {
-                    native_opening_id,
                     thread_id,
                     segment_id,
                     event: SessionEvent::TurnCompleted(done),
@@ -621,7 +618,6 @@ mod tests {
                         (thread_id, segment_id, done.turn_id),
                         (source.thread_id, source.segment_id, admitted)
                     );
-                    assert_eq!(native_opening_id, Some(opening));
                     completions += 1;
                 }
             }

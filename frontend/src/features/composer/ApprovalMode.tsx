@@ -9,7 +9,7 @@ import { setThreadSetting, threadKeys } from '@/api/threads';
 import { reportedMode, type ModeKind } from '@/features/composer/nativeModes';
 import { useRunsWith } from '@/features/composer/runsWith';
 import { approvalUnavailableWords } from '@/features/composer/approvalAvailability';
-import { AutoApprovalCheckAction, AutoCheckHostLead } from '@/features/composer/AutoApprovalCheck';
+import { AutoApprovalCheckAction } from '@/features/composer/AutoApprovalCheck';
 import { DisabledBuildFeatures } from '@/features/resources/agents/ProgramBuild';
 import { programNameIn } from '@/features/resources/programNames';
 import { nativeChangeValue } from '@/features/timeline/items/Marker';
@@ -57,12 +57,10 @@ function NativeModePicker({ thread, readOnly = false, kind, sandbox }: { thread:
   const title = t(kind === 'approval' ? 'composer.mode.title' : 'composer.confinement.title');
   const copy = (value: string) => offeredChoice(t, kind === 'approval' ? 'approvalMode' : 'sandboxLevel', value)
     ?? { name: value, description: t('composer.mode.nativeChoice') };
+  const words = mode === undefined ? t('composer.mode.checking') : copy(mode).name;
   const options = kind === 'approval' ? (runs.parameters?.approval_modes ?? setting?.available_values ?? []) : (setting?.available_values ?? []);
   const choices = kind === 'approval' && runs.parameters?.approval_choices !== undefined && runs.parameters.approval_choices !== null
     ? runs.parameters.approval_choices : options.map((mode) => ({ mode, available: true, reason: null, requirement: null, check: null }));
-  const autoChoice = runs.parameters?.approval_choices?.find((choice) => choice.mode === 'auto');
-  const unavailable = kind === 'approval' && mode === 'auto' && (autoChoice === undefined ? compactModes?.auto_unavailable === true : !autoChoice.available);
-  const words = unavailable ? t('composer.approvalUnavailable.storedAuto') : mode === undefined ? t('composer.mode.checking') : copy(mode).name;
   const refusalWords = (reason: ApprovalChoiceReason | null) => {
     return approvalUnavailableWords(reason, t) ?? t('factDisclosure.notReported');
   };
@@ -129,13 +127,11 @@ function NativeModePicker({ thread, readOnly = false, kind, sandbox }: { thread:
               onClick={() => { if (choice.available && choice.mode !== mode) choose.mutate(choice.mode); }}>
               <span className="flex size-4 shrink-0 items-center justify-center text-accent-text">{choice.mode === mode && <Check aria-hidden />}</span>{content}
             </button></Tooltip>}</Choice>
-            {!choice.available && choice.reason === 'auto_not_proven' && !choice.check && <span className="text-xs text-text-muted">{t('composer.approvalUnavailable.selectBuild')}</span>}
             {!choice.available && choice.requirement !== 'auto_check' && <FactDisclosureBody groups={[{ key: `approval-${choice.mode}`, facts: [{ key: 'required', label: t('composer.requirements.required'), value: requirementWords(choice.requirement) }] }]} />}
             {!choice.available && choice.check !== null && choice.check !== undefined && <AutoApprovalCheckAction target={choice.check} source={threadKeys.parameters(thread.id)} refresh={[settingsKey(thread.id), threadKeys.parameters(thread.id)]} onChecked={() => refreshThread(thread.id)} />}
-            {!choice.available && choice.reason === 'auto_check_needs_host' && <AutoCheckHostLead />}
           </li>)}
         </ul>
-        <p className="text-xs text-text-muted">{t('composer.mode.requestPolicies')}</p>
+        <p className="text-xs text-text-muted">{t('composer.mode.applies')}</p>
         {kind === 'approval' && runs.parameters?.approval_reviewer !== null && runs.parameters?.approval_reviewer !== undefined && <p className="text-xs text-text-muted">{t('inspector.parameters.reviewer', { model: runs.parameters.approval_reviewer.model })}</p>}
         {runs.refusal !== null && <p role="status" className="text-sm text-warning">{runs.refusal.name === null ? t('composer.mode.stale', { mode: words }) : t('composer.mode.changedBy', { name: runs.refusal.name, mode: words })}</p>}
         {choose.error !== null && runs.refusal === null && <ErrorAlert error={choose.error} />}

@@ -20,7 +20,7 @@ for (const language of ['en', 'zh-CN'] as const) for (const theme of ['light', '
     show(<CapabilityRoutes value={[
       { ...row, capability: 'generation', program_default: true, route_view: { kind: 'native-program' } },
       { ...row, capability: 'web_search', route_view: { kind: 'service' }, provider: { id: 'fixture-account', title: 'Team search' }, prices: { search: { amount: '0.00075', currency: 'USD', unit: 'search' } }, route: { backend: { config: { secret: 'private-backend' } } } },
-      { ...row, capability: 'page_fetch', route_view: null, reason: 'disabled', fallbacks:[{rule_id:'pages',scope:'org',when:'unavailable',pool_kind:null,provider:null,offering:null}] },
+      { ...row, capability: 'page_fetch', route_view: null, reason: 'disabled', fallbacks:[{rule_id:'pages',scope:'org',when:'unavailable',provider:null,offering:null}] },
       { ...row, capability: 'image_generation', route_view: null, reason: 'current_authority_refused' },
       { ...row, capability: 'future_capability', title: 'Future capability', route_view: { kind: 'future-route' } },
       { ...row, capability: 'embeddings', route_view: { kind: 'native-model' }, provider: { id: 'fixture-router', title: 'Router account' } },

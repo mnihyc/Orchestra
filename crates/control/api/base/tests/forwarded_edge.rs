@@ -5,8 +5,6 @@
     reason = "a test fails by panicking"
 )]
 
-#[path = "forwarded_edge/connections.rs"]
-mod connections;
 mod support;
 
 use orch_api_core::registry::Registry;

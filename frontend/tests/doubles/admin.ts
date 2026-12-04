@@ -35,7 +35,6 @@ import type {
   Runtime,
   StorageStats,
   SystemInfo,
-  ServerUpdateView,
   UserRef,
 } from '../../src/generated/api-types.ts';
 import { compareVersions } from '../../src/lib/versions.ts';
@@ -423,14 +422,6 @@ export class AdminWorld implements Part {
 
     if (route === 'GET /admin/system') return { status: 200, body: this.system() };
     if (route === 'GET /admin/semantic-search') return { status: 200, body: { available: true, unavailable_reason: null, interval_secs: 10, orgs: [] } };
-    if (route === 'GET /admin/server-update') {
-      const offered = this.installation.release?.offered_version ?? null;
-      const result: ServerUpdateView = { installed_version: this.system().version, offered_version: offered,
-        update_available: offered !== null && compareVersions(offered, this.system().version) > 0,
-        availability: 'no_bundled_node', command: `./update.sh ${offered === null ? 'latest' : `v${offered}`}`, job: null, observation: null };
-      return { status: 200, body: result };
-    }
-    if (route === 'POST /admin/server-update') throw new Refusal(409, 'capability.unsupported', 'This fixture has no bundled node with host Docker access.');
     if (route === 'GET /admin/installation-records') return { status: 200, body: this.installation };
     if (route === 'GET /admin/backup-restore-list') return { status: 200, body: null };
     if (route === 'POST /admin/releases/check') {
@@ -451,20 +442,13 @@ export class AdminWorld implements Part {
     if (route === 'GET /admin/settings') return { status: 200, body: this.settingList() };
     if ((found = /^(PUT|DELETE) \/admin\/settings\/([^/]+)$/.exec(route))) return { status: 200, body: this.setting(person, found[1] ?? '', found[2] ?? '', body, query, requestId) };
 
-    if (route === 'GET /admin/bundled-node/enrollment') return { status: 200, body: null };
-    if (route === 'POST /admin/bundled-node/enrollment/retry') return { status: 204 };
     if (route === 'GET /admin/hosts') return { status: 200, body: this.hosts() };
     if (route === 'GET /admin/runtimes') return { status: 200, body: this.runtimes(query) };
     if (route === 'GET /admin/storage') return { status: 200, body: this.storage() };
     if (route === 'GET /admin/pki') return { status: 200, body: this.pki() };
     if (route === 'GET /admin/plugins') return { status: 200, body: this.plugins() };
 
-    if (route === 'GET /admin/capabilities') {
-      const words=(query.get('q')??'').toLowerCase().split(/\s+/u).filter(Boolean),aliases=new Set((query.get('aliases')??'').split(','));
-      const rows=this.capabilities.filter((def)=>aliases.has(def.key)||words.every((word)=>`${def.key} ${def.label} ${def.description}`.toLowerCase().includes(word))).sort((one,other)=>one.key.localeCompare(other.key));
-      const from=Number(query.get('cursor')??0),limit=Number(query.get('limit')??50);
-      return {status:200,body:{items:rows.slice(from,from+limit),next_cursor:from+limit<rows.length?String(from+limit):null}};
-    }
+    if (route === 'GET /admin/capabilities') return { status: 200, body: this.capabilities };
     if ((found = /^PUT \/admin\/capabilities\/([^/]+)$/.exec(route))) return { status: 200, body: this.saveCapability(person, found[1] ?? '', body) };
     if ((found = /^DELETE \/admin\/capabilities\/([^/]+)$/.exec(route))) return { status: 200, body: this.deleteCapability(person, found[1] ?? '') };
 
@@ -1015,7 +999,7 @@ export class AdminWorld implements Part {
     const systemWhenFull = this.settingValue('hosts.when_full') === 'block' ? 'block' : 'warn';
     const ada = this.world.people.get('ada');
     const vera = this.world.people.get('vera');
-    const host = (n: number, name: string, memory: number, declared: number, more: Partial<Host> = {}): Host => ({ bundled_with_server: false, ...unjudgedProvenance(),
+    const host = (n: number, name: string, memory: number, declared: number, more: Partial<Host> = {}): Host => ({ ...unjudgedProvenance(),
       access: { admin_only: [], participating: false, administers: true, permissions: [], through: [] },
       address: name,
       capacity: { cpu_millis: 16_000, disk_gb: 500, memory_mb: memory },

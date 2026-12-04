@@ -55,7 +55,6 @@ impl Publications {
 
     pub fn push(
         &mut self,
-        native_opening_id: Option<orch_types::Id>,
         stream: Stream,
         event: &Event,
         at: Time,
@@ -65,7 +64,6 @@ impl Publications {
             Ok(body) => self.pending.push_back(Pending {
                 stream,
                 event: SpoolEvent {
-                    native_opening_id,
                     at,
                     kind: event.kind().as_str().into(),
                     body,
@@ -73,7 +71,16 @@ impl Publications {
                 reply,
             }),
             Err(_) => {
-                let _ = reply.send(Err(PublishError::Encoding));
+                self.rejected.insert((
+                    stream.to_string(),
+                    event.kind().as_str().into(),
+                    Hash::of(b"unencodable native event"),
+                ));
+                self.problem = Some(SpoolProblem::EventRejected);
+                let _ = reply.send(Err(PublishError::Spool(SpoolError::Io {
+                    path: "event".into(),
+                    source: std::io::Error::other("the native event could not be encoded"),
+                })));
             }
         }
     }
@@ -90,8 +97,7 @@ impl Publications {
         }
         self.append_blocked = false;
         while let Some(next) = self.pending.front() {
-            match streams.publish_from(
-                next.event.native_opening_id,
+            match streams.publish(
                 &next.stream,
                 next.event.at,
                 &next.event.kind,
@@ -133,13 +139,8 @@ impl Publications {
                         }
                     }
                 }
-                Err(error) if error.is_permanent_refusal() => {
-                    if let Some(done) = self.pending.pop_front() {
-                        let _ = done.reply.send(Err(error));
-                    }
-                }
                 Err(error) => {
-                    // The producer can retry after the link's limits change.
+                    // Admission errors remain explicit. The harness retains and retries its batch.
                     let fresh = self.rejected.insert(rejected_key(next));
                     if fresh {
                         if let PublishError::TooLarge { bytes, max } = &error {
@@ -157,9 +158,7 @@ impl Publications {
                             );
                         }
                     }
-                    if self.problem.is_none() {
-                        self.problem = Some(SpoolProblem::EventRejected);
-                    }
+                    self.problem = Some(SpoolProblem::EventRejected);
                     if let Some(done) = self.pending.pop_front() {
                         let _ = done.reply.send(Err(error));
                     }

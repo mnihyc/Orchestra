@@ -2,21 +2,18 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Activity, Profiler, useRef, useState } from 'react';
+import { Activity, useRef, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as SettingsApi from '@/api/settings';
 import { putSetting, targetSettingsKey } from '@/api/settings';
-import { KeptQueryScope } from '@/features/workbench/KeptQueries';
-import { Settings } from '@/features/admin/Settings';
 import { SettingsEditor } from '@/features/settings/Editor';
 import { DetailPages, DetailSections, DETAIL_PAGE_ROWS } from '@/features/resources/DetailSections';
 import { SectionNav } from '@/ui/SectionNav';
 import { useUnsavedDrafts } from '@/features/settings/drafts';
 import { CloseViews } from '@/features/workbench/CloseViews';
-import { ViewInstanceProvider } from '@/features/workbench/instance';
+import { ViewInstanceContext } from '@/features/workbench/instance';
 import { allTabs } from '@/features/workbench/layout';
 import { useWorkbench } from '@/features/workbench/store';
-import { SETTINGS_REGISTRY } from '@/generated/settings-registry';
 import type { ResolvedSetting, SettingDef } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { show } from './support';
@@ -81,9 +78,9 @@ function SettingsView({ id, hidden = false, presentation = 'editor' }: { id: str
   const root = useRef<HTMLDivElement>(null);
   const live = useWorkbench((state) => allTabs(state.layout).some((tab) => tab.id === id));
   if (!live) return null;
-  return <ViewInstanceProvider value={{ id, root, target: null, headingOwner: null, content: true, focusedContent: true }}>
+  return <ViewInstanceContext value={{ id, root, target: null, headingOwner: null, content: true, focusedContent: true }}>
     <section aria-label={id}><Activity mode={hidden ? 'hidden' : 'visible'}><Count /><SettingsBody presentation={presentation} /></Activity></section>
-  </ViewInstanceProvider>;
+  </ViewInstanceContext>;
 }
 
 function SettingsBody({ presentation }: { presentation: 'editor' | 'section' | 'page' | 'navigation' }) {
@@ -343,27 +340,4 @@ it('keeps an edited view protected when its write permission changes until its d
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(putSetting).not.toHaveBeenCalled();
   expect(allTabs(useWorkbench.getState().layout).some((tab) => tab.id === id)).toBe(false);
-});
-
-it('profiles Management settings updates without visiting unrelated cached reads', async () => {
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } } });
-  for (let i = 0; i < 5_000; i++) cache.setQueryData(['background', i], i);
-  const key = targetSettingsKey({ kind: 'system' });
-  const definitions = SETTINGS_REGISTRY.filter((def) => def.group === 'collaboration' && def.scopes.includes('system'));
-  const values = definitions.map((def) => row(def, def.default));
-  cache.setQueryData(['settings-registry'], definitions);
-  cache.setQueryData(key, values);
-  const durations: number[] = [];
-  const view = show(<KeptQueryScope shown><Profiler id="management-settings" onRender={(_id, _phase, ms) => durations.push(ms)}>
-    <Settings />
-  </Profiler></KeptQueryScope>, cache);
-  try {
-    await waitFor(() => expect(view.container.querySelector('[data-setting="thread.plan_first"]')).not.toBeNull());
-    durations.length = 0;
-    const scans = vi.spyOn(cache.getQueryCache(), 'getAll');
-    act(() => { cache.setQueryData(key, values.map((value) => value.key === 'thread.plan_first' ? { ...value, value: true } : value)); });
-    await waitFor(() => expect(durations.length).toBeGreaterThan(0));
-    process.stdout.write(`Management settings React updates ${JSON.stringify({ settings: definitions.length, commits: durations.length, maxMs: Math.max(...durations) })}\n`);
-    expect(scans).not.toHaveBeenCalled();
-  } finally { view.unmount(); cache.clear(); }
 });

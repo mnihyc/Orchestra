@@ -1,6 +1,6 @@
 /** What runs on a host, from both pools and whoever's it is: each unit with the environment or provider it serves, where it stands and when it was last busy; one is stopped, leaving or interrupting what runs in it, or removed after naming it, with its volumes only when asked.
  */
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Boxes, Ellipsis, Square, Trash2 } from 'lucide-react';
 import type { TFunction } from 'i18next';
@@ -8,12 +8,10 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ApiError } from '@/api/client';
-import { hostRuntimesPageQuery, hostRuntimesQuery, removeHostRuntime, stopHostRuntime } from '@/api/resources';
+import { hostRuntimesQuery, removeHostRuntime, stopHostRuntime } from '@/api/resources';
 import { Hint } from '@/features/help/Hint';
 import type { Host, Runtime } from '@/generated/api-types';
-import { CollectionSearch } from '@/ui/CollectionSearch';
-import { Pagination } from '@/ui/Pagination';
-import { useCollectionSearch } from '@/lib/collectionSearch';
+import { DetailPages } from '@/features/resources/DetailSections';
 import { runtimeDetail } from '@/features/resources/runtimeDetail';
 import { canForce } from '@/features/resources/runtimeForce';
 import { Section } from '@/shell/Page';
@@ -91,21 +89,9 @@ function RemoveRuntimeDialog({ host, runtime, onClose }: { host: Host; runtime: 
   );
 }
 
-function RuntimeRows({ host }: { host: Host }) {
+export function HostRuntimes({ host }: { host: Host }) {
   const { t } = useTranslation();
-  const search = useCollectionSearch('host-runtimes:' + host.id);
-  const cache = useQueryClient();
-  const list = useInfiniteQuery(hostRuntimesPageQuery(host.id, search.q));
-  const rows = list.data?.pages.flatMap((page) => page.items) ?? [];
-  const [readingAll, setReadingAll] = useState(false);
-  const [readError, setReadError] = useState<unknown>(null);
-  const updateAll = async () => {
-    setReadingAll(true); setReadError(null);
-    try {
-      const all = await cache.query(hostRuntimesQuery(host.id));
-      setUpdating({ environments: all.flatMap((runtime) => runtime.environment === null ? [] : [runtime.environment.id]), providers: all.flatMap((runtime) => runtime.provider === null ? [] : [runtime.provider.id]) });
-    } catch (error) { setReadError(error); } finally { setReadingAll(false); }
-  };
+  const list = useQuery(hostRuntimesQuery(host.id));
   const [interrupting, setInterrupting] = useState<Runtime | null>(null);
   const [removing, setRemoving] = useState<Runtime | null>(null);
   const [updating, setUpdating] = useState<UpdateTargets | null>(null);
@@ -120,6 +106,9 @@ function RuntimeRows({ host }: { host: Host }) {
 
   // A stop that was refused for a reason that doing it by force changes is offered again by force.
   const refusedStop = canForce(stop.error) ? stop.variables : undefined;
+
+  if (list.isPending) return <SkeletonRows read={list} rows={4} />;
+  if (list.isError) return <ErrorState compact title={t('hosts.runtimes.title')} error={list.error} retrying={list.isRefetching} onRetry={() => void list.refetch()} />;
 
   const columns: Column<Runtime>[] = [
     {
@@ -198,17 +187,14 @@ function RuntimeRows({ host }: { host: Host }) {
 
   return (
     <Section id="host-runtimes" title={t('hosts.runtimes.title')} lead={t('hosts.runtimes.lead')}>
-      <CollectionSearch name={t('hosts.runtimes.title')} {...search} />
-      {list.isPending ? <SkeletonRows read={list} rows={4} /> : list.isError && !list.isFetchNextPageError ? <ErrorState compact error={list.error} onRetry={() => void list.refetch()} /> : rows.length === 0 ? (
+      {list.data.length === 0 ? (
         <EmptyState compact icon={<Boxes aria-hidden />} title={t('hosts.runtimes.none')} description={t('hosts.runtimes.noneLead')} />
       ) : (
         <>
-          <Button className="self-start" size="sm" pending={readingAll} onClick={() => void updateAll()}>{t('change.env.menu.update')}</Button>
-          <Table label={t('hosts.runtimes.title')} columns={columns} rows={rows} rowKey={(runtime) => runtime.id} virtual key={host.id + search.q} />
-          <Pagination hasMore={list.hasNextPage} loading={list.isFetchingNextPage} error={list.isFetchNextPageError ? list.error : null} onMore={() => void list.fetchNextPage()} />
+          <Button className="self-start" size="sm" onClick={() => setUpdating({ environments: list.data.flatMap((runtime) => runtime.environment === null ? [] : [runtime.environment.id]), providers: list.data.flatMap((runtime) => runtime.provider === null ? [] : [runtime.provider.id]) })}>{t('change.env.menu.update')}</Button>
+          <DetailPages items={list.data}>{(page) => <Table label={t('hosts.runtimes.title')} columns={columns} rows={page} rowKey={(runtime) => runtime.id} />}</DetailPages>
         </>
       )}
-      {readError !== null && <ErrorAlert error={readError} />}
       {updating !== null && <UpdateDialog targets={updating} onClose={() => setUpdating(null)} />}
       {stop.error !== null && interrupting === null && <ErrorAlert error={stop.error} />}
       {refusedStop !== undefined && interrupting === null && (
@@ -231,9 +217,4 @@ function RuntimeRows({ host }: { host: Host }) {
       {removing !== null && <RemoveRuntimeDialog host={host} runtime={removing} onClose={() => setRemoving(null)} />}
     </Section>
   );
-}
-
-export function HostRuntimes(props: Parameters<typeof RuntimeRows>[0]) {
-  const { scope } = useCollectionSearch('host-runtimes:' + props.host.id);
-  return <RuntimeRows key={scope} {...props} />;
 }

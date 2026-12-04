@@ -12,7 +12,6 @@ fn options() -> SpoolOptions {
 }
 fn event(text: &str) -> SpoolEvent {
     SpoolEvent {
-        native_opening_id: None,
         at: "2026-10-13T08:00:00.000Z".parse().unwrap(),
         kind: "item.completed".into(),
         body: json!({"text":text}),
@@ -192,7 +191,6 @@ fn an_interrupted_diagnostic_promotion_finishes_before_a_later_authoritative_app
         .append(
             "machine",
             &SpoolEvent {
-                native_opening_id: None,
                 at,
                 kind: "machine.facts".into(),
                 body: json!({}),
@@ -205,7 +203,6 @@ fn an_interrupted_diagnostic_promotion_finishes_before_a_later_authoritative_app
             .append(
                 "machine",
                 &SpoolEvent {
-                    native_opening_id: None,
                     at,
                     kind: "raw.frame".into(),
                     body: json!({"ordinal":ordinal}),
@@ -230,7 +227,6 @@ fn an_interrupted_diagnostic_promotion_finishes_before_a_later_authoritative_app
     log.main.append_event(&first).unwrap();
     spool.sync().unwrap();
     let final_event = SpoolEvent {
-        native_opening_id: None,
         at,
         kind: "session.title".into(),
         body: json!({"title":"Final authoritative state"}),

@@ -786,7 +786,7 @@ pub(crate) async fn run_turn(
     cancel: CancellationToken,
 ) {
     let emitter = Emitter::new(
-        shared.sink.for_opening(live.spec.opening_id),
+        shared.sink.clone(),
         Arc::clone(&live),
         Arc::clone(&shared.clock),
         turn.turn_id,
@@ -1892,7 +1892,6 @@ impl Runner {
                         style: OptionStyle::Allow,
                         scope: Some(OptionScope::Once),
                         rule: None,
-                        note: false,
                     },
                     ApprovalOption {
                         id: "session".to_owned(),
@@ -1900,7 +1899,6 @@ impl Runner {
                         style: OptionStyle::Allow,
                         scope: Some(OptionScope::Session),
                         rule: None,
-                        note: false,
                     },
                     ApprovalOption {
                         id: "deny".to_owned(),
@@ -1908,7 +1906,6 @@ impl Runner {
                         style: OptionStyle::Deny,
                         scope: None,
                         rule: None,
-                        note: false,
                     },
                 ],
                 detail: HarnessRequestDetail::Command {

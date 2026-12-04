@@ -27,9 +27,7 @@ pub use events::node_event;
 pub use failure::Reason;
 mod route;
 mod run;
-#[cfg(test)]
-mod tests;
-pub use route::{preview_route, resolve_backend_choice, resolve_route};
+pub use route::{preview_route, resolve_route};
 mod defaults;
 pub use defaults::{ManualDefault, manual_default};
 
@@ -54,13 +52,6 @@ pub struct Selection {
     pub config: Config,
 }
 impl Selection {
-    /// Frozen choice facts for the actual accepting producer; these contain no acting authority.
-    pub fn backend_selection(&self) -> Result<Json, EngineError> {
-        Ok(serde_json::to_value(ModelSelection::configured(
-            &self.config,
-        ))?)
-    }
-
     /// Catch-up keeps the person's selected range. A title follows the whole current chat;
     /// its snapshot records the actual read position without turning it into a pinned range.
     #[must_use]
@@ -206,56 +197,6 @@ pub async fn select_with_snapshot(
     now: Time,
     snapshot: Option<&Json>,
 ) -> Result<Selection, EngineError> {
-    let selected = model.map(ModelSelection::chosen);
-    select_with_backend_snapshot(
-        conn,
-        caller,
-        target,
-        range,
-        selected.as_ref(),
-        now,
-        snapshot,
-    )
-    .await
-}
-
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ModelSelection {
-    backend: orch_provider_contract::capabilities::BackendRef,
-    params: Json,
-}
-
-impl ModelSelection {
-    fn configured(config: &Config) -> Self {
-        Self {
-            backend: config.backend.clone(),
-            params: config.params.clone(),
-        }
-    }
-    fn chosen(model: &SummaryModelChoice) -> Self {
-        Self {
-            backend: model.backend.clone(),
-            params: model
-                .params
-                .clone()
-                .unwrap_or_else(|| serde_json::json!({})),
-        }
-    }
-    fn offering(&self) -> Result<&orch_provider_contract::capabilities::OfferingRef, EngineError> {
-        self.backend.offering.as_ref().ok_or_else(refused)
-    }
-}
-
-async fn select_with_backend_snapshot(
-    conn: &mut Conn,
-    caller: &Caller,
-    target: SummaryTarget,
-    range: Option<SummaryChatRange>,
-    model: Option<&ModelSelection>,
-    now: Time,
-    snapshot: Option<&Json>,
-) -> Result<Selection, EngineError> {
     let plan = operation_scope::Prepared::new(
         SummaryRefresh::ROUTE,
         summary_sources::RESOURCE_REFRESH.operation,
@@ -277,14 +218,18 @@ async fn select_with_backend_snapshot(
         .filter(|producer| producer.kind == "model")
     {
         Some(producer) => Config::read(&producer.config).map_err(|_| refused())?,
-        None if model.is_some() => {
-            serde_json::from_value(serde_json::json!({"backend":model.map(|model|&model.backend)}))?
-        }
+        None if model.is_some() => serde_json::from_value(
+            serde_json::json!({"provider_id":model.map(|m|m.provider_id),"model_name":model.map(|m|&m.model)}),
+        )?,
         None => return Err(refused()),
     };
     if let Some(model) = model {
-        config.backend = model.backend.clone();
-        config.params = model.params.clone();
+        config.provider_id = model.provider_id;
+        config.model_name = model.model.clone();
+        config.params = model
+            .params
+            .clone()
+            .unwrap_or_else(|| serde_json::json!({}));
     }
     config.context_tokens = policy.context_tokens.get();
     let field = field_for(target);
@@ -326,7 +271,7 @@ async fn select_with_backend_snapshot(
     })
 }
 
-pub(crate) fn completion_protocol(protocols: &[String]) -> Result<Option<String>, EngineError> {
+pub(super) fn completion_protocol(protocols: &[String]) -> Result<Option<String>, EngineError> {
     let interfaces = orch_provider_contract::capabilities::protocol_interfaces()?;
     Ok(protocols
         .iter()
@@ -337,18 +282,6 @@ pub(crate) fn completion_protocol(protocols: &[String]) -> Result<Option<String>
                     .is_some_and(|interface| interface.kind == "generation")
         })
         .cloned())
-}
-
-/// Recovery keeps the previous wire interface while the chosen provider still offers it.
-pub(crate) fn recovery_protocol(
-    protocols: &[String],
-    previous: &str,
-) -> Result<Option<String>, EngineError> {
-    if !previous.is_empty() && protocols.iter().any(|protocol| protocol == previous) {
-        Ok(Some(previous.to_owned()))
-    } else {
-        completion_protocol(protocols)
-    }
 }
 
 /// The native ordinary provider door, retaining this exact caller and its Use restrictions.
@@ -370,128 +303,66 @@ pub async fn model_entry(
     place: Id,
     config: &Config,
 ) -> Result<Option<Id>, EngineError> {
-    model_entry_at(conn, principal, Some(place), config).await
-}
-
-async fn model_entry_at(
-    conn: &mut Conn,
-    principal: &Principal,
-    place: Option<Id>,
-    config: &Config,
-) -> Result<Option<Id>, EngineError> {
-    judge_model_at(conn, principal, place, config)
+    judge_model(conn, principal, place, config)
         .await?
         .map_err(|_| refused())
 }
 
-/// The same backend decision supplies the actual source's safe refusal reason.
+/// The decision of the native model door: the entry that lets this principal use the model, or the
+/// first thing that keeps it shut, so that whoever asked can be told what to change.
 pub async fn judge_model(
     conn: &mut Conn,
     principal: &Principal,
     place: Id,
     config: &Config,
 ) -> Result<Result<Option<Id>, Reason>, EngineError> {
-    judge_model_at(conn, principal, Some(place), config).await
-}
-
-/// The judgment of a model choice, once in a read that is deciding once (see [`super::once`]).
-async fn judge_model_at(
-    conn: &mut Conn,
-    principal: &Principal,
-    place: Option<Id>,
-    config: &Config,
-) -> Result<Result<Option<Id>, Reason>, EngineError> {
-    let choice = super::once::ModelChoice {
-        caller: principal.caller().clone(),
-        place,
-        backend: serde_json::to_string(&config.backend)?,
-        params: serde_json::to_string(&config.params)?,
-    };
-    if let Some(known) = super::once::model(&choice) {
-        return Ok(known);
-    }
-    let judged = judge_model_now(conn, principal, place, config).await?;
-    super::once::keep_model(choice, judged);
-    Ok(judged)
-}
-
-async fn judge_model_now(
-    conn: &mut Conn,
-    principal: &Principal,
-    place: Option<Id>,
-    config: &Config,
-) -> Result<Result<Option<Id>, Reason>, EngineError> {
-    let offering = config.offering().map_err(EngineError::unreadable)?;
-    let program = config.backend.route == "summary.delegation";
-    let Some(provider) = resources::provider(conn, offering.provider).await? else {
+    let Some(provider) = resources::provider(conn, config.provider_id).await? else {
         return Ok(Err(Reason::ProviderGone));
     };
     if provider.deleted_at.is_some() {
         return Ok(Err(Reason::ProviderGone));
     }
-    if !program && !crate::providers::request_status_available(&provider.status) {
+    if !crate::providers::request_status_available(&provider.status) {
         return Ok(Err(Reason::ProviderNotReady));
     }
-    if program {
-        if crate::tools::capability_service::delegation::backend_state(
-            conn,
-            &orch_provider_contract::builtins::BuiltinSources::default(),
-            "summary",
-            &config.backend,
-        )
-        .await?
-        .is_err()
-        {
-            return Ok(Err(Reason::NoInterface));
-        }
-    } else if provider.protocols.is_empty() || completion_protocol(&provider.protocols)?.is_none() {
+    if provider.protocols.is_empty() || completion_protocol(&provider.protocols)?.is_none() {
         return Ok(Err(Reason::NoInterface));
     }
-    let Some(model) = resources::model(conn, offering.provider, &offering.offering)
+    let Some(model) = resources::model(conn, config.provider_id, &config.model_name)
         .await?
-        .filter(|model| model.enabled)
+        .filter(|row| row.enabled)
     else {
         return Ok(Err(Reason::ModelOff));
     };
-    let (_, purpose) = orch_provider_contract::models::composed_model_with_purpose(
-        &model.model_name,
-        &model.parameters,
-        &model.groups,
-        &model.option_layers,
-        None,
-    )?;
-    if !purpose.supports_purpose(orch_provider_contract::models::ModelPurpose::Generation) {
-        return Ok(Err(Reason::NoInterface));
+    let effective = crate::resolved::load(conn, place).await?;
+    if effective.models_allowed.as_ref().is_some_and(|patterns| {
+        !crate::models::allowed_by(patterns, &config.model_name, &model.groups)
+    }) {
+        return Ok(Err(Reason::ModelNotAllowed));
     }
-    if let Some(place) = place {
-        let allowed = crate::resolved::models_allowed(conn, place).await?;
-        if allowed.as_ref().is_some_and(|patterns| {
-            !crate::models::allowed_by(patterns, &offering.offering, &model.groups)
-        }) {
-            return Ok(Err(Reason::ModelNotAllowed));
-        }
-        if crate::provider_policy::forbidden(conn, place, provider.id)
-            .await?
-            .is_some()
-        {
-            return Ok(Err(Reason::ProviderForbidden));
-        }
+    if crate::provider_policy::forbidden(conn, place, provider.id)
+        .await?
+        .is_some()
+    {
+        return Ok(Err(Reason::ProviderForbidden));
     }
     let policies = crate::access::resource_policies(conn, provider.id).await?;
     let usable =
-        match orch_authz::usable::usable(conn, principal, provider.id, place, &policies).await? {
-            orch_authz::usable::Usable::Yes(usable) => usable,
-            orch_authz::usable::Usable::Unavailable(_) => return Ok(Err(Reason::ProviderNotReady)),
-            orch_authz::usable::Usable::KeptToItsOwner | orch_authz::usable::Usable::No => {
-                return Ok(Err(Reason::NotAllowed));
-            }
-        };
+        orch_authz::usable::usable(conn, principal, provider.id, Some(place), &policies).await?;
+    let usable = match usable {
+        orch_authz::usable::Usable::Yes(usable) => usable,
+        orch_authz::usable::Usable::Unavailable(_) => return Ok(Err(Reason::ProviderNotReady)),
+        orch_authz::usable::Usable::KeptToItsOwner | orch_authz::usable::Usable::No => {
+            return Ok(Err(Reason::NotAllowed));
+        }
+    };
     let Ok(effort) = orch_provider_contract::calls::requested_effort(&config.params) else {
         return Ok(Err(Reason::EffortNotOffered));
     };
+    // One entry has to allow the model and the effort together.
     let wanted = orch_authz::options::Wanted {
         purpose: orch_access_contract::permissions::UsagePurpose::Summary,
-        model: Some((&offering.offering, &model.groups)),
+        model: Some((&config.model_name, &model.groups)),
         effort,
         ..orch_authz::options::Wanted::default()
     };
@@ -506,16 +377,14 @@ async fn judge_model_now(
             Reason::ModelNotAllowed
         }));
     }
-    if !program {
-        let Some(machine) = provider.key_machine_id else {
-            return Ok(Err(Reason::NoKeeper));
-        };
-        if !orch_db::queries::resources::machine(conn, machine)
-            .await?
-            .is_some_and(|machine| machine.online)
-        {
-            return Ok(Err(Reason::KeeperOffline));
-        }
+    let Some(machine) = provider.key_machine_id else {
+        return Ok(Err(Reason::NoKeeper));
+    };
+    if !orch_db::queries::resources::machine(conn, machine)
+        .await?
+        .is_some_and(|machine| machine.online)
+    {
+        return Ok(Err(Reason::KeeperOffline));
     }
     Ok(Ok(usable.entry))
 }
@@ -532,7 +401,7 @@ pub struct Work {
     target: SummaryTarget,
     issuer: Option<Id>,
     payer: Id,
-    selected: ModelSelection,
+    model: SummaryModelChoice,
     config: Config,
     policy: Hash,
     source: Json,
@@ -545,10 +414,6 @@ impl std::fmt::Debug for Work {
     }
 }
 impl Work {
-    pub(crate) fn prompt_governors(&self) -> (Id, Option<Id>, &[SummaryTarget]) {
-        (self.request, self.issuer, &self.refs)
-    }
-
     /// Capture a provisional source plan under the accepted operation's complete factual binding.
     /// Its continuing frame still restores raw identity and all current gates before any effect.
     pub fn capture(
@@ -580,20 +445,6 @@ impl Work {
         if http.as_ref().is_some_and(|http| http.origin() != &origin) {
             return Err(refused());
         }
-        selected
-            .config
-            .offering()
-            .map_err(EngineError::unreadable)?;
-        let frozen: ModelSelection = serde_json::from_value(
-            request
-                .accepted_source
-                .get("selection")
-                .cloned()
-                .ok_or_else(refused)?,
-        )?;
-        if frozen != ModelSelection::configured(&selected.config) {
-            return Err(refused());
-        }
         Ok(Self {
             origin,
             http,
@@ -602,7 +453,11 @@ impl Work {
             target: selected.material.identity.target(),
             issuer: request.requested_by,
             payer: principal.caller().user(),
-            selected: frozen,
+            model: SummaryModelChoice {
+                provider_id: selected.config.provider_id,
+                model: selected.config.model_name.clone(),
+                params: Some(selected.config.params.clone()),
+            },
             config: selected.config.clone(),
             policy: selected.policy.fingerprint,
             source: selected.material.snapshot.clone(),
@@ -625,32 +480,10 @@ impl Work {
     /// Fallback candidates retain this original caller/source and get a fresh provider binding.
     pub(crate) fn candidate(&self, request: &ProviderComplete) -> Self {
         let mut work = self.clone();
-        work.selected.backend.offering = Some(orch_provider_contract::capabilities::OfferingRef {
-            provider: request.provider_id,
-            offering: request.model_name.clone(),
-        });
-        work.selected.params = request
-            .params
-            .clone()
-            .unwrap_or_else(|| serde_json::json!({}));
-        work
-    }
-    fn selected_candidate(&self, selected: ModelSelection) -> Self {
-        let mut work = self.clone();
-        work.selected = selected;
-        work
-    }
-    pub(crate) fn program_candidate(
-        &self,
-        request: &orch_summarizer_model::CompletionRequest,
-    ) -> Self {
-        let mut work = self.clone();
-        work.selected = ModelSelection {
-            backend: request.backend.clone(),
-            params: request
-                .params
-                .clone()
-                .unwrap_or_else(|| serde_json::json!({})),
+        work.model = SummaryModelChoice {
+            provider_id: request.provider_id,
+            model: request.model_name.clone(),
+            params: request.params.clone(),
         };
         work
     }
@@ -719,15 +552,11 @@ impl Work {
 
 /// Hold only the native source/settings/provider footprint on the caller's short transaction.
 pub async fn lock_selection(conn: &mut Conn, selected: &Selection) -> Result<(), EngineError> {
-    let offering = selected
-        .config
-        .offering()
-        .map_err(EngineError::unreadable)?;
     command::lock_sources(
         conn,
         selected.material.identity.target(),
         &selected.material.source_refs,
-        offering.provider,
+        selected.config.provider_id,
     )
     .await
 }

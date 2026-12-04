@@ -131,7 +131,7 @@ The connector and node programs on machines use the same verified procedure to u
 
 - The server holds new turns and lets all the work that uses the machine finish, including every container on a node, before it allows the installation.
 - The size and the SHA-256 are checked before the program is replaced in one step, and the service manager restarts it. The update stays visible until the new version says hello, or until it is refused or fails.
-- Explicit web Update remains available with Auto off. A manager can select **Update now**, or an operator can run `orch-connector update` or `orch-node update` locally. Either action preserves the saved `update.auto` setting.
+- A machine whose local `update.auto` is off refuses requests from the web and names `orch-connector update` or `orch-node update`, which its operator can run as local consent. Those commands leave the policy as it is.
 - A node below the minimum still proves its certificate. Its rejection carries a grant to update only after the server held new turns and let all its containers finish, and the node gets no session or lifecycle commands on the old build. A node with no link protocol in common needs the local command, and it never decides alone that its hosted containers are idle.
 - Managed connectors of environments and providers keep their own reviewed workflow, **Update**, which updates the image and the connector together.
 

@@ -40,9 +40,8 @@ import { SkeletonRows } from '@/ui/Skeleton';
 import { Switch } from '@/ui/Switch';
 import { Input } from '@/ui/Input';
 import { READING_STATE_KEY, useInterfaceReading } from '@/lib/interfaceReading';
+import { linkSharingPreference } from '@/features/sharing/preference';
 import { Select } from '@/ui/Select';
-import { SegmentedControl } from '@/ui/SegmentedControl';
-import { CatchupFacts } from '@/features/settings/CatchupFacts';
 import { LINK_OPENINGS, useSidebarPreferences } from '@/features/navigation/preferences';
 
 /** The tutorials that ship, by the name each is kept under when it is finished. */
@@ -157,38 +156,36 @@ function Reading() {
   const write = useStateKey(READING_STATE_KEY);
   const [recent, setRecent] = useState(String(reading.kept_closed_tabs));
   const [delay, setDelay] = useState(String(reading.progress_delay_ms));
-  const [catchUpDraft, setCatchUpDraft] = useState<string | null | undefined>(undefined);
-  const catchUp = catchUpDraft === undefined ? reading.catch_up_above_items_own === null ? null : String(reading.catch_up_above_items_own) : catchUpDraft;
-  const catchUpInvalid = catchUp !== null && (catchUp.trim() === '' || !Number.isSafeInteger(Number(catchUp)) || Number(catchUp) < 0);
+  const [catchup,setCatchup]=useState<string|null>(null);
+  const catchupValue=catchup??(reading.catch_up_above_items===undefined?'':String(reading.catch_up_above_items));
+  const catchupInvalid=catchup!==null&&(catchup.trim()===''||!Number.isSafeInteger(Number(catchup))||Number(catchup)<0);
   const save = () => {
     const kept_closed_tabs = Number(recent), progress_delay_ms = Number(delay);
     if (recent.trim() === '' || delay.trim() === '' || ![kept_closed_tabs, progress_delay_ms].every((value) => Number.isSafeInteger(value) && value >= 0)) return;
-    if (catchUpInvalid) return;
-    write.mutate((held) => {
-      const next: Record<string, unknown> = { ...(isRecord(held) ? held : {}), kept_closed_tabs, progress_delay_ms };
-      if (catchUpDraft !== undefined) {
-        if (catchUp === null) Reflect.deleteProperty(next, 'catch_up_above_items');
-        else next.catch_up_above_items = Number(catchUp);
-      }
-      return next;
-    }, { onSuccess: () => setCatchUpDraft((current) => current === catchUpDraft ? undefined : current) });
+    if(catchupInvalid)return;
+    const proposed=catchup;
+    write.mutate((held) => ({ ...(isRecord(held) ? held : {}), kept_closed_tabs, progress_delay_ms,...(proposed===null?{}:{catch_up_above_items:Number(proposed)}) }),
+      {onSuccess:()=>setCatchup((current)=>current===proposed?null:current)});
   };
   return <Section id="interface-reading" title={t('settings.interface.reading.title')}>
     <div className="flex flex-wrap items-end gap-3">
       <Input label={t('settings.interface.reading.recent')} type="number" min={0} step={1} value={recent} onChange={(event) => setRecent(event.target.value)} fieldClassName="w-44" />
       <Input label={t('settings.interface.reading.delay')} type="number" min={0} step={1} value={delay} onChange={(event) => setDelay(event.target.value)} fieldClassName="w-44" />
-      <div className="flex min-w-0 flex-col gap-1">
-        <SegmentedControl size="sm" label={t('settings.compact.choiceFor', { name: t('settings.interface.reading.catchUp') })}
-          value={catchUp === null ? 'inherit' : 'here'} pending={write.isPending}
-          segments={[{ value: 'inherit', name: t('settings.compact.asSystem') }, { value: 'here', name: t('settings.compact.here') }]}
-          onValueChange={(mode) => setCatchUpDraft(mode === 'inherit' ? null : String(reading.catch_up_above_items ?? ''))}/>
-        <Input label={t('settings.interface.reading.catchUp')} type="number" min={0} step={1}
-          value={catchUp ?? (reading.catch_up_above_items_default === null ? '' : String(reading.catch_up_above_items_default))}
-          readOnly={catchUp === null} disabled={write.isPending} onChange={(event) => setCatchUpDraft(event.target.value)} fieldClassName="w-56"/>
-        <CatchupFacts/>
-      </div>
-      <Button size="sm" pending={write.isPending} blocked={catchUpInvalid} reason={catchUpInvalid ? t('settings.interface.reading.nonnegative') : undefined} onClick={save}>{t('common.save')}</Button>
+      <Input label={t('settings.interface.reading.catchup')} type="number" min={0} step={1} value={catchupValue} onChange={(event)=>setCatchup(event.target.value)} fieldClassName="w-44"/>
+      <Button size="sm" pending={write.isPending} blocked={catchupInvalid} reason={catchupInvalid?t('settings.interface.reading.nonnegative'):undefined} onClick={save}>{t('common.save')}</Button>
     </div>
+    {write.error !== null && <ErrorAlert error={write.error} />}
+  </Section>;
+}
+
+function LinkSharing({ state }: { state: Record<string, unknown> }) {
+  const { t } = useTranslation();
+  const write = useStateKey('timeline');
+  const checked = linkSharingPreference(state);
+  return <Section id="interface-links" title={t('linkSharing.settingsTitle')}>
+    {checked === null ? <span className="text-sm text-text-muted">{t('linkSharing.unavailable')}</span>
+      : <Switch label={t('linkSharing.preference')} checked={checked} disabled={write.isPending}
+        onCheckedChange={(on) => write.mutate((held) => ({ ...(isRecord(held) ? held : {}), share_on_link: on }))} />}
     {write.error !== null && <ErrorAlert error={write.error} />}
   </Section>;
 }
@@ -514,6 +511,7 @@ export function InterfaceSettings() {
             </Section>
           )}
           <Keys />
+          <LinkSharing state={state.data} />
           <OpenLinks />
           <HiddenBars />
           <Reading />

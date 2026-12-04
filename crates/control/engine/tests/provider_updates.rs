@@ -319,19 +319,6 @@ async fn a_forced_stop_while_an_update_waits_for_its_new_unit_puts_the_update_ba
         "a provider whose unit is stopped has no machine"
     );
     host.added.machine.handler.release();
-    eventually(
-        "the host to confirm the original unit's forced stop",
-        || async {
-            envs::runtime(&mut world.pool.acquire().await.unwrap(), old)
-                .await
-                .unwrap()
-                .unwrap()
-                .state_detail
-                .as_deref()
-                == Some(rows::STOPPED_PERSON)
-        },
-    )
-    .await;
     world.engine().stop();
 }
 

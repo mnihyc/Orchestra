@@ -103,12 +103,6 @@ A document is a page of blocks beside a place or a thread. Edit the same page wi
 
 Reveal a section with its group through **Open view…** in the finder, or **Add a view**. The **Views** list shows each name with its group. **Resource lists** opens the navigation of the kinds of resource. Drag the header of a section, or use **Move to**, to put it elsewhere. **Reset layout** restores the standard frame and gathers the main tabs into one group; their content and drafts stay.
 
-In **Displays**, choose **Attach VNC server** for a VM or application that already serves VNC on this machine. Enter its loopback port and its VNC password if required. People with View can watch using their Orch account. Closing the display leaves the existing server running. On a connected Linux machine with an accessible local X11 session and x11vnc installed, **Share this machine’s desktop** shares that session. Where the machine has delegated `environment.vnc`, its policy manager can choose **Enable VNC** in the Displays tab.
-
-An empty terminal shows one current state, with its access explanation beside
-the new-shell action. Environment facts use short rows; their questions open
-the full network, credential and server explanations.
-
 - Tabs and navigation rows wrap when they need more room. The group names of the right bar stay beside their icons.
 - On a phone the groups share one row of icons. Focus or hold an icon to read its name; the open group is marked.
 - Main and bottom tabs have a list of every open tab with its unsaved mark and **Close**.

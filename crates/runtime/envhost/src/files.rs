@@ -73,7 +73,7 @@ pub(crate) struct DirectoryLocation {
     /// Canonical workspace-relative directory, after the ordinary path/ignore checks.
     pub(crate) path: RelPath,
     device: u64,
-    node: crate::platform::FileNumber,
+    node: u64,
 }
 
 /// Directory identity and stat evidence collected around a streamed metadata observation.
@@ -385,7 +385,7 @@ struct CopyRecord {
     path: String,
     meta: Meta,
     parent_dev: u64,
-    parent_ino: crate::platform::FileNumber,
+    parent_ino: u64,
 }
 
 impl CopyJournal {
@@ -1335,7 +1335,7 @@ impl Files {
             // same file under a new spelling, and that is allowed.
             // Where the system numbers no files, the same directory and the same name but for case
             // is the same file.
-            let same_file = if there.ino != crate::platform::FileNumber::ZERO {
+            let same_file = if there.ino != 0 {
                 there.dev == source_meta.dev && there.ino == source_meta.ino
             } else {
                 source.real.parent() == target.real.parent()
@@ -1393,9 +1393,7 @@ impl Files {
             })?;
             // A source without a stable file identity cannot be proved to be this copy.
             // Leave it available at its old name and include it in the returned count.
-            if record.meta.ino == crate::platform::FileNumber::ZERO
-                || record.parent_ino == crate::platform::FileNumber::ZERO
-            {
+            if record.meta.ino == 0 || record.parent_ino == 0 {
                 continue;
             }
             let path = self.parse(&record.path)?;

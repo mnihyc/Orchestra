@@ -5,11 +5,9 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyChanges } from '@/api/acts';
-import type * as AdminApi from '@/api/admin';
-import { storageKey, systemKey, systemQuery } from '@/api/admin';
+import { systemKey, systemQuery } from '@/api/admin';
 import { ApiError, client } from '@/api/client';
 import { AdminModeControl, useAdminMode, useManagementAvailable } from '@/features/access/AdminMode';
-import { FrameReadiness } from '@/shell/FrameReadiness';
 import { PageHeader } from '@/shell/Page';
 import { AdminReachNotice } from '@/features/access/AdminReachNotice';
 import { NoAccess } from '@/features/access/NoAccess';
@@ -17,7 +15,7 @@ import { AllChats } from '@/features/chat/AllChats';
 import { Management } from '@/features/admin/Management';
 import { ResourceNav } from '@/features/resources/ResourceNav';
 import { TraceActor } from '@/features/trace/Requests';
-import type { AdminMode, Chat, Me, StorageStats } from '@/generated/api-types';
+import type { AdminMode, Chat, Me } from '@/generated/api-types';
 import type { ChatListFilter } from '@/api/chats';
 import { i18n, setLocale } from '@/i18n';
 import { TooltipProvider } from '@/ui/Tooltip';
@@ -27,7 +25,6 @@ import { useCapturedAction } from '@/features/workbench/lossActions';
 import { makeGroup } from '@/features/workbench/layout';
 
 const calls = vi.hoisted(() => ({
-  storage: vi.fn<() => Promise<StorageStats>>(),
   read: vi.fn<() => Promise<AdminMode>>(),
   write: vi.fn<(enabled: boolean) => Promise<AdminMode>>(),
   me: vi.fn<() => Promise<Pick<Me, 'is_system_admin'>>>(),
@@ -38,10 +35,6 @@ vi.mock('@/api/adminMode', async (loadOriginal) => ({ ...await loadOriginal<obje
   adminModeQuery: { queryKey: ['admin-mode'], queryFn: () => calls.read() },
   setAdminMode: (enabled: boolean) => calls.write(enabled),
 }));
-vi.mock('@/api/admin', async (loadOriginal) => {
-  const actual = await loadOriginal<typeof AdminApi>();
-  return { ...actual, storageQuery: { ...actual.storageQuery, queryFn: () => calls.storage() } };
-});
 vi.mock('@/api/auth', async (loadOriginal) => ({ ...await loadOriginal<object>(), meQuery: { queryKey: ['me'], queryFn: () => calls.me() } }));
 vi.mock('@tanstack/react-router', async (loadOriginal) => ({ ...await loadOriginal<object>(),
   useRouter: () => ({ invalidate: () => Promise.resolve() }),
@@ -366,37 +359,4 @@ it('retires mode-only readers before repairing the ordinary view after confirmed
   await userEvent.click(screen.getByRole('switch', { name: 'As admin: Off' }));
   expect(await screen.findByText('Fresh administrative overview')).toBeVisible();
   expect(adminRead).toHaveBeenCalledTimes(1);
-});
-
-const storageSample: StorageStats = { blob_count: 817, blob_bytes: 5, pinned_bytes: 2, cache_bytes: 3, disk_free_bytes: 20, top_environments: [] };
-
-function storagePage(ready: boolean) {
-  return <FrameReadiness value={{ ready, pageReady: true, pending: null }}><Management section="storage" search={{}} onSection={vi.fn()} onSearch={vi.fn()} /></FrameReadiness>;
-}
-
-it('opens Storage with its own current answer while the rest of Management is still loading', async () => {
-  state = { available: true, as_admin: true };
-  cache.setQueryData(storageKey, { ...storageSample, blob_count: 714 });
-  let answer!: (value: StorageStats) => void;
-  calls.storage.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
-  const page = draw(storagePage(false));
-  await waitFor(() => expect(calls.storage).toHaveBeenCalledTimes(1));
-  expect(calls.read).not.toHaveBeenCalled();
-  expect(screen.queryByText('714')).toBeNull();
-  act(() => { answer(storageSample); });
-  expect(await screen.findByText('817')).toBeVisible();
-  page.rerender(storagePage(true));
-  await waitFor(() => expect(page.container.querySelector('[data-management-content]')).toHaveTextContent('817'));
-  expect(calls.read).toHaveBeenCalled();
-  expect(calls.storage).toHaveBeenCalledTimes(1);
-});
-
-it('keeps cached storage totals private when the signed-in session is refused', async () => {
-  cache.setQueryData(storageKey, storageSample);
-  calls.storage.mockRejectedValueOnce(new ApiError({ type: 'orch:error:authz.denied', code: 'authz.denied', title: 'Access denied',
-    status: 403, request_id: 'storage-refused', detail: 'Storage needs admin mode.' }, null));
-  draw(storagePage(false));
-  expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('errors.authz.denied'));
-  expect(screen.queryByText('817')).toBeNull();
-  expect(calls.read).not.toHaveBeenCalled();
 });

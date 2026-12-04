@@ -204,7 +204,7 @@ export function Requests({ scope, search, span, onSearch, orgChoices = [] }: { s
     {(history.isError || liveError) && <ErrorState error={history.error} onRetry={() => { setRetry((before) => before + 1); void history.refetch(); }} />}
     <p role="status" className="text-sm text-text-muted">{t(log.paused ? 'usagePerf.paused' : 'usagePerf.live')}</p>
     {rows.length === 0 && (history.isPending ? <SkeletonRows read={history} rows={4} /> : <p className="text-sm text-text-muted">{t('usagePerf.noRequests')}</p>)}
-    <Table virtual label={t('usagePerf.requestsView')} rows={rows} columns={columns} rowKey={(row) => row.id} />
+    <Table label={t('usagePerf.requestsView')} rows={rows} columns={columns} rowKey={(row) => row.id} />
     {history.hasNextPage && <Button size="sm" variant="ghost" disabled={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>{t('usagePerf.older')}</Button>}
   </Section>;
 }

@@ -620,13 +620,6 @@ it('keeps another author’s pending input ordinary while background work runs',
   expect(screen.queryByText(/Waiting for .*background tasks/)).not.toBeInTheDocument();
 });
 
-it('never says Stop held fewer messages than the queue shows held, while the thread\u2019s own count is still on its way', () => {
-  const held = input('held-by-stop', 'Then the tests', '1', { queue_held: true });
-  mount([held], { queue: { held: true, by: ADA, at: '2026-10-01T10:00:00.000Z', held_inputs: 0, revision: 2 } });
-  const line = document.querySelector<HTMLElement>('[data-queue-held]');
-  expect(line).toHaveTextContent(i18n.t('composer.queue.heldByStop', { name: ADA.display_name, count: 1 }));
-});
-
 it('keeps Stop-held background completions separate from ordinary queue resume', () => {
   mount([], { background: backgroundWake({ tasks: [], held_completions: 2 }), queue: { held: false, by: null, at: null, held_inputs: 0, revision: 1 } });
   expect(screen.getByText('2 finished tasks waiting')).toBeVisible();

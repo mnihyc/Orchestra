@@ -338,7 +338,6 @@ async fn forget(ctx: &Ctx, copy: CopyCommand) {
             .dispatcher()
             .issue_stored(StoredCommand {
                 content_transit: false,
-                native_target: command.native_target.clone(),
                 id: Some(command.id),
                 machine: command.machine,
                 kind: command.kind.as_str().to_owned(),
@@ -411,7 +410,6 @@ impl ApplyOwned for Imports {
                 .issue_stored_before(
                     StoredCommand {
                         content_transit: false,
-                        native_target: command.native_target.clone(),
                         id: Some(command.id),
                         machine: command.machine,
                         kind: command.kind.as_str().to_owned(),

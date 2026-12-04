@@ -31,10 +31,6 @@ Type a question and press **Enter** to send it. **Shift+Enter** adds a line. Con
 
 If the list is not set, is empty, or has no entry you can use (the model policy can exclude every entry), the panel shows the reason and has no composer. A link to the setting appears only if you may edit it. Otherwise the explanation stays visible, so that you can ask an administrator of the organization to set up a model that can be used.
 
-Ask models have their own policy list in **Settings → Automation**. At system scope, a person who may edit it can add or remove enabled API models and supported subscription programs and move them up or down. Each entry keeps its exact route, account offering and configuration. At an organization, the list comes from above: an editor can remove entries to narrow it, but cannot add or reorder them; the order from above is retained. Effort and other parameters stay with your personal choice in the chip. Current organization policy and usage caps apply to every turn.
-
-For a subscription, choose an account that both you and the payer can use. You can open the subscription details below the model choice to see reported plan windows. Ask records each program turn against that account. The program can request several reads in one reply. Orch checks each read against your current access and shows its sources in the conversation. If a saved subscription becomes unavailable, the chooser shows the reason and lets you choose another model.
-
 A provider's **Use** entry can allow **Ask**, **Other work**, or both. To share a provider only for questions, open that entry's options and leave only **Ask** selected under **Uses**. Its model and effort restrictions still apply together. Other work includes ordinary threads, summaries and services. The asking person and the configured payer both need an entry that permits Ask; choosing a payer grants no access.
 
 When the list is unset, empty or has no usable entry, including when model policy excludes every entry, the panel shows the reason and has no message composer. A link to the setting appears only when you may edit it. Otherwise, the explanation remains visible so you can ask an organization admin to configure a usable model.
@@ -98,7 +94,7 @@ admin inspection; permitted Export remains available in either state.
 
 In a topic, open **New thread**, or **Change** beneath its starter, then choose **Start read-only questions**. Review the choice of model and the access of the new thread: **Private** or **Use this topic’s default access**. You can include the first question. This program needs no environment and no agent profile.
 
-A permanent question thread keeps its normal timeline, files, saved draft and **Stop** control. Its model chooser shows the saved preference. Choose another allowed model for the next question, or **Default** to reset that preference when the next question is accepted. Each sender's current permissions, model access and usage limits apply.
+A permanent question thread keeps its normal timeline, files, saved draft and **Stop**. Its model chooser shows the saved preference. Choose another API model that is allowed for the next question, or **Default** to reset that preference when the next question is accepted. The permissions, the access to the model and the limits on usage of each sender apply as they stand now.
 
 ## Installation addresses
 

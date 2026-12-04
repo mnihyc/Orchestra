@@ -25,20 +25,20 @@ import type { Item, Turn } from '@/generated/api-types';
 import { revealView } from '@/features/workbench/openView';
 import { RestoreDialog } from '@/features/source/Restore';
 import { restoreTurnActionState } from '@/features/source/words';
-import { useItemProgramFork } from '@/features/thread/ImmediateFork';
+import { useImmediateFork } from '@/features/thread/ImmediateFork';
 import { ChatRefs } from '@/features/timeline/ChatRefs';
 import { HoverActions } from '@/features/timeline/HoverActions';
 import { ItemStorageFacts } from '@/features/timeline/ItemStorageFacts';
 import { useTimelineContext } from '@/features/timeline/context';
 import { ViewRouteContext } from '@/features/workbench/viewOpening';
-import { copyableParts } from '@/lib/content';
+import { isForwarded } from '@/lib/content';
 import { threadViewOf, threadWriter, useThreadPart } from '@/realtime/stores/thread';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { defaultThreadRead, type ThreadReadTarget } from '@/realtime/threadScope';
-import { ContextEntries, ContextMenu } from '@/ui/ContextMenu';
+import { ContextMenu } from '@/ui/ContextMenu';
 import { cx } from '@/ui/cx';
 import { IconButton } from '@/ui/IconButton';
-import { DropdownEntries, Menu, type MenuEntry } from '@/ui/Menu';
+import { Menu, type MenuEntry } from '@/ui/Menu';
 import { copyText } from '@/ui/clipboard';
 import { toast } from '@/ui/Toast';
 
@@ -46,7 +46,7 @@ import { toast } from '@/ui/Toast';
 export function itemText(item: Item): string {
   switch (item.kind) {
     case 'user_message':
-      return copyableParts(item.payload.parts);
+      return item.payload.parts.map((part) => (isForwarded(part) ? part.text : part.type === 'text' ? part.text : part.name)).join('\n');
     case 'agent_message':
       return item.payload.text;
     case 'reasoning':
@@ -202,24 +202,14 @@ export interface ItemFrameProps {
   answerTurn?: Turn;
 }
 
-function ItemMenuEntries({ item, extra, restoreChanges, restore, fork, answerTurn, context = false }: Pick<ItemFrameProps, 'item' | 'extra' | 'restoreChanges' | 'answerTurn'> & {
-  restore: (turn: Turn) => void; fork: (through: number) => void; context?: boolean;
-}) {
-  const entries = useItemEntries(item, extra, restore, fork, restoreChanges, answerTurn);
-  return context ? <ContextEntries entries={entries} /> : <DropdownEntries entries={entries} />;
-}
-
-function ItemRestore({ id, turn, close }: { id: string; turn: Turn; close: () => void }) {
-  const thread = useThreadPart(id, (view) => view.closed === null ? view.thread : null);
-  return thread === null ? null : <RestoreDialog thread={thread} snapshotId={turn.before_snapshot_id} onClose={close} />;
-}
-
 /** Wraps an item so that its menu opens under the right mouse button and from a button at its end. */
-export function ItemFrame({ item, extra = [], label, children, className, messageActions, actionsEnd = false, restoreChanges = false, answerTurn }: ItemFrameProps) {
+export function ItemFrame({ item, extra, label, children, className, messageActions, actionsEnd = false, restoreChanges = false, answerTurn }: ItemFrameProps) {
   const { t } = useTranslation();
   const [restoring, setRestoring] = useState<Turn | null>(null);
   const context = useTimelineContext();
-  const quickFork = useItemProgramFork(context.threadId);
+  const thread = useThreadPart(context.threadId, (view) => view.thread);
+  const quickFork = useImmediateFork(thread);
+  const entries = useItemEntries(item, extra, setRestoring, quickFork.start, restoreChanges, answerTurn);
   const { selection } = context;
   const body = useRef<HTMLDivElement>(null);
   const acts = useRef<HTMLDivElement>(null);
@@ -298,11 +288,8 @@ export function ItemFrame({ item, extra = [], label, children, className, messag
       </div>
     );
   }
-  const menu = { item, extra, restoreChanges, ...(answerTurn === undefined ? {} : { answerTurn }), restore: setRestoring, fork: quickFork.start };
-  const more = <Menu label={label} align="end" entries={extra} content={<ItemMenuEntries {...menu} />}
-    trigger={<IconButton size="sm" label={t('timeline.actions.more')} icon={<Ellipsis aria-hidden />} />} />;
   return (
-    <><ContextMenu content={<ItemMenuEntries {...menu} context />} label={label}>
+    <><ContextMenu entries={entries} label={label}>
       <div
         data-item={item.id}
         className={cx('group/item relative', className, context.lit?.has(item.id) === true && 'rounded-lg bg-accent-subtle ring-2 ring-accent')}
@@ -326,13 +313,13 @@ export function ItemFrame({ item, extra = [], label, children, className, messag
         <div ref={body} data-item-body>{content}</div>
         {item.chat_refs > 0 && <ChatRefs count={item.chat_refs} />}
         {messageActions !== undefined ? <HoverActions owner="person" end={actionsEnd}>{messageActions}
-          {more}
+          <Menu label={label} align="end" entries={entries} trigger={<IconButton size="sm" label={t('timeline.actions.more')} icon={<Ellipsis aria-hidden />} />} />
         </HoverActions> : <div ref={acts} data-item-acts className="absolute top-0 right-0 opacity-0 transition-opacity group-focus-within/item:opacity-100 group-hover/item:opacity-100">
-          {more}
+          <Menu label={label} align="end" entries={entries} trigger={<IconButton size="sm" label={t('timeline.actions.more')} icon={<Ellipsis aria-hidden />} />} />
         </div>}
       </div>
     </ContextMenu>
-    {restoring !== null && <ItemRestore id={context.threadId} turn={restoring} close={() => setRestoring(null)} />}
+    {restoring !== null && thread !== null && <RestoreDialog thread={thread} snapshotId={restoring.before_snapshot_id} onClose={() => setRestoring(null)} />}
     {quickFork.confirmation}</>
   );
 }

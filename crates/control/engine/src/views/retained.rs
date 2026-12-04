@@ -68,7 +68,7 @@ pub(super) async fn project(
 pub(super) async fn group(
     conn: &mut Conn,
     thread: Id,
-    cursor: Cursor,
+    mut cursor: Cursor,
     limit: u32,
     remaining: &mut usize,
     admit_first: bool,
@@ -106,23 +106,11 @@ pub(super) async fn group(
         i64::from(limit) + 1,
     )
     .await?;
-    page_from_ids(conn, thread, cursor, &ids, limit, remaining, admit_first).await
-}
-
-async fn page_from_ids(
-    conn: &mut Conn,
-    thread: Id,
-    mut cursor: Cursor,
-    ids: &[Id],
-    limit: u32,
-    remaining: &mut usize,
-    admit_first: bool,
-) -> Result<Page, ReadError> {
     let mut result = Page {
         inputs: Vec::new(),
         next: Vec::new(),
     };
-    for &id in ids {
+    for id in ids {
         if result.inputs.len() >= usize::try_from(limit).unwrap_or(usize::MAX)
             || (*remaining == 0 && !(admit_first && result.inputs.is_empty()))
         {
@@ -162,7 +150,7 @@ pub(super) struct Window<'a> {
 pub(super) async fn window(
     conn: &mut Conn,
     window: Window<'_>,
-    items: &[orch_api_contract::threads::Item],
+    anchors: Vec<Id>,
     remaining: &mut usize,
 ) -> Result<Page, ReadError> {
     let Window {
@@ -177,54 +165,21 @@ pub(super) async fn window(
         inputs: Vec::new(),
         next: Vec::new(),
     };
-    let anchors: Vec<_> = before_all
-        .then_some((None, None))
+    let anchors = before_all
+        .then_some(None)
         .into_iter()
-        .chain(
-            items
-                .iter()
-                .filter(|item| item.stream == "main")
-                .map(|item| (Some(item.id), Some(item.seq_created))),
-        )
-        .collect();
-    if anchors.is_empty() {
-        return Ok(result);
-    }
-    // Share the usual key page across the visible anchors. A full group gets its own
-    // indexed page on demand, so a wide screen never preloads limit squared keys.
-    let prefix = limit.div_ceil(u32::try_from(anchors.len()).unwrap_or(u32::MAX));
-    let mut lower_bounds: Vec<_> = anchors.iter().map(|(_, seq)| *seq).collect();
-    lower_bounds.sort_unstable();
-    lower_bounds.dedup();
-    let view = projection.viewed_continuation_id;
-    let groups =
-        rows::window_keys(conn, thread, view, at, &lower_bounds, i64::from(prefix) + 1).await?;
-    for (anchor, lower) in anchors {
-        let Some(group) = groups.get(&lower) else {
-            continue;
-        };
-        let admit = admit_first && result.inputs.is_empty();
-        let full;
-        let ids = if prefix < limit
-            && group.ids.len() > usize::try_from(prefix).unwrap_or(usize::MAX)
-            && (*remaining > 0 || admit)
-        {
-            full = rows::group_ids(
-                conn,
-                thread,
-                view,
-                lower,
-                group.upper,
-                None,
-                at,
-                i64::from(limit) + 1,
-            )
-            .await?;
-            &full
-        } else {
-            &group.ids
-        };
-        let page = page_from_ids(
+        .chain(anchors.into_iter().map(Some));
+    for anchor in anchors {
+        if let Some(anchor) = anchor {
+            // Child streams do not own main-conversation authored inputs.
+            if rows::item_seq(conn, thread, projection.viewed_continuation_id, anchor)
+                .await?
+                .is_none()
+            {
+                continue;
+            }
+        }
+        let page = group(
             conn,
             thread,
             Cursor {
@@ -233,10 +188,9 @@ pub(super) async fn window(
                 anchor,
                 after: None,
             },
-            ids,
             limit,
             remaining,
-            admit,
+            admit_first && result.inputs.is_empty(),
         )
         .await?;
         result.inputs.extend(page.inputs);

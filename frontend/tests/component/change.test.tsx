@@ -148,9 +148,7 @@ describe('the end of a job', () => {
     // The safe cause is the status, without a second generic failed-phase heading.
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     const alert = screen.getByRole('alert');
-    // The safe cause goes into the sentence without its own stop: one sentence, one stop.
-    expect(within(alert).getByText(i18n.t('change.failure.verify_failed', { message: i18n.t('ui.error.operationFailed').replace(/[.。]$/u, '') }))).toBeVisible();
-    expect(alert).not.toHaveTextContent('..');
+    expect(within(alert).getByText(i18n.t('change.failure.verify_failed', { message: i18n.t('ui.error.operationFailed') }))).toBeVisible();
     expect(within(alert).getByText('Everything it had made was removed. Main thread is as it was before.')).toBeVisible();
     expect(screen.queryByText(/^It did not work/)).toBeNull();
     expect(alert).not.toHaveTextContent('the tools could not reach it');

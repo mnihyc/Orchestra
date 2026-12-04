@@ -100,10 +100,6 @@ check "no journal and no state were written" bash -c "test ! -e '$STACK/runtime/
 check "nothing was started, stopped, built or pulled" bash -c "! grep -E 'compose (up|stop|down|start|run|build|pull|restart)' '$WORK/docker.log'"
 refuses "it takes no argument" bash -c "cd '$STACK' && env PATH='$WORK/bin:$PATH' ./update.sh doctor now"
 check "its usage block lists doctor" says "./update.sh doctor" bash -c "cd '$STACK' && env PATH='$WORK/bin:$PATH' ./update.sh help"
-for locale in en zh_CN; do
-  help_text=$(LANG="$locale" LC_ALL= LC_MESSAGES= "$STACK/update.sh" help)
-  check "the updater introduces its help first ($locale)" test "${help_text%%$'\n'*}" = "$(sed -n '2s/^# //p' "$STACK/update.sh")"
-done
 
 step "the wait of an update goes through the same code and keeps its version check"
 sed '$d' "$STACK/update.sh" > "$STACK/wait.sh"

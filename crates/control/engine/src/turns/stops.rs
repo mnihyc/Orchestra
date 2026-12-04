@@ -39,7 +39,8 @@ pub(crate) struct Applied {
 }
 
 impl Engine {
-    /// Stops the work a thread is running or preparing when the person presses Stop.
+    /// Stops the turn `turn_id` of a thread for a person who may drive it, or, with none, the start of the
+    /// thread's next turn. See [`Engine::stop_guarded`].
     pub async fn stop_thread(
         &self,
         caller: &Caller,
@@ -52,7 +53,7 @@ impl Engine {
         self.stop_guarded(tx, principal, thread_id, turn_id).await
     }
 
-    /// Stops the current work, accepting a turn last seen by the caller as a hint, in the transaction of
+    /// Stops the turn `turn_id` of a thread, or with none the start that has no turn yet, in the transaction of
     /// the API's action guard: `principal` was loaded in `tx` by that check once the request had come. The
     /// transaction takes no lock on the thread: it checks what it can read, records the Stop, and commits.
     /// The request never waits for the worker's transaction beyond its brief observation window.
@@ -81,28 +82,54 @@ impl Engine {
             Decision::Allowed { .. } => {}
             Decision::Refused(refusal) => return Err(InterruptError::Denied(Box::new(refusal))),
         }
-        // One observation binds the receipt to the work that is current at acceptance.
-        let (target, input_id) = match (thread.current_turn_id, thread.input_id) {
-            (Some(turn), Some(input)) => (Some(turn), input),
-            (None, Some(input)) if thread.state == thread_state::STARTING => (None, input),
-            _ => {
-                // A Stop racing the last turn's end still holds its waiting inputs.
-                let Some(last_seen) = turn_id else {
-                    return Err(InterruptError::NotRunning {
-                        current_turn_id: None,
-                    });
-                };
-                let turn = threads::turn(&mut tx, last_seen)
+        // What is asked for is read here without the row and read again under it when it is carried out: a
+        // Stop that is out of date by then changes nothing.
+        let (target, input_id) = match turn_id {
+            Some(turn_id) => {
+                let turn = threads::turn(&mut tx, turn_id)
                     .await?
                     .filter(|turn| turn.thread_id == thread_id)
                     .ok_or(InterruptError::NotFound)?;
-                let latest = threads::latest_active_turn(&mut tx, thread_id).await?;
-                if latest.as_ref().map(|latest| latest.id) != Some(turn.id) {
+                let owner = threads::segment(&mut tx, turn.segment_id)
+                    .await?
+                    .ok_or(InterruptError::NotFound)?
+                    .continuation_id;
+                if owner != thread.active_continuation_id {
                     return Err(InterruptError::NotRunning {
-                        current_turn_id: None,
+                        current_turn_id: thread.current_turn_id,
                     });
                 }
-                (Some(turn.id), turn.input_id)
+                if !turn.is_active() {
+                    // A Stop of the turn that has just ended, with nothing newer begun, still holds what waits
+                    // and answers that turn as it ended; one of an older turn, or while another runs, changes
+                    // nothing and names the turn that stands.
+                    let current = threads::active_turn(&mut tx, thread_id).await?;
+                    let latest = threads::latest_turn(&mut tx, thread_id).await?;
+                    if current.is_some() || latest.as_ref().map(|latest| latest.id) != Some(turn.id)
+                    {
+                        return Err(InterruptError::NotRunning {
+                            current_turn_id: current.map(|current| current.id),
+                        });
+                    }
+                }
+                (Some(turn_id), turn.input_id)
+            }
+            None => {
+                match (
+                    thread.current_turn_id,
+                    thread.turn_state.as_deref(),
+                    thread.input_id,
+                ) {
+                    (Some(turn), Some(turn_state::STARTING), Some(input)) => (Some(turn), input),
+                    (None, _, Some(input)) if thread.state == thread_state::STARTING => {
+                        (None, input)
+                    }
+                    _ => {
+                        return Err(InterruptError::NotRunning {
+                            current_turn_id: thread.current_turn_id,
+                        });
+                    }
+                }
             }
         };
         let stop = threads::record_stop(
@@ -530,42 +557,8 @@ impl Engine {
         };
         if open {
             self.apply_stops(thread_id).await?;
-            // The program is told at once that the turn is to stop: the rest of the Stop's work (giving up a start's
-            // commands, saying that the Stop is done) takes transactions of its own, which a busy thread or database
-            // can make wait, and the program must not go on working meanwhile.
-            self.interrupt_stopped_turn(thread_id).await?;
         }
         self.drive_stop_work(thread_id).await
-    }
-
-    /// Sends the interrupt of a running turn that a person's Stop has just marked, where it has not been sent: the
-    /// same command the Stop's work sends, so that sending it again there changes nothing.
-    async fn interrupt_stopped_turn(&self, thread_id: Id) -> Result<(), EngineError> {
-        let (turn, machine) = {
-            let mut conn = self.inner.db.acquire().await?;
-            (
-                threads::active_turn(&mut conn, thread_id).await?,
-                self.harness_machine_of(&mut conn, thread_id).await?,
-            )
-        };
-        let (Some(turn), Some(machine)) = (turn, machine) else {
-            return Ok(());
-        };
-        // A start the harness has not taken is given up by the Stop's work instead.
-        if turn.state != turn_state::RUNNING || turn.interrupted_by.is_none() {
-            return Ok(());
-        }
-        if self
-            .inner
-            .commands
-            .status(ids::turn_interrupt(turn.id))
-            .await?
-            .is_none()
-        {
-            self.send_interrupt_best_effort(machine, thread_id, turn.id)
-                .await;
-        }
-        Ok(())
     }
 
     /// The sweep's look at Stops: those the engine has not carried out (a process that stopped between asking

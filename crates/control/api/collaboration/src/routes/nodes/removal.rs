@@ -152,12 +152,12 @@ pub fn mount(registry: &mut Registry) {
 
 /// When what was deleted at `at` is gone for good.
 pub(super) fn purge_at(at: DateTime<Utc>, days: u64) -> DateTime<Utc> {
-    orch_settings::retention::purge_at(at, days)
+    at + Duration::days(i64::try_from(days).unwrap_or(i64::MAX / 86_400))
 }
 
 /// The moment before which a deletion has been purged by `now`.
 pub(super) fn purged_before(now: DateTime<Utc>, days: u64) -> DateTime<Utc> {
-    orch_settings::retention::deleted_before(now, days)
+    now - Duration::days(i64::try_from(days).unwrap_or(i64::MAX / 86_400))
 }
 
 /// The kind of a stored deletion plan.
@@ -253,10 +253,7 @@ async fn prepare_delete_review(
     Ok(DeleteReview {
         node,
         set: set.to_vec(),
-        purge_at: purge_at(
-            ctx.now,
-            orch_settings::retention::deleted_keep_days(conn).await?,
-        ),
+        purge_at: purge_at(ctx.now, ctx.app.config.retention.soft_delete_days),
     })
 }
 
@@ -386,8 +383,8 @@ async fn deleted_list(ctx: Ctx, query: PageQuery, (): ()) -> ApiResult<Page<Dele
             })
         }
     };
+    let days = ctx.app.config.retention.soft_delete_days;
     let mut conn = ctx.app.db.acquire().await?;
-    let days = orch_settings::retention::deleted_keep_days(&mut conn).await?;
     let principal = authorization::principal(&ctx, &mut conn).await?;
     let batch = i64::try_from(limit + 1).unwrap_or(i64::MAX);
     let mut rows = hierarchy::deleted_under(

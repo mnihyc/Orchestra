@@ -244,17 +244,6 @@ pub async fn load(conn: &mut Conn, thread: Id) -> Result<Resolved, EngineError> 
     Ok(resolved)
 }
 
-/// The model patterns a place allows, read alone: the same value as [`load`]'s `models_allowed` (a call-recovery
-/// override changes a thread's model, effort and parameters, never what the place allows).
-pub async fn models_allowed(
-    conn: &mut Conn,
-    place: Id,
-) -> Result<Option<Vec<String>>, EngineError> {
-    let wanted = [def(keys::MODELS_ALLOWED)?];
-    let snapshot = Snapshot::load(conn, Place::Node(place), Wanted::Keys(&wanted)).await?;
-    value(&snapshot, keys::MODELS_ALLOWED)
-}
-
 /// The same current settings for a page, sharing native setting sources while
 /// retaining each thread's existing temporary call-recovery override checks.
 pub async fn load_many(

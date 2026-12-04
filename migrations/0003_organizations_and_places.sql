@@ -7,7 +7,7 @@ CREATE TABLE favorites (
     "position" numeric NOT NULL,
     view jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT favorites_kind_check CHECK ((kind = ANY (ARRAY['org'::text, 'project'::text, 'topic'::text, 'thread'::text, 'document'::text, 'document_container'::text, 'chat'::text, 'tag'::text, 'user'::text, 'group'::text, 'provider'::text, 'agent'::text, 'environment'::text, 'host'::text, 'template'::text, 'mcp_server'::text, 'mount'::text, 'machine'::text, 'skill'::text, 'pool'::text]))),
+    CONSTRAINT favorites_kind_check CHECK ((kind = ANY (ARRAY['org'::text, 'project'::text, 'topic'::text, 'thread'::text, 'document'::text, 'document_container'::text, 'chat'::text, 'tag'::text, 'user'::text, 'group'::text, 'provider'::text, 'agent'::text, 'environment'::text, 'host'::text, 'template'::text, 'mcp_server'::text, 'mount'::text, 'machine'::text, 'skill'::text]))),
     CONSTRAINT favorites_pkey PRIMARY KEY (user_id, kind, id),
     CONSTRAINT favorites_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
@@ -219,7 +219,7 @@ CREATE TABLE recents (
     id uuid NOT NULL,
     visit_count double precision DEFAULT 1 NOT NULL,
     visited_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT recents_kind_check CHECK ((kind = ANY (ARRAY['org'::text, 'project'::text, 'topic'::text, 'thread'::text, 'document'::text, 'document_container'::text, 'chat'::text, 'tag'::text, 'user'::text, 'group'::text, 'provider'::text, 'agent'::text, 'environment'::text, 'host'::text, 'template'::text, 'mcp_server'::text, 'mount'::text, 'machine'::text, 'skill'::text, 'pool'::text]))),
+    CONSTRAINT recents_kind_check CHECK ((kind = ANY (ARRAY['org'::text, 'project'::text, 'topic'::text, 'thread'::text, 'document'::text, 'document_container'::text, 'chat'::text, 'tag'::text, 'user'::text, 'group'::text, 'provider'::text, 'agent'::text, 'environment'::text, 'host'::text, 'template'::text, 'mcp_server'::text, 'mount'::text, 'machine'::text, 'skill'::text]))),
     CONSTRAINT recents_visit_count_check CHECK (((visit_count >= (0)::double precision) AND (visit_count < 'Infinity'::double precision))),
     CONSTRAINT recents_pkey PRIMARY KEY (user_id, kind, id),
     CONSTRAINT recents_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -304,8 +304,6 @@ CREATE TABLE node_roles (
 CREATE UNIQUE INDEX node_roles_active_key ON node_roles USING btree (node_id, subject_kind, subject_id, subject_role, role) NULLS NOT DISTINCT WHERE (removed_at IS NULL);
 CREATE UNIQUE INDEX node_roles_lasting_key ON node_roles USING btree (node_id, subject_kind, subject_id, subject_role) NULLS NOT DISTINCT WHERE (removed_at IS NULL AND expires_at IS NULL);
 
-CREATE INDEX node_roles_viewer_subject_idx ON node_roles (subject_id) WHERE subject_role='viewer' AND removed_at IS NULL;
-
 CREATE INDEX node_roles_ending_idx ON node_roles USING btree (expires_at) WHERE ((removed_at IS NULL) AND (expires_at IS NOT NULL));
 
 CREATE INDEX node_roles_subject_idx ON node_roles USING btree (subject_kind, subject_id) WHERE (removed_at IS NULL);
@@ -366,9 +364,6 @@ CREATE TABLE group_members (
     CONSTRAINT group_members_member_org_id_fkey FOREIGN KEY (member_org_id) REFERENCES nodes(id) ON DELETE CASCADE,
     CONSTRAINT group_members_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
-
--- A viewer-derived membership makes page viewing an input to the holder walk.
-CREATE INDEX group_members_viewer_idx ON group_members (member_node_id) WHERE member_role='viewer';
 
 CREATE INDEX group_members_nested_idx ON group_members USING btree (member_group_id) WHERE (member_group_id IS NOT NULL);
 

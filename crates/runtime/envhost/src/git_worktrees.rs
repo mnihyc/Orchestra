@@ -57,9 +57,9 @@ struct Journal {
     request: Hash,
     generation: i64,
     parent_device: u64,
-    parent_inode: crate::platform::FileNumber,
+    parent_inode: u64,
     stage_device: u64,
-    stage_inode: crate::platform::FileNumber,
+    stage_inode: u64,
     stage: String,
     base: String,
     created: bool,
@@ -125,7 +125,7 @@ struct Temporary {
     directory: platform::Dir,
     name: OsString,
     device: u64,
-    inode: crate::platform::FileNumber,
+    inode: u64,
 }
 impl Drop for Temporary {
     fn drop(&mut self) {

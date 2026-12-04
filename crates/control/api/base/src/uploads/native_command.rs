@@ -60,7 +60,6 @@ where
         .dispatcher()
         .issue_stored_before(
             crate::dispatch::StoredCommand {
-                native_target: command.native_target,
                 content_transit: false,
                 id: Some(id),
                 machine: command.machine,

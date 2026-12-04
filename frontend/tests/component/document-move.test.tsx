@@ -1,6 +1,4 @@
 /** The document Move door keeps native deletion witnesses, folder destinations and one deliberate write. */
-import type { NameSearch } from '@/api/search';
-import { namedPlace, placeNamePage } from './picker-name-fixture';
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -33,11 +31,8 @@ vi.mock('@/api/documentTree', async (original) => ({ ...await original<typeof Tr
   documentDirectoryQuery: (request: Tree.DocumentDirectoryRequest) => ({ queryKey: ['document-move-directory', request.at], queryFn: () => Promise.resolve({ directory: context(request.at), items: [], ancestors: [], feed: 'directory', next_cursor: null }) }),
   documentTreeEntryQuery: (item: { kind: string; id: string }) => ({ queryKey: ['document-move-folder', item], queryFn: () => Promise.resolve({ entries: [], ancestors: [], directory: context({ kind: 'container', id: item.id }) }) }),
 }));
-const folderHit: NameHit = { id: 'target-folder', kind: 'document_container', name: 'Notes', home_path: [], path: [{id:'other-org', kind:'org', name:'Other org', redacted:false}], address: null, avatar: null, archived: false, color: null, custom_color: null, owner: null, recent: true, tag: null, thread_attention: null, username: null };
-vi.mock('@/api/search', async (original) => ({ ...await original<typeof Search>(), pickerNamesQuery: (search: NameSearch) => {
-  const places = [namedPlace('other-org','org','Other org'),folderHit];
-  return placeNamePage(search, places);
-} }));
+const folderHit: NameHit = { id: 'target-folder', kind: 'document_container', name: 'Notes', home_path: [], path: [], address: null, avatar: null, archived: false, color: null, custom_color: null, owner: null, recent: true, tag: null, thread_attention: null, username: null };
+vi.mock('@/api/search', async (original) => ({ ...await original<typeof Search>(), namesQuery: () => ({ queryKey: ['document-move-folder-names'], queryFn: () => Promise.resolve([folderHit]) }) }));
 vi.mock('@/api/documents', async (original) => ({ ...await original<typeof Documents>(), previewMove: () => Promise.resolve({ gaining: [], losing: [], more: 0 }) }));
 const savedTrees = useTreeStore.getState();
 const source = (kind: 'document' | 'container' = 'document'): DocumentTreeListed => ({ entry: { item: { kind, id: 'source' }, parent: { kind: 'node_docs', id: 'source-node' }, node: 'source-node', root: 'source-org', basename: kind === 'document' ? 'Report.md' : 'Research', title: 'Report', owner: 'author', revision: 7, files: 2, versions: 3, deleted_at: null, deletion: null }, standing: { read: true, write: true, manage: true } });

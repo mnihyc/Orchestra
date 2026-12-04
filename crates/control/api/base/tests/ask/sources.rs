@@ -288,7 +288,7 @@ async fn management_with_as_admin_and_only_foreign_provider_use_keeps_a_source_f
     setting(
         &s,
         "ask.models",
-        json!([AskModelIdentity::api(shared, MODEL.into())]),
+        json!([{"provider_id":shared,"model":MODEL}]),
     )
     .await;
     let made = document(
@@ -765,16 +765,13 @@ async fn a_conversation_copied_to_another_org_uses_its_destination_knowledge_pro
         .set_at(
             orch_settings::Target::Node(root),
             "ask.models",
-            json!([AskModelIdentity::api(destination_provider, MODEL.into())]),
+            json!([{"provider_id":destination_provider,"model":MODEL}]),
         )
         .await;
     // A selected source model and payer cannot silently become the new org's configuration.
     sqlx::query("UPDATE threads SET ask_model=$2,ask_payer_id=$3 WHERE node_id=$1")
         .bind(source)
-        .bind(json!(AskModel::from(AskModelIdentity::api(
-            source_provider,
-            MODEL.into()
-        ))))
+        .bind(json!({"provider_id":source_provider,"model":MODEL}))
         .bind(s.ada.id())
         .execute(s.rig.db.pool())
         .await

@@ -35,7 +35,6 @@ async fn the_page_of_a_new_resource_is_its_owners_alone_and_follows_the_defaults
             P::AccessExternal,
             P::ProviderView,
             P::ProviderUse,
-            P::ProviderRelay,
             P::ProviderManage,
             P::ProviderBypass
         ],

@@ -303,8 +303,7 @@ impl Sockets {
         let Some(site) = rows::site(&mut conn, row.environment_id).await? else {
             return Ok((false, false, "environment_stopped", None));
         };
-        if site.stopping
-            || row.environment_id != ticket.environment
+        if row.environment_id != ticket.environment
             || row.env_generation != site.generation
             || row.env_generation != ticket.generation
             || site.machine_id != Some(ticket.machine)
@@ -398,7 +397,7 @@ impl Sockets {
         Ok((view && (!action || control)).then_some(current).flatten())
     }
 
-    async fn input_message<W: super::publication::ReadyWrite>(
+    async fn input_message<W: tokio::io::AsyncWrite + Unpin>(
         app: &App,
         ticket: &Ticket,
         writer: &mut W,
@@ -406,7 +405,6 @@ impl Sockets {
         action: bool,
     ) -> ApiResult<Option<std::io::Result<()>>> {
         let mut epoch = app.realtime.inner.epoch.subscribe();
-        let mut changes = super::publication::WriteWatch::new(epoch.clone(), KEEPER_TICK);
         let viewing = async {
             let mut tick =
                 tokio::time::interval_at(tokio::time::Instant::now() + KEEPER_TICK, KEEPER_TICK);
@@ -427,7 +425,7 @@ impl Sockets {
             _ = app.realtime.inner.stop.cancelled() => Ok(Some(Err(std::io::Error::new(
                 std::io::ErrorKind::Interrupted, "the display relay has stopped")))),
             ended = viewing => ended,
-            written = super::publication::write_message(writer, bytes, app.clock.as_ref(), &mut changes,
+            written = super::publication::write_message(writer, bytes, app.clock.as_ref(),
                 || Self::input_current(app, ticket, action)) => written,
         }
     }
@@ -510,7 +508,7 @@ impl Sockets {
                 _ => "link_lost",
             };
         }
-        let (mut reader, mut writer) = tunnel.into_halves();
+        let (mut reader, mut writer) = tokio::io::split(tunnel);
         let viewer = new_id();
         lock(&self.viewers).insert((ticket.display, viewer), ticket.origin.user());
         let _ = app.engine.displays().used(ticket.display).await;
@@ -544,7 +542,7 @@ impl Sockets {
                                 match Self::input_message(app,ticket,&mut writer,&[1],false).await {
                                     Ok(Some(Ok(())))=>{},
                                     Ok(None)=>{break match Self::gates(app,ticket).await{Ok((false,_,reason,_))=>reason,_=>"link_lost"}},
-                                    _=>break match Self::gates(app,ticket).await {Ok((false,_,reason,_))=>reason,_=>"link_lost"},
+                                    _=>break "link_lost",
                                 }
                             }
                             if filter.push(&header.data).is_err(){break "protocol"}
@@ -563,7 +561,7 @@ impl Sockets {
                                             Err(_)=>{failure=Some("link_lost");break;},
                                         }
                                     },
-                                    _=>{failure=Some(match Self::gates(app,ticket).await {Ok((false,_,reason,_))=>reason,_=>"link_lost"});break;},
+                                    _=>{failure=Some("link_lost");break;},
                                 }
                             }
                             if let Some(reason)=failure{break reason}
@@ -953,7 +951,7 @@ pub(super) fn ticket_input_fixture(app: App, id: Id, token: &str) -> Option<Inpu
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(super) async fn ticket_input_write_fixture<W: super::publication::ReadyWrite>(
+pub(super) async fn ticket_input_write_fixture<W: tokio::io::AsyncWrite + Unpin>(
     app: App,
     id: Id,
     token: &str,

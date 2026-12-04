@@ -114,7 +114,6 @@ fn request(fixture: &Fixture, provider: Id, kind: CommandKind) -> Proof<StoredCo
     };
     Ok(StoredCommand {
         content_transit: false,
-        native_target: None,
         id: Some(new_id()),
         machine: fixture.machine,
         kind: kind.as_str().into(),

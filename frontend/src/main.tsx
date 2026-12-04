@@ -4,12 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { FirstShell } from '@/shell/FirstShell';
 import { applyDeviceAppearance, readDeviceAppearance } from '@/lib/deviceAppearance';
 import { mark } from '@/lib/marks';
-import { loadApplication, preloadLoginWords } from '@/shell/applicationCode';
+import { loadApplication } from '@/shell/applicationCode';
 
 mark('start/script');
 const appearance = readDeviceAppearance();
 applyDeviceAppearance(appearance);
-preloadLoginWords(appearance.locale);
 const cover = document.createElement('div');
 document.body.append(cover);
 createRoot(cover).render(<FirstShell locale={appearance.locale} load={loadApplication} />);

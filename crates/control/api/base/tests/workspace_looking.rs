@@ -889,14 +889,9 @@ async fn git_diff(site: &Site, by: &Who, staged: Option<bool>) -> orch_api_core:
 #[tokio::test]
 async fn the_state_of_the_repository_at_the_root_is_read_by_the_environments_own_git() {
     let site = live_site().await;
-    let status = site
-        .app()
-        .call(EnvironmentGitStatusGet, &[&site.environment])
-        .token(&site.vic.token)
-        .query(&EnvironmentGitStatusGetQuery::default())
-        .send()
-        .await
-        .ok();
+    // An empty value in a query is a value left out, which for a thread's panel is the thread's
+    // directory: the root is named `/`.
+    let status = git_status(&site, &site.vic, Some("/")).await.ok();
     assert!(status.available);
     assert_eq!(status.reason, None);
     assert_eq!(status.branch.as_deref(), Some("main"));
@@ -904,7 +899,13 @@ async fn the_state_of_the_repository_at_the_root_is_read_by_the_environments_own
     assert_eq!(status.changes.len(), 1);
     assert_eq!(status.changes[0].path, "web/a.txt");
     assert_eq!(status.changes[0].worktree, "M");
-    assert_eq!(status.repository_dir.as_deref(), Some(""));
+    // The root may be named in either way.
+    assert!(
+        git_status(&site, &site.ada, Some(""))
+            .await
+            .status
+            .is_success()
+    );
 }
 
 #[tokio::test]

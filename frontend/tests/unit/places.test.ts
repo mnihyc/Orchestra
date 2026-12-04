@@ -8,7 +8,7 @@ import { isPending } from '@/features/settings/org/Members';
 import { destinationsFor } from '@/features/org/Move';
 import { placesOfTree } from '@/features/settings/PlacePicker';
 import { type NodeMenuActions, type NodeMenuContext, nodeMenuEntries } from '@/features/navigation/NodeMenu';
-import { slugOf, tokenOf } from '@/features/navigation/NodeDialogHost';
+import { slugOf, tokenOf } from '@/features/navigation/NodeDialogs';
 import { departmentsOf } from '@/features/navigation/OrgSwitcher';
 import { buildRows, type NavItem } from '@/features/navigation/NodeTree';
 import { type PlaceRef, placeStats, subtreeCounts } from '@/features/navigation/places';

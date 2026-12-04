@@ -1,11 +1,4 @@
 {
-  "relay_request_headers": [
-    "accept",
-    "content-type",
-    "anthropic-version",
-    "anthropic-beta",
-    "openai-beta"
-  ],
   "protocols": {
     "openai-responses": {
       "relay_paths": [
@@ -1187,18 +1180,14 @@
             "unique_by": "/url",
             "collections": [
               {
-                "pointer": "/steps/*/content/*/annotations/*",
+                "pointer": "/steps/*/result/*",
                 "optional": true,
                 "when": {
                   "type": "object",
                   "required": [
-                    "type",
                     "url"
                   ],
                   "properties": {
-                    "type": {
-                      "const": "url_citation"
-                    },
                     "url": {
                       "type": "string"
                     }
@@ -1213,6 +1202,10 @@
                   },
                   "url": {
                     "from_result": "/url"
+                  },
+                  "snippet": {
+                    "from_result": "/snippet",
+                    "optional": true
                   }
                 }
               }

@@ -67,7 +67,6 @@ def main():
         for info, data in other_members:
             if info.name == "deploy/FILE_SETS":
                 generation = int(re.search(r"^generation (\d+)$", data.decode(), re.M)[1])
-                published.append(f"file {other_tag} {generation} {hashlib.sha256(data).hexdigest()} FILE_SETS")
         published += rows_of(other_tag, generation, other_members)
     out = []
     for info, data in members:

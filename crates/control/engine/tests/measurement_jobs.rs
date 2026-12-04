@@ -53,7 +53,6 @@ async fn host_reported_copy_provision_and_count_phases_accept_live_counters_with
             &mut tx,
             &link::NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: command,
                 machine_id: host.machine,
                 kind: "node.mount.measure",
@@ -129,7 +128,7 @@ async fn a_preflight_answers_before_a_count_finishes_and_other_plans_reuse_the_c
         .hold(CommandKind::NodeRuntimeVolumesMeasure);
     let request = serde_json::from_value(json!({"result":"new","history":{"mode":"none"},
         "environment":{"new":{"name":"Counted destination","template_id":template,
-            "host_id":orch_provider_contract::pools::Target::host(target.id),"files":{"mode":"none"},"home":true,"private_views":false}}}))
+            "host_id":target.id,"files":{"mode":"none"},"home":true,"private_views":false}}}))
     .unwrap();
     let caller = Caller::session(world.ada);
     let first = world
@@ -263,7 +262,7 @@ async fn an_incomplete_machine_answer_fails_the_count_and_a_retry_does_not_reuse
         )
     });
     let request = serde_json::from_value(json!({"result":"new","history":{"mode":"none"},
-        "environment":{"new":{"name":"Retry count","template_id":template,"host_id":orch_provider_contract::pools::Target::host(target.id),
+        "environment":{"new":{"name":"Retry count","template_id":template,"host_id":target.id,
             "files":{"mode":"none"},"home":true,"private_views":false}}}))
     .unwrap();
     let caller = Caller::session(world.ada);
@@ -328,7 +327,6 @@ async fn a_directory_count_uses_its_environment_feed_only_for_its_declared_comma
         &mut tx,
         &link::NewCommand {
             content_transit: false,
-            native_target: None,
             id: command,
             machine_id: world.machine_id,
             kind: "fs.data.measure",

@@ -572,7 +572,7 @@ mod tests {
         );
         assert!(descriptor.losses.has_losses());
         let upstream: UpstreamSide = serde_json::from_value(
-            json!({ "base_url": "https://acme.example", "credential": "k-1", "output_tokens": 4096 }),
+            json!({ "base_url": "https://acme.example", "credential": "k-1" }),
         )
         .unwrap();
         assert_eq!(upstream.credential.as_ref().unwrap().expose(), "k-1");

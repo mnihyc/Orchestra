@@ -506,7 +506,7 @@ pub async fn run(services: Services, stop: CancellationToken) -> Result<(), RunE
         master: services.master.clone(),
         surroundings: Surroundings {
             system_name: services.config.system.name.clone(),
-            address_seed: services.config.system.address_seed(),
+            public_url: services.config.system.public_url.clone(),
         },
         retry: services
             .config

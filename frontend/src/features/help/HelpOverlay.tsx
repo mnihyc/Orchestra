@@ -1,20 +1,16 @@
 /** Help is a view, never a second prompt. A paused work subtree retains its forms and drafts. */
-import { Suspense, useLayoutEffect, useRef } from 'react';
+import { Activity, type ReactNode, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { lazyPart } from '@/features/files/lazy';
-import { ContentBoundary } from '@/ui/ContentBoundary';
-import { ScreenLoading } from '@/shell/ScreenLoading';
-import type { HelpContentProps } from '@/features/help/HelpView';
+import { HelpContent } from '@/features/help/HelpView';
 import { useHelpState } from '@/features/help/state';
 import { Button } from '@/ui/Button';
 import { SettingSourceJumpHost } from '@/features/help/SourceJump';
 import { PromptScope, usePrompt } from '@/ui/PromptScope';
 
-import { HelpWork } from './HelpWork';
-
-export { HelpWork };
-
-const HelpContent = lazyPart<HelpContentProps>(() => import('./HelpView').then((module) => ({ default: module.HelpContent })));
+export function HelpWork({ children }: { children: ReactNode }) {
+  const reading = useHelpState((state) => state.overlay);
+  return <Activity mode={reading ? 'hidden' : 'visible'}><div className="contents" data-help-work>{children}</div></Activity>;
+}
 
 export function HelpOverlayHost() {
   const reading = useHelpState((state) => state.overlay);
@@ -45,6 +41,6 @@ function HelpReadingView() {
       <Button ref={back} onClick={() => useHelpState.setState({ overlay: false })}>{t('helpFlow.back')}</Button>
       <Title className="text-lg font-semibold">{t('views.help.title')}</Title>
     </header>
-    <div className="mx-auto min-h-0 w-full max-w-(--container-prose) flex-1"><ContentBoundary><Suspense fallback={<ScreenLoading />}><HelpContent /></Suspense></ContentBoundary></div>
+    <div className="mx-auto min-h-0 w-full max-w-(--container-prose) flex-1"><HelpContent /></div>
   </main></PromptScope>;
 }

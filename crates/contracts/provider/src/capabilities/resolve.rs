@@ -261,15 +261,6 @@ fn candidate<'a>(
     {
         return Err(refused("executor_not_installed"));
     }
-    if let Some(required) = &route.execution
-        && !route
-            .executor
-            .as_ref()
-            .and_then(|executor| context.executor_support.get(executor))
-            .is_some_and(|support| support.iter().any(|codec| codec.satisfies(required)))
-    {
-        return Err(refused("execution_codec_unavailable"));
-    }
     let backend = if route.uses_backend {
         Some(
             context
@@ -580,47 +571,31 @@ fn fallback_views(
                 let crate::calls::Step::Failover { candidate } = step else {
                     return None;
                 };
-                let (provider_id, offering_id, pool_kind) = match &candidate.target {
-                    crate::pools::Target::Single {
-                        resource: crate::pools::Leaf::Model { backend },
-                    } => {
-                        let reference = backend.offering.as_ref()?;
-                        (
-                            Some(reference.provider),
-                            Some(reference.offering.as_str()),
-                            None,
-                        )
-                    }
-                    crate::pools::Target::Single {
-                        resource: crate::pools::Leaf::Provider { id },
-                    } => (
-                        Some(*id),
-                        current.map(|reference| reference.offering.as_str()),
-                        None,
-                    ),
-                    crate::pools::Target::Pool { kind, .. } => (None, None, Some(*kind)),
-                    _ => return None,
-                };
-                let state = provider_id
-                    .and_then(|provider| context.availability.get(&provider))
-                    .and_then(|offerings| offering_id.and_then(|id| offerings.get(id)));
+                let reference = candidate
+                    .route
+                    .as_ref()
+                    .and_then(|route| route.offering.as_ref());
+                let offering_id = reference.map_or(candidate.model.as_str(), |reference| {
+                    reference.offering.as_str()
+                });
+                let state = context
+                    .availability
+                    .get(&candidate.provider_id)
+                    .and_then(|offerings| offerings.get(offering_id));
                 Some(FallbackView {
                     rule_id: rule.id.clone(),
                     scope: policy.scope.clone(),
                     when: rule.when.kind.clone().unwrap_or_else(|| "any".into()),
-                    pool_kind,
                     provider: state
                         .filter(|state| state.show_provider)
-                        .and_then(|_| {
-                            provider_id.and_then(|provider| declarations.providers.get(&provider))
-                        })
+                        .and_then(|_| declarations.providers.get(&candidate.provider_id))
                         .map(|provider| ProviderView {
-                            id: provider_id.unwrap_or_default(),
+                            id: candidate.provider_id,
                             title: provider.title.clone(),
                         }),
                     offering: state
                         .filter(|state| state.show_offering)
-                        .and_then(|_| offering_id.map(str::to_owned)),
+                        .map(|_| offering_id.into()),
                 })
             })
         })
@@ -724,7 +699,6 @@ fn resolve_with(
                             id: route_id.clone(),
                             kind: selected.route.kind.clone(),
                             executor: selected.route.executor.clone(),
-                            execution: selected.route.execution.clone(),
                             offering: selected.reference.clone(),
                             backend: selected.backend,
                             orch_tool: selected.route.orch_tool.clone(),

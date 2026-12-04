@@ -149,22 +149,6 @@ async fn load_place(conn: &mut Conn, place: Place) -> Result<PlaceFacts, Error> 
                 environment: None,
             }
         }
-        Place::Pool(id) => {
-            let row: Option<(Id, Json, i64)> = sqlx::query_as(
-                "SELECT home_id,definition->'config',revision FROM pools WHERE id=$1 AND deleted_at IS NULL"
-            ).bind(id).fetch_optional(&mut *conn).await.map_err(orch_db::DbError::from)?;
-            let (home, values, revision) = row.ok_or(Error::NotFound)?;
-            PlaceFacts {
-                scope: Scope::Pool,
-                chain: chain_to(conn, home).await?,
-                own: Some(OwnValues {
-                    scope: Scope::Pool,
-                    values,
-                    revision,
-                }),
-                environment: None,
-            }
-        }
         Place::Host(id) => {
             let row: Option<(Option<i64>, i64)> =
                 sqlx::query_as("SELECT cleanup_keep_days,revision FROM hosts WHERE id=$1")

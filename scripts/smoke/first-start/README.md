@@ -10,5 +10,3 @@ realtime socket held idle, a body of 8 MiB, the link's upgrade, each advertised 
 enrolling once there is an administrator; `update.sh doctor` from the host, which passes on the ready stack, says which
 address the edge check used and where it came from, changes nothing, and fails naming the services that were stopped; and
 that a second first start is refused.
-
-The server and PostgreSQL use separate host directories outside the deployment. The scenario checks PostgreSQL initialization, an API write visible to the web edge and a repeat update against those paths.

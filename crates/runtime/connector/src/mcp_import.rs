@@ -58,9 +58,7 @@ fn scope_of(word: &str) -> Result<McpScope, CommandError> {
 pub(crate) fn in_workspace(mut found: McpFound, root: &Path) -> Option<McpFound> {
     if found.scope == McpScope::Directory {
         let directory = Path::new(found.directory.as_deref()?);
-        // A rooted path without a drive (`\workspace` on Windows) is not absolute there, and it is
-        // no workspace-relative name either: it is compared with the root like an absolute one.
-        let relative = if directory.has_root() {
+        let relative = if directory.is_absolute() {
             directory.strip_prefix(root).ok()?
         } else {
             directory

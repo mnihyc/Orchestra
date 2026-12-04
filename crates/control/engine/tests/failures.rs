@@ -137,8 +137,6 @@ async fn an_unexpected_session_exit_fails_the_running_turn_and_retains_its_reaso
             thread,
             orch_link_contract::events::Event::SessionLost(
                 orch_link_contract::events::SessionLost {
-                    expected: false,
-                    opening_id: world.opening_of(thread).await,
                     uncertain: false,
                     reason: reason.into(),
                 },
@@ -215,8 +213,6 @@ async fn a_session_lost_before_the_turn_begins_keeps_its_input_for_retry() {
             thread,
             orch_link_contract::events::Event::SessionLost(
                 orch_link_contract::events::SessionLost {
-                    expected: false,
-                    opening_id: world.opening_of(thread).await,
                     uncertain: false,
                     reason: "the session exited".into(),
                 },
@@ -671,7 +667,7 @@ async fn an_unissued_start_past_its_engine_deadline_is_cancelled_without_adoptio
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_stopped_start_that_was_admitted_but_never_sent_stays_stopped_across_a_restart() {
+async fn stopping_an_admitted_but_unissued_start_cancels_it_before_recovery() {
     let world = World::new().await;
     let reject = Arc::new(AtomicBool::new(true));
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -717,28 +713,7 @@ async fn a_stopped_start_that_was_admitted_but_never_sent_stays_stopped_across_a
         .await
         .unwrap();
     world.wait_turn(old, "interrupted").await;
-    // Read as soon as the input leaves its stopped start, before anything could take it up again.
-    common::eventually("the input to leave the start that was stopped", || async {
-        world
-            .scalar::<Option<Id>>(
-                "SELECT turn_id FROM thread_inputs WHERE id=$1",
-                submitted.input.id,
-            )
-            .await
-            != Some(old)
-    })
-    .await;
-    let (input_state, input_held): (String, bool) =
-        sqlx::query_as("SELECT state, queue_held FROM thread_inputs WHERE id=$1")
-            .bind(submitted.input.id)
-            .fetch_one(world.pool.pool())
-            .await
-            .unwrap();
-    assert_eq!(
-        (input_state.as_str(), input_held),
-        ("pending", true),
-        "the stopped input waits under the Stop's hold"
-    );
+    world.wait_input(submitted.input.id, "pending").await;
     let state: String = sqlx::query_scalar("SELECT state FROM commands WHERE id=$1")
         .bind(old_command)
         .fetch_one(world.pool.pool())
@@ -757,26 +732,16 @@ async fn a_stopped_start_that_was_admitted_but_never_sent_stays_stopped_across_a
             })
         })
         .await;
-    // Neither the restart's recovery nor the queue starts the stopped input again.
-    meanwhile(Duration::from_millis(300)).await;
     let queue = world.sync(thread).await.thread.queue;
-    assert!(queue.held, "the Stop's hold outlives the restart");
-    assert_eq!(queue.held_inputs, 1);
-    assert_eq!(world.commands.issued_of("turn.start"), 0);
-    assert_eq!(
-        world
-            .count(
-                "SELECT count(*) FROM turns WHERE input_id=$1",
-                submitted.input.id
-            )
-            .await,
-        1
-    );
-    world
-        .engine()
-        .resume_queue(&caller, thread, queue.revision)
-        .await
-        .unwrap();
+    assert!(!queue.held, "Stop held no pending input at admission");
+    let input_held: bool = world
+        .scalar(
+            "SELECT queue_held FROM thread_inputs WHERE id=$1",
+            submitted.input.id,
+        )
+        .await;
+    assert!(!input_held, "the delivering input remains eligible");
+    // The original unheld input resumes automatically, including after restart.
     let next = world.turn_start(thread, 0).await;
     assert_ne!(next.turn_id, old);
     assert!(next.text.contains("Original work"), "{}", next.text);
@@ -794,7 +759,7 @@ async fn a_stopped_start_that_was_admitted_but_never_sent_stays_stopped_across_a
             Some(world.ada),
             serde_json::json!([{"type":"text","text":"Original work"}]),
         ),
-        "Resume runs the accepted input with its author"
+        "automatic recovery preserves the accepted input and its author"
     );
     let issued = world.commands.issued_commands("turn.start");
     assert_eq!(issued.len(), 1, "only the replacement start is issued");
@@ -828,8 +793,6 @@ async fn an_idle_session_exit_still_leaves_its_reason_in_the_conversation() {
             thread,
             orch_link_contract::events::Event::SessionLost(
                 orch_link_contract::events::SessionLost {
-                    expected: false,
-                    opening_id: world.opening_of(thread).await,
                     uncertain: false,
                     reason: "idle server exited unexpectedly".into(),
                 },

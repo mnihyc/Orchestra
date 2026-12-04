@@ -1,6 +1,6 @@
 /** Status observes shown views' facts; drawing chrome cannot open hidden data readers. */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useChangeHost } from '@/features/change/target';
 import { ChangeHost } from '@/features/change/ChangeHost';
@@ -15,8 +15,6 @@ import type * as Usage from '@/api/usage';
 import type * as Workspace from '@/api/workspace';
 import type * as Terminals from '@/api/terminals';
 import { ThreadStatusParts } from '@/features/workbench/StatusParts';
-import { StatusPlace } from '@/features/status-items/StatusPlace';
-import * as statusValues from '@/features/status-items/useValues';
 import { useWorkbench } from '@/features/workbench/store';
 import { makeGroup } from '@/features/workbench/layout';
 import { contentThreadRead } from '@/realtime/threadScope';
@@ -30,21 +28,6 @@ import { World } from '../doubles/world';
 import { placeEnvironment } from '../unit/start-fixtures';
 import { choiceCap } from '../unit/resource-facts-fixtures';
 import { show } from './support';
-
-it('builds status choices on demand and leaves an empty status place without thread data readers', async () => {
-  useWorkbench.setState({ statusItems: [] });
-  const values = vi.spyOn(statusValues, 'useStatusValues');
-  const words = vi.spyOn(i18n, 't');
-  try {
-    show(<StatusPlace threadId={ACME.mainThread} place="header"><span>Thread heading</span></StatusPlace>);
-    expect(screen.getByText('Thread heading')).toBeVisible();
-    expect(values).not.toHaveBeenCalled();
-    expect(words.mock.calls.some(([key]) => key === 'statusItems.customize')).toBe(false);
-    fireEvent.contextMenu(screen.getByText('Thread heading'));
-    expect(await screen.findByRole('menuitem', { name: i18n.t('statusItems.customize') })).toBeVisible();
-    expect(values).not.toHaveBeenCalled();
-  } finally { values.mockRestore(); words.mockRestore(); }
-});
 
 const calls = vi.hoisted(() => ({ read: vi.fn((): Promise<never> => Promise.reject(new Error('A closed panel must not read'))),
   places: vi.fn<() => Promise<Place[]>>().mockResolvedValue([]), plan: vi.fn<typeof Forks.planFork>().mockRejectedValue(new Error('The controlled plan was refused')) }));

@@ -1,5 +1,4 @@
-//! The same effective Inbox retention and cutoff serve cleanup and its own-reader facts; the system's windows for
-//! what was deleted and for stored content nothing names serve every reader of them.
+//! The same effective Inbox retention and cutoff serve cleanup and its own-reader facts.
 use crate::{Error, Place};
 use chrono::{DateTime, Duration, Utc};
 use orch_db::{Conn, DbError};
@@ -41,54 +40,4 @@ pub async fn inbox(conn: &mut Conn, now: DateTime<Utc>) -> Result<InboxPolicy, E
         expires_before,
         configured,
     })
-}
-
-/// For how many days what was deleted can be brought back before the purge takes it, as the system sets it.
-pub async fn deleted_keep_days(conn: &mut Conn) -> Result<u64, DbError> {
-    system_amount(conn, keys::RETENTION_DELETED_KEEP_DAYS).await
-}
-
-/// For how many hours stored content that nothing names is kept before it is collected, as the system sets it.
-pub async fn blob_grace_hours(conn: &mut Conn) -> Result<u64, DbError> {
-    system_amount(conn, keys::RETENTION_BLOB_GRACE_HOURS).await
-}
-
-/// A whole amount the system sets, with the catalogue's default where it sets none.
-async fn system_amount(conn: &mut Conn, key: &'static str) -> Result<u64, DbError> {
-    let value = orch_db::queries::settings::row(conn, None, key)
-        .await?
-        .map(|row| row.value)
-        .or_else(|| registry::get(key)?.default_value());
-    value
-        .and_then(|value| value.as_u64())
-        .ok_or_else(|| DbError::Rule {
-            constraint: key.into(),
-        })
-}
-
-/// End of the restoration window, including windows longer than a representable date.
-pub fn purge_at(at: DateTime<Utc>, days: u64) -> DateTime<Utc> {
-    i64::try_from(days)
-        .ok()
-        .and_then(Duration::try_days)
-        .and_then(|span| at.checked_add_signed(span))
-        .unwrap_or(DateTime::<Utc>::MAX_UTC)
-}
-
-/// Oldest restorable deletion for this window.
-pub fn deleted_before(at: DateTime<Utc>, days: u64) -> DateTime<Utc> {
-    i64::try_from(days)
-        .ok()
-        .and_then(Duration::try_days)
-        .and_then(|span| at.checked_sub_signed(span))
-        .unwrap_or(DateTime::<Utc>::MIN_UTC)
-}
-
-/// Oldest time still within the grace for unreferenced content.
-pub fn unreferenced_before(at: DateTime<Utc>, hours: u64) -> DateTime<Utc> {
-    i64::try_from(hours)
-        .ok()
-        .and_then(Duration::try_hours)
-        .and_then(|span| at.checked_sub_signed(span))
-        .unwrap_or(DateTime::<Utc>::MIN_UTC)
 }

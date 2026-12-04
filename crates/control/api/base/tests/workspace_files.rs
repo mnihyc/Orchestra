@@ -199,7 +199,6 @@ async fn cancelled_upload(controller_failed: bool) {
                 environment_id: site.environment,
             },
             &[orch_link::streams::DeliveredEvent {
-                native_opening_id: None,
                 seq: 1,
                 at: orch_types::Time::new(site.world.now()),
                 kind: "job.progress".into(),
@@ -1875,21 +1874,6 @@ async fn what_was_read_before_can_be_read_again_while_the_machine_is_away_and_wh
     assert_eq!(missing.reason, Some(FetchUnavailable::NotFound));
 }
 
-#[tokio::test]
-async fn reopening_an_unchanged_relayed_file_reads_its_bytes_without_an_api_copy() {
-    let site = relayed_site().await;
-    let path = "web/README.md";
-    let first = ask::fetch(&site, &site.ada, path, Some(5)).await.ok();
-    let hash = first.hash.unwrap();
-    let app = &site.app().app;
-    assert!(!app.blobs.store().exists(&hash).await.unwrap());
-    let reopened = ask::fetch(&site, &site.ada, path, Some(5)).await.ok();
-    assert_eq!(reopened.hash, Some(hash));
-    let read = ask::content(&site, &site.ada, path, &hash, None, false).await;
-    assert_eq!(read.status, StatusCode::OK);
-    assert_eq!(read.raw.as_ref(), b"# Web\n");
-}
-
 // ---------------------------------------------------------------- writing
 
 #[tokio::test]
@@ -2991,9 +2975,6 @@ async fn kept_machine_file_bytes_do_not_turn_into_roots_data_by_a_relative_alias
     use orch_access_contract::permissions::FileReach;
     use orch_db::queries::storage;
     let site = Site::new().await;
-    site.world
-        .set("storage.relay_transfers", json!(false))
-        .await;
     let bytes = bytes::Bytes::from_static(b"outside content kept by an explicit machine read");
     let blob = site.app().app.blobs.put_bytes(bytes).await.unwrap();
     {
@@ -3020,37 +3001,29 @@ async fn kept_machine_file_bytes_do_not_turn_into_roots_data_by_a_relative_alias
         .unwrap();
     }
     let blob = blob.into_meta();
-    let refused = tokio::time::timeout(
-        workspace::PATIENCE,
-        ask::content(
-            &site,
-            &site.vic,
-            "web/outside-link.txt",
-            &blob.hash,
-            None,
-            false,
-        ),
+    let refused = ask::content(
+        &site,
+        &site.vic,
+        "web/outside-link.txt",
+        &blob.hash,
+        None,
+        false,
     )
-    .await
-    .expect("the cached access refusal should not wait for a machine");
+    .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     assert_eq!(
         serde_json::from_slice::<Json>(&refused.raw).unwrap()["code"],
         "files.reach_denied"
     );
-    let own = tokio::time::timeout(
-        workspace::PATIENCE,
-        ask::content(
-            &site,
-            &site.ada,
-            "web/outside-link.txt",
-            &blob.hash,
-            None,
-            true,
-        ),
+    let own = ask::content(
+        &site,
+        &site.ada,
+        "web/outside-link.txt",
+        &blob.hash,
+        None,
+        true,
     )
-    .await
-    .expect("the authorized cached read should not wait for a machine");
+    .await;
     assert_eq!(own.status, StatusCode::OK);
     assert_eq!(
         own.raw.as_ref(),
