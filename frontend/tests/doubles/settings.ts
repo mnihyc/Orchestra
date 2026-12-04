@@ -1,4 +1,3 @@
-import { channelPage, pageOf } from './collection.ts';
 /** What the fake API says of a person's own settings: their password, second step, sessions, tokens and the state the interface keeps; and of an org's settings, the settings of a node, channels and destinations.
  *
  * It keeps to what the real API promises of these requests, as far as a screen can tell: the same
@@ -62,7 +61,7 @@ const REGISTRY: readonly Key[] = [
   key('switch.batch_threads', 'Threads per batch', 'Threads in one reviewed switch batch.', 'switching', 'policy', ['system'], {type:'integer',minimum:1}, 200, 'replace', {unit:'raw',zero:null}, 500),
   key('cleanup.unused_keep_days', 'Clean unused caches', 'Remove unused images and tool versions after this many days. Zero switches automatic cleanup off.', 'retention', 'policy', ['system', 'host'], {type:'integer',minimum:0,'x-unit':'days'}, 7, 'replace', {unit:'days',zero:'off'}, 14),
   key('cleanup.release_keep_count', 'Keep unused releases', 'Unused releases kept in addition to current and previous. Zero switches pruning off and keeps all.', 'retention', 'policy', ['system'], {type:'integer',minimum:0}, 3, 'replace', {unit:'raw',zero:'off'}, 5),
-  ...SETTINGS_REGISTRY.filter((def) => def.key.startsWith('calls.') || def.key.startsWith('agents.') && def.key.endsWith('_backend') || def.key === 'sharing.agent_messages' || def.key === 'env.host_id' || def.key === 'org.terms' || def.key === 'collab.attribution' || def.key === 'thread.side_max' || def.key === 'summary.targets' || ['composer.paste_inline_context_share', 'thread.plan_first', 'thread.silent_after_secs', 'thread.plan_answered_by', 'orch_tools.owner_reads', 'threads.opening_items'].includes(def.key)).map((def): Key => {
+  ...SETTINGS_REGISTRY.filter((def) => def.key.startsWith('calls.') || def.key.startsWith('agents.') && def.key.endsWith('_backend') || def.key === 'sharing.agent_messages' || def.key === 'sharing.on_link' || def.key === 'env.host_id' || def.key === 'org.terms' || def.key === 'collab.attribution' || def.key === 'thread.side_max' || def.key === 'summary.targets' || ['composer.paste_inline_context_share', 'thread.plan_first', 'thread.silent_after_secs', 'thread.plan_answered_by', 'orch_tools.owner_reads', 'threads.opening_items'].includes(def.key)).map((def): Key => {
     if (typeof def.group !== 'string') throw new Error('A served policy has its declared settings group');
     return { def: { ...def, group: def.group, ...(def.key === 'calls.repeat_limit' ? { display: { unit: 'raw', zero: 'off' } as const } : {}) }, at: def.scopes };
   }),
@@ -196,7 +195,7 @@ export const AUTHENTICATOR_CODE = '135790';
 const AUTHENTICATOR_SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 
 /** The keys the interface may keep for a person: the nine the server admits. */
-const STATE_KEYS = ['help', 'layouts', 'viewers', 'timeline', 'interface', 'sidebar', 'project_views', 'keys', 'reactions', 'picker_recents', 'inbox', 'thread_setup'] as const;
+const STATE_KEYS = ['help', 'layouts', 'viewers', 'timeline', 'interface', 'sidebar', 'project_views', 'keys', 'reactions', 'inbox', 'thread_setup'] as const;
 
 /** A person's keys in the shape the server keeps them: the switch, and for each action its keys as text or none. */
 function keysFault(body: Record<string, unknown>): string | null {
@@ -1160,17 +1159,6 @@ export class Settings implements Part {
 
   // ---------------------------------------------------------------- what the interface keeps
 
-  /** Picker history belongs to the same account state as its other portable preferences. */
-  pickerRecentsOf(person:Person):{count:number;choices:Record<string,string[]>} {
-    const count=Number(SETTINGS_REGISTRY.find((def)=>def.key==='ui.picker_recent_count')?.default??5);
-    const raw=this.stateOf(person).picker_recents;
-    const choices=raw!==null&&typeof raw==='object'&&!Array.isArray(raw)?Object.fromEntries(Object.entries(raw).flatMap(([kind,keys])=>{
-      const kept=Array.isArray(keys)?keys.filter((key):key is string=>typeof key==='string').slice(0,count):[];
-      return kept.length===0?[]:[[kind,kept]];
-    })):{};
-    return {count,choices};
-  }
-
   /** The caller's one portable-state record, shared by parts which add a personal key. */
   stateOf(person: Person): Record<string, unknown> {
     let held = this.state.get(person.me.username);
@@ -1251,7 +1239,7 @@ export class Settings implements Part {
       case 'POST /me/email-code/disable':
         return this.mailCodeDisable(person, body);
       case 'GET /me/sessions':
-        return { status: 200, body: pageOf(this.sessionsOf(person), _query, (row) => row.user_agent + ' ' + (row.ip ?? '')) };
+        return { status: 200, body: this.sessionsOf(person) };
       case 'DELETE /me/sessions': {
         const kept = this.sessionsOf(person).filter((session) => session.current);
         this.world.revokeBrowserSessions(person);
@@ -1259,22 +1247,11 @@ export class Settings implements Part {
         return { status: 200, body: kept };
       }
       case 'GET /me/tokens':
-        return { status: 200, body: pageOf(this.tokensOf(person).map((held) => held.info), _query, (row) => row.name) };
+        return { status: 200, body: this.tokensOf(person).map((held) => held.info) };
       case 'GET /me/token-operations':
         return { status: 200, body: structuredClone(TOKEN_OPERATIONS) };
       case 'POST /me/tokens':
         return this.makeToken(person, body, actKey);
-      case 'GET /me/picker-recents':
-        return {status:200,body:this.pickerRecentsOf(person)};
-      case 'POST /me/picker-recents': {
-        const kind=asText(body.kind), key=asText(body.key);
-        if(kind===''||key.trim()==='')this.invalid('key','is empty');
-        const before=this.pickerRecentsOf(person);
-        if(before.count===0)return {status:200,body:{count:0,remembered:false}};
-        this.stateOf(person).picker_recents={...before.choices,[kind]:[...new Set([key,...before.choices[kind]??[]])].slice(0,before.count)};
-        this.world.users.tell(person.me.username,{what:'state',key:'picker_recents'});
-        return {status:200,body:{count:before.count,remembered:true}};
-      }
       case 'GET /me/state':
         return { status: 200, body: this.stateOf(person) };
       case 'GET /me/model-recents': {
@@ -1314,10 +1291,7 @@ export class Settings implements Part {
     }
     if ((found = /^GET \/orgs\/([^/]+)\/service-accounts$/.exec(route))) {
       this.world.places.need(person, found[1] ?? '', 'members.manage');
-      const accounts = (this.accounts.get(found[1] ?? '') ?? [])
-        .map((entry) => ({ ...entry, token_count: (this.accountTokens.get(entry.user.id) ?? []).length }))
-        .sort((one, other) => one.user.display_name.localeCompare(other.user.display_name) || one.user.id.localeCompare(other.user.id));
-      return { status: 200, body: pageOf(accounts, _query, (entry) => entry.user.display_name) };
+      return { status: 200, body: (this.accounts.get(found[1] ?? '') ?? []).map((entry) => ({ ...entry, token_count: (this.accountTokens.get(entry.user.id) ?? []).length })) };
     }
     if ((found = /^POST \/orgs\/([^/]+)\/service-accounts$/.exec(route))) {
       const orgId = found[1] ?? '';
@@ -1345,8 +1319,7 @@ export class Settings implements Part {
       const { account, orgId } = this.accountOf(found[2] ?? '');
       this.world.places.need(person, orgId, 'members.manage');
       const held = this.accountTokens.get(account.user.id) ?? [];
-      if (found[1] === 'GET') return { status: 200, body: pageOf(held.map((entry) => entry.info)
-        .sort((one, other) => other.created_at.localeCompare(one.created_at) || other.id.localeCompare(one.id)), _query, (entry) => entry.name) };
+      if (found[1] === 'GET') return { status: 200, body: held.map((entry) => entry.info) };
       const identity = actKey === undefined ? null : `${person.me.id}:service:${account.user.id}:${actKey}`;
       const asked = JSON.stringify({ name: body.name, rules: body.rules, scopes: body.scopes, node_id: body.node_id, expires_at: body.expires_at });
       const replay = identity === null ? undefined : this.mintedTokens.get(identity);
@@ -1375,7 +1348,7 @@ export class Settings implements Part {
       const orgId = _query.get('org_id');
       if (orgId === null) return null;
       this.mayManageChannels(person, orgId);
-      return { status: 200, body: channelPage(this.channels.get(orgId) ?? [], _query) };
+      return { status: 200, body: this.channels.get(orgId) ?? [] };
     }
     if ((found = /^POST \/orgs\/([^/]+)\/notification-channels$/.exec(route))) {
       const orgId = found[1] ?? '';
@@ -1421,7 +1394,7 @@ export class Settings implements Part {
     }
     if ((found = /^GET \/nodes\/([^/]+)\/destinations$/.exec(route))) {
       this.world.places.node(person, found[1] ?? '');
-      return { status: 200, body: pageOf(this.destinations.get(found[1] ?? '') ?? [], _query, (row) => row.name + ' ' + row.channel) };
+      return { status: 200, body: this.destinations.get(found[1] ?? '') ?? [] };
     }
     if ((found = /^POST \/nodes\/([^/]+)\/destinations$/.exec(route))) {
       const nodeId = found[1] ?? '';

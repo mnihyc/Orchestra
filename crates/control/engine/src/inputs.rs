@@ -2052,6 +2052,9 @@ impl Engine {
         if operands.and_then(|prepared| prepared.replayed).is_some() {
             return Err(orch_db::DbError::Retry.into());
         }
+        if made.trigger == InputTrigger::Person {
+            self.release_background_wakes(unit, thread_id).await?;
+        }
         let thread = threads::thread(unit.conn, thread_id)
             .await?
             .ok_or(InputError::NotFound)?;

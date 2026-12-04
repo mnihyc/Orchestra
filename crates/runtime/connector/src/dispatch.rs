@@ -495,44 +495,7 @@ impl CommandHandler for Dispatcher {
                     ));
                 }
                 let confirmation = native.confirmation;
-                let interface_timeout = native.interface_timeout_secs;
                 let request = native.request;
-                if let MachineProgramsCommand::CheckHarness { kind, path } = &request {
-                    let Some((discovery, publisher)) = &self.local_harnesses else {
-                        return Err(CommandError::new(
-                            ErrorCode::Unsupported,
-                            "this connector cannot inspect local harnesses",
-                        ));
-                    };
-                    let selected = self.policy.policy().and_then(|policy| {
-                        policy.harness(kind).map(|selected| selected.path.clone())
-                    });
-                    if !selected
-                        .as_deref()
-                        .is_some_and(|selected| discovery.matches_selected_path(selected, path))
-                    {
-                        return Err(CommandError::new(
-                            ErrorCode::Conflict,
-                            "the harness selection changed; refresh the machine and try again",
-                        ));
-                    }
-                    let Some(secs) = interface_timeout else {
-                        return Err(CommandError::new(
-                            ErrorCode::Unsupported,
-                            "the program check has no deadline",
-                        ));
-                    };
-                    discovery
-                        .check(
-                            kind,
-                            path,
-                            self.clock.time(),
-                            std::time::Duration::from_secs(u64::from(secs)),
-                        )
-                        .await;
-                    let facts = self.report_local_programs(publisher.as_ref()).await;
-                    return Ok(CommandResult::MachinePrograms(facts));
-                }
                 let harness = match &request {
                     MachineProgramsCommand::ConfirmHarness { kind, path } => {
                         Some((kind.as_str(), path.as_str(), true))
@@ -664,20 +627,6 @@ impl CommandHandler for Dispatcher {
         }
         let gated = self.policy.gate(command)?;
         let role = self.role_for(&gated.command)?;
-        // A clone's native watchdog follows received data. Its admission deadline still
-        // applies before acceptance, and cancellation drops the owned Git process group.
-        if kind == CommandKind::GitPrepare {
-            let cancel = context.cancel.clone();
-            let call = Call {
-                work_deadline: None,
-                context,
-                clamps: gated.clamps,
-            };
-            return tokio::select! {
-                result = role.handle(call, gated.command) => result,
-                () = cancel.cancelled() => Err(CommandError::new(ErrorCode::Conflict, "the repository clone was cancelled")),
-            };
-        }
         let reported = match &gated.command {
             Command::FsRelayPrepare(body) => body.work.as_ref(),
             Command::FsRelayCommit(body) => body.work.as_ref(),
@@ -897,30 +846,18 @@ mod tests {
 
     #[cfg(unix)]
     fn program_dispatcher(directory: &std::path::Path) -> (Dispatcher, Arc<LocalProgramReports>) {
-        programs_dispatcher(directory, &["codex"])
-    }
-
-    #[cfg(unix)]
-    fn programs_dispatcher(
-        directory: &std::path::Path,
-        kinds: &[&'static str],
-    ) -> (Dispatcher, Arc<LocalProgramReports>) {
         use crate::harnesses::{AdapterRegistration, AdapterRegistry, HomeRule};
         let mut registry = AdapterRegistry::new();
-        for &kind in kinds {
-            registry
-                .register(AdapterRegistration {
-                    kind,
-                    adapter_version: 1,
-                    builtin: true,
-                    needs_binary: kind != "fake",
-                    home_rule: HomeRule::Connector,
-                    factory: Arc::new(|_| {
-                        panic!("program discovery never starts a harness adapter")
-                    }),
-                })
-                .unwrap();
-        }
+        registry
+            .register(AdapterRegistration {
+                kind: "codex",
+                adapter_version: 1,
+                builtin: true,
+                needs_binary: true,
+                home_rule: HomeRule::Connector,
+                factory: Arc::new(|_| panic!("program discovery never starts a harness adapter")),
+            })
+            .unwrap();
         let discovery = Arc::new(crate::local_harnesses::Discovery::with_test_search(
             Arc::new(registry),
             directory.to_owned(),
@@ -956,125 +893,7 @@ mod tests {
             }))
             .unwrap(),
             confirmation: (action == "confirm_harness").then(program_confirmation),
-            interface_timeout_secs: (action == "check_harness").then_some(30),
         })
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn the_selected_program_is_checked_on_its_machine_and_what_it_lacks_is_reported() {
-        use orch_api_contract::admin::HarnessBuildStatus;
-        let directory = tempfile::tempdir().unwrap();
-        let claude = directory.path().join("claude");
-        let needs: Vec<String> = orch_agent_programs::Programs::builtin()
-            .program("claude-code")
-            .and_then(|program| program.checks.interface.as_ref())
-            .unwrap()
-            .needs
-            .iter()
-            .map(|need| need.name.clone())
-            .collect();
-        // Claude Code as installed: its version, and its help with every flag its adapter needs but those left out.
-        let installed = |without: &[&str]| {
-            let flags: Vec<&str> = needs
-                .iter()
-                .map(String::as_str)
-                .filter(|flag| !without.contains(flag))
-                .collect();
-            format!(
-                "if [ \"$1\" = --version ]; then echo '2.1.322 (Claude Code)'; else printf '  %s\\n' {}; fi",
-                flags.join(" ")
-            )
-        };
-        local_program(&claude, &installed(&["--fork-session"]));
-        let (dispatcher, reports) = programs_dispatcher(directory.path(), &["claude-code", "fake"]);
-        dispatcher
-            .policy
-            .delegate(&["agent.harnesses".into()])
-            .unwrap();
-        for (kind, path) in [
-            ("claude-code", claude.display().to_string()),
-            ("fake", "/usr/local/bin/orch-connector".to_owned()),
-        ] {
-            dispatcher
-                .policy
-                .change_harness(
-                    kind,
-                    None,
-                    Some(path.as_str()),
-                    Some(program_confirmation()),
-                )
-                .unwrap();
-        }
-        let checked = |kind: &str, path: &std::path::Path| {
-            let command = harness_action("check_harness", kind, path);
-            let dispatcher = &dispatcher;
-            async move {
-                let result = tokio::time::timeout(
-                    Duration::from_secs(30),
-                    dispatcher.handle(context(), command),
-                )
-                .await
-                .unwrap()
-                .unwrap();
-                let CommandResult::MachinePrograms(facts) = result else {
-                    panic!("program acknowledgement")
-                };
-                facts
-            }
-        };
-        let facts = checked("claude-code", &claude).await;
-        let check = facts
-            .program_checks
-            .iter()
-            .find(|check| check.kind == "claude-code")
-            .unwrap();
-        assert_eq!(check.status, HarnessBuildStatus::Checked);
-        assert_eq!(check.version.as_deref(), Some("2.1.322"));
-        assert_eq!(check.missing, ["--fork-session"]);
-        assert_eq!(check.off, ["fork_native"]);
-        assert_eq!(check.path, claude.display().to_string());
-        assert!(!check.builtin);
-        assert!(check.sha256.as_ref().is_some_and(|sha| sha.len() == 64));
-        assert_eq!(
-            reports.0.lock().unwrap().len(),
-            1,
-            "the machine reports what it found"
-        );
-        // A flag the adapter needs as a whole: the program fails its check, with the flag named.
-        local_program(&claude, &installed(&["--input-format"]));
-        let facts = checked("claude-code", &claude).await;
-        let check = facts
-            .program_checks
-            .iter()
-            .find(|check| check.kind == "claude-code")
-            .unwrap();
-        assert_eq!(check.status, HarnessBuildStatus::Failed);
-        assert_eq!(check.missing, ["--input-format"]);
-        // An adapter built into the connector has no program of its own to run.
-        let facts = checked(
-            "fake",
-            std::path::Path::new("/usr/local/bin/orch-connector"),
-        )
-        .await;
-        let example = facts
-            .program_checks
-            .iter()
-            .find(|check| check.kind == "fake")
-            .unwrap();
-        assert!(example.builtin);
-        assert_eq!(example.status, HarnessBuildStatus::Checked);
-        // Only the selected program is run.
-        let other = directory.path().join("other-claude");
-        local_program(&other, &installed(&[]));
-        let stale = dispatcher
-            .handle(
-                context(),
-                harness_action("check_harness", "claude-code", &other),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(stale.code, "conflict");
     }
 
     #[cfg(unix)]
@@ -1197,7 +1016,6 @@ mod tests {
                 Command::MachinePrograms(orch_link_contract::commands::MachineProgramsRequest {
                     request: orch_api_contract::machine_programs::MachineProgramsCommand::Reload,
                     confirmation: None,
-                    interface_timeout_secs: None,
                 }),
             ),
         )

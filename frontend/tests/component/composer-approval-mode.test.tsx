@@ -75,11 +75,9 @@ it.each(['en', 'zh-CN'] as const)('keeps Auto dim with its actual verification s
   } finally { view.unmount(); cache.clear(); await setLocale('en'); }
 });
 
-it.each([['en', true], ['zh-CN', true], ['en', false], ['zh-CN', false]] as const)('leads to the hosts when no build host can run the Auto check, each time Approval opens, in %s (administrator: %s)', async (locale, administrator) => {
+it.each(['en', 'zh-CN'] as const)('keeps the check host recovery visible when Approval reopens in %s', async (locale) => {
   await setLocale(locale);
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  cache.setQueryData(meKey, { is_system_admin: administrator });
-  cache.setQueryData(adminModeKey, { as_admin: administrator, available: administrator });
   server.parameters = Object.assign(parameters('on_request'), { approval_choices: [
     { mode: 'auto', available: false, reason: 'auto_check_needs_host', requirement: 'auto_check' },
   ] });
@@ -91,14 +89,7 @@ it.each([['en', true], ['zh-CN', true], ['en', false], ['zh-CN', false]] as cons
       await userEvent.click(chip);
       const picker = await screen.findByRole('dialog', { name: i18n.t('composer.mode.title') });
       const auto = await within(picker).findByRole('button', { name: name('auto') });
-      expect(auto).toHaveAccessibleDescription(locale === 'en' ? 'No build host is online to run the Auto approval check.' : '没有在线的构建主机可以运行自动审批检查。');
-      const hosts = within(picker).queryByRole('link', { name: locale === 'en' ? 'Hosts' : '主机' });
-      if (administrator) expect(hosts).toHaveAttribute('href', '/admin/hosts');
-      else {
-        expect(hosts).not.toBeInTheDocument();
-        expect(picker).toHaveTextContent(i18n.t('composer.approvalUnavailable.askAdmin'));
-      }
-      expect(within(picker).queryByRole('button', { name: i18n.t('admin.harnesses.check') })).not.toBeInTheDocument();
+      expect(auto).toHaveAccessibleDescription(locale === 'en' ? 'Run the check in a managed environment on a build host.' : '请在构建主机上的托管环境中运行检查。');
       await userEvent.keyboard('{Escape}');
     }
   } finally { view.unmount(); cache.clear(); await setLocale('en'); }
@@ -163,7 +154,6 @@ it('shows the current mode, offers only declared choices and writes their displa
   expect(within(picker).queryByRole('button', { name: 'Auto' })).not.toBeInTheDocument();
   expect(within(picker).queryByRole('button', { name: 'Bypass' })).not.toBeInTheDocument();
   expect(within(picker).getByText(/Capability, port and access requests follow their own policies/)).toBeVisible();
-  expect(within(picker).queryByText(/Used for the next turn/)).not.toBeInTheDocument();
   await userEvent.click(within(picker).getByRole('button', { name: 'Ask' }));
   await waitFor(() => expect(server.write).toHaveBeenCalledExactlyOnceWith(thread.id, 'approval.mode', { value: 'ask', expected_revision: 3 }));
   expect(await screen.findByRole('button', { name: 'Approval mode: Ask' })).toBeVisible();

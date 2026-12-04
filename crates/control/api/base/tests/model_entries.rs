@@ -165,8 +165,7 @@ async fn an_entry_is_written_with_what_the_model_can_be_run_with_and_the_groups_
         .token(&c.boss.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert_eq!(listed, std::slice::from_ref(&made));
 
     // Groups are changed as a whole, without touching what the model can be run with, and the other way round.
@@ -436,8 +435,7 @@ async fn an_entry_that_does_not_hold_together_is_refused_at_the_member_and_nothi
         .token(&c.boss.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert!(none.is_empty(), "nothing was written by any of them");
 
     // The same refusals when an entry is changed, and the entry stays as it was.
@@ -481,8 +479,7 @@ async fn an_entry_that_does_not_hold_together_is_refused_at_the_member_and_nothi
         .token(&c.boss.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert_eq!(still[0].parameters, everything());
     // Taking the start away first, then the speed, is the way.
     let ok = change(
@@ -566,8 +563,7 @@ async fn clearing_a_models_window_and_efforts_saves_the_catalogue_facts_without_
         .send()
         .await
         .ok();
-    assert!(reread.next_cursor.is_none());
-    assert_eq!(reread.items, vec![saved]);
+    assert_eq!(reread, vec![saved]);
 }
 
 #[tokio::test]
@@ -689,7 +685,7 @@ async fn an_explicit_context_maximum_stays_authoritative_when_the_catalogue_wind
         .await
         .ok();
     assert_eq!(
-        reread.items.iter().find(|model| model.id == saved.id),
+        reread.iter().find(|model| model.id == saved.id),
         Some(&saved)
     );
 }
@@ -1005,10 +1001,9 @@ async fn an_older_metadata_editor_cannot_restore_a_removed_paid_program_or_large
         .send()
         .await
         .ok();
-    assert!(after.next_cursor.is_none());
-    assert_eq!(after.items, vec![changed]);
-    assert_eq!(after.items[0].parameters, narrow);
-    assert_eq!(after.items[0].groups, original.groups);
+    assert_eq!(after, vec![changed]);
+    assert_eq!(after[0].parameters, narrow);
+    assert_eq!(after[0].groups, original.groups);
 }
 
 #[tokio::test]

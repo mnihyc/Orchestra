@@ -1,8 +1,6 @@
 /** A place action stays available until the workbench's dialog host displays it. */
 import { create } from 'zustand';
-import type { Shortcut } from '@/api/shortcuts';
 import type { DocPlace, PlaceRef } from '@/features/navigation/places';
-import type { ShortcutTarget } from '@/features/navigation/shortcuts';
 
 /** What can be asked for: each is a dialog the host draws. */
 export type NodeDialog =
@@ -17,14 +15,12 @@ export type NodeDialog =
   | { type: 'rename'; node: PlaceRef }
   | { type: 'archive'; node: PlaceRef }
   | { type: 'delete'; node: PlaceRef }
-  | { type: 'move'; node: PlaceRef }
+  | { type: 'move'; node: PlaceRef; to?: string }
   | { type: 'deleted'; node: PlaceRef }
   | { type: 'colour'; node: PlaceRef }
   | { type: 'rename-document'; doc: DocPlace }
   | { type: 'move-document'; doc: DocPlace }
   | { type: 'delete-document'; doc: DocPlace }
-  | { type: 'add-shortcut'; target: ShortcutTarget }
-  | { type: 'move-shortcut'; shortcut: Shortcut; name: string }
   | { type: 'error'; title: string; error: unknown };
 
 /** How long a dialog that was closed stays drawn, for its exit: the slow step of the motion tokens. */

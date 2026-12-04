@@ -1,4 +1,4 @@
-/** The dialogs that make a place or change one: a new org, department, project and topic, rename, archive, move, what was deleted, and joining by a link; Delete moves a place to the trash at once.
+/** The dialogs that make a place or change one: a new org, department, project and topic, rename, archive, delete, move, what was deleted, and joining by a link.
  *
  * A folder is made by the same dialog that makes a project, by whoever opens topics where it is to lie.
  * The colour of a place's icon is given here too, and the dialogs of a document that stands in the tree
@@ -40,11 +40,10 @@ import { useMakeDocument } from '@/features/documents/useMakeDocument';
 import { ColourDialog } from '@/features/navigation/Colour';
 import { depthWords } from '@/features/navigation/depth';
 import { useNamedPlace } from '@/features/navigation/namedPlace';
-import { ReviewBlockers } from '@/features/project/ReviewConsequences';
-import { StopLine, stoppedWork } from '@/features/project/archiving';
+import { ArchiveConsequences } from '@/features/project/ReviewConsequences';
 import { RetentionFacts } from '@/features/project/RetentionFacts';
 import { type PlaceRef, placePath, type SubtreeCounts, subtreeCounts } from '@/features/navigation/places';
-import type { Node, NodeArchivePlan, NodeDeletePlan, Role } from '@/generated/api-types';
+import type { Node, NodeDeletePlan, Role } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
 import { useActKey, useForm } from '@/lib/forms';
 import { formatExact } from '@/lib/time';
@@ -64,10 +63,8 @@ import { Textarea } from '@/ui/Textarea';
 import { useErrorText } from '@/ui/errorText';
 import { toast } from '@/ui/Toast';
 
-import { usePlaceTrash } from '@/features/trash/usePlaceTrash';
-
 import { type NodeDialog, openNodeDialog, useDialogState } from './NodeDialogs';
-import { AddShortcutDialog, MoveDialog, MoveDocumentDialog, MoveShortcutDialog, NewThreadDialog, RecentlyDeleted, RenameDocumentDialog, TrashDocument } from './NodeDialogBody';
+import { DeleteDocumentDialog, MoveDialog, MoveDocumentDialog, NewThreadDialog, RecentlyDeleted, RenameDocumentDialog } from './NodeDialogBody';
 
 /** Draws the dialog that was asked for. Stands once in the frame of the application. */
 export function NodeDialogHost() {
@@ -105,10 +102,9 @@ function RequestedDialog({ current, open, hide }: { current: NodeDialog; open: b
     case 'archive':
       return <ArchiveDialog place={current.node} {...shared} />;
     case 'delete':
-      // An org that lies in another asks where its members and resources go; everything else goes to the trash at once.
-      return current.node.kind === 'org' ? <OrgDelete request={current} place={current.node} {...shared} /> : <TrashNow request={current} place={current.node} onDone={hide} />;
+      return <DeleteDialog place={current.node} {...shared} />;
     case 'move':
-      return <MoveDialog place={current.node} {...shared} />;
+      return <MoveDialog place={current.node} {...(current.to === undefined ? {} : { to: current.to })} {...shared} />;
     case 'deleted':
       return <RecentlyDeleted place={current.node} {...shared} />;
     case 'colour':
@@ -118,11 +114,7 @@ function RequestedDialog({ current, open, hide }: { current: NodeDialog; open: b
     case 'move-document':
       return <MoveDocumentDialog doc={current.doc} {...shared} />;
     case 'delete-document':
-      return <TrashDocument request={current} doc={current.doc} onClose={hide} />;
-    case 'add-shortcut':
-      return <AddShortcutDialog target={current.target} {...shared} />;
-    case 'move-shortcut':
-      return <MoveShortcutDialog shortcut={current.shortcut} name={current.name} {...shared} />;
+      return <DeleteDocumentDialog doc={current.doc} {...shared} />;
     case 'error':
       return <Dialog open={open} onOpenChange={(next) => { if (!next) hide(); }} title={current.title}><ErrorAlert error={current.error} /></Dialog>;
   }
@@ -514,46 +506,16 @@ function current(queryClient: ReturnType<typeof useQueryClient>, node: Node): No
 
 // ---------------------------------------------------------------- archiving and deleting
 
-/**
- * Deleting asks nothing: the place goes to the trash of the place above with everything in it, and the line after it
- * says what running work stopped, with Show and Undo. Only an org that lies in another keeps its dialog, for the two
- * choices its deletion makes (the role its members take above, and where its resources go).
- */
-function TrashNow({ request, place, onDone }: { request: NodeDialog; place: PlaceRef; onDone: () => void }) {
-  const trash = usePlaceTrash();
-  // Each opening is one act, however often the host draws it.
-  const asked = useRef<NodeDialog | null>(null);
-  useEffect(() => {
-    if (asked.current === request) return;
-    asked.current = request;
-    onDone();
-    void trash([place]);
-  }, [request, trash, place, onDone]);
-  return null;
-}
-
-/** Whether an org lies in another is read from the org itself: a place named by a favorite or a feed does not know its parent. */
-function OrgDelete({ request, place, open, onClose }: DialogProps & { request: NodeDialog; place: PlaceRef }) {
-  const { t } = useTranslation();
-  const node = useQuery(nodeQuery(place.id));
-  if (node.data !== undefined) return deletesDepartment(place, node.data) ? <DeleteDialog place={place} open={open} onClose={onClose} /> : <TrashNow request={request} place={place} onDone={onClose} />;
-  if (node.isError) return <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }} title={t('places.delete.title', { name: place.name })}><ErrorState compact error={node.error} onRetry={() => void node.refetch()} /></Dialog>;
-  return null;
-}
-
-/**
- * Archive, or Bring back for a place that is archived, is made as soon as its plan is read: nothing is asked unless it
- * stops work, and then one line says in how many threads, with the threads on Show. A refusal is shown where it was
- * asked. Undo is in the notice.
- */
 function ArchiveDialog({ place, open, onClose }: DialogProps & { place: PlaceRef }) {
   const { t } = useTranslation();
   const named = useNamedPlace(place);
   const authority = useQuery({ ...nodeQuery(place.id), enabled: open });
-  const archiving = !place.archived;
-  const plan = useQuery({ queryKey: ['archive-plan', place.id, archiving], queryFn: () => previewArchive(place.id, archiving), enabled: open, retry: false, gcTime: 0 });
+  const plan = useQuery({ queryKey: ['archive-plan', place.id], queryFn: () => previewArchive(place.id), enabled: open, retry: false });
   const archive = useMutation({
-    mutationFn: (reviewed: NodeArchivePlan) => applyArchivePlan(reviewed),
+    mutationFn: () => {
+      if (plan.data === undefined || plan.isError || plan.data.blockers.length > 0) return Promise.reject(new Error(t('placeReview.newReviewRequired')));
+      return applyArchivePlan(plan.data);
+    },
     onError: (error) => {
       if (error instanceof ApiError && (error.is('conflict.stale_revision') || error.is('preflight.expired'))) void plan.refetch();
     },
@@ -562,7 +524,7 @@ function ArchiveDialog({ place, open, onClose }: DialogProps & { place: PlaceRef
       const inverse = result.undo;
       toast({
         tone: 'success',
-        title: t(archiving ? 'places.toast.archived' : 'places.toast.unarchived', { name: place.name }),
+        title: t('places.toast.archived', { name: place.name }),
         ...(inverse === null ? {} : { action: {
           label: t('places.toast.undo'),
           run: () => void applyArchivePlan(inverse).catch(() => toast({ tone: 'danger', title: t('placeReview.undoChanged') })),
@@ -570,18 +532,6 @@ function ArchiveDialog({ place, open, onClose }: DialogProps & { place: PlaceRef
       });
     },
   });
-  const work = plan.data === undefined ? [] : stoppedWork([plan.data]);
-  const refused = plan.isError || (plan.data?.blockers.length ?? 0) > 0;
-  const atOnce = open && plan.data !== undefined && !plan.isFetching && !refused && work.length === 0;
-  const started = useRef(false);
-  const { mutate } = archive;
-  useEffect(() => {
-    if (!atOnce || started.current) return;
-    started.current = true;
-    mutate(plan.data);
-  }, [atOnce, mutate, plan.data]);
-  // Nothing is drawn while the plan is read or while an archive that stops nothing is made.
-  if (!refused && work.length === 0 && !archive.isError) return null;
   return (
     <ConfirmDialog
       open={open}
@@ -590,11 +540,11 @@ function ArchiveDialog({ place, open, onClose }: DialogProps & { place: PlaceRef
       admin={adminSpec(authority.data, `${place.kind}.archive`)}
       confirmLabel={t('places.archive.confirm', { name: place.name })}
       pending={archive.isPending}
-      disabled={plan.data === undefined || plan.isFetching || refused}
+      disabled={plan.isPending || plan.isFetching || plan.isError || plan.data.blockers.length > 0}
       error={archive.error ?? undefined}
-      onConfirm={() => { if (plan.data !== undefined) archive.mutate(plan.data); }}
+      onConfirm={() => archive.mutate()}
     >
-      {plan.isError ? <ErrorState compact error={plan.error} onRetry={() => void plan.refetch()} /> : plan.data !== undefined && plan.data.blockers.length > 0 ? <ReviewBlockers blockers={plan.data.blockers} /> : <StopLine work={work} />}
+      {plan.isError ? <ErrorState compact error={plan.error} onRetry={() => void plan.refetch()} /> : plan.data === undefined ? <SkeletonRows read={plan} rows={4} /> : <ArchiveConsequences plan={plan.data} />}
     </ConfirmDialog>
   );
 }

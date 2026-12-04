@@ -9,20 +9,19 @@ export const READING_STATE_KEY: PersonalStateKey = 'interface';
 // Used while the shell's metadata is still arriving; the registry supplies the same defaults.
 export const DEFAULT_INTERFACE_READING = { kept_closed_tabs: 10, progress_delay_ms: 200 };
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-const count = <Fallback extends number | null>(value: unknown, fallback: Fallback): number | Fallback => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+const count = (value: unknown, fallback: number) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+const optionalCount=(value:unknown):number|undefined=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0?value:undefined;
 
 export function interfaceReading(state: Record<string, unknown> | undefined, meta?: Meta) {
-  const reported = meta?.interface_defaults;
-  const defaults = reported ?? DEFAULT_INTERFACE_READING;
+  const defaults = meta?.interface_defaults ?? DEFAULT_INTERFACE_READING;
   const own = record(state?.interface) ? state.interface : {};
-  const catchUpDefault = count(reported?.catch_up_above_items, null);
-  const catchUpOwn = count(own.catch_up_above_items, null);
+  const personal=state===undefined?undefined:optionalCount(own.catch_up_above_items);
+  const installation=state===undefined?undefined:optionalCount(meta?.interface_defaults.catch_up_above_items);
   return { kept_closed_tabs: count(own.kept_closed_tabs, defaults.kept_closed_tabs), progress_delay_ms: count(own.progress_delay_ms, defaults.progress_delay_ms),
-    catch_up_above_items: catchUpOwn ?? catchUpDefault, catch_up_above_items_own: catchUpOwn, catch_up_above_items_default: catchUpDefault,
-    catch_up_above_items_source: reported?.catch_up_above_items_source ?? null };
+    catch_up_above_items:personal??installation,catch_up_source:personal!==undefined?'personal' as const:installation!==undefined?'system' as const:null };
 }
 
-const fallback = { ...interfaceReading(undefined), ready: false, personalReady: false };
+const fallback = { ...interfaceReading(undefined), ready: false };
 const fallbackSnapshot = () => fallback;
 const skipSubscribe = () => () => undefined;
 
@@ -41,17 +40,13 @@ function makeReadingStore(owner: QueryClient) {
     const defaults = meta?.data?.interface_defaults;
     freshness = { ...defaults?.read_freshness_ms, ...(record(windows) ? windows : {}) };
     const next = interfaceReading(state?.data, meta?.data);
-    const personalReady = state?.status === 'success';
-    const ready = meta?.status === 'success' && personalReady;
-    const confirmed = ready ? next : interfaceReading(personalReady ? state.data : undefined, meta?.status === 'success' ? meta.data : undefined);
-    const catchUp = personalReady ? confirmed.catch_up_above_items : null;
-    if (snapshot.ready === ready && snapshot.personalReady === personalReady
-      && snapshot.kept_closed_tabs === next.kept_closed_tabs && snapshot.progress_delay_ms === next.progress_delay_ms
-      && snapshot.catch_up_above_items === catchUp && snapshot.catch_up_above_items_own === confirmed.catch_up_above_items_own
-      && snapshot.catch_up_above_items_default === confirmed.catch_up_above_items_default
-      && snapshot.catch_up_above_items_source === confirmed.catch_up_above_items_source) return;
-    snapshot = { ...confirmed, ready, personalReady, catch_up_above_items: catchUp,
-      kept_closed_tabs: next.kept_closed_tabs, progress_delay_ms: next.progress_delay_ms };
+    const ready = meta?.status === 'success' && state?.status === 'success';
+    // Catch-up names the admitted source. A failed or missing member cannot supply its setting.
+    const { catch_up_above_items, catch_up_source } = ready ? next : interfaceReading(
+      state?.status === 'success' ? state.data : undefined, meta?.status === 'success' ? meta.data : undefined);
+    if (snapshot.ready === ready && snapshot.kept_closed_tabs === next.kept_closed_tabs && snapshot.progress_delay_ms === next.progress_delay_ms
+      && snapshot.catch_up_above_items === catch_up_above_items && snapshot.catch_up_source === catch_up_source) return;
+    snapshot = { ...next, catch_up_above_items, catch_up_source, ready };
     for (const notify of listeners) notify();
   };
   update();

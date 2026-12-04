@@ -22,12 +22,11 @@ import { displaysQuery } from '@/api/displays';
 import { duplicateObjects } from '@/api/duplicates';
 import { inputScheduleQuery, inputScheduleRunsQuery, topicSchedulesQuery } from '@/api/inputSchedules';
 import { documentLinksQuery } from '@/api/links';
-import { machineGatewayQuery } from '@/api/gateways';
 import { moveOutPath, supportsMoveOut } from '@/api/moveOut';
 import { portsKey } from '@/api/ports';
 import { repairPeople } from '@/api/peopleChanges';
 import { documentSummaryOptionsKey, resourceSummaryKey } from '@/api/summaries';
-import type { ConnectorGatewayStatus, DocumentLinks, MachinePrograms, TreeNode } from '@/generated/api-types';
+import type { DocumentLinks, MachinePrograms, TreeNode } from '@/generated/api-types';
 import type { HomeMoveKind } from '@/features/duplicate/move';
 import { me, org, userRef } from '../doubles/fixtures';
 import { inputSchedule } from '../doubles/input-schedules';
@@ -59,41 +58,6 @@ it('applies a real pool news row to its current reader without another detail re
     expect(cache.getQueryData(key)).toEqual(after);
     expect(read).not.toHaveBeenCalled();
   } finally {stop();cache.clear();}
-});
-
-it('acknowledges a saved pool member at its new revision before the private member read returns', async () => {
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const session = client.session.getState();
-  const reader = `${session.userId ?? ''}:${session.readerVersion ?? 0}`;
-  const poolKey = ['pool', 'pool', reader];
-  const membersKey = ['pool-members', 'pool', { after_id: null, after_position: null }, reader];
-  const page = { items: [{ label: 'Previous private label' }], next: null };
-  const pool = { id: 'pool', name: 'Build pool', revision: 2 };
-  cache.setQueryData(poolKey, pool);
-  cache.setQueryData(membersKey, page);
-  let finishMetadata!: (value: typeof pool) => void;
-  const currentMetadata = new Promise<typeof pool>((resolve) => { finishMetadata = resolve; });
-  const metadata = vi.fn(() => currentMetadata);
-  let finish!: (value: typeof page) => void;
-  const pending = new Promise<typeof page>((resolve) => { finish = resolve; });
-  const members = vi.fn(() => pending);
-  const closePool = new QueryObserver(cache, { queryKey: poolKey, queryFn: metadata, staleTime: Infinity }).subscribe(() => undefined);
-  const closeMembers = new QueryObserver(cache, { queryKey: membersKey, queryFn: members, staleTime: Infinity }).subscribe(() => undefined);
-  try {
-    const write = findAct('PUT', '/pools/pool/members/member', {
-      input: { expected_revision: 2 }, answer: { projection: 'receipt', id: 'pool', revision: 3 },
-    });
-    let acknowledged = false;
-    const result = applyChanges(write!.changes, cache).then(() => { acknowledged = true; });
-    await vi.waitFor(() => expect(members).toHaveBeenCalledOnce());
-    expect(metadata).toHaveBeenCalledOnce();
-    expect(acknowledged).toBe(true);
-    expect(cache.getQueryData(poolKey)).toEqual({ ...pool, revision: 3 });
-    expect(cache.getQueryData(membersKey)).toBeUndefined();
-    finish({ items: [{ label: 'Saved provider' }], next: null });
-    await result;
-    await vi.waitFor(() => expect(cache.getQueryData(membersKey)).toEqual({ items: [{ label: 'Saved provider' }], next: null }));
-  } finally { finishMetadata({ ...pool, revision: 3 }); finish(page); closePool(); closeMembers(); cache.clear(); }
 });
 
 it.each(['permission page','revoked member'] as const)('drops private pool rows before the current read after a %s change',async(source)=>{
@@ -309,29 +273,6 @@ it('repairs both visible projections of a live thread choice without reading the
     stops.forEach((stop) => stop());
     cache.clear();
   }
-});
-
-it('shows a saved gateway choice from its receipt at once instead of reading the connector\'s earlier report again', async () => {
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const reported: ConnectorGatewayStatus = { machine_id: 'machine', connected: true, primary_gateway_id: 'europe', selection: 'automatic',
-    selected_gateway_id: null, measured_at: '2026-11-21T19:20:00Z', measurements: [{ gateway_id: 'europe', endpoint: { url: 'wss://europe.example.test', trust: 'public' }, round_trip_ms: 18 }] };
-  const shown = machineGatewayQuery('machine', true), other = machineGatewayQuery('another-machine', true);
-  // Until the connector reports again, a read can only answer what it reported before the choice was saved.
-  const read = vi.fn(() => Promise.resolve(reported)), otherRead = vi.fn(() => Promise.resolve(reported));
-  cache.setQueryData(shown.queryKey, reported); cache.setQueryData(other.queryKey, reported);
-  const stops = [
-    new QueryObserver(cache, { ...shown, queryFn: read, staleTime: Infinity }).subscribe(() => undefined),
-    new QueryObserver(cache, { ...other, queryFn: otherRead, staleTime: Infinity }).subscribe(() => undefined),
-  ];
-  try {
-    const act = findAct('PUT', '/machines/machine/gateway', { input: { selection: 'selected', gateway_id: 'asia' },
-      answer: { projection: 'receipt', machine_id: 'machine', selection: 'selected', gateway_id: 'asia', changed: true } });
-    expect(act).not.toBeNull();
-    await applyChanges(act?.changes ?? [], cache);
-    expect(cache.getQueryData(shown.queryKey)).toEqual({ ...reported, selection: 'selected', selected_gateway_id: 'asia' });
-    expect(cache.getQueryData(other.queryKey)).toEqual(reported);
-    expect(read).not.toHaveBeenCalled(); expect(otherRead).not.toHaveBeenCalled();
-  } finally { stops.forEach((stop) => stop()); cache.clear(); }
 });
 
 it('applies the accepted document tabs to their captured document without reading either pane again', async () => {

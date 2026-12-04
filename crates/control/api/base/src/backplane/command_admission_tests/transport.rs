@@ -463,25 +463,6 @@ async fn two_forwarded_turns_use_the_production_command_port_and_rebind_without_
     assert!(completed_journal.get(second.id).is_some());
     assert!(completed_journal.get(live.id).is_none());
 
-    // A rebind the program refuses ends with the program's own answer, as any command it refuses: it is
-    // never taken for an outage of the link (which the engine would retry without end), so the start can
-    // open the session anew from it.
-    let mut elsewhere = open.clone();
-    elsewhere.native_session_ref = Some("another-conversation".into());
-    let refused = Outgoing::new(
-        new_id(),
-        fixture.machine,
-        SerialKey::Thread(thread),
-        &elsewhere,
-    )?;
-    match within(commands.observe(refused)).await?? {
-        Outcome::Failed(error) => {
-            assert_eq!(error.code, ErrorCode::Conflict.as_str());
-            assert_eq!(error.detail, "another native session");
-        }
-        other => return Err(format!("a refused rebind ended as {other:?}").into()),
-    }
-
     let entry = fixture.link.entry(fixture.machine).await?;
     assert!(!entry.owns_observation(live.id));
     // A kind/flag without ownership is not allowed to bypass durable admission.

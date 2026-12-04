@@ -178,50 +178,8 @@ pub enum MachineProgramsCommand {
     ConfirmHarness { kind: String, path: String },
     /// Unconfirm the currently selected path without changing any other harness kind.
     RemoveHarness { kind: String, path: String },
-    /// Run the selected program's own check on its machine: the version it reports and the interface its adapter
-    /// needs, for a program that no catalogue build is matched to.
-    CheckHarness { kind: String, path: String },
     /// Reload operator configuration and the connector's persisted registrations.
     Reload,
-}
-
-/// What a machine found when it ran its own check of the agent program installed on it: the version the program
-/// reports and what its adapter needs of it. It holds while the file is the bytes it checked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct InstalledProgramCheck {
-    /// The program kind.
-    pub kind: String,
-    /// The executable checked, as the machine reports it.
-    pub path: String,
-    /// SHA-256 of the executable checked; none for an adapter built into the connector.
-    pub sha256: Option<String>,
-    /// Whether the adapter is built into the connector, so that there was no program of its own to run.
-    pub builtin: bool,
-    /// When it ran.
-    pub at: orch_types::Time,
-    /// Checked; failed when its adapter cannot use the program; untested when the program could not be run.
-    pub status: crate::admin::HarnessBuildStatus,
-    /// The version the program printed, when it printed one.
-    pub version: Option<String>,
-    /// What the adapter uses that the program lacks: protocol methods, members or flags, by name.
-    pub missing: Vec<String>,
-    /// Features switched off because something they need is missing.
-    pub off: Vec<String>,
-    /// Why it could not run, in a sentence, when it could not.
-    pub error: Option<String>,
-}
-
-/// A program installed on a machine a person connected, which its own check runs on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct InstalledProgram {
-    /// The machine it is installed on.
-    pub machine_id: orch_types::Id,
-    /// The executable, as the machine reports it.
-    pub path: String,
-    /// Whether the reader may run its check: they manage the machine.
-    pub can_check: bool,
-    /// Its last own check, while the program is still the bytes it checked.
-    pub check: Option<InstalledProgramCheck>,
 }
 
 /// How this physical program is installed; it is independent of machine placement.

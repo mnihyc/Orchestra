@@ -22,7 +22,6 @@ import { Select } from '@/ui/Select';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { StateLine } from '@/ui/StateLine';
 import { Table } from '@/ui/Table';
-import { CompleteCollection } from '@/ui/CompleteCollection';
 import { PeopleCount } from '@/ui/PeopleList';
 import { CopyId } from '@/ui/CopyId';
 import { CommandBox } from '@/features/resources/Facts';
@@ -100,21 +99,21 @@ export function Cleanup({ request, intent = 'cleanup', admin, onClose, onAccepte
       {deleting && plan.effects !== undefined && plan.effects !== null && <MountEffects facts={plan.effects} blocked={plan.mount_switch_off_blocked} />}
       {deleting && mount !== null && <Button className="self-start" size="sm" variant="ghost" disabled={start.isPending} onClick={() => setCopying(true)}>{t('mountCopy.copy')}</Button>}
       <AdminActNotice spec={admin} />
-      <CompleteCollection label={t('storage.cleanup.plan')} items={plan.items} textOf={(item) => recordLabel(item.record, t)}>{(rows) => <Table virtual label={t('storage.cleanup.plan')} boundedIdentity rows={rows} rowKey={(item) => item.record.id} columns={[
+      <Table label={t('storage.cleanup.plan')} boundedIdentity rows={plan.items} rowKey={(item) => item.record.id} columns={[
         { id: 'name', header: t('storage.name'), grow: true, cell: (item, shown) => <div className="flex min-w-0 flex-col gap-1"><RecordName row={item.record} />{deleting && (item.record.host !== null || item.record.machine !== null) && <Where row={item.record} />}<span className="text-sm text-text-muted">{t(`storage.whys.${item.record.why}`)}{item.record.bytes !== null && ` · ${formatBytes(item.record.bytes, locale)}`}</span>{item.record.until !== null && <RelativeTime at={item.record.until} className="text-sm text-text-muted" />}{item.record.blocker !== null && <span className="text-sm text-text-muted">{t(`storage.blockers.${item.record.blocker}`, { defaultValue: item.record.blocker })}</span>}{!shown.has('dependents') && <Dependents row={item.record} />}{typeof item.record.operator_command === 'string' ? <CommandBox command={item.record.operator_command} label={t('storage.cleanup.copyOperatorCommand')} /> : !shown.has('fate') && <div className="flex flex-wrap items-center gap-2"><span className="text-sm text-text-muted">{t('storage.cleanup.fate')}</span>{fate(item)}</div>}</div> },
         ...(!operatorOnly ? [{ id: 'fate', header: t('storage.cleanup.fate'), from: 'sm' as const, cell: (item: CleanupItem) => typeof item.record.operator_command === 'string' ? null : fate(item) }] : []),
         { id: 'dependents', header: t('storage.keptBy'), from: 'md', cell: (item) => <Dependents row={item.record} /> },
-      ]} />}</CompleteCollection>
+      ]} />
       {plan.items.length === 0 && <StateLine title={t('storage.cleanup.empty')} />}
       {erases && <Input label={t('storage.cleanup.typeName', { name: plan.confirmation_name })} value={typed} onChange={(event) => setTyped(event.target.value)} autoComplete="off" disabled={start.isPending} />}
       {start.error !== null && <ErrorAlert error={start.error} />}
     </> : job === undefined ? progress.isError ? <ErrorState compact error={progress.error} onRetry={() => void progress.refetch()} /> : <SkeletonRows read={progress} rows={4} /> : <>
       <JobProgress job={job} heading={t('storage.cleanup.running')} reconnecting={progress.isError} />
       {ended && <StateLine title={t(`source.job.${job.state}`)} tone={job.state === 'failed' ? 'warning' : 'neutral'} message={job.error?.message} />}
-      {results.length > 0 && <CompleteCollection label={t('storage.cleanup.results')} items={results} textOf={(row) => { const record = records.get(row.id); return `${record === undefined ? '' : recordLabel(record, t)} ${row.outcome} ${row.reason ?? ''}`; }}>{(rows) => <Table virtual label={t('storage.cleanup.results')} boundedIdentity rows={rows} rowKey={(row) => row.id} columns={[
+      {results.length > 0 && <Table label={t('storage.cleanup.results')} boundedIdentity rows={results} rowKey={(row) => row.id} columns={[
         { id: 'name', header: t('storage.name'), cell: (row) => { const record = records.get(row.id); return record === undefined ? <span className="flex items-center gap-1"><span className="truncate">{t('storage.cleanup.itemUnknown')}</span><CopyId value={row.id} /></span> : <RecordName row={record} />; } },
         { id: 'outcome', header: t('storage.cleanup.outcome'), cell: (row) => <div><span>{t(`storage.cleanup.outcomes.${row.outcome}`,{defaultValue:row.outcome})}</span>{row.reason !== null && <p className="text-sm text-text-muted">{t(`storage.blockers.${row.reason}`, { defaultValue: row.reason })}</p>}</div> },
-      ]} />}</CompleteCollection>}
+      ]} />}
       {stop.error !== null && <ErrorAlert error={stop.error} />}
     </>}
   </Frame></>;

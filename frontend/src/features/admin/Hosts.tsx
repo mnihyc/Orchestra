@@ -8,16 +8,13 @@
  * nothing of its own, each changed where it is shown. A host's own page, where it is managed, is one
  * click from its name.
  */
-import { useCollectionSearch } from '@/lib/collectionSearch';
-import { CollectionSearch } from '@/ui/CollectionSearch';
-import { Pagination } from '@/ui/Pagination';
-import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Server } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import { bundledNodeQuery, hostsPageQuery, retryBundledNode } from '@/api/admin';
+import { bundledNodeQuery, hostsQuery, retryBundledNode } from '@/api/admin';
 import { ResourceHint, ResourceName } from '@/features/resource-facts/ResourceFacts';
 import { fullEffect, FULL_PERCENT_SHIPPED, declaredShare, megabytes } from '@/features/admin/hosts';
 import { ChoiceSetting, NumberSetting, useSystemSettings } from '@/features/admin/SettingRows';
@@ -67,14 +64,10 @@ function Memory({ host, percent, inherited }: { host: Host; percent: number; inh
 export function Hosts() {
   const { t } = useTranslation();
   const locale = useAppearance((state) => state.locale);
-  const search = useCollectionSearch("admin-hosts");
-  const hosts = useInfiniteQuery(hostsPageQuery(search.q));
-  const rows = hosts.data?.pages.flatMap((page) => page.items) ?? [];
-  // The server's own enrollment state is read only for the unfiltered list, where a missing bundled host means it.
-  const unfiltered = search.q === '';
-  const hasBundled = rows.some((host) => host.bundled_with_server);
-  const enrollment = useQuery({...bundledNodeQuery, enabled: unfiltered && !hasBundled});
-  const status = hasBundled || !unfiltered ? null : enrollment.data;
+  const hosts = useQuery(hostsQuery);
+  const hasBundled = hosts.data?.some((host) => host.bundled_with_server) === true;
+  const enrollment = useQuery({...bundledNodeQuery, enabled: !hasBundled});
+  const status = hasBundled ? null : enrollment.data;
   const wasPending = useRef(false);
   const {refetch: refreshHosts} = hosts;
   useEffect(() => {
@@ -159,21 +152,19 @@ export function Hosts() {
           message={t(`admin.hosts.enrollment.${status}`)}
           action={waiting ? undefined : <Button size="sm" pending={retry.isPending} onClick={() => retry.mutate()}>{t('admin.hosts.retryRegistration')}</Button>} />}
         {retry.isError && <ErrorAlert error={retry.error} />}
-        {enrollment.isError && unfiltered && !hasBundled && <ErrorState compact error={enrollment.error} onRetry={() => void enrollment.refetch()} />}
-        <CollectionSearch name={t("admin.sections.hosts.title")} {...search} />
+        {enrollment.isError && !hasBundled && <ErrorState compact error={enrollment.error} onRetry={() => void enrollment.refetch()} />}
         {hosts.isPending ? (
           <SkeletonRows read={hosts} rows={3} />
-        ) : hosts.isError && rows.length === 0 ? (
+        ) : hosts.isError ? (
           <ErrorState error={hosts.error} retrying={hosts.isRefetching} onRetry={() => void hosts.refetch()} />
-        ) : rows.length === 0 ? (
-          unfiltered && (status || enrollment.isPending || enrollment.isError) ? null : <EmptyState compact icon={<Server aria-hidden />} title={t('admin.hosts.none')} description={t('admin.hosts.noneHint')} />
+        ) : hosts.data.length === 0 ? (
+          status || enrollment.isPending || enrollment.isError ? null : <EmptyState compact icon={<Server aria-hidden />} title={t('admin.hosts.none')} description={t('admin.hosts.noneHint')} />
         ) : (
           <>
-            <Table label={t('admin.sections.hosts.title')} columns={columns} rows={rows} virtual rowKey={(host) => host.id} />
+            <Table label={t('admin.sections.hosts.title')} columns={columns} rows={hosts.data} rowKey={(host) => host.id} />
             <p className="text-sm text-text-muted">{t('admin.hosts.note')}</p>
           </>
         )}
-        <Pagination hasMore={hosts.hasNextPage} loading={hosts.isFetchingNextPage} error={hosts.isFetchNextPageError ? hosts.error : undefined} onMore={() => void hosts.fetchNextPage()} />
       </Section>
     </div>
   );

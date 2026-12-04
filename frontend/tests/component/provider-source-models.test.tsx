@@ -12,24 +12,21 @@ import { applyChanges } from '@/api/acts';
 import { AddModelDialog, ModelEditorDialog } from '@/features/resources/providers/ModelEditor';
 import { ProviderModels } from '@/features/resources/providers/Models';
 import { ProviderSetupNotice } from '@/features/resources/providers/SetupNotice';
-import type { ProviderModelPage,ModelParameters,ModelSuggestion,Provider,ProviderModel,ProviderModelSuggestionAcceptReply } from '@/generated/api-types';
+import type { ModelParameters,ModelSuggestion,Provider,ProviderModel,ProviderModelSuggestionAcceptReply } from '@/generated/api-types';
 import { i18n,setLocale } from '@/i18n';
 import { formatNumber } from '@/lib/format';
 import { listUpstreamModels,planProvider,SOURCE_DESCRIPTOR } from '../unit/provider-plan-fixtures';
 import { show, skipOverflowFallback } from './support';
 
 // These cases prove source and form behavior; layout fallback has its own component cases.
-
 skipOverflowFallback();
-const pages = vi.hoisted(() => ({ models: vi.fn<(q: string, cursor: string | null) => Promise<ProviderModelPage>>() }));
+
 const catalogueRead = vi.hoisted(() => vi.fn<() => Promise<ModelSuggestion[]>>());
 const defaults = vi.hoisted(() => ({ read: vi.fn<(name: string) => Promise<ModelParameters>>() }));
 vi.mock('@/features/resources/providers/Caps', () => ({ ModelLimits: () => null }));
 vi.mock('@/api/resources',async(load)=>{
   const actual = await load<typeof Resources>();
   return {...actual,acceptSuggestions:vi.fn(),createModel:vi.fn(),updateModel:vi.fn(),
-  providerModelsPageQuery: (id: string, q: string) => ({ queryKey: ['provider-model-pages', id, q], initialPageParam: null as string | null,
-    queryFn: ({ pageParam }: { pageParam: string | null }) => pages.models(q, pageParam), getNextPageParam: (page: ProviderModelPage) => page.next_cursor, staleTime: Infinity }),
     providerModelDefaultsQuery:(id:string,name:string)=>({queryKey:['provider-model-defaults',id,name],queryFn:()=>defaults.read(name),retry:false}),
     providerFactsModelsQuery:(id:string,at:string|null)=>({...actual.providerFactsModelsQuery(id,at),queryFn:catalogueRead})};
 });
@@ -54,7 +51,7 @@ function sourceProvider():Provider {
   return provider;
 }
 beforeEach(() => { defaults.read.mockImplementation((name) => Promise.resolve(LISTED.find((model) => model.model_name === name)?.parameters ?? {})); });
-afterEach(async()=>{cleanup();vi.clearAllMocks();vi.restoreAllMocks();delete document.documentElement.dataset.theme;await setLocale('en');});
+afterEach(async()=>{cleanup();vi.clearAllMocks();delete document.documentElement.dataset.theme;await setLocale('en');});
 function showEditor(node: ReactElement, provider: Provider, models: ModelSuggestion[] = LISTED) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   listUpstreamModels(client, provider, models);
@@ -154,7 +151,6 @@ for(const locale of ['en','zh-CN'] as const)it(`keeps an unknown window optional
   listUpstreamModels(client,provider,LISTED);
   const view=show(<AddModelDialog provider={provider} onClose={onClose}/>,client);
   const optional=i18n.t('ui.field.optional'),window=i18n.t('models.editor.context.window'),routing=screen.getByLabelText(i18n.t('providers.models.routingName'));
-  expect(screen.getAllByRole('textbox')[0]).toBe(screen.getByLabelText(i18n.t('providers.models.displayName') + ' ' + optional));
   // An unknown window remains unknown; adding does not require a guessed fact.
   await user.click(routing);
   await user.paste('unlisted');
@@ -173,28 +169,6 @@ for(const locale of ['en','zh-CN'] as const)it(`keeps an unknown window optional
   await user.click(screen.getByRole('button',{name:i18n.t('providers.models.addSubmit')}));
   await waitFor(()=>expect(createModel).toHaveBeenCalledExactlyOnceWith(provider.id,{model_name:'gpu-small',parameters:{context_window:32768}}));
   await waitFor(()=>expect(onClose).toHaveBeenCalled());
-});
-
-it('searches every model on the server and retains an unfinished name while paging through results', async () => {
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.tagName === 'TR' ? 72 : 384; });
-  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(600);
-  const initial = sourceProvider();
-  initial.models = Array.from({ length: 1_001 }, (_, index) => ({ ...MODEL_ESTIMATE, id: 'listed-' + String(index), model_name: 'model-' + String(index),
-    display_name: 'Model ' + String(index).padStart(4, '0'), groups: [], enabled: true, source: 'manual' as const, parameters: {} }));
-  pages.models.mockImplementation((q, cursor) => Promise.resolve({ items: q === '' ? cursor === null ? initial.models.slice(0, 37) : initial.models.slice(37, 74)
-    : initial.models.filter((model) => model.display_name === q), next_cursor: q === '' && cursor === null ? 'next-models' : null }));
-  const user = userEvent.setup(); show(<Page initial={initial} />);
-  const first = await screen.findByRole('button', { name: i18n.t('providers.models.editName', { name: 'Model 0000' }) });
-  expect(screen.queryByRole('button', { name: i18n.t('providers.models.editName', { name: 'Model 1000' }) })).toBeNull();
-  await user.click(first);
-  const name = screen.getByRole('textbox', { name: i18n.t('providers.models.displayName') });
-  await user.clear(name); await user.paste('Unfinished model name');
-  const search = screen.getByRole('searchbox', { name: i18n.t('providers.models.find') });
-  await user.click(search); await user.paste('Model 1000');
-  await screen.findByRole('button', { name: i18n.t('providers.models.editName', { name: 'Model 1000' }) });
-  expect(pages.models).toHaveBeenCalledWith('Model 1000', null);
-  await user.clear(search);
-  expect(await screen.findByRole('textbox', { name: i18n.t('providers.models.displayName') })).toHaveValue('Unfinished model name');
 });
 
 for (const locale of ['en', 'zh-CN'] as const) it(`saves efforts and rates without inventing an unknown window (${locale})`, async () => {

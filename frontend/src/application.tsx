@@ -16,7 +16,6 @@ import { adoptAppearance, startAppearance } from '@/lib/appearance';
 import { mark } from '@/lib/marks';
 import { KeptShellCover } from '@/shell/KeptShellCover';
 import { beginStartup } from '@/shell/startup';
-import { primeLoginDocument } from '@/shell/admission';
 import { loadShellFrame } from '@/shell/shellFrame';
 import { uncover } from '@/shell/keptShell';
 
@@ -36,7 +35,6 @@ let readerLocale = appearance.locale;
 const stopLocale = client.onSession((event) => {
   if (event.type === 'signed_in') { readerLocale = event.result.user.locale; adoptAppearance(event.result.user); }
 });
-const loginPolicy = primeLoginDocument();
 beginStartup(router, location.href, signedInScreen);
 // Anonymous frame geometry can draw before the session; private names wait for its confirmed reader.
 if (signedInScreen) {
@@ -48,7 +46,7 @@ if (signedInScreen) {
 async function renderApp(): Promise<void> {
   if (signedInScreen) await client.restore().catch(() => undefined);
   stopLocale();
-  await Promise.all([startI18n(readerLocale), loginPolicy]);
+  await startI18n(readerLocale);
   mark('start/words');
 
   const root = document.getElementById('root');

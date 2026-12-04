@@ -15,10 +15,6 @@ use std::{cell::RefCell, collections::HashMap};
 #[derive(Default)]
 pub(super) struct SnapshotFacts {
     opening: Option<OpeningFacts>,
-    pub participation:
-        HashMap<super::access::participation::MarkSources, Vec<super::access::participation::Mark>>,
-    pub audiences: HashMap<(DateTime<Utc>, super::access::HolderPeopleQuery), Vec<Id>>,
-    pub chats: HashMap<Id, Option<super::chats::ChatRow>>,
     pub machine: Option<(Id, EnvironmentMachine)>,
     pub profile: Option<(Id, Placement)>,
     pub display: Option<(Option<Id>, Time, ThreadDisplayFacts)>,
@@ -33,10 +29,8 @@ pub(super) struct OpeningFacts {
     pub people: HashMap<Id, Option<super::identity::UserBrief>>,
     pub settings: super::settings::OpeningSettings,
     pub ancestors: HashMap<Id, GovernedNode>,
-    /// The kind is absent when all resource tables have been read for this ID.
-    pub resources: HashMap<(Id, Option<&'static str>), Vec<AccessFacts>>,
+    pub resources: HashMap<Id, Vec<AccessFacts>>,
     pub thread: Option<ThreadRow>,
-    pub details: Option<super::thread_continuations::OpeningDetails>,
     pub covering_caps: Option<(Id, bool)>,
     pub schedules: Option<super::thread_continuations::OpeningSchedules>,
     pub no_call_recovery: Option<Id>,

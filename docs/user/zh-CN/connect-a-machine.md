@@ -89,7 +89,7 @@ Linux 目录环境遵循机器的常规策略。在 macOS 和 Windows 上，可�
 - **前台运行**会加上 `--no-service`（Windows 上是 `-NoService`）。对话框里的完整命令会不带服务地安装程序，并在终端里启动它，按 Ctrl+C 停止。如果你手动运行安装程序，请运行安装程序在结尾打印的、以 `run` 结尾的命令。请先停掉已有的服务。选择**前台运行**不会移除已有的服务。
 - **另一个实例，需命名。** 多个连接器可以并排运行。填写**另一个实例的名称**即可得到独立的身份、数据目录和服务。命令会加上 `--data-dir`（Windows 上是 `-DataDir`）。之后对这个实例执行的命令，例如 `service stop` 或 `service uninstall`，使用同一路径；没有用它安装的实例则不加。各实例共用同一个程序文件，所以其他实例会在重启后使用更新。节点可以和连接器并排运行，但不能这样多开。
 
-节点以 **root** 运行，每台机器一个：程序是 `/usr/local/bin/orch-node`，配置是 `/etc/orch/orch.toml`，数据是 `/var/lib/orch-node`，只归节点自己。主机进程单元工作所用的内容（它自己的目录和默认存储的卷）在旁边的 `/var/lib/orch-node-units` 里，每一部分只归它所属单元的账户。**系统服务**使用 `orch-node.service`。**前台运行**会加上 `--no-service`，并以 root 在终端里用 `/usr/local/bin/orch-node --config /etc/orch/orch.toml run` 启动节点；按 Ctrl+C 停止。对话框里的完整命令包含这个启动。请先停掉已有的服务。要为其他组织服务，请通过**访问权限**共享这台主机，不要安装第二个节点。
+节点以 **root** 运行，每台机器一个：程序是 `/usr/local/bin/orch-node`，配置是 `/etc/orch/orch.toml`，数据是 `/var/lib/orch-node`。**系统服务**使用 `orch-node.service`。**前台运行**会加上 `--no-service`，并以 root 在终端里用 `/usr/local/bin/orch-node --config /etc/orch/orch.toml run` 启动节点；按 Ctrl+C 停止。对话框里的完整命令包含这个启动。请先停掉已有的服务。要为其他组织服务，请通过**访问权限**共享这台主机，不要安装第二个节点。
 
 ### 通过代理连接
 
@@ -140,7 +140,7 @@ Linux 目录环境遵循机器的常规策略。在 macOS 和 Windows 上，可�
 
 要完整移除**连接器**，请先在 Orch 里吊销它，再用 `orch-connector service uninstall` 卸载它的服务（有名称的实例要带同样的 `--data-dir`）。这会停止并移除服务，但保留数据和身份。删除前先查看它的数据。请保留工作文件夹和其他实例，包括嵌套的 `instances/` 目录。最后一个连接器移除之后，再删除共用的程序。
 
-要移除**节点**，请先在 Orch 里移除它的环境和卷，再移除主机。然后以 root 运行 `systemctl disable --now orch-node.service`，删除 `/etc/systemd/system/orch-node.service`，并运行 `systemctl daemon-reload`。查看这个节点的程序、数据和单元目录，再把它们删除；`orch-node uninstall --purge` 会先给出计划再完成这些。如果其他 Orch 程序在使用 `/etc/orch/orch.toml`，请保留它。在前台运行的安装没有要移除的服务。只移除服务会保留登记和已存储的数据，不会移除任何工作。关于自动更新和本地更新命令，见[更新](updates.md)。
+要移除**节点**，请先在 Orch 里移除它的环境和卷，再移除主机。然后以 root 运行 `systemctl disable --now orch-node.service`，删除 `/etc/systemd/system/orch-node.service`，并运行 `systemctl daemon-reload`。查看这个节点的程序和数据，再把它们删除。如果其他 Orch 程序在使用 `/etc/orch/orch.toml`，请保留它。在前台运行的安装没有要移除的服务。只移除服务会保留登记和已存储的数据，不会移除任何工作。关于自动更新和本地更新命令，见[更新](updates.md)。
 
 若要使用此电脑上已登录的程序，请在添加机器中选择**使用已有登录**，再生成命令。
 现有角色控件会显示代理、提供方和环境，并开启代理程序控制；运行命令前可检查这些选择。

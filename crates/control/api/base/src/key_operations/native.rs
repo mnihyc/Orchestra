@@ -1280,8 +1280,8 @@ where
 {
     Box::pin(async move {
         let ctx = ctx.for_read_preparation();
-        let mut tx = if matches!(ctx.route.name, "ThreadOpeningGet" | "OrgTreeGet") {
-            ctx.page_read_snapshot().await?
+        let mut tx = if ctx.ordinary_browser_opening() {
+            ctx.app.db.begin_opening_snapshot().await?
         } else {
             ctx.app.db.begin_snapshot().await?
         };
@@ -1289,7 +1289,6 @@ where
             orch_authz::read_facts::scope(&mut tx, move |conn| {
                 Box::pin(async move {
                     let frame = current_read_frame(&ctx, conn).await?;
-                    crate::testing::hold_boundary(ctx.route.name, "page.project").await;
                     let reads = frame
                         .ctx
                         .inspection

@@ -179,7 +179,7 @@ pub async fn outline_selected_points_view(
     let kind = match window.selection {
         "messages" => "i.kind='user_message' AND i.payload->>'source'='user' AND v.payload->>'source'='user'",
         "agents" => "i.kind='tool_call' AND i.payload #>> '{tool,kind}'='subagent' AND v.payload #>> '{tool,kind}'='subagent'",
-        _ => "i.kind IN ('user_message','agent_message','approval','error')
+        _ => "i.kind IN ('user_message','agent_message','approval')
             OR (i.kind='announcement' AND v.payload->>'category'='milestone')
             OR (i.kind='tool_call' AND v.payload #>> '{tool,kind}'='orch' AND v.payload #>> '{tool,tool}'='announce'
               AND v.payload #>> '{tool,arguments,category}'='milestone')

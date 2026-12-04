@@ -421,7 +421,7 @@ test('a thread’s page says whose files its files are and how many look into th
   await expect(line(page, 'Can view')).toBeVisible();
   // Empty inherited levels are omitted from the roster; ownership still names its manager.
   await expect(dialog(page).getByRole('group', { name: 'Owners', exact: true })).toContainText('Ada Lovelace');
-  await dialog(page).getByRole('button', { name: 'Show who can reach it' }).click();
+  await dialog(page).getByRole('button', { name: /people reach into it/ }).click();
   const who = page.getByRole('dialog', { name: 'Who can reach Workspace' });
   await expect(who).toContainText('Ada Lovelace');
   await expect(who).toContainText('owns it');

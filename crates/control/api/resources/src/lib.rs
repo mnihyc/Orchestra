@@ -1,8 +1,5 @@
 //! Internal route family implementation.
 #![forbid(unsafe_code)]
-// The provider creation routes' futures nest past the default depth of 128 when the crate is built for release
-// (E0275 on QueryAs<…>: Send at provider_creation/duplicate.rs, 2026-11-22), so the limit is raised for the crate.
-#![recursion_limit = "256"]
 #![cfg_attr(
     any(test, feature = "test-support"),
     allow(

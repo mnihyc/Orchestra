@@ -48,7 +48,7 @@ it('an actual thread can read its outline without an environment, using its own 
   show(<ViewInstanceProvider value={{ id: 'actual-outline', root: createRef(), target: { kind: 'thread', id }, headingOwner: 'actual-view', content: false, focusedContent: false }}>
     <ThreadReadProvider read={read}><OutlineView tab={{ id: 'actual-outline', view: 'outline' }} area="right" /></ThreadReadProvider>
   </ViewInstanceProvider>);
-  await waitFor(() => expect(calls.outline).toHaveBeenCalledWith(read, { q: '' }));
+  await waitFor(() => expect(calls.outline).toHaveBeenCalledWith(read));
   expect(screen.queryByText(i18n.t('inspector.frame.noThread'))).not.toBeInTheDocument();
   expect(calls.follows.mock.calls.every(([target]) => target === id)).toBe(true);
 });

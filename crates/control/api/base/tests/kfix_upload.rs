@@ -144,13 +144,7 @@ async fn download(room: &Room, by: &Who, hash: Hash) -> RawReply {
 async fn collect_after_grace(room: &Room) {
     let app = &room.world.app.app;
     room.world.advance(Duration::hours(
-        i64::try_from(
-            orch_settings::retention::blob_grace_hours(&mut *room.world.conn().await)
-                .await
-                .unwrap(),
-        )
-        .unwrap()
-            + GRACE_MARGIN_HOURS,
+        i64::try_from(app.config.retention.blob_grace_hours).unwrap() + GRACE_MARGIN_HOURS,
     ));
     collect_garbage(&app.db, &app.blobs, app.clock.as_ref(), &app.config)
         .await
@@ -414,39 +408,6 @@ async fn an_unsent_private_draft_keeps_downloadable_bytes_after_the_blob_grace_p
             .await
             .unwrap()
             .is_none()
-    );
-}
-
-#[tokio::test]
-async fn an_unpinned_upload_is_collected_after_the_grace_the_system_sets() {
-    let (room, _directory) = disk_room().await;
-    let hours = json!(1);
-    orch_db::queries::settings::put(
-        &mut *room.world.conn().await,
-        None,
-        "retention.blob_grace_hours",
-        &orch_db::queries::settings::Stored {
-            value: &hours,
-            locked: false,
-            by: None,
-            at: room.world.now(),
-        },
-        None,
-    )
-    .await
-    .unwrap();
-    let file = raw_file(&room, &room.bea, b"short grace").await;
-    save(&room, &room.bea, vec![part(&file)]).await;
-    discard(&room, &room.bea).await;
-    assert_eq!(room.pins(&file.blob).await, 0);
-    let app = &room.world.app.app;
-    room.world.advance(Duration::hours(2));
-    collect_garbage(&app.db, &app.blobs, app.clock.as_ref(), &app.config)
-        .await
-        .unwrap();
-    assert!(
-        app.blobs.store().size(&file.blob).await.unwrap().is_none(),
-        "two hours exceed the one-hour grace the system set"
     );
 }
 

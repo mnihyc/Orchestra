@@ -463,9 +463,6 @@ impl BuiltinThreadProgram {
 /// thread holds no access of its own; whoever acts on it uses what they themselves hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadBinding {
-    /// Actual accepted-session skill state, absent when no outcome was captured.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_skills: Option<crate::skills::SessionSkillsSummary>,
     /// The active admitted failover, kept apart from the person's configured choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_route: Option<Box<ThreadCallRoute>>,
@@ -2180,7 +2177,7 @@ pub struct MarkerHarnessChanged {
     pub reported_at: Time,
 }
 
-/// One compact record of a retry or continuation: a rule's, or a person's own from the recovery's controls.
+/// One compact record of an automatic retry or continuation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MarkerCallRecovery {
     /// Retry, continue or failover.
@@ -2194,11 +2191,8 @@ pub struct MarkerCallRecovery {
     /// The recorded step's attempt limit; absent in older history and steps without a limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<u32>,
-    /// This line was caused by a configured rule; false for a person's own Continue or Retry.
+    /// This line was caused by a configured rule.
     pub automatic: bool,
-    /// The person who pressed Continue or Retry, where the line is theirs rather than a rule's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub by: Option<UserRef>,
     /// The input whose author still answers for the work.
     pub input_id: Id,
     /// The configured destination's routing name, present for a failover.
@@ -4320,9 +4314,6 @@ pub struct ThreadOutlinePage {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadOutlineGetQuery {
-    /// Comma-separated OutlineKind values, selected before the output page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kinds: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuation_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4339,7 +4330,7 @@ pub struct ThreadOutlineGetQuery {
     /// A bounded neighborhood around this positive turn number; exclusive with before/around.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<i64>,
-    /// Source points; THREAD_SYNC_DEFAULT_LIMIT when omitted, any positive u32 when supplied.
+    /// Source points, default THREAD_SYNC_DEFAULT_LIMIT and at most THREAD_SYNC_MAX_LIMIT.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
     /// A compact list selection; omission reads ordinary conversation points.
@@ -4357,9 +4348,6 @@ pub struct ThreadOutlineGetQuery {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadHistoryListQuery {
-    /// Literal words in projected segment agent/provider names or the turn's model, state and ordinal.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub q: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuation_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4370,7 +4358,7 @@ pub struct ThreadHistoryListQuery {
     /// Permanent ordinals older than this cursor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<i32>,
-    /// Rows; ITEMS_DEFAULT_LIMIT when omitted, any positive u32 when supplied.
+    /// Rows, default ITEMS_DEFAULT_LIMIT and at most ITEMS_MAX_LIMIT.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
 }
@@ -4486,12 +4474,6 @@ pub struct ThreadItemOutputGetQuery {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadRawListQuery {
-    /// Literal words in the payload after its current masking.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub q: Option<String>,
-    /// Only frames going in this direction, before the output page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub direction: Option<RawDirection>,
     /// Read-only scope for the requested segment's visible history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuation_id: Option<Id>,
@@ -4597,9 +4579,6 @@ pub struct RawRetention {
 /// Raw events.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadRawListReply {
-    /// Continue below this native event number, including an empty search-progress page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_before: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projection: Option<ThreadContinuationProjection>,
     /// The events.
@@ -5621,7 +5600,7 @@ crate::endpoints! {
     ThreadQueueResume: POST "/threads/{id}/queue/resume", Permission("thread.interact"), none, json ThreadQueueResumeBody, json ThreadQueue, 200,
         operation Op::returning(Write, &[Object(K::Thread)], Target::PermissionObject);
     /// Lists the caller's unfinished sessions and completed custody without their own attachments.
-    MeUploadList: GET "/me/uploads", User, query crate::common::CollectionQuery, none, json crate::common::Page<UploadInventoryItem>, 200,
+    MeUploadList: GET "/me/uploads", User, query crate::common::PageQuery, none, json crate::common::Page<UploadInventoryItem>, 200,
         operation Op::facets(&crate::upload_sources::OWN_LIST_FACETS);
     /// Opens one completed upload through this browser session's current system administration.
     AdminUploadContentGet: GET "/admin/uploads/{id}/content", Session, query UploadBlobGetQuery, none, raw, 200,

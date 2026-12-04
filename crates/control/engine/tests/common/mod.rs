@@ -436,8 +436,6 @@ struct Issued {
     at: DateTime<Utc>,
 }
 
-type DecodeStoredCommand = fn(&link_queries::CommandRow) -> Cmd;
-
 /// The API's end of a machine's commands: each is kept from the moment it is issued, a command asked for
 /// twice under one identifier is made once, and when the API "restarts" the ones that did not end are
 /// handed to the new link, as the API's rows would be.
@@ -447,7 +445,6 @@ pub struct ScriptedCommands {
     primary: Id,
     link: Mutex<ControllerLink>,
     others: Mutex<HashMap<Id, ControllerLink>>,
-    stored_decoders: Mutex<HashMap<Id, DecodeStoredCommand>>,
     issued: Mutex<HashMap<Id, Issued>>,
     lost_waits: Mutex<HashSet<String>>,
     clock: Arc<dyn Clock>,
@@ -467,7 +464,6 @@ impl ScriptedCommands {
             primary,
             link: Mutex::new(link),
             others: Mutex::new(HashMap::new()),
-            stored_decoders: Mutex::default(),
             issued: Mutex::new(HashMap::new()),
             lost_waits: Mutex::new(HashSet::new()),
             clock,
@@ -476,11 +472,6 @@ impl ScriptedCommands {
             stopped: AtomicBool::new(false),
             processes: Mutex::new(Vec::new()),
         }
-    }
-
-    /// Send this machine commands reconstructed from the accepted row by the supplied dispatcher decoder.
-    pub fn dispatch_stored_on(&self, machine: Id, decode: DecodeStoredCommand) {
-        lock(&self.stored_decoders).insert(machine, decode);
     }
 
     /// The link of a machine: the first one the world has, or one added to it.
@@ -955,16 +946,7 @@ impl Commands for Process {
             )
             .await
             .map_err(|error| CommandsError::Other(error.to_string()))?;
-            let decode = lock(&self.commands.stored_decoders)
-                .get(&command.machine)
-                .copied();
-            if let Some(decode) = decode {
-                let row = link_queries::command(&mut conn, cmd.id)
-                    .await
-                    .map_err(|error| CommandsError::Other(error.to_string()))?
-                    .expect("the issued command was persisted before dispatch");
-                cmd = decode(&row);
-            } else if let Some(facts) =
+            if let Some(facts) =
                 orch_db::queries::session_dependencies::command_tool_session(&mut conn, cmd.id)
                     .await
                     .map_err(|error| CommandsError::Other(error.to_string()))?
@@ -1128,6 +1110,7 @@ pub fn config() -> EngineConfig {
             login_pending: Duration::from_secs(4_500),
         },
         cap_check: Duration::ZERO,
+        soft_delete: Duration::from_secs(30 * 86_400),
         manage_plan_kept: orch_engine::config::MANAGE_PLAN_KEPT,
         ..EngineConfig::default()
     }
@@ -2375,41 +2358,6 @@ impl World {
         self.scalar(sql, id).await
     }
 
-    /// Bulk validation changes the item table and the foreign key triggers on its referenced tables.
-    /// Live readers may visit those tables in a different order. Release a partial lock set before waiting.
-    async fn lock_history_tables(&self) -> sqlx::Transaction<'static, sqlx::Postgres> {
-        let statement: String = sqlx::query_scalar(
-            "SELECT 'LOCK TABLE ' || string_agg(rel::regclass::text, ', ' ORDER BY rel)
-                    || ' IN ACCESS EXCLUSIVE MODE NOWAIT'
-             FROM (SELECT 'items'::regclass::oid AS rel
-                   UNION SELECT confrelid FROM pg_constraint
-                   WHERE conrelid='items'::regclass AND contype='f') AS required",
-        )
-        .fetch_one(self.pool.pool())
-        .await
-        .unwrap();
-        tokio::time::timeout(PATIENCE, async {
-            loop {
-                let mut tx = self.pool.pool().begin().await.unwrap();
-                match sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
-                    .execute(&mut *tx)
-                    .await
-                {
-                    Ok(_) => return tx,
-                    Err(sqlx::Error::Database(error))
-                        if error.code().as_deref() == Some("55P03") =>
-                    {
-                        tx.rollback().await.unwrap();
-                    }
-                    Err(error) => panic!("could not lock the history fixture tables: {error}"),
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("the fixture tables become available after their current readers finish")
-    }
-
     /// Grows a thread that has at least one turn to `turns` turns by SQL: each new turn copies the first, with its items,
     /// in a few statements and with no row made one at a time. The history that results is one a person would not tell
     /// from a long one.
@@ -2459,7 +2407,7 @@ impl World {
         // A lateral record evaluates the JSON conversion once per row; the small template is materialized once.
         // The copies name what the template names: reading that out of each copy, a row at a time, is the reference
         // trigger's work and no part of what a long history proves, so it is off for this one statement.
-        let mut tx = self.lock_history_tables().await;
+        let mut tx = self.pool.pool().begin().await.unwrap();
         sqlx::query("ALTER TABLE items DISABLE TRIGGER related_thread_references")
             .execute(&mut *tx)
             .await

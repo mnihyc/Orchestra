@@ -23,11 +23,10 @@ import { releaseNoticesPlugin } from './build/release-notices';
 import { servingProxyConfig } from './build/serving-proxy';
 
 const upstreams = servingProxyConfig(process.env);
-const vocabulary = vocabularyPlugin();
 
 export default defineConfig({
   plugins: [
-    vocabulary,
+    vocabularyPlugin(),
     helpContentPlugin(),
     releaseNoticesPlugin(),
     // The frame is known before the verified reader selects the first vocabulary.
@@ -53,7 +52,7 @@ export default defineConfig({
         });
       },
     },
-    threadShellWorkerPlugin(vocabulary.api.loginWordParts),
+    threadShellWorkerPlugin(),
     // The route tree is generated from the files under `src/routes`; every route is its own chunk.
     tanstackRouter({
       target: 'react',

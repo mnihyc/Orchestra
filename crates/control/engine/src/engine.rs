@@ -137,8 +137,6 @@ pub struct Inner {
     pub(crate) preparation_reads: Mutex<HashMap<Id, (Id, tokio_util::sync::CancellationToken)>>,
     /// At most one end publication per thread; seals of later turns remain independent.
     pub(crate) end_publications: Mutex<HashSet<Id>>,
-    /// The manifests of recordings before a turn found already to cover their directory.
-    pub(crate) verified_manifests: Mutex<crate::source::VerifiedManifests>,
     /// Current browser profiles, counts and the API's volatile transport.
     pub(crate) browser_memory: Arc<crate::browsers::Memory>,
     /// Display sealing and transient-list hooks supplied by the API.
@@ -237,7 +235,6 @@ impl Engine {
                 start_waits: Mutex::new(HashMap::new()),
                 preparation_reads: Mutex::new(HashMap::new()),
                 end_publications: Mutex::new(HashSet::new()),
-                verified_manifests: Mutex::new(crate::source::VerifiedManifests::default()),
                 browser_memory: Arc::new(crate::browsers::Memory::default()),
                 display_memory: Arc::new(crate::displays::Memory::default()),
                 background: crate::background::Memory::default(),
@@ -768,14 +765,8 @@ impl Engine {
                     }
                     if let Some(episode) = retry.as_mut() {
                         let (pause, report) = episode.failed();
-                        // Only the database's own failure waits for its recovery; anything else is said
-                        // in its own words, so that a refusal is never taken for an outage.
                         if let Some(failures) = report {
-                            if error.is_database() {
-                                tracing::warn!(%thread,failures,%error,"thread work is waiting for database recovery");
-                            } else {
-                                tracing::warn!(%thread,failures,%error,"thread work failed and is tried again");
-                            }
+                            tracing::warn!(%thread,failures,"thread work is waiting for database recovery");
                         }
                         // Reconciliation returned and released its transaction before this wait.
                         if !crate::database_retry::wait(pause, &engine.inner.stopped).await {

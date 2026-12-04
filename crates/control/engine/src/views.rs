@@ -223,10 +223,12 @@ pub async fn environment_ref_json_with_names(
     now: Time,
     names: Option<&std::collections::BTreeSet<Id>>,
 ) -> Result<Json, EngineError> {
-    let orgs = names.map(|allowed| allowed.iter().copied().collect::<Vec<_>>());
     let address =
-        orch_db::queries::addresses::environment_address(conn, environment.id, orgs.as_deref())
+        orch_authz::resources::addresses_with_name_sources(conn, &[environment.id], names)
             .await?
+            .into_iter()
+            .next()
+            .map(|(_, address)| address)
             .unwrap_or_default();
     let owner = user_ref_json(conn, environment.owner_id).await?;
     let exposed = crate::ports::exposures(conn, &[environment.id], now)
@@ -989,8 +991,6 @@ impl ThreadSyncData {
     #[must_use]
     pub fn assemble(self, frame: ThreadFrame) -> ThreadSync {
         let facts = self.thread;
-        let source =
-            crate::jobs::source::visible_source(facts.source, &frame.environment_permissions);
         let mut base = frame.base;
         for reference in &mut base.path {
             if reference.id == facts.id {
@@ -1030,7 +1030,7 @@ impl ThreadSyncData {
                 environment: facts.environment,
                 environment_permissions: frame.environment_permissions,
                 directory: facts.directory,
-                source,
+                source: facts.source,
                 links: facts.links,
                 suggested_links: facts.suggested_links,
                 work: facts.work,
@@ -1751,7 +1751,7 @@ async fn thread_facts_resolved(
             && let Some(reference) = &source.job
             && let Some(job) = orch_db::queries::jobs::job(conn, reference.id).await?
         {
-            source.job = Some(crate::jobs::source::thread_job(&job));
+            source.job = Some(crate::jobs::source::reference(&job));
         }
         let links = read::<Vec<orch_api_contract::source::ThreadLink>>(
             row.links.clone(),
@@ -2576,8 +2576,6 @@ impl Engine {
 /// placed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BindingParts {
-    /// Actual accepted-session skill state, when reported by its segment.
-    pub session_skills: Option<orch_api_contract::skills::SessionSkillsSummary>,
     /// The exact segment selected with these binding rows.
     pub segment: Id,
     /// The connector's captured selection, independent of the current machine policy.
@@ -2596,22 +2594,6 @@ pub struct BindingParts {
     pub credential_path: orch_api_contract::binding::CredentialPath,
     /// What the profile's harness declares of itself.
     pub descriptor: Option<orch_agent_contract::descriptor::AgentDescriptor>,
-    /// What of these rows is gone, read with them: a reference stays by identity and the reader
-    /// learns at the point of use.
-    pub rows: BindingRowFacts,
-}
-
-/// The deletion facts of a binding's own rows, read with them and never by another query.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct BindingRowFacts {
-    /// The provider row is deleted.
-    pub provider_deleted: bool,
-    /// The agent profile row is deleted.
-    pub agent_deleted: bool,
-    /// The environment the segment ran in.
-    pub segment_environment: Option<Id>,
-    /// The machine the agent profile is installed on.
-    pub agent_machine: Option<Id>,
 }
 
 /// What a thread's own view needs beyond what any node has: the engine's
@@ -2807,16 +2789,6 @@ pub async fn thread_binding_parts(
 ) -> Result<Option<BindingParts>, EngineError> {
     Ok(match binding_rows(conn, row).await? {
         Some((segment, agent, provider)) => Some(BindingParts {
-            rows: BindingRowFacts {
-                provider_deleted: provider.deleted_at.is_some(),
-                agent_deleted: agent.deleted_at.is_some(),
-                segment_environment: Some(segment.environment_id),
-                agent_machine: agent.machine_id,
-            },
-            session_skills: segment
-                .session_skills
-                .map(|value| read(value, "the accepted session skills"))
-                .transpose()?,
             segment: segment.id,
             sandbox_resolution: segment
                 .sandbox_resolution

@@ -429,18 +429,24 @@ async fn email_code(
 async fn logout(ctx: Ctx, (): (), (): ()) -> ApiResult<Answer<()>> {
     if let Some(value) = session_restore::session_value(&ctx) {
         let mut tx = ctx.app.db.begin().await?;
-        if let Some((session, user)) =
-            identity::revoke_cookie_session(&mut tx, &token_hash(value), ctx.app.clock.now())
+        if let Some(session) =
+            identity::session_by_refresh_hash(&mut tx, &token_hash(value), ctx.now).await?
+            && orch_db::queries::transaction_guard::lock_credential_writer(&mut tx, session.user_id)
                 .await?
+                .is_some()
+            && identity::session_by_refresh_hash(&mut tx, &token_hash(value), ctx.app.clock.now())
+                .await?
+                .is_some()
+            && identity::revoke_session(&mut tx, session.id, session.user_id, ctx.now).await?
         {
             record(
                 &ctx,
                 &mut tx,
-                Actor::User(user),
+                Actor::User(session.user_id),
                 orch_db::audit::action!(AuditAction::AuthLogout),
-                Some(user),
+                Some(session.user_id),
                 "a session was ended by signing out",
-                json!({ "session": session }),
+                json!({ "session": session.id }),
             )
             .await?;
         }

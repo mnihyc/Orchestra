@@ -1225,65 +1225,6 @@ async fn selecting_a_different_found_definition_needs_both_server_management_and
 }
 
 #[tokio::test]
-async fn every_discovered_server_is_searchable_and_continuable_in_its_environment() {
-    let world = World::new().await;
-    let c = company(&world).await;
-    let (env, machine) = environment(&world, &c, true).await;
-    sqlx::query(
-        "UPDATE machines SET facts=jsonb_set(facts,'{policy,mcp_import}','true') WHERE id=$1",
-    )
-    .bind(machine)
-    .execute(&world.db.pool)
-    .await
-    .unwrap();
-    let found: Vec<_> = (0..1001).map(|index| json!({"source":"codex","scope":"project","name":format!("tool-{index:04}"),"directory":"/workspace","transport":"stdio"})).collect();
-    sqlx::query("UPDATE environments SET facts=jsonb_set(facts,'{mcp_found}',$2) WHERE id=$1")
-        .bind(env)
-        .bind(json!(found))
-        .execute(&world.db.pool)
-        .await
-        .unwrap();
-    let query = |q: Option<&str>, cursor: Option<String>| EnvironmentMcpGetQuery {
-        thread_id: None,
-        collection: Some(EnvironmentMcpCollection::Found),
-        q: q.map(str::to_owned),
-        limit: Some(137),
-        cursor,
-    };
-    let last = world
-        .app
-        .call(EnvironmentMcpGet, &[&env])
-        .token(&c.admin.token)
-        .query(&query(Some("tool-1000"), None))
-        .send()
-        .await
-        .ok();
-    assert_eq!(last.found.len(), 1);
-    assert_eq!(last.found[0].name, "tool-1000");
-    let mut cursor = None;
-    let mut names = std::collections::BTreeSet::new();
-    loop {
-        let page = world
-            .app
-            .call(EnvironmentMcpGet, &[&env])
-            .token(&c.admin.token)
-            .query(&query(None, cursor))
-            .send()
-            .await
-            .ok();
-        assert!(page.found.len() <= 137);
-        for row in page.found {
-            assert!(names.insert(row.name));
-        }
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    assert_eq!(names.len(), 1001);
-}
-
-#[tokio::test]
 async fn removing_a_shared_mcp_server_notifies_its_affected_environment_owner_only_when_chosen() {
     for notify in [false, true] {
         let world = World::new().await;
@@ -1311,7 +1252,6 @@ async fn removing_a_shared_mcp_server_notifies_its_affected_environment_owner_on
         let impact = world
             .app
             .call(orch_api_contract::resource_facts::ResourceImpactRead, &[])
-            .query(&serde_json::json!({"operation_notice":true}))
             .token(&c.boss.token)
             .raw_body(&json!({"object":{"kind":"mcp_server","id":made.id},"model_id":null}))
             .send()
@@ -1446,7 +1386,7 @@ async fn a_threads_native_connections_are_visible_before_import_without_borrowin
     .await
     .unwrap();
     let epoch = orch_types::new_id();
-    let configured = json!({"marker":"harness_changed","data":{"program":"Codex","change":"mcp_configuration","value":{"epoch":epoch,"servers":[{"name":"docs","definition_source":"native"},{"name":"dynamic-tools","definition_source":"native"}]}}});
+    let configured = json!({"marker":"harness_changed","data":{"program":"Codex","change":"mcp_configuration","value":{"epoch":epoch,"servers":[{"name":"docs","definition_source":"native"}]}}});
     sqlx::query("INSERT INTO items(id,thread_id,segment_id,kind,status,payload,native_ref,seq_created,seq_updated,continuation_id) SELECT $1,$2,$3,'marker','completed',$4,$1::text,1,1,active_continuation_id FROM threads WHERE node_id=$2")
         .bind(orch_types::new_id()).bind(thread).bind(segment).bind(configured).execute(&mut *conn).await.unwrap();
     for (owner, stream, seq, status) in [
@@ -1461,7 +1401,6 @@ async fn a_threads_native_connections_are_visible_before_import_without_borrowin
     drop(conn);
     let query = EnvironmentMcpGetQuery {
         thread_id: Some(thread),
-        ..Default::default()
     };
     let connections = world
         .app
@@ -1487,53 +1426,6 @@ async fn a_threads_native_connections_are_visible_before_import_without_borrowin
         connections.found[0].using,
         Some(McpDefinitionSource::Native)
     );
-    let next = world
-        .app
-        .call(EnvironmentMcpGet, &[&env])
-        .token(&c.admin.token)
-        .query(&EnvironmentMcpGetQuery {
-            collection: Some(EnvironmentMcpCollection::Found),
-            limit: Some(1),
-            ..query.clone()
-        })
-        .send()
-        .await
-        .ok();
-    assert_eq!(next.found.len(), 1);
-    let cursor = next
-        .next_cursor
-        .expect("the observed-only connection has its own row");
-    let observed = world
-        .app
-        .call(EnvironmentMcpGet, &[&env])
-        .token(&c.admin.token)
-        .query(&EnvironmentMcpGetQuery {
-            collection: Some(EnvironmentMcpCollection::Found),
-            limit: Some(1),
-            cursor: Some(cursor),
-            ..query.clone()
-        })
-        .send()
-        .await
-        .ok();
-    assert!(observed.found.is_empty());
-    assert_eq!(observed.connections.len(), 1);
-    assert_eq!(observed.connections[0].name, "dynamic-tools");
-    assert!(observed.next_cursor.is_none());
-    let named = world
-        .app
-        .call(EnvironmentMcpGet, &[&env])
-        .token(&c.admin.token)
-        .query(&EnvironmentMcpGetQuery {
-            collection: Some(EnvironmentMcpCollection::Found),
-            q: Some("dynamic".into()),
-            ..query.clone()
-        })
-        .send()
-        .await
-        .ok();
-    assert_eq!(named.connections, observed.connections);
-    assert!(named.found.is_empty());
     let unscoped = world
         .app
         .call(EnvironmentMcpGet, &[&env])
@@ -1546,17 +1438,7 @@ async fn a_threads_native_connections_are_visible_before_import_without_borrowin
         "machine Tools does not borrow a thread's runtime state"
     );
     assert_ne!(
-        connections.found[0].origin,
-        unscoped
-            .found
-            .iter()
-            .find(|row| row.name == "docs"
-                && row
-                    .profile
-                    .as_ref()
-                    .is_some_and(|profile| profile.id == other_agent))
-            .expect("the other profile has its own native configuration")
-            .origin,
+        connections.found[0].origin, unscoped.found[0].origin,
         "same names in different native homes keep separate import identities"
     );
     let next_epoch = orch_types::new_id();

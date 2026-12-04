@@ -417,9 +417,6 @@ pub(super) async fn run(ctx: Ctx, _: (), _: EnvironmentSourcePrepareBody) -> Api
     guard.check_deadline(&current)?;
     tx.commit().await.map_err(orch_db::DbError::from)?;
     crate::key_operations::publication::receipt(&current, &shown)?;
-    if let Some(thread) = completed.output.row.node_id {
-        current.app.engine.wake(thread);
-    }
     current.app.engine.kick();
     Ok(shown)
 }

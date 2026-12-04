@@ -181,7 +181,7 @@ pub fn mount(registry: &mut Registry) {
         .on(api::MachineEnrollmentTokenCreate, token_create)
         .on_snapshot_read_with_optional_operation(
             api::MachineGet,
-            individual::prepare_children,
+            crate::key_operations::native::selected::<individual::MachineRead>,
             individual::get,
         )
         .on(api::MachineEnrollmentInfoGet, enrollment_info)
@@ -708,7 +708,6 @@ pub(crate) async fn show_inventory_prepared(
                 })
                 .flatten();
             Ok(Machine {
-                next_cursor: None,
                 execution_approvals: execution_approvals.remove(&row.id).unwrap_or_default(),
                 spool: row
                     .facts

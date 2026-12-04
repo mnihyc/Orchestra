@@ -614,9 +614,8 @@ pub mod backplane {
         }
         #[cfg(test)]
         #[tokio::test]
-        async fn a_hosts_own_reports_are_taken_from_a_batch_whose_report_on_another_hosts_runtime_is_refused()
-         {
-            orch_api_base::backplane::machine_report_tests::__api_run_a_hosts_own_reports_are_taken_from_a_batch_whose_report_on_another_hosts_runtime_is_refused().await
+        async fn a_foreign_report_in_a_node_batch_applies_none_of_the_batch() {
+            orch_api_base::backplane::machine_report_tests::__api_run_a_foreign_report_in_a_node_batch_applies_none_of_the_batch().await
         }
         #[cfg(test)]
         #[tokio::test]
@@ -2695,6 +2694,10 @@ pub mod realtime {
 
     pub use orch_api_base::realtime::FANOUT_GAP;
 
+    pub use orch_api_base::realtime::STREAM_GAP;
+
+    pub use orch_api_base::realtime::STREAMING_WINDOW;
+
     pub use orch_api_base::realtime::TICK;
 
     pub use orch_api_base::realtime::CLOSE_GRACE;
@@ -2944,22 +2947,6 @@ pub mod realtime {
         pub use orch_api_base::realtime::ephemeral::forward_report;
         #[cfg(test)]
         mod tests {
-            #[test]
-            fn a_machine_storage_change_wakes_the_native_machine_row() {
-                orch_api_base::realtime::ephemeral::tests::a_machine_storage_change_wakes_the_native_machine_row()
-            }
-            #[test]
-            fn a_reader_that_runs_out_of_buffer_is_told_to_resync_before_its_latest_event() {
-                orch_api_base::realtime::ephemeral::tests::a_reader_that_runs_out_of_buffer_is_told_to_resync_before_its_latest_event()
-            }
-            #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-            async fn a_machine_change_is_ready_while_a_provider_read_waits() {
-                orch_api_base::realtime::ephemeral::tests::a_machine_change_is_ready_while_a_provider_read_waits().await
-            }
-            #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-            async fn another_feed_arrives_while_a_malformed_resource_event_waits() {
-                orch_api_base::realtime::ephemeral::tests::another_feed_arrives_while_a_malformed_resource_event_waits().await
-            }
             #[cfg(test)]
             #[tokio::test]
             async fn watching_a_thousand_machines_among_a_million_reads_only_indexed_batches() {
@@ -4412,6 +4399,8 @@ pub mod routes {
         pub mod model_inputs {
 
             pub use orch_api_threads::routes::threads::model_inputs::PAGE_DEFAULT;
+
+            pub use orch_api_threads::routes::threads::model_inputs::PAGE_MAX;
 
             pub use orch_api_threads::routes::threads::model_inputs::mount;
             #[cfg(test)]
@@ -6559,6 +6548,8 @@ pub mod routes {
     }
 
     pub mod search {
+
+        pub use orch_api_collaboration::routes::search::NAME_BATCHES_MAX;
 
         pub use orch_api_collaboration::routes::search::mount;
         #[cfg(test)]

@@ -5,7 +5,7 @@ use crate::{Conn, DbError, queries::chats};
 use orch_types::{Id, Time};
 
 /// A page named by an ordinary assignment or follow, or a requested ancestor of one.
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, sqlx::FromRow)]
 pub struct Mark {
     /// Stored page kind; `chat` also marks the independent chat area of a node.
     pub kind: String,
@@ -13,35 +13,12 @@ pub struct Mark {
     pub id: Id,
 }
 
-/// All SQL bindings of an assignment/follow read in one snapshot. Membership lists are sets.
-#[derive(Hash, Eq, PartialEq)]
-pub(in crate::queries) struct MarkSources {
-    user: Id,
-    at: Time,
-    groups: Vec<Id>,
-    members: Vec<Id>,
-    nodes: Vec<Id>,
-    pages: Vec<(String, Id)>,
-    member_roots: Vec<Id>,
-    closed: Vec<Id>,
-    subtree: Option<Id>,
-    scope_roots: Vec<Id>,
-    resources_only: bool,
-}
-
-fn sorted<T: Ord>(values: impl Iterator<Item = T>) -> Vec<T> {
-    let mut values: Vec<_> = values.collect();
-    values.sort_unstable();
-    values.dedup();
-    values
-}
-
 /// Reads explicit assignments and follows from their indexed person/group side.
 /// It does not evaluate View: the caller's frame still decides every returned row.
 /// Ordinary thread ownership is aggregated into requested ancestors instead of
 /// expanding a hundred thousand owned threads into the permission graph.
 /// When the caller specifies its participation targets, a resource-only page reads direct grants
-/// and unrestricted nodes read their descendant counts. Other shapes use the full query.
+/// and a single unrestricted node reads its descendant count. Other shapes use the full query.
 #[expect(
     clippy::too_many_arguments,
     reason = "one request's ordinary identity and requested pages are bound together"
@@ -60,32 +37,7 @@ pub async fn marks(
     scope_roots: &[Id],
     resources_only: bool,
 ) -> Result<Vec<Mark>, DbError> {
-    let key = crate::queries::read_facts::with_snapshot(conn, |_| MarkSources {
-        user,
-        at,
-        groups: sorted(groups.iter().copied()),
-        members: sorted(members.iter().copied()),
-        nodes: sorted(nodes.iter().copied()),
-        pages: sorted(
-            pages
-                .iter()
-                .map(|page| (page.object_kind.clone(), page.object_id)),
-        ),
-        member_roots: sorted(member_roots.iter().copied()),
-        closed: sorted(closed.iter().copied()),
-        subtree,
-        scope_roots: sorted(scope_roots.iter().copied()),
-        resources_only,
-    });
-    if let Some(key) = &key
-        && let Some(marks) = crate::queries::read_facts::with_snapshot(conn, |facts| {
-            facts.participation.get(key).cloned()
-        })
-        .flatten()
-    {
-        return Ok(marks);
-    }
-    let marks: Vec<Mark> = read(
+    read(
         conn,
         Request {
             user,
@@ -102,13 +54,7 @@ pub async fn marks(
         },
         false,
     )
-    .await?;
-    if let Some(key) = key {
-        let _ = crate::queries::read_facts::with_snapshot(conn, |facts| {
-            facts.participation.insert(key, marks.clone());
-        });
-    }
-    Ok(marks)
+    .await
 }
 
 /// The actual assignment read with the same SQL and bindings, including planning and buffer work.
@@ -219,13 +165,12 @@ where
     // A node's descendant summaries already include its direct grants. Without
     // subtree or suspension exclusions, any one current positive bucket suffices.
     let assignments = if resources_only
-        && !nodes.is_empty()
-        && kinds.iter().all(|kind| *kind == "node")
+        && kinds.as_slice() == ["node"]
         && ids.as_slice() == nodes
         && closed.is_empty()
         && subtree.is_none()
     {
-        include_str!("participation_nodes.sql")
+        include_str!("participation_one_node.sql")
     } else {
         include_str!("participation_assignments.sql")
     };

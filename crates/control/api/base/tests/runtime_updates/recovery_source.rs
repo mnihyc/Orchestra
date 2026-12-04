@@ -7,40 +7,24 @@ use orch_db::queries::{identity, jobs};
 
 #[tokio::test]
 async fn a_lost_provider_recovery_keeps_its_actual_confirmation_key_after_the_http_reply() {
-    recovery_source(Recovery::Direct).await;
+    recovery_source(false, false).await;
 }
 
 #[tokio::test]
 async fn a_reviewed_host_pool_keeps_its_intent_and_original_key_without_drawing_during_review() {
-    recovery_source(Recovery::Pooled).await;
+    recovery_source(true, false).await;
 }
 
 #[tokio::test]
 async fn a_different_provider_manager_keeps_its_own_key_and_pool_placement_authority() {
-    recovery_source(Recovery::Managed).await;
+    recovery_source(true, true).await;
 }
 
-#[tokio::test]
-async fn a_confirmed_recovery_places_one_unit_and_checks_the_managers_pool_grant_at_its_host() {
-    recovery_source(Recovery::PlaceManaged).await;
-}
-
-enum Recovery {
-    Direct,
-    Pooled,
-    Managed,
-    PlaceManaged,
-}
-
-async fn recovery_source(case: Recovery) {
-    let pooled = !matches!(case, Recovery::Direct);
-    let managed = matches!(case, Recovery::Managed | Recovery::PlaceManaged);
+async fn recovery_source(pooled: bool, managed: bool) {
     let world = World::new().await;
     let team = team(&world).await;
     let actor = if managed { &team.c.boss } else { &team.c.admin };
-    if !matches!(case, Recovery::PlaceManaged) {
-        world.app.app.engine.stop();
-    }
+    world.app.app.engine.stop();
     let mut conn = world.conn().await;
     sqlx::query("UPDATE hosts SET drivers=$2 WHERE id=$1")
         .bind(team.host)
@@ -218,109 +202,6 @@ async fn recovery_source(case: Recovery) {
     );
     let clock = world.app.app.clock.clone();
     let access = orch_api_core::thread_access::AuthzAccess::new(clock.clone());
-    if matches!(case, Recovery::PlaceManaged) {
-        let pool = selected_pool.unwrap();
-        // The request fixture leaves the supervisor detached until the case is ready to run jobs.
-        world.app.app.engine.start();
-        let placement = tokio::time::timeout(std::time::Duration::from_secs(25), async {
-            loop {
-                let current = jobs::job(&mut *world.conn().await, id)
-                    .await
-                    .unwrap()
-                    .unwrap();
-                if current
-                    .plan
-                    .get("runtime")
-                    .is_some_and(|runtime| !runtime.is_null())
-                {
-                    break current;
-                }
-                assert!(
-                    current.is_open(),
-                    "placement ended before allocation: {:?}",
-                    current.error.as_ref().and_then(|error| error.get("code"))
-                );
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-        })
-        .await;
-        let Ok(placement) = placement else {
-            let current = jobs::job(&mut *world.conn().await, id)
-                .await
-                .unwrap()
-                .unwrap();
-            panic!(
-                "the recovery did not allocate its unit in state {} at phase {:?} with error {:?}",
-                current.state,
-                current
-                    .progress
-                    .get("phase")
-                    .and_then(serde_json::Value::as_str),
-                current.error.as_ref().and_then(|error| error.get("code"))
-            );
-        };
-        assert_eq!(placement.plan["pool_choice"], json!(id));
-        let runtime: Id = serde_json::from_value(placement.plan["runtime"].clone()).unwrap();
-        let actual: (Id, Id, Id) = sqlx::query_as(
-            "SELECT r.host_id,r.provider_id,c.actor_id FROM runtimes r
-             JOIN pool_choices c ON c.id=$2 AND c.leaf->>'id'=r.host_id::text
-             WHERE r.id=$1 AND c.target->>'id'=$3",
-        )
-        .bind(runtime)
-        .bind(id)
-        .bind(pool.to_string())
-        .fetch_one(&world.db.pool)
-        .await
-        .unwrap();
-        assert_eq!(actual, (team.host, team.provider, actor.id()));
-        let checkpoint = orch_engine::jobs::lifecycle_commands::environment::principal(
-            &mut *world.conn().await,
-            &placement,
-            clock.as_ref(),
-            &access,
-            Some(team.host),
-        )
-        .await
-        .expect("the reviewed source permits dispatch to the allocated host");
-        assert_eq!(
-            checkpoint
-                .principal
-                .caller()
-                .grant()
-                .and_then(|grant| grant.token()),
-            Some(key_id)
-        );
-
-        resources::name_person(&world, "host", team.host, "host.use", actor.id()).await;
-        let mut tx = world.db.pool.begin().await.unwrap();
-        let withdrawn = sqlx::query("UPDATE permission_entries SET removed_at=$3 WHERE object_kind='pool' AND object_id=$1 AND holder_kind='user' AND holder_id=$2 AND permission='pool.use' AND removed_at IS NULL")
-            .bind(pool).bind(actor.id()).bind(world.now()).execute(&mut *tx).await.unwrap();
-        assert_eq!(withdrawn.rows_affected(), 1);
-        orch_authz::epoch::bump(&mut tx).await.unwrap();
-        tx.commit().await.unwrap();
-        assert!(
-            orch_engine::jobs::lifecycle_commands::environment::principal(
-                &mut *world.conn().await,
-                &placement,
-                clock.as_ref(),
-                &access,
-                Some(team.host),
-            )
-            .await
-            .is_err(),
-            "direct host access cannot replace the withdrawn pool grant"
-        );
-        let units: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM runtimes WHERE provider_id=$1 AND lost_at IS NULL",
-        )
-        .bind(team.provider)
-        .fetch_one(&world.db.pool)
-        .await
-        .unwrap();
-        assert_eq!(units, 1);
-        world.app.app.engine.stop();
-        return;
-    }
     let checked = orch_engine::jobs::lifecycle_commands::environment::principal(
         &mut *world.conn().await,
         &row,

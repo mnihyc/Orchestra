@@ -1,8 +1,7 @@
-/** Pool metadata and member writes retain exact identity, revision and acknowledgement. Every pool write answers
- * with its receipt (id and revision, never the pool's content), which the dialogs follow with one read. */
+/** Pool metadata and member writes retain exact identity, revision and acknowledgement. */
 import { applyRow } from '@/api/cache';
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
-import { accepted, api, ok, repeatable } from '@/api/client';
+import { api, ok, repeatable } from '@/api/client';
 import { libraryReader, sameLibraryReader } from '@/api/resourceLibrary';
 import { resourceRows } from '@/api/listed';
 import { poolReadCut, samePoolReadCut } from '@/api/poolReadCut';
@@ -24,29 +23,28 @@ export const poolQuery = (id: string, reader=poolReader()) => queryOptions({ que
 export const poolMembersQuery = (id: string, after: PoolMembersQuery = { after_id: null, after_position: null }, reader=poolReader()) => queryOptions({
   queryKey: ['pool-members', id, after,reader] as const,
   queryFn: ({ signal }) => readPool(reader,()=>ok(api.GET('/pools/{id}/members', { params: { path: { id }, query: after }, signal }))) });
-/** Answered as soon as the server accepts it: New pool closes on it and opens the pool. */
 export const createPool = (body: PoolCreateBody, key: string): Promise<PoolReceipt> =>
-  accepted(api.POST('/pools', { body, ...repeatable(key, { answerFirst: true }) }));
+  ok(api.POST('/pools', { body, ...repeatable(key) }));
 export const duplicatePool = (id: string, body: PoolDuplicateBody, key: string): Promise<PoolReceipt> =>
-  accepted(api.POST('/pools/{id}/duplicate', { params: { path: { id } }, body, ...repeatable(key) }));
+  ok(api.POST('/pools/{id}/duplicate', { params: { path: { id } }, body, ...repeatable(key) }));
 export const updatePool = (id: string, body: PoolUpdateBody): Promise<PoolReceipt> =>
-  accepted(api.PUT('/pools/{id}', { params: { path: { id } }, body }));
+  ok(api.PUT('/pools/{id}', { params: { path: { id } }, body }));
 export const putPoolMember = (id: string, body: PoolMemberPutBody): Promise<PoolReceipt> =>
-  accepted(api.PUT('/pools/{id}/members/{member_id}', { params: { path: { id, member_id: body.member.id } }, body }));
+  ok(api.PUT('/pools/{id}/members/{member_id}', { params: { path: { id, member_id: body.member.id } }, body }));
 
 export const poolLendingQuery = (scope: PoolLendingScope, after: string | null = null,reader=poolReader()) => queryOptions({
   queryKey: ['pool-lending', scope, after,reader] as const,
   queryFn: ({ signal }) => readPool(reader,()=>ok(api.POST('/pools/lending/list', { body: { scope, after_id: after }, signal }))),
 });
-export const putPoolLending = (id: string, body: PoolLendingPutBody): Promise<PoolReceipt> => accepted(api.PUT('/pools/lending/{entry_id}', { params: { path: { entry_id: id } }, body }));
+export const putPoolLending = (id: string, body: PoolLendingPutBody) => ok(api.PUT('/pools/lending/{entry_id}', { params: { path: { entry_id: id } }, body }));
 export const poolExpandedQuery = (id: string, cursor: string | null,reader=poolReader()) => queryOptions({ queryKey: ['pool-expanded', id, cursor,reader] as const,
   queryFn: ({ signal }) => readPool(reader,()=>ok(api.GET('/pools/{id}/expanded', { params: { path: { id }, query: { cursor } }, signal }))) });
 export const poolChoicesQuery = (id:string, before:PoolChoicesQuery,reader=poolReader()) => queryOptions({queryKey:['pool-choices',id,before,reader] as const,
   queryFn:({signal})=>readPool(reader,()=>ok(api.GET('/pools/{id}/choices',{params:{path:{id},query:before},signal}))) });
 export const poolChoiceDetailsQuery = (id:string,choice_id:string,after_ordinal:number|null,reader=poolReader())=>queryOptions({queryKey:['pool-choice-details',id,choice_id,after_ordinal,reader] as const,
   queryFn:({signal})=>readPool(reader,()=>ok(api.GET('/pools/{id}/choices/{choice_id}',{params:{path:{id,choice_id},query:{after_ordinal}},signal}))) });
-export const removePoolMember = (id: string, member_id: string, expected_revision: number): Promise<PoolReceipt> =>
-  accepted(api.DELETE('/pools/{id}/members/{member_id}', { params: { path: { id, member_id }, query: { expected_revision } } }));
+export const removePoolMember = (id: string, member_id: string, expected_revision: number) =>
+  ok(api.DELETE('/pools/{id}/members/{member_id}', { params: { path: { id, member_id }, query: { expected_revision } } }));
 
 /** A confirmed write is followed by this read only; it never resubmits the mutation. */
 export async function readPoolAfterWrite(cache: QueryClient, id: string): Promise<Pool> {
@@ -58,12 +56,12 @@ export async function readPoolAfterWrite(cache: QueryClient, id: string): Promis
   cache.setQueryData(poolQuery(id).queryKey,pool);
   return pool;
 }
-export const putPoolMemberMetadata = (id: string, member_id: string, body: PoolMemberMetadataBody): Promise<PoolReceipt> =>
-  accepted(api.PATCH('/pools/{id}/members/{member_id}', { params: { path: { id, member_id } }, body }));
+export const putPoolMemberMetadata = (id: string, member_id: string, body: PoolMemberMetadataBody) =>
+  ok(api.PATCH('/pools/{id}/members/{member_id}', { params: { path: { id, member_id } }, body }));
 export const deletePool = (id: string, expected_revision: number, key: string) =>
-  accepted(api.DELETE('/pools/{id}', { params: { path: { id } }, body: { expected_revision }, ...repeatable(key) }));
-export const recoverPool = (id: string, expected_revision: number, key: string): Promise<PoolReceipt> =>
-  accepted(api.POST('/pools/{id}/recover', { params: { path: { id } }, body: { expected_revision }, ...repeatable(key) }));
+  ok(api.DELETE('/pools/{id}', { params: { path: { id } }, body: { expected_revision }, ...repeatable(key) }));
+export const recoverPool = (id: string, expected_revision: number, key: string) =>
+  ok(api.POST('/pools/{id}/recover', { params: { path: { id } }, body: { expected_revision }, ...repeatable(key) }));
 
 /** Resolve only the authored targets through the ordinary current name boundary. */
 export const poolConsentNamesQuery = (matcher: LendingMatcher,reader=poolReader()) => queryOptions({ queryKey: ['pool-consent-names', matcher,reader] as const, retry: false,

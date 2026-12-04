@@ -664,10 +664,7 @@ impl Engine {
             .collect();
         let mut folders: HashMap<String, organization::Directory> = HashMap::new();
         folders.insert(String::new(), plan.parent);
-        let options = {
-            let mut conn = self.inner.db.acquire().await?;
-            organization::Options::for_engine(&mut conn).await?
-        };
+        let options = organization::Options::for_engine(self);
         for entry in plan
             .entries
             .iter()

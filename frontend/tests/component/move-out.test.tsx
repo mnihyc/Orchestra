@@ -1,6 +1,4 @@
 /** Destination ownership and deletion effects come from native read-only facts before the one write. */
-import type * as SearchApi from '@/api/search';
-import { namedPlace, placeNamePage } from './picker-name-fixture';
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -19,10 +17,6 @@ import { org, me, userRef } from '../doubles/fixtures';
 import { treeNode } from '../doubles/tree-node';
 import { show } from './support';
 const calls = vi.hoisted(() => ({ preview: vi.fn<typeof Moves.previewMoveOut>(), execute: vi.fn<typeof Moves.executeMoveOut>(), recipients: vi.fn<typeof Loss.moreOperationRecipients>(), same: vi.fn<() => boolean>(), navigate: vi.fn<(options: { href: string }) => Promise<void>>() }));
-vi.mock('@/api/search', async (original) => ({ ...await original<typeof SearchApi>(), pickerNamesQuery: (search: SearchApi.NameSearch) => {
-  const places = [namedPlace('other-org','org','Other org')];
-  return placeNamePage(search, places);
-} }));
 vi.mock('@/api/moveOut', async (original) => ({ ...await original<typeof Moves>(), previewMoveOut: calls.preview, executeMoveOut: calls.execute }));
 vi.mock('@/api/resources', async (original) => ({ ...await original<typeof Resources>(), machinesQuery: { queryKey: ['move-machines'], queryFn: () => Promise.resolve([{ id: 'receiver', name: 'Receiving machine' }]) } }));
 vi.mock('@/api/loss', async (original) => ({ ...await original<typeof Loss>(), moreOperationRecipients: calls.recipients }));

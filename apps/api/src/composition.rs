@@ -198,7 +198,7 @@ pub async fn run(
         config.api.db_pool,
         Duration::from_millis(config.database.slow_statement_ms),
         Duration::from_millis(config.database.slow_acquire_ms),
-        orch_db::pool::Limits::requests(&config.database),
+        orch_db::pool::Limits::REQUESTS,
     )
     .await
     .context("connecting to the database")?;

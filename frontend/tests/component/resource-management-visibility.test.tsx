@@ -99,7 +99,6 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(edit).toHaveAttribute('aria-disabled', 'true'); await user.click(edit); expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     view.unmount(); show(<McpScreen id={detailMcp.id} />);
     expect(await screen.findByRole('button', { name: i18n.t('resources.act.editButton') })).toHaveAttribute('aria-disabled', 'true');
-    await user.click(within(screen.getByRole('heading', { name: detailMcp.name, level: 1 }).closest('header')!).getByRole('button', { name: i18n.t('common.details') }));
     await user.click(screen.getByRole('button', { name: i18n.t('resources.act.menuOf', { name: detailMcp.name }) }));
     expect(screen.getByRole('menuitem', { name: new RegExp(i18n.t('resourceDetails.remove')) })).toHaveAttribute('aria-disabled', 'true');
     expect(calls.writes).not.toHaveBeenCalled();

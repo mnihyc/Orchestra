@@ -13,8 +13,7 @@ use crate::executors::ExecutorManifest;
 use crate::manifest::{ManifestFault, ProgramManifest};
 
 /// The manifests of the programs Orch ships, one file for each.
-const PROGRAM_FILES: [&str; 5] = [
-    include_str!("../manifests/antigravity.json"),
+const PROGRAM_FILES: [&str; 4] = [
     include_str!("../manifests/claude-code.json"),
     include_str!("../manifests/codex.json"),
     include_str!("../manifests/dsh.json"),
@@ -399,12 +398,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_shipped_programs_each_have_a_consistent_manifest() {
+    fn the_programs_orch_ships_are_four_and_each_is_consistent() {
         let kinds: Vec<_> = Programs::builtin().kinds().collect();
-        assert_eq!(
-            kinds,
-            ["antigravity", "claude-code", "codex", "dsh", "fake"]
-        );
+        assert_eq!(kinds, ["claude-code", "codex", "dsh", "fake"]);
         for manifest in Programs::builtin().programs() {
             assert_eq!(manifest.check(), Ok(()), "{}", manifest.kind);
             assert!(
@@ -423,7 +419,7 @@ mod tests {
     fn the_real_programs_run_inside_environments_by_default_and_the_fake_does_not() {
         assert_eq!(
             Programs::builtin().colocated_by_default(),
-            ["antigravity", "claude-code", "codex", "dsh"]
+            ["claude-code", "codex", "dsh"]
         );
     }
 

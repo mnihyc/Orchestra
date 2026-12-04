@@ -179,13 +179,11 @@ impl Commands for DispatchCommands {
         if command.kind == orch_link_contract::commands::CommandKind::SessionOpen {
             let body = serde_json::from_value(command.body)
                 .map_err(|error| CommandsError::Body(error.to_string()))?;
-            // The machine's refusal is how the rebind ended, as for any command it answers: the start
-            // opens the session anew from it, and an outage of the link stays an error.
             return self
                 .dispatcher
                 .observe_transport(command.machine, &body)
                 .await
-                .map(|answer| answer.map_or_else(Outcome::Failed, Outcome::Succeeded))
+                .map(Outcome::Succeeded)
                 .map_err(commands_error);
         }
         if command.kind == orch_link_contract::commands::CommandKind::SessionNativeActions {

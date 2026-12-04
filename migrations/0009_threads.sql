@@ -171,7 +171,6 @@ CREATE TABLE segments (
     orch_tools_offer jsonb,
     configuration_application jsonb,
     session_hints jsonb,
-    session_skills jsonb,
     started_by uuid,
     started_at timestamp with time zone DEFAULT now() NOT NULL,
     ended_at timestamp with time zone,
@@ -210,23 +209,6 @@ CREATE TABLE segments (
     CONSTRAINT segments_machine_fk FOREIGN KEY (machine_id) REFERENCES machines(id),
     CONSTRAINT segments_started_by_fkey FOREIGN KEY (started_by) REFERENCES users(id)
 );
-
-CREATE TABLE session_skill_outcomes (
-    revision uuid PRIMARY KEY,
-    position bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
-    thread_id uuid NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
-    segment_id uuid NOT NULL REFERENCES segments(id) ON DELETE CASCADE,
-    requested_at timestamp with time zone NOT NULL,
-    applied_at timestamp with time zone,
-    applied_seq bigint,
-    supported boolean NOT NULL,
-    fingerprint text NOT NULL,
-    selected jsonb NOT NULL CHECK (jsonb_typeof(selected) = 'array'),
-    skipped jsonb NOT NULL CHECK (jsonb_typeof(skipped) = 'array'),
-    CHECK ((applied_at IS NULL) = (applied_seq IS NULL))
-);
-
-CREATE INDEX session_skill_outcomes_segment_idx ON session_skill_outcomes(segment_id, position DESC);
 
 -- Small retained-frame counters let whole-month cleanup preserve provenance without reading protocol bodies.
 CREATE TABLE raw_capture_state (

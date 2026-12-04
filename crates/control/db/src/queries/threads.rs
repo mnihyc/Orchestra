@@ -741,7 +741,7 @@ pub async fn offline_threads_with_a_turn(conn: &mut Conn) -> Result<Vec<Id>, DbE
 
 pub(crate) const SEGMENT_SELECT: &str = "SELECT id, thread_id, continuation_id, ordinal, agent_id, provider_id, environment_id, machine_id, env_generation,
         arrangement, executor, tool_set, credential_path, native_session_ref, started_by, started_at, ended_at,
-        end_reason, import_fidelity, import_report, session_skills, session_outcome, sandbox_resolution, seq_updated,
+        end_reason, import_fidelity, import_report, session_outcome, sandbox_resolution, seq_updated,
         CASE WHEN native_session_ref IS NULL THEN NULL ELSE jsonb_build_object(
             'state',CASE WHEN agent_history_removed_at IS NOT NULL THEN 'removed' WHEN agent_history_measured_at IS NOT NULL THEN 'retained' ELSE 'unreported' END,
             'idle_eligible_at',COALESCE(agent_history_policy->'eligible_at','{\"state\":\"unreported\"}'::jsonb),
@@ -753,8 +753,6 @@ pub(crate) const SEGMENT_SELECT: &str = "SELECT id, thread_id, continuation_id, 
 /// One segment with required execution bindings, or optional historical bindings.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct SegmentRow<Binding = Id> {
-    /// Small actual-session projection, never its skill manifests.
-    pub session_skills: Option<Json>,
     /// Last confirmed outcome, never a persisted claim of current native liveness.
     #[sqlx(default)]
     pub session_outcome: Option<Json>,
@@ -865,7 +863,7 @@ pub async fn insert_segment_in(
                        $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,COALESCE($15,(SELECT active_continuation_id FROM threads WHERE node_id=$2)))
                RETURNING id, thread_id, continuation_id, ordinal, agent_id, provider_id, environment_id, machine_id, env_generation,
                     arrangement, executor, tool_set, credential_path, native_session_ref, started_by, started_at,
-                    ended_at, end_reason, import_fidelity, import_report, session_skills, seq_updated, NULL::jsonb AS native_history";
+                    ended_at, end_reason, import_fidelity, import_report, seq_updated, NULL::jsonb AS native_history";
     Ok(sqlx::query_as(sql)
         .bind(new.id)
         .bind(new.thread_id)
@@ -4369,21 +4367,6 @@ pub async fn offline_threads_on_online_machines(
 
 // ---------------------------------------------------------------- what the routes of threads read
 
-fn opening_detail<T>(
-    conn: &Conn,
-    thread: Id,
-    select: impl FnOnce(&super::thread_continuations::OpeningDetails) -> T,
-) -> Option<T> {
-    super::read_facts::with_opening(conn, |facts| {
-        facts
-            .details
-            .as_ref()
-            .filter(|row| row.node_id == thread)
-            .map(select)
-    })
-    .flatten()
-}
-
 /// How many threads other than `except` work in `directory` of `environment`:
 /// the threads that share its instruction file and what an agent noted there.
 pub async fn threads_in_directory(
@@ -4392,14 +4375,6 @@ pub async fn threads_in_directory(
     directory: &str,
     except: Id,
 ) -> Result<i64, DbError> {
-    if let Some(count) = opening_detail(conn, except, |row| {
-        (row.environment_id == Some(environment) && row.workspace_dir == directory)
-            .then_some(row.directory_threads)
-    })
-    .flatten()
-    {
-        return Ok(count);
-    }
     Ok(sqlx::query_scalar(
         "SELECT count(*) FROM threads t JOIN nodes n ON n.id = t.node_id
           WHERE t.environment_id = $1 AND t.workspace_dir = $2 AND t.node_id <> $3
@@ -4461,28 +4436,9 @@ pub async fn open_side_threads_many(
     if threads.is_empty() {
         return Ok(Vec::new());
     }
-    if let [parent] = threads
-        && let Some(count) = opening_detail(conn, *parent, |row| row.open_sides)
-    {
-        return Ok(if count > 0 {
-            vec![(*parent, count)]
-        } else {
-            Vec::new()
-        });
-    }
     Ok(sqlx::query_as("SELECT t.side_of,count(*) FROM threads t JOIN nodes n ON n.id=t.node_id
         WHERE t.side_of=ANY($1) AND n.deleted_at IS NULL AND n.archived_at IS NULL GROUP BY t.side_of")
         .bind(threads).fetch_all(conn).await?)
-}
-
-/// The offer recorded for this thread's active continuation and current segment.
-pub async fn accepted_tool_offer(conn: &mut Conn, thread: Id) -> Result<Option<Json>, DbError> {
-    if let Some(offer) = opening_detail(conn, thread, |row| row.accepted_tools.clone()) {
-        return Ok(offer);
-    }
-    Ok(sqlx::query_scalar("SELECT s.orch_tools_offer FROM threads t JOIN segments s ON s.id=t.current_segment_id
-         AND s.thread_id=t.node_id AND s.continuation_id=t.active_continuation_id WHERE t.node_id=$1")
-        .bind(thread).fetch_optional(conn).await?.flatten())
 }
 
 /// Pins an item (`pinned` names who and when) or takes its pin off (`None`),

@@ -161,18 +161,6 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(sentence).toContain(i18n.t('calls.actions.continue'));
   });
 
-  it(`names the person whose own Continue or Retry it was, without a rule or an attempt count (${locale})`, async () => {
-    await setLocale(locale);
-    const by = { id: 'ada', kind: 'human' as const, username: 'ada', display_name: 'Ada', avatar: { text: 'A', color: 1 } };
-    const cause = recoveryCause('harness_error', i18n.t);
-    for (const action of ['continue', 'retry'] as const) {
-      const sentence = markerSentence({ marker: 'call_recovery', data: { action, rule: 'other', kind: 'harness_error', attempt: 1, total: 1, automatic: false, by, input_id: 'input' } }, i18n.t, { locale });
-      expect(sentence).toBe(i18n.t(action === 'continue' ? 'calls.history.continueBy' : 'calls.history.retryBy', { name: 'Ada', cause }));
-      expect(sentence).not.toContain(i18n.t('calls.ruleNamed', { rule: 'other' }));
-      expect(sentence).not.toContain(i18n.t(`calls.history.${action}`, { cause }));
-    }
-  });
-
   it(`prevents a viewer from retrying and offers distinct actions to a driver (${locale})`, async () => {
     await setLocale(locale);
     const action = vi.fn();
@@ -280,18 +268,4 @@ it('chooses a model pool inside the existing model field of a recovery step',asy
   await userEvent.click(await screen.findByRole('option',{name:'Rotating models'}));
   await userEvent.click(within(dialog).getByRole('button',{name:i18n.t('common.save')}));
   expect(change).toHaveBeenCalledExactlyOnceWith([{...held,steps:[{type:'failover',candidate:{target:{type:'pool',kind:'model',id:'model-pool'},params:{}}}]}]);
-});
-
-it('finds a late recovery rule without narrowing its saved order or losing its step draft', async()=>{
-  const value=Array.from({length:60},(_,index)=>({...rule,id:`Recovery ${index}`}));
-  const change=vi.fn<(value:unknown)=>void>();
-  const user=userEvent.setup();show(<CallsRules shape={{type:'json'}} value={value} label={i18n.t('calls.rules')} onChange={change}/>);
-  const find=screen.getByRole('searchbox');await user.click(find);await user.paste('Recovery 59');
-  const actions=screen.getByRole('button',{name:new RegExp('Recovery 59')});await user.click(actions);
-  await user.click(screen.getByRole('menuitem',{name:i18n.t('calls.edit')}));
-  const name=screen.getByRole('textbox',{name:i18n.t('calls.name')});await user.clear(name);await user.paste('Kept recovery');
-  await user.click(screen.getByRole('button',{name:i18n.t('common.save')}));
-  const saved=change.mock.calls[0]?.[0];expect(Array.isArray(saved)).toBe(true);
-  if(!Array.isArray(saved))throw new Error('the complete rules remain an array');
-  expect(saved).toHaveLength(60);expect(saved[0]).toEqual(value[0]);expect(saved[59]).toEqual({...value[59],id:'Kept recovery'});
 });

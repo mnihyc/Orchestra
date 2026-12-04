@@ -15,7 +15,7 @@ import { DETAIL_PAGE_ROWS } from '@/features/resources/detailPageSize';
 
 export { DETAIL_PAGE_ROWS } from '@/features/resources/detailPageSize';
 
-/** Explicit omissions and rename aliases are removed before the heading adds each visible act by name once. */
+/** Page menus do not repeat a visible primary/editor or an operation already shown in this panel. */
 export function ResourceHeadingActs({ omit = [], ...props }: ComponentProps<typeof HeadingActs> & { omit?: readonly string[] }) {
   const hidden = new Set(omit);
   const primary = props.primary !== null && !hidden.has(props.primary.id) ? props.primary : null;

@@ -1117,16 +1117,12 @@ impl Link {
         Ok(cmd)
     }
 
-    /// Rebinds an open session's model transport without a durable API command or replay. The outer
-    /// error is the link's (the machine is unknown, has no session, or its record could not be read);
-    /// the inner one is the machine's own answer, kept with its code and words, so that the caller can
-    /// open the session anew instead of taking a refusal for an outage.
+    /// Rebinds an open session's model transport without a durable API command or replay.
     pub async fn session_transport(
         &self,
         machine: Id,
         body: &orch_link_contract::commands::SessionOpen,
-    ) -> Result<Result<orch_link_contract::commands::SessionOpenResult, CommandError>, EntryError>
-    {
+    ) -> Result<orch_link_contract::commands::SessionOpenResult, EntryError> {
         // Like a roster read, this changes only the live session and makes no vendor request.
         const WAIT: Duration = Duration::from_secs(15);
         let entry = self.entry(machine).await?;
@@ -1155,19 +1151,9 @@ impl Link {
             entry.controller.commands().cancel(id);
         }
         entry.controller.commands().forget_ended();
-        Ok(match result {
-            Ok(Ok(rebound)) => Ok(rebound),
-            Ok(Err(orch_link::commands::CommandFailure::Failed(error))) => Err(error),
-            Ok(Err(orch_link::commands::CommandFailure::Expired)) => Err(CommandError::new(
-                ErrorCode::Timeout,
-                "the program did not take the new model connection in time",
-            )),
-            Ok(Err(other)) => Err(CommandError::new(ErrorCode::Internal, other.to_string())),
-            Err(_) => Err(CommandError::new(
-                ErrorCode::Timeout,
-                "the program did not take the new model connection in time",
-            )),
-        })
+        result
+            .map_err(|_| EntryError::Database)?
+            .map_err(|_| EntryError::Database)
     }
 
     /// Reads a native session through the live command route without a database result or replay.
@@ -2583,8 +2569,7 @@ impl Link {
             }
         }
         enum Taken {
-            /// Applied, with how many of its reports were refused beside the applied ones.
-            Applied(Option<crate::realtime::raw_traffic::Boundary>, usize),
+            Applied(Option<crate::realtime::raw_traffic::Boundary>),
             Refused,
             Waits,
             CursorMismatch,
@@ -2613,7 +2598,7 @@ impl Link {
                     .keep_rejected_delivery(machine, &delivery, expected, code)
                     .await?
                 {
-                    Ok(Taken::Applied(None, 0))
+                    Ok(Taken::Applied(None))
                 } else {
                     Ok(Taken::CursorMismatch)
                 };
@@ -2623,8 +2608,6 @@ impl Link {
             // Reports can change provider availability or discover owned resources: what they change
             // moves the authorization epochs at commit; nothing is locked for it here.
             orch_db::queries::transaction_guard::lock_authority(&mut tx).await?;
-            // A host's own reports, where others of the same delivery are refused.
-            let mut own: Option<Delivery> = None;
             if !orch_db::queries::machine_reports::accepts(
                 &mut tx,
                 machine,
@@ -2647,33 +2630,8 @@ impl Link {
                 {
                     return Ok(Taken::Waits);
                 }
-                // A host's stream also carries what it reports about itself (its drivers, capacity and load):
-                // when the same delivery reports on a runtime or job of another host, such as a unit an earlier
-                // install left on the same Docker, only those reports are refused and its own are taken.
-                if delivery.stream == Stream::Node {
-                    let mut kept = Vec::new();
-                    for event in &delivery.events {
-                        if orch_db::queries::machine_reports::accepts(
-                            &mut tx,
-                            machine,
-                            &Stream::Node,
-                            &[(event.kind.as_str(), &event.body)],
-                        )
-                        .await?
-                        {
-                            kept.push(event.clone());
-                        }
-                    }
-                    if !kept.is_empty() {
-                        own = Some(delivery.only(kept));
-                    }
-                }
-                if own.is_none() {
-                    return Ok(Taken::Refused);
-                }
+                return Ok(Taken::Refused);
             }
-            let applied = own.as_ref().unwrap_or(&delivery);
-            let refused = delivery.events.len() - applied.events.len();
             if delivery
                 .events
                 .iter()
@@ -2691,7 +2649,7 @@ impl Link {
                 .await
                 .map_err(DbError::from)?;
             match self
-                .apply_delivery_effects(&mut tx, machine, applied, now, &*applier)
+                .apply_delivery_effects(&mut tx, machine, &delivery, now, &*applier)
                 .await
             {
                 Ok(()) => {
@@ -2709,8 +2667,8 @@ impl Link {
                         .execute(&mut *tx)
                         .await
                         .map_err(DbError::from)?;
-                    for event in &applied.events {
-                        let isolated = applied.isolated(event);
+                    for event in &delivery.events {
+                        let isolated = delivery.isolated(event);
                         sqlx::query("SAVEPOINT isolated_event")
                             .execute(&mut *tx)
                             .await
@@ -2774,7 +2732,7 @@ impl Link {
                 return Ok(Taken::CursorMismatch);
             }
             tx.commit().await.map_err(DbError::from)?;
-            applier.committed(machine, applied);
+            applier.committed(machine, &delivery);
             if delivery.stream == Stream::Machine
                 && delivery
                     .events
@@ -2783,7 +2741,7 @@ impl Link {
             {
                 applier.component_update_finished(machine);
             }
-            Ok::<_, ApplyError>(Taken::Applied(raw_boundary, refused))
+            Ok::<_, ApplyError>(Taken::Applied(raw_boundary))
         })
         .await;
         let result = match result {
@@ -2799,7 +2757,7 @@ impl Link {
                     .await
                     .map(|advanced| {
                         if advanced {
-                            Taken::Applied(None, 0)
+                            Taken::Applied(None)
                         } else {
                             Taken::CursorMismatch
                         }
@@ -2809,15 +2767,11 @@ impl Link {
         };
         let ended = std::time::Instant::now();
         match result {
-            Ok(Taken::Applied(boundary, refused)) => {
+            Ok(Taken::Applied(boundary)) => {
                 if let Some(entry) = self.loaded_entry(machine) {
                     let mut state = lock(&entry.state);
                     state.database_retries.remove(&stream);
                     state.rejected_events.remove(&stream);
-                }
-                if refused > 0 {
-                    self.record_report_refusal(machine, &delivery.stream, refused)
-                        .await;
                 }
                 self.committed_gateway_samples(machine, &delivery);
                 let kind = delivery.stream.family().prefix();

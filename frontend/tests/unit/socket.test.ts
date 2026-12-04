@@ -151,35 +151,6 @@ describe('the connection', () => {
     socket.stop();
   });
 
-  it('a released subscription whose listener asks hears what the server sent before its end, and nothing after it', () => {
-    const { socket, last } = harness();
-    socket.start(); last().ready();
-    const after = vi.fn(), onFrame = vi.fn(), plain = vi.fn();
-    const released = socket.subscribe('user', { since: () => null, onFrame, afterRelease: after });
-    const other = socket.subscribe('org:a', { since: () => null, onFrame: plain });
-    const [mine, theirs] = last().of('sub').map((frame) => frame.id);
-    released.unsubscribe(); other.unsubscribe();
-    expect(last().of('unsub').map((frame) => frame.id)).toEqual([mine, theirs]);
-    // Sent before the server had the release: heard, by the listener that asked for it, as a late frame.
-    const notice = { op: 'event', id: mine, feed: 'user', data: { what: 'enrollment', receipt: 'r1' } };
-    last().say(notice);
-    last().say({ op: 'event', id: theirs, feed: 'org:a', data: { what: 'changed' } });
-    expect(after).toHaveBeenCalledWith(notice);
-    expect(onFrame).not.toHaveBeenCalled(); expect(plain).not.toHaveBeenCalled();
-    // Its end is not told, and nothing after it is heard.
-    last().say({ op: 'closed', id: mine, feed: 'user', reason: 'unsubscribed' });
-    last().say({ op: 'event', id: mine, feed: 'user', data: { what: 'enrollment', receipt: 'r2' } });
-    expect(after).toHaveBeenCalledTimes(1);
-    // A release on a connection that then goes hears nothing of the next one.
-    const again = socket.subscribe('user', { since: () => null, onFrame: vi.fn(), afterRelease: after });
-    const next = last().of('sub').at(-1)!.id;
-    again.unsubscribe();
-    last().drop();
-    last().say({ op: 'event', id: next, feed: 'user', data: { what: 'enrollment', receipt: 'r3' } });
-    expect(after).toHaveBeenCalledTimes(1);
-    socket.stop();
-  });
-
   it('dispatches a generated subscription frame and keeps a connection-wide error out of that feed', () => {
     const { socket, last } = harness();
     const receive = vi.fn();
@@ -904,39 +875,6 @@ describe('a feed that is kept in order', () => {
 
     expect(acme.loads).toEqual([null, 1]);
     expect(acme.names()).toEqual(['a', 'b']);
-  });
-
-  it('shows a frame that continues the page at once while a read it asked for is still on its way', async () => {
-    const { socket, last } = harness(); socket.start(); last().ready();
-    const pending: { since: number | null; resolve: (reply: Loaded<string[]>) => void }[] = [];
-    let shown: string[] = [];
-    const follower = followFeed(socket, {
-      feed: 'doc:read-again', read: (data) => data.words as string[],
-      load: (since) => new Promise<Loaded<string[]>>((resolve) => pending.push({ since, resolve })),
-      reset: (rows) => { shown = rows; }, apply: (rows) => { shown = [...shown, ...rows]; },
-    });
-    await settle();
-    pending[0]!.resolve({ seq: 1, complete: true, data: ['opened'] }); await settle();
-    const sub = last().of('sub').at(-1)!.id;
-    // The page reads again by itself while a turn is shown running; that read has not answered yet.
-    follower.refresh(); await settle();
-    expect(pending.map((read) => read.since)).toEqual([null, 1]);
-    // The turn's end comes on the socket, continuing where the page stands.
-    last().say({ op: 'sync', id: sub, feed: 'doc:read-again', prev: 1, seq: 2, data: { words: ['ended'] } });
-    await settle();
-    expect(shown).toEqual(['opened', 'ended']);
-    expect(follower.lastSeq()).toBe(2);
-    // The read answers with what the page already went past, and changes nothing.
-    pending[1]!.resolve({ seq: 1, complete: true, data: ['read again'] }); await settle();
-    expect(shown).toEqual(['opened', 'ended']);
-    expect(follower.lastSeq()).toBe(2);
-    // A later read that is newer than the frames is taken as always.
-    follower.refresh(); await settle();
-    expect(pending.at(-1)?.since).toBe(2);
-    pending.at(-1)!.resolve({ seq: 3, complete: true, data: ['newer'] }); await settle();
-    expect(shown).toEqual(['opened', 'ended', 'newer']);
-    expect(follower.lastSeq()).toBe(3);
-    follower.stop();
   });
 
   it('is not subscribed again once the server closed it: the reader may no longer see the thing', async () => {

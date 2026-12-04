@@ -30,7 +30,7 @@ import { isCancellation } from '@/realtime/sync';
 import { retryPause } from '@/lib/requests';
 import { ThreadReadProvider, useThreadReadRef } from '@/realtime/threadReadContext';
 import { resultThreadRead, threadReceipt, type ThreadReadRef } from '@/realtime/threadScope';
-import { threadKeepsContent, threadReadOnly, threadTimelineFrame, threadViewOf, threadWriter, useThreadPart, useThreadView } from '@/realtime/stores/thread';
+import { threadReadOnly, threadTimelineFrame, threadViewOf, threadWriter, useThreadPart, useThreadView } from '@/realtime/stores/thread';
 import { holds } from '@/lib/permissions';
 import { useAfterDelay } from '@/lib/afterDelay';
 import { Button } from '@/ui/Button';
@@ -158,8 +158,6 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
   const socket = useSocketStatus();
   const thread = view.thread;
   const readOnly = threadReadOnly(view);
-  // Rows stay while the conversation is read again; decisions that need the fresh read wait for it.
-  const kept = threadKeepsContent(view);
   const list = useRef<VirtualListHandle>(null);
   const root = useRef<HTMLDivElement>(null);
   const bringing = useRef<AbortController | null>(null);
@@ -243,7 +241,7 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
       detail: preferences.detail,
       hideHistory: preferences.hideHistory,
       ...(revealedIds === undefined ? {} : { revealed: revealedIds }),
-      pinApprovals: pinApprovals && (!readOnly || kept),
+      pinApprovals: pinApprovals && !readOnly,
       layout: preferences.layout,
       setLayout: preferences.setLayout,
       meId,
@@ -251,11 +249,11 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
       canManage,
       readOnly,
       onVersionSelect,
-      live: socket.phase === 'ready' && !kept,
+      live: socket.phase === 'ready',
       lit,
       selection: readOnly ? NOT_PICKING : selection,
     }),
-    [threadId, threadName, canInteract, canManage, preferences.detail, preferences.layout, preferences.setLayout, meId, socket.phase, lit, selection, readOnly, kept, onVersionSelect, pinApprovals, preferences.hideHistory, revealedIds],
+    [threadId, threadName, canInteract, canManage, preferences.detail, preferences.layout, preferences.setLayout, meId, socket.phase, lit, selection, readOnly, onVersionSelect, pinApprovals, preferences.hideHistory, revealedIds],
   );
 
   // New rows below the reader's place: counted since they were last at the end.
@@ -614,8 +612,6 @@ function rowItem(row: Row | undefined): string | null {
       return row.input.after_item;
     case 'retainedMore':
       return row.group.after_item;
-    case 'unsent':
-      return null;
     default:
       return null;
   }

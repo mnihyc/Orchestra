@@ -186,8 +186,9 @@ impl Engine {
         entry.history = true;
         entry.node_id = Some(id);
         entry.org_id = Some(node.org_id);
-        let days = orch_settings::retention::deleted_keep_days(&mut tx).await?;
-        let purge_at = orch_settings::retention::purge_at(now, days);
+        let purge_at = chrono::Duration::from_std(self.inner.config.soft_delete)
+            .ok()
+            .and_then(|age| now.checked_add_signed(age));
         entry.details = json!({"retention":true,"archived_first":marked,"threads":settled.threads,"turns":settled.turns,
             "inputs":settled.inputs,"approvals":settled.approvals,"deleted_nodes":deleted_nodes,"purge_at":purge_at});
         audit::append(&mut tx, &entry, &Origin::default(), now).await?;

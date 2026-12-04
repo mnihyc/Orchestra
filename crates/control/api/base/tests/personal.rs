@@ -1,4 +1,4 @@
-//! A person's own shortcuts (their stars), recents, subscriptions, read positions and the state their interface keeps, over HTTP.
+//! A person's favorites, recents, subscriptions, read positions and the state their interface keeps, over HTTP.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -28,11 +28,10 @@ use orch_api_contract::document_tree::{
 use orch_api_contract::documents::NodeDocumentCreateBody;
 use orch_api_contract::nodes::{NodeSubscriptionSet, NodeSubscriptionSetBody};
 use orch_api_contract::personal::{
-    MeFavoriteDelete, MeFavoriteList, MeFavoriteSet, MeFavoriteSetBody, MeItemFavoriteDelete,
-    MeItemFavoriteSet, MeItemFavoriteSetBody, MeReadStateList, MeReadStateListQuery,
-    MeRecentCreate, MeRecentCreateBody, MeStateGet, MeStateSet, MeSubscriptionList,
-    MeSubscriptionListQuery, MeVisitCreate, PersonalTarget, Shortcut, ShortcutTargetState,
-    SubscriptionSource,
+    Favorite, MeFavoriteDelete, MeFavoriteList, MeFavoriteSet, MeFavoriteSetBody,
+    MeItemFavoriteDelete, MeItemFavoriteSet, MeItemFavoriteSetBody, MeReadStateList,
+    MeReadStateListQuery, MeRecentCreate, MeRecentCreateBody, MeStateGet, MeStateSet,
+    MeSubscriptionList, MeSubscriptionListQuery, MeVisitCreate, PersonalTarget, SubscriptionSource,
 };
 use orch_api_contract::personal::{MeModelRecentCreate, MeModelRecentList, ModelRecent};
 use orch_api_contract::search::{NameKind, NameSearchList, NameSearchListQuery, NameSearchPage};
@@ -42,7 +41,7 @@ use places::{Who, join, make_org, make_project, person};
 use serde_json::json;
 use support::{Statements, World};
 
-async fn favorites(world: &World, who: &Who) -> Vec<Shortcut> {
+async fn favorites(world: &World, who: &Who) -> Vec<Favorite> {
     world
         .app
         .call(MeFavoriteList, &[])
@@ -502,14 +501,12 @@ async fn every_searchable_kind_can_be_starred_and_recent_through_the_same_person
     }
     // A stale identity of another kind with the same UUID is independent of this project's star.
     let mut conn = desk.world.conn().await;
-    sqlx::query(
-        "INSERT INTO shortcuts(user_id,kind,target_id,position) VALUES($1,'document',$2,999)",
-    )
-    .bind(desk.ada.id())
-    .bind(desk.project)
-    .execute(&mut *conn)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO favorites(user_id,kind,id,position) VALUES($1,'document',$2,999)")
+        .bind(desk.ada.id())
+        .bind(desk.project)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
     drop(conn);
     desk.world
         .app
@@ -703,9 +700,9 @@ async fn favorites_are_kept_in_order_and_a_favorite_put_again_is_moved() {
     for node in [one, two, three] {
         assert_eq!(favor(&world, &ada, node, None).await, 204);
     }
-    let order = |list: &[Shortcut]| {
+    let order = |list: &[Favorite]| {
         list.iter()
-            .map(|favorite| favorite.target.id)
+            .map(|favorite| favorite.node.id)
             .collect::<Vec<_>>()
     };
     assert_eq!(order(&favorites(&world, &ada).await), vec![one, two, three]);
@@ -718,7 +715,7 @@ async fn favorites_are_kept_in_order_and_a_favorite_put_again_is_moved() {
     // Again and again between the same two, without renumbering the rest.
     for _ in 0..5 {
         let all = favorites(&world, &ada).await;
-        let (first, last) = (all[0].target.id, all[2].target.id);
+        let (first, last) = (all[0].node.id, all[2].node.id);
         assert_eq!(favor(&world, &ada, last, Some(Some(first))).await, 204);
         assert_eq!(favor(&world, &ada, last, Some(None)).await, 204);
     }
@@ -738,9 +735,8 @@ async fn favorites_are_kept_in_order_and_a_favorite_put_again_is_moved() {
     // Each comes with the way down to it.
     let listed = favorites(&world, &ada).await;
     assert_eq!(listed.len(), 3);
-    let way = &listed[0].item.as_ref().unwrap().path;
-    assert_eq!(way.len(), 1);
-    assert_eq!(way[0].id, own);
+    assert_eq!(listed[0].path.len(), 1);
+    assert_eq!(listed[0].path[0].id, own);
     let gone = world
         .app
         .call(MeFavoriteDelete, &[&one])
@@ -752,7 +748,7 @@ async fn favorites_are_kept_in_order_and_a_favorite_put_again_is_moved() {
 }
 
 #[tokio::test]
-async fn a_node_the_caller_may_not_view_is_not_made_a_favorite_and_a_lost_one_is_unavailable() {
+async fn a_node_the_caller_may_not_view_is_not_made_a_favorite_and_a_lost_one_is_not_listed() {
     let world = World::new().await;
     let boss = person(&world, "boss").await;
     let dan = person(&world, "dan").await;
@@ -761,8 +757,7 @@ async fn a_node_the_caller_may_not_view_is_not_made_a_favorite_and_a_lost_one_is
     let web = make_project(&world, &boss, acme.base.id, "Web").await;
     assert_eq!(favor(&world, &dan, web.base.id, None).await, 204);
     assert_eq!(favorites(&world, &dan).await.len(), 1);
-    // Cut loose from the viewers, it stays in his list as a shortcut that no longer opens for him, saying nothing of
-    // what it points to.
+    // Cut loose from the viewers, it drops from his list without a word.
     sqlx::query(
         "INSERT INTO permission_rows (object_kind, object_id, page, profile, permission, inherit)
          VALUES ('node', $1, 'live', 'any', 'project.view', false)",
@@ -771,11 +766,7 @@ async fn a_node_the_caller_may_not_view_is_not_made_a_favorite_and_a_lost_one_is
     .execute(&world.db.pool)
     .await
     .unwrap();
-    let lost = favorites(&world, &dan).await;
-    assert_eq!(lost.len(), 1);
-    assert_eq!(lost[0].state, ShortcutTargetState::Unavailable);
-    assert!(lost[0].item.is_none());
-    assert!(!serde_json::to_string(&lost).unwrap().contains("Web"));
+    assert!(favorites(&world, &dan).await.is_empty());
     let eve = person(&world, "eve").await;
     assert_eq!(favor(&world, &eve, acme.base.id, None).await, 403);
 }
@@ -934,45 +925,6 @@ async fn the_read_positions_of_the_callers_threads_are_listed_by_org() {
 }
 
 #[tokio::test]
-async fn catch_up_defaults_follow_the_installation_without_replacing_personal_choices() {
-    use orch_api_contract::admin::{AdminSettingSet, AdminSettingSetBody};
-    use orch_api_contract::auth::MetaGet;
-    let world = World::new().await;
-    let metadata = || world.app.call(MetaGet, &[]).send();
-    let first = serde_json::to_value(metadata().await.ok()).unwrap();
-    assert_eq!(
-        first["interface_defaults"]["catch_up_above_items"],
-        json!(20)
-    );
-    assert_eq!(
-        first["interface_defaults"]["catch_up_above_items_source"]["scope"],
-        json!("default")
-    );
-    let admin = places::admin(&world, "catchup-admin").await;
-    world
-        .app
-        .call(AdminSettingSet, &[&"interface.catch_up_above_items"])
-        .token(&admin.token)
-        .body(&AdminSettingSetBody {
-            value: json!(80),
-            locked: None,
-            expected_revision: None,
-        })
-        .send()
-        .await
-        .ok();
-    let changed = serde_json::to_value(metadata().await.ok()).unwrap();
-    assert_eq!(
-        changed["interface_defaults"]["catch_up_above_items"],
-        json!(80)
-    );
-    assert_eq!(
-        changed["interface_defaults"]["catch_up_above_items_source"]["scope"],
-        json!("system")
-    );
-}
-
-#[tokio::test]
 async fn public_interface_metadata_uses_the_registered_catchup_default_and_later_system_value() {
     let world = World::new().await;
     let first = world
@@ -1028,7 +980,7 @@ async fn the_personal_interface_keeps_declared_values_whole_and_follows_the_pers
     let reading = json!({
         "kept_closed_tabs": 25,
         "progress_delay_ms": 333,
-        "catch_up_above_items": 250,
+        "catch_up_above_items": 3,
         "read_freshness_ms": { "lookup": 2000 },
         "other_choice": "kept"
     });
@@ -1495,7 +1447,7 @@ async fn revoked_expired_private_or_deleted_folders_never_leak_from_names_recent
                 .code,
             ErrorCode::NotFound
         );
-        let kept:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM shortcuts WHERE user_id=$1 AND node_id IS NULL AND kind='document_container' AND target_id=$2),(SELECT count(*) FROM recents WHERE user_id=$1 AND kind='document_container' AND id=$2)")
+        let kept:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM favorites WHERE user_id=$1 AND kind='document_container' AND id=$2),(SELECT count(*) FROM recents WHERE user_id=$1 AND kind='document_container' AND id=$2)")
             .bind(reader.id()).bind(folder).fetch_one(&desk.world.db.pool).await.unwrap();
         assert_eq!(
             kept,
@@ -1547,14 +1499,12 @@ async fn personal_folder_identity_never_aliases_a_document_with_the_same_uuid() 
         ErrorCode::NotFound
     );
     let mut conn = desk.world.conn().await;
-    sqlx::query(
-        "INSERT INTO shortcuts(user_id,kind,target_id,position) VALUES($1,'document',$2,999)",
-    )
-    .bind(reader.id())
-    .bind(folder)
-    .execute(&mut *conn)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO favorites(user_id,kind,id,position) VALUES($1,'document',$2,999)")
+        .bind(reader.id())
+        .bind(folder)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
     hierarchy::touch_item_recent(
         &mut conn,
         reader.id(),

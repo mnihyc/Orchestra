@@ -533,7 +533,12 @@ async fn candidates_scoped(
             lacks.push("the provider's owner may not use the template");
         }
         let descriptor = host.drivers.get(&template.driver);
-        let makes = crate::places::driver_makes(&host.drivers, &template.driver, &template.kind);
+        let makes = descriptor.is_some_and(|descriptor| {
+            descriptor
+                .get("spec_schemas")
+                .and_then(Json::as_object)
+                .is_none_or(|pools| pools.contains_key(&template.kind))
+        });
         if !makes {
             lacks.push("its driver cannot make this template");
         } else if let Some(descriptor) = descriptor {
@@ -1019,6 +1024,13 @@ impl ProviderProvision {
             )
             .await?;
         }
+        if matches!(
+            target,
+            Some(orch_provider_contract::pools::Target::Pool { .. })
+        ) && recovery.is_none()
+        {
+            orch_db::queries::jobs::merge_plan(&mut tx,owner.id,&json!({"pool_choice":owner.id,"retained_host":previous.as_ref().map(|runtime|runtime.host_id)}),now).await?;
+        }
         // A unit that failed is taken away before its successor is made, so that two never run at once.
         let fresh = previous.is_none();
         if let Some(old) = &previous {
@@ -1104,23 +1116,21 @@ impl ProviderProvision {
         let (runtime_id, name) =
             made.ok_or_else(|| failed(INTERNAL, "no free name for the unit was found"))?;
         super::runtime_commands::capture(&mut tx, job.id(), runtime_id).await?;
-        let mut allocation = json!({
-            "calculation": listed.iter().find(|candidate|candidate.host.id==host.id).and_then(|candidate|candidate.calculation.as_ref()),
-            "host": host.id,
-            "host_name": host.name,
-            "runtime": runtime_id,
-            "unit": name,
-            "fresh": fresh,
-            "warnings": warnings,
-        });
-        if matches!(
-            target,
-            Some(orch_provider_contract::pools::Target::Pool { .. })
-        ) {
-            allocation["pool_choice"] = json!(owner.id);
-            allocation["retained_host"] = json!(previous.as_ref().map(|runtime| runtime.host_id));
-        }
-        orch_db::queries::jobs::merge_plan(&mut tx, job.id(), &allocation, now).await?;
+        orch_db::queries::jobs::merge_plan(
+            &mut tx,
+            job.id(),
+            &json!({
+                "calculation": listed.iter().find(|candidate|candidate.host.id==host.id).and_then(|candidate|candidate.calculation.as_ref()),
+                "host": host.id,
+                "host_name": host.name,
+                "runtime": runtime_id,
+                "unit": name,
+                "fresh": fresh,
+                "warnings": warnings,
+            }),
+            now,
+        )
+        .await?;
         tx.commit().await.map_err(DbError::from)?;
         Ok(Done::Finished)
     }

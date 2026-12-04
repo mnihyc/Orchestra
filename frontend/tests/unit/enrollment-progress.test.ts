@@ -187,7 +187,7 @@ it('repairs a metadata-only notice through one exact visible receipt, never a li
   } finally { for (const off of stops) off(); cache.clear(); }
 });
 
-it.each(['machine', 'host'] as const)('settles the open %s enrollment from its notice when first connection races its resource snapshot, without reading again', async (kind) => {
+it.each(['machine', 'host'] as const)('settles the open %s enrollment when first connection races its resource snapshot', async (kind) => {
   const cache = new QueryClient(), key = enrollmentProgressKey(RECEIPT);
   const machine = enrollmentMachine('fresh', false), host = enrollmentHost('fresh-host', false);
   const offline = kind === 'machine' ? progress(machine) : { receipt: RECEIPT, machine: null, host };
@@ -200,7 +200,6 @@ it.each(['machine', 'host'] as const)('settles the open %s enrollment from its n
     setResourceFollowing(kind, id, true);
     await applyChanges(event(online), cache);
     expect(cache.getQueryData(key)).toEqual(online);
-    // The notice is the progress's own news: a read would wait a round trip, and one from before the session would say offline.
-    expect(read).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledOnce();
   } finally { setResourceFollowing(kind, id, false); off(); cache.clear(); }
 });

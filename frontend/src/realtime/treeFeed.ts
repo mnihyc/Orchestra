@@ -12,8 +12,6 @@ interface Page {window:number;data:TreeReply;query:Record<string,unknown>;versio
 interface Branch {
   org:string;parent:string;selection:TreeSelection;users:number;generation:number;
   reader:number|undefined;pages:Map<string,Page>;controller:AbortController|null;error:unknown;
-  /** The read on its way is of a page not shown yet (More), not a re-read of what is shown. */
-  next?:boolean;
 }
 interface Source {feed:string;subscription:Subscription|null}
 const FIRST='';
@@ -37,29 +35,26 @@ export function createHierarchyFeeds(socket:Pick<RealtimeSocket,'subscribe'>&Par
 
   function publish(branch:Branch):void {
     const pages=[...branch.pages.values()].map((page)=>page.data);
-    if(pages.length===0){treeWriter.branchState(branch.org,branch.parent,branch.controller!==null,branch.error,branch.controller!==null&&branch.next===true);return;}
+    if(pages.length===0){treeWriter.branchState(branch.org,branch.parent,branch.controller!==null,branch.error);return;}
     const rows=new Map(pages.flatMap((page)=>page.nodes.map((row)=>[row.id,row] as const)));
     const hidden=new Map(pages.flatMap((page)=>[...page.hidden,...page.ancestorHidden??[]].map((row)=>[row.id,row] as const)));
     const ancestors=new Map(pages.flatMap((page)=>(page.ancestors??[]).map((row)=>[row.id,row] as const)));
     changed?.(branch.org,[...ancestors.values(),...rows.values()]);
     treeWriter.branch(branch.org,branch.parent,[...rows.values()],pages.reduce((seq,page)=>Math.max(seq,page.seq),0),[...hidden.values()],[...ancestors.values()],pages.at(-1)?.next_cursor??null,pages.flatMap((page)=>page.ordering?[page.ordering]:[]));
     const partError=[...branch.pages.values()].find((page)=>page.error!==null)?.error;
-    treeWriter.branchState(branch.org,branch.parent,branch.controller!==null,branch.error??partError??null,branch.controller!==null&&branch.next===true);
+    treeWriter.branchState(branch.org,branch.parent,branch.controller!==null,branch.error??partError??null);
   }
 
   function stopSource(org:string):void {const source=sources.get(org);sources.delete(org);source?.subscription?.unsubscribe();}
   function stopBranch(branch:Branch):void {
     branch.generation+=1;branch.controller?.abort();branch.controller=null;branch.pages.clear();
   }
-  /** Retires the source, its cursors and its reads. A reload keeps the rows on screen until each branch's fresh first page
-   * replaces them, and so does a failure of the line; only a source that ended for this reader (gone, or no longer theirs)
-   * forgets them. */
   function resetOrg(org:string,reload:boolean,error:unknown=null):void {
     stopSource(org);const scoped=inOrg(org);
     for(const branch of scoped){stopBranch(branch);branch.error=error;}
-    if(reload){for(const branch of scoped)void read(branch);return;}
-    if(error instanceof ApiError&&(error.is('authz.denied')||error.is('not_found')))treeWriter.evict(org);
-    treeWriter.branchState(org,org,false,error);
+    treeWriter.evict(org);
+    if(reload){for(const branch of scoped)void read(branch);}
+    else treeWriter.branchState(org,org,false,error);
   }
 
   function receive(org:string,source:Source,frame:FeedFrame):void {
@@ -100,8 +95,7 @@ export function createHierarchyFeeds(socket:Pick<RealtimeSocket,'subscribe'>&Par
   async function read(branch:Branch,cursor=FIRST):Promise<void> {
     if(branch.controller!==null)return;
     const generation=branch.generation,controller=new AbortController(),held=branch.pages.get(cursor),version=held?.version;
-    branch.controller=controller;branch.error=null;branch.next=cursor!==FIRST&&held===undefined;
-    treeWriter.branchState(branch.org,branch.parent,true,null,branch.next);
+    branch.controller=controller;branch.error=null;treeWriter.branchState(branch.org,branch.parent,true,null);
     try {
       const selected={...contexts.get(branch.org)?.selection,...branch.selection,...(cursor===FIRST?{}:{cursor})};
       const data=await loadWithRetries(()=>fetchTreePage(branch.org,selected,controller.signal),controller.signal);

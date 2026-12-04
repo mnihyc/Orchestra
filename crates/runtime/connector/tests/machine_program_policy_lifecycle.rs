@@ -180,7 +180,6 @@ async fn a_same_version_confirmed_path_change_closes_its_live_channel_and_keeps_
                     kind: "fake".into(),
                     path: replacement.display().to_string(),
                 },
-                interface_timeout_secs: None,
                 confirmation: Some(orch_agent_programs::confirmation::Confirmation {
                     by: orch_types::new_id(),
                     at: "2026-10-31T00:00:00.000Z".parse().unwrap(),
