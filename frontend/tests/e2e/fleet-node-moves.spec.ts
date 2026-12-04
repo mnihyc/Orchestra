@@ -54,7 +54,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const report = sandboxReadiness(native.value, native.value.machine);
     // The native resource projection is also delivered by the personal feed;
     // supply its report at the fixture source so every authorized transport agrees.
-    const supplied = await fetch(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double/resources/environment-readiness`, {
+    const supplied = await fetch(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double/resources/environment-readiness`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ environment_id: native.value.id, readiness: report }),
     });
