@@ -187,11 +187,11 @@ function ThreadRunsChips({ thread, open, onOpenChange, readOnly }: Pick<ModelEff
           if (!effortWritable || model === undefined) return;
           change.mutate({ model: model.model_name, effort: row.id, option: model, effortOnly: true });
         }} />}
-      {speed !== undefined && <ModelParameterChoice state={speed}
+      {speed !== undefined && <ModelParameterChoice state={speed} chooser={runs.chooser(speed.key)} rate={model?.parameters.rate ?? null}
         writable={stateWritable(speed)} reason={stateWritable(speed) ? undefined : lockedWords(speed, readOnly ? t('composer.row.readOnly') : null, mayChange ? null : t('composer.model.readOnly', { who: thread.owner.display_name }), t)}
         open={current === 'speed'} onOpenChange={show('speed')} onChoose={(value) => runs.choose(speed, value)}
         below={<ReadFeedback reads={runs.reads} pending={runs.pending} />} />}
-      {access !== undefined && <ModelParameterChoice state={access} showSubject
+      {access !== undefined && <ModelParameterChoice state={access} chooser={runs.chooser(access.key)} showSubject
         writable={stateWritable(access)} reason={stateWritable(access) ? undefined : lockedWords(access, readOnly ? t('composer.row.readOnly') : null, mayChange ? null : t('composer.model.readOnly', { who: thread.owner.display_name }), t)}
         open={current === 'access'} onOpenChange={show('access')} onChoose={(value) => runs.choose(access, value)}
         below={<ReadFeedback reads={runs.reads} pending={runs.pending} />} />}

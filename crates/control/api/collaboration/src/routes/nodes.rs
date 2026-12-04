@@ -253,16 +253,21 @@ pub fn threads_are_not_served_here() -> ApiError {
 /// org, and whether `sharing.allow_holders` lets somebody who holds a thing there without owning
 /// it or managing its page share it. Both are true as shipped.
 pub async fn policy_at(conn: &mut Conn, node: Id) -> ApiResult<Policy> {
+    if let Some(known) = orch_api_base::request_memo::policy_known(node) {
+        return Ok(known);
+    }
     let allowed = setting::<bool>(conn, Place::Node(node), keys::SHARING_ALLOW_EXTERNAL)
         .await
         .map_err(ApiError::internal)?;
     let holders = setting::<bool>(conn, Place::Node(node), keys::SHARING_ALLOW_HOLDERS)
         .await
         .map_err(ApiError::internal)?;
-    Ok(Policy {
+    let policy = Policy {
         owners_name_outsiders: allowed.unwrap_or(true),
         holders_share: holders.unwrap_or(true),
-    })
+    };
+    orch_api_base::request_memo::policy_learned(node, policy);
+    Ok(policy)
 }
 orch_api_base::__api_bind_4e4c0b11bd!();
 
