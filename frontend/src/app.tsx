@@ -10,6 +10,7 @@ import { clearSignInLanding, visitLanding } from '@/api/landingOpening';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createRouter, RouterContextProvider, RouterProvider } from '@tanstack/react-router';
 import { LucideProvider } from 'lucide-react';
+import { ICON_SIZE, ICON_STROKE } from '@/ui/iconDefaults';
 
 import { meKey, metaKey } from '@/api/auth';
 import { client } from '@/api/client';
@@ -30,9 +31,7 @@ import { ScreenLoading } from '@/shell/ScreenLoading';
 import { OwnerReadConfirmation } from '@/features/access/OwnerReadConfirmation';
 import { cancelOwnerReadConfirmations } from '@/api/ownerReadConfirmation';
 
-/** Rows and buttons use 16 px icons with a 1.75 stroke; the navigation rail uses 20 px. */
-const ICON_SIZE = 16;
-const ICON_STROKE = 1.75;
+/** Rows and buttons use 16 px icons with a 1.75 stroke (`ui/iconDefaults.ts`); the navigation rail uses 20 px. */
 
 export const router = createRouter({
   routeTree,
