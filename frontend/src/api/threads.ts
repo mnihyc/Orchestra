@@ -10,7 +10,6 @@
  * that a second attempt after a lost answer makes nothing twice. A change to something with a
  * revision names the revision the person saw.
  */
-import { takeLandingThread } from '@/api/landingOpening';
 import { treeWriter } from '@/realtime/stores/tree';
 import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query';
 
@@ -127,14 +126,10 @@ export async function fetchThreadSync(target: ThreadReadTarget, since: number | 
   const id = ref.threadId;
   if (since === null) {
     const captured = threadWriter.beginRead(ref, client.session.getState().readerVersion);
-    const opening = await readInThread(captured, async (readSignal) => {
-      const landing = takeLandingThread(client.session.getState().userId, captured.scope.reader, id);
-      if (landing !== null && captured.scope.selection === null && !captured.scope.switched && !captured.scope.ready) return landing;
-      return ok(api.GET('/threads/{id}/opening', {
-        params: { path: { id }, query: { ...threadReadSelector(captured, false) } },
-        signal: readSignal,
-      }));
-    }, signal, true);
+    const opening = await readInThread(captured, (readSignal) => ok(api.GET('/threads/{id}/opening', {
+      params: { path: { id }, query: { ...threadReadSelector(captured, false) } },
+      signal: readSignal,
+    })), signal, true);
     if (opening.sync.thread.id !== id) throw new Error('The opening belongs to a different thread');
     if (!isCompleteThread(opening.sync.thread)) throw new Error('The opening did not carry a complete thread view');
     if (!opening.sync.complete) throw new Error('The full thread opening was incomplete');

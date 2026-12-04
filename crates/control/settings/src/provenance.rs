@@ -84,13 +84,6 @@ impl SettingView {
         })
     }
 
-    /// The first proposed field which a stored ancestor holds more strictly.
-    pub(crate) fn widening_field(&self, value: &Json) -> Option<String> {
-        self.inherited.as_ref()?.parts.iter().find_map(|part| {
-            orch_settings_contract::merge::widening_field(self.def, value, &part.value)
-        })
-    }
-
     /// Every value that counted, from the top down: what a key that names
     /// things by pattern has to be asked one by one.
     #[must_use]

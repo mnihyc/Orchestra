@@ -10,8 +10,8 @@ use orch_agent_contract::descriptor::{
     AgentDescriptor, AgentTerminal, ApprovalMode, ApprovalReviewerSupport, ArrangementEntry,
     ArrangementType, AuxiliaryModels, Capabilities, EffortSupport, ExecutorBuild, HarnessInfo,
     HarnessSupport, McpSupport, MemoryKind, NativeProvider, OrchToolsSupport, PlanMechanics,
-    PlanProceed, PlanProposal, RuntimeTemplate, SessionReload, SkillsSupport, UsageContext,
-    classify_version,
+    PlanProceed, PlanProposal, RuntimeTemplate, SandboxMode, SessionReload, SkillsSupport,
+    UsageContext, classify_version,
 };
 use orch_agent_contract::events::HarnessRequestKind;
 use orch_agent_contract::login::{LoginKind, LoginMethodDef, LoginYields};
@@ -20,7 +20,6 @@ use serde_json::json;
 
 use crate::config::{ADAPTER_VERSION, KIND, SUBSCRIPTION_TITLE, SUPPORTED_RANGE};
 use crate::parameters::definitions;
-use crate::sandbox::SandboxSupport;
 use crate::tools::tool_set;
 
 /// The executor the harness works through when it is with its provider.
@@ -345,15 +344,9 @@ fn text() -> std::collections::BTreeMap<String, std::collections::BTreeMap<Strin
     words
 }
 
-/// Everything the adapter declares of the harness `version`, where its sandbox starts.
+/// Everything the adapter declares of the harness `version`.
 #[must_use]
 pub fn descriptor(version: &str, as_root: bool) -> AgentDescriptor {
-    descriptor_where(version, as_root, &SandboxSupport::declared())
-}
-
-/// Everything the adapter declares of the harness `version` where it runs: its shell sandbox as it was found there.
-#[must_use]
-pub fn descriptor_where(version: &str, as_root: bool, sandbox: &SandboxSupport) -> AgentDescriptor {
     AgentDescriptor {
         kind: KIND.to_owned(),
         adapter_version: ADAPTER_VERSION,
@@ -406,8 +399,7 @@ pub fn descriptor_where(version: &str, as_root: bool, sandbox: &SandboxSupport) 
         runtime_template: Some(runtime_template()),
         approval_auto: None,
         approval_modes: approval_modes(as_root),
-        sandbox_modes: sandbox.modes(),
-        sandbox_reason: sandbox.reason.clone(),
+        sandbox_modes: vec![SandboxMode::Workspace, SandboxMode::Open],
         // The native trial checks an empty inventory and forces a forbidden action through the real program.
         side_thread_modes: if manifest().proves("side_thread_modes.no_tools") {
             vec![orch_agent_contract::descriptor::SideReading::NoTools]
@@ -486,7 +478,6 @@ mod tests {
         }
     }
     use super::*;
-    use orch_agent_contract::descriptor::SandboxMode;
 
     #[test]
     fn what_the_adapter_declares_holds_together() {

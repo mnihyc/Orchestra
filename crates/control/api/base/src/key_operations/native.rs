@@ -1176,6 +1176,14 @@ pub(crate) fn current_read_frame<'a>(
     ctx: &'a Ctx,
     conn: &'a mut Conn,
 ) -> BoxFuture<'a, ApiResult<ReadFrame>> {
+    read_frame(ctx, conn, HttpIdentityMode::Read)
+}
+
+fn read_frame<'a>(
+    ctx: &'a Ctx,
+    conn: &'a mut Conn,
+    mode: HttpIdentityMode,
+) -> BoxFuture<'a, ApiResult<ReadFrame>> {
     Box::pin(async move {
         if !ctx.snapshot_read()
             || transaction_guard::changes(ctx)
@@ -1185,8 +1193,7 @@ pub(crate) fn current_read_frame<'a>(
                 "snapshot read preparation requires its declared read transaction",
             ));
         }
-        let identity =
-            transaction_guard::current_http_identity(ctx, conn, HttpIdentityMode::Read).await?;
+        let identity = transaction_guard::current_http_identity(ctx, conn, mode).await?;
         let result: ApiResult<(Ctx, Principal)> = async {
             transaction_guard::guard_user(&identity.user)?;
             let mut current = ctx
@@ -1280,15 +1287,15 @@ where
 {
     Box::pin(async move {
         let ctx = ctx.for_read_preparation();
-        let mut tx = if matches!(ctx.route.name, "ThreadOpeningGet" | "OrgTreeGet") {
-            ctx.page_read_snapshot().await?
+        let mut tx = if ctx.ordinary_browser_opening() {
+            ctx.app.db.begin_opening_snapshot().await?
         } else {
             ctx.app.db.begin_snapshot().await?
         };
         let prepared: ApiResult<(ReadFrame, ApiResult<T>)> =
             orch_authz::read_facts::scope(&mut tx, move |conn| {
                 Box::pin(async move {
-                    let frame = current_read_frame(&ctx, conn).await?;
+                    let frame = read_frame(&ctx, conn, HttpIdentityMode::PageProjection).await?;
                     crate::testing::hold_boundary(ctx.route.name, "page.project").await;
                     let reads = frame
                         .ctx

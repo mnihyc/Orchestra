@@ -205,19 +205,6 @@ pub fn phases(mode: Mode, _init: bool) -> Vec<Phase> {
     }
 }
 
-/// Whether `user` queued this job from a request in their explicit administrator mode, as the origin its
-/// plan keeps says (trusted request provenance, written by [`queue`]). A job no creator authority was kept
-/// for places the environment as that same person, with that same mode: a host the request admitted
-/// through the mode (a system administrator's reach to another person's host) is the same host the job
-/// may schedule on. Whether the person is still a system administrator is read when the job's principal
-/// is loaded; an agent's turn and another person never carry the mode.
-fn queued_as_admin(plan: &Json, user: Id) -> bool {
-    plan.pointer("/origin/as_admin")
-        .and_then(Json::as_str)
-        .and_then(|id| id.parse::<Id>().ok())
-        == Some(user)
-}
-
 /// Queues the job that makes or starts the unit of an environment, in the caller's transaction. A job
 /// of the kinds that run one at a time that is not over is [`MakeError::Running`].
 pub async fn queue(
@@ -597,20 +584,18 @@ impl Provision {
         .await?
         {
             Some(principal) => principal,
-            None => {
-                let user = plan
-                    .pointer("/recovery/by")
-                    .and_then(Json::as_str)
-                    .and_then(|id| id.parse().ok())
-                    .unwrap_or(environment.owner_id);
-                Principal::load(
-                    &mut tx,
-                    Caller::session(user).with_admin_mode(queued_as_admin(&plan, user)),
-                    Time::new(now),
-                )
-                .await
-                .map_err(EngineError::from)?
-            }
+            None => Principal::load(
+                &mut tx,
+                Caller::session(
+                    plan.pointer("/recovery/by")
+                        .and_then(Json::as_str)
+                        .and_then(|id| id.parse().ok())
+                        .unwrap_or(environment.owner_id),
+                ),
+                Time::new(now),
+            )
+            .await
+            .map_err(EngineError::from)?,
         };
         // An environment that has been made stays on the host that has its volumes.
         let previous = if environment.generation > 0 && plan.get("recovery").is_none() {
@@ -2462,30 +2447,6 @@ impl Phased for Provision {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_job_keeps_the_administrator_mode_of_the_person_whose_request_queued_it_and_of_nobody_else()
-    {
-        let person = new_id();
-        let other = new_id();
-        let queued = |as_admin: Option<Id>| {
-            json!({"mode":"make","by":person,"generation":0,
-                "origin": orch_db::audit::Origin { as_admin, ..Default::default() }})
-        };
-        assert!(queued_as_admin(&queued(Some(person)), person));
-        assert!(
-            !queued_as_admin(&queued(None), person),
-            "a request without the mode gives the job none"
-        );
-        assert!(
-            !queued_as_admin(&queued(Some(other)), person),
-            "another person's mode is never the job's"
-        );
-        assert!(
-            !queued_as_admin(&json!({"mode":"make"}), person),
-            "a job queued outside a request knows of no mode"
-        );
-    }
 
     #[test]
     fn a_unit_is_given_the_builds_of_the_harnesses_its_template_lets_run_there_and_of_the_one_whose_exec_server_it_offers()

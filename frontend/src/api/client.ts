@@ -21,7 +21,6 @@ import { openingId } from '@/lib/opening';
 import { apiErrorSentence, fieldErrorSentence } from '@/i18n/errors';
 import { createServerClock, serverClock, type ServerClock } from '@/lib/serverClock';
 import { pageHtmlReads, type HtmlReads } from '@/api/htmlReads';
-import { askedRead } from '@/api/openingPlan';
 
 /** Where every request of the API lives. */
 export const BASE_PATH = '/api/v1';
@@ -345,8 +344,6 @@ export interface ApiClientOptions {
   clock?: ServerClock;
   /** Initial replies belonging only to this document; independent clients keep their own transports. */
   startupReads?: HtmlReads;
-  /** Hears every read asked, as its path and query below the base, so that the document's opening can be kept. */
-  askedRead?: (read: string) => void;
 }
 
 export interface ApiClient {
@@ -542,10 +539,6 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       if (new URL(request.url).pathname === `${basePath}/me/bootstrap`) headers.set('x-orch-timezone', Intl.DateTimeFormat().resolvedOptions().timeZone);
     }
     request = new Request(request, { headers });
-    if (request.method === 'GET') {
-      const url = new URL(request.url);
-      if (url.pathname.startsWith(`${basePath}/`)) options.askedRead?.(url.pathname.slice(basePath.length) + url.search);
-    }
     // Clone before fetch consumes the body. Upload streams are never buffered for cache updates.
     const input: Promise<unknown> = WRITES.has(request.method) && request.headers.get('content-type')?.includes('json') === true
       ? request.clone().json().catch((): undefined => undefined)
@@ -678,7 +671,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
 }
 
 /** The client of the application. */
-export const client = createApiClient({ clock: serverClock, startupReads: pageHtmlReads(), askedRead });
+export const client = createApiClient({ clock: serverClock, startupReads: pageHtmlReads() });
 
 /** The typed requests of the API, on the application's client. */
 export const api = client.api;

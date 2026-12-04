@@ -907,10 +907,6 @@ pub struct ApprovalOption {
     /// For scope `thread`: the matcher the adapter verifies on later requests; none otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<ApprovalMatcher>,
-    /// Whether the agent reads the words a person gives with this answer: a refusal that tells it what to do
-    /// instead. An answer that does not take them offers no place for them.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub note: bool,
 }
 
 /// One choice of a question.

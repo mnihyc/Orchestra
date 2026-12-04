@@ -10,7 +10,6 @@
 import type { AnyRouter } from '@tanstack/react-router';
 
 import { client } from '@/api/client';
-import { openingFor } from '@/api/openingPlan';
 import { pageHtmlReads } from '@/api/htmlReads';
 import { queryClient } from '@/api/query';
 import { meKey } from '@/api/auth';
@@ -35,7 +34,6 @@ let begun = false;
 
 /** Everything that waits for nothing but the session's answer starts together at that answer. */
 function fanOut(userId: string, address: string | null): void {
-  openingFor(userId);
   mark('start/session-answered');
   // The cover observes this confirmed reader and only then reads that person's own saved names.
   mark('start/shell-asked');
@@ -53,8 +51,7 @@ function fanOut(userId: string, address: string | null): void {
         mark('start/tree-asked');
         warmOrgTree(org);
       };
-      const reads = pageHtmlReads();
-      const painted = reads?.afterThreadContent ?? reads?.afterNavigationContent;
+      const painted = pageHtmlReads()?.afterThreadContent;
       if (painted === undefined) warm();
       else void painted.then(warm);
     }
@@ -97,8 +94,7 @@ function startOtherPage(target: PageTarget, tab: string): PageReadLease {
     held = startAddressedPageReads(target, tab, shown);
     if (taken) held.took?.();
   };
-  // A conversation's optional reads follow its first screen, also where a page that landed on it was the document.
-  const painted = target.route === '/thread/$threadId/' ? pageHtmlReads()?.afterThreadContent ?? pageHtmlReads()?.afterFirstContent : undefined;
+  const painted = target.route === '/thread/$threadId/' ? pageHtmlReads()?.afterThreadContent : undefined;
   void (painted === undefined ? start() : painted.then(start)).catch(() => undefined);
   return Object.assign(() => { disposed = true; held?.(); }, { took: () => { if (disposed) return false; taken = true; return held?.took?.() ?? true; }, shown: (next: boolean) => { shown = next; held?.shown?.(next); } });
 }

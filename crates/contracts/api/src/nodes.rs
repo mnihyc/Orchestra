@@ -597,10 +597,6 @@ pub struct TreeNode {
     /// The native document-directory membership stamp, independent of this node's name or activity.
     #[serde(default)]
     pub docs_seq: Seq,
-    /// Shortcuts kept in it; whoever sees the node sees them, each opening only for whoever may open its target. Left
-    /// out where it keeps none.
-    #[serde(default, skip_serializing_if = "crate::common::is_zero")]
-    pub shortcuts: i64,
 }
 
 /// Attention inside a hierarchy branch, computed for this reader at the page's cut.

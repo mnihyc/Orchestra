@@ -111,6 +111,8 @@ pub struct ThreadRemoval {
 
 /// Every state a lifecycle action may settle while holding the thread row.
 const THREAD_STATES: [&str; 5] = ["idle", "starting", "running", "waiting_approval", "blocked"];
+/// Seconds in the restoration window's complete UTC days.
+const SECONDS_PER_DAY: u64 = 86_400;
 
 impl Engine {
     /// Applies the ordinary thread lifecycle under an already authorized transaction.
@@ -413,12 +415,8 @@ impl Engine {
         now: Time,
     ) -> Result<bool, RemovalScheduleError> {
         self.check_removal_job(conn, environment).await?;
-        let days = i64::try_from(
-            orch_settings::retention::deleted_keep_days(conn)
-                .await
-                .map_err(EngineError::from)?,
-        )
-        .unwrap_or(i64::MAX);
+        let days = i64::try_from(self.inner.config.soft_delete.as_secs() / SECONDS_PER_DAY)
+            .unwrap_or(i64::MAX);
         Ok(self
             .schedule_environment_removal_with_days(
                 conn,

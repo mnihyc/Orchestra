@@ -280,7 +280,7 @@ async fn one_shell_answer_contains_the_same_personal_projections_as_their_reads(
             .ok()
     );
     assert_eq!(reply.state.get("sidebar"), Some(&json!({"open":false})));
-    assert_eq!(reply.favorites[0].target.id, room.project);
+    assert_eq!(reply.favorites[0].node.id, room.project);
     assert!(!reply.admin_mode.as_admin);
     assert!(reply.admin_mode.available);
 

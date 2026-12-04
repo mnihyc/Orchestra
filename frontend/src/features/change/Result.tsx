@@ -25,9 +25,7 @@ export function reasonWords(job: Job, t: TFunction, minutes: number | null): str
   const own = `change.failure.${error.code}`;
   const fallback = errorText(error, t, { locale: i18n.resolvedLanguage ?? 'en' }).message;
   if (minutes === null && error.code === 'wait_timeout') return fallback;
-  // The sentence the reason goes into ends with its own stop.
-  const message = (error.code === 'binding_incompatible' ? error.message : fallback).trim().replace(/[.。!！?？]+$/u, '');
-  return t(own, { defaultValue: fallback, minutes, message });
+  return t(own, { defaultValue: fallback, minutes, message: error.code === 'binding_incompatible' ? error.message : fallback });
 }
 
 export interface ResultProps {

@@ -36,7 +36,7 @@ const calls = vi.hoisted(() => {
   personalState,
   names: vi.fn<() => Promise<NameSearchPage>>(), searched: vi.fn<(search: Search.NameSearch) => void>(),
   children: vi.fn<() => Promise<NodePage>>(), firstSteps: vi.fn<(id: string | null) => Promise<FirstSteps>>(),
-  followTree: vi.fn<typeof Live.useOrgTreeFeed>(), retryTree: vi.fn(),
+  retryTree: vi.fn(),
 }; });
 const person = me(1, 'ada', 'Ada');
 const root = org(ACME.org, 'acme', 'Acme', userRef(person), { member_count: 5,
@@ -80,7 +80,7 @@ vi.mock('@/api/auth', async (original) => ({ ...await original<typeof Auth>(),
 vi.mock('@/api/personal', async (original) => ({ ...await original<typeof Personal>(),
   meStateQuery: { queryKey: ['me-state'], staleTime: Infinity, initialData: () => calls.personalState, queryFn: () => Promise.resolve(calls.personalState) },
 }));
-vi.mock('@/realtime/live', async (original) => ({ ...await original<typeof Live>(), useOrgTreeFeed: calls.followTree, reloadOrgTree: calls.retryTree }));
+vi.mock('@/realtime/live', async (original) => ({ ...await original<typeof Live>(), useOrgTreeFeed: () => undefined, reloadOrgTree: calls.retryTree }));
 vi.mock('@/shell/screen', async (original) => ({ ...await original<typeof Screen>(), useScreenHeading: () => undefined }));
 vi.mock('@/shell/org', async (loadOriginal) => ({ ...await loadOriginal<object>(), selectOrg: () => undefined }));
 vi.mock('@tanstack/react-router', async (original) => ({ ...await original<typeof Router>(),
@@ -134,21 +134,6 @@ afterEach(async () => {
   document.documentElement.classList.toggle('dark', wasDark);
   if (oldTheme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = oldTheme;
   await setLocale('en');
-});
-
-it('reads the tree for recent work while the returning Home waits to show its sidebar', async () => {
-  vi.stubGlobal('__orchStartupReads', { afterNavigationContent: new Promise<void>(() => undefined), take: () => null });
-  try {
-    const thread = changed(ACME.mainThread, 'Review the release', { state: 'idle' });
-    calls.hits = [hit(thread)];
-    show(<OrgHome slug="acme" tab="overview" onTab={() => undefined} />);
-    const recent = await screen.findByRole('region', { name: i18n.t('places.org.work.recent') });
-    expect(calls.followTree).toHaveBeenCalledWith(root.org_id);
-    act(() => fill([thread]));
-    expect(await within(recent).findByText(thread.name)).toBeVisible();
-  } finally {
-    vi.unstubAllGlobals();
-  }
 });
 
 describe.each(modes)('org daily work in %s/%s', (locale, theme) => {

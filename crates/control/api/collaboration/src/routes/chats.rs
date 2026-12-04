@@ -324,11 +324,7 @@ pub fn mount(registry: &mut Registry) {
         .on_with_operation(ChatMemberRemove, group_mutation::remove, member_remove)
         .on_with_operation(ChatSyncGet, read_operation::sync, sync_get)
         .on_with_operation(ChatOpeningGet, read_operation::opening, opening_get)
-        .on_snapshot_read_with_operation(
-            NodeChatOpeningGet,
-            node_opening::prepare,
-            node_opening_get,
-        )
+        .on_with_operation(NodeChatOpeningGet, node_opening::prepare, node_opening_get)
         .on_with_operation(ChatMessageList, read_operation::list, message_list)
         .on_with_operation(ChatMessageCreate, operation::resolve, message_create)
         .on_with_operation(ChatMessageUpdate, message_edit::resolve, message_update)
@@ -1076,33 +1072,8 @@ async fn node_opening_get(
     _query: NodeChatOpeningGetQuery,
     (): (),
 ) -> ApiResult<NodeChatOpening> {
-    let mut tx = ctx.page_read_snapshot().await?;
-    if tx.read_only() {
-        let request = &ctx;
-        let shown = orch_authz::read_facts::scope(&mut tx, |conn| {
-            Box::pin(async move {
-                let principal = request.operation_principal(conn).await?;
-                let prepared = request.operation_data::<node_opening::PreparedNodeOpening>()?;
-                if prepared.may_audit() {
-                    return Ok(None);
-                }
-                node_opening::show(request, conn, principal, &prepared)
-                    .await
-                    .map(Some)
-            })
-        })
-        .await?;
-        tx.commit().await.map_err(DbError::from)?;
-        if let Some(shown) = shown {
-            return Ok(shown);
-        }
-        // Re-admit and audit the selected sources together on their own writable snapshot.
-        tx = ctx.app.db.begin_snapshot().await?;
-    }
-    // Preparation only reads. End reuse before the chat records any inspected source.
-    let principal =
-        orch_authz::read_facts::scope(&mut tx, |conn| Box::pin(ctx.operation_principal(conn)))
-            .await?;
+    let mut tx = ctx.app.db.begin_snapshot().await?;
+    let principal = ctx.operation_principal(&mut tx).await?;
     let prepared = ctx.operation_data::<node_opening::PreparedNodeOpening>()?;
     let shown = node_opening::show(&ctx, &mut tx, principal, &prepared).await?;
     tx.commit().await.map_err(DbError::from)?;

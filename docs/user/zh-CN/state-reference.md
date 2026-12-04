@@ -89,7 +89,6 @@ heading_id.导入: importstate
 heading_id.人员与共享: people-and-sharing
 heading_id.组织设置: firststepsstate
 heading_id.页面访问: pagestate
-heading_id.快捷方式: shortcuttargetstate
 heading_id.谁能使用共享资源: agentsharecurrentstate
 heading_id.共享给会话的文件: agentsharesnapshotstate
 heading_id.活动历史中的对象: auditobjectstate
@@ -854,13 +853,6 @@ heading_id.重新试用提供方: trying-a-provider-again
 | [继承 所在位置 的权限](#state:PageState.follows) | 此页沿用上级共享设置。可在上级查看谁能使用。 |
 | [自定义](#state:PageState.custom) | 此页使用单独的共享设置。打开本页的共享设置可查看。 |
 | [私有](#state:PageState.restricted) | 此页限制访问。如需使用，可向所有者申请。 |
-
-### 快捷方式
-
-| 页面上的文字 | 含义 |
-| --- | --- |
-| [不可用](#state:ShortcutTargetState.unavailable) | 你无法打开此快捷方式指向的内容。可向其所有者申请访问，或移除此快捷方式。 |
-| [已删除](#state:ShortcutTargetState.deleted) | 此快捷方式指向的内容已被删除。恢复后，快捷方式会重新可用。 |
 
 ### 谁能使用共享资源
 

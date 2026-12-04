@@ -275,7 +275,7 @@ pub async fn create(
     .await
     .map_err(|fault| save_fault(Some(&descriptor), fault))?;
     let unreached = match &checked.saved {
-        Saved::Refused(error) => return Err(refused(&descriptor, error)),
+        Saved::Refused(error) => return Err(refused(error)),
         Saved::KeptWithError(error) => Some(error.message.clone()),
         Saved::Kept(_) => None,
     };

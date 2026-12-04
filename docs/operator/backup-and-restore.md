@@ -15,7 +15,7 @@ You need an installed stack ([Install Orch](deployment.md)), room off the host f
 | What | How | How often |
 |------|-----|-----------|
 | The database | `./update.sh backup`: a custom-format dump, read back before it is kept, in `runtime/update-backups/`, taken without stopping anything | Daily. One is also taken before every update and rollback |
-| Blobs, `runtime/data/` | A separate complete copy made after its paired dump, finished within `retention.blob_grace_hours` of that dump's start (24 hours by default). Immutable blobs may be copied live, but a failed or partial copy is not a backup | After every manual, pre-update or rollback dump. Keep each copy as long as its dump |
+| Blobs, `runtime/data/` | A separate complete copy made after its paired dump, finished within `[retention] blob_grace_hours` of that dump's start (24 hours by default). Immutable blobs may be copied live, but a failed or partial copy is not a backup | After every manual, pre-update or rollback dump. Keep each copy as long as its dump |
 | `config/`, including `config/secrets/`, and `.env` | A copy, encrypted, off the host | After the first start and after any change |
 | `runtime/node/` | A copy. It is the bundled node's identity; the token it enrolled with is spent, so a node that loses it cannot enroll again | After the first start |
 | Managed volumes: workspaces, homes, a provider's `state` volume with its subscription logins | The driver's own volume backup on each host. Orch's source snapshots cover chosen paths in a thread directory, not a whole workspace, home, provider state, mount or outside effect | By your policy |
@@ -81,7 +81,7 @@ Then alert on it: [Monitor an installation](monitoring.md#3-set-the-first-alerts
    ./update.sh backup --repair-record <dump-name> --paired-blobs <copy-directory>
    ```
 
-   It records the directory's identity and keeps the dump's original snapshot, cause and time. It makes no new dump or copy, and the dump’s recorded `retention.blob_grace_hours` window still applies.
+   It records the directory's identity and keeps the dump's original snapshot, cause and time. It makes no new dump or copy, and the `blob_grace_hours` window still applies.
 2. Review the pair and remove it: `./update.sh dumps remove <dump-name>`. Type the name once. The dump, the manifest and the recorded copy go together. `--yes` applies a plan you have already reviewed.
 
 A missing or changed pairing stays blocked. Copies you keep elsewhere need their own retention procedure. Removing the pair used for a rollback also removes that recovery point. An interrupted removal keeps its checkpoint for another review and never claims the pair is still restorable.

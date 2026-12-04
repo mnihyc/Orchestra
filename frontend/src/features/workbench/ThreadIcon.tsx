@@ -32,10 +32,8 @@ export function LiveThreadStateIcon({display,threadId,rootId,className,glyphRef}
   const page=metadata.pages[0],native=page?.result.data?.nodes.find((node)=>node.id===threadId)?.thread?.display;
   const row=useTreeNode(threadId);
   const held=useThreadPart(threadId??'',(view)=>view.closed===null?view.thread?.display:null);
-  // A read that failed for the line keeps the last state it reported, said as such; only a refusal of the reader removes it.
-  const refused=metadata.error instanceof ApiError&&(metadata.error.is('authz.denied')||metadata.error.is('not_found'));
-  const observed=native===undefined||refused?null:currentThreadDisplay(held??undefined,currentThreadDisplay(native,currentThreadDisplay(row?.thread?.display,display??undefined)))??null;
+  const observed=native===undefined||metadata.error!==null?null:currentThreadDisplay(held??undefined,currentThreadDisplay(native,currentThreadDisplay(row?.thread?.display,display??undefined)))??null;
   const label=useThreadStateLabel(observed);
-  const snapshot=observed!==null&&(page?.live!=='current'||phase!=='ready'||metadata.error!==null);
+  const snapshot=observed!==null&&(page?.live!=='current'||phase!=='ready');
   return <ThreadStateIcon display={observed} label={snapshot?t('threadStates.lastReported',{state:label}):undefined} className={className} glyphRef={glyphRef}/>;
 }

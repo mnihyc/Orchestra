@@ -316,31 +316,6 @@ pub struct AuthThreadOpening {
     pub opening: crate::nodes::OverviewPart<crate::threads::ThreadOpening>,
 }
 
-/// The native reads a page shows first, asked for together with its session.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct AuthSessionOpenQuery {
-    /// One native browser read, as its path and query below the API's base (for example `/me/bootstrap`); given once
-    /// for each read. Each is answered as that read itself would answer the restored session.
-    #[serde(default)]
-    pub read: Vec<String>,
-}
-
-/// A device may remember a more recent thread than the portable interface state.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MeLandingQuery {
-    pub thread: Option<Id>,
-}
-
-/// The signed-in shell and the native first screen of its remembered conversation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct MeLandingReply {
-    pub shell: MeBootstrapReply,
-    pub thread_id: Option<Id>,
-    pub thread: crate::nodes::OverviewPart<crate::threads::ThreadOpening>,
-}
-
 /// The current browser session's administrator switch and whether the person administers a place.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AdminMode {
@@ -366,8 +341,8 @@ pub struct MeBootstrapReply {
     pub orgs: Vec<crate::nodes::Org>,
     /// This browser session's explicit administrator switch.
     pub admin_mode: AdminMode,
-    /// Their own shortcuts (what they starred), in their chosen order.
-    pub favorites: Vec<crate::personal::Shortcut>,
+    /// Their visible starred places, in their chosen order.
+    pub favorites: Vec<crate::personal::Favorite>,
     /// Their own read and following state in chats they may still read.
     pub chat_states: Vec<crate::personal::ChatState>,
     /// The person's own thread positions, exactly as the unscoped read-state read.
@@ -1222,9 +1197,6 @@ crate::endpoints! {
     /// Restores the cookie session and opens its addressed thread with the same access as the native read.
     AuthSessionThreadOpen: POST "/auth/session/thread/{id}", Cookie, none, none, json Option<AuthThreadOpening>, 200,
         operation Op::protocol();
-    /// Restores the cookie session and answers the page's first native reads with it, as lines of JSON: the session first (null without a cookie), then each read as it is ready, by its position in the query.
-    AuthSessionOpen: POST "/auth/session/open", Cookie, query AuthSessionOpenQuery, none, raw, 200,
-        operation Op::protocol();
     /// Ends the session of the browser and revokes it.
     AuthLogout: POST "/auth/logout", Cookie, none, none, none, 204,
         operation Op::protocol();
@@ -1246,9 +1218,6 @@ crate::endpoints! {
     /// Reads the signed-in person.
     MeGet: GET "/me", User, none, none, json Me, 200,
         operation Op::single(Read, &[Identity(I::Account)], Target::CurrentAccount);
-    /// Continues a browser sign-in with the shell and its remembered thread's authorized first screen.
-    MeLandingGet: GET "/me/landing", Session, query MeLandingQuery, none, json MeLandingReply, 200,
-        operation Op::protocol();
     /// Loads the browser shell's personal data in one request; trees and chat contents stay lazy.
     MeBootstrapGet: GET "/me/bootstrap", Session, none, none, json MeBootstrapReply, 200,
         operation Op::facets(&[

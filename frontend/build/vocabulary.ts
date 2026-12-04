@@ -149,19 +149,15 @@ export async function vocabularyPlan(root: string): Promise<VocabularyPlan> {
   return { parts, moduleParts };
 }
 
-export function vocabularyPlugin() {
+export function vocabularyPlugin(): Plugin {
   let root: string, building = false, plan: Promise<VocabularyPlan>;
   let initialAsset = '', initialPart = '';
-  let loginPart: string | undefined;
   return {
-    api: { loginWordParts: () => loginPart === undefined ? [initialPart] : [initialPart, loginPart] },
     name: 'first-use-vocabulary', enforce: 'post',
     configResolved(config) { root = config.root; building = config.command === 'build'; plan = vocabularyPlan(root); },
     async buildStart() {
       if (!building) return;
-      const { parts, moduleParts } = await plan;
-      loginPart = moduleParts.get('routes/login/index.tsx');
-      for (const [part, value] of parts) for (const locale of ['en', 'zh-CN'] as const) {
+      for (const [part, value] of (await plan).parts) for (const locale of ['en', 'zh-CN'] as const) {
         const source = JSON.stringify(value.words[locale]);
         const address = part === 'initial' ? hash(JSON.stringify(value.words)) : part;
         const file = this.emitFile({ type: 'asset', fileName: `assets/words/${locale}-${address}.json`, source });
@@ -214,5 +210,5 @@ export function vocabularyPlugin() {
       }
       if (changed) return { code: `import {prepareWords as __orchWords} from '@/i18n/wordRuntime';\n${result}`, map: null };
     },
-  } satisfies Plugin;
+  };
 }

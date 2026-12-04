@@ -20,7 +20,7 @@ pub struct NameRow {
     pub state: Option<String>,
     /// Existing activity/update clock; the same value used by the ranking tie-break.
     pub last_activity: Option<DateTime<Utc>>,
-    /// This caller's kind/id star (a shortcut in their own list), independently of every other kind with that identifier.
+    /// This caller's kind/id favorite, independently of every other kind with that identifier.
     pub starred: bool,
     /// What it is.
     pub kind: String,
@@ -398,7 +398,7 @@ pub async fn names(conn: &mut Conn, ask: &Names<'_>) -> Result<Vec<NameRow>, DbE
             SELECT h.* FROM document_hits h
              WHERE h.node_id IN (SELECT id FROM document_places)
                AND (h.id = ANY($12::uuid[])
-                 OR ($13 AND h.id IN (SELECT f.target_id FROM shortcuts f WHERE f.user_id = $1 AND f.node_id IS NULL AND f.kind = 'document'))
+                 OR ($13 AND h.id IN (SELECT f.id FROM favorites f WHERE f.user_id = $1 AND f.kind = 'document'))
                  OR (NOT $13 AND $12::uuid[] IS NULL
                      AND h.id IN (SELECT r.id FROM recents r WHERE r.user_id = $1 AND r.kind = 'document')))
         ), resource_names AS (
@@ -442,7 +442,7 @@ pub async fn names(conn: &mut Conn, ask: &Names<'_>) -> Result<Vec<NameRow>, DbE
                     OR ($12::uuid[] IS NOT NULL AND ($3 OR c.org_id=ANY($2::uuid[]))))
                AND (c.node_id IS NULL OR $12::uuid[] IS NOT NULL
                     OR EXISTS (SELECT 1 FROM recents seen WHERE seen.user_id=$1 AND seen.kind='chat' AND seen.id=c.id)
-                    OR EXISTS (SELECT 1 FROM shortcuts saved WHERE saved.user_id=$1 AND saved.node_id IS NULL AND saved.kind='chat' AND saved.target_id=c.id)
+                    OR EXISTS (SELECT 1 FROM favorites saved WHERE saved.user_id=$1 AND saved.kind='chat' AND saved.id=c.id)
                     OR EXISTS (SELECT 1 FROM chat_messages m
                     WHERE m.chat_id = c.id AND m.kind = 'message' AND m.deleted_at IS NULL))
                AND (SELECT path_state.live FROM orch_path_state(root.path) path_state)
@@ -483,14 +483,14 @@ pub async fn names(conn: &mut Conn, ask: &Names<'_>) -> Result<Vec<NameRow>, DbE
              WHERE m.runtime_id IS NULL AND m.deleted_at IS NULL
                AND (m.owner_id=$1 OR $3 OR (CASE WHEN h.id IS NULL THEN m.org_id ELSE h.org_id END)=ANY($2::uuid[]))
         ), matched AS (
-            SELECT a.*, r.visited_at, p.position picker_position, f.position favorite_position, (f.target_id IS NOT NULL) starred,
+            SELECT a.*, r.visited_at, p.position picker_position, f.position favorite_position, (f.id IS NOT NULL) starred,
                    name ILIKE $5 ESCAPE '\' starts_name, __NAME_RANK__ match_rank, __VISIT_SCORE__ visit_score
               FROM all_names a LEFT JOIN recents r ON r.user_id=$1 AND r.kind=a.kind AND r.id=a.id
-              LEFT JOIN shortcuts f ON f.user_id=$1 AND f.node_id IS NULL AND f.kind=a.kind AND f.target_id=a.id
+              LEFT JOIN favorites f ON f.user_id=$1 AND f.kind=a.kind AND f.id=a.id
               LEFT JOIN picker_recent p ON p.kind=a.kind AND p.choice=a.id::text
              WHERE a.kind = ANY($6) AND ($7::uuid IS NULL OR a.org_id = $7)
                AND ($3 OR $12::uuid[] IS NOT NULL OR a.org_id IS NULL OR a.org_id = ANY($11::uuid[]) OR a.owner_id = $1)
-               AND ($12::uuid[] IS NULL OR a.id=ANY($12)) AND (NOT $13::boolean OR f.target_id IS NOT NULL)
+               AND ($12::uuid[] IS NULL OR a.id=ANY($12)) AND (NOT $13::boolean OR f.id IS NOT NULL)
                AND ($12 IS NOT NULL OR ($4 = '' AND (r.visited_at IS NOT NULL OR $13 OR $16::bigint IS NOT NULL)) OR ($4 <> '' AND (__NAME_MATCH__)))
         ), unique_names AS (
             SELECT DISTINCT ON (kind, id) * FROM matched ORDER BY kind, id, match_rank DESC, address

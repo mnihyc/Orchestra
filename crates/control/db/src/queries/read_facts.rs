@@ -15,10 +15,6 @@ use std::{cell::RefCell, collections::HashMap};
 #[derive(Default)]
 pub(super) struct SnapshotFacts {
     opening: Option<OpeningFacts>,
-    pub participation:
-        HashMap<super::access::participation::MarkSources, Vec<super::access::participation::Mark>>,
-    pub audiences: HashMap<(DateTime<Utc>, super::access::HolderPeopleQuery), Vec<Id>>,
-    pub chats: HashMap<Id, Option<super::chats::ChatRow>>,
     pub machine: Option<(Id, EnvironmentMachine)>,
     pub profile: Option<(Id, Placement)>,
     pub display: Option<(Option<Id>, Time, ThreadDisplayFacts)>,

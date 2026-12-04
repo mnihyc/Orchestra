@@ -49,7 +49,7 @@ summary: 查找设置、智能体协作、共享和管理 Orch 的操作指南�
 - [阅读通知和发送公告](notices-and-announcements.md)：收件箱、接收者、投递和历史。
 - [阅读管理员消息](administrator-messages.md)：来自你收件箱的消息的发送者、时间和内容。
 - [阅读和发送管理员消息](messages-from-admins.md)
-- [发送链接或引用](link-sharing.md)
+- [复制链接，并在发送时共享查看权限](link-sharing.md)
 - [给智能体提供有版本的技能](use-skills.md)：导入、审阅、发布和启用各个版本。
 - [导入并启用 MCP 服务器](mcp-import-and-use.md)
 - [个人读取工具](personal-read-tools.md)：在任何会话里提供帮助，以及它能否使用你的访问权限读取。

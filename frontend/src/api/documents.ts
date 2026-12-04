@@ -173,6 +173,10 @@ export function describeDocument(id: string, description: string): Promise<Docum
   return ok(api.PATCH('/documents/{id}', { params: { path: { id } }, body: { description } }));
 }
 
+export function deleteDocument(id: string): Promise<void> {
+  return done(api.DELETE('/documents/{id}', { params: { path: { id } } }));
+}
+
 export function restoreDocument(id: string): Promise<Document> {
   return ok(api.POST('/documents/{id}/restore', { params: { path: { id } }, body: {} }));
 }

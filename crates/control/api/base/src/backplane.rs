@@ -1117,16 +1117,12 @@ impl Link {
         Ok(cmd)
     }
 
-    /// Rebinds an open session's model transport without a durable API command or replay. The outer
-    /// error is the link's (the machine is unknown, has no session, or its record could not be read);
-    /// the inner one is the machine's own answer, kept with its code and words, so that the caller can
-    /// open the session anew instead of taking a refusal for an outage.
+    /// Rebinds an open session's model transport without a durable API command or replay.
     pub async fn session_transport(
         &self,
         machine: Id,
         body: &orch_link_contract::commands::SessionOpen,
-    ) -> Result<Result<orch_link_contract::commands::SessionOpenResult, CommandError>, EntryError>
-    {
+    ) -> Result<orch_link_contract::commands::SessionOpenResult, EntryError> {
         // Like a roster read, this changes only the live session and makes no vendor request.
         const WAIT: Duration = Duration::from_secs(15);
         let entry = self.entry(machine).await?;
@@ -1155,19 +1151,9 @@ impl Link {
             entry.controller.commands().cancel(id);
         }
         entry.controller.commands().forget_ended();
-        Ok(match result {
-            Ok(Ok(rebound)) => Ok(rebound),
-            Ok(Err(orch_link::commands::CommandFailure::Failed(error))) => Err(error),
-            Ok(Err(orch_link::commands::CommandFailure::Expired)) => Err(CommandError::new(
-                ErrorCode::Timeout,
-                "the program did not take the new model connection in time",
-            )),
-            Ok(Err(other)) => Err(CommandError::new(ErrorCode::Internal, other.to_string())),
-            Err(_) => Err(CommandError::new(
-                ErrorCode::Timeout,
-                "the program did not take the new model connection in time",
-            )),
-        })
+        result
+            .map_err(|_| EntryError::Database)?
+            .map_err(|_| EntryError::Database)
     }
 
     /// Reads a native session through the live command route without a database result or replay.

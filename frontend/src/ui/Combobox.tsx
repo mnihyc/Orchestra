@@ -505,8 +505,7 @@ function ComboboxField<Value extends string>({
                       style={rowActions ? { gridTemplateRows: `repeat(${options.length * tracks}, auto)` } : undefined}>
                       <div {...(list ? { role: 'listbox', 'aria-label': typeof label !== 'string' ? group.label : offered.length === 1 || group.label === '' ? label : `${label} · ${group.label}`, 'aria-busy': loading || undefined } : {})}
                         className={rowActions ? cx('grid min-w-0 grid-cols-subgrid grid-rows-subgrid', stacked ? 'col-start-1' : 'col-span-2') : undefined}
-                        /* A definite column: auto-placed, the list would skip the accessories' cells and start after them. */
-                        style={rowActions ? { gridRow: `1 / span ${options.length * tracks}`, gridColumn: stacked ? '1' : '1 / span 2' } : undefined}>
+                        style={rowActions ? { gridRow: `1 / span ${options.length * tracks}` } : undefined}>
                         {options.map((option, position) => {
                           const mine = (starts[at] ?? 0) + position;
                           const off = loading || option.disabled === true || typeof option.disabled === 'string';

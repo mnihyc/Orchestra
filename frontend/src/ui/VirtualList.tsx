@@ -338,44 +338,15 @@ export function VirtualList({
       : Math.max(0, element.scrollHeight - element.clientHeight);
     return believed > furthest + 1 && believed > element.scrollTop + 1;
   }, [virtualizer, scroller, viewport]);
-  /**
-   * The page can move a view to another place of itself (a phone's layout holds it elsewhere than a desk's): its element leaves
-   * the document for a moment and comes back with its scroll at the top, which no scroll event says, while the list still
-   * believes it is where it was. The reader is put back there: at the end where they followed it, else on the row they read.
-   * A reader who goes to the top is heard (the scroll tells the list so) and stays there; a list with nothing to scroll is
-   * left to the resync below.
-   */
-  const restoreMoved = useCallback((): boolean => {
-    const element = scroller.current;
-    const believed = virtualizer.scrollOffset;
-    if (element === null || believed === null || believed <= 1 || element.scrollTop > 1 || element.clientHeight === 0
-      || element.scrollHeight <= element.clientHeight + 1) return false;
-    if (follow && atEnd.current) {
-      toEnd();
-      return true;
-    }
-    const first = virtualizer.getVirtualItems().find((row) => row.end > believed);
-    if (first === undefined) return false;
-    restorePosition(first.index, Math.max(0, believed - first.start));
-    return true;
-  }, [scroller, virtualizer, follow, toEnd, restorePosition]);
   const resyncing = useRef(false);
   useLayoutEffect(() => {
     if (resyncing.current || !resync()) return;
     resyncing.current = true;
     queueMicrotask(() => {
       resyncing.current = false;
-      if (resync() && !restoreMoved()) scroller.current?.dispatchEvent(new Event('scroll'));
+      if (resync()) scroller.current?.dispatchEvent(new Event('scroll'));
     });
   });
-  // A move comes back in another size: the list asks then whether its scroll was taken back to the top.
-  useEffect(() => {
-    const element = scroller.current;
-    if (element === null || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => { restoreMoved(); });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [scroller, restoreMoved]);
 
   const checkEnd = useCallback((element: HTMLDivElement) => {
     const tail = viewport === undefined ? element.scrollHeight : Math.min(element.scrollHeight, scrollMargin + virtualizer.getTotalSize());
@@ -480,15 +451,6 @@ export function VirtualList({
     viewport.addEventListener('scroll', check, { passive: true });
     return () => viewport.removeEventListener('scroll', check);
   }, [viewport, check]);
-
-  // While the list does not follow its end (a sent message is held at the top of the view), rows that come or grow
-  // under the still view can bring the end into it, or take it out, without a scroll: the end is asked again whenever
-  // the rows' height changes, so that what stands on the end (the round button, its count) is never stale. A list that
-  // follows keeps its own way of staying at the end.
-  useEffect(() => {
-    const element = scroller.current;
-    if (element !== null && !follow) checkEnd(element);
-  }, [total, follow, checkEnd, scroller]);
 
   // Which rows are in view, for whoever asked.
   const range = virtualizer.range;

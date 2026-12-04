@@ -3410,65 +3410,11 @@ pub async fn holder_people_many(
     if sources.is_empty() {
         return Ok(Vec::new());
     }
-    let Some(mut people) = super::read_facts::with_snapshot(conn, |facts| {
-        sources
-            .iter()
-            .map(|source| (*source, facts.audiences.get(&(now, *source)).cloned()))
-            .collect::<std::collections::HashMap<_, _>>()
-    }) else {
-        return holder_people_rows(conn, sources, now).await;
-    };
-    let missing: Vec<_> = people
-        .iter()
-        .filter_map(|(source, rows)| rows.is_none().then_some(*source))
-        .collect();
-    if !missing.is_empty() {
-        // Empty audiences are also factual observations. Keep each result by holder, independent of its ordinal in this batch.
-        let mut found = vec![Vec::new(); missing.len()];
-        for (ordinal, user) in holder_people_rows(conn, &missing, now).await? {
-            let slot = usize::try_from(ordinal - 1)
-                .ok()
-                .and_then(|slot| found.get_mut(slot))
-                .ok_or_else(|| DbError::Rule {
-                    constraint: "holder_people_ordinal".into(),
-                })?;
-            slot.push(user);
-        }
-        for (source, rows) in missing.into_iter().zip(found) {
-            let _ = super::read_facts::with_snapshot(conn, |facts| {
-                facts.audiences.insert((now, source), rows.clone());
-            });
-            people.insert(source, Some(rows));
-        }
-    }
-    Ok(sources
-        .iter()
-        .zip(1_i64..)
-        .flat_map(|(source, ordinal)| {
-            people
-                .get(source)
-                .and_then(Option::as_ref)
-                .into_iter()
-                .flatten()
-                .map(move |id| (ordinal, *id))
-        })
-        .collect())
-}
-
-type HolderPeopleRows = Result<Vec<(i64, Id)>, DbError>;
-
-fn holder_people_rows<'a>(
-    conn: &'a mut Conn,
-    sources: &'a [HolderPeopleQuery],
-    now: DateTime<Utc>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = HolderPeopleRows> + Send + 'a>> {
-    Box::pin(async move {
-        let kinds: Vec<_> = sources.iter().map(|source| source.kind).collect();
-        let ids: Vec<_> = sources.iter().map(|source| source.id).collect();
-        let roles: Vec<_> = sources.iter().map(|source| source.role).collect();
-        Ok(sqlx::query_as("SELECT wanted, user_id FROM access_holder_people_many($1,$2,$3,$4,true) ORDER BY wanted,user_id")
+    let kinds: Vec<_> = sources.iter().map(|source| source.kind).collect();
+    let ids: Vec<_> = sources.iter().map(|source| source.id).collect();
+    let roles: Vec<_> = sources.iter().map(|source| source.role).collect();
+    Ok(sqlx::query_as("SELECT wanted, user_id FROM access_holder_people_many($1,$2,$3,$4,true) ORDER BY wanted,user_id")
         .bind(&kinds).bind(&ids).bind(&roles).bind(now).fetch_all(conn).await?)
-    })
 }
 
 /// One source of a resource/thread audience; owners additionally have to belong to its root tree.

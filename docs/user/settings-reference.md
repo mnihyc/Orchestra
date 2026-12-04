@@ -320,6 +320,7 @@ For personal read-only questions, see [Ask](ask.md). Interpret reported lifecycl
 | `setting:sharing.allow_copy_out` | **Copies to other orgs** — Whether things here may be duplicated or moved into another organization. On by default. A lower scope can switch this off; it cannot undo a refusal set above. Exporting and creating at the destination still need their own permissions. |
 | `setting:sharing.external_max_minutes` | **Outside entries end** — The longest an entry that names somebody from outside may last after it is written or renewed. **Inherited ceiling.** A lower level may set the same or a smaller limit. |
 | `setting:sharing.allow_holders` | **Holders share** — Whether somebody who holds a thing here without owning it or managing its page may share it, at most at their own level: name others on its page, give a role in a place, share it with agents. When off, only a thing's owners and whoever manages its page may share it. A lower scope can switch this off; it cannot undo a refusal set above. |
+| `setting:sharing.on_link` | **Share viewing on send** — The default viewing-share choice for links sent here. A person can switch this off for themselves. |
 | `setting:usage.rates` | **Rate card** — Model prices in credits, matched by model ID. |
 | `option:usage.rates.*.web_search_per_call` | Credits per successful web-search call. |
 | `option:usage.rates.*.input_per_mtok` | Credits per million input tokens. |
@@ -432,8 +433,6 @@ For personal read-only questions, see [Ask](ask.md). Interpret reported lifecycl
 | `setting:retention.delete_archived_days` | **Delete archived places** — Delete a place this many days after it was archived; 0 never does. |
 | `setting:retention.agent_history_idle_days` | **Agent history kept** — Remove a thread's agent history after this many days without a turn; 0 never does. |
 | `setting:retention.inbox_days` | **Inbox kept** — For how many days a notification stays in a person's Inbox, read or not, before it is removed. |
-| `setting:retention.deleted_keep_days` | **Deleted items kept** — Days a deleted item can be restored. At zero, the next purge removes it. |
-| `setting:retention.blob_grace_hours` | **Unreferenced files kept** — Hours to keep file content after its last reference is removed. Complete a backup’s blob copy within this window from the start of its dump. |
 | `setting:redaction.mask_secrets` | **Mask secrets** — Whether the values of the secrets a thread was given are masked in stored text. A lower scope can require this protection; it cannot switch off protection required above. |
 | `setting:redaction.patterns` | **Patterns** — Further patterns to mask in stored text, each with a name. |
 | `option:redaction.patterns.*.name` | A readable name for the declared item. |

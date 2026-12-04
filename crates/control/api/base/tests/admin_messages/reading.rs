@@ -62,8 +62,8 @@ fn phase_count(log: &orch_api_core::testing::Boundaries, phase: &str) -> usize {
 }
 
 #[tokio::test]
-async fn a_stable_message_read_checks_its_source_once_before_its_header_even_when_repeats_are_zero()
-{
+async fn a_stable_message_read_checks_its_source_only_at_the_transport_cuts_even_when_repeats_are_zero()
+ {
     use orch_api_core::testing::{Boundaries, follow};
     for repeats in [0, 3] {
         let world = World::new().await;
@@ -75,8 +75,8 @@ async fn a_stable_message_read_checks_its_source_once_before_its_header_even_whe
         assert_eq!(answer.status, StatusCode::OK);
         assert_eq!(
             phase_count(&log, "selected.refresh"),
-            1,
-            "one source check, before the header: the reply made before it is delivered as it was checked"
+            2,
+            "one source check for the header and one after the produced data frame"
         );
         assert_eq!(phase_count(&log, "selected.repeat_render"), 0);
     }
@@ -106,7 +106,7 @@ async fn a_message_that_keeps_changing_is_answered_with_current_content_instead_
     let answer = follow(log.clone(), get(&world, &c.boss.token, message.id)).await;
     let shown = value(answer);
     assert!(shown["title"].as_str().unwrap().starts_with(&message.title));
-    assert!(phase_count(&log, "selected.refresh") >= 1);
+    assert!(phase_count(&log, "selected.refresh") >= 2);
     let current: String = sqlx::query_scalar("SELECT title FROM admin_messages WHERE id=$1")
         .bind(message.id)
         .fetch_one(&world.db.pool)

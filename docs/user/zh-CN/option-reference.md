@@ -285,18 +285,20 @@ heading_id.实时文件读取: live-file-reads
 | `option:MountCopyPreflightBody.source_machine_id` | 保存此挂载位置的现有机器；服务器记录该位置的确切关联、路径或自有卷。 |
 | `option:MountCopyPreflightBody.target_machine_id` | 允许的目标机器；服务器根据其当前数据存储能力选择存储位置。 |
 | `option:MountCopyPreflightBody.into` | 目标已有数据时选择替换或新位置；两种选择均保留原有数据。 |
-| `option:MountCopyPlan.preflight_id` | 用于启动传输的已保存复制计划。 |
+| `option:MountCopyPlan.preflight_id` | 当前用户保存的复制计划；确认复制及查看可见通知对象均使用此标识。 |
 | `option:MountCopyPlan.expires_at` | 计划的到期时间；实际数据来源发生变化时须提前重新查看计划。 |
 | `option:MountCopyPlan.mount` | 当前可读、即将复制的挂载。 |
 | `option:MountCopyPlan.source` | 读取数据的原始机器，仅在可读时显示。 |
 | `option:MountCopyPlan.target` | 可读的目标机器。 |
 | `option:MountCopyPlan.copy` | 共用的复制计划，包含测量结果、目标数据及其保留方式；未完成的统计显示为未知。 |
 | `option:MountCopyPlan.blockers` | 当前阻止确认的原因；查看受阻计划不会更改数据。 |
+| `option:MountCopyPlan.notification` | 共用的通知选择，以及去重后的受影响人数。 |
 | `option:MountCopyPlanReceipt.projection` | 已保存计划的受限回执，不包含现有资源内容。 |
 | `option:MountCopyPlanReceipt.mount_id` | 本次请求指定的挂载。 |
 | `option:MountCopyPlanReceipt.preflight_id` | 已保存计划的标识，不包含测量数据或私有位置详情。 |
 | `option:MountCopyPlanReceipt.expires_at` | 确认此计划的截止时间。 |
 | `option:MountCopyCreateBody.preflight_id` | 需要确认的当前计划；重复确认会返回同一个持久任务。 |
+| `option:MountCopyCreateBody.notify` | 显式通知选择；省略时使用计划中的默认值，每次操作对每位接收者只生成一条汇总通知。 |
 | `option:AdapterEvent.native_opening_id` | 输出进入队列前，从获准的 SessionSpec 取得产生报告的物理打开标识；空值仅用于未绑定的历史记录，不能控制活动会话。 |
 | `option:ModelRequestReport.native_opening_id` | 实际观察到该请求的物理打开标识；送达和重放均保留此标识，实测用量仍属于原来的逻辑轮次。 |
 | `option:Ev.native_opening_id` | 随持久会话事件保存的原始产生方；较早的报告保留其事实，但不能控制后继会话。 |
@@ -361,6 +363,7 @@ heading_id.实时文件读取: live-file-reads
 | `option:CleanupStart.confirmation_name` | 选中销毁由 Orch 管理的数据时须输入准确的挂载或计划名称；保留数据无需输入名称。 |
 | `option:CleanupStart.notify` | 对整次操作明确选择是否通知，再按接收人的偏好筛选，每人最多一条分组通知。 |
 | `option:CleanupItem.record.blocker` | 数据去向不可用的真实原因；not_permitted 表示缺少数据管理权限。仍可删除挂载定义并保留数据。 |
+| `option:MountUpdateBody.notify` | 对启用状态变更明确选择是否通知，同一请求须包含 enabled。省略或 false 均不通知；true 仅为已提交的实际变更通知当前受影响者。再次保存相同启用状态不会重复通知。 |
 | `option:NotificationOperation.kind` | mount_delete 表示一次已确认的挂载删除，清理结束时更新原有分组通知。mount_enable 和 mount_disable 表示已提交的启用状态变更，每位受影响者至多一条，操作者本人不收到通知。 |
 | `option:ServerUpdateStart.release` | 系统管理员选择的当前已验证语义版本，不接受路径、命令、网址或参数列表。 |
 | `option:ServerUpdateView.installed_version` | 当前回答读取请求的 API 版本，更新或回滚后也反映实际运行版本。 |
@@ -727,11 +730,10 @@ heading_id.实时文件读取: live-file-reads
 | `option:RawFrame.text` | 适配器声明的语义文本流、片段 JSON 指针和原生结束标记。其参数为私有数据；遮蔽会在普通诊断存储前拼接片段。 |
 | `option:RawFrame.text_complete` | 适配器确认帧中的其余文本均为完整文本。启用原生遮蔽时，连续性未知的文本将被隐藏。 |
 | `option:ResourceNotificationQuery.notify` | 仅为此次删除通知已复核的受影响人员；省略或 false 时不通知，个人渠道仍单独选择。 |
-| `option:ResourceNotificationQuery.notification_review` | 仅向已查看的接收者发送通知。预览失效或接收者发生变化时，操作仍会执行而不发送通知。 |
+| `option:ResourceNotificationQuery.notification_review` | 当前影响预览中绑定给操作者的受众；选择通知时必填，人员变化后需重新复核。 |
 | `option:ResourceStopQuery.note` | 可选的单行备注，显示给因停用提供方而等待的线程。 |
 | `option:ResourceStopQuery.notify` | 仅为此次停用提供方通知已复核的受影响人员；省略或 false 时不通知。 |
-| `option:ResourceStopQuery.notification_review` | 仅向已查看的接收者发送通知。预览失效或接收者发生变化时，操作仍会执行而不发送通知。 |
-| `option:ResourceImpactQuery.operation_notice` | 在停止或移除工作时列出可选的通知接收者。 |
+| `option:ResourceStopQuery.notification_review` | 当前影响预览中绑定给操作者的受众；选择通知时必填。 |
 | `option:ResourceImpactQuery.skill_publication` | 发布技能时，只统计当前已交付且有效选择为跟随最新版的线程上下文，同时遵循个人选择及上层锁定。固定版本即使恰好是当前最新版也不计入。省略或 false 时，按资源整体变更统计全部当前交付；此选项仅用于技能。 |
 | `option:CreateThread.workspace_edits` | 保存在启动计划中的文件编辑；打开编辑器不会创建工作区。创建时在来源准备及环境初始化完成后、智能体收到第一条输入前应用。冲突会保留两份文本并暂停启动。写入成功后消费此计划，后续轮次读取真实共享文件。 |
 | `option:WorkspaceFileEdit.path` | 相对于所选线程目录的文件路径，不可重复、为绝对路径或越过父目录。共享说明编辑器使用 AGENTS.md。 |
@@ -928,11 +930,6 @@ heading_id.实时文件读取: live-file-reads
 | `option:SearchListQuery.source_details` | 仅读取此流式查询的回执游标中已记录的索引事实；不重新搜索，也不请求模型。读取时重新检查当前搜索权限和可共享名称。 |
 | `option:SearchListQuery.source_offset` | 继续读取同一查询已记录的索引来源。使用返回的下一偏移；原生序号的间隔不代表省略了来源。 |
 | `option:SearchListQuery.source_filter` | 分页前，按当前共享的范围名称或已记录的模型名称筛选索引来源。不搜索未共享的名称或标识符。 |
-| `option:MeLandingQuery.thread` | 此设备记住的线程。省略时，登录后的首页使用个人界面状态中保存的会话。 |
-| `option:MeLandingReply.shell` | 通过常规权限检查读取的个人工作台数据。 |
-| `option:MeLandingReply.thread_id` | 要打开的会话；保存的位置是其他类型的页面时为 null。 |
-| `option:MeLandingReply.thread` | 有权查看的会话首屏或该会话返回的错误；没有选定会话时略过此项。 |
-| `option:AuthSessionOpenQuery.read` | 正在打开的页面的一项原生读取，写作 /api/v1 之下的路径和查询，每项读取给出一次。POST /auth/session/open 恢复浏览器会话，先返回一行会话 JSON，再在每项读取就绪时各返回一行，内容是该读取本身的结果或拒绝原因。没有会话 Cookie 的浏览器只收到 `{"session":null}`。 |
 | `option:AuthThreadOpening.session` | 打开线程地址时，POST /auth/session/thread/{id} 恢复浏览器会话。没有会话 Cookie 时返回 null。 |
 | `option:AuthThreadOpening.opening` | 已登录读者获得的线程首屏数据。无法读取该线程时，此字段返回相应错误。 |
 | `option:ThreadOpeningGetQuery.limit` | 此次首屏读取的正数条目数，覆盖解析后的 threads.opening_items 默认值。较早条目仍可通过历史游标继续读取。 |

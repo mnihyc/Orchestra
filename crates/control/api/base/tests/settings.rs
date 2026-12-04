@@ -84,69 +84,6 @@ fn value(value: Value) -> NodeSettingSetBody {
 }
 
 #[tokio::test]
-async fn project_policies_hold_at_the_topic_on_read_and_write() {
-    let world = World::new().await;
-    let s = setup(&world).await;
-    let topic = make_topic(&world, &s.boss, s.web, "Design").await.base.id;
-    for (key, local, held, loose, path) in [
-        (
-            "terminal.record",
-            json!(false),
-            json!(true),
-            json!(false),
-            "value",
-        ),
-        (
-            "redaction.mask_secrets",
-            json!(false),
-            json!(true),
-            json!(false),
-            "value",
-        ),
-        (
-            "agent.features",
-            json!({"some":true}),
-            json!({"some":false}),
-            json!({"some":true}),
-            "value.some",
-        ),
-        (
-            "environments.runtimes",
-            json!({"kata":"allow"}),
-            json!({"*":"forbid"}),
-            json!({"kata":"require"}),
-            "value.kata",
-        ),
-        (
-            "capability.policy",
-            json!({"kvm":{"decision":"allow","approver_scope":"environment"}}),
-            json!({"kvm":{"decision":"deny","approver_scope":"system"}}),
-            json!({"kvm":{"decision":"allow","approver_scope":"system"}}),
-            "value.kvm.decision",
-        ),
-    ] {
-        put(&world, &s.boss, topic, key, &value(local)).await.ok();
-        put(&world, &s.boss, s.web, key, &value(held.clone()))
-            .await
-            .ok();
-        let list = settings(&world, &s.boss, topic).await;
-        let effective = one(&list, key).value.as_ref().unwrap();
-        if key == "environments.runtimes" {
-            assert_eq!(effective["kata"], "forbid");
-        } else if key == "capability.policy" {
-            assert_eq!(effective["kvm"], held["kvm"]);
-        } else {
-            assert_eq!(effective, &held);
-        }
-        let error = put(&world, &s.boss, topic, key, &value(loose))
-            .await
-            .problem();
-        assert_eq!(error.code, ErrorCode::RequestInvalid, "{key}");
-        assert_eq!(error.extra["errors"][0]["path"], path, "{key}");
-    }
-}
-
-#[tokio::test]
 async fn a_topic_can_lower_its_projects_message_ceiling_and_a_wider_write_names_the_project() {
     let world = World::new().await;
     let s = setup(&world).await;

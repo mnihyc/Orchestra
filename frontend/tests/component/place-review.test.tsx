@@ -3,13 +3,13 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ApiError, ReceiptAcknowledged } from '@/api/client';
-import { applyArchivePlan, moveNode, previewArchive, previewMove, readNode } from '@/api/nodes';
+import { applyArchivePlan, deleteNode, moveNode, previewArchive, previewDelete, previewMove, readNode } from '@/api/nodes';
 import { PlaceReview } from '@/features/project/PlaceReview';
-import type { Node, NodeArchivePlan, NodeArchiveResult, NodeMovePlan } from '@/generated/api-types';
+import type { Node, NodeArchivePlan, NodeArchiveResult, NodeDeletePlan, NodeMovePlan } from '@/generated/api-types';
 import { i18n } from '@/i18n';
 import { show } from './support';
 
-vi.mock('@/api/nodes', async (original) => ({ ...await original<object>(), readNode: vi.fn(), previewArchive: vi.fn(), applyArchivePlan: vi.fn(), previewMove: vi.fn(), moveNode: vi.fn() }));
+vi.mock('@/api/nodes', async (original) => ({ ...await original<object>(), readNode: vi.fn(), previewArchive: vi.fn(), applyArchivePlan: vi.fn(), previewMove: vi.fn(), moveNode: vi.fn(), previewDelete: vi.fn(), deleteNode: vi.fn() }));
 vi.mock('@/features/navigation/placeLabels', async (loadOriginal) => ({ ...await loadOriginal<object>(), usePlaceLabels: () => new Map<string, string>(), useNodeLabel: (_id: string, name: string | undefined) => name }));
 vi.mock('@/features/access/names', () => ({ usePermissionName: () => (name: string) => name }));
 vi.mock('@/features/settings/PlacePicker', () => ({ PlacePicker: ({ label, onChange }: { label: string; onChange: (place: { id: string; kind: 'project'; path: string; folder: boolean; color: null }) => void }) => <button onClick={() => onChange({ id: 'destination', kind: 'project', path: 'Acme / Docs', folder: false, color: null })}>{label}</button> }));
@@ -81,6 +81,18 @@ it('sends the displayed move review and its revision instead of rereading a newe
   await userEvent.click(screen.getByRole('button', { name: 'Apply to 1 ready place' }));
   await waitFor(() => expect(moveNode).toHaveBeenCalledWith('topic', 'Move me', 'destination', 7, plan, expect.any(String)));
 });
+
+it('shows the deletion group and last recovery day before sending each deletion fence', async () => {
+  const plan: NodeDeletePlan = { preflight_id: 'delete-reviewed', revision: 4, expires_at: '2099-01-01T00:00:00Z', node: ref('Delete me'), counts: { orgs: 0, projects: 0, topics: 1, threads: 0, documents: 2 }, purge_at: '2099-02-01T00:00:00Z', restore_by: { permission: 'project.manage', place: { ...ref('source'), kind: 'project' } } };
+  vi.mocked(previewDelete).mockResolvedValue(plan);
+  vi.mocked(deleteNode).mockResolvedValue({ deletion_id: 'exact-deletion' });
+  show(<PlaceReview action="delete" rows={[place('Delete me')]} onClose={vi.fn()} onApplied={vi.fn()} />);
+  expect(await screen.findByText('Who may bring it back')).toBeVisible();
+  expect(deleteNode).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('button', { name: 'Apply to 1 ready place' }));
+  await waitFor(() => expect(deleteNode).toHaveBeenCalledWith('Delete me', { preflight_id: 'delete-reviewed', expected_revision: 4 }, expect.any(String)));
+});
+
 
 it('keeps an accepted archive receipt neutral and complete without Full readback or a fabricated Undo', async () => {
   const onApplied = vi.fn();

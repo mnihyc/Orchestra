@@ -37,7 +37,7 @@ export function ConversationLane({ kind, identity, label, activityLabel, context
     order: ids, turns: view.turns, hasOlder: view.hasOlder, hasNewer: view.hasNewer,
   } }), [context, ids, view.turns, view.hasOlder, view.hasNewer]);
   const rows = useMemo(() => buildRows({ ...view, ...compact.conversation,
-    ...(kind === 'subagent' ? { retainedInputs: EMPTY_VIEW.retainedInputs, retainedCursors: EMPTY_VIEW.retainedCursors, inputs: EMPTY_VIEW.inputs } : {}),
+    ...(kind === 'subagent' ? { retainedInputs: EMPTY_VIEW.retainedInputs, retainedCursors: EMPTY_VIEW.retainedCursors } : {}),
     order: ids, turns: new Map(compact.conversation.turns), openedSeq: null, openedReadSeq: null }, {
     detail: context.detail, hideHistory: context.hideHistory ?? false, meId: context.meId, ...(context.revealed === undefined ? {} : { revealed: context.revealed }),
   }).filter((row) => row.kind !== 'divider'), [view, compact.conversation, kind, ids, context.detail, context.hideHistory, context.meId, context.revealed]);

@@ -1957,7 +1957,6 @@ export class Resources {
         { name: 'OpenAI', note: null, docs_url: null, upstreams: [{ protocol: 'openai-responses', base_url: 'https://api.openai.com/v1', options: {} }], credential_hints: [{ prefix: 'fixture-model-', role: 'model' }, { prefix: 'fixture-admin-', role: 'admin', field: 'admin_key' }] },
         { name: 'Anthropic', note: null, docs_url: null, upstreams: [{ protocol: 'anthropic-messages', base_url: 'https://api.anthropic.com', options: {} }] },
         { name: 'OpenRouter', note: null, docs_url: null, upstreams: [{ protocol: 'openai-chat', base_url: 'https://openrouter.ai/api/v1', options: {} }] },
-        { name: 'Google Gemini', note: null, docs_url: null, upstreams: [{ protocol: 'google-interactions', base_url: 'https://generativelanguage.googleapis.com/v1beta', options: {} }, { protocol: 'openai-chat', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', options: {} }] },
         { name: 'DeepSeek', note: 'Serves both formats on the same key.', docs_url: null, upstreams: [{ protocol: 'openai-responses', base_url: 'https://api.deepseek.com', options: {} }, { protocol: 'anthropic-messages', base_url: 'https://api.deepseek.com/anthropic', options: {} }] },
       ],
       protocols: [

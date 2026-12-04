@@ -2,19 +2,9 @@ import { useEffect, useState } from 'react';
 
 import { pageHtmlReads } from '@/api/htmlReads';
 
-/** A conversation paints its first screen before optional readers start, also when it is where another page landed. */
+/** An addressed conversation paints its first screen before optional readers start. */
 export function useThreadOpeningPaint(): boolean {
-  const reads = pageHtmlReads();
-  return useOpeningPaint(reads?.afterThreadContent ?? reads?.afterFirstContent);
-}
-
-/** The navigation pane can fill after the content of a returning Home or inventory. */
-export function useNavigationReadsReady(): boolean {
-  return useOpeningPaint(pageHtmlReads()?.afterNavigationContent);
-}
-
-function useOpeningPaint(wait: Promise<void> | undefined): boolean {
-  const [firstPaint, setFirstPaint] = useState(wait);
+  const [firstPaint, setFirstPaint] = useState(() => pageHtmlReads()?.afterThreadContent);
   useEffect(() => {
     if (firstPaint === undefined) return;
     let mounted = true;
