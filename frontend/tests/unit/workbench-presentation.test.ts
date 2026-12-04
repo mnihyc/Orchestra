@@ -16,8 +16,22 @@ import { SETTINGS_REGISTRY } from '@/generated/settings-registry';
 import { openThreadChanges } from '@/features/inspector/reviewTarget';
 
 const state = () => useWorkbench.getState();
-beforeEach(() => { state().leave(); localStorage.clear(); state().enter('reader-a', 'thread'); });
-afterEach(() => { state().leave(); localStorage.clear(); });
+beforeEach(() => { state().leave(); localStorage.clear(); sessionStorage.clear(); state().enter('reader-a', 'thread'); });
+afterEach(() => { state().leave(); localStorage.clear(); sessionStorage.clear(); });
+
+it('keeps a reader’s place for this browser tab only, and none at the end', () => {
+  const owner = state().openTab('page', { href: '/thread/thread-a' });
+  const read = contentThreadRead('thread-a', owner);
+  keepTimelinePosition(read, null, { key: 'row', item: 'item', offset: 4, atEnd: false });
+  state().flush();
+  // A second browser tab shares the saved workspace but not this tab's session: it sees no place.
+  expect(localStorage.getItem(`orch.reader-a.workbench.workspace`) ?? '').not.toContain('timeline-position');
+  expect(capturePresentations(new Set([owner]))).toEqual({});
+  expect(readTimelinePosition(read, null)).toMatchObject({ item: 'item', atEnd: false });
+  keepTimelinePosition(read, null, { key: null, item: null, offset: 0, atEnd: true });
+  expect(readTimelinePosition(read, null)).toBeNull();
+  expect(sessionStorage.length).toBe(0);
+});
 
 it('recovers scroll and what was opened after close and reload without sharing another instance or another person’s state', () => {
   const owner = state().openTab('page', { href: '/thread/thread-a?continuation=history-a' });
@@ -112,7 +126,7 @@ it('recognizes the root entrance as its existing full page adapter', () => {
 it('opens the header’s selected turn in turn scope and keeps the whole-thread act available', () => {
   const panel = state().openTab('changes', { thread: 'thread-a', scope: 'thread' });
   openThreadChanges('thread-a', 'turn-two');
-  expect(allTabs(state().layout).find((tab) => tab.id === panel)?.of).toEqual({ thread: 'thread-a', scope: 'turn', turn: 'turn-two' });
+  expect(allTabs(state().layout).find((tab) => tab.id === panel)?.of).toEqual({ scope: 'turn', turn: 'turn-two', turnOf: 'thread-a' });
   openThreadChanges('thread-a');
-  expect(allTabs(state().layout).find((tab) => tab.id === panel)?.of).toEqual({ thread: 'thread-a', scope: 'thread' });
+  expect(allTabs(state().layout).find((tab) => tab.id === panel)?.of).toEqual({ scope: 'thread' });
 });

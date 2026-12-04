@@ -1,0 +1,1 @@
+test -p orch-chat -p orch-identity-contract -p orch-person-notices -p orch-provider-deepseek -p orch-gateway
