@@ -519,19 +519,19 @@ pub struct Collected {
 }
 
 /// Removes the content nothing points at, no cached version of a file names, and nobody asked for
-/// during `retention.blob_grace_hours`; and the uploads that were given up: the sessions of
+/// during `[retention] blob_grace_hours`; and the uploads that were given up: the sessions of
 /// people that ran out, and machine transfers whose captured idle retention expired.
 pub async fn collect_garbage(
     db: &Db,
     blobs: &Blobs,
     clock: &dyn Clock,
-    _config: &ServerConfig,
+    config: &ServerConfig,
 ) -> Result<Collected, DbError> {
     let now = clock.now();
-    let idle_since = {
-        let hours = orch_settings::retention::blob_grace_hours(&mut *db.acquire().await?).await?;
-        orch_settings::retention::unreferenced_before(now, hours)
-    };
+    let grace = ChronoDuration::hours(
+        i64::try_from(config.retention.blob_grace_hours).unwrap_or(i64::MAX / 4),
+    );
+    let idle_since = now - grace;
     {
         let mut conn = db.acquire().await?;
         sqlx::query(

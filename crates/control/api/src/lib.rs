@@ -2944,22 +2944,6 @@ pub mod realtime {
         pub use orch_api_base::realtime::ephemeral::forward_report;
         #[cfg(test)]
         mod tests {
-            #[test]
-            fn a_machine_storage_change_wakes_the_native_machine_row() {
-                orch_api_base::realtime::ephemeral::tests::a_machine_storage_change_wakes_the_native_machine_row()
-            }
-            #[test]
-            fn a_reader_that_runs_out_of_buffer_is_told_to_resync_before_its_latest_event() {
-                orch_api_base::realtime::ephemeral::tests::a_reader_that_runs_out_of_buffer_is_told_to_resync_before_its_latest_event()
-            }
-            #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-            async fn a_machine_change_is_ready_while_a_provider_read_waits() {
-                orch_api_base::realtime::ephemeral::tests::a_machine_change_is_ready_while_a_provider_read_waits().await
-            }
-            #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-            async fn another_feed_arrives_while_a_malformed_resource_event_waits() {
-                orch_api_base::realtime::ephemeral::tests::another_feed_arrives_while_a_malformed_resource_event_waits().await
-            }
             #[cfg(test)]
             #[tokio::test]
             async fn watching_a_thousand_machines_among_a_million_reads_only_indexed_batches() {

@@ -76,6 +76,10 @@ export function restartEnvironmentMcpServer(id: string, name: string): Promise<J
   return ok(api.POST('/environments/{id}/mcp/servers/{name}/restart', { params: { path: { id, name } } }));
 }
 
+/** The facts of an environment's MCP reply, such as when a change reaches a thread at work: one read,
+ * whatever the size of its catalogue. An MCP change refreshes it with the environment's other MCP reads. */
+export const environmentMcpFactsQuery = (id: string) => queryOptions({ queryKey: [...environmentMcpKey(id), 'facts'], queryFn: ({ signal }): Promise<EnvironmentMcp> => ok(api.GET('/environments/{id}/mcp', { params: { path: { id } }, signal })) });
+
 /** The environments the caller may use or manage; for an org, those whose home lies in it. */
 export const environmentsQuery = (orgId: string | null) =>
   queryOptions({

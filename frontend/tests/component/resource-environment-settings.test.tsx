@@ -6,9 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as SettingsApi from '@/api/settings';
 import { putSetting, targetSettingsKey } from '@/api/settings';
 import { UnitConfiguration } from '@/features/resources/UnitConfiguration';
-import type { ResolvedSetting, SettingDef } from '@/generated/api-types';
+import type { EnvironmentMcp, ResolvedSetting, SettingDef } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
-import { environmentMcpKey } from '@/api/environments';
+import { environmentMcpFactsQuery, environmentMcpQuery } from '@/api/environments';
 import { EnvironmentSettings } from '@/features/resources/environments/Settings';
 import { SETTINGS_REGISTRY } from '@/generated/settings-registry';
 import { detailAgent, detailEnvironment } from './resource-detail-fixtures';
@@ -89,7 +89,7 @@ it('opens the command editor from its failure recovery without a reload or a sta
 });
 
 
-it.each(['en', 'zh-CN'] as const)('opens settings without a timing query or a dependency count on each row (%s)', async (locale) => {
+it.each(['en', 'zh-CN'] as const)('shows when environment choices apply and counts all bound threads before editing (%s)', async (locale) => {
   await setLocale(locale);
   const keys = ['env.mounts', 'env.resources', 'env.variables', 'env.secret_names', 'mcp.enabled', 'workspace.index'];
   const definitions = SETTINGS_REGISTRY.filter((entry) => keys.includes(entry.key));
@@ -100,6 +100,8 @@ it.each(['en', 'zh-CN'] as const)('opens settings without a timing query or a de
     threads: [{ thread: detailEnvironment.home, topic: detailEnvironment.home, directory: '', owner: detailEnvironment.owner }],
     threads_hidden: 2 };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const facts: Pick<EnvironmentMcp, 'applies'> = { applies: 'next_turn' };
+  client.setQueryData(environmentMcpFactsQuery(environment.id).queryKey, facts as EnvironmentMcp);
   const view = show(<EnvironmentSettings environment={environment} />, client);
   await waitFor(() => expect(view.container.querySelector('[data-setting="env.mounts"]')).toBeInTheDocument());
   const rowFor = (key: string) => {
@@ -109,10 +111,21 @@ it.each(['en', 'zh-CN'] as const)('opens settings without a timing query or a de
   };
   for (const key of keys) {
     const row = rowFor(key);
-    expect(row).not.toHaveTextContent(locale === 'en' ? 'Takes effect' : '生效时间');
-    expect(row).not.toHaveTextContent(locale === 'en' ? '3 threads use this environment' : '3 个会话使用此环境');
+    expect(row).toHaveTextContent(locale === 'en' ? '3 threads use this environment' : '3 个会话使用此环境');
+    expect(row).toHaveTextContent(i18n.t(key === 'mcp.enabled' ? 'mcpWords.applies.next_turn'
+      : key === 'workspace.index' ? 'unitConfiguration.effects.workspace' : 'unitConfiguration.effects.attach'));
   }
-  expect(client.getQueryCache().findAll({ queryKey: environmentMcpKey(environment.id) })).toHaveLength(0);
+  // The MCP row's apply time is one reply of the environment's MCP facts, whatever the size of its catalogue.
+  expect(client.getQueryCache().find({ queryKey: environmentMcpQuery(environment.id).queryKey, exact: true })).toBeUndefined();
+  view.rerender(<EnvironmentSettings environment={{ ...environment, placement: 'managed',
+    facts: { environment_descriptor: { lifecycle: 'unit' } }, threads: [], threads_hidden: 0 }} />);
+  expect(rowFor('env.mounts')).toHaveTextContent(locale === 'en' ? 'It is unknown whether this can change while running' : '尚不清楚能否在运行时生效');
+  expect(rowFor('env.mounts')).toHaveTextContent(locale === 'en' ? '0 threads use this environment' : '0 个会话使用此环境');
+  const live = { capabilities: [], gateway_given: [], mounts: true, resources: false };
+  view.rerender(<EnvironmentSettings environment={{ ...environment, placement: 'managed',
+    facts: { environment_descriptor: { lifecycle: 'unit' } }, runtime_changes: { live_changes: live, resources: {}, memory_used_bytes: null } }} />);
+  expect(rowFor('env.mounts')).toHaveTextContent(i18n.t('runtimeChanges.liveMounts'));
+  expect(rowFor('env.resources')).toHaveTextContent(i18n.t('runtimeChanges.recreateResources'));
   expect(putSetting).not.toHaveBeenCalled();
   view.unmount();
   client.clear();

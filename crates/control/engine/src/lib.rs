@@ -23,8 +23,6 @@
 //! caps, the tools of the `orch` server. Until they exist each of those
 //! blocks or refuses, and never lets a turn through unchecked.
 #![forbid(unsafe_code)]
-// Proving Send through thread creation, permission evaluation, and its SQL reads exceeds rustc's default depth of 128.
-#![recursion_limit = "256"]
 
 // In-crate regression tests share the integration fixture's real database and scripted link.
 #[cfg(test)]

@@ -202,6 +202,25 @@
     "preview": "Current joining terms",
     "none": "No terms"
   },
+  "linkSharing": {
+    "separator": ",",
+    "settingsTitle": "Links",
+    "preference": "Share viewing when I send a link",
+    "lead": "Share viewing with",
+    "label": "Share viewing with {{people}}, {{agents}}",
+    "people_one": "{{number}} person",
+    "people_other": "{{number}} people",
+    "agents_one": "{{number}} agent",
+    "agents_other": "{{number}} agents",
+    "checking": "Checking sharing…",
+    "unavailable": "Sharing could not be checked",
+    "skip": "Skip sharing",
+    "lockedOff": "Viewing sharing is off here",
+    "changed": "Sharing changed · review and send again",
+    "membership": "Adds members to",
+    "review": "Some viewing access needs review",
+    "shared": "Shared with"
+  },
   "mcpSwitch": {
     "use": "Use {{name}} here",
     "saving": "Saving…",
@@ -223,6 +242,11 @@
     "forget": "Forget",
     "forgetTitle": "Forget {{name}}?",
     "details": "Details",
+    "applies": {
+      "immediately": "Applies now",
+      "next_turn": "Before the next turn",
+      "next_session": "At the next session"
+    },
     "reasons": {
       "disabled": "This server is switched off",
       "otherEnvironment": "This server belongs to another environment",
@@ -321,7 +345,6 @@
     "retry": "Retry",
     "elsewhere": "Run somewhere else",
     "failed": "{{environment}} could not start.",
-    "failedWhy": "{{environment}} could not start: {{why}}.",
     "filesFailed": "Files for {{environment}} could not be prepared.",
     "retrying": "Retrying {{environment}}…",
     "lifecycle": "{{environment}} · {{state}}",
@@ -501,6 +524,7 @@
       "place": "As admin of {{place}}",
       "system": "As system admin"
     },
+    "filter": {},
     "mode": {
       "name": "As admin",
       "label": "As admin: {{state}}",
@@ -3530,6 +3554,7 @@
   "environmentData": {
     "harnessHome": "Agent home",
     "harnessChoice": "Choose data made by Orch or an existing directory on the machine running this provider. Private connector state stays separate.",
+    "harnessAttach": "The selected home is checked and used when this agent program next starts or connects. A running program keeps its current home.",
     "title": "Workspace and home",
     "workspace": "Workspace",
     "home": "Home",
@@ -3548,6 +3573,7 @@
     "editPolicy": "Open the machine's policy",
     "chooseAllowed": "Choose a supported source under an allowed directory.",
     "preserved": "Existing directories keep their owner and mode. Recreating or updating an environment keeps them; a purge never removes or empties them. Volume size limits do not apply.",
+    "update": "Apply this change with Update. Current bindings stay in place until its plan succeeds; data left in an old directory or volume is kept.",
     "moveCopy": "Copy existing directories into new storage made by Orch on the destination",
     "moveOriginals": "The original directories stay on this machine.",
     "purge": "Existing workspace and home directories are kept, including all their files."
@@ -4070,6 +4096,10 @@
       }
     },
     "sharing": {
+      "on_link": {
+        "title": "Share viewing on send",
+        "description": "The default viewing-share choice for links sent here. A person can switch this off for themselves."
+      },
       "snapshot_max_bytes": {
         "title": "Largest copy",
         "description": "The largest copy that may be shared with an agent in one request, in bytes."
@@ -4711,14 +4741,6 @@
       "agent_history_idle_days": {
         "title": "Agent history kept",
         "description": "Remove a thread's agent history after this many days without a turn; 0 never does."
-      },
-      "deleted_keep_days": {
-        "title": "Deleted items kept",
-        "description": "Days a deleted item can be restored. At zero, the next purge removes it."
-      },
-      "blob_grace_hours": {
-        "title": "Unreferenced files kept",
-        "description": "Hours to keep file content after its last reference is removed. Complete a backup’s blob copy within this window from the start of its dump."
       },
       "inbox_days": {
         "title": "Inbox kept",
@@ -5576,7 +5598,7 @@
     "addCommand": "Add command",
     "removeInherited": "Remove inherited {{name}} here",
     "saveCommands": "Save commands",
-    "saved": "Saved",
+    "saved": "Saved; used at the next start.",
     "changeCommands": "Change commands after start",
     "templateCommandHelp": "These commands run first each time the environment or provider starts, as its user. The image must contain their programs; a provider may have a read-only root and no shell.",
     "initSuperseded": "The former init entry is superseded by a command named init. Editing this list saves it as after_up.",
@@ -5600,6 +5622,20 @@
       "translator": "API format support",
       "adapter": "Agent program",
       "executor": "Environment runner"
+    },
+    "effects": {
+      "start": "Next start",
+      "attach": "Next attachment",
+      "update": "After a reviewed update",
+      "turn": "Next turn or session",
+      "policy": "Following decisions use the new value",
+      "threadCount_one": "{{count}} thread uses this environment",
+      "threadCount_other": "{{count}} threads use this environment",
+      "workspace": "On receipt by the machine, or at its next attachment",
+      "recording": "At the next workspace recording",
+      "cleanup": "At the next lifecycle check",
+      "browser": "When the next browser starts",
+      "display": "When the next display opens"
     }
   },
   "resourceAccessWords": {
@@ -5796,33 +5832,8 @@
     "confirm": "Restart",
     "requested": "Restart requested"
   },
-  "trash": {
-    "movedOne": "Moved “{{name}}” to Trash",
-    "movedSome": "Moved {{done}} of {{count}} to Trash",
-    "notMoved": "“{{name}}” was not moved to Trash",
-    "noneMoved": "Nothing was moved to Trash",
-    "stopped_one": "{{count}} running thread stopped",
-    "stopped_other": "{{count}} running threads stopped",
-    "refused": "Not moved: {{names}}",
-    "because": "{{name}} ({{reason}})",
-    "show": "Show",
-    "undo": "Undo",
-    "backOne": "“{{name}}” is back",
-    "backSome": "{{done}} of {{count}} are back",
-    "notBack": "Nothing was brought back",
-    "notBackNames": "Still in Trash: {{names}}",
-    "delete": "Delete",
-    "closedOne": "Closed “{{name}}”",
-    "closed_one": "{{count}} side thread closed",
-    "closed_other": "{{count}} side threads closed",
-    "movedTwo": "Moved “{{first}}” and “{{second}}” to Trash",
-    "movedMore_one": "Moved “{{first}}”, “{{second}}” and {{count}} more to Trash",
-    "movedMore_other": "Moved “{{first}}”, “{{second}}” and {{count}} more to Trash",
-    "backTwo": "“{{first}}” and “{{second}}” are back",
-    "backMore_one": "“{{first}}”, “{{second}}” and {{count}} more are back",
-    "backMore_other": "“{{first}}”, “{{second}}” and {{count}} more are back"
-  },
   "placeReview": {
+    "observedDeleted": "The place is retained after deletion. This read is not an Undo receipt.",
     "undone": "Undone",
     "private": "Private place",
     "privateEnvironment": "Private environment",
@@ -5860,6 +5871,16 @@
     "unset": "Not set",
     "lockedBy": "Decided by",
     "system": "System",
+    "purgeAt": "Gone for good",
+    "restoreBy": "Who may bring it back",
+    "deleteAbout": "Deletion settles work first, then keeps exactly this reviewed group until its last day. Undo checks this group and current restoration rights.",
+    "counts": {
+      "orgs": "Orgs",
+      "projects": "Projects and folders",
+      "topics": "Topics",
+      "threads": "Threads",
+      "documents": "Documents"
+    },
     "title": "Review selected places",
     "resultTitle": "Results for selected places",
     "selected_one": "{{count}} place selected",
@@ -5983,6 +6004,13 @@
     "carried": "Installed programs and files are carried too: {{size}} of kept layers. The image archive also carries its base layers."
   },
   "runtimeChanges": {
+    "takesEffect": "Takes effect",
+    "driverUnknown": "It is unknown whether this can change while running",
+    "pendingResources": "Pending: current limits remain in force",
+    "liveResources": "Supported CPU, memory, swap, process and block IO changes apply now; fixed disk limits and unsupported changes need a recreate.",
+    "recreateResources": "These limits need a recreate on this driver.",
+    "liveMounts": "Mounts attach and detach now; running processes keep running.",
+    "recreate": "After a recreate",
     "memoryUnknown": "Current memory use is unavailable.",
     "memoryUsed": "Current memory use: {{size}}.",
     "memoryLower": "The new limit is below current use. The kernel may reclaim memory or stop processes as soon as it is applied."
@@ -7247,6 +7275,7 @@
   },
   "usagePerf": {
     "views": "Usage views",
+    "viewsList": {},
     "performanceView": "Performance",
     "requestsView": "Requests",
     "figures": "Performance figures",
@@ -7578,6 +7607,7 @@
         "name": "All",
         "description": "Keep every value for this filter."
       },
+      "effort": {},
       "tier": {
         "name": "{{name}}",
         "description": "Use this service tier for the model."
@@ -7624,6 +7654,7 @@
       "loading": "Usage",
       "system": "System usage"
     },
+    "lead": {},
     "head": {
       "own": "Your own usage only",
       "summary": "Summary figures"
@@ -7699,6 +7730,7 @@
       "errors": "Error rate",
       "requests": "Requests"
     },
+    "split": {},
     "bucket": {
       "auto": "Automatic ({{bucket}})",
       "hour": "hour",
@@ -7872,8 +7904,10 @@
       },
       "showAll": "Show all {{count}}",
       "divideBy": "Divide the total by",
+      "by": {},
       "open": "Open usage"
     },
+    "tabs": {},
     "mine": {
       "title": "Your usage this month",
       "lead": "What you used yourself, anywhere.",
@@ -8100,7 +8134,6 @@
   "machineRoles": {
     "help": "Choose Environment, Agent or Provider for this connector. When role changes are handed to Orch, a machine manager can save them here; the connector reconnects with the same identity. Active turns must finish, and a role with registered resources must be kept. Locally kept roles use the command shown here. Node runs through orch-node.",
     "edit": "Change roles",
-    "title": "Change roles of {{name}}",
     "reconnecting": "Reconnecting to apply roles…",
     "kept": "Roles are kept on this machine.",
     "off": "Role changes are off in this machine’s policy.",
@@ -8189,6 +8222,7 @@
       "auto": "$t(composer.mode.labels.auto)",
       "bypass": "$t(composer.mode.labels.bypass)"
     },
+    "help": {},
     "notConfirmed": "{{name}} on {{machine}} is not confirmed. The machine’s owner can confirm it on the machine’s page.",
     "nativeFetch": "Missing agent builds are downloaded and verified when a thread needs them.",
     "nativeFetchBlocked": "Automatic agent builds are blocked by {{key}}. Change it on this machine’s Policy page.",
@@ -8253,7 +8287,9 @@
   "providerRuntime": {
     "kept": "Kept",
     "notKept": "Not kept",
+    "directHelp": "Variables and secrets set here override the agent profile at the next start or connection. Commands follow the machine's policy.",
     "configure": "Where it runs",
+    "reviewHelp": "Save the desired host and variables, then review the container update. Existing sign-ins stay in the persistent volume.",
     "secretMissing": "No value is set.",
     "autoHost": "Choose a host with room",
     "review": "Review update",
@@ -8457,8 +8493,6 @@
     "environmentConnection": "Follows {{name}}; its agents and terminal users can read credentials placed here.",
     "environmentStopped": "This environment is not running",
     "environmentNoConnector": "No own connector is available in this environment",
-    "environmentOnMachine": "Choose its machine, {{machine}}",
-    "environmentMachineUnusable": "You cannot use its machine",
     "environmentOffline": "This environment’s connector is offline",
     "environmentNoService": "This environment has no connection service",
     "environmentNoProgram": "The selected agent program is not installed in this environment",
@@ -8570,6 +8604,7 @@
     "httpUnknown": "The policy for unencrypted addresses has not been read yet.",
     "httpOff": "Unencrypted addresses are turned off here. Open the setting to change this.",
     "authorization": "Authorization",
+    "auth": {},
     "header": "Header name",
     "secret": "Authorization value",
     "writeOnly": "Write only; the saved value is never shown again.",
@@ -8736,11 +8771,22 @@
     "title": "Move this thread",
     "choose": "Choose another topic",
     "confirm": "Move to {{topic}}",
-    "done": "Moved to {{topic}}",
     "here": "Here now",
     "checking": "Checking access…",
     "needsInteract": "Interact access is needed to start threads in that topic",
-    "jobMustEnd": "Wait for the change job to finish"
+    "jobMustEnd": "Wait for the change job to finish",
+    "reviewing": "Reviewing this move…",
+    "review": "What this move changes",
+    "reviewAgain": "Review again",
+    "noEnvironment": "No environment",
+    "unchanged": "The thread keeps {{owner}} as its owner and works in {{directory}} in {{environment}}.",
+    "gains_one": "{{name}} gains {{permissions}} on {{count}} page",
+    "gains_other": "{{name}} gains {{permissions}} on {{count}} pages",
+    "loses_one": "{{name}} loses {{permissions}} on {{count}} page",
+    "loses_other": "{{name}} loses {{permissions}} on {{count}} pages",
+    "more_one": "{{count}} more person is not named here",
+    "more_other": "{{count}} more people are not named here",
+    "future": "Inherited rules change here. Each later input uses its author's current access and limits; held inputs stay held."
   },
   "running": {
     "endReasons": {
@@ -9260,6 +9306,7 @@
       "title": "A limit is reached",
       "aboutYouCan": "You may let this message past what stands in its way.",
       "aboutWait": "The message waits until the limit starts over, or until somebody lets it through.",
+      "period": {},
       "meter": {
         "tokens": "tokens",
         "credits": "credits",
@@ -10172,6 +10219,9 @@
   },
   "navigation": {
     "otherPlaces": "Other places",
+    "administered": {
+      "kinds": {}
+    },
     "tree": "Organizations, projects, topics and threads",
     "projects": "Work",
     "orgs": "Your orgs",
@@ -10402,7 +10452,11 @@
     "help": {
       "title": "Help",
       "about": "What there is for the screen in front: articles, tutorials and shortcuts."
-    }
+    },
+    "history": {},
+    "knowledge": {},
+    "people": {},
+    "diagnostics": {}
   },
   "workbench": {
     "openLinks": {
@@ -10788,6 +10842,7 @@
         "right": "Right bar",
         "bottom": "Bottom panel"
       },
+      "empty": {},
       "close": {
         "left": "Hide the left bar",
         "right": "Hide the right bar",
@@ -11094,7 +11149,8 @@
       "invite": "Invite",
       "inviteTo": "Send an invitation to {{email}}",
       "inviteAbout": "Nobody is registered with this address",
-      "none": "Nothing is called that here."
+      "none": "Nothing is called that here.",
+      "roleAbout": {}
     },
     "lines": {
       "custom": "Custom"
@@ -11107,7 +11163,8 @@
       "takingOut": "Taking out {{name}}"
     },
     "advanced": {
-      "title": "Advanced"
+      "title": "Advanced",
+      "by": {}
     },
     "goes": {
       "title": "What goes with it",
@@ -11130,7 +11187,8 @@
       "privateWarning_one": "Its conversation will be yours and the added people’s. Its files stay readable to the {{count}} person who looks into {{name}}.",
       "privateWarning_other": "Its conversation will be yours and the added people’s. Its files stay readable to the {{count}} people who look into {{name}}.",
       "talking": "Who talks to the agents that work here is on each thread’s own page.",
-      "show": "Show who can reach it",
+      "whoReaches_one": "{{count}} person reaches into it",
+      "whoReaches_other": "{{count}} people reach into it",
       "whoTitle": "Who can reach {{name}}",
       "whoLead": "Everybody who can reach into it now, and how: through its own page, as its owner, or through an agent there that they may talk to.",
       "hidden_one": "{{count}} more person reaches it only through a thread you may not view.",
@@ -11539,6 +11597,9 @@
       "title": "You don’t have access",
       "tryAgain": "Check again"
     },
+    "override": {
+      "choice": {}
+    },
     "request": {
       "title": "Request access",
       "levels": {
@@ -11843,7 +11904,9 @@
       "title": "Waiting for you",
       "review": "Review access requests",
       "empty": "There are no decisions for you in these requests.",
-      "deny": "Deny"
+      "deny": "Deny",
+      "state": {},
+      "stateBy": {}
     },
     "tell": {
       "label": "Send {{names}} a message with the link",
@@ -11981,10 +12044,10 @@
       "move": "Move to…",
       "showArchived": "Show archived",
       "copyLink": "Copy link",
-      "recentlyDeleted": "Trash…",
+      "recentlyDeleted": "Recently deleted…",
       "unarchive": "Unarchive",
-      "archive": "Archive",
-      "delete": "Delete",
+      "archive": "Archive…",
+      "delete": "Delete…",
       "of": "Actions for {{name}}",
       "more": "Actions for {{name}}",
       "new": "New in {{name}}",
@@ -12010,8 +12073,7 @@
       "deleted": "{{name}} deleted",
       "notRestored": "{{name}} was not brought back",
       "undo": "Undo",
-      "moved": "{{name}} moved to {{where}}",
-      "notMoved": "{{name}} could not be moved"
+      "moved": "{{name}} moved to {{where}}"
     },
     "make": {
       "org": {
@@ -12094,14 +12156,12 @@
     "archive": {
       "title": "Archive {{name}}?",
       "confirm": "Archive {{name}}",
-      "stops_one": "Work running in {{count}} thread stops",
-      "stops_other": "Work running in {{count}} threads stops",
       "body": {
         "org": "It becomes read-only.",
-        "project": "Its topics and threads become read-only.",
-        "folder": "Its folders, topics and threads become read-only.",
-        "topic": "Its threads become read-only.",
-        "thread": "It becomes read-only."
+        "project": "Its topics and threads become read-only, and any turn that is running in them is stopped. Nothing is deleted; it can be brought back from its menu.",
+        "folder": "Its folders, topics and threads become read-only, and any turn that is running in them is stopped. Nothing is deleted; it can be brought back from its menu.",
+        "topic": "Its threads become read-only, and any turn that is running in them is stopped. Nothing is deleted; it can be brought back from its menu.",
+        "thread": "It becomes read-only, and a turn that is running is stopped. Nothing is deleted; it can be brought back from its menu."
       }
     },
     "counts": {
@@ -12126,8 +12186,8 @@
       "bodyEmpty": "This deletes {{name}}.",
       "running_one": "{{count}} running thread is stopped.",
       "running_other": "{{count}} running threads are stopped.",
-      "recoverable": "It stays in the Trash, where it can be restored until it is purged.",
-      "until": "Whoever manages {{place}} can bring it back from the Trash until {{date}}; then it is gone for good.",
+      "recoverable": "It stays recoverable from “Recently deleted” until it is purged.",
+      "until": "Whoever manages {{place}} can bring it back from “Recently deleted” until {{date}}; then it is gone for good.",
       "untilOwners": "One of its owners, or a system admin, can bring it back until {{date}}; then it is gone for good.",
       "theSystem": "the system",
       "changed": "What this deletes changed since the dialog opened. Check it again, then delete.",
@@ -12136,7 +12196,7 @@
       "resources": "What belongs to it"
     },
     "deleted": {
-      "title": "Trash in {{name}}",
+      "title": "Recently deleted in {{name}}",
       "by": {
         "unknown": "Deleted",
         "person": "Deleted by {{name}}"
@@ -12155,15 +12215,18 @@
       "submit": "Move",
       "confirm": "Move {{name}} to {{where}}",
       "dropRefused": "{{name}} cannot be moved into {{place}}",
-      "loses_one": "{{count}} person loses access",
-      "loses_other": "{{count}} people lose access",
-      "lost_one": "{{count}} person lost access",
-      "lost_other": "{{count}} people lost access",
       "why": {
         "here": "It is here already",
         "inside": "It lies inside what is moved"
       },
       "plan": {
+        "nothing": "Nothing changes for anybody: no access, no setting and no address.",
+        "addresses": "People who get another address: {{members}}. Resources that get another address: {{resources}}.",
+        "settings_one": "{{count}} setting resolves differently there.",
+        "settings_other": "{{count}} settings resolve differently there.",
+        "more_one": "and {{count}} more person",
+        "more_other": "and {{count}} more people",
+        "locked": "a lock above decides it",
         "untouched": "Nothing inside what is moved is moved or renamed."
       }
     },
@@ -12400,7 +12463,8 @@
       "more_one": "+{{count}} more",
       "more_other": "+{{count}} more",
       "default": "Default for new threads",
-      "empty": "No environment yet"
+      "empty": "No environment yet",
+      "status": {}
     },
     "project": {
       "addDescription": "Add a description",
@@ -12415,10 +12479,13 @@
       "searchPlaceholder": "Search topics",
       "newTopic": "New topic",
       "status": "Status",
+      "statuses": {},
       "tags": "Tags",
       "noTags": "No tags are defined here or in the organizations above this.",
       "attention": "Needs attention",
+      "attentions": {},
       "sort": "Sort by",
+      "sorts": {},
       "clear": "Clear filters",
       "noMatch": "No topic matches",
       "noMatchAbout": "Nothing here fits what is asked for. Change the filters or the search.",
@@ -12457,6 +12524,7 @@
       "addTags": "Add tags",
       "editTags": "Edit tags",
       "bell": "Notifications for this topic",
+      "levels": {},
       "archived": "This topic is archived. It is read-only until it is brought back.",
       "threads": "Recent threads",
       "newThread": "New thread",
@@ -12805,9 +12873,9 @@
       "changed": "Changed since you last had it open",
       "discussions_one": "{{count}} open discussion",
       "discussions_other": "{{count}} open discussions",
-      "recentlyDeleted": "Trash",
-      "recentlyDeletedCount": "Trash ({{count}})",
-      "recentlyDeletedMore": "Trash ({{count}}+)",
+      "recentlyDeleted": "Recently deleted",
+      "recentlyDeletedCount": "Recently deleted ({{count}})",
+      "recentlyDeletedMore": "Recently deleted ({{count}}+)",
       "noneDeleted": "Nothing was deleted lately",
       "restore": "Restore",
       "restored": "The document is back",
@@ -12851,9 +12919,15 @@
       "gain": "Gain access: {{names}}",
       "lose": "Lose access: {{names}}"
     },
+    "delete": {
+      "title": "Delete “{{title}}”?",
+      "confirm": "Delete {{title}}",
+      "about": "The document leaves the list of its place. It can be brought back from “Recently deleted” there.",
+      "done": "Deleted “{{title}}”"
+    },
     "move": {
       "title": "Move “{{title}}”",
-      "about": "Choose the place it is to be written beside.",
+      "about": "Choose the place it is to be written beside. Who gains and who loses access is shown before it moves.",
       "search": "Find a place",
       "places": "Places",
       "none": "No place by that name",
@@ -12898,6 +12972,29 @@
         "project": "Choose an organization, a project or a folder",
         "folder": "Choose an organization, a project or a folder",
         "topic": "Choose a project or a folder"
+      },
+      "plan": {
+        "where": "{{name}} moves from {{from}} to {{to}}.",
+        "join": ", ",
+        "accessOn_one": "On the {{count}} page inside it that follows the defaults: {{what}}.",
+        "accessOn_other": "On the {{count}} pages inside it that follow the defaults: {{what}}.",
+        "peopleGain_one": "{{count}} person gains access",
+        "peopleGain_other": "{{count}} people gain access",
+        "peopleLose_one": "{{count}} person loses it",
+        "peopleLose_other": "{{count}} people lose it",
+        "rolesFrom": "Roles it has from the place above: {{what}}.",
+        "rolesStart_one": "{{count}} person starts to hold a role",
+        "rolesStart_other": "{{count}} people start to hold a role",
+        "rolesStop_one": "{{count}} person stops holding a role",
+        "rolesStop_other": "{{count}} people stop holding a role",
+        "gains_one": "gains {{what}} on {{count}} page",
+        "gains_other": "gains {{what}} on {{count}} pages",
+        "loses_one": "loses {{what}} on {{count}} page",
+        "loses_other": "loses {{what}} on {{count}} pages",
+        "andMore_one": "{{what}} and {{count}} more",
+        "andMore_other": "{{what}} and {{count}} more",
+        "lockedAt": "a lock at {{place}} decides it",
+        "topicGoes": "Its threads, its documents and the homes of its environments go with it."
       }
     }
   },
@@ -13127,7 +13224,10 @@
       "label": "Attach a file"
     },
     "bell": {
-      "label": "Notifications from this chat"
+      "label": "Notifications from this chat",
+      "defaultLevel": {},
+      "applies": {},
+      "chosen": {}
     },
     "composer": {
       "node": "Message the people here…",
@@ -13274,6 +13374,7 @@
       "groupUnnamed": "Group",
       "place": "{{kind}} chat"
     },
+    "place": {},
     "notice": {
       "readOnly": "You can read this chat.",
       "disabled": "Chats are off for this {{kind}}.",
@@ -13541,8 +13642,7 @@
       "menu": "The agent's reasoning",
       "thought": "Thought for {{duration}}",
       "thinking": "Thinking… {{duration}}",
-      "hidden": "Full reasoning is not available",
-      "thoughtBriefly": "Thought"
+      "hidden": "Full reasoning is not available"
     },
     "plan": {
       "menu": "The plan",
@@ -13629,8 +13729,7 @@
         "failed": "failed",
         "interrupted": "stopped"
       },
-      "orch": "Orch tool {{tool}}",
-      "commandPending": "Command"
+      "orch": "Orch tool {{tool}}"
     },
     "group": {
       "steps": "Steps",
@@ -13724,6 +13823,7 @@
       "result": "Result"
     },
     "subagent": {
+      "role": "Role: {{role}}",
       "lane": "Sub-agent {{name}}",
       "activity": "Activity of {{name}}",
       "openPanel": "Open in panel",
@@ -13731,10 +13831,7 @@
       "empty": "No activity of this sub-agent has been reported yet.",
       "unavailable": "This sub-agent is no longer available here.",
       "panelTitle": "Sub-agent",
-      "panelAbout": "The sub-agent’s reported activity, read-only.",
-      "tools_one": "{{number}} tool use",
-      "tools_other": "{{number}} tool uses",
-      "task": "Task"
+      "panelAbout": "The sub-agent’s reported activity, read-only."
     },
     "raw": {
       "tool": "Tool",
@@ -13758,8 +13855,7 @@
     "status": {
       "retrying": "Retrying the model call",
       "retryingAttempt": "Retrying the model call · attempt {{attempt}}",
-      "silent": "Nothing new from {{name}} for {{time}}",
-      "startSilent": "{{step}} · no progress"
+      "silent": "Nothing new from {{name}} for {{time}}"
     },
     "footer": {
       "failed": "Failed",
@@ -13967,8 +14063,6 @@
     "allowOnce": "Allow once",
     "allowSession": "Allow for this session",
     "allowThread": "Allow for this thread",
-    "denyWithNote": "Deny with note",
-    "denyNote": "What the agent should do instead",
     "matcher": {
       "prefix": "Commands that begin with {{command}}, in {{cwd}}",
       "exact": "Exactly {{command}}, in {{cwd}}",
@@ -14021,7 +14115,6 @@
       "answered": "Answered"
     },
     "askedBy": "Asked by",
-    "askedBySubagent": "Asked by {{agent}}",
     "askedByAgent": "Asked by the agent of {{thread}}",
     "takeBack": "Take the request back",
     "approved": "Approved",
@@ -14106,6 +14199,7 @@
       "run": "Allowed to run"
     },
     "heldInput": "Waiting for model use",
+    "sourceNotice": {},
     "answerMismatch": "Reload the request: this answer does not match what the agent asked.",
     "answerOptionGone": "Reload the request: this option is no longer offered.",
     "batch": {
@@ -14159,6 +14253,8 @@
         "auto": "Auto",
         "bypass": "Bypass"
       },
+      "about": {},
+      "applies": "Used for the next turn. A running turn keeps its mode. Capability, port and access requests follow their own policies.",
       "stale": "The mode changed to {{mode}}. Choose again if you want another mode.",
       "changedBy": "{{name}} changed the mode to {{mode}}. Choose again if you want another mode.",
       "placeDefault": "Approval default",
@@ -14166,8 +14262,7 @@
       "saving": "Saving this mode…",
       "unavailable": "The current modes could not be read. Try opening this control again.",
       "reported": "{{program}}: {{mode}}",
-      "lastReported": "{{program}} last reported {{mode}} at {{time}}.",
-      "requestPolicies": "Capability, port and access requests follow their own policies."
+      "lastReported": "{{program}} last reported {{mode}} at {{time}}."
     },
     "plus": {
       "label": "Add to message",
@@ -14213,6 +14308,11 @@
         "aboveBy": "set by {{place}}",
         "start": "as this model starts",
         "stale": "no longer open, so this model's start is used"
+      },
+      "applies": {
+        "next_turn": "Takes effect from the next turn.",
+        "new_session": "Takes effect in a new session.",
+        "recreate_environment": "Takes effect when the environment is recreated."
       },
       "scope": {
         "system": "the system",
@@ -14407,10 +14507,7 @@
       "title": "Tool access",
       "label": "Tool access: {{mode}}",
       "readOnly": "Changing tool access is for whoever manages this thread: {{who}}",
-      "notOffered": "The agent program has not offered a tool access choice here.",
-      "shortfall": "{{mode}} can't be enforced in {{place}}.",
-      "shortfallHere": "{{mode}} can't be enforced where this thread runs.",
-      "runAs": "Use {{mode}}"
+      "notOffered": "The agent program has not offered a tool access choice here."
     },
     "pick": {
       "find": "Search",
@@ -14472,17 +14569,6 @@
         "access": "Change how it runs",
         "placement": "Change where it runs"
       }
-    },
-    "gone": {
-      "label": "No longer available",
-      "provider": "Its provider {{name}} was deleted.",
-      "model": "Its model {{name}} is no longer offered.",
-      "agent": "Its agent profile {{name}} was deleted.",
-      "machine": "The machine of its agent profile, {{name}}, was removed.",
-      "machineUnnamed": "The machine of its agent profile was removed.",
-      "environment": "Its environment {{name}} was removed.",
-      "environmentUnnamed": "Its environment was removed.",
-      "choose": "Choose another"
     },
     "wake": {
       "allowed": "Wake allowed",
@@ -14671,9 +14757,7 @@
       "answering": "Writing the answer",
       "starting": "Starting the turn",
       "working": "Working",
-      "needsInput": "Needs your input",
-      "subagents_one": "{{count}} sub-agent working",
-      "subagents_other": "{{count}} sub-agents working"
+      "needsInput": "Needs your input"
     },
     "viewModes": {
       "label": "Detail",
@@ -14687,7 +14771,8 @@
     "environment": {
       "none": "No environment yet",
       "others_one": "+{{count}}",
-      "others_other": "+{{count}}"
+      "others_other": "+{{count}}",
+      "status": {}
     },
     "isolation": {
       "type": {
@@ -14718,6 +14803,8 @@
         "setting": "Left out by the settings of {{thread}}."
       }
     },
+    "summary": {},
+    "usage": {},
     "stopping": {
       "line": "Stopping"
     },
@@ -14781,8 +14868,7 @@
       "manager": "Whoever manages this thread can change this: {{who}}",
       "nativeEnd": "Native turn end unconfirmed · queued work waits",
       "offlineDeadlineDuration": "This turn ends after {{seconds}} seconds offline, counted from {{since}}.",
-      "offlineDeadlineBeyondCalendar": "The configured deadline extends beyond the calendar. This outage began {{since}}.",
-      "lastTurnFailed": "Stopped: the last turn failed"
+      "offlineDeadlineBeyondCalendar": "The configured deadline extends beyond the calendar. This outage began {{since}}."
     },
     "blockedWhy": {
       "provider_not_allowed": "provider not allowed",
@@ -14835,6 +14921,7 @@
       "workDetail": "Work detail",
       "hideHistory": "Hide history lines"
     },
+    "detail": {},
     "description": {
       "add": "Add a description",
       "field": "Description",
@@ -14880,8 +14967,7 @@
     },
     "connection": {
       "stale": "This thread could not be brought up to date. What you see may be out of date.",
-      "retry": "Try again",
-      "updating": "Updating…"
+      "retry": "Try again"
     },
     "passive": {
       "more_one": "Show {{count}} more",
@@ -14892,8 +14978,7 @@
       "changesUnknown": "Changes: counts not loaded"
     },
     "sent": {
-      "waiting": "Sent, waiting for the agent to take it",
-      "notDelivered": "Not delivered"
+      "waiting": "Sent, waiting for the agent to take it"
     },
     "messages": {
       "loading": "Loading messages…",
@@ -15060,8 +15145,6 @@
       "hostGone": "This host is no longer available",
       "templateGone": "This template is no longer available",
       "hostDefault": "Default host",
-      "hostDefaultNone": "No host you may use can make it: choose one, or ask its owner for Use.",
-      "hostDefaultNoneProvider": "No host of yours can run it: choose a host or an environment.",
       "manageThread": "Manage Thread required",
       "threadArchived": "Thread archived",
       "review": "Review change",
@@ -15117,6 +15200,7 @@
         "own": "The agent runs its own tools in the environment."
       },
       "noOrchTools": "Additional Orch tools are unavailable here.",
+      "hint": {},
       "runs": {
         "provider": "The agent runs with the provider; its sign-in stays there.",
         "forwarded": "The agent runs in the environment and sends model calls through Orch.",
@@ -15125,6 +15209,7 @@
         "native": "The agent uses the sign-in already in this environment."
       }
     },
+    "access": {},
     "options": {
       "nameDefault": "Automatic title",
       "title": "Options",
@@ -15534,7 +15619,6 @@
       "aboveMaximum": "Enter a value at or below the inherited maximum.",
       "inheritedMaximum": "Maximum: {{value}}",
       "aboveStricter": "Stricter above",
-      "nearestDecides": "The nearest place with a value decides. A lock above keeps its value in force.",
       "heldAbove": "Held at {{value}} by {{place}}",
       "effectiveValue": "In force",
       "onlyInheritedHere": "Only inherited here",
@@ -15684,6 +15768,9 @@
         "destinations": "Send elsewhere"
       }
     },
+    "scope": {
+      "policiesLead": {}
+    },
     "general": {
       "identity": "Identity",
       "identityLead": "The name and description of this {{kind}}.",
@@ -15705,22 +15792,22 @@
       "lies": "In {{path}}.",
       "address": "Address",
       "moveTitle": "Move it",
-      "moveAbout": "Moves this {{kind}} to another organization of the same tree.",
+      "moveAbout": "Moves this {{kind}} to another organization of the same tree. What moving changes is said before anything moves.",
       "move": "Move to…",
       "danger": "Archive and delete",
       "archiveTitle": "Archive it",
       "archivedTitle": "It is archived",
       "archivedAbout": "It is read-only. Bringing it back makes it a place to work in again.",
-      "archive": "Archive",
+      "archive": "Archive…",
       "bringBack": "Bring it back",
       "deleteTitle": "Delete {{name}}",
-      "deleteAbout": "Moves this {{kind}} with everything in it to the Trash, where it can be restored until it is purged.",
+      "deleteAbout": "Deletes this {{kind}} with everything in it. It stays recoverable from “Recently deleted” until it is purged.",
       "deleteDepartment_one": "Its {{count}} member moves to the organization above, and you choose what becomes of what belongs to it.",
       "deleteDepartment_other": "Its {{count}} members move to the organization above, and you choose what becomes of what belongs to it.",
-      "delete": "Delete",
-      "deletedTitle": "Trash",
+      "delete": "Delete…",
+      "deletedTitle": "Recently deleted",
       "deletedAbout": "What was deleted directly under this place and is not purged yet, with who deleted it and when, and Restore.",
-      "deleted": "Trash…",
+      "deleted": "Recently deleted…",
       "dangerNoArchive": "Delete and bring back"
     },
     "members": {
@@ -15770,13 +15857,20 @@
       },
       "move": {
         "title": "Move {{name}}",
-        "lead": "Changes the organization {{name}} belongs to, now {{from}}.",
+        "lead": "Changes the organization {{name}} belongs to, now {{from}}. Nothing that lists {{name}} changes.",
         "to": "Move to",
         "choose": "Choose an org",
         "here": "Already their organization",
         "role": "Role there",
         "missing": "You cannot make this move yet",
+        "becomes": "{{name}}'s place becomes {{to}}, and no longer {{from}}.",
         "reaches": "{{name}} stops reaching",
+        "starts": ", and starts reaching",
+        "stays": "Nothing that lists {{name}} changes:",
+        "staysRoles_one": "{{count}} role they were given by name elsewhere stays.",
+        "staysRoles_other": "{{count}} roles they were given by name elsewhere stay.",
+        "staysOwns_one": "They keep what they own, where it is: {{count}} thing in {{where}}.",
+        "staysOwns_other": "They keep what they own, where it is: {{count}} things in {{where}}.",
         "waiting_one": "{{count}} thread of theirs runs on something only the old role let them use: notices will wait there.",
         "waiting_other": "{{count}} threads of theirs run on something only the old role let them use: notices will wait there.",
         "adminOfAll": "{{name}} will be an Admin of all of {{to}}.",
@@ -15837,6 +15931,7 @@
         "leftDone": "You left {{root}}"
       }
     },
+    "policies": {},
     "editor": {
       "search": "Search the settings",
       "searchPlaceholder": "Search settings",
@@ -15856,6 +15951,7 @@
         "system": "System",
         "here": "Set here"
       },
+      "inherit": {},
       "units": {
         "seconds": "seconds",
         "minutes": "minutes",
@@ -15909,6 +16005,7 @@
         "access": "Access",
         "system": "System"
       },
+      "groupAbout": {},
       "words": {
         "on": "On",
         "off": "Off",
@@ -15991,6 +16088,7 @@
       "detailsOf": "Details of {{name}}",
       "detail": {
         "key": "Key",
+        "kinds": {},
         "merges": {
           "replace": "A place below replaces it",
           "union": "What the places hold is joined",
@@ -16001,7 +16099,6 @@
           "max": "The highest minimum set in any place holds",
           "all": "Allowed only where every place allows it",
           "any": "Protection stays on when any setting scope requires it",
-          "map_stricter": "Each entry keeps the strictest value set for it.",
           "stricter": "The strictest choice set in the hierarchy holds"
         },
         "scope": {
@@ -16138,6 +16235,7 @@
       "qr": "Code to scan with an authenticator app",
       "qrAbout": "Dark squares on a light tile in both themes, so that a scanner can read it."
     },
+    "audit": {},
     "outside": {
       "title": "From outside",
       "lead": "People who are not members of {{org}} or its departments but can reach something here now: each way they do, who gave it and until when.",
@@ -16878,6 +16976,7 @@
       "dedicated": "Isolated: this machine is dedicated to Orch",
       "fullControl": "Full control",
       "fullControlDescription": "Use a machine reserved for Orch; the machine itself is the isolation boundary.",
+      "delegateChoice": {},
       "fullAccessAction": "Full Access…",
       "fullAccessFor": "Full Access for {{role}}",
       "roleFullAccess": "This role's settings are handed to Orch.",
@@ -16953,6 +17052,8 @@
       "none": "None",
       "onlyOnMachine": "Changed only on the machine. These commands hand a limit to Orch or take it back.",
       "copy": "Copy the command",
+      "changedBy": {},
+      "bounds": {},
       "editTitle": "Change {{key}}",
       "value": "Value",
       "linesHint": "One for each line.",
@@ -17196,6 +17297,7 @@
       "label": "Providers",
       "search": "Search providers",
       "searchPlaceholder": "Search name, owner, model, machine",
+      "views": {},
       "statusFilter": "Status",
       "add": "Add provider",
       "name": "Name",
@@ -17686,6 +17788,7 @@
       "title": "What this machine allows",
       "lead": "The limits that {{machine}} keeps for environments on it. Each says who set it and whether you may change it."
     },
+    "settings": {},
     "rename": {
       "save": "Rename"
     },
@@ -17829,7 +17932,8 @@
       "values": "Values",
       "default": "Default",
       "where": "Set at",
-      "setAt": "Set at {{list}}"
+      "setAt": "Set at {{list}}",
+      "apply": "Takes effect {{when}}"
     },
     "profile": {
       "title": "Profile",
@@ -17865,7 +17969,8 @@
       "usableWhy": "A profile that was not made from a machine can run anywhere.",
       "usableMachineWhy": "It was made from {{machine}}, so it can run there only.",
       "profileValue": "Its settings, as JSON",
-      "on": "Switched on"
+      "on": "Switched on",
+      "onHint": "Switching off stops its running turns immediately and keeps the profile."
     },
     "bulk": {
       "enabled_one": "Switched on {{count}} profile",
@@ -18208,6 +18313,7 @@
       "lineProblem": "Line {{line}}: {{message}}",
       "examples": "Start from an example",
       "imageSource": "Where the image comes from",
+      "sources": {},
       "sections": {
         "image": "Image",
         "confinement": "Confinement",
@@ -18630,6 +18736,7 @@
     "new": {
       "title": "Add template",
       "kind": "What it is for",
+      "kindHint": {},
       "driver": "Driver",
       "driverHosts_one": "On {{count}} host",
       "driverHosts_other": "On {{count}} hosts",
@@ -18861,7 +18968,7 @@
     "drivers": {
       "title": "Drivers",
       "lead": "What this host can make environments with.",
-      "noneLoaded": "No driver is loaded, so nothing can be made on this host. A driver needs its program here (Docker for docker) and to be allowed in its policy; then restart its node.",
+      "noneLoaded": "No driver is loaded, so nothing can be made on this host. Allow a driver in its policy, then restart its node.",
       "name": "Driver",
       "creates": "Makes",
       "classes": "Container runtime classes"
@@ -18922,6 +19029,7 @@
       "type": "Type {{name}} to confirm",
       "confirm": "Delete {{name}}"
     },
+    "edit": {},
     "bulk": {
       "resumed_one": "Resumed {{count}} host",
       "resumed_other": "Resumed {{count}} hosts",
@@ -19430,10 +19538,20 @@
         "what": "Keeps the agent working until its Done when condition holds, checked on its evidence."
       }
     },
+    "settings": {
+      "runtime": {},
+      "env": {},
+      "mcp": {},
+      "exec": {},
+      "workspace": {},
+      "capability": {},
+      "switch": {}
+    },
     "keys": {
       "finder": "Find anything, or run a command",
       "search": "Search what was said"
     },
+    "tips": {},
     "tip": {
       "close": "Got it, do not show this again"
     },
@@ -19471,7 +19589,8 @@
       "back": "All articles",
       "missing": "There is no article at this address",
       "untranslated": "This article is shown in English."
-    }
+    },
+    "tutorials": {}
   },
   "finder": {
     "star": "Star {{name}}",
@@ -19481,6 +19600,7 @@
     "moreInEverything": "See all in Everything",
     "moreInEverythingAbout": "Open the complete, paged list for these words.",
     "nothingFocused": "The “{{focus}}” focus is on. Turn it off to include other things you can see.",
+    "tag": {},
     "title": "Find",
     "open": "Find anything",
     "field": "Search terms",
@@ -19692,7 +19812,8 @@
     },
     "arrangement": {
       "reset": "Reset layout"
-    }
+    },
+    "view": {}
   },
   "search": {
     "coverage": {
@@ -19932,6 +20053,7 @@
     "format": {
       "label": "Format"
     },
+    "detail": {},
     "include": {
       "label": "Include",
       "conversations": "Threads",
@@ -20740,6 +20862,9 @@
       "help": "Only the fields written here override what the agent program reports. Remove a field to follow the agent program again; {} clears every override.",
       "saved": "Descriptor overrides saved."
     },
+    "environment": {
+      "moveHelp": "Moving home to {{place}} changes the defaults, settings and secret names this environment follows. Its workspace and running location stay where they are."
+    },
     "skill": {
       "add": "Add skill",
       "addVersion": "Add a version of {{name}}",
@@ -21083,6 +21208,7 @@
       "yours": "Yours",
       "manage": "You manage it",
       "ownedBy": "This is <owner/>'s environment",
+      "status": {},
       "copyAddress": "Copy the address",
       "job": "Something is being done to it.",
       "where": "Where it runs",
@@ -21145,8 +21271,10 @@
       "lockedBy": "locked by {{name}}",
       "reset": "Back to what {{name}} inherits",
       "saved": "Saved",
+      "apply": {},
       "model": "Model",
       "effort": "Effort",
+      "why": {},
       "noParameters": "The agent declares no other parameters",
       "currentChoices": "Current choices",
       "changeInComposer": "Change in the message box",
@@ -21160,6 +21288,7 @@
       "subagentsUnsupported": "Does not apply: this agent program offers no control for it.",
       "imageGenerationUnsupported": "Not offered by {{program}}",
       "imageGenerationUnavailable": "This agent program has not offered image generation.",
+      "subagentsApply": "The lowest value along the hierarchy applies before the next turn.",
       "group": {
         "model": "Model parameters",
         "behaviour": "Behaviour",
@@ -21500,6 +21629,7 @@
       "label": "Not more often than once every",
       "after": "minutes · what waits goes together"
     },
+    "lastSent": {},
     "test": {
       "send": "Send a test"
     },
@@ -21509,6 +21639,7 @@
       "resend": "Send the confirmation again",
       "sent": "We sent the link to {{email}}."
     },
+    "push": {},
     "connect": {
       "notConnected": "Not connected",
       "button": "Connect {{name}}…",
@@ -22003,7 +22134,7 @@
     "restoringSelection": "Restoration request pending…",
     "notRecorded": "Not recorded",
     "parentCheck": "The parent could not be read here. Restoration still checks it before making any change.",
-    "eventCannotRestore": "This older event cannot bring back the current deletion. Review it in the Trash.",
+    "eventCannotRestore": "This older event cannot bring back the current deletion. Review it in Recently deleted.",
     "objectKinds": {
       "org": "Org",
       "project": "Project",
@@ -22032,6 +22163,7 @@
     "filters": "Filters",
     "filtered": "Applied",
     "settings": "Settings",
+    "statuses": {},
     "entry": "What they did here",
     "title": "Audit trail · {{scope}}",
     "lead": "Recorded acts in this place and what lay inside it at the time.",
@@ -22399,12 +22531,14 @@
       "range": "Port ranges",
       "proposal": "These values are a proposal. Publication uses them only after Save and the host’s acknowledgement.",
       "none": "No declaration saved",
+      "review": "Review changes",
       "save": "Save declaration",
       "clear": "Clear declaration",
+      "affected": "Affected openings",
+      "kept": "A smaller range keeps acknowledged listeners until they close.",
       "closed": "Changing Listen on or clearing the declaration closes affected openings.",
-      "closes_one": "{{count}} open port closes",
-      "closes_other": "{{count}} open ports close",
       "noFirewall": "This does not configure a firewall.",
+      "missingReview": "The server has not supplied the affected openings. Saving is unavailable until they can be reviewed.",
       "pending": "Waiting for the host’s acknowledgement…"
     },
     "letMoreIn": "Let more in",
@@ -22929,11 +23063,13 @@
     "home": "Home",
     "private": "Private"
   },
+  "managementSections": {},
   "craftAccess": {
     "inherit": "Use {{place}} permissions",
     "folder": "folder",
     "archiveFolder": "Archive folder"
   },
+  "craftPath": {},
   "craftMessages": {
     "onlyYou": "Only you are in this organization. Create a team organization to message a teammate."
   },
@@ -23497,6 +23633,7 @@
       "overTime": "Over time",
       "overTimeLead": "What the system stored about itself: a value a minute for the last month, and a value an hour for good.",
       "span": "How far back",
+      "spans": {},
       "charts": {
         "threads": "Threads by state",
         "turns": "Turns",
@@ -23536,6 +23673,7 @@
         "textHint": "One or two sentences that tell people what is happening and what to do.",
         "level": "Level",
         "stays": "How long it stays",
+        "stay": {},
         "putUpButton": "Put up the notice",
         "save": "Save the notice",
         "putUp": "The notice is up",
@@ -23828,6 +23966,11 @@
       "removeBody": "People can no longer sign in through it. Their accounts are kept. A provider cannot be deleted while it is someone's only sign-in method.",
       "nameField": "Name of the provider"
     },
+    "everything": {
+      "orders": {},
+      "columns": {},
+      "kinds": {}
+    },
     "orgs": {
       "org": "Org",
       "owners": "Owners",
@@ -23999,6 +24142,7 @@
         "org": "The admins of the organization the environment belongs to",
         "system": "System admins"
       },
+      "scopeNames": {},
       "drivers": "Patches for",
       "menuOf": "Actions for {{name}}",
       "edit": "Change…",
@@ -24028,6 +24172,9 @@
       "removeBody": "Agents can no longer request it. A capability cannot be deleted while an environment still holds it."
     },
     "harnesses": {
+      "support": {},
+      "terminal": {},
+      "memory": {},
       "buildsTitle": "Builds",
       "sourceHeading": "checksum-sources",
       "sourceHelp": "The checksum source names who supplied the expected program bytes. A compatibility check keeps that source.",
@@ -24271,6 +24418,9 @@
       "template": "Template · {{name}}",
       "counting": "Counting… {{tokens}} tokens"
     },
+    "audit": {
+      "export": {}
+    },
     "configuration": {
       "running": "Running values",
       "runningService": "{{service}} running values",
@@ -24280,6 +24430,8 @@
       "backgroundStatement": "Database background statements",
       "idleTransaction": "Database idle transactions",
       "noDeadline": "No deadline",
+      "restart": "Takes effect after restart",
+      "live": "Applies while running",
       "search": "Search running values",
       "noMatch": "No matching running values",
       "origins": {
@@ -24296,6 +24448,7 @@
     }
   },
   "change": {
+    "modelApplies": "Applies next turn",
     "steps": {
       "label": "Steps",
       "plan": "Plan",
@@ -24313,6 +24466,7 @@
       "job": "How far it has come. It goes on without this window."
     },
     "sentence": {
+      "history": {},
       "inNew": "a new environment",
       "inNewOn": "a new environment on {{host}}"
     },
@@ -24413,6 +24567,8 @@
     },
     "history": {
       "title": "History",
+      "mode": {},
+      "modeAbout": {},
       "upTo": "Last turn to take",
       "useTurn": "Use turn {{n}}",
       "from": "First turn",
@@ -24493,6 +24649,11 @@
       "endsNothingFork": "Nothing ends",
       "program": "Agent program: {{to}} instead of {{from}}",
       "startsIn": "Works in {{environment}}"
+    },
+    "hint": {
+      "history": {},
+      "leaves": {},
+      "page": {}
     },
     "report": {
       "summary_one": "What is kept, converted and dropped ({{count}} item)",
@@ -24588,7 +24749,6 @@
       "forking": "Forking “{{name}}”",
       "hide": "Hide",
       "cancel": "Cancel and undo",
-      "stopMaking": "Stop making",
       "environmentUpdate": "Updating the environment",
       "environmentMove": "Moving the environment",
       "providerUpdate": "Updating the provider’s container",
@@ -24726,9 +24886,7 @@
       "title": {
         "update": "Update {{name}}",
         "recreate": "Recreate {{name}}",
-        "move": "Move {{name}}",
-        "make": "Make {{name}}",
-        "start": "Start {{name}}"
+        "move": "Move {{name}}"
       },
       "about": {
         "update": "Give this environment the container it would be made from now. Its files, home and threads stay.",
@@ -24738,10 +24896,9 @@
       "heading": {
         "update": "Updating {{name}}",
         "recreate": "Recreating {{name}}",
-        "move": "Moving {{name}} to {{host}}",
-        "make": "Making {{name}}",
-        "start": "Starting {{name}}"
+        "move": "Moving {{name}} to {{host}}"
       },
+      "sentence": {},
       "confirm": {
         "update": "Update",
         "recreate": "Recreate",
@@ -24760,8 +24917,6 @@
         "update": "This environment is a directory on a person’s machine: there is no container to update. Its connector updates itself, or with the command on that machine."
       },
       "doneUpdate": "{{name}} is up to date. The old container is being removed.",
-      "doneMake": "{{name}} is made and running.",
-      "doneStart": "{{name}} is running.",
       "doneMove": "{{name}} now runs on {{host}}. The old container is being removed.",
       "threadsOpen_one": "Its thread takes messages again.",
       "threadsOpen_other": "Its {{count}} threads take messages again.",
@@ -25056,32 +25211,21 @@
     },
     "batch": {
       "selection": "Selected topics",
-      "moved_one": "{{count}} topic moved to {{where}}",
-      "moved_other": "{{count}} topics moved to {{where}}",
-      "undone_one": "{{count}} topic moved back",
-      "undone_other": "{{count}} topics moved back",
-      "moveTitle_one": "Move {{count}} topic",
-      "moveTitle_other": "Move {{count}} topics",
-      "archivedMany_one": "{{count}} topic archived",
-      "archivedMany_other": "{{count}} topics archived",
-      "unarchivedMany_one": "{{count}} topic is back",
-      "unarchivedMany_other": "{{count}} topics are back",
-      "archiveTitle_one": "Archive {{count}} topic?",
-      "archiveTitle_other": "Archive {{count}} topics?",
-      "unarchiveTitle_one": "Unarchive {{count}} topic?",
-      "unarchiveTitle_other": "Unarchive {{count}} topics?",
-      "archiveConfirm_one": "Archive {{count}} topic",
-      "archiveConfirm_other": "Archive {{count}} topics",
-      "unarchiveConfirm_one": "Unarchive {{count}} topic",
-      "unarchiveConfirm_other": "Unarchive {{count}} topics",
-      "markedDone_one": "{{count}} topic marked done",
-      "markedDone_other": "{{count}} topics marked done",
-      "reopened_one": "{{count}} topic reopened",
-      "reopened_other": "{{count}} topics reopened",
+      "selected": "{{count}} selected",
+      "select": "Select",
+      "selectRow": "Select {{name}}",
+      "selectPage": "Select this page",
       "clear": "Clear selection",
+      "review_one": "Review {{count}} topic",
+      "review_other": "Review {{count}} topics",
       "results_one": "Results for {{count}} topic",
       "results_other": "Results for {{count}} topics",
+      "markDone_one": "Mark {{count}} topic done",
+      "markDone_other": "Mark {{count}} topics done",
+      "reopen_one": "Reopen {{count}} topic",
+      "reopen_other": "Reopen {{count}} topics",
       "archived": "{{name}} is archived. Unarchive it before changing its status.",
+      "consequences": "Only the status of these topics changes. Running work and held inputs stay as they are. Each topic still checks your permission and whether it changed since you saw it.",
       "uncertain": "This change was not confirmed, so Undo leaves it out. Check its current state before choosing again.",
       "check": "Check current state",
       "observed": "Now {{status}}. This observation does not confirm who changed it.",
@@ -25431,9 +25575,13 @@
     "findDestination": "Find a place or document folder",
     "name": "Name",
     "nameHint": "With one item, you can give it a new name. Existing items are never overwritten.",
+    "deleteCounts": "{{folders}}, {{documents}}, {{files}} and {{versions}}.",
+    "retainedDetails": "{{files}} · {{versions}}",
+    "restoreUntil": "Recoverable until {{at}}.",
     "retainedUntil": "Retained until",
+    "newPreview": "Read a new preview",
     "current": "Current",
-    "deleted": "Trash",
+    "deleted": "Deleted",
     "actions": {
       "create_folder": "New folder",
       "copy": "Copy to…",
@@ -25442,7 +25590,15 @@
       "delete": "Delete"
     },
     "copy": "Copy",
-    "move": "Move"
+    "move": "Move",
+    "folderCount_one": "{{count}} folder",
+    "folderCount_other": "{{count}} folders",
+    "documentCount_one": "{{count}} document",
+    "documentCount_other": "{{count}} documents",
+    "fileCount_one": "{{count}} attached file",
+    "fileCount_other": "{{count}} attached files",
+    "versionCount_one": "{{count}} retained version",
+    "versionCount_other": "{{count}} retained versions"
   },
   "messageVersions": {
     "empty": "No messages in this version yet",
@@ -25938,6 +26094,7 @@
     }
   },
   "programCapabilities": {
+    "groups": {},
     "state": "{{name}} · {{state}}",
     "on": "On",
     "off": "Off",
@@ -26750,8 +26907,7 @@
     }
   },
   "resourceImpact": {
-    "stopTip": "Any running turns using this resource will stop.",
-    "showUses": "Show uses",
+    "names": "Affected threads",
     "running_one": "{{number}} turn stops now",
     "running_other": "{{number}} turns stop now",
     "bound_one": "{{number}} thread stays bound",
@@ -26778,8 +26934,8 @@
     "runWaiting": "Run the waiting messages",
     "enableTitle": "Enable {{name}}?",
     "enabled": "{{name}} enabled",
+    "stopping": "Waiting for the accepted stop to finish",
     "enableMany": "Enable {{number}} resources?",
-    "result": "Result",
     "enabledMany": "{{number}} resources enabled",
     "noNames": "No affected items match",
     "applicationIncomplete": "Some application times are not reported",
@@ -28811,10 +28967,7 @@
     "deleteName": "Delete {{name}}",
     "deleteEffect": "Removes the pool and keeps its member resources. Live references must be replaced before removal.",
     "recover": "Try again now",
-    "enabledRouting": "Enabled · next member before effects",
-    "allModels": "All models",
-    "priorityValue": "Priority {{value}}",
-    "weightValue": "Weight {{value}}"
+    "enabledRouting": "Enabled · next member before effects"
   },
   "modelTranslation": {
     "route": "Translated: {{from}} → {{to}}",
@@ -29468,7 +29621,6 @@
     "chooseHome": "Choose its home",
     "providerNeeded": "Enable the Provider role on this machine",
     "agentNeeded": "Enable the Agent role on this machine",
-    "rolesNeeded": "Enable the Provider and Agent roles on this machine",
     "notFound": "No installed program has been reported",
     "purpose": "Use this computer for",
     "connect": "Agents and workspaces",
@@ -29539,30 +29691,5 @@
     "none": "None",
     "invalid": "Use an HTTP(S) origin without credentials, path, query or fragment",
     "help": "New links use the committed addresses. Saving verifies the frontend first."
-  },
-  "shortcuts": {
-    "title": "Shortcuts",
-    "add": "Add shortcut…",
-    "addTitle": "Add shortcut to “{{name}}”",
-    "addSubmit": "Add shortcut",
-    "where": "Place",
-    "added": "Shortcut to “{{name}}” added to {{place}}",
-    "move": "Move to…",
-    "moveTitle": "Move shortcut “{{name}}”",
-    "moveSubmit": "Move",
-    "moved": "Shortcut “{{name}}” moved to {{place}}",
-    "notMoved": "Shortcut “{{name}}” could not be moved",
-    "already": "It is here",
-    "remove": "Remove shortcut",
-    "removed": "Shortcut “{{name}}” removed",
-    "notRemoved": "Shortcut “{{name}}” could not be removed",
-    "state": {
-      "unavailable": "Unavailable",
-      "deleted": "Deleted"
-    },
-    "of": "shortcut to a {{kind}}",
-    "loading": "Loading shortcuts…",
-    "more": "Show more",
-    "retry": "Could not load. Try again"
   }
 }

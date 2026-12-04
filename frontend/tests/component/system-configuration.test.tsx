@@ -59,12 +59,14 @@ it('keeps an old process without captured configuration unreported',async()=>{
   expect(response.calls).toBe(1);
 });
 
-it.each(['en','zh-CN'] as const)('names the running values without repeating their application time (%s)', async(locale) => {
+it.each(['en','zh-CN'] as const)('names what the running values search finds and says when each applies on its own line, never after a leading dot (%s)', async(locale) => {
   await setLocale(locale);
   show(<Overview search={{}} onSearch={vi.fn()}/>);
   await screen.findByText(version());
   await userEvent.click(screen.getByRole('button',{name:i18n.t('common.details')}));
   const search=await screen.findByRole('searchbox',{name:i18n.t('admin.configuration.search')});
   expect(search).toHaveAttribute('placeholder',i18n.t('admin.configuration.search'));
-  expect(screen.queryByText(locale === 'en' ? 'Takes effect after restart' : '重启后生效', {exact:true})).not.toBeInTheDocument();
+  const applies=screen.getAllByText(i18n.t('admin.configuration.restart'),{exact:true});
+  expect(applies).toHaveLength(2);
+  for(const line of applies) expect(line.textContent.trim().startsWith('·')).toBe(false);
 });

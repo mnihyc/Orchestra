@@ -9,7 +9,6 @@ import { clearSetting, putSetting, registryQuery } from '@/api/settings';
 import type { ResolvedSetting, SettingDef } from '@/generated/api-types';
 import { SettingRow } from '@/features/settings/SettingRow';
 import { withGroup } from '@/features/settings/settingsModel';
-import { settingChoice } from '@/i18n/choices';
 import { i18n, setLocale } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
 import { id } from '../doubles/fixtures';
@@ -138,103 +137,6 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await user.click(on);
     expect(putSetting).not.toHaveBeenCalled();
     expect(screen.getByRole('option', { name: new RegExp(`^${i18n.t('settings.editor.words.off')}`) })).not.toHaveAttribute('aria-disabled', 'true');
-  });
-
-  it(`offers no Off where a place above keeps the last output of shells ${locale}/${theme}`, async () => {
-    await setLocale(locale); useAppearance.setState({ theme, resolvedTheme: theme });
-    const key = 'terminal.record';
-    definition(key, 'any', { type: 'boolean' });
-    const project = { scope: 'project' as const, node: { id: id(121, 2), kind: 'project' as const, name: 'Web', redacted: false } };
-    const row: ResolvedSetting = { key, value: true, own: null, source: project, locked_by: null, writable: true,
-      parts: [{ source: project, value: true, locked: false, ignored: false }], inherited: { value: true, source: project } };
-    show(<NativeRow value={row} />);
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('combobox'));
-    const off = await screen.findByRole('option', { name: new RegExp(`^${i18n.t('settings.editor.words.off')}`) });
-    expect(off).toHaveAttribute('aria-disabled', 'true');
-    expect(off).toHaveTextContent(i18n.t('settings.compact.heldAbove', { value: i18n.t('settings.editor.words.on'), place: 'Web' }));
-    await user.click(off);
-    expect(putSetting).not.toHaveBeenCalled();
-  });
-
-  it(`offers no looser choice where a place above holds a stricter one, and names the place ${locale}/${theme}`, async () => {
-    await setLocale(locale); useAppearance.setState({ theme, resolvedTheme: theme });
-    const key = 'thread.plan_answered_by';
-    definition(key, 'stricter', { type: 'string', enum: ['writers', 'managers'] });
-    const project = { scope: 'project' as const, node: { id: id(121, 2), kind: 'project' as const, name: 'Web', redacted: false } };
-    const row: ResolvedSetting = { key, value: 'managers', own: null, source: project, locked_by: null, writable: true,
-      parts: [{ source: project, value: 'managers', locked: false, ignored: false }], inherited: { value: 'managers', source: project } };
-    show(<NativeRow value={row} />);
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('combobox'));
-    const name = (value: string) => settingChoice(i18n.t, key, value)?.name ?? value;
-    const writers = await screen.findByRole('option', { name: new RegExp(`^${name('writers')}`) });
-    expect(writers).toHaveAttribute('aria-disabled', 'true');
-    expect(writers).toHaveTextContent(i18n.t('settings.compact.heldAbove', { value: name('managers'), place: 'Web' }));
-    await user.click(writers);
-    expect(putSetting).not.toHaveBeenCalled();
-    expect(screen.getByRole('option', { name: new RegExp(`^${name('managers')}`) })).not.toHaveAttribute('aria-disabled', 'true');
-  });
-
-  it(`says on a policy that the nearest place decides and that a lock above holds it ${locale}/${theme}`, async () => {
-    await setLocale(locale); useAppearance.setState({ theme, resolvedTheme: theme });
-    const key = 'retention.archive_idle_days';
-    definition(key, 'replace', { type: 'integer', minimum: 0 });
-    const row = setting(key, 30, 30); row.source = local; row.parts = [{ source: local, value: 30, locked: false, ignored: false }];
-    show(<NativeRow value={row} />);
-    expect(await screen.findByText(i18n.t('settings.compact.nearestDecides'))).toBeVisible();
-    cleanup();
-    const limit = 'broadcast.thread_messages_per_hour';
-    definition(limit, 'min', { type: 'integer', minimum: 0 });
-    const bounded = setting(limit, 5, 5); bounded.source = local; bounded.parts = [{ source: local, value: 5, locked: false, ignored: false }];
-    show(<NativeRow value={bounded} />);
-    await screen.findByText(i18n.t(`day100.builtin.${limit}.title`));
-    expect(screen.queryByText(i18n.t('settings.compact.nearestDecides'))).not.toBeInTheDocument();
-  });
-
-  it(`offers no wider rule for a runtime a place above forbids and names the place ${locale}/${theme}`, async () => {
-    await setLocale(locale); useAppearance.setState({ theme, resolvedTheme: theme });
-    const key = 'environments.runtimes';
-    const title = definition(key, 'map_stricter', { type: 'object', additionalProperties: { type: 'string', enum: ['allow', 'require', 'forbid'] } });
-    const above = { '*': 'forbid', runc: 'allow' }, own = { kata: 'allow' };
-    const row: ResolvedSetting = { key, value: { ...above, kata: 'forbid' }, own: { value: own, revision: 7, locked: false }, source: upper, locked_by: null, writable: true,
-      parts: [{ source: upper, value: above, locked: false, ignored: false }, { source: local, value: own, locked: false, ignored: false }], inherited: { value: above, source: upper } };
-    show(<NativeRow value={row} />);
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: i18n.t('settings.compact.editValue', { name: title }) }));
-    await user.click(await screen.findByRole('combobox', { name: i18n.t('settings.editor.entry', { key: title, name: 'kata' }) }));
-    const forbid = i18n.t('choiceCatalog.runtimePolicy.forbid.name');
-    const reason = i18n.t('settings.compact.heldAbove', { value: forbid, place: i18n.t('settings.editor.from.system') });
-    for (const wider of ['allow', 'require']) {
-      const option = await screen.findByRole('option', { name: new RegExp(`^${i18n.t(`choiceCatalog.runtimePolicy.${wider}.name`)}`) });
-      expect(option).toHaveAttribute('aria-disabled', 'true');
-      expect(option).toHaveTextContent(reason);
-    }
-    expect(screen.getByRole('option', { name: new RegExp(`^${forbid}`) })).not.toHaveAttribute('aria-disabled', 'true');
-    expect(putSetting).not.toHaveBeenCalled();
-  });
-
-  it(`offers no looser decision or lower approver for a capability a place above holds ${locale}/${theme}`, async () => {
-    await setLocale(locale); useAppearance.setState({ theme, resolvedTheme: theme });
-    const key = 'capability.policy';
-    const title = definition(key, 'map_stricter', { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, required: ['decision', 'approver_scope'],
-      properties: { decision: { type: 'string', enum: ['allow', 'ask', 'deny'] }, approver_scope: { type: 'string', enum: ['environment', 'host', 'org', 'system'] } } } });
-    const above = { kvm: { decision: 'deny', approver_scope: 'system' } }, own = { kvm: { decision: 'allow', approver_scope: 'environment' } };
-    const row: ResolvedSetting = { key, value: above, own: { value: own, revision: 7, locked: false }, source: upper, locked_by: null, writable: true,
-      parts: [{ source: upper, value: above, locked: false, ignored: false }, { source: local, value: own, locked: false, ignored: false }], inherited: { value: above, source: upper } };
-    show(<NativeRow value={row} />);
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: i18n.t('settings.compact.editValue', { name: title }) }));
-    const system = i18n.t('settings.editor.from.system');
-    const decision = await screen.findByRole('combobox', { name: new RegExp(`kvm.*${i18n.t('settings.editor.words.decision', { defaultValue: 'Decision' })}|${i18n.t('settings.editor.words.decision', { defaultValue: 'Decision' })}.*kvm`, 'iu') });
-    await user.click(decision);
-    const deny = i18n.t('choiceCatalog.capabilityDecision.deny.name');
-    for (const looser of ['allow', 'ask']) {
-      const option = await screen.findByRole('option', { name: new RegExp(`^${i18n.t(`choiceCatalog.capabilityDecision.${looser}.name`)}`) });
-      expect(option).toHaveAttribute('aria-disabled', 'true');
-      expect(option).toHaveTextContent(i18n.t('settings.compact.heldAbove', { value: deny, place: system }));
-    }
-    expect(putSetting).not.toHaveBeenCalled();
   });
 
   for (const [key, merge, schema, effective, own] of [

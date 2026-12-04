@@ -11,8 +11,10 @@ import { resourceDuplicateEntries } from '@/features/duplicate/target';
  * share. An act that is under way shows on its row, and on the page, until the server has answered.
  */
 import { resourceImpactQuery } from '@/api/resource-impact';
-import { StopTip } from '@/features/storage/Impact';
+import { ImpactCounts } from '@/features/storage/Impact';
 import { useResourceEnable, type EnableResource } from '@/features/storage/Enable';
+import { SkeletonRows } from '@/ui/Skeleton';
+import { ErrorState } from '@/ui/ErrorState';
 import { Input } from '@/ui/Input';
 import { useResourceCleanup } from '@/features/storage/acts';
 import { useMutation,useQuery } from '@tanstack/react-query';
@@ -75,8 +77,7 @@ export function useEnvironmentActs(options: { onTab?: (environment: Environment,
   const [pauseDraft,setPauseDraft]=useState({id:'',text:''});
   const pauseNote=pauseDraft.id===asked?.environment.id?pauseDraft.text:'';
   const setPauseNote=(text:string)=>setPauseDraft({id:asked?.environment.id??'',text});
-  // The running count is the only fact read for Disable; it never holds the act up.
-  const impact=useQuery({...resourceImpactQuery({object:{kind:'environment',id:asked?.environment.id??''},model_id:null}),enabled:asked?.what==='disable'});
+  const impact=useQuery({...resourceImpactQuery({object:{kind:'environment',id:asked?.environment.id??''},model_id:null}),enabled:asked?.what==='disable'||asked?.what==='delete'});
   const [updating, setUpdating] = useState<string[] | null>(null);
 
   const toTab = (environment: Environment, tab: EnvironmentTab) => {
@@ -242,6 +243,7 @@ export function useEnvironmentActs(options: { onTab?: (environment: Environment,
       {asked?.what === 'restart' && <RestartEnvironmentDialog environment={asked.environment} onClose={()=>setAsked(null)} />}
       <ConfirmDialog
         open={asked?.what === 'disable'}
+        disabled={impact.isPending||impact.isError}
         admin={adminSpec(asked?.environment, 'environment.manage')}
         onOpenChange={(next) => !next && setAsked(null)}
         title={t('environments.danger.disableTitle', { name: asked?.environment.name ?? '' })}
@@ -251,7 +253,7 @@ export function useEnvironmentActs(options: { onTab?: (environment: Environment,
         error={disable.error ?? undefined}
         onConfirm={() => asked !== null && disable.mutate(asked.environment)}
       >
-        <div className="flex flex-col gap-3"><StopTip read={impact} kind="disable" /><Input label={t('resourceImpact.note')} optional value={pauseNote} onChange={(event)=>setPauseNote(event.target.value)} /></div>
+        <div className="flex flex-col gap-3">{impact.isPending?<SkeletonRows read={impact} rows={2} />:impact.isError?<ErrorState compact error={impact.error} onRetry={()=>void impact.refetch()} />:<ImpactCounts impact={impact.data} kind="disable" />}<Input label={t('resourceImpact.note')} optional value={pauseNote} onChange={(event)=>setPauseNote(event.target.value)} /></div>
       </ConfirmDialog>
     </>
   );

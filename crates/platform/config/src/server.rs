@@ -163,6 +163,8 @@ section! {
         /// Proxy ranges allowed to describe caller addresses for the API and gateway edge.
         /// Empty trusts only the socket peer; a deployment names its proxy network.
         trusted_proxy_cidrs: Vec<String> = Vec::new(),
+        /// How long an idempotency key replays its first answer.
+        idempotency_ttl_hours: u64 = 24,
     }
 }
 
@@ -395,6 +397,8 @@ section! {
         tunnel_window_bytes: u64 = 1_048_576,
         /// How long a tunnel whose session dropped may be taken up again.
         tunnel_resume_grace_secs: u64 = 60,
+        /// How much of a tunnel is kept for that.
+        tunnel_replay_buffer_bytes: u64 = 8_388_608,
         /// Live TCP connections carried to one environment's ports at once.
         port_connections_max: u64 = 64,
         /// Accepted TCP connections to a port waiting for their open result.
@@ -717,6 +721,8 @@ section! {
     Engine {
         /// How long a plan for a fork, a switch, a move or an update may be executed.
         preflight_ttl_secs: u64 = 900,
+        /// How long a job waits for an interrupted turn to end.
+        interrupt_wait_secs: u64 = 60,
         /// After how long an unanswered interrupt is forced.
         interrupt_force_secs: u64 = 30,
         /// The longest that what a person typed for a sign-in is kept while its runtime is made.
@@ -734,6 +740,10 @@ section! {
         reaper_retry_max_secs: u64 = 3_600,
         /// How long before an unused environment is removed its owner is told.
         removal_notice_hours: u64 = 24,
+        /// The transfer rate assumed before a machine was measured.
+        assumed_rate_bytes_per_sec: u64 = 4_194_304,
+        /// A job that ran longer than this tells its creator when it ends.
+        job_notify_after_secs: u64 = 30,
         /// How often an environment's resources are sampled.
         stats_interval_secs: u64 = 5,
         /// How much of those samples is kept in memory.
@@ -744,6 +754,10 @@ section! {
 section! {
     /// `[retention]`
     Retention {
+        /// Deleted things are purged after this.
+        soft_delete_days: u64 = 30,
+        /// An unreferenced blob is kept this long.
+        blob_grace_hours: u64 = 24,
         /// How long the hourly history of measurements is kept; 0 keeps it for good.
         metrics_days: u64 = 0,
         /// How long each minute is kept before only its hour is; 0 keeps every minute.
@@ -1171,30 +1185,6 @@ mod provider_read_tests {
         )
         .unwrap();
         assert_eq!(config.engine.provider_facts_page_secs, 120);
-    }
-
-    #[test]
-    fn keys_nothing_reads_or_that_settings_now_hold_are_unknown() {
-        for (section, key) in [
-            ("link", "tunnel_replay_buffer_bytes"),
-            ("engine", "interrupt_wait_secs"),
-            ("engine", "assumed_rate_bytes_per_sec"),
-            ("engine", "job_notify_after_secs"),
-            ("api", "idempotency_ttl_hours"),
-            ("retention", "soft_delete_days"),
-            ("retention", "blob_grace_hours"),
-        ] {
-            let error = crate::loader::load_text::<ServerConfig>(
-                &format!("[{section}]\n{key}=1\n"),
-                "orch.toml",
-                |_| None,
-            )
-            .unwrap_err();
-            assert!(
-                error.to_string().contains("unknown field") && error.to_string().contains(key),
-                "the removed key must be named: {error}"
-            );
-        }
     }
 }
 

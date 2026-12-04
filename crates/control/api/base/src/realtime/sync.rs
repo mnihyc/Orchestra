@@ -667,7 +667,7 @@ impl Inner {
                 }
             }
             sequences::PRESENCE_CHANNEL => {
-                self.ephemeral.heard(self, payload);
+                self.ephemeral.heard(payload);
                 self.heard_presence(payload);
             }
             orch_db::queries::chats::CHAT_CHANNEL => {

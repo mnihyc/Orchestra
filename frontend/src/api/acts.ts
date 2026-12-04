@@ -106,10 +106,6 @@ const kinds = (...heads: string[]): Stale[] => heads.map((head) => every(head));
 const favoriteViews = (): Change[] => [
   { missing: [only('favorites'), every('names')], allObserved: true, cancelPending: true },
 ];
-/** A shortcut kept, moved or removed: the shortcut lists of the places in view and the person's own list are read again; a place's count comes on its tree's feed. */
-const shortcutViews = (): Change[] => [
-  { missing: [every('shortcuts'), only('favorites'), every('names')], allObserved: true, cancelPending: true },
-];
 const ones = (id: string, ...heads: string[]): Stale[] => heads.map((head) => one(id, head));
 /** What an act changes in a list or page that its answer does not carry: each one shown is read again, and each one held without being shown is dropped, so that none comes back stale. */
 const shown = (...heads: Stale[]): Change => ({ missing: heads, allObserved: true, cancelPending: true });
@@ -133,7 +129,7 @@ const ended = (changes: readonly Change[], id: string): Change[] => changes.map(
 
 /** Every list a place is a row of, and what counts the places in it. */
 const placeLists = (): Change[] => [
-  ...kinds('node', 'org', 'orgs', 'children', 'topics', 'activity', 'deleted', 'everything', 'names', 'recents', 'favorites', 'shortcuts'),
+  ...kinds('node', 'org', 'orgs', 'children', 'topics', 'activity', 'deleted', 'everything', 'names', 'recents', 'favorites'),
   ...kinds('shared-with-me', 'tree-places', 'places', 'first-steps', 'trace', 'outside-port-openings', 'user-shares'),
   TREES,
 ];
@@ -379,9 +375,6 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'DELETE /me/favorites/{node_id}': favoriteViews,
   'PUT /me/favorites/{kind}/{id}': favoriteViews,
   'DELETE /me/favorites/{kind}/{id}': favoriteViews,
-  'POST /nodes/{id}/shortcuts': shortcutViews,
-  'POST /shortcuts/{id}/move': shortcutViews,
-  'DELETE /shortcuts/{id}': shortcutViews,
   'POST /me/visits': () => NOTHING,
   'POST /me/recents': () => NOTHING,
   'POST /me/model-recents': () => NOTHING,
@@ -436,6 +429,7 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'POST /skills/{id}/draft/duplicate': () => kinds('skills', 'everything', 'names', 'trace'),
   'POST /environments/{id}/duplicate': () => [...kinds('environments', 'start-options', 'thread-binding-options', 'job', 'everything', 'names', 'trace'), TREES],
   'POST /chats/{id}/duplicate': () => [...kinds('chats', 'everything', 'names', 'trace'), TREES],
+  'POST /chats/{id}/duplicate/preview': () => NOTHING,
 
   // -- notifications and the ways a person is told
   'POST /notifications/read': () => inbox(),
@@ -655,7 +649,7 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'POST /nodes/{id}/documents': (p) => [...ones(p('id'), 'documents', 'node'), ...kinds('readme', 'exports'), TREES],
   'POST /nodes/{id}/documents/copy': (p) => [...ones(p('id'), 'documents', 'node'), TREES],
   'POST /nodes/{id}/documents/import': (p) => [...ones(p('id'), 'documents', 'node'), TREES],
-  'PATCH /documents/{id}': (p) => [...doc(p('id')), ...kinds('names', 'recents', 'node', 'user-shares', 'shortcuts', 'favorites'), TREES],
+  'PATCH /documents/{id}': (p) => [...doc(p('id')), ...kinds('names', 'recents', 'node', 'user-shares'), TREES],
   'PUT /documents/{id}/links': (p) => [one(p('id'), 'document-links')],
   'PUT /documents/{id}/summary-options': (p) => [
     one(p('id'), 'document-summary-options'),
@@ -664,10 +658,10 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'POST /summaries/{kind}/{id}/refresh': (p) => [
     { ...one(p('id'), 'resource-summary'), at: { index: 2, value: p('kind') } },
   ],
-  'DELETE /documents/{id}': (p) => [gone(p('id'), 'document'), gone(p('id'), 'document-versions'), ...kinds('documents', 'readme', 'node', 'names', 'trace-deleted', 'trace', 'user-shares', 'shortcuts', 'favorites'), TREES],
-  'POST /documents/{id}/restore': (p) => [...doc(p('id')), ...kinds('node', 'trace-deleted', 'deleted-inspection', 'trace', 'user-shares', 'shortcuts', 'favorites'), TREES],
+  'DELETE /documents/{id}': (p) => [gone(p('id'), 'document'), gone(p('id'), 'document-versions'), ...kinds('documents', 'readme', 'node', 'names', 'trace-deleted', 'trace', 'user-shares'), TREES],
+  'POST /documents/{id}/restore': (p) => [...doc(p('id')), ...kinds('node', 'trace-deleted', 'deleted-inspection', 'trace', 'user-shares'), TREES],
   'POST /documents/{id}/move/preview': () => NOTHING,
-  'POST /documents/{id}/move': (p) => [...doc(p('id')), ...access('documents', p('id')), ...kinds('node', 'shortcuts', 'favorites'), TREES],
+  'POST /documents/{id}/move': (p) => [...doc(p('id')), ...access('documents', p('id')), ...kinds('node'), TREES],
   // A batch of what is written is answered in the document's own feed, which keeps its blocks; nothing else reads them
   // while it is written, and a batch goes every few hundred milliseconds.
   'POST /documents/{id}/ops': () => NOTHING,

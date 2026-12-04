@@ -24,31 +24,6 @@ import { observedRetryDelay, requestReader } from '@/lib/readAttempts';
 /** How long an answer nobody shows is kept: long enough to come back to a screen and find it there. */
 const KEPT_FOR_MS = 5 * 60_000;
 
-/** The marker that every thread read's key carries (`realtime/threadScope.ts`), before its read lifetime and epoch. */
-const THREAD_READ = 'continuation-read';
-
-/** What a thread read's key names apart from its read lifetime, epoch and projection: the thing, its window and the
- *  selected version (a first, unopened read follows the active one). `null` for a key that is not a thread read's. */
-export function threadReadIdentity(key: QueryKey): string | null {
-  const at = key.indexOf(THREAD_READ);
-  if (at < 0) return null;
-  const selection = key[at + 1] === 'unopened-active' ? null : key[at + 3] ?? null;
-  return JSON.stringify([key.slice(0, at), selection]);
-}
-
-/**
- * A thread is read again under a new epoch after a reload, a reconnect or a changed history, which gives each of its
- * reads (outline, summary, messages, turns…) a new key. Until the new key answers, a view keeps showing what the same
- * read of the same thing showed, as placeholder data, and then swaps in the new answer. An answer that was retired from
- * the cache (another person, a reset of authority) is never carried over.
- */
-function keptThreadRead(cache: QueryClient, key: QueryKey) {
-  const identity = threadReadIdentity(key);
-  return (previous: unknown, previousQuery?: { queryHash: string; queryKey: QueryKey }): unknown =>
-    previousQuery !== undefined && identity !== null && cache.getQueryCache().get(previousQuery.queryHash) === previousQuery
-      && threadReadIdentity(previousQuery.queryKey) === identity ? previous : undefined;
-}
-
 /** A passing inspection may become kept while its one detail read finishes into the same cache. */
 export interface ReadOptions {
   keepReading?: boolean;
@@ -79,9 +54,6 @@ export class LiveQueryClient extends QueryClient {
     const supplied = startingRead(defaults.queryKey);
     if (supplied !== undefined) defaults = { ...defaults, ...supplied };
     else if (defaults.staleTime === undefined) defaults = { ...defaults, staleTime: () => readFreshness(options.queryKey) };
-    if (defaults.placeholderData === undefined && threadReadIdentity(defaults.queryKey) !== null) {
-      defaults = { ...defaults, placeholderData: keptThreadRead(this, defaults.queryKey) as typeof defaults.placeholderData };
-    }
     const read = defaults.queryFn;
     if (typeof read !== 'function') return defaults;
     const hash = defaults.queryHash;

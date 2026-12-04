@@ -71,7 +71,8 @@ function Connections({ environment, compact = false, threadId }: { environment: 
   const facts = current.isError ? undefined : current.data?.pages.at(-1);
   const manage = holds(environment.access, 'environment.manage') && environment.status === 'running';
   return <section aria-label={t('mcpServers.title')} className={compact ? 'flex flex-col gap-3 border-b border-border px-3 py-3' : 'flex flex-col gap-4'}>
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><h3 className={compact ? 'text-xs font-medium text-text-muted' : 'font-medium'}>{t('resourceDetails.layout.mcpConnections')}</h3></div>
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><h3 className={compact ? 'text-xs font-medium text-text-muted' : 'font-medium'}>{t('resourceDetails.layout.mcpConnections')}</h3>
+      {facts !== undefined && <span className="text-sm text-text-muted">{t(`mcpWords.applies.${facts.applies}`)}</span>}</div>
     {facts !== undefined && (facts.found.length > 0 || (facts.connections?.length ?? 0) > 0) && environment.name !== undefined && environment.machine !== null && environment.machine !== undefined && <CompleteImports threadId={threadId} environment={{ id: environment.id, name: environment.name }} machine={environment.machine} />}
     {facts !== undefined && (facts.found.length > 0 || (facts.connections?.length ?? 0) > 0) &&
       <FoundMcp key={JSON.stringify([environment.id, threadId])} environment={environment} machineId={environment.machine?.id} threadId={threadId} />}

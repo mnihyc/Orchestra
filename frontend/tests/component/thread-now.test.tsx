@@ -23,7 +23,7 @@ import { i18n, setLocale } from '@/i18n';
 import { formatSpan } from '@/lib/time';
 import { flushDeltas, threadViewOf, threadWriter } from '@/realtime/stores/thread';
 import { defaultThreadRead } from '@/realtime/threadScope';
-import { ALLOW_DENY, agentMessage, approvalItem, command, harnessApproval, reasoning, threadInput, toolCall, turn } from '../doubles/thread-rows';
+import { ALLOW_DENY, agentMessage, approvalItem, command, harnessApproval, reasoning, turn } from '../doubles/thread-rows';
 import { me, userRef } from '../doubles/fixtures';
 import { snapshot } from '../unit/continuation-fixtures';
 import { executionDisplay } from '../doubles/thread-display';
@@ -187,27 +187,6 @@ it.each([
   expect(view.container.querySelector('[data-status-line]')).toHaveTextContent(formatSpan(expected, { locale: 'en', timeZone: 'UTC' }));
 });
 
-it('keeps one clock across the steps of a start, also once its turn exists, and counts afresh for the next message', () => {
-  vi.useFakeTimers(); vi.setSystemTime(Date.parse('2026-10-01T10:05:00.000Z'));
-  const source = snapshot(null); const id = source.thread.id; ids.push(id);
-  const asked = { ...threadInput('asked', 'Start two sub-agents', { author: ADA, position: '1', state: 'delivering' }), created_at: '2026-10-01T10:03:00.000Z' };
-  const thread = { ...source.thread, display: executionDisplay('starting'), state: 'starting', starting_step: 'files', starting_since: '2026-10-01T10:03:30.000Z',
-    current_turn_id: null, updated_at: '2026-10-01T10:04:00.000Z' } as Thread;
-  threadWriter.reset(id, { ...source, thread, turns: [], items: [], inputs: [asked] }, false);
-  const view = show(<StatusLine threadId={id} />);
-  const clock = () => view.container.querySelector('[data-status-item="waited"]');
-  expect(clock()).toHaveTextContent(formatSpan(90_000, { locale: 'en', timeZone: 'UTC' }));
-  // The next step says only when it began itself; the clock goes on from the first.
-  const starting = { ...turn('start-turn', { state: 'starting', ordinal: 1, inputId: 'asked' }), thread_id: id, started_at: null };
-  act(() => threadWriter.apply(id, { thread: { ...thread, starting_step: 'session', starting_since: '2026-10-01T10:04:50.000Z', current_turn_id: starting.id, seq: thread.seq + 1 }, turns: [starting] }));
-  expect(clock()).toHaveTextContent(formatSpan(90_000, { locale: 'en', timeZone: 'UTC' }));
-  // Another message's start is another clock.
-  const next = { ...threadInput('next', 'Then the tests', { author: ADA, position: '2', state: 'delivering' }), created_at: '2026-10-01T10:04:55.000Z' };
-  act(() => threadWriter.apply(id, { thread: { ...thread, starting_step: 'files', starting_since: '2026-10-01T10:04:58.000Z', current_turn_id: null, seq: thread.seq + 2 },
-    inputs: [{ ...asked, state: 'delivered', seq_updated: 1 }, next] }));
-  expect(clock()).toHaveTextContent(formatSpan(2_000, { locale: 'en', timeZone: 'UTC' }));
-});
-
 it.each(['en', 'zh-CN'] as const)('keeps the start command, what holds it up and its step clock together in the dock in %s', async (locale) => {
   await setLocale(locale);
   vi.useFakeTimers(); vi.setSystemTime(Date.parse('2026-10-01T10:05:00.000Z'));
@@ -220,44 +199,6 @@ it.each(['en', 'zh-CN'] as const)('keeps the start command, what holds it up and
   expect(line()).toHaveTextContent(i18n.t('thread.starting.behind', { what: i18n.t('thread.starting.work.fsMkdir'), other: i18n.t('thread.starting.other.fsRecord') }));
   expect(view.container.querySelector('[data-status-item="waited"]')).toHaveTextContent(/1\D+30/);
   expect(screen.getAllByRole('status')).toHaveLength(1);
-});
-
-it.each(['en', 'zh-CN'] as const)('says how many sub-agents work when several were started together, and the one by its name when it works alone, in %s', async (locale) => {
-  await setLocale(locale);
-  const child = (id: string, name: string, status: 'in_progress' | 'completed') => (turnId: string) => toolCall(id, { kind: 'subagent', child_stream: `sub:${id}`, name, role: 'Explore', prompt: null,
-    state: status === 'in_progress' ? 'running' : 'completed' }, { turn: turnId, title: name, status });
-  const { id } = running((turnId) => [child('one', 'Find the login flow', 'in_progress')(turnId), child('two', 'Find the tests', 'in_progress')(turnId)]);
-  show(<StatusLine threadId={id} />);
-  expect(line()).toHaveTextContent(i18n.t('thread.now.subagents', { count: 2 }));
-  act(() => threadWriter.apply(id, { items: [{ ...child('one', 'Find the login flow', 'completed')('now-turn'), seq_updated: 50 }] }));
-  expect(line()).toHaveTextContent(i18n.t('timeline.step.subagent', { name: 'Find the tests' }));
-});
-
-it.each(['en', 'zh-CN'] as const)('keeps a clock on a step of a start once its turn exists and says when the step has made no progress for the silence setting, in %s', async (locale) => {
-  // The words follow the language and the clock the person's own format, as on a page where both are theirs.
-  await setLocale(locale); useAppearance.setState({ locale });
-  vi.useFakeTimers(); vi.setSystemTime(Date.parse('2026-10-01T10:05:00.000Z'));
-  const source = snapshot(null), id = source.thread.id; ids.push(id);
-  const current = { ...turn('credential-turn', { state: 'starting', ordinal: 2, inputId: 'later-input' }), thread_id: id, started_at: null };
-  const thread: Thread = { ...source.thread, display: executionDisplay('starting'), state: 'starting', starting_step: 'credential',
-    starting_since: '2026-10-01T10:04:30.000Z', current_turn_id: current.id, updated_at: '2026-10-01T10:04:30.000Z' };
-  threadWriter.reset(id, { ...source, thread, turns: [current], items: [] }, false);
-  const cache = new QueryClient();
-  cache.setQueryData(threadScreenFactsQuery(id).queryKey, { silent_after_secs: SILENT_AFTER_MS / 1_000, plan_answered_by: 'writers' });
-  const view = show(<QueryClientProvider client={cache}><StatusLine threadId={id} /></QueryClientProvider>);
-  const step = i18n.t('thread.starting.credential', { provider: thread.binding?.provider.name ?? '' });
-  const stalled = i18n.t('timeline.status.startSilent', { step });
-  const waited = () => view.container.querySelector('[data-status-item="waited"]');
-  expect(line()).toHaveTextContent(step);
-  expect(line()).not.toHaveTextContent(stalled);
-  expect(waited()).toHaveTextContent(formatSpan(30_000, { locale, timeZone: 'UTC' }));
-  // The step stands for longer than the silence setting: the line says so, beside the one clock that goes on.
-  vi.setSystemTime(Date.parse('2026-10-01T10:06:35.000Z'));
-  await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
-  expect(line()).toHaveTextContent(stalled);
-  expect(waited()).toHaveTextContent(formatSpan(126_000, { locale, timeZone: 'UTC' }));
-  expect(screen.getAllByRole('status')).toHaveLength(1);
-  cache.clear();
 });
 
 it('does not call it silence while a tool runs', async () => {

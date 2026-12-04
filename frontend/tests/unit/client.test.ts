@@ -54,36 +54,15 @@ it('uses cookie discovery for the addressed thread even when this client holds a
 });
 
 function htmlStart(fetch: (request: Request) => Promise<Response>, address = '/thread/one'): HtmlReads {
-  const window: { __orchStartupReads?: HtmlReads; fetch: (path: string, options?: RequestInit) => Promise<Response>; location: URL; document: { querySelectorAll: () => never[] }; AbortController: typeof AbortController; Intl: typeof Intl; Date: typeof Date; TextDecoder: typeof TextDecoder } = {
+  const window: { __orchStartupReads?: HtmlReads; fetch: (path: string, options?: RequestInit) => Promise<Response>; location: URL; document: { querySelectorAll: () => never[] }; AbortController: typeof AbortController; Intl: typeof Intl; Date: typeof Date } = {
     fetch: (path, options) => fetch(new Request(new URL(path, BASE), options)), location: new URL(address, BASE),
-    document: { querySelectorAll: () => [] }, AbortController, Intl, Date, TextDecoder,
+    document: { querySelectorAll: () => [] }, AbortController, Intl, Date,
   };
   const script = readFileSync(resolve(process.cwd(), 'src/shell/startup.inline.js'), 'utf8');
   runInNewContext(`${script}(window,{common:[],pages:[]});`, { window, URL, Request, Response, Headers, AbortController, Promise, Date, Intl });
   if (window.__orchStartupReads === undefined) throw new Error('The HTML must own its early reads.');
   return window.__orchStartupReads;
 }
-
-/** A page's opening as the server streams it (POST /auth/session/open): the session's line now, each later line when given. */
-function streamedOpening(session: unknown, headers: Record<string, string> = {}) {
-  let push!: (line: unknown) => void, end!: () => void;
-  const body = new ReadableStream<Uint8Array>({ start(controller) {
-    push = (line) => { controller.enqueue(new TextEncoder().encode(`${JSON.stringify(line)}\n`)); };
-    end = () => { controller.close(); };
-  } });
-  push({ session });
-  return { response: new Response(body, { headers: { 'Content-Type': 'application/x-ndjson', ...headers } }), push, end };
-}
-
-/** A page's whole opening at once. */
-function opened(session: unknown, ...lines: unknown[]): Response {
-  const answer = streamedOpening(session);
-  for (const line of lines) answer.push(line);
-  answer.end();
-  return answer.response;
-}
-
-const isOpening = (request: Request) => new URL(request.url).pathname.endsWith('/auth/session/open');
 
 it('restores the reader and supplies the native thread opening through one document request', async () => {
   const id = '01000000-0000-7000-8000-000000000001';
@@ -105,13 +84,9 @@ it('adopts the HTML session and bootstrap without another exchange or a false cl
   vi.useFakeTimers(); vi.setSystemTime(0);
   const earlyGrant = grant('synthetic-html-token');
   const first = { person: me, state: { fromHtml: true } };
-  const early = server(() => {
-    const answer = streamedOpening(earlyGrant, { Date: new Date().toUTCString() });
-    answer.push({ read: 0, status: 'ready', data: first }); answer.end();
-    return answer.response;
-  });
+  const early = server((request) => request.url.endsWith('/auth/session') ? json(200, earlyGrant, { Date: new Date().toUTCString() }) : json(200, first, { Date: new Date().toUTCString() }));
   const startupReads = htmlStart(early.fetch);
-  await vi.waitFor(() => expect(early.paths()).toEqual(['POST /auth/session/open']));
+  await vi.waitFor(() => expect(early.paths()).toEqual(['POST /auth/session', 'GET /me/bootstrap']));
   const fresh = { person: me, state: { fromExplicitRead: true } };
   const ordinary = server((request) => request.url.endsWith('/auth/session') ? json(200, grant('synthetic-unexpected-token')) : json(200, fresh));
   const clock = createServerClock(), observe = vi.spyOn(clock, 'observe');
@@ -131,19 +106,18 @@ it('adopts the HTML session and bootstrap without another exchange or a false cl
 it('shows the addressed storage totals from one authorized read while the shell answer is still pending', async () => {
   const admin = { ...grant('synthetic-storage'), user: { ...me, is_system_admin: true } };
   const totals = { blob_count: 817 };
-  let finishBootstrap!: (shell: unknown) => void;
+  let finishBootstrap!: (response: Response) => void;
   const early = server((request) => {
-    if (!isOpening(request)) return json(200, totals);
-    const answer = streamedOpening(admin);
-    finishBootstrap = (shell) => { answer.push({ read: 0, status: 'ready', data: shell }); answer.end(); };
-    return answer.response;
+    if (request.url.endsWith('/auth/session')) return json(200, admin);
+    if (request.url.endsWith('/me/bootstrap')) return new Promise<Response>((resolve) => { finishBootstrap = resolve; });
+    return json(200, totals);
   });
   const ordinary = server(() => json(200, { blob_count: 900 }));
   const client = createApiClient({ baseUrl: BASE, fetch: ordinary.fetch, startupReads: htmlStart(early.fetch, '/admin/storage') });
   await client.restore();
   await vi.waitFor(() => expect(early.paths()).toContain('GET /admin/storage'));
   expect(await ok(client.api.GET('/admin/storage'))).toEqual(totals);
-  finishBootstrap({ initial: true });
+  finishBootstrap(json(200, { initial: true }));
   expect(await ok(client.api.GET('/me/bootstrap'))).toEqual({ initial: true });
   expect(ordinary.paths()).toEqual([]);
   expect(early.seen.find((req) => req.url.endsWith('/admin/storage'))?.headers.get('authorization')).toBe('Bearer synthetic-storage');
@@ -153,7 +127,7 @@ it('shows the addressed storage totals from one authorized read while the shell 
 
 it('drops an unclaimed storage opening when the same person changes authority', async () => {
   const admin = { ...grant('synthetic-storage'), user: { ...me, is_system_admin: true } };
-  const early = server((request) => isOpening(request) ? opened(admin, { read: 0, status: 'ready', data: {} }) : json(200, { blob_count: 817 }));
+  const early = server((request) => request.url.endsWith('/auth/session') ? json(200, admin) : json(200, { blob_count: 817 }));
   const ordinary = server(() => problem(403, 'authz.denied'));
   const client = createApiClient({ baseUrl: BASE, fetch: ordinary.fetch, startupReads: htmlStart(early.fetch, '/admin/storage/') });
   await client.restore();
@@ -165,7 +139,7 @@ it('drops an unclaimed storage opening when the same person changes authority', 
 
 it('leaves the storage read behind when navigating away and still adopts the original shell answer', async () => {
   const admin = { ...grant('synthetic-storage'), user: { ...me, is_system_admin: true } };
-  const early = server((request) => isOpening(request) ? opened(admin, { read: 0, status: 'ready', data: { initial: true } }) : json(200, { initial: true }));
+  const early = server((request) => request.url.endsWith('/auth/session') ? json(200, admin) : json(200, { initial: true }));
   const ordinary = server(() => json(200, { blob_count: 901 }));
   const opening = htmlStart(early.fetch, '/admin/storage');
   const client = createApiClient({ baseUrl: BASE, fetch: ordinary.fetch, startupReads: opening });
@@ -180,20 +154,17 @@ it('leaves the storage read behind when navigating away and still adopts the ori
 
 it('drops HTML replies when an explicit replacement arrives even for the same person', async () => {
   vi.useFakeTimers();
-  let finish!: (shell: unknown) => void;
-  const early = server(() => {
-    const answer = streamedOpening(grant('synthetic-html-old'));
-    finish = (shell) => { answer.push({ read: 0, status: 'ready', data: shell }); answer.end(); };
-    return answer.response;
-  });
+  let finish!: (response: Response) => void;
+  const early = server((request) => request.url.endsWith('/auth/session') ? json(200, grant('synthetic-html-old')) : new Promise((done) => { finish = done; }));
   const startupReads = htmlStart(early.fetch);
-  await vi.waitFor(() => expect(early.seen).toHaveLength(1));
+  await vi.waitFor(() => expect(early.seen).toHaveLength(2));
   const ordinary = server(() => json(200, { person: me, state: { current: true } }));
   const options = { baseUrl: BASE, fetch: ordinary.fetch, startupReads };
   const client = createApiClient(options);
   client.adopt(grant('synthetic-explicit-replacement'));
-  finish({ person: me, state: { formerPrivateChoice: true } });
+  finish(json(200, { person: me, state: { formerPrivateChoice: true } }));
   expect(await ok(client.api.GET('/me/bootstrap'))).toEqual({ person: me, state: { current: true } });
+  expect(early.seen[1]?.signal.aborted).toBe(true);
   expect(ordinary.seen[0]?.headers.get('Authorization')).toBe('Bearer synthetic-explicit-replacement');
 });
 
@@ -205,7 +176,7 @@ it('keeps a refused HTML session factual and sends no bootstrap or automatic rep
   const options = { baseUrl: BASE, fetch: ordinary.fetch, startupReads };
   const client = createApiClient(options);
   await expect(client.restore()).rejects.toMatchObject({ status: 503 });
-  expect(early.paths()).toEqual(['POST /auth/session/open']);
+  expect(early.paths()).toEqual(['POST /auth/session']);
   expect(ordinary.paths()).toEqual([]);
   await expect(client.restore()).resolves.toBe(true);
   expect(ordinary.paths()).toEqual(['POST /auth/session']);

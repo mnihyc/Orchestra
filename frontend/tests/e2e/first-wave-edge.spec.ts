@@ -1,6 +1,5 @@
 /** The shipped edge's TLS negotiation and HTML policy with isolated synthetic certificates. */
 import { expect, test } from '@playwright/test';
-import { openingTimings } from './opening-timing.ts';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
@@ -9,7 +8,6 @@ import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { TLSSocket } from 'node:tls';
 import { promisify } from 'node:util';
-import { meta } from '../doubles/fixtures.ts';
 import { SETTINGS_REGISTRY } from '../../src/generated/settings-registry.ts';
 
 const execute = promisify(execFile);
@@ -73,37 +71,15 @@ test('the stock HTTPS edge negotiates h2 and authorizes each document’s own in
   await mkdir(generation, { recursive: true });
   const certificate = resolve(generation, 'chain.pem');
   await execute('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=orch.test',
-    '-addext', 'subjectAltName=DNS:orch.test,DNS:api,IP:127.0.0.1', '-keyout', resolve(generation, 'key.pem'), '-out', certificate]);
+    '-addext', 'subjectAltName=DNS:orch.test,IP:127.0.0.1', '-keyout', resolve(generation, 'key.pem'), '-out', certificate]);
   await symlink('generation', resolve(directory, 'current'));
   const policyFile = resolve(directory, 'transport.include');
   await writeFile(policyFile, transport());
-  // The native fixture accepts only anonymous reads. Use the shipped edge in front of it.
-  const anonymous = meta({ name: 'Research & Tools </template>', may_create_org: false });
-  const native = `server {
-    listen 127.0.0.1:8443 ssl;
-    ssl_certificate /etc/orch/frontend-tls/current/chain.pem;
-    ssl_certificate_key /etc/orch/frontend-tls/current/key.pem;
-    location = /api/v1/auth/session {
-      default_type application/json;
-      return 200 'null';
-    }
-    location = /api/v1/meta {
-      if ($http_authorization) { return 403; }
-      if ($http_cookie) { return 403; }
-      default_type application/json;
-      return 200 '${JSON.stringify(anonymous)}';
-    }
-  }`;
-  const config = await readFile(resolve(deploy, 'nginx.conf'), 'utf8');
-  const fixtureConfig = resolve(directory, 'edge.conf');
-  await writeFile(fixtureConfig, config.replace('upstream orch_api {', native + '\n    upstream orch_api {')
-    .replace('server api:8443 resolve;', 'server 127.0.0.1:8443;'));
   const port = await availablePort();
   const { stdout } = await execute('docker', ['run', '--detach', '--name', `orch-edge-${randomUUID()}`,
     '--publish', `127.0.0.1:${port}:443/tcp`, '--publish', `127.0.0.1:${port}:443/udp`, '--env', 'ORCH_FRONTEND_HTTPS_BIND=127.0.0.1:443',
-    '--volume', `${fixtureConfig}:/etc/nginx/nginx.conf:ro`,
+    '--volume', `${resolve(deploy, 'nginx.conf')}:/etc/nginx/nginx.conf:ro`,
     '--volume', `${resolve(deploy, 'frontend.sh')}:/etc/orch/frontend.sh:ro`,
-    '--volume', `${resolve(deploy, 'frontend-csp.sh')}:/etc/orch/frontend-csp.sh:ro`,
     '--volume', `${resolve(process.cwd(), 'dist')}:/usr/share/nginx/html:ro`,
     '--volume', `${directory}:/etc/orch/frontend-tls:ro`,
     '--volume', `${certificate}:/etc/orch/secrets/orch_ca_cert.pem:ro`,
@@ -134,44 +110,6 @@ test('the stock HTTPS edge negotiates h2 and authorizes each document’s own in
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     try {
       const page = await context.newPage();
-      const login = await context.request.get(`https://127.0.0.1:${port}/login`, {
-        headers: { authorization: 'Bearer fixture', cookie: 'session=fixture' },
-      });
-      expect(login.status()).toBe(200);
-      const supplied = await page.evaluate((html) => {
-        const template = new DOMParser().parseFromString(html, 'text/html').querySelector<HTMLTemplateElement>('template[data-orch-login-meta]');
-        return JSON.parse(template?.content.textContent ?? 'null') as unknown;
-      }, await login.text());
-      expect(supplied).toEqual(anonymous);
-      const cold = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'en-US' });
-      try {
-        const signIn = await cold.newPage();
-        const cdp = await cold.newCDPSession(signIn);
-        await cdp.send('Network.enable');
-        await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 200, downloadThroughput: -1, uploadThroughput: -1 });
-        const reads: string[] = [];
-        signIn.on('request', (request) => { reads.push(new URL(request.url()).pathname); });
-        await signIn.goto(`https://127.0.0.1:${port}/login`, { waitUntil: 'commit' });
-        const draw = await signIn.waitForFunction(() => {
-          const user = document.querySelector<HTMLInputElement>('input[autocomplete=username]');
-          const password = document.querySelector<HTMLInputElement>('input[autocomplete=current-password]');
-          if (!user?.getBoundingClientRect().height || user.disabled || !password?.getBoundingClientRect().height || password.disabled) return false;
-          return performance.now();
-        });
-        const elapsed = await draw.jsonValue();
-        process.stdout.write(`Cold sign-in form at 200 ms: ${String(elapsed)} ms\n`);
-        const words = await signIn.evaluate(() => [...document.querySelectorAll<HTMLLinkElement>('link[rel=preload][as=fetch][href*="/assets/words/"]')]
-          .map((link) => link.href));
-        expect(words.length).toBeGreaterThan(0);
-        for (const file of words) {
-          const url = new URL(file);
-          expect(url.origin).toBe(new URL(signIn.url()).origin);
-          expect(url.pathname).toMatch(/^\/assets\/words\/en-[a-f0-9]+\.json$/);
-          expect(reads.filter((path) => path === url.pathname)).toHaveLength(1);
-        }
-        expect(reads).not.toContain('/api/v1/meta');
-        expect(elapsed, await openingTimings(signIn)).toBeLessThanOrEqual(1000);
-      } finally { await cold.close(); }
       const fontRefusals: string[] = [];
       page.on('console', (message) => { if (message.type() === 'error' && /font-src|refused.*font/i.test(message.text())) fontRefusals.push(message.text()); });
       await page.goto(`https://127.0.0.1:${port}/`);

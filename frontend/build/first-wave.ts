@@ -229,7 +229,7 @@ export function firstWavePlugin(): Plugin {
 }
 
 /** Pin a public copy of the finished document to this release of the browser worker. */
-export function threadShellWorkerPlugin(loginWordParts: () => readonly string[]): Plugin {
+export function threadShellWorkerPlugin(): Plugin {
   let root = process.cwd();
   return {
     name: 'cached-thread-document',
@@ -241,13 +241,7 @@ export function threadShellWorkerPlugin(loginWordParts: () => readonly string[])
       handler(_options, bundle) {
         const document = bundle['index.html'];
         if (document?.type !== 'asset') this.error('The finished application document is missing.');
-        const html = typeof document.source === 'string' ? document.source : Buffer.from(document.source).toString('utf8');
-        // Only the sign-in document asks the edge for the public installation policy.
-        const policy = '<template data-orch-login-meta><!--# include virtual="/internal/login-meta" set="login_meta" --><!--# echo var="login_meta" encoding="entity" --></template>';
-        const starter = /<script\b[^>]*\bdata-orch-startup\b[^>]*>/;
-        const words = `<meta name="orch-login-words" content="${loginWordParts().join(' ')}">`;
-        this.emitFile({ type: 'asset', fileName: 'login.html', source: html.replace(starter, (tag) => words + policy + tag) });
-        const source = JSON.stringify(html);
+        const source = JSON.stringify(typeof document.source === 'string' ? document.source : Buffer.from(document.source).toString('utf8'));
         const digest = createHash('sha256').update(source).digest();
         const fileName = `assets/thread-shell-${digest.toString('hex')}.json`;
         this.emitFile({ type: 'asset', fileName, source });

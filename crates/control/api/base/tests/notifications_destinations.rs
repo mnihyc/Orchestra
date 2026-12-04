@@ -313,12 +313,12 @@ async fn a_destination_is_checked_against_its_notifier_and_the_list_of_private_h
         .await
         .problem();
     assert_eq!(refused.code, ErrorCode::RequestInvalid);
-    // The fault names the field that gave the address and says in plain words why it is refused; the
-    // setting that would allow it stays out of a public problem.
-    assert_eq!(paths(&refused), ["config.url"], "{refused:?}");
+    // The fault places the address; its explanation names a setting, which a public problem keeps
+    // to the catalogue's sentence.
+    assert_eq!(paths(&refused), ["config"], "{refused:?}");
     assert_eq!(
         refused.extra["errors"][0]["message"],
-        "is a private address, which only the system's own channels reach unless a system administrator allows it"
+        orch_api_contract::messages::for_code(ErrorCode::RequestInvalid)
     );
     p.o.world
         .set("outbound.allowed_private_hosts", json!(["127.0.0.1"]))

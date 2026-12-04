@@ -1068,7 +1068,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "map_stricter",
+    "merge": "map",
     "default": {},
     "example": {
       "optional.tools": false
@@ -2533,8 +2533,8 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
         "type": "string",
         "enum": [
           "allow",
-          "require",
-          "forbid"
+          "forbid",
+          "require"
         ]
       }
     },
@@ -2545,7 +2545,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "map_stricter",
+    "merge": "map",
     "default": {},
     "example": {
       "*": "forbid",
@@ -5339,7 +5339,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "any",
+    "merge": "replace",
     "default": true,
     "example": true,
     "text_key": "day100.builtin.terminal.record",
@@ -8650,7 +8650,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "map_stricter",
+    "merge": "map",
     "default": null,
     "example": {
       "kvm": {
@@ -8751,6 +8751,28 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "default": true,
     "example": true,
     "text_key": "day100.builtin.sharing.allow_holders",
+    "keywords": []
+  },
+  {
+    "key": "sharing.on_link",
+    "title": "Share viewing on send",
+    "description": "The default viewing-share choice for links sent here. A person can switch this off for themselves.",
+    "group": "collaboration",
+    "schema": {
+      "type": "boolean"
+    },
+    "class": "policy",
+    "scopes": [
+      "system",
+      "org",
+      "project",
+      "topic",
+      "thread"
+    ],
+    "merge": "replace",
+    "default": true,
+    "example": true,
+    "text_key": "day100.builtin.sharing.on_link",
     "keywords": []
   },
   {
@@ -10633,54 +10655,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "keywords": [],
     "display": {
       "unit": "days",
-      "zero": null
-    }
-  },
-  {
-    "key": "retention.deleted_keep_days",
-    "title": "Deleted items kept",
-    "description": "For how many days what was deleted can be brought back before it is removed for good; 0 removes it at the next purge.",
-    "group": "retention",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "days"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 30,
-    "example": 7,
-    "text_key": "day100.builtin.retention.deleted_keep_days",
-    "keywords": [],
-    "display": {
-      "unit": "days",
-      "zero": null
-    }
-  },
-  {
-    "key": "retention.blob_grace_hours",
-    "title": "Unreferenced files kept",
-    "description": "For how many hours stored file content that nothing names any more is kept before it is removed; a blob copy of a backup must be complete within this time of its dump.",
-    "group": "retention",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "hours"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 24,
-    "example": 48,
-    "text_key": "day100.builtin.retention.blob_grace_hours",
-    "keywords": [],
-    "display": {
-      "unit": "hours",
       "zero": null
     }
   },

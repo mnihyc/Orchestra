@@ -1075,15 +1075,7 @@ impl Engine {
     }
 
     /// Repeats a failed discovery only after fresh facts, which can announce a repaired installation.
-    pub fn discover_descriptors_after_facts(
-        &self,
-        machine: Id,
-        retry: bool,
-    ) -> futures::future::BoxFuture<'_, Result<(), EngineError>> {
-        Box::pin(self.discover_reported_descriptors(machine, retry))
-    }
-
-    async fn discover_reported_descriptors(
+    pub async fn discover_descriptors_after_facts(
         &self,
         machine: Id,
         retry: bool,

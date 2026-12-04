@@ -233,11 +233,14 @@ impl Dir {
         Ok(file)
     }
 
-    /// Opens an existing regular temporary file for resuming, relative to this original handle and
-    /// without following a link.
+    /// Opens an existing regular temporary file for resuming, without following a link.
     pub fn open_update(&self, name: &OsStr) -> io::Result<File> {
         plain(name)?;
-        let file = native::open_update(&self.file, name)?;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.path.join(name))?;
         if !file.metadata()?.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -573,51 +576,6 @@ mod directory_identity_cases {
         if relocated {
             assert!(!root.join("nested/child").exists());
         }
-    }
-
-    #[test]
-    fn resuming_a_file_opens_the_original_directorys_file_and_never_creates_one() {
-        let scratch = tempfile::tempdir().unwrap();
-        let root = scratch.path().join("root");
-        std::fs::create_dir(&root).unwrap();
-        let directory = Dir::open_path(&root).unwrap();
-        assert_eq!(
-            directory
-                .open_update(OsStr::new("partial"))
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::NotFound
-        );
-        assert!(!root.join("partial").exists());
-        directory
-            .create_new(OsStr::new("partial"), MODE_WRITABLE)
-            .unwrap()
-            .write_all(b"first ")
-            .unwrap();
-        let moved = scratch.path().join("moved");
-        let relocated = std::fs::rename(&root, &moved).is_ok();
-        if relocated {
-            std::fs::create_dir(&root).unwrap();
-            std::fs::write(root.join("partial"), b"replacement").unwrap();
-        }
-        let mut resumed = directory.open_update(OsStr::new("partial")).unwrap();
-        let mut bytes = Vec::new();
-        resumed.read_to_end(&mut bytes).unwrap();
-        assert_eq!(bytes, b"first ");
-        resumed.write_all(b"second").unwrap();
-        drop(resumed);
-        let actual = if relocated { &moved } else { &root };
-        assert_eq!(
-            std::fs::read(actual.join("partial")).unwrap(),
-            b"first second"
-        );
-        if relocated {
-            assert_eq!(std::fs::read(root.join("partial")).unwrap(), b"replacement");
-        }
-        directory
-            .mkdir(OsStr::new("folder"), MODE_WRITABLE)
-            .unwrap();
-        assert!(directory.open_update(OsStr::new("folder")).is_err());
     }
 
     #[test]

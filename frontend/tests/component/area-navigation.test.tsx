@@ -87,8 +87,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       const nav = screen.getByRole('navigation', { name: i18n.t('views.navigation.title') });
       expect(within(nav).getByRole('button', { name: i18n.t('navigation.projects') })).toBeVisible();
       expect(screen.queryByRole('navigation', { name: label })).not.toBeInTheDocument();
-      // The order of the tree is named once both of its parts have arrived; the remembered org is followed before that.
-      expect(world.tree.mock.calls.some(([id]) => id === remembered.id)).toBe(true);
+      expect(world.tree).toHaveBeenCalledWith(remembered.id,expect.any(String));
       expect(world.tree.mock.calls.every(([id]) => id === remembered.id)).toBe(true);
       view.unmount();
     }
@@ -146,7 +145,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
     expect(nav.querySelector(`[data-section-id="${scope.current}"]`)).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('navigation', { name: i18n.t('views.navigation.title') })).toBeVisible();
-    expect(world.tree.mock.calls.some(([id]) => id === remembered.id)).toBe(true);
+    expect(world.tree).toHaveBeenCalledWith(remembered.id,expect.any(String));
     const draft = screen.getByRole('textbox', { name: 'Retained setting draft' });
     await user.type(draft, 'Unsaved words');
     await user.click(screen.getByRole('button', { name: 'Toggle navigation' }));

@@ -40,6 +40,7 @@ import { SkeletonRows } from '@/ui/Skeleton';
 import { Switch } from '@/ui/Switch';
 import { Input } from '@/ui/Input';
 import { READING_STATE_KEY, useInterfaceReading } from '@/lib/interfaceReading';
+import { linkSharingPreference } from '@/features/sharing/preference';
 import { Select } from '@/ui/Select';
 import { SegmentedControl } from '@/ui/SegmentedControl';
 import { CatchupFacts } from '@/features/settings/CatchupFacts';
@@ -189,6 +190,18 @@ function Reading() {
       </div>
       <Button size="sm" pending={write.isPending} blocked={catchUpInvalid} reason={catchUpInvalid ? t('settings.interface.reading.nonnegative') : undefined} onClick={save}>{t('common.save')}</Button>
     </div>
+    {write.error !== null && <ErrorAlert error={write.error} />}
+  </Section>;
+}
+
+function LinkSharing({ state }: { state: Record<string, unknown> }) {
+  const { t } = useTranslation();
+  const write = useStateKey('timeline');
+  const checked = linkSharingPreference(state);
+  return <Section id="interface-links" title={t('linkSharing.settingsTitle')}>
+    {checked === null ? <span className="text-sm text-text-muted">{t('linkSharing.unavailable')}</span>
+      : <Switch label={t('linkSharing.preference')} checked={checked} disabled={write.isPending}
+        onCheckedChange={(on) => write.mutate((held) => ({ ...(isRecord(held) ? held : {}), share_on_link: on }))} />}
     {write.error !== null && <ErrorAlert error={write.error} />}
   </Section>;
 }
@@ -514,6 +527,7 @@ export function InterfaceSettings() {
             </Section>
           )}
           <Keys />
+          <LinkSharing state={state.data} />
           <OpenLinks />
           <HiddenBars />
           <Reading />

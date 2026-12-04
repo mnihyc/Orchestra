@@ -19,9 +19,7 @@ const AUTO_APPROVAL_KEYS=['threadConfinement.autoNotProven','composer.approvalUn
 const CONFINEMENT_REFUSAL_KEYS=[...APPROVAL_KEYS,...AUTO_APPROVAL_KEYS,'threadConfinement.sandboxUnsupported'] as const;
 const CONFINEMENT_KEYS=[...CONFINEMENT_REFUSAL_KEYS,'agentHistory.removingDetail','agentHistory.sideNeedsImport'] as const;
 const MACHINE_PROGRAM_VERSION = /^Codex on (.+) is ([^;\r\n]+); this agent runs ([^\r\n]+)\. An environment manager can allow it on the environment's page\.$/u;
-export const NATIVE_END_UNCONFIRMED = "native_turn_still_running: the native turn's end is not known; fresh work waits for its actual completion";
-/** The engine's whole sentence when a removal of the environment takes the thread out of it. */
-const ENVIRONMENT_REMOVED = 'Its environment was removed.';
+const NATIVE_END_UNCONFIRMED = "native_turn_still_running: the native turn's end is not known; fresh work waits for its actual completion";
 
 /** A native deleted-provider outcome is distinct from a temporary refusal or a disabled provider. */
 export function isProviderRemoved(thread: Thread): boolean {
@@ -56,13 +54,6 @@ function sourceFailedWords(source: Thread['source'], t: TFunction): string | nul
 }
 
 /** Only known engine explanations are translated; unknown/native error details remain verbatim. */
-/** Why an environment failed, from the server's sentence for a thread it blocks ("the environment failed: <step>: <why>"),
- * without the step the job stopped in (its progress shows the steps) and without a closing stop; null when none is given. */
-export function failedEnvironmentWhy(raw: string): string | null {
-  const why = /^the environment failed: (?:(?:schedule|image|volumes|tools|create|enroll|attach|files|after_up|verify|commit|start|start_enroll|start_attach|start_verify|start_commit): )?(.+)$/su.exec(raw)?.[1]?.trim().replace(/[.。]+$/u, '');
-  return why === undefined || why === '' ? null : why;
-}
-
 export function blockedDetail(raw:string,t:TFunction,source: Thread['source'] = null):string {
   const sourceFailed = sourceFailedWords(source, t);
   if (sourceFailed !== null) return sourceFailed;
@@ -202,15 +193,11 @@ export function waitingWords(thread: Thread | null, t: TFunction): string | null
   }
   if (thread.state === 'blocked' && thread.blocked !== null) {
     if (isAgentHistoryRemoving(thread)) return t('agentHistory.removing');
-    // A held tool access says what the program itself reported, as the line before sending did.
-    const readiness = thread.blocked.sandbox;
-    const raw = readiness===null || readiness===undefined?thread.blocked.detail ?? '':[sandboxWords(readiness,t),readiness.sandbox.reason].filter((part)=>part!==null && part!=='').join(' ');
+    const raw = thread.blocked.sandbox===null || thread.blocked.sandbox===undefined?thread.blocked.detail ?? '':sandboxWords(thread.blocked.sandbox,t);
     const detail = raw === '' ? '' : t('thread.blocked.withDetail', { detail: blockedDetail(raw,t,thread.blocked.reason === 'source_failed' ? thread.source : null) });
     const common = { detail, provider, agent, model: thread.model_display ?? thread.model ?? '', machine: thread.environment?.name ?? '' };
     switch (thread.blocked.reason) {
       case 'unbound':
-        // A removal takes the thread out of its environment and keeps its agent and provider.
-        if (raw === ENVIRONMENT_REMOVED) return t('composer.gone.environmentUnnamed');
         return t('thread.blocked.unbound');
       case 'agent_offline':
         return t('thread.blocked.agent_offline', common);
@@ -239,10 +226,9 @@ export function waitingWords(thread: Thread | null, t: TFunction): string | null
         const key = raw.startsWith('the environment failed: files:') ? 'startRecovery.filesFailed' : thread.environment?.status === 'failed' ? 'startRecovery.failed' : 'startRecovery.unavailable';
         const status = thread.environment?.status;
         const environment = thread.environment?.name ?? t('source.prepare.workspace');
-        const why = key === 'startRecovery.failed' ? failedEnvironmentWhy(raw) : null;
         const reason = key === 'startRecovery.unavailable' && (status === 'offline' || status === 'removed' || status === 'moving' || status === 'recreating')
           ? t('startRecovery.lifecycle', { environment, state: t(`environments.status.${status}`) })
-          : why !== null ? t('startRecovery.failedWhy', { environment, why }) : t(key, { environment });
+          : t(key, { environment });
         return thread.pending_inputs > 0 ? `${reason} ${t('startRecovery.held')}` : reason;
       }
       case 'model_not_set':

@@ -25,9 +25,6 @@ An address can use **API key** or **No credential**; a subscription uses its pro
 Choose the home of the provider, then continue to the machines and sources of data. **Keep the key on** or **Keep the sign-in on** chooses the machine that keeps it. Without a credential, **Connect from** chooses the machine that reaches the model. Its local policy must allow that address. `localhost` means
 that machine, not your browser. **Run the connection on** is a separate choice; both can use
 the same machine or the new container.
-A machine keeps a key or runs a connection only with the **Provider** role; a sign-in also needs **Agent**. A machine
-without it is listed with the role to enable, and **Change roles** beside it changes them there. A directory
-environment runs on its machine: choose that machine.
 Only choose a sign-in program on a machine that offers it.
 A new container carries the programs in its image. An agent that needs a separate program is available after the container reports it installed, or after a hosted unit installs an explicitly declared build. Managed provider containers have no local policy to configure.
 

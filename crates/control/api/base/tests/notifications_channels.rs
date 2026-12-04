@@ -692,12 +692,12 @@ async fn a_host_on_a_private_address_is_refused_for_an_orgs_and_a_persons_channe
     .await
     .problem();
     assert_eq!(refused.code, ErrorCode::RequestInvalid);
-    // The fault names the field that gave the address and says in plain words why it is refused; the
-    // setting that would allow it stays out of a public problem.
-    assert_eq!(paths(&refused), ["config.url"], "{refused:?}");
+    // The fault places the address; its explanation names a setting, which a public problem keeps
+    // to the catalogue's sentence.
+    assert_eq!(paths(&refused), ["config"], "{refused:?}");
     assert_eq!(
         faults(&refused)[0].1,
-        "is a private address, which only the system's own channels reach unless a system administrator allows it"
+        orch_api_contract::messages::for_code(ErrorCode::RequestInvalid)
     );
     assert_eq!(
         make_own(&o, &o.cai, "Mine", &far.url, None)

@@ -17,74 +17,12 @@ use orch_link_contract::{
 };
 use orch_types::{Id, Json};
 
-/// Why a job cannot go on with the unit it was admitted for, in words that say what is so. The job may be the first
-/// to make the unit, so none of them says that an older one changed; what is undone or kept is the undo's to say.
-#[derive(Clone, Copy)]
-enum Gone {
-    /// The job's own record of the unit it may change is not there.
-    Record,
-    /// The runtime was removed.
-    Runtime,
-    /// The environment the runtime belongs to was removed.
-    Environment,
-    /// The provider the runtime belongs to was removed.
-    Provider,
-    /// The runtime belongs to neither.
-    Owner,
-    /// The host it is placed on was removed.
-    Host,
-    /// It was placed on another host after the job began.
-    Moved,
-    /// Its host's machine enrolled again after the job began.
-    Enrolled,
-    /// What the job was to send its host is not what it was admitted for.
-    Mismatch,
-    /// The unit is no longer the one this job makes or starts, and its host has not reported it down.
-    Taken,
-}
-
-impl Gone {
-    fn words(self) -> &'static str {
-        match self {
-            Self::Record => "the record of the unit this work may change is gone",
-            Self::Runtime => "the runtime was removed while this work went on",
-            Self::Environment => "its environment was removed while this work went on",
-            Self::Provider => "its provider was removed while this work went on",
-            Self::Owner => "the runtime belongs to no environment or provider",
-            Self::Host => "its host was removed while this work went on",
-            Self::Moved => "the runtime was placed on another host while this work went on",
-            Self::Enrolled => "its host's machine was enrolled again while this work went on",
-            Self::Mismatch => "what this work was to send its host is not what it was admitted for",
-            Self::Taken => "a newer start, stop or removal of the unit took it over",
-        }
-    }
-
-    fn stop(self) -> Stop {
-        Failure::new("unavailable", self.words()).into()
-    }
-}
-
-/// The unit is no longer the one this job makes or starts. When its host reported it down, that report is why, in
-/// the host's own words: a unit that failed as it started leaves its job nothing to go on with.
-async fn taken(conn: &mut Conn, runtime: Id) -> Result<Stop, Stop> {
-    let reported = envs::runtime(conn, runtime).await?.and_then(|unit| {
-        (unit.state == envs::runtime_state::FAILED)
-            .then_some(unit.state_detail)
-            .flatten()
-            .filter(|detail| {
-                !detail.trim().is_empty()
-                    && ![providers::UNFINISHED, providers::UPDATE_ENDED].contains(&detail.as_str())
-                    && !providers::INTENTIONAL_STOP_DETAILS.contains(&detail.as_str())
-            })
-    });
-    Ok(match reported {
-        Some(detail) => Failure::new(
-            "unavailable",
-            format!("its host reports the unit down: {detail}"),
-        )
-        .into(),
-        None => Gone::Taken.stop(),
-    })
+fn closed() -> Stop {
+    Failure::new(
+        "unavailable",
+        "the original provisioning unit, native source or control changed; its data was kept",
+    )
+    .into()
 }
 
 fn required(row: &jobs::JobRow) -> bool {
@@ -124,21 +62,17 @@ pub(crate) async fn placement(
     let original = controls::for_job(conn, job, runtime).await?;
     let Some(original) = original else {
         return if required(&row) {
-            Err(Gone::Record.stop())
+            Err(closed())
         } else {
             Ok(None)
         };
     };
-    if original.host() != host {
-        return Err(Gone::Moved.stop());
-    }
-    if original.machine() != receiver {
-        return Err(Gone::Enrolled.stop());
-    }
-    if !controls::owns_current_source(conn, &original).await?
-        && !(creating && controls::awaiting_creation(conn, &original).await?)
+    if original.host() != host
+        || original.machine() != receiver
+        || (!controls::owns_current_source(conn, &original).await?
+            && !(creating && controls::awaiting_creation(conn, &original).await?))
     {
-        return Err(taken(conn, runtime).await?);
+        return Err(closed());
     }
     Ok(Some(original))
 }
@@ -176,19 +110,15 @@ pub(crate) async fn owned_provision_hold(
 }
 
 async fn lock_parent(conn: &mut Conn, runtime: Id) -> Result<(), Stop> {
-    let unit = envs::runtime(conn, runtime)
-        .await?
-        .ok_or_else(|| Gone::Runtime.stop())?;
+    let unit = envs::runtime(conn, runtime).await?.ok_or_else(closed)?;
     if let Some(environment) = unit.environment_id {
         envs::lock_environment(conn, environment)
             .await?
-            .ok_or_else(|| Gone::Environment.stop())?;
+            .ok_or_else(closed)?;
     } else if let Some(provider) = unit.provider_id {
-        providers::lock(conn, provider)
-            .await?
-            .ok_or_else(|| Gone::Provider.stop())?;
+        providers::lock(conn, provider).await?.ok_or_else(closed)?;
     } else {
-        return Err(Gone::Owner.stop());
+        return Err(closed());
     }
     Ok(())
 }
@@ -201,25 +131,21 @@ pub(crate) async fn prepare_create(
 ) -> Result<(Option<Intent>, Outgoing), Stop> {
     let mut tx = engine.db().begin().await.map_err(EngineError::from)?;
     lock_parent(&mut tx, runtime).await?;
-    let unit = envs::runtime(&mut tx, runtime)
-        .await?
-        .ok_or_else(|| Gone::Runtime.stop())?;
+    let unit = envs::runtime(&mut tx, runtime).await?.ok_or_else(closed)?;
     let host = orch_db::queries::resources::hosting::host(&mut tx, unit.host_id)
         .await?
-        .ok_or_else(|| Gone::Host.stop())?;
+        .ok_or_else(closed)?;
     let original = placement(&mut tx, job, runtime, unit.host_id, host.machine_id, true).await?;
     if let Some(original) = &original {
         if outgoing.kind != CommandKind::NodeRuntimeCreate
             || outgoing.machine != original.machine()
             || outgoing.key != SerialKey::Runtime(runtime)
         {
-            return Err(Gone::Mismatch.stop());
+            return Err(closed());
         }
-        let Some(target) =
-            controls::create_phase(&mut tx, original, outgoing.id, &outgoing.body).await?
-        else {
-            return Err(taken(&mut tx, runtime).await?);
-        };
+        let target = controls::create_phase(&mut tx, original, outgoing.id, &outgoing.body)
+            .await?
+            .ok_or_else(closed)?;
         outgoing = outgoing.with_native_target(NativeTarget::Lifecycle(target));
     }
     tx.commit().await.map_err(orch_db::DbError::from)?;
@@ -235,12 +161,8 @@ pub(crate) async fn created(
     let mut tx = engine.db().begin().await.map_err(EngineError::from)?;
     lock_parent(&mut tx, original.runtime()).await?;
     let source = controls::bind_created(&mut tx, original, command, result).await?;
-    let why = match source {
-        Some(_) => None,
-        None => Some(taken(&mut tx, original.runtime()).await?),
-    };
     tx.commit().await.map_err(orch_db::DbError::from)?;
-    source.ok_or_else(|| why.unwrap_or_else(|| Gone::Taken.stop()))
+    source.ok_or_else(closed)
 }
 
 /// Preparation may wait on network policy or the pool. Recheck the admitted target
@@ -280,18 +202,14 @@ pub(crate) async fn prepare_start(
     if outgoing.kind != CommandKind::NodeRuntimeStart
         || outgoing.machine != original.machine()
         || outgoing.key != SerialKey::Runtime(original.runtime())
+        || !controls::owns_current_source(&mut tx, original).await?
     {
-        return Err(Gone::Mismatch.stop());
-    }
-    if !controls::owns_current_source(&mut tx, original).await? {
-        return Err(taken(&mut tx, original.runtime()).await?);
+        return Err(closed());
     }
     if source.incarnation.is_some() {
-        let Some(target) =
-            controls::start_phase(&mut tx, original, outgoing.id, source, &outgoing.body).await?
-        else {
-            return Err(taken(&mut tx, original.runtime()).await?);
-        };
+        let target = controls::start_phase(&mut tx, original, outgoing.id, source, &outgoing.body)
+            .await?
+            .ok_or_else(closed)?;
         outgoing = outgoing.with_native_target(NativeTarget::Lifecycle(target));
     }
     // An untracked native result stays untracked; this branch has not supplied an
@@ -313,14 +231,8 @@ pub(crate) async fn started(
     let mut tx = engine.db().begin().await.map_err(EngineError::from)?;
     lock_parent(&mut tx, original.runtime()).await?;
     let result = controls::bind_started(&mut tx, original, command, result).await?;
-    let why = match result {
-        Some(_) => None,
-        None => Some(taken(&mut tx, original.runtime()).await?),
-    };
     tx.commit().await.map_err(orch_db::DbError::from)?;
-    result
-        .map(|_| ())
-        .ok_or_else(|| why.unwrap_or_else(|| Gone::Taken.stop()))
+    result.map(|_| ()).ok_or_else(closed)
 }
 
 /// Changed or missing owned facts keep data and cannot enter another unit's cleanup.

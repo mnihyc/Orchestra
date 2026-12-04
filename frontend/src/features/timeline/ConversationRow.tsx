@@ -5,7 +5,7 @@ import { BeforeOrchHeading } from '@/features/timeline/items/BeforeOrch';
 import { MarkerLine } from '@/features/timeline/items/Marker';
 import { StartLine } from '@/features/timeline/items/StartLine';
 import { ItemRow } from '@/features/timeline/ItemRow';
-import { RetainedMessage, RetainedMessagePage, UnsentMessage } from '@/features/timeline/RetainedMessage';
+import { RetainedMessage, RetainedMessagePage } from '@/features/timeline/RetainedMessage';
 import type { Row } from '@/features/timeline/rows';
 import { SideThreadLaneRow } from '@/features/timeline/SideThreadLane';
 import { WorkGroup } from '@/features/timeline/Steps';
@@ -46,7 +46,5 @@ export function ConversationRow({ row }: { row: Row }) {
       return <BeforeOrchHeading />;
     case 'start':
       return <StartLine ids={row.ids} />;
-    case 'unsent':
-      return <UnsentMessage inputId={row.inputId} />;
   }
 }

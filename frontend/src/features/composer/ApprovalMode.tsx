@@ -135,7 +135,7 @@ function NativeModePicker({ thread, readOnly = false, kind, sandbox }: { thread:
             {!choice.available && choice.reason === 'auto_check_needs_host' && <AutoCheckHostLead />}
           </li>)}
         </ul>
-        <p className="text-xs text-text-muted">{t('composer.mode.requestPolicies')}</p>
+        <p className="text-xs text-text-muted">{t('composer.mode.applies')}</p>
         {kind === 'approval' && runs.parameters?.approval_reviewer !== null && runs.parameters?.approval_reviewer !== undefined && <p className="text-xs text-text-muted">{t('inspector.parameters.reviewer', { model: runs.parameters.approval_reviewer.model })}</p>}
         {runs.refusal !== null && <p role="status" className="text-sm text-warning">{runs.refusal.name === null ? t('composer.mode.stale', { mode: words }) : t('composer.mode.changedBy', { name: runs.refusal.name, mode: words })}</p>}
         {choose.error !== null && runs.refusal === null && <ErrorAlert error={choose.error} />}

@@ -1,10 +1,9 @@
 /** A plan's counts retain the service's units and one bounded list of visible dependent names. */
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
-import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import type { ResourceFacts,ActivityGroup,DependentGroup,FactTarget,ResourceApplicationGroup,ResourceImpact } from '@/generated/api-types';
+import { useQuery } from '@tanstack/react-query';
+import type { ResourceFacts,ActivityGroup,DependentGroup,FactTarget,ResourceApplicationGroup,ResourceImpact,ResourceImpactQuery } from '@/generated/api-types';
 import { resourceImpactQuery } from '@/api/resource-impact';
-import { LibraryCounts } from '@/features/resources/Library';
 import { openChange } from '@/features/change/target';
 import { useViewShown } from '@/features/workbench/viewOpening';
 import { DependentName } from './Storage';
@@ -99,50 +98,15 @@ export function ApplicationCounts({impact,kind='change'}:{impact:ResourceImpact;
   </div>;
 }
 
-export function ApplicationPreview({read,kind='change'}:{read:UseQueryResult<ResourceImpact>;kind?:'change'|'disable'|'enable'|'delete'}) {
+/** The same read gates editing and draws its current source; a refused cached answer stays hidden. */
+export function useApplicationImpact(target:FactTarget,active:boolean,query:ResourceImpactQuery={}) {
+  const shown=useViewShown();
+  const read=useQuery({...resourceImpactQuery(target,query),enabled:active&&shown});
+  return {read,ready:!active||shown&&read.isSuccess&&!read.isError};
+}
+
+export function ApplicationPreview({read,kind='change'}:{read:ReturnType<typeof useApplicationImpact>['read'];kind?:'change'|'disable'|'enable'|'delete'}) {
   if(read.isError)return <ErrorState compact error={read.error} onRetry={()=>void read.refetch()}/>;
   if(read.data===undefined)return <SkeletonRows read={read} rows={2}/>;
   return <ApplicationCounts impact={read.data} kind={kind}/>;
-}
-
-/**
- * Where a change reaches is opened on Show. An act that refuses work in progress now (`interrupts`: an MCP server switched
- * off refuses the calls of the threads using it) also says at once, in the same line, how many threads that is, so an
- * operator always knows; nothing waits for that count.
- */
-export function ApplicationTip({ target, publication = false, kind = 'change', interrupts = false }: {
-  target: FactTarget; publication?: boolean; kind?: 'change' | 'disable' | 'enable' | 'delete'; interrupts?: boolean;
-}) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const shown = useViewShown();
-  const read = useQuery({ ...resourceImpactQuery(target, publication ? { skill_publication: true } : {}), enabled: (open || interrupts) && shown });
-  const now = interrupts && read.data !== undefined ? read.data.applications.filter((group) => group.when === 'now') : [];
-  return <div>
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-      {now.map((group) => <ApplicationCount key={group.object_kind} group={group} complete={read.data?.application_complete ?? true} />)}
-      <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>{t('resourceImpact.showUses')}</Button>
-    </div>
-    {open && <>
-      {read.isSuccess && <LibraryCounts facts={read.data.facts} />}
-      {/* What it refuses now is already said in the line above. */}
-      <ApplicationPreview read={read} kind={interrupts ? 'change' : kind} />
-    </>}
-  </div>;
-}
-
-export function StopTip({read, kind}: {read: UseQueryResult<ResourceImpact>; kind: 'disable' | 'delete'}) {
-  const {t} = useTranslation();
-  const [open, setOpen] = useState(false);
-  return <div>
-    <div className="flex flex-wrap items-baseline gap-2">
-      {read.isSuccess ? <ActivityCount group={read.data.activity.running} kind="running" />
-        : <span className="text-sm text-warning-text">{t('resourceImpact.stopTip')}</span>}
-      <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>{t('resourceImpact.showUses')}</Button>
-    </div>
-    {open && <>
-      {read.isSuccess && <BindingCount group={read.data.facts.dependents.find(group => group.relation === 'binding')} />}
-      <ApplicationPreview read={read} kind={kind} />
-    </>}
-  </div>;
 }

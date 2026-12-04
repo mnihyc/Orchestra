@@ -45,6 +45,7 @@ export interface SettingsEditorProps {
   compact?: boolean;
   /** A confirmed resource write, for the value table and other controls using this same read. */
   onChanged?: (next: ResolvedSetting) => void;
+  effectFor?: (key: string) => ReactNode;
   /** Whether the secrets of the place are listed under the environment's group. */
   secrets?: boolean;
 }
@@ -98,7 +99,7 @@ function SettingsWindow({ keys, eager, label, render, individualStops }: {
   </ul>;
 }
 
-function EditorAtKey({ target, scope, place, only, compact = false, secrets = false, wantedKey, onChanged }: SettingsEditorProps & {wantedKey:string|null}) {
+function EditorAtKey({ target, scope, place, only, compact = false, secrets = false, wantedKey, onChanged, effectFor }: SettingsEditorProps & {wantedKey:string|null}) {
   const { t, i18n } = useTranslation();
   const location = useViewLocation();
   const body = useRef<HTMLDivElement>(null);
@@ -173,7 +174,7 @@ function EditorAtKey({ target, scope, place, only, compact = false, secrets = fa
   const renderRow = (def: KeyDef, as?: 'div') => {
     const setting = byKey.get(def.key);
     if (!setting) return null;
-    const props = { def: localizeVisible ? withGroup(localizedSettingWording(def, i18n, language)) : def, setting, target, place, onChanged, onDraft: keepDraft };
+    const props = { def: localizeVisible ? withGroup(localizedSettingWording(def, i18n, language)) : def, setting, target, place, onChanged, onDraft: keepDraft, effectNote: effectFor?.(def.key) };
     return <SettingRow key={def.key} {...props} as={as} />;
   };
   const renderRows = (keys: readonly KeyDef[], label: string) => {

@@ -34,6 +34,7 @@ export function ConfigurationFacts({ observation }: { observation: SystemInfo['e
         <span className="whitespace-nowrap">{t('admin.configuration.runningValue')}: <span>{duration(entry.typed_value)}</span> ·</span>
         <span>{entry.origin === null ? t('factDisclosure.notReported') : t(`admin.configuration.origins.${entry.origin}`)}</span>
       </span>
+      <span className="text-text-muted">{t(entry.application === 'restart' ? 'admin.configuration.restart' : 'admin.configuration.live')}</span>
     </span> }));
   return <FactDisclosure groups={[{ key: 'configuration', kind: 'current_setting', title: !observation ? t('admin.configuration.running') : t('admin.configuration.runningService', { service: t(`admin.configuration.services.${observation.service}`) }), facts }]}
     header={!observation ? undefined : <div className="flex min-w-0 flex-col gap-2">

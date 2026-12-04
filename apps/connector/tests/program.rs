@@ -971,7 +971,7 @@ async fn the_program_enrolls_takes_its_limits_holds_a_session_hosts_a_turn_and_s
     step(began, "policy set, delegate and status done");
     assert!(status.contains("by-hand"), "{status}");
     assert!(
-        status.contains("Adapters     antigravity, claude-code, codex, dsh, fake"),
+        status.contains("Adapters     claude-code, codex, dsh, fake"),
         "{status}"
     );
     assert!(
@@ -1019,10 +1019,7 @@ async fn the_program_enrolls_takes_its_limits_holds_a_session_hosts_a_turn_and_s
         .iter()
         .map(|adapter| adapter["kind"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(
-        kinds,
-        ["antigravity", "claude-code", "codex", "dsh", "fake"]
-    );
+    assert_eq!(kinds, ["claude-code", "codex", "dsh", "fake"]);
     assert_eq!(
         facts["policy"]["environment.roots"],
         json!([roots.display().to_string()])

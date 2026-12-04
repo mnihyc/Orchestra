@@ -33,7 +33,7 @@ import { EditMount } from './Edit';
 import { Locations } from './Locations';
 import { MountWhere } from './Where';
 import { CopyMountData } from './Copy';
-import { ApplicationTip } from '@/features/storage/Impact';
+import { ApplicationPreview, useApplicationImpact } from '@/features/storage/Impact';
 
 function Uses({ id }: { id: string }) {
   const { t } = useTranslation();
@@ -59,6 +59,7 @@ export function MountScreen({ id, tab, onTab }: { id: string; tab?: MountTab; on
   const navigate = useNavigate();
   const cleanup = useResourceCleanup();
   const query = useQuery(mountQuery(id));
+  const application=useApplicationImpact({object:{kind:'mount',id},model_id:null},query.data!==undefined);
   // The name of a mount this page has just deleted: its tab keeps it until the person closes the deletion.
   const [deletedName, setDeletedName] = useState<string | null>(null);
   const back = useResourceHeading('mounts', Box, query.data?.name ?? deletedName ?? t('common.loading'), query.data?.id);
@@ -80,7 +81,7 @@ export function MountScreen({ id, tab, onTab }: { id: string; tab?: MountTab; on
   const menu = [...homeMoveEntries(t, 'mount', mount), ...resourceDuplicateEntries(t, 'mount', mount), ...entriesOf([copy], [copyLinkAct(t, { kind: 'mount', id }), shareAct(t, target, mount.access)], [managedAct({ id: 'delete', label: t('resourceDetails.remove'), icon: <Trash2 aria-hidden />, danger: true, run: () => setRemoving(true) }, manage, t('resources.act.manageRequired'))], [cleanup.act({ kind: 'mount', id }, manage)])];
   const overview = <><Section id="mount-about" title={t('resourceDetails.overview')}><Facts compact label={t('resourceDetails.overview')} rows={[
       { name: t('resources.home.label'), value: mount.home?.name ?? t('resourceDetails.system') },
-      { name: t('resourceDetails.mount.target'), value: <div className="flex min-w-0 flex-col gap-1"><code>{mount.target}</code><ApplicationTip target={{object:{kind:'mount',id},model_id:null}}/></div> },
+      { name: t('resourceDetails.mount.target'), value: <div className="flex min-w-0 flex-col gap-1"><code>{mount.target}</code><ApplicationPreview read={application.read}/></div> },
       { name: t('resourceDetails.mount.mode'), value: t(mount.read_only ? 'resourceDetails.mount.readOnly' : 'resourceDetails.mount.shared') },
       { name: t('resourceDetails.enabled'), value: t(mount.enabled ? 'resourceDetails.on' : 'resourceDetails.off') },
       { name: t('resourceDetails.mount.defaultFate'), value: choiceCopy(t, `mountFate.${mount.default_fate}`).name },

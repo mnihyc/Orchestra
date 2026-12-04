@@ -356,29 +356,6 @@ async fn a_page_and_a_native_identity_read_can_finish_before_a_personal_writer_c
 }
 
 #[tokio::test]
-async fn a_read_does_not_wait_for_a_change_of_its_own_session_being_made() {
-    let world = World::new().await;
-    let person = world.person("reader").await;
-    let (session, bearer) = browser(&world, person.id).await;
-    // A sign-out, a renewal or an admin-mode switch holds the session and its access token while it is made.
-    let mut changing = world.db.pool.begin().await.unwrap();
-    sqlx::query("SELECT id FROM sessions WHERE id=$1 FOR UPDATE")
-        .bind(session)
-        .fetch_one(&mut *changing)
-        .await
-        .unwrap();
-    sqlx::query("SELECT session_id FROM access_tokens WHERE session_id=$1 FOR UPDATE")
-        .bind(session)
-        .fetch_all(&mut *changing)
-        .await
-        .unwrap();
-    // The read checks the credential in its own snapshot: it locks no row, so it neither waits here nor makes the
-    // change wait, and its commit writes nothing.
-    read_page(&world, &bearer).await;
-    changing.rollback().await.unwrap();
-}
-
-#[tokio::test]
 async fn five_clients_can_read_during_each_personal_act() {
     exercise(5).await;
 }
@@ -525,19 +502,8 @@ async fn a_browser_can_sign_out_while_its_page_and_four_other_sessions_are_readi
     };
     let (reply, ()) = tokio::join!(page, logout);
     assert_eq!(
-        reply.status, 200,
-        "a page that began before the sign-out finishes and delivers what it read"
-    );
-    assert_eq!(
-        world
-            .app
-            .call(MeBootstrapGet, &[])
-            .token(signed.token())
-            .send_bytes()
-            .await
-            .status,
-        401,
-        "a request that begins after the sign-out committed is refused"
+        reply.status, 401,
+        "a page completed after sign-out must refuse the ended session"
     );
     for bearer in &others {
         read_page(&world, bearer).await;

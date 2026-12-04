@@ -5,7 +5,6 @@ import { type ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ApprovalModePicker, ConfinementPicker } from '@/features/composer/ApprovalMode';
-import { GoneLine } from '@/features/composer/GoneLine';
 import { forceLabel, type SpeedOrAccess } from '@/features/composer/modelState';
 import { ModelEffort } from '@/features/composer/ModelEffort';
 import { useRunsWith } from '@/features/composer/runsWith';
@@ -14,7 +13,7 @@ import { ThreadAgentChip } from '@/features/composer/ThreadAgent';
 import { WhereChip } from '@/features/thread/WhereChip';
 import { ThreadSetupDialog } from '@/features/start/ThreadSetupDialog';
 import { ContextRing } from '@/features/usage/context/ContextRing';
-import type { Thread, ThreadGone } from '@/generated/api-types';
+import type { Thread } from '@/generated/api-types';
 import { holds } from '@/lib/permissions';
 import { Button } from '@/ui/Button';
 import { Tooltip } from '@/ui/Tooltip';
@@ -32,19 +31,13 @@ export interface ComposerControlsProps {
   plan?: ReactNode;
   /** One compact missing-access line inside the same controls row. */
   access?: ReactNode;
-  /** What the thread runs with that is gone: said in the same one-line place, where no access line stands. */
-  gone?: readonly ThreadGone[];
-  /** Opens the model list, for the gone line's choice of another provider or model. */
-  onChooseModel?: () => void;
   /** Where the box opens the context's list by a command of its own. */
   contextOpen?: boolean;
   onContextOpenChange?: (open: boolean) => void;
 }
 
-const NOTHING_GONE: readonly ThreadGone[] = [];
-
 /** Compact controls wrap within their pane; full values stay on focus/hover and delivery stays together. */
-export function ComposerControls({ thread, readOnly = false, attachment, model, notices, delivery, plan, access, gone = NOTHING_GONE, onChooseModel, contextOpen, onContextOpenChange }: ComposerControlsProps) {
+export function ComposerControls({ thread, readOnly = false, attachment, model, notices, delivery, plan, access, contextOpen, onContextOpenChange }: ComposerControlsProps) {
   const compact = useCompactControls();
   const { t } = useTranslation();
   const [settingUp, setSettingUp] = useState(false);
@@ -60,9 +53,8 @@ export function ComposerControls({ thread, readOnly = false, attachment, model, 
     {model}
     <div className="ml-auto flex shrink-0 items-center gap-2" data-composer-delivery>{notices}<span data-composer-control="context"><ContextRing thread={thread} side="top" readOnly={!mayDrive} /></span><span data-composer-control="send">{delivery}</span></div>
   </ComposerControlRow>;
-  const line = access ?? (gone.length > 0 ? <GoneLine thread={thread} gone={gone} canChange={canBind && onChooseModel !== undefined} reason={bindingReason} onChooseModel={() => onChooseModel?.()} /> : undefined);
   return <><ComposerControlRow label={t('composer.row.label')}>
-    {line !== undefined && <div className="min-w-0 basis-full">{line}</div>}
+    {access !== undefined && <div className="min-w-0 basis-full">{access}</div>}
     <div className="flex min-w-0 flex-[1_1_auto] items-start gap-1 has-[[data-composer-chip=access]]:flex-wrap @max-sm/composer:basis-full @max-sm/composer:flex-wrap">
       <span className="inline-flex shrink-0 self-start" data-composer-control="attach">{attachment}</span>
       <span className="inline-flex min-w-0 max-w-full" data-composer-control="where"><WhereChip thread={thread} /></span>

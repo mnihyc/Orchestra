@@ -24867,6 +24867,98 @@
         ]
       }
     },
+    "/chats/{id}/duplicate/preview": {
+      "post": {
+        "operationId": "ChatDuplicatePreview",
+        "summary": "Counts the original contributors eligible for the existing optional explicit notice.",
+        "x-orch-access": "rule",
+        "x-orch-tokens": true,
+        "x-orch-legacy-access-tokens": true,
+        "x-orch-operation": {
+          "operation_id": "ChatDuplicatePreview",
+          "method": "POST",
+          "path": "/chats/{id}/duplicate/preview",
+          "title": "Counts the original contributors eligible for the existing optional explicit notice.",
+          "delegation": "business",
+          "variants": [
+            {
+              "legacy_tokens": true,
+              "operation": "ChatDuplicatePreview",
+              "name": "",
+              "selector": "",
+              "facets": [
+                {
+                  "action": "read",
+                  "resources": [
+                    "chat"
+                  ],
+                  "target": {
+                    "kind": "typed_path",
+                    "value": {
+                      "parameter": "id",
+                      "kind": "chat"
+                    }
+                  },
+                  "usage": "required"
+                },
+                {
+                  "action": "read",
+                  "resources": [
+                    "chat"
+                  ],
+                  "target": {
+                    "kind": "typed_path",
+                    "value": {
+                      "parameter": "id",
+                      "kind": "chat"
+                    }
+                  },
+                  "usage": "response_content"
+                }
+              ]
+            }
+          ]
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatDuplicateAudience"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem, with a code a client can act on.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-orch-rule": "read the source group chat",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/threads/{id}/inputs/{input_id}/versions": {
       "get": {
         "operationId": "ThreadPromptVersionList",
@@ -67841,18 +67933,6 @@
               ],
               "description": "For a skill publication, count current deliveries following Latest, excluding pinned versions.\nAbsent or false keeps all current deliveries for a resource-wide change."
             }
-          },
-          {
-            "name": "operation_notice",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "boolean",
-                "null"
-              ],
-              "description": "Include the optional recipient list for a stop or removal."
-            }
           }
         ]
       }
@@ -106982,7 +107062,7 @@
     "/me/favorites": {
       "get": {
         "operationId": "MeFavoriteList",
-        "summary": "Lists the caller's own shortcuts (what they starred), in order: places and threads, documents and chats.",
+        "summary": "Lists the caller's favorites, in order.",
         "x-orch-access": "user",
         "x-orch-tokens": true,
         "x-orch-legacy-access-tokens": true,
@@ -106990,7 +107070,7 @@
           "operation_id": "MeFavoriteList",
           "method": "GET",
           "path": "/me/favorites",
-          "title": "Lists the caller's own shortcuts (what they starred), in order: places and threads, documents and chats.",
+          "title": "Lists the caller's favorites, in order.",
           "delegation": "business",
           "variants": [
             {
@@ -107079,7 +107159,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Shortcut"
+                    "$ref": "#/components/schemas/Favorite"
                   }
                 }
               }
@@ -107458,353 +107538,6 @@
               "type": "string"
             }
           },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
-      }
-    },
-    "/nodes/{id}/shortcuts": {
-      "get": {
-        "operationId": "NodeShortcutList",
-        "summary": "Lists the shortcuts kept in a place, in order, each with its target as the caller may see it now.",
-        "x-orch-access": "permission",
-        "x-orch-tokens": true,
-        "x-orch-legacy-access-tokens": true,
-        "x-orch-operation": {
-          "operation_id": "NodeShortcutList",
-          "method": "GET",
-          "path": "/nodes/{id}/shortcuts",
-          "title": "Lists the shortcuts kept in a place, in order, each with its target as the caller may see it now.",
-          "delegation": "business",
-          "variants": [
-            {
-              "legacy_tokens": true,
-              "operation": "NodeShortcutList",
-              "name": "",
-              "selector": "",
-              "facets": [
-                {
-                  "action": "read",
-                  "resources": [
-                    "org",
-                    "project",
-                    "topic"
-                  ],
-                  "target": {
-                    "kind": "permission_object"
-                  },
-                  "usage": "required"
-                }
-              ]
-            }
-          ]
-        },
-        "responses": {
-          "200": {
-            "description": "Done.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ShortcutPage"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "A problem, with a code a client can act on.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "x-orch-permission": "node.view",
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "format": "uint32",
-              "minimum": 0,
-              "description": "How many; [`SHORTCUTS_PAGE_DEFAULT`] when left out."
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "description": "The `next_cursor` of the page before."
-            }
-          }
-        ]
-      },
-      "post": {
-        "operationId": "NodeShortcutCreate",
-        "summary": "Keeps a shortcut to a thing the caller may open in a place where they may add documents; the one kept there already answers.",
-        "x-orch-access": "permission",
-        "x-orch-tokens": true,
-        "x-orch-legacy-access-tokens": true,
-        "x-orch-operation": {
-          "operation_id": "NodeShortcutCreate",
-          "method": "POST",
-          "path": "/nodes/{id}/shortcuts",
-          "title": "Keeps a shortcut to a thing the caller may open in a place where they may add documents; the one kept there already answers.",
-          "delegation": "business",
-          "variants": [
-            {
-              "legacy_tokens": true,
-              "operation": "NodeShortcutCreate",
-              "name": "",
-              "selector": "",
-              "facets": [
-                {
-                  "action": "write",
-                  "resources": [
-                    "org",
-                    "project",
-                    "topic"
-                  ],
-                  "target": {
-                    "kind": "permission_object"
-                  },
-                  "usage": "required"
-                },
-                {
-                  "action": "read",
-                  "resources": [
-                    "org",
-                    "project",
-                    "topic"
-                  ],
-                  "target": {
-                    "kind": "permission_object"
-                  },
-                  "usage": "response_content"
-                }
-              ]
-            }
-          ]
-        },
-        "responses": {
-          "201": {
-            "description": "Done.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Shortcut"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "A problem, with a code a client can act on.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "x-orch-permission": "doc.create",
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PersonalTarget"
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
-      }
-    },
-    "/shortcuts/{id}/move": {
-      "post": {
-        "operationId": "ShortcutMove",
-        "summary": "Moves a shortcut to another place, or into the caller's own list; its target is not touched.",
-        "x-orch-access": "user",
-        "x-orch-tokens": true,
-        "x-orch-legacy-access-tokens": true,
-        "x-orch-operation": {
-          "operation_id": "ShortcutMove",
-          "method": "POST",
-          "path": "/shortcuts/{id}/move",
-          "title": "Moves a shortcut to another place, or into the caller's own list; its target is not touched.",
-          "delegation": "business",
-          "variants": [
-            {
-              "legacy_tokens": true,
-              "operation": "ShortcutMove",
-              "name": "",
-              "selector": "",
-              "facets": [
-                {
-                  "action": "write",
-                  "resources": [
-                    "account"
-                  ],
-                  "target": {
-                    "kind": "current_account"
-                  },
-                  "usage": "required"
-                }
-              ]
-            }
-          ]
-        },
-        "responses": {
-          "200": {
-            "description": "Done.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Shortcut"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "A problem, with a code a client can act on.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ShortcutMoveBody"
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
-      }
-    },
-    "/shortcuts/{id}": {
-      "delete": {
-        "operationId": "ShortcutDelete",
-        "summary": "Removes a shortcut; its target is not touched.",
-        "x-orch-access": "user",
-        "x-orch-tokens": true,
-        "x-orch-legacy-access-tokens": true,
-        "x-orch-operation": {
-          "operation_id": "ShortcutDelete",
-          "method": "DELETE",
-          "path": "/shortcuts/{id}",
-          "title": "Removes a shortcut; its target is not touched.",
-          "delegation": "business",
-          "variants": [
-            {
-              "legacy_tokens": true,
-              "operation": "ShortcutDelete",
-              "name": "",
-              "selector": "",
-              "facets": [
-                {
-                  "action": "write",
-                  "resources": [
-                    "account"
-                  ],
-                  "target": {
-                    "kind": "current_account"
-                  },
-                  "usage": "required"
-                }
-              ]
-            }
-          ]
-        },
-        "responses": {
-          "204": {
-            "description": "Done; nothing to return."
-          },
-          "default": {
-            "description": "A problem, with a code a client can act on.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "parameters": [
           {
             "name": "id",
             "in": "path",
@@ -114176,9 +113909,9 @@
           "favorites": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Shortcut"
+              "$ref": "#/components/schemas/Favorite"
             },
-            "description": "Their own shortcuts (what they starred), in their chosen order."
+            "description": "Their visible starred places, in their chosen order."
           },
           "chat_states": {
             "type": "array",
@@ -116189,53 +115922,23 @@
         ],
         "description": "The current browser session's administrator switch and whether the person administers a place."
       },
-      "Shortcut": {
+      "Favorite": {
         "type": "object",
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "Its identity, by which it is moved or removed."
+          "node": {
+            "$ref": "#/components/schemas/NodeRef",
+            "description": "The node."
           },
-          "node_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The place it is kept in; `null` in the reader's own list."
-          },
-          "target": {
-            "$ref": "#/components/schemas/PersonalTarget",
-            "description": "What it points to."
+          "path": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeRef"
+            },
+            "description": "The way down to it."
           },
           "position": {
             "type": "string",
-            "description": "Its place in its list; the list is in order."
-          },
-          "state": {
-            "$ref": "#/components/schemas/ShortcutTargetState",
-            "description": "Whether its reader may open the target."
-          },
-          "item": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ShortcutItem"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The target as its reader sees it now; absent unless the target is open to them."
-          },
-          "org_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "For a shortcut in the reader's own list: the root org its target lies in, where that list shows it, also while\nthe target does not open; `null` for a shortcut kept in a place.",
-            "default": null
+            "description": "Its place among the favorites; the list is in order."
           },
           "view": {
             "anyOf": [
@@ -116246,234 +115949,17 @@
                 "type": "null"
               }
             ],
-            "description": "For a project in the reader's own list: the view it was starred with, opened as that view's ordinary address;\n`null` stars the place alone.",
+            "description": "For a project: the view it was starred with, opened as that view's ordinary address; `null`\nstars the place alone.",
             "default": null
           }
         },
         "required": [
-          "id",
-          "node_id",
-          "target",
+          "node",
+          "path",
           "position",
-          "state",
-          "item",
-          "org_id",
           "view"
         ],
-        "description": "A shortcut: a pointer to a document, a chat, a thread or a place, kept in a person's own list (what they starred)\nor in a place (an org, a project or a topic). It points by identity, so a move or a rename of its target changes\nnothing; it names the target as its reader may see the target now, and grants nothing."
-      },
-      "PersonalTarget": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/NameKind",
-            "description": "Its kind, including people, conversations, documents and resources."
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "Its stable identifier."
-          }
-        },
-        "required": [
-          "kind",
-          "id"
-        ],
-        "description": "One personally saved or visited thing; identifiers belonging to different kinds stay distinct."
-      },
-      "NameKind": {
-        "oneOf": [
-          {
-            "type": "string",
-            "const": "org",
-            "description": "An org, at any level."
-          },
-          {
-            "type": "string",
-            "const": "project",
-            "description": "A project."
-          },
-          {
-            "type": "string",
-            "const": "topic",
-            "description": "A topic."
-          },
-          {
-            "type": "string",
-            "const": "thread",
-            "description": "A thread."
-          },
-          {
-            "type": "string",
-            "const": "document",
-            "description": "A document."
-          },
-          {
-            "type": "string",
-            "const": "document_container",
-            "description": "A distinct document-only folder, never a hierarchy project or text document."
-          },
-          {
-            "type": "string",
-            "const": "chat",
-            "description": "A chat."
-          },
-          {
-            "type": "string",
-            "const": "tag",
-            "description": "A readable topic label, with its defining place."
-          },
-          {
-            "type": "string",
-            "const": "user",
-            "description": "A person."
-          },
-          {
-            "type": "string",
-            "const": "group",
-            "description": "A group of people."
-          },
-          {
-            "type": "string",
-            "const": "provider",
-            "description": "A provider."
-          },
-          {
-            "type": "string",
-            "const": "agent",
-            "description": "An agent profile."
-          },
-          {
-            "type": "string",
-            "const": "environment",
-            "description": "An environment."
-          },
-          {
-            "type": "string",
-            "const": "host",
-            "description": "A host."
-          },
-          {
-            "type": "string",
-            "const": "template",
-            "description": "A template."
-          },
-          {
-            "type": "string",
-            "const": "mcp_server",
-            "description": "An MCP server."
-          },
-          {
-            "type": "string",
-            "const": "mount",
-            "description": "A mount."
-          },
-          {
-            "type": "string",
-            "const": "machine",
-            "description": "A machine."
-          },
-          {
-            "type": "string",
-            "const": "skill",
-            "description": "A skill."
-          },
-          {
-            "type": "string",
-            "const": "pool",
-            "description": "A configured resource pool."
-          }
-        ],
-        "description": "What a name can be of."
-      },
-      "ShortcutTargetState": {
-        "oneOf": [
-          {
-            "type": "string",
-            "const": "open",
-            "description": "They may: its name and where it lies are given."
-          },
-          {
-            "type": "string",
-            "const": "unavailable",
-            "description": "It is there, and not theirs to open; nothing more is said of it."
-          },
-          {
-            "type": "string",
-            "const": "deleted",
-            "description": "It was deleted; restored from the trash, it opens again."
-          }
-        ],
-        "description": "Whether the reader of a shortcut may open its target."
-      },
-      "ShortcutItem": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Its current name or title; `null` where the reader may not know it."
-          },
-          "path": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/NodeRef"
-            },
-            "description": "The way down from the root org to the place it lies in: for a place or a thread the places above it, for a\ndocument or a place's chat its place too; empty for a direct or group chat."
-          },
-          "org_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The root org it lies in, where the address of a direct or group chat begins.",
-            "default": null
-          },
-          "archived": {
-            "type": "boolean",
-            "description": "Whether it, or a place above it, is archived."
-          },
-          "color": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint32",
-            "minimum": 0,
-            "description": "The palette colour of a place's icon; `null` for anything else or a place in its kind's colour.",
-            "default": null
-          },
-          "custom_color": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "A place's own icon colour, `#rrggbb`, in place of the palette's."
-          },
-          "thread_display": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ThreadDisplay"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "A readable thread's current icon."
-          }
-        },
-        "required": [
-          "name",
-          "path",
-          "org_id",
-          "archived",
-          "color"
-        ],
-        "description": "The target of a shortcut, as its reader sees it now."
+        "description": "A node a person keeps close, with the way down to it."
       },
       "ProjectView": {
         "type": "object",
@@ -129792,6 +129278,111 @@
         ],
         "description": "A native picker's availability judgement for one execution machine.\nIt is separate from the caller's permission to use or manage the resource."
       },
+      "NameKind": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "org",
+            "description": "An org, at any level."
+          },
+          {
+            "type": "string",
+            "const": "project",
+            "description": "A project."
+          },
+          {
+            "type": "string",
+            "const": "topic",
+            "description": "A topic."
+          },
+          {
+            "type": "string",
+            "const": "thread",
+            "description": "A thread."
+          },
+          {
+            "type": "string",
+            "const": "document",
+            "description": "A document."
+          },
+          {
+            "type": "string",
+            "const": "document_container",
+            "description": "A distinct document-only folder, never a hierarchy project or text document."
+          },
+          {
+            "type": "string",
+            "const": "chat",
+            "description": "A chat."
+          },
+          {
+            "type": "string",
+            "const": "tag",
+            "description": "A readable topic label, with its defining place."
+          },
+          {
+            "type": "string",
+            "const": "user",
+            "description": "A person."
+          },
+          {
+            "type": "string",
+            "const": "group",
+            "description": "A group of people."
+          },
+          {
+            "type": "string",
+            "const": "provider",
+            "description": "A provider."
+          },
+          {
+            "type": "string",
+            "const": "agent",
+            "description": "An agent profile."
+          },
+          {
+            "type": "string",
+            "const": "environment",
+            "description": "An environment."
+          },
+          {
+            "type": "string",
+            "const": "host",
+            "description": "A host."
+          },
+          {
+            "type": "string",
+            "const": "template",
+            "description": "A template."
+          },
+          {
+            "type": "string",
+            "const": "mcp_server",
+            "description": "An MCP server."
+          },
+          {
+            "type": "string",
+            "const": "mount",
+            "description": "A mount."
+          },
+          {
+            "type": "string",
+            "const": "machine",
+            "description": "A machine."
+          },
+          {
+            "type": "string",
+            "const": "skill",
+            "description": "A skill."
+          },
+          {
+            "type": "string",
+            "const": "pool",
+            "description": "A configured resource pool."
+          }
+        ],
+        "description": "What a name can be of."
+      },
       "OverviewPart": {
         "oneOf": [
           {
@@ -132553,11 +132144,6 @@
             "format": "int64",
             "description": "The native document-directory membership stamp, independent of this node's name or activity.",
             "default": 0
-          },
-          "shortcuts": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Shortcuts kept in it; whoever sees the node sees them, each opening only for whoever may open its target. Left\nout where it keeps none."
           },
           "content_hidden": {
             "type": "boolean",
@@ -150172,11 +149758,6 @@
             "type": "string",
             "const": "stricter",
             "description": "The strictest declared choice; the schema lists strictest last."
-          },
-          {
-            "type": "string",
-            "const": "map_stricter",
-            "description": "Maps merged member by member, each member keeping its strictest value."
           }
         ],
         "description": "How a setting's values from several places combine."
@@ -150738,13 +150319,6 @@
                 "type": "null"
               }
             ]
-          },
-          "gone": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ThreadGone"
-            },
-            "description": "What the thread runs with that is gone: a deleted provider, agent profile, machine or environment, or a\nmodel its provider no longer lists. The thread opens with its whole history; the composer says so in one\nline with the choice of another."
           }
         },
         "required": [
@@ -150791,17 +150365,6 @@
           "sandbox_default": {
             "type": "boolean",
             "description": "Whether the effective sandbox choice comes from outside this thread."
-          },
-          "sandbox_shortfall": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SandboxReadiness"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The comparison a turn is admitted by, where the effective sandbox choice cannot be enforced for this\nthread's agent where it runs: what the line beside the tool access control says before a turn is sent.\nAbsent while it can be, and while the environment has not reported its tools."
           }
         },
         "required": [
@@ -151950,60 +151513,6 @@
           "accepted_at"
         ],
         "description": "The accepted native session catalogue, independent of subsequently requested settings."
-      },
-      "ThreadGone": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/ThreadGoneKind",
-            "description": "What it was."
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "Its identity; for a model, its provider's."
-          },
-          "name": {
-            "type": "string",
-            "description": "Its name; for a model, its routing name."
-          }
-        },
-        "required": [
-          "kind",
-          "id",
-          "name"
-        ],
-        "description": "One thing a thread runs with that is gone, named as it was last known."
-      },
-      "ThreadGoneKind": {
-        "oneOf": [
-          {
-            "type": "string",
-            "const": "provider",
-            "description": "Its provider was deleted."
-          },
-          {
-            "type": "string",
-            "const": "model",
-            "description": "Its provider no longer lists its model."
-          },
-          {
-            "type": "string",
-            "const": "agent",
-            "description": "Its agent profile was deleted."
-          },
-          {
-            "type": "string",
-            "const": "machine",
-            "description": "The machine its agent profile is installed on was deleted or revoked."
-          },
-          {
-            "type": "string",
-            "const": "environment",
-            "description": "Its environment was deleted or removed."
-          }
-        ],
-        "description": "What kind of thing a thread lost."
       },
       "OrchToolsQuery": {
         "type": "object",
@@ -156603,10 +156112,6 @@
               }
             ],
             "description": "For scope `thread`: the matcher the adapter verifies on later requests, shown before it is chosen; `null`\notherwise. An option of scope `thread` without one offers nothing for the thread."
-          },
-          "note": {
-            "type": "boolean",
-            "description": "Whether the agent reads the words a person gives with this answer: a refusal that tells it what to do\ninstead. An answer that does not take them offers no place for them."
           }
         },
         "required": [
@@ -165938,12 +165443,29 @@
               "destination": null,
               "expected_revision": null
             }
+          },
+          "notify": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell eligible original contributors when explicitly selected, with no notice to the copier."
+          },
+          "notify_preview_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The native contributor set returned by the preview, required when notifying a nonempty audience."
           }
         },
         "required": [
-          "copy"
+          "copy",
+          "notify",
+          "notify_preview_id"
         ],
-        "description": "Copies a conversation with the requested name and destination."
+        "description": "Conversation copy options and the existing explicit contributor-notification choice."
       },
       "ThreadPromptVersionListQuery": {
         "type": "object",
@@ -207403,13 +206925,6 @@
               "null"
             ],
             "description": "For a skill publication, count current deliveries following Latest, excluding pinned versions.\nAbsent or false keeps all current deliveries for a resource-wide change."
-          },
-          "operation_notice": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Include the optional recipient list for a stop or removal."
           }
         },
         "description": "The resource change whose application is being reviewed."
@@ -209788,6 +209303,9 @@
             "items": {
               "$ref": "#/components/schemas/PlanBlocker"
             }
+          },
+          "notification": {
+            "$ref": "#/components/schemas/OperationNotificationPlan"
           }
         },
         "required": [
@@ -209797,7 +209315,8 @@
           "source",
           "target",
           "copy",
-          "blockers"
+          "blockers",
+          "notification"
         ],
         "description": "The measured data and destination choice, before any copy is accepted."
       },
@@ -209835,10 +209354,18 @@
           "preflight_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "notify": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
           }
         },
         "required": [
-          "preflight_id"
+          "preflight_id",
+          "notify"
         ],
         "description": "Accepts exactly one current reviewed copy as a durable job."
       },
@@ -209880,6 +209407,13 @@
               "null"
             ],
             "description": "Whether it may be attached at all."
+          },
+          "notify": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Notify the current affected people for an actual enabled change; omission is silent."
           },
           "default_fate": {
             "anyOf": [
@@ -228991,7 +228525,7 @@
                 "type": "null"
               }
             ],
-            "description": "Full or protected current deletion confirmation: required for MoveOut, optional for Delete."
+            "description": "Full or protected current deletion confirmation, for Delete or MoveOut."
           }
         },
         "required": [
@@ -232637,70 +232171,25 @@
         },
         "description": "Where a favorite of any kind goes in the single personal list."
       },
-      "NodeShortcutListQuery": {
+      "PersonalTarget": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "limit": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint32",
-            "minimum": 0,
-            "description": "How many; [`SHORTCUTS_PAGE_DEFAULT`] when left out."
+          "kind": {
+            "$ref": "#/components/schemas/NameKind",
+            "description": "Its kind, including people, conversations, documents and resources."
           },
-          "cursor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The `next_cursor` of the page before."
-          }
-        },
-        "description": "A page of the shortcuts kept in a place."
-      },
-      "ShortcutPage": {
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Shortcut"
-            },
-            "description": "The entries of this page."
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "What to send as `cursor` for the next page; `null` at the end."
-          }
-        },
-        "required": [
-          "items",
-          "next_cursor"
-        ],
-        "description": "One page of a list that can grow. The order is stated by each list and\nis stable."
-      },
-      "ShortcutMoveBody": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "node_id": {
-            "type": [
-              "string",
-              "null"
-            ],
+          "id": {
+            "type": "string",
             "format": "uuid",
-            "description": "The place it goes to; `null` puts it in the caller's own list."
+            "description": "Its stable identifier."
           }
         },
         "required": [
-          "node_id"
+          "kind",
+          "id"
         ],
-        "description": "Where a shortcut is put."
+        "description": "One personally saved or visited thing; identifiers belonging to different kinds stay distinct."
       },
       "MeReadStateListQuery": {
         "type": "object",
@@ -236087,11 +235576,6 @@
             "format": "int64",
             "description": "The native document-directory membership stamp, independent of this node's name or activity.",
             "default": 0
-          },
-          "shortcuts": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Shortcuts kept in it; whoever sees the node sees them, each opening only for whoever may open its target. Left\nout where it keeps none."
           }
         },
         "required": [
@@ -237614,13 +237098,6 @@
             },
             "description": "What its own sandbox can enforce; `[\"open\"]` is none.",
             "default": []
-          },
-          "sandbox_reason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why its own sandbox enforces no more than `sandbox_modes` where it runs, in one sentence, when the program\ncan confine its commands elsewhere: what a person reads before running with Open."
           },
           "side_thread_modes": {
             "type": "array",

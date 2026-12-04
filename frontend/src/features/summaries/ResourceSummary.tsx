@@ -45,9 +45,7 @@ function CurrentSummary({ target, reference, range, enabled = true, onConfigure,
   const query = useQuery({ ...options, enabled });
   if (!enabled) return null;
   if (query.isError) return <ErrorAlert error={query.error} action={<Button size="sm" onClick={() => void query.refetch()}>{t('common.tryAgain')}</Button>} />;
-  // A summary is written beside its page (on a place, it comes with the place's chat opening): the page's content is
-  // shown without waiting for it.
-  if (query.data === undefined) return <div data-after-content><SkeletonRows rows={foldWhenEmpty ? 1 : 2} /></div>;
+  if (query.data === undefined) return <SkeletonRows rows={foldWhenEmpty ? 1 : 2} />;
   const reply = query.data;
   const manualReason = reply.manual_problem === 'cap_reached' ? t('summaryBox.manualCap')
     : reply.manual_problem === 'no_model' ? t('summaryBox.manualModel') : undefined;

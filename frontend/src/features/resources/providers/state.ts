@@ -81,13 +81,6 @@ export function providerState(provider: Provider | ProviderListRow, t: TFunction
       };
     }
     case 'needs_setup': {
-      const containerDown = provider.placement === 'managed' && (provider.runtime?.state === 'stopped' || provider.runtime?.state === 'failed' || provider.runtime === null && provider.machine === null);
-      const reason = provider.status_detail?.trim() ?? '';
-      // Both provisioning and runtime recovery can report a failed start before a runtime row exists.
-      const startEnded = reason.startsWith('its runtime could not be made') || reason === 'making its runtime was cancelled';
-      if (containerDown && startEnded) {
-        return { tone: 'warning', text: t('providers.phrase.needsRuntime'), detail: reason, next: 'runtime' };
-      }
       const credential = provider.facts.credential;
       const signedIn = credential?.yields === 'login' || credential?.yields === 'token';
       const ends = credential?.expires_at;
@@ -96,7 +89,9 @@ export function providerState(provider: Provider | ProviderListRow, t: TFunction
       if (provider.kind === 'subscription' && (!signedIn || expired)) return { tone: 'warning', text: t('providers.phrase.needsSignIn'), detail: t('providers.overview.needsSignInLead'), next: 'signIn' };
       if (provider.kind === 'api' && !('upstreams' in provider ? endpointsNeedNoKey(provider) : provider.no_key_needed) && !provider.key_set && provider.key_machine === null) return { tone: 'warning', text: t('providers.phrase.needsKey'), detail: t('providers.overview.needsKeyLead'), next: 'key' };
       if (!hasEnabledModel(provider)) return { tone: 'warning', text: t('providers.phrase.needsModel'), detail: t('providers.overview.needsModelLead'), next: 'models' };
-      if (containerDown) return { tone: 'warning', text: t('providers.phrase.needsRuntime'), detail: t('providers.overview.needsRuntimeLead'), next: 'runtime' };
+      if (provider.placement === 'managed' && (provider.runtime?.state === 'stopped' || provider.runtime === null && provider.machine === null)) {
+        return { tone: 'warning', text: t('providers.phrase.needsRuntime'), detail: provider.status_detail ?? t('providers.overview.needsRuntimeLead'), next: 'runtime' };
+      }
       const detail = provider.status_detail?.trim() ?? '';
       return { tone: 'warning', text: t('providers.phrase.needsSetup'), detail: detail.length === 0 ? t('providers.overview.checkSetupLead') : detail, next: 'settings' };
     }

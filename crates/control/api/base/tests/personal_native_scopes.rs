@@ -622,8 +622,8 @@ async fn favorites_keep_native_order_with_own_operation_protected_path_names() {
         StatusCode::OK,
     );
     assert_eq!(response.as_array().unwrap().len(), 1);
-    assert_eq!(response[0]["target"]["id"], json!(s.second));
-    assert_eq!(response[0]["item"]["name"], "Unselected project");
+    assert_eq!(response[0]["node"]["id"], json!(s.second));
+    assert_eq!(response[0]["node"]["name"], "Unselected project");
     assert!(
         !response.to_string().contains("Personal root"),
         "another read operation cannot lend a protected ancestor name"

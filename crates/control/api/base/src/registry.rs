@@ -267,15 +267,11 @@ impl Ctx {
             && self.ordinary_browser()
     }
 
-    /// Opens a snapshot for a first-screen projection that only reads its sources.
-    /// Inspection, keys and operation ceilings retain their ordinary transaction.
-    pub async fn page_read_snapshot(&self) -> ApiResult<orch_db::Tx> {
-        if self.ordinary_browser() && self.operation_ceiling().is_none() {
-            self.app.db.begin_opening_snapshot().await
-        } else {
-            self.app.db.begin_snapshot().await
-        }
-        .map_err(Into::into)
+    pub(crate) fn browser_page_projection(&self) -> bool {
+        matches!(
+            self.route.name,
+            "MeBootstrapGet" | "OrgTreeGet" | "ThreadOutlineGet"
+        ) && self.ordinary_browser()
     }
 
     fn ordinary_browser(&self) -> bool {
@@ -508,14 +504,14 @@ impl Ctx {
             .is_some_and(|read| read.native_identity().is_some())
             && orch_db::queries::transaction_guard::in_transaction(conn);
         let http = if self.surface.is_some() || native_snapshot {
-            Some(
-                transaction_guard::current_http_identity(
-                    self,
-                    conn,
-                    transaction_guard::HttpIdentityMode::Read,
-                )
-                .await?,
-            )
+            let mode = if self.route.name == "ThreadOutlineGet"
+                && orch_db::queries::transaction_guard::in_transaction(conn)
+            {
+                transaction_guard::HttpIdentityMode::PageProjection
+            } else {
+                transaction_guard::HttpIdentityMode::Read
+            };
+            Some(transaction_guard::current_http_identity(self, conn, mode).await?)
         } else {
             None
         };
@@ -1039,8 +1035,6 @@ async fn json_response(
 pub struct Registry {
     router: axum::Router<App>,
     key_router: axum::Router<App>,
-    landing_reads: axum::Router<App>,
-    page_reads: axum::Router,
     bound: Vec<Route>,
     creations: Arc<idempotency::Creations>,
     creation_claims: Arc<idempotency::Claims>,
@@ -2875,28 +2869,6 @@ impl Registry {
 
     fn add(&mut self, route: Route, method_router: axum::routing::MethodRouter<App>) -> &mut Self {
         if HttpSurface::Browser.serves(&route) {
-            // Keep the complete method table so a composed GET has the native route's 404 or 405.
-            // Only the matched handler needs application state when a read is dispatched.
-            let read = method_router.clone();
-            let endpoint = on(
-                filter(route.method),
-                move |axum::Extension(app): axum::Extension<App>, request: Request| {
-                    let service: axum::routing::MethodRouter = read.with_state(app);
-                    async move {
-                        tower::ServiceExt::oneshot(service, request)
-                            .await
-                            .unwrap_or_else(|never| match never {})
-                    }
-                },
-            );
-            let reads = std::mem::take(&mut self.page_reads);
-            self.page_reads = reads.route(route.path, endpoint);
-            if route.name == orch_api_contract::auth::MeBootstrapGet::ROUTE.name
-                || route.name == orch_api_contract::threads::ThreadOpeningGet::ROUTE.name
-            {
-                let reads = std::mem::take(&mut self.landing_reads);
-                self.landing_reads = reads.route(route.path, method_router.clone());
-            }
             let router = std::mem::take(&mut self.router);
             self.router = router.route(route.path, method_router.clone());
         }
@@ -2918,20 +2890,6 @@ impl Registry {
     /// Its caller must mount it under the browser/public path; account keys are never accepted.
     pub fn into_router(self) -> axum::Router<App> {
         self.into_router_for(HttpSurface::Browser)
-    }
-
-    /// Bind the shell and thread's two native services to the caller without rebuilding the entire API router on sign-in.
-    pub(crate) fn take_landing_reads(&mut self) -> axum::Router<App> {
-        Self::mounted(
-            std::mem::take(&mut self.landing_reads),
-            HttpSurface::Browser,
-        )
-    }
-
-    /// Every browser route bound so far, for answering a page's first reads inside one request exactly as each of them
-    /// answers on its own.
-    pub(crate) fn take_page_reads(&mut self) -> axum::Router {
-        Self::mounted(std::mem::take(&mut self.page_reads), HttpSurface::Browser)
     }
 
     /// One explicitly selected surface, for limited protocol subtrees such as internal downloads.
@@ -2959,10 +2917,7 @@ impl Registry {
         )
     }
 
-    fn mounted<S: Clone + Send + Sync + 'static>(
-        router: axum::Router<S>,
-        surface: HttpSurface,
-    ) -> axum::Router<S> {
+    fn mounted(router: axum::Router<App>, surface: HttpSurface) -> axum::Router<App> {
         router.layer(axum::Extension(surface)).fallback(|| async {
             ApiError::not_found().into_response_for(&orch_types::new_id().to_string())
         })

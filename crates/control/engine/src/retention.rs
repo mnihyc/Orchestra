@@ -10,6 +10,9 @@ use orch_settings::{Place, resolve};
 use orch_settings_contract::{provenance::SourceScope, registry::keys};
 use orch_types::Id;
 
+/// Seconds in one UTC retention day.
+const SECONDS_PER_DAY: u64 = 86_400;
+
 /// The default follows the deployment window; explicit overlong values are refused.
 pub(crate) fn bounded_days(
     requested: i64,
@@ -67,7 +70,7 @@ impl Engine {
             keys::ENV_REMOVED_KEEP_DAYS,
         )
         .await?;
-        let maximum = i64::try_from(orch_settings::retention::deleted_keep_days(conn).await?)
+        let maximum = i64::try_from(self.inner.config.soft_delete.as_secs() / SECONDS_PER_DAY)
             .unwrap_or(i64::MAX);
         let requested = recovery_days
             .or_else(|| policy.value().and_then(orch_types::Json::as_i64))

@@ -171,7 +171,7 @@ pub async fn reading_facts<'a, T, F: Future<Output = T>>(
         return read(tx).await;
     }
     let connection = std::ptr::from_ref::<Conn>(tx).addr();
-    let read_only = tx.read_only();
+    let read_only = matches!(&tx.inner, Transaction::Pooled(inner) if inner.read_only);
     let work = READ_FACTS_UNCHANGED.scope(Cell::new(true), read(tx));
     crate::queries::read_facts::sharing(connection, read_only, work).await
 }
@@ -308,12 +308,6 @@ pub fn guard_reports() -> (u64, u64) {
 
 fn route_now() -> Option<&'static str> {
     SERVING.try_with(|serving| serving.route).ok()
-}
-
-/// The work this task serves ([`serving`]), if any: what a measurement of a statement attributes it to.
-#[must_use]
-pub fn serving_route() -> Option<&'static str> {
-    route_now()
 }
 
 /// Reports a pooled acquisition made while this task holds a transaction of the pool: the second
@@ -480,12 +474,6 @@ impl Tx {
         };
         crate::queries::transaction_guard::begin_scope(&mut tx).await?;
         Ok(tx)
-    }
-
-    /// Whether PostgreSQL enforces a read-only snapshot on this transaction.
-    #[must_use]
-    pub fn read_only(&self) -> bool {
-        matches!(&self.inner, Transaction::Pooled(inner) if inner.read_only)
     }
 
     /// Whether this entry point began a repeatable snapshot before any dependency was read.

@@ -122,21 +122,14 @@ impl ChatRow {
 
 /// The chat `id`.
 pub async fn chat(conn: &mut Conn, id: Id) -> Result<Option<ChatRow>, DbError> {
-    if let Some(row) =
-        super::read_facts::with_snapshot(conn, |facts| facts.chats.get(&id).cloned()).flatten()
-    {
-        return Ok(row);
-    }
-    let row: Option<ChatRow> = sqlx::query_as(concat!(
+    Ok(sqlx::query_as(concat!(
         "SELECT ",
         chat_columns!(),
         " FROM chats WHERE id = $1"
     ))
     .bind(id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let _ = super::read_facts::with_snapshot(conn, |facts| facts.chats.insert(id, row.clone()));
-    Ok(row)
+    .fetch_optional(conn)
+    .await?)
 }
 
 /// The chats `ids`; one that is not there is not among them.

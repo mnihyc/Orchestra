@@ -88,17 +88,7 @@ async function openMenu(page: Page, person: string): Promise<void> {
 
 test.describe('who is in Management', () => {
   test('a system admin finds Management in the account menu, and somebody who is none never does and reads the refusal at its address', async ({ page }) => {
-    // The same entrance is used by the cases that set the browser clock to show an expiring lock.
-    await page.clock.install();
-    await page.clock.resume();
-    const shellReads: string[] = [];
-    page.on('request', (request) => {
-      const path = new URL(request.url()).pathname;
-      if (request.method() === 'GET' && (path === '/api/v1/me/bootstrap' || path === '/api/v1/me/landing')) shellReads.push(path);
-    });
     await signIn(page);
-    await expect(page.getByRole('switch', { name: 'As admin: On', exact: true })).toBeChecked();
-    expect(shellReads[0]).toBe('/api/v1/me/landing');
     await page.getByRole('button', { name: 'Your account' }).click();
     await page.getByRole('menuitem', { name: 'Management' }).click();
     await expect(page).toHaveURL(/\/admin\/overview$/);

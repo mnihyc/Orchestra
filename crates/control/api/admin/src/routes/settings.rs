@@ -238,7 +238,6 @@ fn merge_of(merge: registry::Merge) -> api::SettingMerge {
         registry::Merge::All => api::SettingMerge::All,
         registry::Merge::Any => api::SettingMerge::Any,
         registry::Merge::Stricter => api::SettingMerge::Stricter,
-        registry::Merge::MapStricter => api::SettingMerge::MapStricter,
     }
 }
 

@@ -17,7 +17,7 @@ use orch_types::{Id, Json, Seq, Time};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::common::{Page, SubscriptionLevel};
+use crate::common::SubscriptionLevel;
 use crate::nodes::{NodeRef, TopicSort, TopicStatusFilter};
 use crate::routes::Access::{Permission, Rule, User};
 use crate::threads::{ContentPart, Delivery};
@@ -42,91 +42,20 @@ pub struct Draft {
     pub updated_at: Time,
 }
 
-/// A shortcut: a pointer to a document, a chat, a thread or a place, kept in a person's own list (what they starred)
-/// or in a place (an org, a project or a topic). It points by identity, so a move or a rename of its target changes
-/// nothing; it names the target as its reader may see the target now, and grants nothing.
+/// A node a person keeps close, with the way down to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Shortcut {
-    /// Its identity, by which it is moved or removed.
-    pub id: Id,
-    /// The place it is kept in; `null` in the reader's own list.
-    pub node_id: Option<Id>,
-    /// What it points to.
-    pub target: PersonalTarget,
-    /// Its place in its list; the list is in order.
+pub struct Favorite {
+    /// The node.
+    pub node: NodeRef,
+    /// The way down to it.
+    pub path: Vec<NodeRef>,
+    /// Its place among the favorites; the list is in order.
     pub position: String,
-    /// Whether its reader may open the target.
-    pub state: ShortcutTargetState,
-    /// The target as its reader sees it now; absent unless the target is open to them.
-    pub item: Option<ShortcutItem>,
-    /// For a shortcut in the reader's own list: the root org its target lies in, where that list shows it, also while
-    /// the target does not open; `null` for a shortcut kept in a place.
-    #[serde(default)]
-    pub org_id: Option<Id>,
-    /// For a project in the reader's own list: the view it was starred with, opened as that view's ordinary address;
-    /// `null` stars the place alone.
+    /// For a project: the view it was starred with, opened as that view's ordinary address; `null`
+    /// stars the place alone.
     #[serde(default)]
     pub view: Option<ProjectView>,
 }
-
-/// Whether the reader of a shortcut may open its target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ShortcutTargetState {
-    /// They may: its name and where it lies are given.
-    Open,
-    /// It is there, and not theirs to open; nothing more is said of it.
-    Unavailable,
-    /// It was deleted; restored from the trash, it opens again.
-    Deleted,
-}
-
-/// The target of a shortcut, as its reader sees it now.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ShortcutItem {
-    /// Its current name or title; `null` where the reader may not know it.
-    pub name: Option<String>,
-    /// The way down from the root org to the place it lies in: for a place or a thread the places above it, for a
-    /// document or a place's chat its place too; empty for a direct or group chat.
-    pub path: Vec<NodeRef>,
-    /// The root org it lies in, where the address of a direct or group chat begins.
-    #[serde(default)]
-    pub org_id: Option<Id>,
-    /// Whether it, or a place above it, is archived.
-    pub archived: bool,
-    /// The palette colour of a place's icon; `null` for anything else or a place in its kind's colour.
-    #[serde(default)]
-    pub color: Option<u32>,
-    /// A place's own icon colour, `#rrggbb`, in place of the palette's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custom_color: Option<String>,
-    /// A readable thread's current icon.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread_display: Option<crate::threads::ThreadDisplay>,
-}
-
-/// Where a shortcut is put.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ShortcutMoveBody {
-    /// The place it goes to; `null` puts it in the caller's own list.
-    pub node_id: Option<Id>,
-}
-
-/// A page of the shortcuts kept in a place.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct NodeShortcutListQuery {
-    /// How many; [`SHORTCUTS_PAGE_DEFAULT`] when left out.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<u32>,
-    /// The `next_cursor` of the page before.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-}
-
-/// How many shortcuts of a place a page holds when its reader does not say.
-pub const SHORTCUTS_PAGE_DEFAULT: u32 = 100;
 
 /// How a project's topics were last looked at: a list or a board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -614,8 +543,8 @@ pub struct ThreadReadReply {
 pub type PersonalState = BTreeMap<String, Json>;
 
 crate::endpoints! {
-    /// Lists the caller's own shortcuts (what they starred), in order: places and threads, documents and chats.
-    MeFavoriteList: GET "/me/favorites", User, none, none, json Vec<Shortcut>, 200,
+    /// Lists the caller's favorites, in order.
+    MeFavoriteList: GET "/me/favorites", User, none, none, json Vec<Favorite>, 200,
         operation Op::facets(&[
             Facet::required(Read, &[Identity(I::Account)], Target::CurrentAccount),
             Facet::required(Read, &[Object(K::Org), Object(K::Project), Object(K::Topic), Object(K::Thread)], Target::ResolvedCollection("favorite_nodes")),
@@ -647,18 +576,6 @@ crate::endpoints! {
         operation Op::single(Write, &[Identity(I::Account)], Target::CurrentAccount);
     /// Removes only this kind/id favorite, including when the target is no longer readable.
     MeItemFavoriteDelete: DELETE "/me/favorites/{kind}/{id}", User, none, none, none, 204,
-        operation Op::single(Write, &[Identity(I::Account)], Target::CurrentAccount);
-    /// Lists the shortcuts kept in a place, in order, each with its target as the caller may see it now.
-    NodeShortcutList: GET "/nodes/{id}/shortcuts", Permission("node.view"), query NodeShortcutListQuery, none, json Page<Shortcut>, 200,
-        operation Op::single(Read, &[Object(K::Org), Object(K::Project), Object(K::Topic)], Target::PermissionObject);
-    /// Keeps a shortcut to a thing the caller may open in a place where they may add documents; the one kept there already answers.
-    NodeShortcutCreate: POST "/nodes/{id}/shortcuts", Permission("doc.create"), none, json PersonalTarget, json Shortcut, 201,
-        operation Op::returning(Write, &[Object(K::Org), Object(K::Project), Object(K::Topic)], Target::PermissionObject);
-    /// Moves a shortcut to another place, or into the caller's own list; its target is not touched.
-    ShortcutMove: POST "/shortcuts/{id}/move", User, none, json ShortcutMoveBody, json Shortcut, 200,
-        operation Op::single(Write, &[Identity(I::Account)], Target::CurrentAccount);
-    /// Removes a shortcut; its target is not touched.
-    ShortcutDelete: DELETE "/shortcuts/{id}", User, none, none, none, 204,
         operation Op::single(Write, &[Identity(I::Account)], Target::CurrentAccount);
     /// Records one visit to a readable thing, using the server's clock and decaying count.
     MeVisitCreate: POST "/me/visits", User, none, json PersonalTarget, none, 204,

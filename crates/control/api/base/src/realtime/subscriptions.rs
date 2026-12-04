@@ -205,7 +205,6 @@ pub struct Subscription {
     refreshing: AtomicBool,
     inspecting: AtomicBool,
     typing: Mutex<RateLimit>,
-    pub(super) deliveries: super::ephemeral::Deliveries,
     pub(crate) state: tokio::sync::Mutex<SubState>,
 }
 
@@ -247,7 +246,6 @@ impl Subscription {
             refreshing: AtomicBool::new(false),
             inspecting: AtomicBool::new(false),
             typing: Mutex::new(send_limit()),
-            deliveries: Default::default(),
             state: tokio::sync::Mutex::new(SubState {
                 thread_projection: None,
                 thread_reset: false,
@@ -436,7 +434,7 @@ impl Subscription {
     }
 }
 
-pub(super) fn metric_kind(feed: &Feed) -> &'static str {
+fn metric_kind(feed: &Feed) -> &'static str {
     match feed {
         Feed::Thread(_) | Feed::ThreadRaw(_) | Feed::ThreadBackground(_) | Feed::ThreadGit(_) => {
             "thread"

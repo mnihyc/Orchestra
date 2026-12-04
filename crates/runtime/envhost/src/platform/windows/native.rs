@@ -310,16 +310,6 @@ pub(super) fn create_file(parent: &File, name: &OsStr) -> io::Result<File> {
         NON_DIRECTORY,
     )
 }
-/// The file `create_file` made, opened again with the same access to resume writing it.
-pub(super) fn open_update(parent: &File, name: &OsStr) -> io::Result<File> {
-    open(
-        parent,
-        name,
-        READ_DATA | WRITE_DATA | WRITE_ATTRIBUTES,
-        OPEN,
-        NON_DIRECTORY,
-    )
-}
 
 pub(super) fn open_attributes(parent: &File, name: &OsStr) -> io::Result<File> {
     open(parent, name, WRITE_ATTRIBUTES, OPEN, 0)

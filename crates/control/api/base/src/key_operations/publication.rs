@@ -507,17 +507,29 @@ fn checkable(ctx: &Ctx) -> bool {
 async fn check_sources_once(ctx: &Ctx, sources: &[Arc<Source>]) -> ApiResult<Option<Bytes>> {
     let key = ctx.user().is_ok_and(|user| !user.is_session());
     if !key && sources.is_empty() {
-        // A session's read was authenticated when it began: it delivers what it read (a sign-out committed meanwhile
-        // refuses the requests that begin after it), within its credential's deadline.
-        ctx.publication.check_deadline(ctx)?;
+        if ctx.ordinary_browser_opening() {
+            // The projection used MVCC. Check this request's original credential again
+            // after rendering, waiting for another opener, and recording the visit.
+            crate::middleware::authentication::opening_sessions::check_delivery(ctx).await?;
+            ctx.publication.check_deadline(ctx)?;
+        } else if ctx.browser_page_projection() {
+            let mut conn = ctx.app.db.acquire().await?;
+            transaction_guard::current_http_identity(ctx, &mut conn, HttpIdentityMode::Read)
+                .await?
+                .check_deadline(&ctx.app)?;
+        }
         return Ok(None);
     }
     let mut body = None;
     if checkable(ctx) && (key || !sources.is_empty()) {
         crate::testing::hold_boundary(ctx.route.name, "publication.snapshot").await;
         let mut tx = ctx.app.db.begin_snapshot().await?;
-        let identity =
-            transaction_guard::current_http_identity(ctx, &mut tx, HttpIdentityMode::Read).await?;
+        let identity = transaction_guard::current_http_identity(
+            ctx,
+            &mut tx,
+            HttpIdentityMode::PageProjection,
+        )
+        .await?;
         for source in sources {
             let (current, principal) = reader_of(ctx, &mut tx, &identity, &source.accepted).await?;
             let reads = current
@@ -538,6 +550,13 @@ async fn check_sources_once(ctx: &Ctx, sources: &[Arc<Source>]) -> ApiResult<Opt
                 ));
             }
         }
+        if ctx.browser_page_projection() {
+            // Lock only after the potentially long source reads. In this repeatable snapshot
+            // a concurrent credential change either prevents delivery or makes the check retry.
+            transaction_guard::current_http_identity(ctx, &mut tx, HttpIdentityMode::Read)
+                .await?
+                .check_deadline(&ctx.app)?;
+        }
         tx.commit().await.map_err(DbError::from)?;
         identity.check_deadline(&ctx.app)?;
     }
@@ -556,6 +575,7 @@ pub(crate) async fn response(ctx: Ctx, response: Response) -> ApiResult<Response
         return Ok(response);
     }
     let status = response.status();
+    let checking = ctx.clone();
     let stream = response.extensions().get::<CheckedStream>().cloned();
     let checked = if let Some(CheckedStream(header)) = stream {
         if !header.belongs_to(&ctx) {
@@ -568,23 +588,21 @@ pub(crate) async fn response(ctx: Ctx, response: Response) -> ApiResult<Response
         // Its body performs the same complete check including the current immutable page.
         // Wrapping another awaited global-only check after it would stale that page cut.
         check_sources(&ctx, &sources).await.map(|_| response)
-    } else if matches!(ctx.route.reply, orch_api_contract::routes::Shape::Json(_)) {
-        // A JSON reply is made before this check: its sources are checked once, before its headers, and the reply
-        // is delivered as it was checked (a rebuilding source may give its current body here), as a read past its
-        // credential's check finishes.
-        crate::response_body::checked_once(response, || async {
-            check_sources(&ctx, &retained_sources(&ctx)?).await
-        })
-        .await
     } else if retained_sources(&ctx)?
         .iter()
         .any(|source| source.rebuilding)
     {
-        return Err(ApiError::internal(
-            "a rebuilt reply requires its finite JSON transport",
-        ));
+        if !matches!(ctx.route.reply, orch_api_contract::routes::Shape::Json(_)) {
+            return Err(ApiError::internal(
+                "a rebuilt reply requires its finite JSON transport",
+            ));
+        }
+        crate::response_body::checked_rebuilding(response, move || {
+            let ctx = checking.clone();
+            async move { check_sources(&ctx, &retained_sources(&ctx)?).await }
+        })
+        .await
     } else {
-        let checking = ctx.clone();
         crate::response_body::checked(response, move || {
             let ctx = checking.clone();
             async move { check(&ctx).await }
@@ -618,8 +636,7 @@ pub(crate) async fn response(ctx: Ctx, response: Response) -> ApiResult<Response
     }
 }
 
-/// Error bodies share the final lifetime cut; successful JSON bodies are checked once before their headers and
-/// raw bodies before each frame.
+/// Error bodies share the final lifetime cut; successful bodies retain per-frame checks.
 pub(crate) async fn result(ctx: Option<Ctx>, result: ApiResult<Response>) -> ApiResult<Response> {
     match (ctx, result) {
         (Some(ctx), Ok(response)) => self::response(ctx, response).await,

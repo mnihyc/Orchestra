@@ -316,6 +316,8 @@ pub(crate) async fn check_topic_prefix(
 pub enum HttpIdentityMode {
     Action,
     Read,
+    /// Rendering a page whose original credential is checked again at delivery.
+    PageProjection,
 }
 
 /// Current authentication and original/current ceilings, never serialized as authority.
@@ -451,11 +453,19 @@ pub async fn current_http_identity(
             rows::lock_identity_for_write(conn, original.id(), credential, authority_change, place)
                 .await?
         }
-        // A read checks its credential in its own snapshot and locks no row, so it writes nothing and its commit
-        // waits for no disk: a sign-out or revocation committed before the check refuses it, and a read already past
-        // the check finishes and delivers, as any web server's would. Only a write (above) and a socket's sign-in or
-        // reauthentication wait for a change of the credential being made.
-        HttpIdentityMode::Read => rows::read_identity(conn, original.id(), credential).await?,
+        HttpIdentityMode::Read | HttpIdentityMode::PageProjection
+            if ctx.ordinary_browser_opening()
+                || (matches!(mode, HttpIdentityMode::PageProjection)
+                    && ctx.browser_page_projection()) =>
+        {
+            let Credential::Session { id, hash } = credential else {
+                return Err(invalid_token());
+            };
+            rows::opening_session(conn, original.id(), id, hash).await?
+        }
+        HttpIdentityMode::Read | HttpIdentityMode::PageProjection => {
+            rows::lock_identity(conn, original.id(), credential, false).await?
+        }
     }
     .ok_or_else(invalid_token)?;
     let current = identity_facts(&ctx.app, credential, identity)?;

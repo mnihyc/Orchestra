@@ -75,33 +75,15 @@ it('a late HTTP repair cannot replace a newer live page',async()=>{
   expect(nodes()?.get('project')?.name).toBe('Live');expect(live.subscribe).toHaveBeenCalledTimes(1);
 });
 
-it('an authority resync keeps the rows on screen until its fresh page replaces them, and cancels its in-flight repair',async()=>{
+it('an authority resync clears the old projection and cancels its in-flight repair before reopening',async()=>{
   calls.get.mockResolvedValueOnce(reply());const live=setup();live.feeds.watch('root','root');
   await vi.waitFor(()=>expect(live.listeners).toHaveLength(1));
-  let finish!:(value:Reply)=>void;let fresh!:(value:Reply)=>void;
-  calls.get.mockReturnValueOnce(new Promise((resolve)=>{finish=resolve;})).mockReturnValueOnce(new Promise((resolve)=>{fresh=resolve;}));
+  let finish!:(value:Reply)=>void;calls.get.mockReturnValueOnce(new Promise((resolve)=>{finish=resolve;})).mockResolvedValueOnce(reply('Current authority',3));
   live.feeds.refresh('root');live.listeners[0]?.onFrame({op:'resync',id:1,feed:hierarchyFeed(),reload:true});
-  // The slow fresh page has not answered: the tree still shows what it showed, marked as being read.
-  expect(nodes()?.get('project')?.name).toBe('Original');
-  expect(useTreeStore.getState().byOrg.get('root')?.branches?.get('root')?.pending).toBe(true);
-  finish(reply('Retired authority',2));await Promise.resolve();await Promise.resolve();
-  expect(nodes()?.get('project')?.name).toBe('Original');
-  fresh(reply('Current authority',3));
-  await vi.waitFor(()=>expect(nodes()?.get('project')?.name).toBe('Current authority'));
-  expect(useTreeStore.getState().byOrg.get('root')?.branches?.get('root')?.pending).toBe(false);
-});
-
-it('forgets the rows only when the source ends for this reader, and keeps them through a failure of the line',async()=>{
-  calls.get.mockResolvedValueOnce(reply());const live=setup();live.feeds.watch('root','root');
-  await vi.waitFor(()=>expect(live.listeners).toHaveLength(1));
-  live.listeners[0]?.onFrame({op:'error',id:1,code:'read_unavailable',detail:'busy'});
-  expect(nodes()?.get('project')?.name).toBe('Original');
-  expect(useTreeStore.getState().byOrg.get('root')?.error).toBeInstanceOf(Error);
-  calls.get.mockResolvedValueOnce(reply('Again',2));live.feeds.refresh('root');
-  await vi.waitFor(()=>expect(live.listeners).toHaveLength(2));
-  await vi.waitFor(()=>expect(nodes()?.get('project')?.name).toBe('Again'));
-  live.listeners[1]?.onFrame({op:'closed',id:2,feed:hierarchyFeed(),reason:'revoked'});
   expect(nodes()?.size??0).toBe(0);
+  await vi.waitFor(()=>expect(nodes()?.get('project')?.name).toBe('Current authority'));
+  finish(reply('Retired authority',2));await Promise.resolve();await Promise.resolve();
+  expect(nodes()?.get('project')?.name).toBe('Current authority');
 });
 
 it('retrying an initial failure reads its first page again without requiring another view',async()=>{

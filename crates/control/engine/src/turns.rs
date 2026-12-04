@@ -124,9 +124,6 @@ type TurnText = (instructions::InputText, Vec<ModelBlock>);
 /// or another failure. Successful follow-up may clear only this cause.
 pub(crate) const END_FOLLOWUP_FAILED: &str = "The last turn ended, but its usage and notifications could not be saved. Check the agent profile or storage.";
 
-/// The step of a starting thread whose turn's start was handed to the harness: it waits for the agent to begin.
-const TURN_STEP: &str = "turn";
-
 /// How many turns an input is given to start: it goes back to waiting once
 /// after a start that failed for a reason that may pass, and stays failed
 /// after a second, which points at something a person must look at.
@@ -679,9 +676,6 @@ impl Engine {
     )]
     async fn drive_start_in_scope(&self, thread_id: Id) -> Result<(), EngineError> {
         let mut repairs: u32 = 0;
-        // Set once the open session refused the turn's new model connection: the session is then opened
-        // again for this turn, as for a first turn, instead of being given the connection in place.
-        let mut renewing = false;
         'driving: loop {
             if self.is_stopped() {
                 return Ok(());
@@ -1079,9 +1073,7 @@ impl Engine {
                     None
                 }
             };
-            let open = !background_running
-                && native_wake.is_none()
-                && (first || reason.is_some() || renewing);
+            let open = !background_running && native_wake.is_none() && (first || reason.is_some());
             if open {
                 self.set_step(thread_id, "session").await?;
                 // A session that exists already (a person began it by hand) is opened as one that was adopted
@@ -1329,12 +1321,8 @@ impl Engine {
                                 verified_resume: mode == SessionMode::Resume
                                     && result.resumed
                                     && !recovering_history,
-                                // A session opened again only to take the turn's new model connection, which
-                                // it refused in place, is the same conversation and nothing a person changed:
-                                // like a program that reloads at every turn, the thread does not say so.
-                                publish_resume: !renewing
-                                    && (first
-                                        || reason != Some(SessionReopenReason::ProgramReloads)),
+                                publish_resume: first
+                                    || reason != Some(SessionReopenReason::ProgramReloads),
                             },
                         )
                         .await?;
@@ -1444,34 +1432,8 @@ impl Engine {
                     SerialKey::Thread(thread_id),
                     &body,
                 )?;
-                // Giving the open session the connection in place only saves an opening. Where that ends
-                // without the program's answer, for any reason but the engine stopping or its database being
-                // down (the link could not admit it, for one because the session it knew was closed or
-                // changed since), it is taken as a refusal: the session is opened again, and the same is not
-                // asked again without end.
-                let outcome = match self.inner.commands.observe(command).await {
-                    Ok(outcome) => outcome,
-                    Err(
-                        error @ (crate::commands::CommandsError::Stopping
-                        | crate::commands::CommandsError::Database(_)),
-                    ) => return Err(error.into()),
-                    Err(error) => Outcome::Failed(orch_link_contract::commands::CommandError::new(
-                        ErrorCode::Conflict,
-                        format!(
-                            "the open session could not be given the new model connection: {error}"
-                        ),
-                    )),
-                };
+                let outcome = self.inner.commands.observe(command).await?;
                 if !matches!(outcome, Outcome::Succeeded(_)) {
-                    // The program kept the session but did not take this turn's model connection in place.
-                    // Where nothing holds the session (no background work, no native wake), the turn opens
-                    // it again with the connection, as a first turn does; otherwise, or where that was
-                    // tried already, the start fails with the program's own words.
-                    if !renewing && !background_running && native_wake.is_none() {
-                        tracing::warn!(thread = %thread_id, turn = %snap.turn.id, refusal = ?outcome, "the open session did not take the turn's model connection; it is opened again");
-                        renewing = true;
-                        continue 'driving;
-                    }
                     return self.fail_start(&snap, &outcome).await;
                 }
             }
@@ -1483,7 +1445,7 @@ impl Engine {
             if snap.turn.plan && !snap.descriptor.capabilities.plan_mode {
                 return self.fail_start_as(&snap, no_plan_mode()).await;
             }
-            // The step `turn` is said by the transaction that admits the turn's start (`admit_turn_start`).
+            self.set_step(thread_id, "turn").await?;
             let (text, blocks) = if let Some(frozen) = &frozen {
                 let text = frozen.text.clone();
                 let blocks = vec![ModelBlock::new(
@@ -1641,10 +1603,7 @@ impl Engine {
                 Ok(Ok(outcome)) => sent_of(outcome),
                 Ok(Err(_)) | Err(_) => Sent::Unknown,
             };
-            // A start the harness took is settled with its next stage below, in one write.
-            if sent != Sent::Taken {
-                self.settle_model_input(thread_id, record, sent).await;
-            }
+            self.settle_model_input(thread_id, record, sent).await;
             match waited {
                 Err(_elapsed) => {
                     self.inner.commands.cancel(id).await?;
@@ -1654,11 +1613,10 @@ impl Engine {
                     Outcome::Succeeded(_) => {
                         self.forget_notices_said(&snap).await;
                         self.forget_cut_said(&snap).await;
-                        self.observe_start_wait_settling(
+                        self.observe_start_wait(
                             &snap,
                             id,
                             orch_api_contract::threads::ThreadStartWaitStage::Start,
-                            Some((record, Sent::Taken)),
                         )
                         .await?;
                         return Ok(());
@@ -1911,14 +1869,8 @@ impl Engine {
         }
         let finished = {
             let mut unit = Unit::new(&mut tx, self.inner.clock.now());
-            // The thread says that it waits for the agent to begin in the transaction that admits the turn's start,
-            // under the lock it holds already, rather than in one of its own before the turn's text is made.
-            let step_due = thread.state == thread_state::STARTING
-                && thread.starting_step.as_deref() != Some(TURN_STEP);
-            if old.is_none() || step_due {
-                if old.is_none()
-                    && let Some(receipt) = image_delivery
-                {
+            if old.is_none() {
+                if let Some(receipt) = image_delivery {
                     threads::keep_native_image_delivery(
                         unit.conn,
                         snap.input.id,
@@ -1928,24 +1880,13 @@ impl Engine {
                     .await?;
                 }
                 let seq = unit.stamp(thread.node_id).await?;
-                if old.is_none() {
-                    sqlx::query("UPDATE turns SET start_wait=$2, seq_updated=$3 WHERE id=$1")
-                        .bind(snap.turn.id)
-                        .bind(serde_json::to_value(&captured_wait)?)
-                        .bind(seq)
-                        .execute(&mut *unit.conn)
-                        .await
-                        .map_err(orch_db::DbError::from)?;
-                }
-                if step_due {
-                    threads::set_starting_step(
-                        &mut *unit.conn,
-                        thread.node_id,
-                        Some(TURN_STEP),
-                        seq,
-                    )
-                    .await?;
-                }
+                sqlx::query("UPDATE turns SET start_wait=$2, seq_updated=$3 WHERE id=$1")
+                    .bind(snap.turn.id)
+                    .bind(serde_json::to_value(&captured_wait)?)
+                    .bind(seq)
+                    .execute(&mut *unit.conn)
+                    .await
+                    .map_err(orch_db::DbError::from)?;
             }
             unit.finish().await?
         };
@@ -3597,7 +3538,7 @@ impl Engine {
         let waiting =
             approval_queries::count_pending_of_thread(&mut *unit.conn, thread.node_id).await? > 0;
         let (to, step) = match (turn.state.as_str(), waiting) {
-            (turn_state::STARTING, _) => (thread_state::STARTING, Some(TURN_STEP)),
+            (turn_state::STARTING, _) => (thread_state::STARTING, Some("turn")),
             (_, true) => (thread_state::WAITING_APPROVAL, None),
             _ => (thread_state::RUNNING, None),
         };

@@ -163,7 +163,6 @@ it('shows the current mode, offers only declared choices and writes their displa
   expect(within(picker).queryByRole('button', { name: 'Auto' })).not.toBeInTheDocument();
   expect(within(picker).queryByRole('button', { name: 'Bypass' })).not.toBeInTheDocument();
   expect(within(picker).getByText(/Capability, port and access requests follow their own policies/)).toBeVisible();
-  expect(within(picker).queryByText(/Used for the next turn/)).not.toBeInTheDocument();
   await userEvent.click(within(picker).getByRole('button', { name: 'Ask' }));
   await waitFor(() => expect(server.write).toHaveBeenCalledExactlyOnceWith(thread.id, 'approval.mode', { value: 'ask', expected_revision: 3 }));
   expect(await screen.findByRole('button', { name: 'Approval mode: Ask' })).toBeVisible();

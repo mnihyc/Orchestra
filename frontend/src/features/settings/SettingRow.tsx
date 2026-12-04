@@ -1,7 +1,7 @@
 /** A compact registry setting: direct edits, guarded drafts, and short links to whoever sets a read-only value. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Info, RotateCcw, Settings2, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
@@ -27,7 +27,7 @@ import { SettingReachLine } from '@/features/settings/Reach';
 import { editableValue, ownSource } from '@/features/settings/settingParts';
 import { type KeyDef, availableShape, honoursLocks, lockAbove, narrowsOnly, provenanceOf, sameValue, words } from '@/features/settings/settingsModel';
 import { settingShape } from '@/features/settings/settingText';
-import { memoryBelowUse } from '@/features/settings/runtimeEffects';
+import { memoryBelowUse, runtimeEffect } from '@/features/settings/runtimeEffects';
 import type { Access, ResolvedSetting, UserRef } from '@/generated/api-types';
 import { refreshThread } from '@/realtime/live';
 import { formatBytes, formatNumber } from '@/lib/format';
@@ -80,6 +80,8 @@ export interface SettingRowProps {
   onChanged?: (next: ResolvedSetting) => void;
   /** Compatibility: editing authority is now explained once by the containing collection. */
   quiet?: boolean;
+  /** A resource can state its declared lifecycle/apply constraint in this same row. */
+  effectNote?: ReactNode;
   /** Whether this row holds a structured value as an unsaved draft: the list that shows rows keeps such a row shown and mounted until it is saved or discarded. */
   onDraft?: (key: string, held: boolean) => void;
 }
@@ -110,15 +112,12 @@ function aboveCeiling(value: unknown, ceiling: number, unlimitedZero: boolean): 
   return value === null || typeof value === 'number' && (value > ceiling || unlimitedZero && value === 0);
 }
 
-const nearestDecides = new Set(['retention.archive_idle_days', 'retention.delete_archived_days', 'retention.agent_history_idle_days',
-  'cleanup.unused_keep_days', 'env.removed_keep_days', 'calls.repeat_window', 'storage.relay_transfers']);
-
 const NO_FAULTS: readonly { path: string; message: string }[] = [];
 
 interface SavedSetting { before: ResolvedSetting['own']; revision: number | null }
 interface WriteChange { value: unknown; locked?: boolean; before: ResolvedSetting['own']; guard: number | null }
 
-export function SettingRow({ as, def, setting: incoming, target, place, onChanged, onDraft }: SettingRowProps) {
+export function SettingRow({ as, def, setting: incoming, target, place, onChanged, effectNote, onDraft }: SettingRowProps) {
   const { t, i18n: instance } = useTranslation();
   const client = useQueryClient();
   const locale = instance.resolvedLanguage ?? 'en';
@@ -128,10 +127,11 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
   if (seen !== incoming) { setSeen(incoming); setSetting(incoming); }
   const latest = useRef(incoming);
   useLayoutEffect(() => { latest.current = incoming; }, [incoming]);
-  const concernsRuntime = def.key === 'env.resources' || def.key === 'runtime.resources';
+  const concernsRuntime = def.key === 'env.resources' || def.key === 'runtime.resources' || def.key === 'env.mounts';
   const environment = useQuery({ ...environmentQuery(target.kind === 'environment' ? target.id : ''), enabled: concernsRuntime && target.kind === 'environment' });
   const provider = useQuery({ ...providerQuery(target.kind === 'provider' ? target.id : ''), enabled: concernsRuntime && target.kind === 'provider' });
   const runtime = target.kind === 'environment' ? environment.data?.runtime_changes : target.kind === 'provider' ? provider.data?.runtime_changes : undefined;
+  const effect = (target.kind === 'environment' || target.kind === 'provider') ? runtimeEffect(def.key, runtime) : null;
   const shape = useMemo(() => availableShape(settingShape(def), setting.available_values, setting.approval_choices), [def, setting.available_values, setting.approval_choices]);
   // A discrete choice commits immediately; free input commits on leaving its field/form or Enter.
   const joining = def.merge !== 'replace';
@@ -483,8 +483,7 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
             <WhereSet additionalOnly values setting={setting} def={def} target={target} />
           </div>
       ) : undefined,
-      status: nearestDecides.has(def.key) || ceiling !== null || stricterAbove || unusedNote !== null || setting.automation_reason?.startsWith('calls.') === true || busy || !dirty && feedback !== null || Boolean(runtime?.pending_reason) || showsMemory || faulty || ownChanged && edited || error !== null || (!editorOpen || !writable) && complex && edited ? <>
-        {nearestDecides.has(def.key) && <p className="text-sm text-text-muted">{t('settings.compact.nearestDecides')}</p>}
+      status: ceiling !== null || stricterAbove || unusedNote !== null || setting.automation_reason?.startsWith('calls.') === true || busy || !dirty && feedback !== null || effectNote !== undefined && effectNote !== null || effect !== null || showsMemory || faulty || ownChanged && edited || error !== null || (!editorOpen || !writable) && complex && edited ? <>
         {ceiling !== null && <p className="flex flex-wrap gap-1 text-sm text-text-muted">
           <span>{t('settings.compact.inheritedMaximum', { value: ceiling.value })}</span> · <SourceSettingLink source={ceiling.source} def={def} target={target} fallback={place.name} />
         </p>}
@@ -510,7 +509,8 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
             {!editorOpen && complex && edited && !busy && !faulty && <p role="status" className="text-xs text-text-muted">{t('settings.compact.draft')}</p>}
             {faulty && complex && !editorOpen && <p role="alert" className="text-xs text-danger-text">{t('settings.compact.invalidValue')}</p>}
           </>}
-        {runtime?.pending_reason && <p role="status" className="text-sm text-warning-text">{runtime.pending_reason}</p>}
+        {effectNote !== undefined ? effectNote : effect !== null && <p className="text-sm text-text-muted">{t('runtimeChanges.takesEffect')}: {t(`runtimeChanges.${effect}`)}</p>}
+        {effectNote === undefined && effect === 'pendingResources' && <p role="status" className="text-sm text-warning-text">{runtime?.pending_reason}</p>}
         {showsMemory && (
           <p role="status" className="text-sm text-text-muted">
             {runtime?.memory_used_bytes === null || runtime?.memory_used_bytes === undefined ? t('runtimeChanges.memoryUnknown') : t('runtimeChanges.memoryUsed', { size: formatBytes(runtime.memory_used_bytes, locale) })}
