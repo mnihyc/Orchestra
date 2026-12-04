@@ -1,0 +1,1 @@
+test -p orch-engine --test model_inputs --test mount_resolution --test native_operation_frames --test networks --test orch_capabilities --test paste_delivery --test people_posting --test preflight --test prompt_frames --test provider_homes --test provider_rejection --test provider_updates
