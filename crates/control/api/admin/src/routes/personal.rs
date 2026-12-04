@@ -1,8 +1,8 @@
-//! Shortcuts, recents and read/subscription state; what the interface keeps for a person.
+//! Favorites, recents and read/subscription state; what the interface keeps for a person.
 //!
-//! Everything here acts on the caller and on nobody else, but for the shortcuts kept in a place
-//! (`shortcuts`), which whoever sees the place sees. A star is a shortcut in the caller's own list; a
-//! recent is a kind/id the caller may view, and one they lost the right to is no longer listed. The interface state is kept under its declared keys and no
+//! Everything here acts on the caller and on nobody else. A favorite or a
+//! recent is a kind/id the caller may view; one they lost the right to is no
+//! longer listed. The interface state is kept under its declared keys and no
 //! others, whole, and no value is larger than the limit; the last view of a
 //! project is also kept one project at a time, beside the others. Drafts and the
 //! chat states belong to the threads and the chats, and the read position
@@ -32,6 +32,8 @@ use orch_api_contract::common::ErrorCode;
 
 use orch_api_contract::nodes::NodeKind;
 
+use orch_api_contract::personal::Favorite;
+
 use orch_api_contract::personal::MeFavoriteDelete;
 
 use orch_api_contract::personal::MeFavoriteList;
@@ -45,10 +47,6 @@ use orch_api_contract::personal::MeItemFavoriteDelete;
 use orch_api_contract::personal::MeItemFavoriteSet;
 
 use orch_api_contract::personal::MeItemFavoriteSetBody;
-
-use orch_api_contract::personal::{
-    NodeShortcutCreate, NodeShortcutList, Shortcut, ShortcutDelete, ShortcutMove,
-};
 
 use orch_api_contract::personal::{
     MePickerRecentChoice, MePickerRecentCreate, MePickerRecentReceipt, MePickerRecents,
@@ -128,10 +126,6 @@ pub fn mount(registry: &mut Registry) {
         )
         .on(MeFavoriteSet, favorite_set)
         .on(MeFavoriteDelete, favorite_delete)
-        .on(NodeShortcutList, shortcuts::list)
-        .on(NodeShortcutCreate, shortcuts::create)
-        .on(ShortcutMove, shortcuts::move_to)
-        .on(ShortcutDelete, shortcuts::delete)
         .on(MeRecentCreate, recent_create)
         .on(MeItemFavoriteSet, item_favorite_set)
         .on(MeItemFavoriteDelete, item_favorite_delete)
@@ -170,8 +164,9 @@ fn creation_ack<B: Send + 'static>() -> crate::middleware::idempotency::Observed
     }
 }
 
-/// The caller's own shortcuts in order, each with its target as they may see it now.
-async fn favorite_list(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<Shortcut>> {
+/// The caller's favorites in order, each with the way down to it, as far as
+/// they may still view them.
+async fn favorite_list(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<Favorite>> {
     crate::key_operations::native::selected_read::<native::Favorites>(ctx, (), ()).await
 }
 
@@ -642,6 +637,3 @@ pub mod viewed;
 
 #[path = "personal/native.rs"]
 pub mod native;
-
-#[path = "personal/shortcuts.rs"]
-pub mod shortcuts;

@@ -2,8 +2,8 @@
  *
  * A strip of tabs and, under it, the view of the tab in front. The strip is one stop of the Tab key:
  * inside it the arrow keys go from tab to tab, Home and End to its ends, and Enter brings the tab
- * with the keyboard to the front. Complete tabs stand in one row that scrolls sideways (a wheel turns it too), as an
- * editor's tabs do; its searchable locator reaches the same visible tabs, including their unsaved marks and Close.
+ * with the keyboard to the front. Complete tabs wrap in the strip; its searchable locator reaches
+ * the same visible tabs, including their unsaved marks and Close.
  *
  * The group draws what it is given. What a tab's menu holds, what moves a tab and what its view is
  * are the caller's.
@@ -123,13 +123,8 @@ export function ViewGroup({
           role="tablist"
           aria-label={label}
           aria-orientation="horizontal"
-          className="flex min-w-0 flex-1 flex-nowrap items-stretch overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="flex max-h-[calc(var(--tab-strip-height)*2)] min-w-0 flex-1 flex-wrap items-stretch overflow-y-auto snap-y snap-mandatory"
           onKeyDown={onKeyDown}
-          onWheel={(event) => {
-            // A wheel that only turns up and down moves the one row of tabs sideways.
-            const list = event.currentTarget;
-            if (event.deltaX === 0 && event.deltaY !== 0 && list.scrollWidth > list.clientWidth) list.scrollLeft += event.deltaY;
-          }}
         >
           {tabIds.map((tabId) => <Fragment key={tabId}>{renderTab(tabId, { active: tabId === activeId, tabbable: tabId === tabbableId })}</Fragment>)}
           {stripEnd}

@@ -28,7 +28,7 @@ import { turnWaiting } from '@/features/timeline/turnTime';
 import { stoppingSince, stoppingWords, waitingSince, waitingWords } from '@/features/timeline/waiting';
 import { useFormatContext } from '@/lib/appearance';
 import { formatSpan, useRunningClock } from '@/lib/time';
-import { runningTurn, useThreadPart, waitingInputs } from '@/realtime/stores/thread';
+import { useThreadPart, waitingInputs } from '@/realtime/stores/thread';
 
 /** How long nothing has changed in the thread while `running`; counted afresh whenever something does. */
 function useSilentFor(signal: string, running: boolean): number {
@@ -42,20 +42,6 @@ function useSilentFor(signal: string, running: boolean): number {
   return running && measured.signal === signal ? measured.ms : 0;
 }
 
-/**
- * One clock for a start across its steps: from the earliest step this page saw of it (each step says only when it began
- * itself), else from when its message was sent. `key` names the start (the message it is for); a new start counts afresh.
- */
-function useStartOrigin(key: string | null, stepSince: string | null): number | null {
-  const [earliest, setEarliest] = useState<{ key: string; at: number } | null>(null);
-  const step = stepSince === null ? Number.NaN : Date.parse(stepSince);
-  const held = key !== null && earliest?.key === key ? earliest.at : Number.NaN;
-  const at = Number.isNaN(held) ? step : Number.isNaN(step) ? held : Math.min(held, step);
-  // Adjusted while rendering, as React asks for a value that follows others.
-  if (key === null ? earliest !== null : !Number.isNaN(at) && (earliest?.key !== key || earliest.at !== at)) setEarliest(key === null ? null : { key, at });
-  return key === null || Number.isNaN(at) ? null : at;
-}
-
 function Line({ threadId, now: current, withStop, pending, blockedReasonShown }: { threadId: string; now: ThreadNow; withStop: boolean; pending: boolean; blockedReasonShown: boolean }) {
   const { t } = useTranslation();
   const format = useFormatContext();
@@ -63,20 +49,16 @@ function Line({ threadId, now: current, withStop, pending, blockedReasonShown }:
   const stoppedAt = stoppingSince(thread, turn);
   const stopping = pending || stoppedAt !== null;
   const pausedService = useThreadPart(threadId, hasPausedService);
-  // A thread that starts has done so since the first of its steps began, where the rows say it; else for as long as the message that asked for it has waited.
+  // A thread that starts has done so for as long as its step has gone on, where the row says when the step began; else for as long as the message that asked for it has waited. No turn exists yet.
   const askedAt = useThreadPart(threadId, (view) => waitingInputs(view)[0]?.created_at);
-  const startKey = useThreadPart(threadId, (view) => view.thread?.state === 'starting' ? runningTurn(view)?.input_id ?? waitingInputs(view)[0]?.id ?? 'start' : null);
-  const startOrigin = useStartOrigin(startKey, waitingSince(thread));
   // Something arrived when a row came, or the text of an answer grew.
   const signal = useThreadPart(threadId, (view) => `${view.thread?.seq ?? 0}|${view.items.size}|${view.outputCounts.counts?.ascii ?? 0}|${view.outputCounts.counts?.other ?? 0}`);
   const thinking = useThreadPart(threadId, thinkingLine);
   const active = !stopReadOnly && thread !== null && (stopping || !current.over && (thread.state === 'running' || thread.state === 'starting' || thread.state === 'waiting_approval'));
   const clock = useRunningClock(active);
   const generating = !stopping && thread?.state === 'running' && turn !== null && turn.state === 'running' && !turnWaiting(turn) && turn.phase?.kind !== 'compacting';
-  const starting = !stopping && thread?.state === 'starting';
   const shown = useViewShown();
-  // The silence setting also says when a step of a start has gone on too long without a change.
-  const needed = active && shown && (generating && !current.toolRunning || starting);
+  const needed = active && generating && !current.toolRunning && shown;
   const options = threadScreenFactsQuery(threadId);
   const facts = useQuery({ ...options, enabled: needed });
   useReadRecovery(facts, needed, options.queryKey);
@@ -91,29 +73,20 @@ function Line({ threadId, now: current, withStop, pending, blockedReasonShown }:
   if(!stopping&&blockedReasonShown&&thread.state==='blocked'&&thread.blocked!==null&&thread.lock===null)return serviceRecovery;
 
   const words = waitingWords(thread, t);
-  // A step of a start that has not moved on for the silence setting says so beside its clock: a start that hangs is
-  // told apart from one that is slow. A step with a start deadline of its own says that deadline instead.
-  const stepSince = waitingSince(thread);
-  const stalledFor = starting && stepSince !== null ? Math.max(0, clock - Date.parse(stepSince)) : 0;
   let line: string | null = null;
   if (stopping) line = stoppingWords(thread, t, turn) ?? t('thread.stopping.line');
   else if (thread.lock !== null) line = words;
   else if (thread.state === 'waiting_approval') line = t('thread.now.needsInput');
-  else if (thread.state === 'starting') {
-    const deadline = startWaitWords(thread, turn, t, format);
-    const step = words ?? t('thread.now.starting');
-    line = deadline ?? (stalledFor >= silentAfterMs(screen?.silent_after_secs) ? t('timeline.status.startSilent', { step }) : step);
-  }
+  else if (thread.state === 'starting') line = startWaitWords(thread, turn, t, format) ?? words ?? t('thread.now.starting');
   else if (thread.state === 'blocked') line = words;
   // A turn the page still holds as running does not make a thread that says it is idle "Generating".
   else if (thread.state === 'running' && !current.over) {
     line = silent >= silentAfterMs(screen?.silent_after_secs) ? t('timeline.status.silent', { name: thread.binding?.agent.name ?? thread.name, time: formatSpan(silent, format) }) : (thinking ?? current.text) || t('thread.now.working');
   }
   if (line === null) return serviceRecovery;
-  // Until the turn runs there is no elapsed time of its own to show: one clock for the whole start stands in its place,
-  // through every step and once the turn row exists, so that no step of a start is without a clock and none starts it again.
+  // With no turn yet there is no elapsed time to show: the wait of the message stands in its place.
   const waited = stoppedAt !== null ? formatSpan(Math.max(0, clock - Date.parse(stoppedAt)), format)
-    : thread.state === 'starting' ? formatSpan(Math.max(0, clock - (startOrigin ?? Date.parse(stepSince ?? askedAt ?? thread.updated_at))), format) : null;
+    : turn === null && thread.state === 'starting' ? formatSpan(Math.max(0, clock - Date.parse(waitingSince(thread) ?? askedAt ?? thread.updated_at)), format) : null;
   const status = (
     <div data-status-line className="flex min-w-0 items-center gap-2 py-1 text-sm text-text-muted">
       <StatusPlace place="live" threadId={threadId} activeLabel={line} role="status" fixed={[

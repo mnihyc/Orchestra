@@ -932,6 +932,7 @@ async fn a_mount_is_created_listed_changed_and_removed_with_its_current_revision
         .problem();
     assert_eq!(stranger.code, ErrorCode::AuthzDenied);
     let change = MountUpdateBody {
+        notify: None,
         name: None,
         description: None,
         target: Some("/mnt/data".into()),
@@ -1236,6 +1237,7 @@ async fn a_mounts_manager_sets_what_plans_preselect_and_says_what_a_locations_da
         "as shipped, a plan mounts it as it is"
     );
     let copy = MountUpdateBody {
+        notify: None,
         name: None,
         description: None,
         target: None,

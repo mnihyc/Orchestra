@@ -283,9 +283,9 @@ async fn snapshot_get_prepares_its_native_projection_once_for_each_http_credenti
             reached.load(Ordering::SeqCst),
             match origin {
                 Origin::Session | Origin::Legacy => 1,
-                Origin::Scoped => 2,
+                Origin::Scoped => 3,
             },
-            "scoped publication rechecks its retained source once"
+            "scoped publication also rechecks its retained source before and after bookkeeping"
         );
     }
 }

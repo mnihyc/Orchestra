@@ -91,16 +91,6 @@ it('keeps observed shell paths alongside the native snapshot without counting su
   ]);
 });
 
-it('leaves Orch\u2019s own folder out of what the workspace shows changed, unless a tool of the turn changed it', () => {
-  const notes = fileChange('notes-edit', { turn: 'one', changes: [change('NOTES.md', '+one\n+two\n+three', { change: 'add' })] });
-  const memory = fileChange('memory-edit', { turn: 'one', changes: [change('.orch/memory/MEMORY.md', '+- remember')] });
-  const seen = turnChanges(new Map([[notes.id, notes]]), [notes.id], 'one', { observed: ['.orch', '.orch/memory', 'NOTES.md'] });
-  expect(seen.files.map(({ change }) => change.path)).toEqual(['NOTES.md']);
-  expect(seen).toMatchObject({ coverage: 'observed', partial: false });
-  const written = turnChanges(new Map([[notes.id, notes], [memory.id, memory]]), [notes.id, memory.id], 'one', { observed: ['.orch/memory/MEMORY.md', 'NOTES.md'] });
-  expect(written.files.map(({ change }) => change.path)).toEqual(['.orch/memory/MEMORY.md', 'NOTES.md']);
-});
-
 it('keeps review of reported edits when the observed end and native snapshot are unchanged', async () => {
   const source = snapshot(), threadId = source.thread.id, read = captureThreadRead(threadId);
   const edit = { ...fileChange('reverted-edit', { turn: 'one', changes: [change('reverted.ts', '+temporary')] }),

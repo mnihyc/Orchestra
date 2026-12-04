@@ -16,7 +16,7 @@ use orch_db::seeds::{self, BuiltInAdapter, Release};
 use orch_settings::validation::keys_at;
 use orch_settings::{Error, Place, Target, get, resolve_all};
 use orch_settings_contract::provenance::{LockScope, SourceScope};
-use orch_settings_contract::registry::{Scope, SettingDef, keys};
+use orch_settings_contract::registry::{Scope, keys};
 use orch_types::new_id;
 use serde_json::json;
 use support::{Statements, World};
@@ -1027,17 +1027,17 @@ async fn a_node_shows_the_keys_set_there_or_below_each_with_its_own_row() {
     assert!(system.iter().all(|view| view.def().set_at(Scope::System)));
 }
 
-/// Populate a row with the registry’s example so database triggers see the declared shape.
-async fn raw_row(w: &World, node: Option<orch_types::Id>, def: &SettingDef) {
+/// A raw row, as a registry that changed since it was written could leave one.
+async fn raw_row(w: &World, node: Option<orch_types::Id>, key: &str) {
     let mut conn = w.conn().await;
-    let value = def.example_value().unwrap();
+    let value = json!("x");
     let stored = Stored {
         value: &value,
         locked: false,
         by: None,
         at: World::now(),
     };
-    put(&mut conn, node, def.key, &stored, None).await.unwrap();
+    put(&mut conn, node, key, &stored, None).await.unwrap();
 }
 
 #[tokio::test]
@@ -1058,11 +1058,11 @@ async fn resolving_every_key_of_a_node_takes_the_same_statements_whatever_the_nu
     for def in keys_at(Scope::Topic) {
         for (node, scope) in chain {
             if def.set_at(scope) {
-                raw_row(&w, Some(node), def).await;
+                raw_row(&w, Some(node), def.key).await;
             }
         }
         if def.set_at(Scope::System) {
-            raw_row(&w, None, def).await;
+            raw_row(&w, None, def.key).await;
         }
     }
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM settings")

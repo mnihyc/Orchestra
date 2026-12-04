@@ -45,8 +45,7 @@ export function SourcePreparation({ thread }: { thread: Thread }) {
   const environment = thread.environment;
   const again = useMutation({ mutationFn: () => prepareSource(environment?.id ?? '', thread.id, key.current) });
   const source = thread.source;
-  // A source in an environment that failed is never prepared: the thread's environment line says why and the ways on.
-  if (source === null || source.state === 'ready' || environment === null || environment.status === 'failed' || thread.state === 'blocked' && thread.blocked?.reason === 'environment_unavailable') return null;
+  if (source === null || source.state === 'ready' || environment === null || thread.state === 'blocked' && thread.blocked?.reason === 'environment_unavailable') return null;
   const mayPrepare = thread.environment_permissions.includes(PREPARE_PERMISSION);
   const job = source.job;
   const details = job === null ? undefined : <Button action="show" size="sm" variant="ghost" onClick={() => setJobDetails(job.id)}>{t('source.prepare.details')}</Button>;

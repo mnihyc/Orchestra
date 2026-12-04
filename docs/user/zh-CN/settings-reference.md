@@ -323,6 +323,7 @@ heading_id.资源池: resource-pools
 | `setting:sharing.allow_copy_out` | **复制到其他组织** — 是否允许把此处的对象复制或移动到其他组织。默认开启。下级可以关闭此权限，不能推翻上级的禁止；导出和在目标位置创建仍需各自的权限。 |
 | `setting:sharing.external_max_minutes` | **外部访问有效期** — 点名外部人员的访问条目从写入或续期起最多可以有效多少分钟。 **继承上限。** 下级可以设置相同或更小的上限。 |
 | `setting:sharing.allow_holders` | **权限持有人可分享** — 不拥有对象也不管理权限页的人，是否可在自己已有权限范围内分享：添加权限持有人、授予位置角色或分享给智能体。关闭时，仅所有者和权限页管理者可分享。 下级可以关闭此权限，不能推翻上级的禁止。 |
+| `setting:sharing.on_link` | **发送时共享查看权限** — 此处发送链接时的默认查看权限共享选项。每个人也可以在个人设置中关闭。 |
 | `setting:usage.rates` | **价格表** — 按模型 ID 匹配规则设置使用价格，以点数计。 |
 | `option:usage.rates.*.web_search_per_call` | 每次成功网络搜索的点数。 |
 | `option:usage.rates.*.input_per_mtok` | 每百万输入词元的点数。 |
@@ -435,8 +436,6 @@ heading_id.资源池: resource-pools
 | `setting:retention.delete_archived_days` | **删除已归档位置** — 节点归档多少天后删除；零表示永不自动删除。 |
 | `setting:retention.agent_history_idle_days` | **智能体历史保留天数** — 会话多少天没有运行轮次后移除智能体程序自己的历史；0 表示不自动移除。 |
 | `setting:retention.inbox_days` | **收件箱保留时长** — 通知在个人收件箱中保留多少天后删除，无论是否已读。 |
-| `setting:retention.deleted_keep_days` | **已删除项目保留时间** — 已删除的项目可恢复的天数。设为零时，下次清理即会移除。 |
-| `setting:retention.blob_grace_hours` | **无引用文件保留时间** — 文件内容失去最后一个引用后保留的小时数。备份的数据文件副本须在数据库转储开始后的这段时间内完成。 |
 | `setting:redaction.mask_secrets` | **遮盖机密** — 是否在保存的文字中遮盖曾提供给会话的机密值。 下级可以要求此保护，不能关闭上级要求的保护。 |
 | `setting:redaction.patterns` | **额外遮盖规则** — 需要在保存文字中遮盖的其他匹配规则，每个规则具有名称。 |
 | `option:redaction.patterns.*.name` | 声明项目的可读名称。 |

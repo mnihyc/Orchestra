@@ -214,15 +214,6 @@ describe('the box a message is written in', () => {
     expect(send).toHaveBeenCalledWith(GROUP.id, [{ type: 'text', text: 'Ready to send' }], null);
   });
 
-  it('sends a document link as written without a sharing choice', async () => {
-    const text = '[Draft](/doc/00000000-0000-4000-8000-000000000019)';
-    show(<Box start={text} />);
-    const button = screen.getByRole('button', {name:'Send message'});
-    expect(button).toBeEnabled();
-    await userEvent.click(button);
-    expect(send).toHaveBeenCalledExactlyOnceWith(GROUP.id, [{type:'text', text}], null);
-  });
-
   it('sends on Enter, leaves the box empty, and takes Shift+Enter for a new line', async () => {
     const user = userEvent.setup();
     show(<Box />);

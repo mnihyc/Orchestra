@@ -198,6 +198,7 @@ function Parameters({ agent, descriptor }: { agent: Agent; descriptor: Descripto
               <Badge key={scope}>{scope}</Badge>
             ))}
           </span>
+          {parameter.apply !== '' && <span className="text-sm text-text-muted">{t('agents.parameters.apply', { when: parameter.apply.replaceAll('_', ' ') })}</span>}
         </span>
       ),
     },

@@ -56,7 +56,7 @@ The catalogue declares Linux x86-64 and ARM64, macOS Intel and Apple Silicon, an
 1. After the rehearsal and the other acceptance results all name the same snapshot, create a new tag at that exact SHA and push it through your reviewed publication process.
 2. The tag starts release packaging. The release uses the newest full branch-push or manually dispatched CI run for the tagged commit. If that commit has no such run, the release starts one on the tag. Packaging can finish while CI runs, but publication waits for the most recent CI run for that commit, and the publisher checks CI and the remote tag again before it changes release assets. Failed or cancelled CI stops publication. If CI does not finish within five hours, the wait fails: run Release again after exact CI is green.
 
-A rerun can finish a draft left by an interrupted upload, after checking every existing asset. A matching published release is left alone, and current CI is checked again before repairing **Latest**. The newest stable release is marked **Latest**; older releases and prereleases do not displace it. A version with a pre-release part (`v1.2.3-rc.1`), or whose notes give its status as `**Status:** Pre-release.`, is published as a prerelease. Published files and image tags are never replaced.
+A rerun can finish a draft left by an interrupted upload, after checking every existing asset. A matching published release is left alone, and current CI is checked again before repairing **Latest**. The newest stable release is marked **Latest**; older releases and prereleases do not displace it. Published files and image tags are never replaced.
 
 ## Reuse earlier builds
 

@@ -318,8 +318,7 @@ export function EnvironmentScreen({ environmentId, initialPort, tab, onTab, want
   const acts = useEnvironmentActs({ onTab: (_environment, next) => onTab(next), afterDelete: () => void navigate({ to: '/resources/environments' }) });
 
   if (query.isPending) return <Skeletons read={query} />;
-  // A refresh that failed keeps the environment on screen with one line and Try again; only a first read that failed has nothing to show.
-  if (query.data === undefined) return <ErrorState className="h-full" title={t('environments.readFailed')} error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} />;
+  if (query.isError) return <ErrorState className="h-full" title={t('environments.readFailed')} error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} />;
   const environment = query.data;
   const manage = holds(environment.access, 'environment.manage');
   const viewPorts = holds(environment.access, 'ports.view');
@@ -364,7 +363,6 @@ export function EnvironmentScreen({ environmentId, initialPort, tab, onTab, want
   const Frame = directDoor ? DoorPage : Page;
 
   const notices = <>
-    {query.isError && <ErrorAlert error={query.error} action={<Button size="sm" pending={query.isRefetching} onClick={() => void query.refetch()}>{t('common.tryAgain')}</Button>} />}
     <TemporaryStatus environment={environment} />
     <EnvironmentReadinessNotice environment={environment} />
     {shown !== 'settings' && <UnitCommandFailure jobId={environment.job?.id} detail={environment.status_detail} href={`/resources/environments/${environment.id}?tab=settings&setting=env.after_up#unit-after-up`} />}

@@ -1,4 +1,4 @@
-//! Copy acceptance preserves the reviewed operation and original caller.
+//! Copy acceptance preserves one reviewed operation, original caller and renewable notification.
 use super::*;
 use orch_api_contract::common::ReceiptProjection;
 use orch_api_contract::workspace::{Job, JobCreationReceipt, JobCreationResponse};
@@ -7,6 +7,7 @@ use serde_json::json;
 
 pub(super) struct Ready {
     stored: Stored,
+    notify: bool,
 }
 pub(super) struct Confirm;
 #[derive(Clone)]
@@ -50,6 +51,7 @@ impl effects::Effect for Confirm {
                     .await
                     .map_err(mapped)?;
             }
+            let notify = body.notify.unwrap_or(stored.plan.notification.default_on);
             if let Some(job) = stored.job {
                 let accepted = jobs::job(conn, job)
                     .await?
@@ -57,7 +59,9 @@ impl effects::Effect for Confirm {
                         job.kind == mount_copy::KIND && job.created_by == Some(caller.user())
                     })
                     .ok_or_else(ApiError::not_found)?;
-                if accepted.plan["mount_id"] != json!(ctx.id("id")?) {
+                if accepted.plan["mount_id"] != json!(ctx.id("id")?)
+                    || stored.accepted_notify != Some(notify)
+                {
                     return Err(stale());
                 }
             } else {
@@ -82,7 +86,7 @@ impl effects::Effect for Confirm {
             let facts = operation::facts(conn, &stored.review)
                 .await
                 .map_err(ApiError::engine)?;
-            Ok((Arc::new(Ready { stored }), facts))
+            Ok((Arc::new(Ready { stored, notify }), facts))
         })
     }
     fn require<'a>(
@@ -97,6 +101,32 @@ impl effects::Effect for Confirm {
                 .map_err(mapped)
         })
     }
+}
+pub(super) async fn audience(
+    conn: &mut Conn,
+    principal: &Principal,
+    mount: Id,
+) -> ApiResult<Vec<notifications::OperationRecipient>> {
+    let environments = rows::candidates(conn, mount).await?;
+    let mut audience = notifications::operation_audience(conn, principal, &environments, &[])
+        .await
+        .map_err(ApiError::engine)?;
+    notifications::extend_operation_audience(
+        conn,
+        principal,
+        &mut audience,
+        &[(
+            ObjectRef {
+                kind: ResourceKind::Mount.into(),
+                id: mount,
+            },
+            Permission::MountManage,
+        )],
+    )
+    .await
+    .map_err(ApiError::engine)?;
+    audience.retain(|person| person.user != principal.user());
+    Ok(audience)
 }
 impl effects::Apply for Confirm {
     fn apply<'a>(
@@ -118,6 +148,11 @@ impl effects::Apply for Confirm {
                     actor,
                 }));
             }
+            if audience(conn, principal, value.stored.review.source().mount).await?
+                != value.stored.audience
+            {
+                return Err(stale());
+            }
             let captured =
                 CapturedOperation::capture(principal.caller()).map_err(ApiError::internal)?;
             let origin = native::http_origin::capture_operation(ctx, conn, &captured).await?;
@@ -132,8 +167,25 @@ impl effects::Apply for Confirm {
                 .queue_mount_copy(conn, &recipe)
                 .await
                 .map_err(ApiError::engine)?;
+            let notification = notifications::NotificationOperation {
+                actor,
+                id: value.stored.plan.preflight_id,
+                kind: "mount_copy".into(),
+                name: value.stored.plan.mount.name.clone(),
+                notify: value.notify,
+                path: format!("/resources/mounts/{}", value.stored.review.source().mount),
+                subject: Some(("mount".into(), value.stored.review.source().mount)),
+                recipients: value.stored.audience.clone(),
+            };
+            notifications::attach_operation(conn, &[job.id], &notification, ctx.app.clock.now())
+                .await
+                .map_err(ApiError::engine)?;
+            notifications::notify_operation(conn, &notification, "running", ctx.app.clock.now())
+                .await
+                .map_err(ApiError::engine)?;
             let mut accepted = value.stored.clone();
             accepted.job = Some(job.id);
+            accepted.accepted_notify = Some(value.notify);
             sqlx::query("UPDATE preflights SET plan=$2 WHERE id=$1")
                 .bind(accepted.plan.preflight_id)
                 .bind(serde_json::to_value(&accepted).map_err(ApiError::internal)?)

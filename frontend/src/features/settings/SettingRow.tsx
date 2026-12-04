@@ -110,9 +110,6 @@ function aboveCeiling(value: unknown, ceiling: number, unlimitedZero: boolean): 
   return value === null || typeof value === 'number' && (value > ceiling || unlimitedZero && value === 0);
 }
 
-const nearestDecides = new Set(['retention.archive_idle_days', 'retention.delete_archived_days', 'retention.agent_history_idle_days',
-  'cleanup.unused_keep_days', 'env.removed_keep_days', 'calls.repeat_window', 'storage.relay_transfers']);
-
 const NO_FAULTS: readonly { path: string; message: string }[] = [];
 
 interface SavedSetting { before: ResolvedSetting['own']; revision: number | null }
@@ -483,8 +480,7 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
             <WhereSet additionalOnly values setting={setting} def={def} target={target} />
           </div>
       ) : undefined,
-      status: nearestDecides.has(def.key) || ceiling !== null || stricterAbove || unusedNote !== null || setting.automation_reason?.startsWith('calls.') === true || busy || !dirty && feedback !== null || Boolean(runtime?.pending_reason) || showsMemory || faulty || ownChanged && edited || error !== null || (!editorOpen || !writable) && complex && edited ? <>
-        {nearestDecides.has(def.key) && <p className="text-sm text-text-muted">{t('settings.compact.nearestDecides')}</p>}
+      status: ceiling !== null || stricterAbove || unusedNote !== null || setting.automation_reason?.startsWith('calls.') === true || busy || !dirty && feedback !== null || Boolean(runtime?.pending_reason) || showsMemory || faulty || ownChanged && edited || error !== null || (!editorOpen || !writable) && complex && edited ? <>
         {ceiling !== null && <p className="flex flex-wrap gap-1 text-sm text-text-muted">
           <span>{t('settings.compact.inheritedMaximum', { value: ceiling.value })}</span> · <SourceSettingLink source={ceiling.source} def={def} target={target} fallback={place.name} />
         </p>}

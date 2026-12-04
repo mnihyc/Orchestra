@@ -3506,8 +3506,12 @@ async fn delete(
     )
     .await
     .map_err(ApiError::internal)?;
-    super::lifecycle_notifications::deliver(&ctx, &mut tx, &[stop.id], &operation, "running")
-        .await?;
+    orch_engine::notifications::attach_operation(&mut tx, &[stop.id], &operation, ctx.now)
+        .await
+        .map_err(ApiError::engine)?;
+    orch_engine::notifications::notify_operation(&mut tx, &operation, "running", ctx.now)
+        .await
+        .map_err(ApiError::engine)?;
     // The admitted stop retires its runtime after the turns stop; the reaper then erases
     // its state volume and the sign-in kept there without waiting on a missing machine.
     let who = actor_name(&ctx)?;
@@ -3617,8 +3621,12 @@ async fn switch(
             )
             .await
             .map_err(ApiError::internal)?;
-            super::lifecycle_notifications::deliver(ctx, &mut tx, &[job.id], &operation, "running")
-                .await?;
+            orch_engine::notifications::attach_operation(&mut tx, &[job.id], &operation, ctx.now)
+                .await
+                .map_err(ApiError::engine)?;
+            orch_engine::notifications::notify_operation(&mut tx, &operation, "running", ctx.now)
+                .await
+                .map_err(ApiError::engine)?;
             stopping = Some((job.id, finished));
         } else {
             if orch_engine::resource_facts::activity::stopping(&mut tx, &target)

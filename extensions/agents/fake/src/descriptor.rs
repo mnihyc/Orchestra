@@ -677,7 +677,6 @@ pub fn descriptor_of(
                 SandboxMode::Open,
             ]
         }),
-        sandbox_reason: None,
         // The fake declares what its profile says; it is no evidence of a native boundary.
         side_thread_modes: profile.side_thread_modes.clone().unwrap_or_default(),
         capabilities,

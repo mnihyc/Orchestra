@@ -332,7 +332,8 @@ pub mod scoped;
 
 /// The home's actual page is prepared before its names and groups join the inventory's source plan.
 pub(in crate::routes::everything) struct PreparedSharing {
-    pub defaults: orch_authz::pages::ResourceDefaults,
+    pub page: orch_authz::pages::PageView,
+    pub root: Option<Id>,
     pub names: crate::routes::access::page::NameBounds,
 }
 
@@ -341,13 +342,13 @@ impl PreparedSharing {
         &self,
     ) -> crate::routes::access::page::NameSources {
         let mut entries = Vec::new();
-        for row in &self.defaults.rows {
+        for row in &self.page.rows {
             entries.extend(row.entries.iter().cloned());
             if let Some(inherited) = &row.inherited {
                 entries.extend(inherited.iter().map(|entry| entry.entry.clone()));
             }
         }
-        crate::routes::access::page::entry_name_sources(&entries, self.defaults.role_place)
+        crate::routes::access::page::entry_name_sources(&entries, self.page.role_place)
     }
 }
 
@@ -367,14 +368,24 @@ pub(in crate::routes::everything) async fn prepare_sharing(
         crate::key_operations::native::modern(principal.caller()),
     )
     .await?;
+    let (_, site) = orch_authz::things::site(conn, orch_authz::things::Thing::Node(home))
+        .await
+        .map_err(ApiError::internal)?;
+    let mut page = orch_authz::pages::read(
+        conn,
+        principal,
+        orch_authz::pages::Target::Defaults(orch_access_contract::roles::PlaceRef::Node(home)),
+        orch_authz::Policy::default(),
+    )
+    .await
+    .map_err(ApiError::internal)?;
     let kind = kind
         .parse::<orch_access_contract::permissions::ObjectKind>()
         .map_err(ApiError::internal)?;
-    let defaults = orch_authz::pages::resource_defaults(conn, principal, home, kind)
-        .await
-        .map_err(ApiError::internal)?;
+    page.rows.retain(|row| row.permission.on().contains(&kind));
     Ok(PreparedSharing {
-        defaults,
+        page,
+        root: site.root,
         names: Default::default(),
     })
 }
@@ -388,35 +399,41 @@ pub(super) async fn sharing(
     kind: &str,
     prepared: Option<&PreparedSharing>,
 ) -> orch_api_contract::resource_rows::ResourceSharing {
-    let result: ApiResult<Vec<orch_api_contract::access::PermissionRow>> = async {
-        let ordinary;
-        let prepared = match prepared {
-            Some(prepared) => prepared,
-            None => {
-                if crate::key_operations::native::modern(principal.caller()) {
-                    return Err(ApiError::new(
-                        orch_api_contract::common::ErrorCode::AuthzDenied,
-                        "This key cannot read the home's sharing summary.",
-                    ));
-                }
-                ordinary = prepare_sharing(conn, principal, home, kind).await?;
-                &ordinary
-            }
-        };
-        crate::routes::access::page::resource_default_rows(
+    let result: ApiResult<orch_api_contract::access::PermissionPage> = async {
+        if let Some(prepared) = prepared {
+            let dependencies = Default::default();
+            return crate::routes::access::page::permission_page_bounded(
+                conn,
+                principal,
+                &prepared.page,
+                prepared.root,
+                Time::new(ctx.now),
+                &prepared.names,
+                &dependencies,
+            )
+            .await;
+        }
+        if crate::key_operations::native::modern(principal.caller()) {
+            return Err(ApiError::new(
+                orch_api_contract::common::ErrorCode::AuthzDenied,
+                "This key cannot read the home's sharing summary.",
+            ));
+        }
+        let prepared = prepare_sharing(conn, principal, home, kind).await?;
+        crate::routes::access::page::permission_page(
             conn,
             principal,
-            &prepared.defaults,
+            &prepared.page,
+            prepared.root,
             Time::new(ctx.now),
-            &prepared.names,
         )
         .await
     }
     .await;
     match result {
-        Ok(rows) => orch_api_contract::resource_rows::ResourceSharing {
+        Ok(defaults) => orch_api_contract::resource_rows::ResourceSharing {
             home_id: home,
-            rows: Some(rows),
+            rows: Some(defaults.rows),
             problem: None,
         },
         Err(error) => {

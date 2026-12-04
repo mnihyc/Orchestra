@@ -898,11 +898,18 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
 }
 
 for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) for (const width of [400, 1440]) {
-  test(`sends a link without granting anyone access (${locale}/${theme}/${width})`, async ({ page }) => {
+  test(`asks to review sharing facts that changed before Send (${locale}/${theme}/${width})`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     await page.emulateMedia({ colorScheme: theme });
-    const gifts: string[] = [];
-    page.on('request', r => { if (/\/(?:person-actions|share\/preview|permissions\/changes|share-with-agents)(?:[/?]|$)/.test(r.url())) gifts.push(r.url()); });
+    let changed = false;
+    await page.route('**/api/v1/me/state', async (route) => {
+      if (route.request().method() !== 'GET') { await route.continue(); return; }
+      const response = await route.fetch();
+      const state: unknown = await response.json();
+      if (typeof state !== 'object' || state === null) throw new Error('The sharing preference belongs to the current reader state.');
+      const timeline = 'timeline' in state && typeof state.timeline === 'object' && state.timeline !== null ? state.timeline : {};
+      await route.fulfill({ response, json: { ...state, timeline: { ...timeline, share_on_link: !changed } } });
+    });
     const submitted: string[] = [];
     page.on('request', (request) => {
       if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith(`/threads/${MAIN}/inputs`)) submitted.push(request.url());
@@ -914,8 +921,12 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await box.fill(draft);
     const send = page.getByRole('button', { name: words.composer.send, exact: true });
     await expect(send).toBeEnabled();
+    changed = true;
     await send.click();
-    await expect.poll(() => submitted.length).toBe(1);
-    expect(gifts).toEqual([]);
+    const review = page.getByRole('alert').filter({ hasText: words.linkSharing.changed });
+    await expect(review).toBeVisible();
+    await expect(review.getByRole('button', { name: words.common.tryAgain, exact: true })).toBeVisible();
+    await expect(box).toHaveValue(draft);
+    expect(submitted).toEqual([]);
   });
 }

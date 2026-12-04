@@ -15,8 +15,7 @@ use std::{
 /// The server's share of the owner's one-second bound for a person at a 200 ms round trip: the first screen
 /// takes two round trips and the page's own drawing, which leave about 250 ms for the server's answer. The
 /// installed stack's measurement at 200 ms after an install decides; this bound holds the hosted runner to that
-/// share (it measured 140 and 175 ms against an earlier 100 ms). A page with several first reads is measured on four
-/// runtime threads, as the server (a runtime of a thread per processor) answers them at once.
+/// share (it measured 140 and 175 ms against an earlier 100 ms).
 const SERVER_SHARE: Duration = Duration::from_millis(250);
 // Capture the work behind a first screen that misses the 100 ms opening target.
 const TRACE_OPENING_AFTER: Duration = Duration::from_millis(100);
@@ -422,89 +421,14 @@ async fn restoring_the_team_members_session_and_thread_stays_within_the_servers_
     );
 }
 
-/// CPU time on the runner from Linux's scheduler counters (`schedstat`: nanoseconds on a CPU), for this test process's
-/// threads and for every PostgreSQL process: an opening slower than its reads waits on the test thread's own work, on
-/// the database's, or on neither. Without `/proc` both stay zero.
-#[derive(Default)]
-struct Cpu {
-    own: u64,
-    database: std::collections::HashMap<u32, u64>,
-}
-
-impl Cpu {
-    fn sample() -> Self {
-        fn on_cpu(path: std::path::PathBuf) -> Option<u64> {
-            std::fs::read_to_string(path)
-                .ok()?
-                .split_whitespace()
-                .next()?
-                .parse()
-                .ok()
-        }
-        let entries = |dir: &str| std::fs::read_dir(dir).into_iter().flatten().flatten();
-        let own = entries("/proc/self/task")
-            .filter_map(|task| on_cpu(task.path().join("schedstat")))
-            .sum();
-        let database = entries("/proc")
-            .filter_map(|process| {
-                let pid = process.file_name().to_str()?.parse().ok()?;
-                let name = std::fs::read_to_string(process.path().join("comm")).ok()?;
-                (name.trim() == "postgres").then_some(())?;
-                Some((pid, on_cpu(process.path().join("schedstat"))?))
-            })
-            .collect();
-        Self { own, database }
-    }
-
-    /// What this test process and the database used from `earlier` to this sample.
-    fn since(&self, earlier: &Self) -> (Duration, Duration) {
-        let database = self
-            .database
-            .iter()
-            .map(|(pid, now)| {
-                now.saturating_sub(earlier.database.get(pid).copied().unwrap_or_default())
-            })
-            .sum();
-        (
-            Duration::from_nanos(self.own.saturating_sub(earlier.own)),
-            Duration::from_nanos(database),
-        )
-    }
-}
-
-/// One composed opening: how long it took, when each line arrived (the session, then each read by its path), and the
-/// CPU this test process and the database used meanwhile.
-struct Opened {
-    elapsed: Duration,
-    lines: Vec<(Duration, String)>,
-    own: Duration,
-    database: Duration,
-}
-
-impl std::fmt::Display for Opened {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "elapsed={:?} own_cpu={:?} database_cpu={:?} lines=[",
-            self.elapsed, self.own, self.database
-        )?;
-        for (at, line) in &self.lines {
-            write!(f, " {line}@{}ms", at.as_millis())?;
-        }
-        f.write_str(" ]")
-    }
-}
-
 /// One composed opening of `reads` with the browser's cookie, after checking that it restored `reader` and that every
 /// read is ready: how long it took.
-async fn opened(world: &World, cookie: &str, reader: Id, reads: &[String]) -> Opened {
-    use futures::StreamExt as _;
+async fn opened(world: &World, cookie: &str, reader: Id, reads: &[String]) -> Duration {
     use orch_api_contract::auth::AuthSessionOpen;
     use orch_api_contract::common::CSRF_HEADER;
     let query = form_urlencoded::Serializer::new(String::new())
         .extend_pairs(reads.iter().map(|read| ("read", read)))
         .finish();
-    let before = Cpu::sample();
     let start = Instant::now();
     let response = world
         .app
@@ -512,20 +436,12 @@ async fn opened(world: &World, cookie: &str, reader: Id, reads: &[String]) -> Op
         .raw_query(&query)
         .header(CSRF_HEADER, "1")
         .header("cookie", cookie)
-        .send_response()
+        .send_bytes()
         .await;
-    assert_eq!(response.status().as_u16(), 200);
-    let mut body = response.into_body().into_data_stream();
-    let mut raw = Vec::new();
-    let mut arrived = Vec::new();
-    while let Some(chunk) = body.next().await {
-        raw.extend_from_slice(&chunk.unwrap());
-        let complete = raw.iter().filter(|byte| **byte == b'\n').count();
-        arrived.resize(complete, start.elapsed());
-    }
     let elapsed = start.elapsed();
-    let (own, database) = Cpu::sample().since(&before);
-    let lines: Vec<serde_json::Value> = raw
+    assert_eq!(response.status.as_u16(), 200);
+    let lines: Vec<serde_json::Value> = response
+        .raw
         .split(|byte| *byte == b'\n')
         .filter(|line| !line.is_empty())
         .map(|line| serde_json::from_slice(line).unwrap())
@@ -535,23 +451,7 @@ async fn opened(world: &World, cookie: &str, reader: Id, reads: &[String]) -> Op
     for line in &lines[1..] {
         assert_eq!(line["status"], "ready", "{line}");
     }
-    let lines = lines
-        .iter()
-        .zip(arrived)
-        .map(|(line, at)| {
-            let name = line["read"]
-                .as_u64()
-                .and_then(|read| reads.get(usize::try_from(read).ok()?))
-                .map_or("session", |path| path.split('?').next().unwrap_or(path));
-            (at, name.to_owned())
-        })
-        .collect();
-    Opened {
-        elapsed,
-        lines,
-        own,
-        database,
-    }
+    elapsed
 }
 
 /// The opening of a page that first reads `reads`, as the page asks them, for the team member: the composed request
@@ -559,53 +459,22 @@ async fn opened(world: &World, cookie: &str, reader: Id, reads: &[String]) -> Op
 /// opening waits for. A read whose opening misses the opening target prints its statements and phases.
 async fn page_opening(world: &World, reader: &Who, page: &str, reads: &[String]) -> Vec<Duration> {
     use crate::support::failure_trace::FailureTrace;
-    use sqlx::Connection as _;
     use tracing::instrument::WithSubscriber;
     let cookie = world.sign_in(&reader.person).await.browser();
-    let pool = world.app.app.db.pool();
-    {
-        // What a connection the pool has yet to open costs this build, before the first visit opens its own.
-        let start = Instant::now();
-        let connection = sqlx::PgConnection::connect(&world.db.url).await.unwrap();
-        let connected = start.elapsed();
-        connection.close().await.unwrap();
-        // Hosted runners differ by processor; the same build has measured 1.7 times slower on one kind.
-        let processor = std::fs::read_to_string("/proc/cpuinfo")
-            .ok()
-            .and_then(|info| {
-                info.lines()
-                    .find_map(|line| line.strip_prefix("model name"))
-                    .map(|name| name.trim_start_matches([' ', '\t', ':']).to_owned())
-            })
-            .unwrap_or_default();
-        eprintln!(
-            "team page opening page={page} processor={processor:?} new_connection={connected:?} pool_size={} pool_idle={}",
-            pool.size(),
-            pool.num_idle()
-        );
-    }
     let mut times = Vec::new();
-    for visit in ["first", "returning", "third"] {
-        let size = pool.size();
-        let opening = opened(world, &cookie, reader.id(), reads).await;
-        eprintln!(
-            "team page opening page={page} visit={visit} {opening} pool={size}->{}",
-            pool.size()
-        );
-        if times.len() < 2 {
-            times.push(opening.elapsed);
-        }
+    for visit in ["first", "returning"] {
+        let elapsed = opened(world, &cookie, reader.id(), reads).await;
+        eprintln!("team page opening page={page} visit={visit} elapsed={elapsed:?}");
+        times.push(elapsed);
     }
     let alone = opened(world, &cookie, reader.id(), &[]).await;
-    eprintln!("team page opening page={page} read=(the session alone) {alone}");
+    eprintln!("team page opening page={page} read=(the session alone) elapsed={alone:?}");
     for read in reads {
-        let untraced = opened(world, &cookie, reader.id(), std::slice::from_ref(read)).await;
-        eprintln!("team page opening page={page} read={read} untraced {untraced}");
+        eprintln!("team page opening page={page} read={read}");
         let mut trace = FailureTrace::with_tail("Slow opening read", TRACE_OPENING_AFTER, 4096);
         let elapsed = opened(world, &cookie, reader.id(), std::slice::from_ref(read))
             .with_subscriber(trace.recorder())
-            .await
-            .elapsed;
+            .await;
         if elapsed < TRACE_OPENING_AFTER {
             trace.finish();
         }
@@ -737,7 +606,7 @@ async fn a_resources_list_is_one_prepared_statement_whose_plan_its_connection_ke
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test]
 async fn restoring_the_team_members_session_with_the_shell_tree_and_a_resource_list_stays_within_the_servers_share()
  {
     let (world, reader, [org, ..]) = fixture(1, true).await;
@@ -774,39 +643,20 @@ async fn restoring_the_team_members_session_with_the_shell_tree_and_a_resource_l
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn restoring_the_team_members_session_with_the_machine_list_stays_within_the_servers_share() {
+#[tokio::test]
+async fn restoring_the_team_members_session_with_home_s_first_reads_stays_within_the_servers_share()
+{
     let (world, reader, [org, ..]) = fixture(1, true).await;
-    let reads = [
-        "/me/bootstrap".to_owned(),
-        format!("/orgs/{org}/tree?sort=navigation&locale=en&parent_id={org}"),
-        "/everything?scope=mine&parent=resources&kinds=machine&resource_rows=true&resource_view=usable&sort=name&direction=asc&limit=50".to_owned(),
-    ];
-    let times = page_opening(&world, &reader, "machines", &reads).await;
-    assert!(
-        times.iter().all(|time| *time < SERVER_SHARE),
-        "first and returning server times: {times:?}"
-    );
-}
-
-/// What Home reads first for a member of a team, as the page itself asks for it.
-fn home_reads(world: &World, org: Id) -> [String; 5] {
     let today = world.now().date_naive();
     let from = today - chrono::Days::new(5);
-    [
+    // What Home reads first for a member of a team, as the page itself asks for it.
+    let reads = [
         "/me/bootstrap".to_owned(),
         format!("/orgs/{org}/tree?sort=navigation&locale=en&parent_id={org}"),
         format!("/orgs/{org}/overview?participating=false&from={from}&to={today}&usage_by=model"),
         "/orgs/by-slug/scale-org-1".to_owned(),
         format!("/nodes/{org}/chat-opening?scope=thread&limit=100"),
-    ]
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn restoring_the_team_members_session_with_home_s_first_reads_stays_within_the_servers_share()
-{
-    let (world, reader, [org, ..]) = fixture(1, true).await;
-    let reads = home_reads(&world, org);
+    ];
     let times = page_opening(&world, &reader, "home", &reads).await;
     assert!(
         times.iter().all(|time| *time < SERVER_SHARE),
@@ -814,7 +664,7 @@ async fn restoring_the_team_members_session_with_home_s_first_reads_stays_within
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test]
 async fn restoring_the_team_members_session_with_the_settings_first_reads_stays_within_the_servers_share()
  {
     let (world, reader, [org, ..]) = fixture(1, true).await;

@@ -12,9 +12,10 @@ import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { useDebounced } from '@/lib/debounce';
 import { useTranslation } from 'react-i18next';
 
+import { itemText } from '@/features/timeline/ItemActions';
 import { recordedItem } from '@/features/timeline/historical';
 import { isOver } from '@/features/timeline/rows';
-import { subagentLine, subagentTask, subagentToolCount } from '@/features/timeline/subagents';
+import { describeStep } from '@/features/timeline/titles';
 import type { BackgroundWork, OutlineEntry, SubagentState } from '@/generated/api-types';
 import { agentCatalogItems, type ThreadView, useThreadPart } from '@/realtime/stores/thread';
 
@@ -25,10 +26,6 @@ export interface AgentEntry {
   stream: string;
   turnId: string | null;
   name: string;
-  /** Its kind, as its program names it (`Explore`). */
-  role: string | null;
-  /** How many tools it has used, where the page holds all of its items. */
-  tools: number | null;
   /** `recorded`: a session that has ended marked it as running; nothing says how it came out. */
   state: SubagentState | 'lost' | 'recorded';
   startedAt: string | null;
@@ -48,14 +45,34 @@ export function agentGroup(entry: AgentEntry): AgentGroup {
   return entry.state === 'running' ? 'active' : 'done';
 }
 
-export function listAgents(view: Pick<ThreadView, 'items' | 'streams' | 'turns' | 'segments' | 'hasNewer'>, tasks: readonly BackgroundWork[], t: TFunction, stored: readonly OutlineEntry[] = []): AgentEntry[] {
+const firstLine = (text: string): string => text.trim().split(/\r?\n/)[0] ?? '';
+
+/** What it is doing now (while it runs) or what it came to (when it is over), in one line of its own items. */
+function lineOf(view: Pick<ThreadView, 'items' | 'streams'>, stream: string, running: boolean, t: TFunction): AgentEntry['line'] {
+  const ids = view.streams.get(stream) ?? [];
+  for (let at = ids.length - 1; at >= 0; at -= 1) {
+    const item = view.items.get(ids[at] ?? '');
+    if (item === undefined) continue;
+    if (!running) {
+      if (item.kind === 'agent_message' && item.payload.text.trim() !== '') return { kind: 'result', text: firstLine(item.payload.text) };
+      continue;
+    }
+    if (item.kind === 'tool_call') return { kind: 'activity', text: describeStep(item, t).text };
+    if (item.kind === 'reasoning') return { kind: 'activity', text: t('thread.now.thinking') };
+    if (item.kind === 'approval' && item.status === 'pending') return { kind: 'activity', text: t('thread.now.approval') };
+    if (item.kind === 'agent_message' && item.payload.text.trim() !== '') return { kind: 'activity', text: firstLine(itemText(item)) };
+  }
+  return null;
+}
+
+export function listAgents(view: Pick<ThreadView, 'items' | 'streams' | 'turns' | 'segments'>, tasks: readonly BackgroundWork[], t: TFunction, stored: readonly OutlineEntry[] = []): AgentEntry[] {
   const entries = new Map<string, { seq: number; updated: number; entry: AgentEntry }>();
   for (const point of stored) {
     const facts = point.agent;
     if (point.kind !== 'subagent' || facts === undefined || facts === null) continue;
     const state = facts.state === 'running' && facts.recorded ? 'recorded' : facts.state;
     entries.set(point.item_id, { seq: point.seq, updated: facts.updated_seq, entry: {
-      id: point.item_id, stream: facts.stream, turnId: facts.turn_id, name: facts.name === null || facts.name === '' ? t('timeline.step.subagentUnnamed') : facts.name, role: null, tools: null, state,
+      id: point.item_id, stream: facts.stream, turnId: facts.turn_id, name: facts.name === null || facts.name === '' ? t('timeline.step.subagentUnnamed') : facts.name, state,
       startedAt: facts.started_at, durationMs: facts.duration_ms, tokensOut: facts.tokens_out,
       waiting: false, line: facts.result === null ? null : { kind: state === 'running' ? 'activity' : 'result', text: facts.result }, task: null,
     } });
@@ -69,10 +86,9 @@ export function listAgents(view: Pick<ThreadView, 'items' | 'streams' | 'turns' 
     const state = recorded ? 'recorded' : tool.state;
     const output = turn?.usage_detail?.by_subagent.find((share) => share.stream === tool.child_stream)?.tokens.output_tokens;
     entries.set(item.id, { seq: item.seq_created, updated: item.seq_updated, entry: {
-      id: item.id, stream: tool.child_stream, turnId: item.turn_id, name: subagentTask(tool) ?? t('timeline.step.subagentUnnamed'),
-      role: tool.role === null || tool.role === '' ? null : tool.role, tools: null, state,
+      id: item.id, stream: tool.child_stream, turnId: item.turn_id, name: tool.name === null || tool.name === '' ? t('timeline.step.subagentUnnamed') : tool.name, state,
       startedAt: item.payload.started_at, durationMs: item.payload.duration_ms, tokensOut: output ?? null, waiting: false,
-      line: subagentLine(view, tool.child_stream, state === 'running', t), task: null,
+      line: lineOf(view, tool.child_stream, state === 'running', t), task: null,
     } });
   }
   // A native roster is independently authoritative even when its start row is outside the item window.
@@ -82,7 +98,7 @@ export function listAgents(view: Pick<ThreadView, 'items' | 'streams' | 'turns' 
     if (held !== undefined && held.entry.turnId !== null && held.entry.turnId !== task.turn_id) continue;
     const state = task.state === 'stopped' ? 'interrupted' : task.state;
     const entry: AgentEntry = held === undefined ? {
-      id: task.item_id, stream: '', turnId: task.turn_id, name: task.label || t('timeline.step.subagentUnnamed'), role: null, tools: null, state,
+      id: task.item_id, stream: '', turnId: task.turn_id, name: task.label || t('timeline.step.subagentUnnamed'), state,
       startedAt: null, durationMs: null, tokensOut: null, waiting: false, line: null, task: null,
     } : { ...held.entry, state };
     entry.task = state === 'running' ? task : null;
@@ -92,9 +108,7 @@ export function listAgents(view: Pick<ThreadView, 'items' | 'streams' | 'turns' 
     const running = entry.state === 'running';
     const own = view.streams.get(entry.stream) ?? [];
     entry.waiting = running && own.some((id) => { const held = view.items.get(id); return held?.kind === 'approval' && held.status === 'pending'; });
-    entry.line = subagentLine(view, entry.stream, running, t) ?? entry.line;
-    // Counted only where the step that started it is held: its items follow it.
-    entry.tools = view.items.has(entry.id) ? subagentToolCount(view, entry.stream) : null;
+    entry.line = lineOf(view, entry.stream, running, t) ?? entry.line;
   }
   return [...entries.values()].sort((one, other) => one.seq - other.seq).map(({ entry }) => entry);
 }
@@ -132,13 +146,13 @@ export function useAgentCatalog(threadId: string, tasks: readonly BackgroundWork
   const options = outlineQuery(read, { selection: 'agents', q });
   const readHistory = remote && historyReady && options.enabled;
   const pages = useInfiniteQuery({ ...options, enabled: readHistory, refetchOnMount: 'always', refetchOnWindowFocus: false, retry: false });
-  const local = useMemo(() => listAgents({ items, streams, turns, segments, hasNewer }, tasks, t), [items, streams, turns, segments, hasNewer, tasks, t]);
+  const local = useMemo(() => listAgents({ items, streams, turns, segments }, tasks, t), [items, streams, turns, segments, tasks, t]);
   const entries = useMemo(() => {
     const stored = remote ? pages.data?.pages.flatMap((page) => page.entries) ?? [] : [];
-    const all = stored.length === 0 ? local : listAgents({ items, streams, turns, segments, hasNewer }, tasks, t, stored);
+    const all = stored.length === 0 ? local : listAgents({ items, streams, turns, segments }, tasks, t, stored);
     const matches = new Set(stored.map((point) => point.item_id));
     return q === '' ? all : all.filter((entry) => matches.has(entry.id) || `${entry.name}\n${entry.line?.text ?? ''}`.toLocaleLowerCase().includes(q));
-  }, [items, streams, turns, segments, hasNewer, tasks, t, pages.data, q, remote, local]);
+  }, [items, streams, turns, segments, tasks, t, pages.data, q, remote, local]);
   const observed = useMemo(() => [...items.values()].reduce((last, item) => item.kind === 'tool_call' && item.payload.tool.kind === 'subagent' ? Math.max(last, item.seq_updated) : last, 0), [items]);
   const last = useRef(observed);
   const { refetch } = pages;

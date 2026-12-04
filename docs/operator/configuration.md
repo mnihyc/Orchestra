@@ -67,7 +67,7 @@ The sections an operator changes, with their shipped values:
 | `[database]` | `slow_statement_ms`, `slow_acquire_ms`, `prepared_statements` (512) | See [Watch the database](#watch-the-database) and [Keep statements prepared](#keep-statements-prepared) |
 | `[storage]` | `root` (`/var/lib/orch`) | Where blobs, uploads and temporary files are kept; the shipped deployment mounts `runtime/data` there |
 | `[auth]` | token and session lifetimes, `password_min_length` (10), sign-in failure limits, mailed-code limits, `known_device_days` (90) | |
-| `[retention]` | `metrics_days` (0 keeps the hourly history for good), `metrics_fine_days` (30) | Each minute of the measurements is kept for `metrics_fine_days` and then only its hour |
+| `[retention]` | `soft_delete_days` (30), `blob_grace_hours` (24), `metrics_days` (0 keeps the hourly history for good), `metrics_fine_days` (30) | Deleted things are purged after `soft_delete_days`; an unreferenced blob is kept for `blob_grace_hours`; each minute of the measurements is kept for `metrics_fine_days` and then only its hour |
 | `[pki]` | `leaf_validity_days` (365), `expired_renew_grace_days` (90), `service_dns_names` | |
 | `[node]`, `[node.docker]` | `gateway_url`, `image_check_hours` (0), `egress_proxy`, `enroll_timeout_secs` (120), `docker_inside_gb`, `resolvers`, `builds`, `[node.docker.runtimes.*]` | See [Recommended host setups](recommended-host-setups.md) for the runtimes. `image_check_hours = 0` keeps a disconnected host quiet |
 | `[log]` | `format` | `text`, or `json` for a collector |
@@ -145,11 +145,9 @@ Setup already gives a local content store: `[storage] root` defaults to `/var/li
 
 The connector keeps the immutable file objects outside the project, below its own data directory (`file-states/`) or the environment's persistent home (`.orch/file-states/`). Preserve both the server data and these machine-side roots: copying only the database cannot restore file bytes. By default, included files are recorded for seven days, up to 1 GiB per state. The project's ignore rules and the environment's recording settings still apply. A new thread directory prepares its indexed coverage before the first recording answers; a live tree, or a capture that is genuinely incomplete, stays unavailable.
 
-## Set the deletion and blob retention windows
+## Set the blob grace
 
-In System settings, `retention.deleted_keep_days` sets how long deleted items can be restored. It defaults to 30 days. Zero makes an item eligible for the next purge.
-
-`retention.blob_grace_hours` defaults to 24. Complete each dump's separate blob copy after that dump, and within this grace measured from the dump's start; keep the pair together. A larger grace leaves more time to make the copy and keeps more unpinned data. See [Back up and restore](backup-and-restore.md).
+`[retention] blob_grace_hours` defaults to 24. Complete each dump's separate blob copy after that dump, and within this grace measured from the dump's start; keep the pair together. A larger grace leaves more time to make the copy and keeps more unpinned data. See [Back up and restore](backup-and-restore.md).
 
 ## If it does not work
 

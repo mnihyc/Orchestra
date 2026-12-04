@@ -99,6 +99,7 @@ max_message_bytes = 16777216                 # ordinary message allowance; paged
 tunnel_window_bytes = 1048576
 tunnel_resume_grace_secs = 60
 tunnel_session_idle_secs = 60                # unused tunnel-only sessions; active work protects them
+tunnel_replay_buffer_bytes = 8388608
 port_connections_max = 64                    # parallel assets/colleagues, bounded per environment
 port_waiting_max = 16                        # a short burst waiting for the ordinary ten-second open result
 port_buffer_bytes = 262144                   # quarter MiB per TCP direction; at most 32 MiB replay

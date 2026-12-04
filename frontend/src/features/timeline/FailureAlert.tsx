@@ -10,16 +10,6 @@ import { TextPreview } from '@/ui/Preview';
 import aliases from '@/i18n/error-aliases.json';
 import { RelativeTime } from '@/ui/RelativeTime';
 
-/** A program that ended says how it ended and the last lines it wrote, which its runner joins with " | ": a line each here. */
-const ENDED = /^(?:[a-z_]+: )?(exited with status -?\d+|was ended by signal \d+): ([\s\S]+)$/;
-
-export function programLines(text: string): string {
-  const ended = ENDED.exec(text.trim());
-  if (ended === null) return text;
-  const lines = (ended[2] ?? '').split('|').map((line) => line.trim()).filter((line) => line !== '');
-  return [ended[1] ?? '', ...lines].join('\n');
-}
-
 export function FailureAlert({ error, attempts = 1, words = [], action }: { error: unknown; attempts?: number; words?: readonly string[]; action?: ReactNode }) {
   const { t } = useTranslation();
   const format = useFormatContext();
@@ -31,7 +21,7 @@ export function FailureAlert({ error, attempts = 1, words = [], action }: { erro
     && typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string'
     && error.message.trim() !== '' && error.message.trim() !== text.message.trim() ? error.message : null;
   // What the program itself said of this failure, once: its message here and what its own error rows reported.
-  const said = [...new Set([own, ...words].filter((line): line is string => line !== null && line.trim() !== '').map(programLines))];
+  const said = [...new Set([own, ...words].filter((line): line is string => line !== null && line.trim() !== ''))];
   const native = said.length === 0 ? null : said.join('\n');
   const resetsAt = typeof error === 'object' && error !== null && 'resets_at' in error && typeof error.resets_at === 'string' ? error.resets_at : null;
   const reportedWindow = typeof error === 'object' && error !== null && 'code' in error && error.code === 'image_generation_limit'

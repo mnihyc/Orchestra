@@ -1,4 +1,4 @@
-/** Words that stayed in the thread when their queued input was cancelled, or when the turn for them could not start. */
+/** Words that stayed in the thread when their queued input was cancelled. */
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +11,7 @@ import type { NativeInvocation, RetainedInput, RetainedInputContinuation } from 
 import { useFormatContext } from '@/lib/appearance';
 import { copyableParts } from '@/lib/content';
 import { formatExact } from '@/lib/time';
-import { threadWriter, useThreadPart } from '@/realtime/stores/thread';
+import { threadWriter } from '@/realtime/stores/thread';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { threadReceipt } from '@/realtime/threadScope';
 import { Button } from '@/ui/Button';
@@ -68,25 +68,5 @@ export function RetainedMessagePage({ group }: { group: RetainedInputContinuatio
   return <div className="flex flex-col items-end">
     <Button size="sm" variant="ghost" pending={request.isPending} onClick={() => request.mutate()}>{t('retainedMessage.more')}</Button>
     {request.error !== null && <ErrorAlert error={request.error} />}
-  </div>;
-}
-
-/** A person's message whose turn ended before its agent took it: the message, where the turn began, with its time and Copy, and that it was not delivered. */
-export function UnsentMessage({ inputId }: { inputId: string }) {
-  const { t } = useTranslation();
-  const { threadId } = useTimelineContext();
-  const input = useThreadPart(threadId, (view) => view.inputs.get(inputId));
-  if (input === undefined) return null;
-  const words = copyableParts(input.content);
-  return <div className="flex flex-col items-end gap-1" data-unsent-input={input.id}>
-    {input.author !== null && <UserChip user={input.author} size="row" thing={{ kind: 'thread', id: threadId }} />}
-    <div className={PERSON_BLOCK}>
-      {input.content.map((part, index) => <Part key={index} part={part} owner={input.author ?? undefined} updatedAt={input.created_at} />)}
-    </div>
-    <div className="flex flex-wrap items-center justify-end gap-x-2 text-xs text-text-subtle">
-      <TimeOfDay at={input.created_at} />
-      <span>{t('thread.sent.notDelivered')}</span>
-      {words.trim() !== '' && <CopyButton value={words} label={t('timeline.actions.copy')} />}
-    </div>
   </div>;
 }

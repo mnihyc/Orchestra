@@ -85,8 +85,6 @@ export function describeStep(item: ToolItem, t: TFunction): StepTitle {
                 : t('timeline.step.search', { query: action.query, path: action.path });
         return { text, command: false, result, tone, hint: tool.command };
       }
-      // A command whose line has not arrived yet (its program is still writing the call) is told by the title its program gave it.
-      if (tool.command.trim() === '') return { text: item.payload.title.trim() === '' ? t('timeline.step.commandPending') : item.payload.title, command: false, result, tone, hint: null };
       return { text: oneLine(tool.command, COMMAND_SHOWN_CHARS), command: true, result, tone, hint: tool.cwd === '' ? tool.command : `${tool.command}\n${tool.cwd}` };
     }
     case 'file_change': {

@@ -1,4 +1,4 @@
-/** An environment's applicable unit values, provenance and editors, including commands after start.
+/** An environment's applicable unit values, provenance, apply timing and editors, including commands after start.
  *
  * Read from the settings the environment resolves: each value, the place it comes from and whether the
  * reader may change it. Managed units show their template's commands read-only; connected directories

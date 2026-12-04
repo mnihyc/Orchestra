@@ -216,6 +216,7 @@ export function ParametersPanel({ access }: { access: Pick<WorkspaceAccess, 'thr
       {data.subagent_limits !== null && data.subagent_limits !== undefined && (supportsAtOnce || supportsDepth) && <div className="px-3 py-2 text-sm">
         {supportsAtOnce && <p>{t('inspector.parameters.subagentsAtOnce', { count: data.subagent_limits.limits.at_once })}</p>}
         {supportsDepth && <p>{t('inspector.parameters.subagentDepth', { count: data.subagent_limits.limits.depth })}</p>}
+        <p className="text-text-muted">{t('inspector.parameters.subagentsApply')}</p>
       </div>}
     </div>
   );

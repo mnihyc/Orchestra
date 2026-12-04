@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { type AgentEntry, type AgentHistory, agentGroup, agentsSummary } from '@/features/thread/agents';
 import type { BackgroundWork } from '@/generated/api-types';
 import { useFormatContext } from '@/lib/appearance';
-import { formatNumber, formatTokens } from '@/lib/format';
+import { formatTokens } from '@/lib/format';
 import { formatSpan, useRunningClock } from '@/lib/time';
 import { Button } from '@/ui/Button';
 import { Input } from '@/ui/Input';
@@ -39,9 +39,8 @@ function Entry({ entry, now, current, onOpen, onEnd }: { entry: AgentEntry; now:
   const end = onEnd;
   const took = entry.state === 'running' && entry.startedAt !== null ? Math.max(0, now - Date.parse(entry.startedAt)) : entry.durationMs;
   const state = entry.state === 'recorded' ? t('timeline.step.recordedRunning') : entry.state === 'lost' ? t('backgroundWake.states.lost') : t(`timeline.step.subagentState.${entry.state}`);
-  const tools = entry.tools === null || entry.tools === 0 ? null : t('timeline.subagent.tools', { count: entry.tools, number: formatNumber(entry.tools, format.locale) });
-  const label = [entry.role, entry.name, state, entry.waiting ? t('thread.agents.dot.waiting') : null,
-    took !== null && took >= 1_000 ? formatSpan(took, format) : null, tools,
+  const label = [entry.name, state, entry.waiting ? t('thread.agents.dot.waiting') : null,
+    took !== null && took >= 1_000 ? formatSpan(took, format) : null,
     entry.tokensOut === null ? null : t('thread.agents.tokens', { value: formatTokens(entry.tokensOut, format.locale) }), entry.line?.text ?? null].filter((part) => part !== null).join(' · ');
   return (
     <li className="flex items-start gap-1" data-agent={entry.id}>
@@ -49,12 +48,10 @@ function Entry({ entry, now, current, onOpen, onEnd }: { entry: AgentEntry; now:
         className="focus-inset flex min-w-0 flex-1 flex-col rounded-md px-2 py-1 text-left hover:bg-bg-muted aria-[current=true]:bg-bg-muted">
         <span className="flex min-w-0 items-center gap-2 text-sm">
           <Bot className="shrink-0 text-text-muted" aria-hidden />
-          {entry.role !== null && <span className="max-w-1/3 shrink-0 truncate font-medium text-text">{entry.role}</span>}
-          <span data-overflow-text={entry.name} className={entry.role === null ? 'min-w-0 truncate font-medium text-text' : 'min-w-0 truncate text-text'}>{entry.name}</span>
+          <span className="min-w-0 truncate font-medium text-text">{entry.name}</span>
           <span className="shrink-0 text-text-muted">{state}</span>
           {entry.waiting && <StatusDot tone="warning" label={t('thread.agents.dot.waiting')} />}
           {took !== null && took >= 1_000 && <span className="shrink-0 text-xs tabular-nums text-text-muted">{formatSpan(took, format)}</span>}
-          {tools !== null && <span className="shrink-0 text-xs tabular-nums text-text-muted">{tools}</span>}
           {entry.tokensOut !== null && <span className="shrink-0 text-xs text-text-muted">{t('thread.agents.tokens', { value: formatTokens(entry.tokensOut, format.locale) })}</span>}
         </span>
         {entry.line !== null && <span className="truncate text-xs text-text-muted">{entry.line.text}</span>}
@@ -82,7 +79,7 @@ export function AgentsPanel({ entries, current, onMain, onOpen, onEnd, history }
   const wanted = query.trim().toLocaleLowerCase();
   const matches = history !== undefined ? entries : entries.filter((entry) => wanted === '' || `${entry.name}\n${entry.line?.text ?? ''}`.toLocaleLowerCase().includes(wanted));
   return (
-    <div className="flex w-80 max-w-full flex-col gap-1" data-agents-panel>
+    <div className="flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-1" data-agents-panel>
       <Input label={t('thread.agents.search')} hideLabel placeholder={t('thread.agents.search')} value={query} onChange={(event) => setQuery(event.target.value)} />
       <button type="button" aria-current={current === null || undefined} onClick={onMain}
         className="focus-inset flex items-center gap-2 rounded-md px-2 py-1 text-left text-sm font-medium text-text hover:bg-bg-muted aria-[current=true]:bg-bg-muted">

@@ -69,7 +69,7 @@ export function RuntimeConfiguration({ provider }: { provider: Provider }) {
   const names = settings.data?.find((setting) => setting.key === 'runtime.secret_names')?.value;
   const support=provider.runtime_support;
   const home=settings.data?.find((setting)=>setting.key==='runtime.home');
-  return <Section id="provider-runtime-config" title={t('providerRuntime.configure')} action={recovering ? <Hint popover id="loss-providers" /> : undefined}>
+  return <Section id="provider-runtime-config" title={t('providerRuntime.configure')} action={recovering ? <Hint popover id="loss-providers" /> : undefined} lead={t(support?.lifecycle === 'unit' ? 'providerRuntime.reviewHelp' : 'providerRuntime.directHelp')}>
     <ProviderGuideLink guide="commands-after-start" />
     {home !== undefined && <ProviderHome key={`${provider.id}:${home.own?.revision ?? 0}`} provider={provider} setting={home} />}
     <UnitConfiguration pool="provider" id={provider.id} placement={provider.placement} owns={owns}

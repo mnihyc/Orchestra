@@ -19,7 +19,6 @@ import { PromptScope, usePrompt } from '@/ui/PromptScope';
 import { StateLine } from '@/ui/StateLine';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { PlacePicker, type PlaceRow } from './PlacePicker';
-import { environmentPlaceWhy } from './words';
 
 export function ThreadWhere({ thread, autoOpen = false }: { thread: Thread; autoOpen?: boolean }) {
   const { t } = useTranslation();
@@ -45,7 +44,7 @@ export function ThreadWhere({ thread, autoOpen = false }: { thread: Thread; auto
     owner: row.environment.owner.id === me ? null : row.environment.owner,
     state: row.usable && row.environment.status !== 'running' ? t(`environments.status.${row.environment.status}`) : null,
     status: row.environment.status, group: row.usable && mayChange ? 'ready' : 'unavailable',
-    reason: refusal ?? (row.usable ? null : environmentPlaceWhy(row, t)),
+    reason: refusal ?? (row.usable ? null : row.reasons.length === 0 ? t('uniformMoves.unavailable') : row.reasons.map((reason) => t(`change.where.envReason.${reason}`)).join(t('startFlow.separator'))),
     keywords: [row.environment.address, row.environment.owner.display_name],
   }));
   if (!rows.some((row) => row.id === environment.id)) rows.unshift({ id: environment.id, name: environment.name, on: null, running: environment.activity?.running_threads,

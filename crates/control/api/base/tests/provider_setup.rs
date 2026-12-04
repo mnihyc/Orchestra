@@ -227,25 +227,9 @@ async fn the_setup_lists_the_protocols_with_their_options_and_the_presets_a_memb
             && preset_names.contains(&"OpenRouter"),
         "{preset_names:?}"
     );
-    let google = page
-        .presets
-        .iter()
-        .find(|preset| preset.name == "Google Gemini")
-        .unwrap();
-    assert!(
-        google
-            .upstreams
-            .iter()
-            .any(|upstream| upstream.protocol == "google-interactions"
-                && upstream.base_url == "https://generativelanguage.googleapis.com/v1beta")
-    );
-    assert!(
-        google
-            .upstreams
-            .iter()
-            .any(|upstream| upstream.protocol == "openai-chat"
-                && upstream.base_url == "https://generativelanguage.googleapis.com/v1beta/openai")
-    );
+    let google = page.presets.iter().find(|preset| preset.name == "Google Gemini").unwrap();
+    assert!(google.upstreams.iter().any(|upstream| upstream.protocol == "google-interactions" && upstream.base_url == "https://generativelanguage.googleapis.com/v1beta"));
+    assert!(google.upstreams.iter().any(|upstream| upstream.protocol == "openai-chat" && upstream.base_url == "https://generativelanguage.googleapis.com/v1beta/openai"));
     let openai = page.presets.iter().find(|p| p.name == "OpenAI").unwrap();
     assert_eq!(openai.upstreams[0].protocol, "openai-responses");
     let openrouter = page

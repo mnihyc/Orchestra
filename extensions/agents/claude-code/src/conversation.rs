@@ -342,7 +342,6 @@ pub fn start_with_settler(
         last_exit: None,
         heard_at: Instant::now(),
         retrying_since: None,
-        stop_asked: None,
         reported_permission_mode: None,
         plan_proceeded: None,
         instruction_sources: Vec::new(),
@@ -694,8 +693,6 @@ struct Conversation {
     heard_at: Instant,
     /// Since when the harness has been announcing that it tries again, with nothing else between.
     retrying_since: Option<Instant>,
-    /// When the running turn was first asked to stop: the profile's stop grace counts from then.
-    stop_asked: Option<Instant>,
     /// The native permission mode confirmed by this process's system/init.
     reported_permission_mode: Option<String>,
     instruction_sources: Vec<orch_agent_contract::session::InstructionFile>,
@@ -798,25 +795,10 @@ impl Conversation {
             .settings_ask
             .as_ref()
             .map(|(_, _, at)| *at + READY_TIMEOUT);
-        [
-            idle,
-            steer,
-            self.impatience_due(),
-            self.stop_due(),
-            settings,
-        ]
-        .into_iter()
-        .flatten()
-        .min()
-    }
-
-    /// The moment a turn that was asked to stop runs out of the grace the profile gives it, if it was asked and one
-    /// is given: its process is then ended and the turn with it.
-    fn stop_due(&self) -> Option<Instant> {
-        self.turn.as_ref()?;
-        self.process.as_ref()?;
-        let grace = self.params.setup.config.stop_grace()?;
-        self.stop_asked.map(|asked| asked + grace)
+        [idle, steer, self.impatience_due(), settings]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// The moment a turn runs out of the patience it is given, if one does: it has heard nothing for too long
@@ -853,9 +835,6 @@ impl Conversation {
             {
                 let _ = reply.send(Ok(()));
             }
-        }
-        if self.stop_due().is_some_and(|due| due <= now) {
-            self.end_after_stop(now).await;
         }
         if self.impatience_due().is_some_and(|due| due <= now) {
             self.give_up_on_the_harness(now).await;
@@ -1628,7 +1607,6 @@ impl Conversation {
         self.idle_since = None;
         self.heard_at = Instant::now();
         self.retrying_since = None;
-        self.stop_asked = None;
         let model_events = self.mapper.begin_turn_with_model(
             turn.turn_id,
             &settings.model,
@@ -1911,9 +1889,6 @@ impl Conversation {
             .unwrap_or_else(|| "the harness process ended".to_owned());
         if said.contains("No conversation found") {
             AdapterError::SessionNotFound(self.params.session_id.clone())
-        } else if let Some(words) = crate::sandbox::refusal_in_words(&said) {
-            // The harness's own words lead with unrelated warnings; the cause and the way on are said plainly.
-            AdapterError::HarnessError(words)
         } else {
             AdapterError::HarnessError(said)
         }
@@ -2129,8 +2104,6 @@ impl Conversation {
         let id = self.next_request_id();
         let line = control_request(&id, json!({ "subtype": "interrupt" }));
         if self.write(&line).await {
-            // A harness that goes on working past the grace has its process ended (see `end_after_stop`).
-            self.stop_asked.get_or_insert_with(Instant::now);
             Ok(())
         } else {
             Err(AdapterError::HarnessError(
@@ -2691,39 +2664,12 @@ impl Conversation {
         self.on_turn_over().await;
     }
 
-    /// A turn that was asked to stop and still runs when its grace is out: the process is ended, so that nothing of
-    /// the turn (a tool, a question, a background command of the process) goes on after Stop, and the turn ends as
-    /// stopped, saying why. The next turn starts a process of its own that takes the session up where its transcript is.
-    async fn end_after_stop(&mut self, now: Instant) {
-        let waited = self
-            .stop_asked
-            .map_or(0, |asked| now.saturating_duration_since(asked).as_secs());
-        tracing::warn!(
-            waited,
-            "the harness did not end its turn when asked to stop; its process is ended"
-        );
-        if let Some(mut process) = self.process.take() {
-            self.settling.lost(Some(process.exit_watch()));
-            process.kill();
-        }
-        self.live = None;
-        self.live_reviewer = None;
-        self.retrying_since = None;
-        self.stop_asked = None;
-        let events = self
-            .mapper
-            .interrupt_turn_with(failure::did_not_stop(waited));
-        self.emit_all(events).await;
-        self.on_turn_over().await;
-    }
-
     /// The turn is over: whatever was still waiting on a person or on the turn is let go. A question is the turn's, as
     /// the engine's approval of it is (the engine cancels what is pending when a turn ends), whoever asked it: that of
     /// a sub-agent that goes on in the background is refused with the turn like the rest, and an answer that was on
     /// its way finds nothing to answer.
     async fn on_turn_over(&mut self) {
         self.turn = None;
-        self.stop_asked = None;
         let open: Vec<_> = self.asks.drain().collect();
         for (request_ref, ask) in open {
             let _ = self

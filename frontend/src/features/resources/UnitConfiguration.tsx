@@ -1,4 +1,4 @@
-/** Both unit pools show applicable values, provenance and guarded editors, including commands after start. */
+/** Both unit pools show applicable values, provenance, apply timing and guarded editors, including commands after start. */
 import { PathLink } from '@/shell/TrailLink';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';

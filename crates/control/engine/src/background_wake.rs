@@ -540,9 +540,7 @@ pub async fn status(
 }
 
 /// The held completions that an ordinary input reports with itself: wakes the setting or the author's access
-/// refused, and those of the tasks of a turn a person stopped, which the controller admitted as inputs of their own
-/// and which no native follow-up carries. A stopped turn's task never starts a turn by itself (it is shown as
-/// finished, and its result arrives with the next input a person lets run).
+/// refused, which the controller admitted as inputs of their own and which no native follow-up carries.
 async fn held_for(conn: &mut Conn, input: &InputRow) -> Result<Vec<InputRow>, EngineError> {
     let mut held = Vec::new();
     if is_wake(input) {
@@ -552,7 +550,7 @@ async fn held_for(conn: &mut Conn, input: &InputRow) -> Result<Vec<InputRow>, En
         if !pending.queue_held
             && matches!(
                 pending.state_detail.as_deref(),
-                Some(OFF | "model_use_required" | "author_lost_access" | "background_stopped")
+                Some(OFF | "model_use_required" | "author_lost_access")
             )
             && of_input(conn, &pending)
                 .await?
@@ -1095,6 +1093,48 @@ impl Engine {
         let seq = unit.stamp(thread.node_id).await?;
         threads::clear_empty_queue_hold(unit.conn, thread.node_id, seq).await?;
         unit.wake(thread.node_id);
+        Ok(())
+    }
+
+    /// A new human input releases only the completion hold; ordinary Stop queue holds remain.
+    pub(crate) async fn release_background_wakes(
+        &self,
+        unit: &mut Unit<'_>,
+        thread: Id,
+    ) -> Result<(), EngineError> {
+        let released_turn = sqlx::query("UPDATE turns SET background_wake_held=false WHERE thread_id=$1 AND background_wake_held")
+            .bind(thread).execute(&mut *unit.conn).await.map_err(orch_db::DbError::from)?
+            .rows_affected() > 0;
+        let rows: Vec<Id> = sqlx::query_scalar(
+            r#"SELECT id FROM items WHERE thread_id=$1 AND kind='tool_call'
+            AND payload @? '$.background_tasks.*.wake_held ? (@ == true)'"#,
+        )
+        .bind(thread)
+        .fetch_all(&mut *unit.conn)
+        .await
+        .map_err(orch_db::DbError::from)?;
+        let pending: Vec<Id> = sqlx::query_scalar("SELECT id FROM thread_inputs WHERE thread_id=$1 AND state='pending' AND state_detail='background_stopped'")
+            .bind(thread).fetch_all(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
+        if !released_turn && rows.is_empty() && pending.is_empty() {
+            return Ok(());
+        }
+        for id in rows {
+            if let Some(item) = threads::item(unit.conn, id).await? {
+                let mut payload = item.payload.clone();
+                if let Some(tasks) = payload["background_tasks"].as_object_mut() {
+                    for task in tasks.values_mut() {
+                        task["wake_held"] = json!(false);
+                    }
+                }
+                save_item(unit, &item, &payload).await?;
+            }
+        }
+        if !pending.is_empty() {
+            let seq = unit.stamp(thread).await?;
+            sqlx::query("UPDATE thread_inputs SET state_detail=NULL,queue_held=false,seq_updated=$2 WHERE id=ANY($1) AND state='pending' AND state_detail='background_stopped'")
+                .bind(&pending).bind(seq).execute(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
+        }
+        unit.wake(thread);
         Ok(())
     }
 

@@ -432,24 +432,6 @@ fn statement(resources: bool) -> String {
         "__NODE_VISIBILITY__",
         &node_visibility_sql("$1", "$2", "$3", GRANTS, "$19"),
     )
-    // Resources are leaves. Filter their inventory by kind and share the qualifying rows
-    // so sorting and paging do not plan their joins again.
-    .replace(
-        "__CANDIDATE_MATERIALIZATION__",
-        if resources {
-            "MATERIALIZED"
-        } else {
-            "NOT MATERIALIZED"
-        },
-    )
-    .replace(
-        "__INVENTORY_KINDS__",
-        if resources {
-            "WHERE cardinality($8::text[]) = 0 OR i.kind = ANY($8)"
-        } else {
-            ""
-        },
-    )
     .replace("__MATCH_NAME__", &super::search::matching_sql(NAME, "$7"))
     .replace(
         "__CHAT_FOLLOW__",
