@@ -18,10 +18,8 @@ export function ThreadSummaryInspector({ threadId, enabled = true }: { threadId:
   const state = threadReadState(view);
   const reason = state.readiness === 'loading' ? t('summaryBox.reading')
     : state.readiness === 'ready' ? t('summaryBox.historical') : t('summaryBox.viewUnavailable');
-  // A summary already shown stays while the conversation is read again; the line takes its place only for a first
-  // opening, a failure with nothing kept, or an older version.
   return <div className="border-b border-border px-3 py-2" data-summary-inspector data-after-content>
-    {state.readOnly && !state.kept ? <StateLine compact title={reason} className="text-text-muted"
+    {state.readOnly ? <StateLine compact title={reason} className="text-text-muted"
       role={state.readiness === 'loading' ? 'status' : undefined}
       action={state.readiness === 'failed' ? <Button size="sm" variant="ghost" onClick={() => reloadThread(read)}>{t('common.tryAgain')}</Button> : undefined} />
       : <div className="flex min-w-0 items-start gap-1">

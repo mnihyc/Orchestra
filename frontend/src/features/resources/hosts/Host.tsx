@@ -401,8 +401,7 @@ export function HostScreen({ hostId, tab, onTab }: HostScreenProps) {
   const acts = useHostActs({ onSettings: () => onTab('settings'), afterDelete: () => void navigate({ to: '/resources/hosts' }) });
 
   if (query.isPending) return <Skeletons read={query} />;
-  // A refresh that failed keeps the host on screen with one line and Try again; only a first read that failed has nothing to show.
-  if (query.data === undefined) return query.error instanceof ApiError && query.error.code.startsWith('ports.')
+  if (query.isError) return query.error instanceof ApiError && query.error.code.startsWith('ports.')
     ? <div className="p-6"><PortFault error={query.error} onRefresh={() => void query.refetch()} /></div>
     : <ErrorState className="h-full" error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} />;
   const host = query.data;
@@ -438,7 +437,6 @@ export function HostScreen({ hostId, tab, onTab }: HostScreenProps) {
   const shown = tabs.some((candidate) => candidate.value === grouped) ? grouped : 'overview';
 
   const notices = <>
-    {query.isError && <ErrorAlert error={query.error} action={<Button size="sm" pending={query.isRefetching} onClick={() => void query.refetch()}>{t('common.tryAgain')}</Button>} />}
     <UpdateNotice update={host.software_update} action={primary?.id === 'update-now' ? primary : null} />
   </>;
   return (

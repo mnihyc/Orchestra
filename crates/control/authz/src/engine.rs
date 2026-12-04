@@ -953,19 +953,16 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
         .await
     }
 
-    pub(crate) fn load_prepared<'a>(
-        conn: &'a mut Conn,
+    async fn load_prepared(
+        conn: &mut Conn,
         principal: &'p S,
         policy: Policy,
         graph: Graph,
-        targets: (&'a [Site], &'a [PageRef], &'a [Holder]),
-        permissions: &'a [Permission],
-        participation: Option<&'a [Site]>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Self, Error>> + Send + 'a>>
-    where
-        'p: 'a,
-    {
-        // The ordinary baseline can itself load a frame. Erase its future at the shared heap boundary.
+        targets: (&[Site], &[PageRef], &[Holder]),
+        permissions: &[Permission],
+        participation: Option<&[Site]>,
+    ) -> Result<Self, Error> {
+        // The public frame facades and giver preparation share one heap boundary.
         Box::pin(Self::prepare_frame(
             conn,
             principal,
@@ -975,6 +972,7 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
             permissions,
             participation,
         ))
+        .await
     }
 
     async fn prepare_frame(
@@ -1162,7 +1160,7 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
             // off rather than subtracting Through::Admin from an already elevated answer.
             // This is one batched frame, never one query for every listed object.
             let ordinary = principal.ordinary(conn).await?;
-            let baseline = Frame::load_prepared(
+            let baseline = Box::pin(Frame::load_prepared(
                 conn,
                 &ordinary,
                 policy,
@@ -1170,7 +1168,7 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
                 (sites, extra, requested_holders),
                 permissions,
                 participation,
-            )
+            ))
             .await?;
             frame.ordinary_held = Some(
                 sites

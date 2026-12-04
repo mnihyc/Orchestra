@@ -332,25 +332,10 @@ pub struct ToolCache {
     policy: Option<std::sync::Arc<orch_connector_core::policy::PolicyStore>>,
     dir: PathBuf,
     http: Option<reqwest::Client>,
-    /// Why a cache opened to fetch builds cannot: no HTTPS client could be made on this machine (one without
-    /// certificate authorities). It still serves what it holds, and a fetch says why it cannot.
-    fetch_unavailable: Option<String>,
     changes: std::sync::Arc<tokio::sync::Mutex<()>>,
     data_dir: PathBuf,
     link: Option<orch_link::machine::MachineLink>,
     clock: std::sync::Arc<dyn orch_types::Clock>,
-}
-
-/// An error with every cause below it, as one line: reqwest says only "builder error" by itself.
-fn with_causes(error: &dyn std::error::Error) -> String {
-    let mut words = error.to_string();
-    let mut cause = error.source();
-    while let Some(next) = cause {
-        words.push_str(": ");
-        words.push_str(&next.to_string());
-        cause = next.source();
-    }
-    words
 }
 
 impl ToolCache {
@@ -361,32 +346,14 @@ impl ToolCache {
     /// The cache of the node configured as `settings`. The directory is made, and the scratch directories of
     /// downloads that were cut off by an earlier run are removed.
     pub fn open(settings: &NodeSettings) -> Result<Self, ToolError> {
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .read_timeout(STALL_TIMEOUT)
-            .build()
-            .map_err(|error| with_causes(&error));
-        Self::open_with(settings, http)
-    }
-
-    /// [`ToolCache::open`] with the HTTPS client it fetches with, or why none could be made. A machine where
-    /// none can be made (it has no certificate authorities) still starts and keeps what its cache holds: only a
-    /// fetch is refused, with that reason.
-    pub(crate) fn open_with(
-        settings: &NodeSettings,
-        http: Result<reqwest::Client, String>,
-    ) -> Result<Self, ToolError> {
         let mut cache = Self::inspect(settings)?;
-        match http {
-            Ok(client) => cache.http = Some(client),
-            Err(why) => {
-                tracing::warn!(
-                    %why,
-                    "no HTTPS client could be made here: builds cannot be fetched on this machine"
-                );
-                cache.fetch_unavailable = Some(why);
-            }
-        }
+        cache.http = Some(
+            reqwest::Client::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .read_timeout(STALL_TIMEOUT)
+                .build()
+                .map_err(|error| ToolError::Download(error.to_string()))?,
+        );
         cache.check_root()?;
         let dir = settings.tools_dir();
         make_cache_directory(&dir, 0o755).map_err(io(format!("making {}", dir.display())))?;
@@ -405,7 +372,6 @@ impl ToolCache {
         Ok(Self {
             dir,
             http: None,
-            fetch_unavailable: None,
             data_dir: settings.data_dir.clone(),
             link: None,
             clock: std::sync::Arc::new(orch_types::SystemClock),
@@ -438,7 +404,6 @@ impl ToolCache {
             link: self.link.clone(),
             clock: std::sync::Arc::clone(&self.clock),
             http: self.http.clone(),
-            fetch_unavailable: self.fetch_unavailable.clone(),
             policy: Some(policy),
             changes: self.changes.clone(),
         }
@@ -533,11 +498,8 @@ impl ToolCache {
     }
 
     fn client(&self) -> Result<&reqwest::Client, ToolError> {
-        self.http.as_ref().ok_or_else(|| match &self.fetch_unavailable {
-            Some(why) => ToolError::Download(format!(
-                "builds cannot be fetched on this machine: no HTTPS client could be made here (it may have no certificate authorities): {why}"
-            )),
-            None => ToolError::Invalid("the read-only tool inventory cannot fetch tools".into()),
+        self.http.as_ref().ok_or_else(|| {
+            ToolError::Invalid("the read-only tool inventory cannot fetch tools".into())
         })
     }
 
@@ -1187,36 +1149,6 @@ impl orch_connector_core::builds::BuildCache for ToolCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn a_cache_opens_where_no_https_client_can_be_made_and_only_a_fetch_says_why() {
-        let parent = tempfile::tempdir().unwrap();
-        let settings = NodeSettings::in_dir(parent.path());
-        let cache = ToolCache::open_with(
-            &settings,
-            Err("builder error: no CA certificates found".to_owned()),
-        )
-        .expect("a machine without certificate authorities still opens its cache");
-        assert!(settings.tools_dir().is_dir(), "the cache directory is made");
-        assert!(!cache.has("codex", "1"), "what it holds is read as usual");
-        match cache.client() {
-            Err(ToolError::Download(why)) => {
-                assert!(why.contains("no HTTPS client could be made here"), "{why}");
-                assert!(why.contains("no CA certificates found"), "{why}");
-            }
-            other => panic!("a fetch is refused with the reason: {other:?}"),
-        }
-        let inventory = ToolCache::inspect(&settings).unwrap();
-        assert!(
-            matches!(inventory.client(), Err(ToolError::Invalid(_))),
-            "an inventory read for itself is still no fetcher"
-        );
-        if let Ok(client) = reqwest::Client::builder().build() {
-            let cache = ToolCache::open_with(&settings, Ok(client)).unwrap();
-            assert!(cache.client().is_ok(), "where a client is made, it fetches");
-        }
-    }
 
     #[cfg(unix)]
     #[test]

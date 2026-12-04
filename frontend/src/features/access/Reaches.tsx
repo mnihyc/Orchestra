@@ -79,7 +79,7 @@ function Person({ person }: { person: ReachPerson }) {
   );
 }
 
-/** On an environment's page, one line opens the current list of people who can reach it. */
+/** On an environment's page, one sentence about who talks to the agents that work there, and the count of everybody who reaches into it, which opens the list. */
 export function EnvironmentReachLine({ target }: { target: AccessTarget }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -88,8 +88,8 @@ export function EnvironmentReachLine({ target }: { target: AccessTarget }) {
     <div className="flex flex-wrap items-baseline gap-x-2 text-sm text-text-muted">
       <span>{t('access.reaches.talking')}</span>
       <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
-        {t('access.reaches.show')}
-      </Button>
+          {t('access.reaches.show')}
+        </Button>
       {open && (
         <Dialog open onOpenChange={(next) => !next && setOpen(false)} size="md" title={t('access.reaches.whoTitle', { name: target.name })} description={t('access.reaches.whoLead')}>
           {reach.isPending ? (

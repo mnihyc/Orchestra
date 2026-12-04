@@ -112,7 +112,7 @@ describe('a sub-agent lane', () => {
     expect(document.querySelector('[data-subagent-model]')).toBeNull();
   });
 
-  it.each(['normal', 'verbose', 'diagnostics'] as const)('uses the chosen %s turn shape with its steps open, its own answer and file card while the parent still works', async (detail) => {
+  it.each(['normal', 'verbose', 'diagnostics'] as const)('uses the chosen %s turn shape with its own answer and file card while the parent still works', async (detail) => {
     const items = [numbered(parent('completed'), 1),
       numbered(reasoning('own-thought', 'Thinking about the redirect', { turn: 'turn-1', stream: STREAM }), 2),
       numbered(agentMessage('own-commentary', 'I will check it', { turn: 'turn-1', stream: STREAM, phase: 'commentary' }), 3),
@@ -127,10 +127,8 @@ describe('a sub-agent lane', () => {
     expect(lane.querySelector('[data-turn-figures="turn-1"]')).not.toBeNull();
     const group = lane.querySelector('[data-work]');
     if (detail === 'normal') {
-      // A sub-agent's own conversation is opened to see its work: its steps stand open, and fold like any turn's.
       expect(group).not.toBeNull();
-      expect(lane).toHaveTextContent('I will check it');
-      await userEvent.click(within(group as HTMLElement).getByRole('button', { expanded: true }));
+      expect(within(group as HTMLElement).getByRole('button', { expanded: false })).toBeVisible();
       expect(lane).not.toHaveTextContent('I will check it');
       await userEvent.click(within(group as HTMLElement).getByRole('button', { expanded: false }));
       expect(lane).toHaveTextContent('I will check it');
@@ -193,7 +191,7 @@ describe('a sub-agent lane', () => {
     expect(screen.getByRole('region', { name: 'Sub-agent reviewer' }).querySelector('[data-subagent-model]')).toHaveTextContent('deepseek/deepseek-v4');
   });
 
-  it('collapses to the first line of what it came to with a single status and reopens the reported stream', async () => {
+  it('collapses to the last child line with a single status and reopens the reported stream', async () => {
     act(() => threadWriter.apply(THREAD, { items: [numbered(parent('completed'), 22)] }));
     draw(false);
     const step = document.querySelector('[data-step="review-call"]');
@@ -280,7 +278,7 @@ describe('a sub-agent lane', () => {
     expect(lane).toHaveAttribute('data-conversation-lane', 'subagent');
     expect(screen.getByRole('button', { name: /Sub-agent reviewer/ })).toBeVisible();
     expect(within(lane).queryByText('reviewer', { exact: true })).not.toBeInTheDocument();
-    expect(lane.querySelector('[data-subagent-role]')).toHaveTextContent(/^review$/);
+    expect(within(lane).getByText('Role: review')).toBeVisible();
     // The parent's row already supplies the name and clock; the inline lane must not repeat them.
     expect(lane.querySelector('[data-subagent-time]')).toBeNull();
     const log = within(lane).getByRole('log', { name: 'Activity of reviewer' });
@@ -447,7 +445,7 @@ it('finds an agent by name in a long narrow list and opens the matching conversa
   expect(screen.queryByRole('button', { name: /Reviewer 0\b/ })).not.toBeInTheDocument();
   const match = screen.getByRole('button', { name: /Reviewer 11\b/ });
   expect(match.closest('ul')).toHaveClass('overflow-y-auto');
-  expect(view.container.querySelector('[data-agents-panel]')).toHaveClass('max-w-full');
+  expect(view.container.querySelector('[data-agents-panel]')).toHaveClass('max-w-[calc(100vw-2rem)]');
   await userEvent.click(match);
   expect(open).toHaveBeenCalledExactlyOnceWith('child-11');
 });

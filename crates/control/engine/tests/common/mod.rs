@@ -1128,6 +1128,7 @@ pub fn config() -> EngineConfig {
             login_pending: Duration::from_secs(4_500),
         },
         cap_check: Duration::ZERO,
+        soft_delete: Duration::from_secs(30 * 86_400),
         manage_plan_kept: orch_engine::config::MANAGE_PLAN_KEPT,
         ..EngineConfig::default()
     }

@@ -494,7 +494,7 @@ function documentFeed(id: string): DurableFeed<DocumentRows> {
       const state = documentStateNow(id);
       return state.loaded && state.ended === null ? { seq: state.lastSeq, complete: true, data: {} } : null;
     },
-    // A full resync reads the document again whole; its blocks stay on screen until that answer replaces them.
+    invalidated: () => documentWriter.evict(id),
     load: async (since, signal) => {
       const reader = summaryReaderKey();
       const reply = await loadWithRetries(() => fetchDocumentSync(id, since, signal, since === null), signal);
@@ -596,8 +596,7 @@ export async function ensurePersonalSource(willReadBaseline = false): Promise<vo
 
 const INBOX_FIRST_PAGE = ['inbox', 'first-page'] as const;
 
-/** The confirmed user cut owns this page independently of whether an Inbox pane is open. Its read is retired whole; the
- * rows a shown Inbox draws stay in the user store (`userWriter.retire`) until the next first page replaces them. */
+/** The confirmed user cut owns this page independently of whether an Inbox pane is open. */
 function retireInboxPage(): void {
   const query = queryClient.getQueryCache().find({ queryKey: INBOX_FIRST_PAGE, exact: true });
   if (query !== undefined) void query.cancel({ revert: false, silent: true });
@@ -636,8 +635,7 @@ function userFeed(): DurableFeed<UserRows> {
   let subscribed = false;
   return {
     feed: USER_FEED,
-    // A full resync reads the counters (and a shown Inbox's first page) again whole: what is shown stays until then.
-    invalidated: () => { retireInboxPage(); userWriter.retire(inboxReaders > 0); capturePeopleHint(queryClient); },
+    invalidated: () => { retireInboxPage(); userWriter.clear(); capturePeopleHint(queryClient); },
     initial: () => {
       const summary = queryClient.getQueryData(outsideQuery().queryKey);
       if (summary === undefined) return null;

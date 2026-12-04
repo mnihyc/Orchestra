@@ -1,6 +1,6 @@
 /** A pool's written members can be inspected without disclosing or replacing unread members. */
 import { queryOptions } from '@tanstack/react-query';
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type * as PoolsApi from '@/api/pools';
@@ -181,33 +181,4 @@ it('takes every accepted pool change as its receipt rather than as a change whos
   } finally {
     for (const request of requests) request.mockRestore();
   }
-});
-
-it('names each member by the provider it takes from, with Remove in view and every act in its menu', async () => {
-  calls.page.mockReturnValue({ items: [
-    { id: 'all', position: 0, enabled: true, priority: null, weight: null, rule: { type: 'provider_models', provider_id: 'peer', group: null }, label: 'Peer example', reason: null },
-    { id: 'fast', position: 1, enabled: false, priority: 2, weight: '3', rule: { type: 'provider_models', provider_id: 'peer', group: 'fast' }, label: 'Peer example', reason: null },
-    { id: 'one', position: 2, enabled: true, priority: null, weight: null, label: 'Peer example', reason: null,
-      rule: { type: 'single', resource: { kind: 'model', backend: { route: 'generation.model', offering: { provider: 'peer', offering: 'fake-small' }, config: {} } } } },
-  ], next: null });
-  show(<PoolMembers pool={{ ...pool, kind: 'model' }} />);
-  const table = await screen.findByRole('table', { name: i18n.t('pools.members') });
-  const rows = within(table).getAllByRole('row').slice(1);
-  expect(rows).toHaveLength(3);
-  expect(rows[0]).toHaveTextContent('Peer example');
-  expect(rows[0]).toHaveTextContent(i18n.t('pools.allModels'));
-  expect(rows[1]).toHaveTextContent(i18n.t('pools.groupModels', { name: 'fast' }));
-  expect(rows[2]).toHaveTextContent('fake-small');
-  expect(rows[2]).toHaveTextContent('Peer example');
-  expect(within(table).queryByText(i18n.t('pools.rules.provider_models'))).not.toBeInTheDocument();
-  // Remove stays in view as each row's icon act; Edit and Remove are the row's menu, not a pair of wide buttons.
-  for (const row of rows) expect(within(row).getByRole('button', { name: i18n.t('pools.removeMember') })).toBeVisible();
-  expect(screen.queryByRole('button', { name: i18n.t('pools.editAct') })).not.toBeInTheDocument();
-  await userEvent.click(within(rows[0]!).getByRole('button', { name: i18n.t('pools.removeMember') }));
-  await waitFor(() => expect(calls.put).toHaveBeenCalledWith('p', 'all', 2));
-  await userEvent.click(within(rows[1]!).getByRole('button', { name: i18n.t('operation.actions') }));
-  await userEvent.click(await screen.findByRole('menuitem', { name: i18n.t('pools.removeMember') }));
-  await waitFor(() => expect(calls.put).toHaveBeenCalledWith('p', 'fast', 2));
-  // No paging controls while every member is on the one page.
-  expect(screen.queryByRole('button', { name: i18n.t('documentFolders.next') })).not.toBeInTheDocument();
 });

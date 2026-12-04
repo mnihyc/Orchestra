@@ -316,13 +316,12 @@ impl Dispatcher {
         self.link.is_online(machine)
     }
 
-    /// Replaces only an open session's forwarded transport, without storing its new ticket. A refusal of
-    /// the machine is its answer (the inner error), not an outage of the link.
+    /// Replaces only an open session's forwarded transport, without storing its new ticket.
     pub async fn observe_transport(
         &self,
         machine: Id,
         body: &orch_link_contract::commands::SessionOpen,
-    ) -> Result<Result<Json, CommandError>, DispatchError> {
+    ) -> Result<Json, DispatchError> {
         if !body.transport_only
             || !matches!(
                 &body.provider,
@@ -333,17 +332,12 @@ impl Dispatcher {
                 "only a forwarded session transport rebind uses this transient call".to_owned(),
             ));
         }
-        match self
+        let rebound = self
             .link
             .session_transport(machine, body)
             .await
-            .map_err(|_| DispatchError::Unavailable)?
-        {
-            Ok(rebound) => Ok(Ok(
-                serde_json::to_value(rebound).map_err(DispatchError::Body)?
-            )),
-            Err(refused) => Ok(Err(refused)),
-        }
+            .map_err(|_| DispatchError::Unavailable)?;
+        serde_json::to_value(rebound).map_err(DispatchError::Body)
     }
 
     /// Reads only live native session facts, bypassing durable command storage.

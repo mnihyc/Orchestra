@@ -84,8 +84,6 @@ export function MakeEnvironmentDialog({ onClose, home, templateId, hostId, forTh
   const poolId = form.values.host_id.startsWith(HOST_POOL_PREFIX) ? form.values.host_id.slice(HOST_POOL_PREFIX.length) : undefined;
   const selectedPool = useQuery({ ...poolQuery(poolId ?? ''), enabled: poolId !== undefined, retry:false });
   const pool = pools.rows.find((row) => row.id === poolId) ?? selectedPool.data;
-  // "Automatic" stays a choice the server decides; with no listed host this person may use for the template, the field says it will not work.
-  const noneOpen = hosts.isSuccess && open.length === 0 && poolId === undefined;
   const hostAvailable = form.values.host_id === MOST_ROOM || (poolId !== undefined ? pool?.enabled === true && pool.policy !== null : host !== null && open.some((entry) => entry.id === host.id));
 
   const make = useMutation({
@@ -120,7 +118,6 @@ export function MakeEnvironmentDialog({ onClose, home, templateId, hostId, forTh
   // refused, the refusal says it in the field's place.
   const noneShared = hosts.isSuccess && individualHosts.length === 0 && poolId === undefined;
   const noHostRefused = make.error instanceof ApiError && make.error.is('plan.blocked') && make.error.problem.reason === 'no_host' && planHostBlockers(make.error).length === 0;
-  const noneWords = t(noneShared ? 'environments.make.noHostShared' : 'environments.make.noHost');
 
   const waitingForHost = hosts.isPending && poolId === undefined && form.values.host_id !== MOST_ROOM;
 
@@ -180,14 +177,15 @@ export function MakeEnvironmentDialog({ onClose, home, templateId, hostId, forTh
             <ResourcePickerLookup pickerKey="resources.environments.MakeEnvironment.environments.make.host"
               label={t('environments.make.host')}
               help={<Hint id="env-host" />}
+              hint={noneShared ? noHostRefused ? undefined : t('environments.make.noHostShared') : hosts.isSuccess && open.length === 0 && poolId === undefined ? t('environments.make.noHost') : undefined}
               initialActiveValue={form.values.host_id}
               displayValue={form.values.host_id === MOST_ROOM ? t('choiceCatalog.placement.automatic.name') : poolId !== undefined ? pool?.name ?? t('resourceGroups.selectionUnavailable') : host?.name ?? t(waitingForHost ? 'common.loading' : 'environments.make.hostUnavailable')}
               query={hostTyped} onQueryChange={setHostTyped} open={hostOpen} onOpenChange={(open) => { setHostOpen(open); if (!open) setHostTyped(''); }}
-              error={form.field('host_id').error ?? (noneOpen && form.values.host_id === MOST_ROOM ? noHostRefused ? undefined : noneWords : !hostAvailable && !waitingForHost ? t('environments.make.hostUnavailable') : undefined)}
+              error={form.field('host_id').error ?? (!hostAvailable && !waitingForHost ? t('environments.make.hostUnavailable') : undefined)}
               disabled={make.isPending}
               onSelect={(option) => { form.set('host_id', option.value); setHostOpen(false); setHostTyped(''); setDataSources(madeDataSources()); setRuntime(''); }}
               groups={[{ id:'hosts', label:'', options:[
-                { value: MOST_ROOM, ...choiceOption(t, 'placement.automatic'), text:t('choiceCatalog.placement.automatic.name'), description: noneOpen ? noneWords : t('environments.make.mostRoom') },
+                { value: MOST_ROOM, ...choiceOption(t, 'placement.automatic'), text:t('choiceCatalog.placement.automatic.name'), description: t('environments.make.mostRoom') },
                 ...individualHosts.map((entry) => ({ ...hostChoice(entry, t, 'environment', template?.driver), value:entry.id, label:entry.name, text:entry.name })),
               ] }, { id:'pools', label:t('screens.pools.title'), options:pools.options }]}
               footer={<>{hosts.isPending && <SkeletonRows read={hosts} rows={1} />}{pools.footer}</>}

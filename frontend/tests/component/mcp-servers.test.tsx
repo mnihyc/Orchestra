@@ -62,7 +62,7 @@ describe('one MCP server restart', () => {
       read.mockResolvedValue(list()); draw(false, true);
       expect(await screen.findByText('steady')).toBeVisible();
       expect(screen.getByText(i18n.t('mcpServers.states.running'))).toBeVisible();
-      expect(screen.queryByText(locale === 'en' ? 'Before the next turn' : '下一轮开始前')).not.toBeInTheDocument();
+      expect(screen.queryByText('Before the next turn')).not.toBeInTheDocument();
       const explanation = list().servers[0]?.reason;
       if (explanation === null || explanation === undefined) throw new Error('This server fixture has a masked diagnostic.');
       expect(screen.queryByText(explanation)).not.toBeInTheDocument();

@@ -498,21 +498,6 @@ pub async fn read_group(ctx: Ctx, body: NotificationReadBody) -> ApiResult<Notif
     let unread = inbox::counts(&mut tx, me)
         .await?
         .map_or(0, |counts| counts.unread);
-    let until = if changed > 0 {
-        let hours = orch_settings::get::<i64>(
-            &mut tx,
-            orch_settings::Place::System,
-            orch_settings_contract::registry::keys::API_IDEMPOTENCY_WINDOW,
-        )
-        .await
-        .map_err(ApiError::internal)?
-        .ok_or_else(|| ApiError::internal("missing replay window"))?;
-        Duration::try_hours(hours)
-            .and_then(|span| ctx.now.checked_add_signed(span))
-            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
-    } else {
-        ctx.now
-    };
     tx.commit().await.map_err(orch_db::DbError::from)?;
     if changed == 0 {
         return Ok(NotificationReadReply {
@@ -522,6 +507,8 @@ pub async fn read_group(ctx: Ctx, body: NotificationReadBody) -> ApiResult<Notif
             undo_expires_at: None,
         });
     }
+    let hours = i64::try_from(ctx.app.config.api.idempotency_ttl_hours).unwrap_or(i64::MAX);
+    let until = ctx.now + Duration::hours(hours);
     let ticket = seal_ticket(
         me,
         &Ticket {

@@ -366,8 +366,8 @@ pub struct MeBootstrapReply {
     pub orgs: Vec<crate::nodes::Org>,
     /// This browser session's explicit administrator switch.
     pub admin_mode: AdminMode,
-    /// Their own shortcuts (what they starred), in their chosen order.
-    pub favorites: Vec<crate::personal::Shortcut>,
+    /// Their visible starred places, in their chosen order.
+    pub favorites: Vec<crate::personal::Favorite>,
     /// Their own read and following state in chats they may still read.
     pub chat_states: Vec<crate::personal::ChatState>,
     /// The person's own thread positions, exactly as the unscoped read-state read.

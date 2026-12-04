@@ -24,7 +24,7 @@ import { SummaryTargetsSetting } from '@/features/settings/SummaryTargetsEditor'
 import { AGENT_FEATURES_SETTING, AgentFeaturesChoice } from '@/features/settings/AgentFeaturesChoice';
 import { AGENT_MODEL_SETTING, AgentEffortChoice, AgentModelChoice } from '@/features/settings/AgentModelChoice';
 import { AGENT_PARAMS_SETTING, AgentParamsEditor } from '@/features/settings/AgentParamsEditor';
-import { inheritedTargets, memberPolicy, strictestAbove } from '@/features/settings/settingParts';
+import { inheritedTargets } from '@/features/settings/settingParts';
 import { AGENT_ACCESS_SETTING, AgentAccessSetting } from '@/features/access/AgentAccessChoice';
 import { AskModelsSetting } from './AskModelsSetting';
 import { CapabilityBackendChoice } from './CapabilityBackendChoice';
@@ -61,8 +61,6 @@ export interface SettingValueProps extends ValueControlProps {
 }
 
 export function SettingValue({ def, setting, target, ignored = false, onApply, onClear, scope, ...control }: SettingValueProps) {
-  const { t } = useTranslation();
-  const policy = def.merge === 'map_stricter' ? memberPolicy(setting, target, t) : def.merge === 'stricter' ? strictestAbove(setting, target, t) : undefined;
   return <SettingChoiceContext.Provider value={def.key ?? null}>
     {def.key === 'ask.models' ? <AskModelsSetting key={`${target.kind}:${target.kind === 'system' ? '' : target.id}`} {...control} disabled={control.disabled === true || ignored} setting={setting} target={target} />
       : ignored ? <SettingSummary def={{ ...def, display: control.display }} value={setting.value} target={target} />
@@ -77,13 +75,13 @@ export function SettingValue({ def, setting, target, ignored = false, onApply, o
       : def.key === AGENT_MODEL_SETTING ? <AgentModelChoice {...control} target={target} hideLabel />
       : def.key === 'agent.effort' ? <AgentEffortChoice {...control} target={target} hideLabel />
       : def.key === AGENT_PARAMS_SETTING ? <AgentParamsEditor {...control} target={target} setting={setting} scope={scope} hideLabel />
-      : def.key === AGENT_FEATURES_SETTING ? <AgentFeaturesChoice {...control} policy={policy} inherited={inheritedTargets(setting, target)} hideLabel />
+      : def.key === AGENT_FEATURES_SETTING ? <AgentFeaturesChoice {...control} inherited={inheritedTargets(setting, target)} hideLabel />
       : def.key === 'navigation.order' ? <Suspense fallback={null}><NavigationOrderChoice {...control} target={target} hideLabel /></Suspense>
       : def.key === 'summary.targets' ? <SummaryTargetsSetting {...control} parts={setting.parts} target={target} defaults={def.default} inherited={inheritedTargets(setting, target)} hideLabel />
         : def.key === EMBEDDINGS_SETTING ? <EmbeddingsChoice {...control} hideLabel />
         : def.key === SEMANTIC_TUNING_SETTING || def.key === WORD_TUNING_SETTING ? <SemanticTuning {...control} hideLabel />
         : def.key !== undefined && isResourceSetting(def.key) ? <ResourceSettingChoice {...control} settingKey={def.key} hideLabel />
           : def.key === 'mcp.enabled' ? <McpSettingChoice {...control} effective={setting.value} environment={target.kind==='environment'?target.id:null} hideLabel />
-          : def.key === SKILLS_SETTING ? <SkillsSettingChoice {...control} hideLabel /> : def.key === PROGRAM_VERSIONS_KEY ? <HarnessVersionsChoice value={control.value} effective={setting.value} onChange={control.onChange} onApply={onApply} onEdited={control.onEdited} disabled={control.disabled} target={target} /> : def.key === 'calls.rules' ? <CallsRules {...control} hideLabel /> : <ValueControl {...control} policy={policy} hideLabel />}
+          : def.key === SKILLS_SETTING ? <SkillsSettingChoice {...control} hideLabel /> : def.key === PROGRAM_VERSIONS_KEY ? <HarnessVersionsChoice value={control.value} effective={setting.value} onChange={control.onChange} onApply={onApply} onEdited={control.onEdited} disabled={control.disabled} target={target} /> : def.key === 'calls.rules' ? <CallsRules {...control} hideLabel /> : <ValueControl {...control} hideLabel />}
   </SettingChoiceContext.Provider>;
 }

@@ -45,24 +45,6 @@ it('finishes an inactive kept tabs icon from metadata after its parent closes wi
   expect(screen.queryByRole('img',{name:/Running|Finished/})).not.toBeInTheDocument();
 });
 
-it('keeps a tab icon through a full resync and its slow re-read, and replaces it with the fresh state', async () => {
-  const row = acmeTree().find((node) => node.id === ACME.mainThread)!;
-  const running = display('running', { seq: 10 }), finished = display('finished', { seq: 20 });
-  const nodes = acmeTree().map((node) => node.id === row.id ? { ...row, thread: { ...row.thread!, display: running } } : node);
-  calls.pages.mockResolvedValueOnce({ nodes, ancestors: [], hidden: [], seq: 10, since: null, complete: true, feed: hierarchyFeed() });
-  show(<LiveThreadStateIcon display={running} threadId={row.id} rootId={ACME.org} />);
-  expect(await screen.findByRole('img', { name: /Running/ })).toBeVisible();
-  let answer!: (reply: Nodes.TreeReply) => void;
-  calls.pages.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
-  act(() => listener?.onFrame({ op: 'resync', id: 1, feed: hierarchyFeed(), reload: true }));
-  await waitFor(() => expect(calls.pages).toHaveBeenCalledTimes(2));
-  // The slow re-read has not answered: the tab says what it last knew, never the unreported dash.
-  expect(screen.getByRole('img', { name: /Running/ })).toBeVisible();
-  expect(screen.queryByRole('img', { name: i18n.t('threadStates.notReported') })).not.toBeInTheDocument();
-  await act(async () => { answer({ nodes: nodes.map((node) => node.id === row.id ? { ...row, thread: { ...row.thread!, display: finished } } : node), ancestors: [], hidden: [], seq: 20, since: null, complete: true, feed: hierarchyFeed() }); await Promise.resolve(); });
-  expect(await screen.findByRole('img', { name: /Finished/ })).toBeVisible();
-});
-
 it('starts the tab icon subscription after the addressed conversation paints', async () => {
   const nodes = acmeTree();
   calls.pages.mockResolvedValue({ nodes, ancestors: [], hidden: [], seq: 10, since: null, complete: true, feed: hierarchyFeed() });

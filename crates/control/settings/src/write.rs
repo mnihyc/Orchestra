@@ -460,16 +460,6 @@ pub async fn prepare_write(
             current: Box::new(before),
         });
     }
-    if let Some(path) = before.widening_field(&value) {
-        return Err(Invalid::Value {
-            key: def.key,
-            faults: vec![orch_types::fields::FieldError {
-                path,
-                message: "a place above holds a stricter policy".into(),
-            }],
-        }
-        .into());
-    }
     let changed = !(same_value && lock == LockChange::Kept && at_revision);
     Ok(PreparedWrite {
         snapshot,

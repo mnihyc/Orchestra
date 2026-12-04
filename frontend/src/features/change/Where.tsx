@@ -2,7 +2,6 @@ import { MachineCapacityLine } from '@/features/resources/machines/MachineCapaci
 import { Select } from '@/ui/Select';
 import { ResourcePicker } from '@/ui/ResourcePicker';
 import { PlacePicker, type PlaceRow } from '@/features/start/PlacePicker';
-import { environmentPlaceWhy } from '@/features/start/words';
 /** Where the result works: the same environment, another one the person manages or a new one at a place, with the files that go along into it.
  *
  * Where the result works, as the dialog that starts a thread asks it, in the three ways a thread can be placed: the
@@ -148,7 +147,7 @@ export function Where({ thread, choices, onChange, fork, destinationTopic, carry
                 owner: place.environment.owner.id === me ? null : place.environment.owner,
                 state: place.usable && place.environment.status !== 'running' ? t(`environments.status.${place.environment.status}`) : null,
                 group: place.usable ? 'ready' : 'unavailable',
-                reason: place.usable ? null : environmentPlaceWhy(place, t),
+                reason: place.usable ? null : place.reasons.length === 0 ? t('uniformMoves.unavailable') : place.reasons.map((reason) => t(`change.where.envReason.${reason}`)).join(t('startFlow.separator')),
                 status: place.environment.status,
                 keywords: [place.environment.address, place.environment.owner.display_name],
               }))}

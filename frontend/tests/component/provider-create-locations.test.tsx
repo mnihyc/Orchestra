@@ -1,17 +1,15 @@
 import type * as RouterModule from '@tanstack/react-router';
 /** The one provider form keeps native/key credentials and runtime location independent. */
-import { act,cleanup,screen,waitFor,within } from '@testing-library/react';
-import { QueryClient } from '@tanstack/react-query';
+import { cleanup,screen,waitFor,within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { MouseEventHandler, ReactNode } from 'react';
 import { afterEach,beforeEach,expect,it,vi } from 'vitest';
-import { createProvider, createTemplate, createModel, machineKey, setMachineRoles } from '@/api/resources';
+import { createProvider, createTemplate, createModel } from '@/api/resources';
 import type * as ResourcesApi from '@/api/resources';
 import { AddProviderDialog } from '@/features/resources/providers/AddProvider';
 import { EnvironmentProviderConnections } from '@/features/resources/environments/ProviderConnections';
 import type { HomePickerProps } from '@/features/resources/HomePicker';
-import type { ArrangementType,Machine,ProviderSetup,Template,ProviderModel,Provider } from '@/generated/api-types';
-import { unplacedGrouping } from '../doubles/resource-grouping';
+import type { ArrangementType,ProviderSetup,Template,ProviderModel,Provider } from '@/generated/api-types';
 import { i18n,setLocale } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
 import { NetworkError } from '@/lib/requests';
@@ -44,17 +42,7 @@ vi.mock('@/features/resources/HomePicker',()=>({
   HomePicker:({value,onChange}:Pick<HomePickerProps,'value'|'onChange'>)=><select aria-label="Home" value={value} onChange={(event)=>onChange(event.target.value)}><option value="">Choose home</option><option value="org">Acme</option></select>,
   useHomeChoices:()=>({choices:[{id:'org',label:'Acme',personal:false,department:false}],pending:false,error:null}),
 }));
-vi.mock('@/api/resources',async(load)=>({...await load<typeof ResourcesApi>(),createProvider:vi.fn(),createTemplate:vi.fn(),createModel:vi.fn(),setMachineRoles:vi.fn(),providerQuery:(id:string)=>({queryKey:['created-provider',id],queryFn:()=>readProvider(id)}),providersQuery:(_scope:unknown,_org:unknown,environment:string)=>({queryKey:['connection-providers',environment],queryFn:()=>Promise.resolve(connectionProviders)}),hostsQuery:()=>({queryKey:['local-hosts'],queryFn:()=>Promise.resolve([placementHost])}),templatesQuery:()=>({queryKey:['local-templates'],queryFn:()=>Promise.resolve(localTemplates)}),providerSetupQuery:()=>({queryKey:['location-setup'],queryFn:()=>Promise.resolve(structuredClone(setup))}),machineQuery:(id:string)=>({queryKey:['machine',id],queryFn:()=>Promise.resolve(machineView(id))})}));
-/** The machine page's own view of a person's connected machine, as Add machine leaves it (Environment, Agent). */
-let machineViews:Record<string,Machine>={};
-function machineView(id:string):Machine {const view=machineViews[id];if(view===undefined)throw new Error(`no machine view for ${id}`);return view;}
-function connectedMachine(id:string,name:string,delegated:boolean):Machine {return {...unplacedGrouping(),revision:7,id,name,online:true,placement:'connected',platform_os:'linux',
-  platform_arch:'x86_64',connector_version:'1.0.0',protocol_version:1,owner:null,roles:['environment','agent'],status:'active',
-  last_seen_at:null,last_ip:null,cert_not_after:'2027-01-01T00:00:00Z',providers:[],agents:[],environments:[],environment_sandboxes:[],
-  access:{permissions:['machine.view','machine.use','machine.manage'],admin_only:[],administers:false,participating:true,through:[]},
-  role_management:{supported:true,delegated,enabled:delegated},
-  facts:{installation:{program:'orch-connector',executable:'/opt/orch-connector',data_dir:'/srv/instances/desk',config_file:'/srv/instances/desk/config.toml',
-    user:'operator',system:false,service:null,commands:{roles:'/opt/orch-connector --data-dir /srv/instances/desk roles',policy:'/opt/orch-connector --data-dir /srv/instances/desk policy',start:'start',stop:'stop',update:'update',uninstall:'uninstall'}}}};}
+vi.mock('@/api/resources',async(load)=>({...await load<typeof ResourcesApi>(),createProvider:vi.fn(),createTemplate:vi.fn(),createModel:vi.fn(),providerQuery:(id:string)=>({queryKey:['created-provider',id],queryFn:()=>readProvider(id)}),providersQuery:(_scope:unknown,_org:unknown,environment:string)=>({queryKey:['connection-providers',environment],queryFn:()=>Promise.resolve(connectionProviders)}),hostsQuery:()=>({queryKey:['local-hosts'],queryFn:()=>Promise.resolve([placementHost])}),templatesQuery:()=>({queryKey:['local-templates'],queryFn:()=>Promise.resolve(localTemplates)}),providerSetupQuery:()=>({queryKey:['location-setup'],queryFn:()=>Promise.resolve(setup)})}));
 let connectionProviders:Provider[]=[];
 let localTemplates: Template[] = [];
 const keeper={id:'keeper',name:'Keeper',online:true,placement:'connected' as const,platform_os:'linux' as const};
@@ -71,7 +59,7 @@ let setup:ProviderSetup={ grouping: [],
 };
 const initialSetup = structuredClone(setup);
 beforeEach(()=>{
-  setup=structuredClone(initialSetup);localTemplates=[];connectionProviders=[];machineViews={};
+  setup=structuredClone(initialSetup);localTemplates=[];connectionProviders=[];
   vi.clearAllMocks();const profile=setup.subscriptions[0];
   if(profile!==undefined){profile.agent.machine=null;profile.arrangements=[{type:'separated',allowed:true,available:true,puts:'',form:null}];}
   for(const choice of setup.machines ?? [])choice.arrangements=['separated','key_separated'];
@@ -177,138 +165,20 @@ it.each(['en', 'zh-CN'] as const)('keeps Add provider named the same through bot
   expect(createProvider).not.toHaveBeenCalled();
 });
 
-/** The open picker's row for a machine and the act beside it, if any. */
-async function machineRow(user:ReturnType<typeof userEvent.setup>,label:string,name:string) {
-  const trigger=screen.getByRole('combobox',{name:label});
-  await user.click(trigger);
-  const controlled=trigger.getAttribute('aria-controls');
-  const popup=(controlled===null?null:document.getElementById(controlled)) ?? document.body;
-  const row=await within(popup).findByRole('option',{name});
-  return {row,popup};
-}
-
-it.each(['en','zh-CN'] as const)('offers a native connection and its sign-in on machines with the Provider role and says what the others need (%s)', async (locale) => {
-  await setLocale(locale);const t=i18n.getFixedT(locale);
+it('offers a native connection and its sign-in only on machines with the Provider role', async () => {
   const machine = setup.machines?.find((choice) => choice.machine.id === 'runner');
   if (machine === undefined) throw new Error('The runner fixture is required');
   machine.roles = ['agent', 'environment'];
   const user = userEvent.setup();
   show(<AddProviderDialog initialHome="org" onClose={vi.fn()} />);
-  await chooseLocation(user, t('providerCreation.examples'), 'Native profile (Fake)');
-  await user.click(namedButton(t('common.next')));
+  await chooseLocation(user, i18n.t('providerCreation.examples'), 'Native profile (Fake)');
+  await user.click(namedButton(i18n.t('common.next')));
   for (const label of ['providerCreation.runtime', 'providerCreation.signInMachine'] as const) {
-    const {row,popup}=await machineRow(user,t(label),'Runner');
-    expect(within(popup).getByRole('option', {name: 'Keeper'})).not.toHaveAttribute('aria-disabled');
-    expect(row).toHaveAttribute('aria-disabled','true');
-    expect(within(popup).getByText(t('machineSignup.providerNeeded'))).toBeVisible();
-    expect(within(popup).getByRole('button',{name:t('machineRoles.title',{name:'Runner'})})).toHaveTextContent(t('machineRoles.edit'));
-    await user.click(row);
+    await user.click(screen.getByRole('combobox', {name: i18n.t(label)}));
+    expect(await screen.findByRole('option', {name: 'Keeper'})).toBeVisible();
+    expect(screen.queryByRole('option', {name: 'Runner'})).not.toBeInTheDocument();
     await user.keyboard('{Escape}');
-    expect(screen.getByRole('combobox',{name:t(label)})).not.toHaveValue('Runner');
   }
-});
-
-it.each(['en','zh-CN'] as const)('turns on the Provider role of a person’s own machine from its row and runs the connection there (%s)', async (locale) => {
-  await setLocale(locale);const t=i18n.getFixedT(locale);
-  const runnerChoice=setup.machines?.find((choice)=>choice.machine.id==='runner');
-  if(runnerChoice===undefined)throw new Error('The runner fixture is required');
-  runnerChoice.roles=['environment','agent'];setup.key_machines=[keeper];
-  const view=connectedMachine('runner','Runner',true);machineViews.runner=view;
-  const active=['environment','agent','provider'];
-  vi.mocked(setMachineRoles).mockResolvedValue({machine_view:view,requested_roles:active,reconnecting:true});
-  const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
-  const user=userEvent.setup();
-  show(<AddProviderDialog initialHome="org" onClose={vi.fn()}/>,client);
-  await chooseLocation(user,t('providerCreation.examples'),'Example API');
-  await user.click(namedButton(t('common.next')));
-  const {row:keeperRow,popup:keeperPopup}=await machineRow(user,t('providerCreation.keyMachine'),'Runner');
-  expect(keeperRow).toHaveAttribute('aria-disabled','true');
-  expect(within(keeperPopup).getByText(t('machineSignup.providerNeeded'))).toBeVisible();
-  await user.keyboard('{Escape}');
-  const {row,popup}=await machineRow(user,t('providerCreation.runtime'),'Runner');
-  expect(row).toHaveAttribute('aria-disabled','true');
-  await user.click(within(popup).getByRole('button',{name:t('machineRoles.title',{name:'Runner'})}));
-  const roles=await screen.findByRole('dialog',{name:t('machineRoles.title',{name:'Runner'})});
-  // The role the connection needs is ticked; the person's other roles stay as they are.
-  expect(within(roles).getByRole('checkbox',{name:t('machines.add.roleChoices.provider.name')})).toBeChecked();
-  expect(within(roles).getByRole('checkbox',{name:t('machines.add.roleChoices.environment.name')})).toBeChecked();
-  await user.click(within(roles).getByRole('button',{name:t('common.save')}));
-  await waitFor(()=>expect(setMachineRoles).toHaveBeenCalledExactlyOnceWith('runner',active,7));
-  expect(await within(roles).findByRole('status')).toHaveTextContent(t('machineRoles.reconnecting'));
-  expect(createProvider).not.toHaveBeenCalled();
-  // The connector reconnects with the new roles: the live machine row, then the re-read setup, carry them.
-  runnerChoice.roles=active;setup.key_machines=[keeper,runner];
-  act(()=>{client.setQueryData(machineKey('runner'),{...view,roles:active,revision:8});});
-  await waitFor(()=>expect(screen.queryByRole('dialog',{name:t('machineRoles.title',{name:'Runner'})})).not.toBeInTheDocument());
-  await waitFor(()=>expect(screen.getByRole('combobox',{name:t('providerCreation.runtime')})).toHaveValue('Runner'));
-  await user.click(namedButton(t('providerCreation.create')));
-  await waitFor(()=>expect(createProvider).toHaveBeenCalledOnce());
-  expect(vi.mocked(createProvider).mock.calls[0]?.[0]).toMatchObject({kind:'api',runtime_location:{kind:'machine',machine_id:'runner'}});
-});
-
-it('gives the exact local command with the Provider role when the machine keeps its roles itself', async () => {
-  const t=i18n.getFixedT('en');
-  const runnerChoice=setup.machines?.find((choice)=>choice.machine.id==='runner');
-  if(runnerChoice===undefined)throw new Error('The runner fixture is required');
-  runnerChoice.roles=['environment','agent'];
-  machineViews.runner=connectedMachine('runner','Runner',false);
-  const user=userEvent.setup();
-  show(<AddProviderDialog initialHome="org" onClose={vi.fn()}/>);
-  await chooseLocation(user,t('providerCreation.examples'),'Example API');
-  await user.click(namedButton(t('common.next')));
-  const {popup}=await machineRow(user,t('providerCreation.runtime'),'Runner');
-  await user.click(within(popup).getByRole('button',{name:t('machineRoles.title',{name:'Runner'})}));
-  const roles=await screen.findByRole('dialog',{name:t('machineRoles.title',{name:'Runner'})});
-  expect(within(roles).getByText(t('machineRoles.kept'))).toBeVisible();
-  expect(within(roles).getByText('/opt/orch-connector --data-dir /srv/instances/desk roles set environment,agent,provider')).toBeVisible();
-  expect(within(roles).getByRole('button',{name:t('machines.add.copyRoles')})).toBeEnabled();
-  expect(setMachineRoles).not.toHaveBeenCalled();
-  // The footer's Close; the title bar has its own.
-  const close=within(roles).getAllByRole('button',{name:t('common.close')}).at(-1);
-  if(close===undefined)throw new Error('The roles dialog has a Close');
-  await user.click(close);
-  expect(screen.queryByRole('dialog',{name:t('machineRoles.title',{name:'Runner'})})).not.toBeInTheDocument();
-  expect(screen.getByRole('dialog',{name:t('providers.list.add')})).toBeVisible();
-});
-
-it('reads a machine’s allowed model addresses again after its owner allows the address there', async () => {
-  const t=i18n.getFixedT('en');
-  const runnerChoice=setup.machines?.find((choice)=>choice.machine.id==='runner');
-  if(runnerChoice===undefined)throw new Error('The runner fixture is required');
-  runnerChoice.upstreams=[];
-  const user=userEvent.setup();
-  show(<AddProviderDialog initialHome="org" onClose={vi.fn()}/>);
-  await chooseLocation(user,t('providerCreation.examples'),'Example API');
-  await user.click(namedButton(t('common.next')));
-  await chooseLocation(user,t('providerCreation.runtime'),'Runner');
-  const refused=t('providerCreation.machineAddressRefused',{address:'https://models.example/v1'});
-  expect(screen.getByText(refused)).toBeVisible();
-  expect(namedButton(t('providerCreation.create'))).toHaveAttribute('aria-disabled','true');
-  runnerChoice.upstreams=['https://models.example/v1'];
-  await user.click(screen.getByRole('button',{name:t('common.refresh')}));
-  await waitFor(()=>expect(screen.queryByText(refused)).not.toBeInTheDocument());
-  expect(screen.queryByRole('button',{name:t('common.refresh')})).not.toBeInTheDocument();
-  await user.click(namedButton(t('providerCreation.create')));
-  await waitFor(()=>expect(createProvider).toHaveBeenCalledOnce());
-  expect(vi.mocked(createProvider).mock.calls[0]?.[0]).toMatchObject({runtime_location:{kind:'machine',machine_id:'runner'}});
-});
-
-it.each(['en','zh-CN'] as const)('names the machine a directory environment runs on instead of a connector it never has (%s)', async (locale) => {
-  await setLocale(locale);const t=i18n.getFixedT(locale);
-  const elsewhere={...runner,id:'elsewhere',name:'Elsewhere'};
-  const directory=(id:string,name:string)=>({environment:{...detailEnvironment,id,name,placement:'connected' as const,status:'running' as const},connector:null});
-  setup.environments=[directory('desk-workspace','Desk workspace'),directory('lab-workspace','Lab workspace')];
-  setup.grouping=[{kind:'environment',id:'desk-workspace',owner:null,home:null,home_path:[],origin_machine:runner,availability:[]},
-    {kind:'environment',id:'lab-workspace',owner:null,home:null,home_path:[],origin_machine:elsewhere,availability:[]}];
-  const user=userEvent.setup();show(<AddProviderDialog initialHome="org" onClose={vi.fn()}/>);
-  await chooseLocation(user,t('providerCreation.examples'),'Example API');
-  await user.click(namedButton(t('common.next')));
-  const {row,popup}=await machineRow(user,t('providerCreation.runtime'),'Desk workspace');
-  expect(row).toHaveAttribute('aria-disabled','true');
-  expect(within(popup).getByText(t('providerCreation.environmentOnMachine',{machine:'Runner'}))).toBeVisible();
-  expect(within(popup).getByRole('option',{name:'Lab workspace'})).toHaveAttribute('aria-disabled','true');
-  expect(within(popup).getByText(t('providerCreation.environmentMachineUnusable'))).toBeVisible();
-  expect(within(popup).queryByText(t('providerCreation.environmentNoConnector'))).not.toBeInTheDocument();
 });
 
 it.each([false,true])('creates a provider with independent locations (native=%s)',async(native)=>{

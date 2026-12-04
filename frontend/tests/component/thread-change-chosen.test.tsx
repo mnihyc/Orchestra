@@ -91,8 +91,7 @@ it('saves a model alone as the thread setting with its revision and no switch jo
   await user.click(await screen.findByRole('button', { name: 'Choose another model' }));
   const save = await screen.findByRole('button', { name: i18n.t('common.save') });
   await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled', 'true'));
-  // Routine timing is not said beside Save; the footer's status stays empty while the choice is ready.
-  expect(screen.queryByText(/next turn/i)).not.toBeInTheDocument();
+  expect(screen.getByText(i18n.t('change.modelApplies'))).toHaveAttribute('role', 'status');
   await user.click(save);
   await waitFor(() => expect(state.write).toHaveBeenCalledExactlyOnceWith('thread', 'agent.model', { value: 'c-routing', expected_revision: 11 }));
   await waitFor(() => expect(closed).toHaveBeenCalledOnce());

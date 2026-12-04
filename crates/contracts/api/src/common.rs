@@ -63,11 +63,6 @@ pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const fn is_false(value: &bool) -> bool {
     !*value
 }
-
-/// A count that is nothing stays absent from a row that most often has nothing of it.
-pub(crate) const fn is_zero(value: &i64) -> bool {
-    *value == 0
-}
 /// Shipped default maximum piece; actual accepted limits are in the session reply.
 pub const UPLOAD_CHUNK_BYTES: usize = 16 * 1024 * 1024;
 

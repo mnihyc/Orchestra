@@ -8,35 +8,35 @@
 use crate::middleware::requests::{ApiError, ApiResult};
 use crate::registry::{Ctx, Registry};
 use crate::sign_in::session_restore;
-use crate::state::App;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::response::Response;
 use bytes::Bytes;
-use futures::stream::{self, StreamExt};
+use futures::stream::{self, FuturesUnordered, StreamExt};
 use http::{HeaderMap, HeaderValue, Request, header};
 use http_body_util::BodyExt;
 use orch_api_contract::auth::{AuthSessionOpen, AuthSessionOpenQuery};
-use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use tokio::task::JoinSet;
+use std::sync::{Arc, OnceLock};
 use tower::ServiceExt;
-use tracing::Instrument as _;
-use tracing::instrument::WithSubscriber as _;
 
 /// What of the page's own request its reads see as theirs: the device's time zone (the shell's read keeps it) and the
 /// address in view (the server keeps the place a person was last in from it).
 const CARRIED: [&str; 2] = ["x-orch-timezone", "x-orch-view"];
 
 pub(super) fn mount(registry: &mut Registry) {
-    let routes = registry.take_page_reads();
+    let routes = registry.browser_read_routes();
+    // The routes are given the application once, at the first opening, not once per request.
+    let served = Arc::new(OnceLock::<axum::Router>::new());
     registry.on_raw(AuthSessionOpen, move |ctx, query, _| {
-        open(ctx, query, routes.clone())
+        let router = served
+            .get_or_init(|| routes.clone().with_state(ctx.app.clone()))
+            .clone();
+        open(ctx, query, router)
     });
 }
 
 async fn open(ctx: Ctx, query: AuthSessionOpenQuery, router: axum::Router) -> ApiResult<Response> {
-    let app = ctx.app.clone();
     let remote = ctx.remote;
     let opening = ctx.opening.to_string();
     let mut carried = HeaderMap::new();
@@ -49,10 +49,7 @@ async fn open(ctx: Ctx, query: AuthSessionOpenQuery, router: axum::Router) -> Ap
     let mut first = br#"{"session":"#.to_vec();
     serde_json::to_writer(&mut first, &session.body).map_err(ApiError::internal)?;
     first.extend_from_slice(b"}\n");
-    // Each read is a task of its own, so that the server's threads answer a page's reads at the same time; the set
-    // ends the reads still running when the page stops listening.
-    let mut parts = JoinSet::new();
-    let mut positions = HashMap::new();
+    let parts = FuturesUnordered::new();
     // A browser without a session reads nothing: the page it opens is for somebody signed in.
     if let Some(reader) = &session.body {
         let bearer = HeaderValue::from_str(&format!("Bearer {}", reader.access_token))
@@ -63,27 +60,12 @@ async fn open(ctx: Ctx, query: AuthSessionOpenQuery, router: axum::Router) -> Ap
             headers.insert(header::AUTHORIZATION, bearer.clone());
             headers.insert("x-orch-opening", opening.clone());
             let router = router.clone();
-            let app = app.clone();
-            let task = parts.spawn(
-                async move { line(index, read(router, app, &path, headers, remote).await).await }
-                    .in_current_span()
-                    .with_current_subscriber(),
-            );
-            positions.insert(task.id(), index);
+            parts
+                .push(async move { line(index, read(router, &path, headers, remote).await).await });
         }
     }
-    let lines = stream::unfold((parts, positions), |(mut parts, positions)| async move {
-        let answer = match parts.join_next_with_id().await? {
-            Ok((_, answer)) => answer,
-            // A read that ended without its answer is still the line of its position.
-            Err(ended) => {
-                let index = positions.get(&ended.id()).copied().unwrap_or_default();
-                line(index, Err(ApiError::internal(ended))).await
-            }
-        };
-        Some((Ok::<_, axum::Error>(answer), (parts, positions)))
-    });
-    let body = stream::once(async move { Ok::<_, axum::Error>(Bytes::from(first)) }).chain(lines);
+    let body = stream::once(async move { Ok::<_, axum::Error>(Bytes::from(first)) })
+        .chain(parts.map(Ok::<_, axum::Error>));
     let mut reply = Response::new(Body::from_stream(body));
     reply.headers_mut().extend(session.headers);
     reply.headers_mut().insert(
@@ -99,7 +81,6 @@ async fn open(ctx: Ctx, query: AuthSessionOpenQuery, router: axum::Router) -> Ap
 /// One read, through the browser's own route for it.
 async fn read(
     router: axum::Router,
-    app: App,
     path: &str,
     headers: HeaderMap,
     remote: Option<IpAddr>,
@@ -110,7 +91,6 @@ async fn read(
     let mut request = Request::get(path)
         .body(Body::empty())
         .map_err(|_| refused())?;
-    request.extensions_mut().insert(app);
     *request.headers_mut() = headers;
     if let Some(ip) = remote {
         request

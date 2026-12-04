@@ -21,8 +21,6 @@ export interface TreeBranch {
   cursor: string | null;
   ancestors?: ReadonlySet<string>;
   pending?: boolean;
-  /** The pending read is of a page not shown yet (More); a re-read of shown pages keeps them as they are, quietly. */
-  next?: boolean;
   error?: unknown;
 }
 
@@ -138,10 +136,10 @@ export const treeWriter = {
   },
 
   /** Pending and failed parts keep their own line, while previously read rows remain visible. */
-  branchState(orgId:string,parent:string,pending:boolean,error:unknown,next=false):void {
+  branchState(orgId:string,parent:string,pending:boolean,error:unknown):void {
     update(orgId,(tree)=>{
       const branches=new Map(tree.branches),held=branches.get(parent) ?? {rows:new Set<string>(),hidden:new Set<string>(),cursor:null};
-      branches.set(parent,{...held,pending,next,error});
+      branches.set(parent,{...held,pending,error});
       return {...tree,branches,...(parent===orgId?{error}: {})};
     });
   },

@@ -1215,31 +1215,15 @@ async fn rule_readable(
 #[path = "pools/lending.rs"]
 mod lending;
 
-/// The name of the resource a readable member rule takes from: the provider whose models it takes, the host it places
-/// environments on, or the one resource or pool it names. The rule's own words say what of it is taken.
 async fn rule_label(conn: &mut Conn, rule: &MemberRule) -> ApiResult<Option<String>> {
     use orch_provider_contract::pools::Leaf;
     let target = match rule {
         MemberRule::Single {
             resource: Leaf::Provider { id },
-        }
-        | MemberRule::ProviderModels {
-            provider_id: id, ..
         } => Some(("provider", *id)),
         MemberRule::Single {
-            resource: Leaf::Model { backend },
-        } => backend
-            .offering
-            .as_ref()
-            .map(|offering| ("provider", offering.provider)),
-        MemberRule::Single {
             resource: Leaf::Host { id },
-        }
-        | MemberRule::Single {
-            resource: Leaf::EnvironmentTemplate { host_id: id, .. },
-        }
-        | MemberRule::HostEnvironments { host_id: id }
-        | MemberRule::TemplateOnHost { host_id: id, .. } => Some(("host", *id)),
+        } => Some(("host", *id)),
         MemberRule::Single {
             resource: Leaf::Environment { id },
         } => Some(("environment", *id)),

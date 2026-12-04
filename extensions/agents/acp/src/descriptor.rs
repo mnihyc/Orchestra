@@ -289,7 +289,6 @@ pub fn descriptor(program: &AcpProgram, learned: &Learned) -> AgentDescriptor {
         approval_auto: None,
         approval_modes,
         sandbox_modes: program.sandbox_modes.clone(),
-        sandbox_reason: None,
         side_thread_modes: Vec::new(),
         capabilities,
         features: Default::default(),

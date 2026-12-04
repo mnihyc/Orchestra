@@ -12,6 +12,7 @@ import { Frame } from '@/features/change/Frame';
 import { MeasurementReason, Measurements, MeasurementSize } from '@/features/change/Measurements';
 import { committed, JobProgress } from '@/features/change/Progress';
 import { blockerWords } from '@/features/change/plan';
+import { NotifyPeople } from '@/features/notifications/NotifyPeople';
 import { ResourceChip } from '@/features/resource-facts/ResourceFacts';
 import { ArticleGuideLink } from '@/features/help/ArticleGuideLink';
 import type { CopyInto, Job, Mount, PlanCopyHolds, PlanMountCopy } from '@/generated/api-types';
@@ -42,6 +43,7 @@ export function CopyMountData({ mount, sourceMachine, onClose }: { mount: Mount;
   const [source, setSource] = useState(sourceMachine ?? (locations.length === 1 ? locations[0]?.machine.id ?? '' : ''));
   const [target, setTarget] = useState('');
   const [into, setInto] = useState<CopyInto | null>(null);
+  const [notify, setNotify] = useState<boolean | undefined>();
   const [started, setStarted] = useState<Job | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -69,7 +71,7 @@ export function CopyMountData({ mount, sourceMachine, onClose }: { mount: Mount;
   const start = useMutation({ mutationFn: () => {
     if (!ready) throw new Error(t('mountCopy.reviewRequired'));
     if (key.current.review !== plan.preflight_id) key.current = { review: plan.preflight_id, value: crypto.randomUUID() };
-    return startMountCopy(mount.id, { preflight_id: plan.preflight_id }, key.current.value);
+    return startMountCopy(mount.id, { preflight_id: plan.preflight_id, notify: notify ?? plan.notification.default_on }, key.current.value);
   }, onSuccess: (value) => {
     cache.setQueryData(mountCopyJobKey(mount.id), value);
     cache.setQueryData(forkKeys.job(value.id), value);
@@ -94,7 +96,7 @@ export function CopyMountData({ mount, sourceMachine, onClose }: { mount: Mount;
   const ended = job !== null && over(job);
   return <Measurements plan={copy === undefined ? undefined : { mounts: [{ copy }] }} active={planning} onReady={refresh}>
     <Frame open steps={false} aside={<ArticleGuideLink article="storage-cleanup" heading="copy-mount-data" title={t('storage.guide')} />} title={t('mountCopy.title')} at={job === null ? 'plan' : ended ? 'done' : 'progress'} failed={job?.state === 'failed' || job?.state === 'lost'} onClose={onClose} dismissible={!start.isPending} footer={<>
-      {job === null && <span className="mr-auto text-sm text-text-muted"><MeasurementReason waiting={selected && !measured} planning={preview.isFetching} fallback={reason} /></span>}
+      {job === null && <><NotifyPeople plan={plan?.notification} value={notify} onChange={setNotify} disabled={start.isPending || preview.isFetching} /><span className="mr-auto text-sm text-text-muted"><MeasurementReason waiting={selected && !measured} planning={preview.isFetching} fallback={reason} /></span></>}
       {job !== null && !ended && !committed(job) && <Button variant="danger-ghost" pending={stop.isPending} disabled={job.progress.activity?.stopping === true} onClick={() => setCancelling(true)}>{t(job.progress.activity?.stopping === true ? 'liveWork.stopping' : 'change.progress.cancel')}</Button>}
       <Button disabled={start.isPending} onClick={onClose}>{t(job === null ? 'common.cancel' : ended ? 'common.close' : 'change.progress.hide')}</Button>
       {ended && <Button onClick={() => { setReviewing(true); setStarted(null); key.current = { review: '', value: crypto.randomUUID() }; start.reset(); }}>{t('mountCopy.again')}</Button>}

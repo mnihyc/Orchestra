@@ -24,7 +24,7 @@ Provider and model dialogs also offer Notify people. The choice starts from Oper
 
 Open a count to see the affected threads. Names you cannot see stay a count.
 
-Editing a mount updates its availability. Use **Show uses** to inspect dependent environments.
+Mount Edit offers the same Notify choice when Enabled changes. A normal label or attachment-setting edit sends no notice. The current affected environment holders and mount managers receive one grouped item; the person saving receives none. Repeating the enabled value creates no new notice.
 
 ## Enable
 

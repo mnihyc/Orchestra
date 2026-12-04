@@ -78,7 +78,6 @@ heading_id.exports: exportstate
 heading_id.imports: importstate
 heading_id.organization-setup: firststepsstate
 heading_id.page-access: pagestate
-heading_id.shortcuts: shortcuttargetstate
 heading_id.who-can-use-a-shared-resource: agentsharecurrentstate
 heading_id.files-shared-with-a-thread: agentsharesnapshotstate
 heading_id.items-in-the-activity-history: auditobjectstate
@@ -836,13 +835,6 @@ A saved version opens from the file store. When the version is missing, the envi
 | [Uses its place permissions](#state:PageState.follows) | This page follows its parent's sharing settings. Check the parent to see who can use it. |
 | [Custom](#state:PageState.custom) | This page has its own sharing settings. Open sharing on this page to review them. |
 | [Private](#state:PageState.restricted) | Access to this page is restricted. Ask its owner if you need access. |
-
-### Shortcuts
-
-| Label on screen | What it means |
-| --- | --- |
-| [Unavailable](#state:ShortcutTargetState.unavailable) | You cannot open what this shortcut points to. Ask its owner for access, or remove the shortcut. |
-| [Deleted](#state:ShortcutTargetState.deleted) | What this shortcut points to was deleted. The shortcut works again if it is restored. |
 
 ### Who can use a shared resource
 

@@ -493,6 +493,9 @@ pub struct MountUpdateBody {
     /// Whether it may be attached at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// Notify the current affected people for an actual enabled change; omission is silent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<bool>,
     /// What a plan preselects for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_fate: Option<MountFate>,
@@ -619,6 +622,7 @@ pub struct MountCopyPlan {
     pub target: MachineRef,
     pub copy: Option<crate::forks::PlanMountCopy>,
     pub blockers: Vec<crate::forks::PlanBlocker>,
+    pub notification: crate::loss::OperationNotificationPlan,
 }
 
 /// Acknowledges the saved review without disclosing existing mount or machine content.
@@ -639,6 +643,8 @@ crate::common::full_or_receipt! {
 #[serde(deny_unknown_fields)]
 pub struct MountCopyCreateBody {
     pub preflight_id: Id,
+    #[serde(default)]
+    pub notify: Option<bool>,
 }
 
 crate::endpoints! {

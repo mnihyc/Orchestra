@@ -422,10 +422,9 @@ export async function unarchiveNode(id: string): Promise<Node> {
   return (await applyArchivePlan(await previewArchive(id, false))).node;
 }
 
-/** Deletes a node with everything in it; it stays recoverable until it is purged. Says the group of what it deleted, which its Undo names.
- * `answerFirst` (with a `key`): the caller goes on at the answer, and the lists the deletion changed are read after it. */
-export function deleteNode(id: string, body: NodeDeleteBody = {}, key?: string, { answerFirst = false }: { answerFirst?: boolean } = {}): Promise<NodeDeleted> {
-  return ok(api.DELETE('/nodes/{id}', { params: { path: { id } }, body, ...(key === undefined ? {} : repeatable(key, { answerFirst })) }));
+/** Deletes a node with everything in it; it stays recoverable until it is purged. Says the group of what it deleted, which its Undo names. */
+export function deleteNode(id: string, body: NodeDeleteBody = {}, key?: string): Promise<NodeDeleted> {
+  return ok(api.DELETE('/nodes/{id}', { params: { path: { id } }, body, ...(key === undefined ? {} : repeatable(key)) }));
 }
 
 /** What deleting a node would remove, until when and by whom it can be brought back: a plan the deletion names. Nothing is deleted. */
@@ -436,12 +435,10 @@ export function previewDelete(id: string): Promise<NodeDeletePlan> {
 /**
  * Brings back what was deleted, archived, with everything under it. With the group of a deletion (`undoDelete`) it is
  * that deletion's Undo: each thing comes back as it stood before, archived or not, or nothing comes back when a newer
- * deletion or a change came between. `answerFirst` (with a `key`): the caller goes on at the answer, and the lists the
- * restore changed are read after it.
+ * deletion or a change came between.
  */
-export function restoreNode(id: string, undoDelete?: string | null, key?: string, { answerFirst = false }: { answerFirst?: boolean } = {}): Promise<Node> {
-  return ok(api.POST('/nodes/{id}/restore', { params: { path: { id } }, body: undoDelete === undefined || undoDelete === null ? {} : { undo_delete: undoDelete },
-    ...(key === undefined ? {} : repeatable(key, { answerFirst })) }));
+export function restoreNode(id: string, undoDelete?: string | null): Promise<Node> {
+  return ok(api.POST('/nodes/{id}/restore', { params: { path: { id } }, body: undoDelete === undefined || undoDelete === null ? {} : { undo_delete: undoDelete } }));
 }
 
 /** What can be moved: a project or a folder, a topic, and an org that lies in another. */

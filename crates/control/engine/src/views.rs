@@ -2596,22 +2596,6 @@ pub struct BindingParts {
     pub credential_path: orch_api_contract::binding::CredentialPath,
     /// What the profile's harness declares of itself.
     pub descriptor: Option<orch_agent_contract::descriptor::AgentDescriptor>,
-    /// What of these rows is gone, read with them: a reference stays by identity and the reader
-    /// learns at the point of use.
-    pub rows: BindingRowFacts,
-}
-
-/// The deletion facts of a binding's own rows, read with them and never by another query.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct BindingRowFacts {
-    /// The provider row is deleted.
-    pub provider_deleted: bool,
-    /// The agent profile row is deleted.
-    pub agent_deleted: bool,
-    /// The environment the segment ran in.
-    pub segment_environment: Option<Id>,
-    /// The machine the agent profile is installed on.
-    pub agent_machine: Option<Id>,
 }
 
 /// What a thread's own view needs beyond what any node has: the engine's
@@ -2807,12 +2791,6 @@ pub async fn thread_binding_parts(
 ) -> Result<Option<BindingParts>, EngineError> {
     Ok(match binding_rows(conn, row).await? {
         Some((segment, agent, provider)) => Some(BindingParts {
-            rows: BindingRowFacts {
-                provider_deleted: provider.deleted_at.is_some(),
-                agent_deleted: agent.deleted_at.is_some(),
-                segment_environment: Some(segment.environment_id),
-                agent_machine: agent.machine_id,
-            },
             session_skills: segment
                 .session_skills
                 .map(|value| read(value, "the accepted session skills"))

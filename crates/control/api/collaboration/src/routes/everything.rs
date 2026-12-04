@@ -586,67 +586,53 @@ async fn list_snapshot(
     query: EverythingListQuery,
     selected: ListSelection,
 ) -> ApiResult<Page<EverythingRow>> {
-    let resource_page = selected.rows
-        && selected.parent.as_deref() == Some("resources")
-        && (selected.kinds.as_slice() == ["provider"] || selected.kinds.as_slice() == ["machine"]);
-    let mut tx = if resource_page {
-        ctx.page_read_snapshot().await?
-    } else {
-        ctx.app.db.begin_snapshot().await?
-    };
-    let page = if resource_page {
-        orch_authz::read_facts::scope(&mut tx, |conn| {
-            Box::pin(list_in(&ctx, conn, &query, &selected))
-        })
-        .await?
-    } else {
-        list_in(&ctx, &mut tx, &query, &selected).await?
-    };
-    tx.commit().await.map_err(orch_db::DbError::from)?;
-    Ok(page)
-}
-
-async fn list_in(
-    ctx: &Ctx,
-    conn: &mut orch_db::Conn,
-    query: &EverythingListQuery,
-    selected: &ListSelection,
-) -> ApiResult<Page<EverythingRow>> {
-    let principal = ctx.operation_principal(conn).await?;
+    let mut tx = ctx.app.db.begin_snapshot().await?;
+    let principal = ctx.operation_principal(&mut tx).await?;
     system_scope(&principal, selected.system)?;
-    if operation::scoped(principal.caller()) {
-        operation::list_read(ctx, conn, &principal).await
+    let page = if operation::scoped(principal.caller()) {
+        operation::list_read(&ctx, &mut tx, &principal).await?
     } else {
         let mut read_ctx = ctx.clone();
         read_ctx.now = principal.now().get();
-        let mut projection = match resource_list_kinds(selected) {
+        let mut projection = match resource_list_kinds(&selected) {
             Some(kinds) => {
-                orch_authz::everything::project_resources(conn, &principal, &kinds).await
+                orch_authz::everything::project_resources(&mut tx, &principal, &kinds).await
             }
-            None => orch_authz::everything::project(conn, &principal, selected.access_parent).await,
+            None => {
+                orch_authz::everything::project(&mut tx, &principal, selected.access_parent).await
+            }
         }
         .map_err(ApiError::internal)?;
         let mut rows = list_rows(
             &read_ctx,
-            conn,
+            &mut tx,
             &principal,
-            query,
-            selected,
+            &query,
+            &selected,
             &mut projection,
         )
         .await?;
-        rows.grouping =
-            grouping::prepare(&read_ctx, conn, &principal, &rows.found, &rows.grants, None).await?;
+        rows.grouping = grouping::prepare(
+            &read_ctx,
+            &mut tx,
+            &principal,
+            &rows.found,
+            &rows.grants,
+            None,
+        )
+        .await?;
         render_rows(
             &read_ctx,
-            conn,
+            &mut tx,
             &principal,
             rows,
             &projection,
             PreparedViews::default(),
         )
-        .await
-    }
+        .await?
+    };
+    tx.commit().await.map_err(orch_db::DbError::from)?;
+    Ok(page)
 }
 
 fn row_fact(

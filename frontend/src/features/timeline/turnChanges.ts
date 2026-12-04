@@ -30,10 +30,6 @@ function snapshotChanges(item: Item): FileChange[] | null {
   return changes;
 }
 
-/** Orch keeps its own files in the workspace under `.orch` (memory, files given to the agent): what the workspace shows
- * changed there is Orch's, not the agent's work, unless a tool of the turn says it changed it. */
-const ORCH_OWN = /^(?:\.\/)?\.orch(?:\/|$)/;
-
 /** A native turn/stream snapshot replaces its component edits, including an empty net change. */
 export function turnChanges(items: ReadonlyMap<string, Item>, order: readonly string[], turnId: string,
   { stream, observed, complete = true }: { stream?: string; observed?: readonly string[] | null | undefined; complete?: boolean } = {}): TurnChanges {
@@ -82,8 +78,7 @@ export function turnChanges(items: ReadonlyMap<string, Item>, order: readonly st
     }
   }
   for (const change of net.values()) { added += change.added; removed += change.removed; }
-  const seen = observed === undefined || observed === null ? observed : observed.filter((path) => !ORCH_OWN.test(path) || paths.has(path));
-  const known = seen !== undefined && seen !== null;
-  const files = known ? [...new Set(complete ? seen : [...seen, ...paths.keys()])].map((path) => paths.get(path) ?? { change: { path, change: null }, itemId: null }) : [...paths.values()];
+  const known = observed !== undefined && observed !== null;
+  const files = known ? [...new Set(complete ? observed : [...observed, ...paths.keys()])].map((path) => paths.get(path) ?? { change: { path, change: null }, itemId: null }) : [...paths.values()];
   return { files, added, removed, reported: reported.size, coverage: known ? (complete ? 'observed' : 'scoped') : 'tools', partial: !known || !complete || files.some((file) => file.itemId === null) };
 }

@@ -295,25 +295,6 @@ sign_in() {
 # sql QUERY: one value from the stack's database.
 sql() { compose exec -T postgres psql -U orch -d orch -At -c "$1"; }
 
-# share_server_host HOST BODY: the owner's share act (PATCH /hosts/HOST/permissions, BODY its rows) on the host that was
-# installed with the server. That host is its installer's alone until shared: the first answer asks for the confirmation
-# that it is the server's own machine, and the act is sent again with that confirmation, as the page does. Sets
-# SHARE_ASKED to the first answer's status, code and count of such hosts, and SHARE_STATUS to the confirmed act's status.
-share_server_host() {
-  local host="$1" body="$2" reply proof
-  reply="$(mktemp)"
-  SHARE_ASKED="$(curl -sS --max-time 60 -o "$reply" -w '%{http_code}' -X PATCH "$EDGE/api/v1/hosts/$host/permissions" \
-    -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d "$body")" || SHARE_ASKED=000
-  # An answer that is not JSON (an edge's error page) becomes failed checks, not the end of the scenario.
-  SHARE_ASKED="$SHARE_ASKED $(jq -r '"\(.code) \(.server_host_use.hosts)"' "$reply" 2> /dev/null || true)"
-  proof="$(jq -r '.server_host_use.confirmation // empty' "$reply" 2> /dev/null || true)"
-  SHARE_STATUS="$(curl -sS --max-time 60 -o "$reply" -w '%{http_code}' -X PATCH "$EDGE/api/v1/hosts/$host/permissions" \
-    -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -H "orch-server-host-use-confirmed: $proof" \
-    -d "$body")" || SHARE_STATUS=000
-  [ "$SHARE_STATUS" = 200 ] || printf 'HTTP %s PATCH /hosts/%s/permissions: %s\n' "$SHARE_STATUS" "$host" "$(head -c 500 "$reply")" >&2
-  rm -f "$reply"
-}
-
 # wait_for SECONDS WHAT COMMAND...: the command succeeds within the time.
 wait_for() {
   local seconds="$1" what="$2" deadline; shift 2
