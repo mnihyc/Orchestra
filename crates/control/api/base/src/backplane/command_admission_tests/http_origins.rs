@@ -298,7 +298,6 @@ impl HttpFixture {
     fn stored(&self) -> StoredCommand {
         StoredCommand {
             content_transit: false,
-            native_target: self.command.native_target.clone(),
             id: Some(self.command.id),
             machine: self.command.machine,
             kind: self.command.kind.as_str().into(),

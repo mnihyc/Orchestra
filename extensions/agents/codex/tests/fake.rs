@@ -391,9 +391,7 @@ async fn a_resumed_session_explains_pinned_instructions_once_without_reporting_a
     let starts = AtomicUsize::new(0);
     let mut setup = setup(FakeLauncher::new(move |method, _| match method {
         "environment/info" => Ok(executor_info()),
-        "thread/resume" => {
-            Ok(json!({ "thread": { "id": "thr_1", "path": null }, "instructionSources":[] }))
-        }
+        "thread/resume" => Ok(json!({ "thread": { "id": "thr_1", "path": null } })),
         "turn/start" => {
             let ordinal = starts.fetch_add(1, Ordering::SeqCst) + 1;
             Ok(json!({ "turn": { "id": format!("turn_{ordinal}"), "status": "inProgress" } }))
@@ -406,14 +404,8 @@ async fn a_resumed_session_explains_pinned_instructions_once_without_reporting_a
         .await
         .unwrap();
     let thread = new_id();
-    let work = tempfile::tempdir().unwrap();
-    std::fs::create_dir(
-        work.path()
-            .join(orch_agent_contract::session::INSTRUCTION_ROOT_MARKER),
-    )
-    .unwrap();
-    let mut spec = plain_spec(
-        work.path().to_str().unwrap(),
+    let spec = plain_spec(
+        "/workspace/web",
         new_id(),
         new_id(),
         new_id(),
@@ -421,7 +413,6 @@ async fn a_resumed_session_explains_pinned_instructions_once_without_reporting_a
         SessionMode::Resume,
         Some("thr_1"),
     );
-    spec.settings.instruction_root_marker = true;
     setup.adapter.open_session(spec).await.unwrap();
     let mut events = setup.drain();
     for ordinal in 1..=2 {
@@ -2296,7 +2287,7 @@ async fn effective_models_returned_when_opening_start_resume_and_fork_use_the_ex
             let mut setup = setup(FakeLauncher::new(move |requested, _| {
                 if requested == method {
                     return Ok(
-                        json!({"thread":{"id":"thr_opened","path":null},"instructionSources":[],"model":response_model}),
+                        json!({"thread":{"id":"thr_opened","path":null},"model":response_model}),
                     );
                 }
                 match requested {
@@ -2316,14 +2307,8 @@ async fn effective_models_returned_when_opening_start_resume_and_fork_use_the_ex
                 SessionMode::Fork => Some("source_thread"),
                 _ => Some("thr_opened"),
             };
-            let work = tempfile::tempdir().unwrap();
-            std::fs::create_dir(
-                work.path()
-                    .join(orch_agent_contract::session::INSTRUCTION_ROOT_MARKER),
-            )
-            .unwrap();
-            let mut spec = plain_spec(
-                work.path().to_str().unwrap(),
+            let spec = plain_spec(
+                "/workspace/web",
                 new_id(),
                 new_id(),
                 new_id(),
@@ -2331,7 +2316,6 @@ async fn effective_models_returned_when_opening_start_resume_and_fork_use_the_ex
                 mode,
                 native,
             );
-            spec.settings.instruction_root_marker = true;
             assert_eq!(spec.settings.model, "mock-large");
             let opened = setup.adapter.open_session(spec).await.unwrap();
             assert_eq!(opened.native_session_ref, "thr_opened");
@@ -2988,15 +2972,11 @@ async fn retained_native_completion_recovers_only_its_admitted_turn_without_star
         native_session_ref: "retained-native".into(),
     };
     let admitted = new_id();
-    let opening = new_id();
     assert!(
         setup
             .adapter
             .recover_turn(
-                orch_agent_contract::history::RecoverySource {
-                    session: source.clone(),
-                    opening_id: opening
-                },
+                source.clone(),
                 admitted,
                 Some("accepted-native-turn".into()),
                 "/workspace/web".into(),
@@ -3007,7 +2987,7 @@ async fn retained_native_completion_recovers_only_its_admitted_turn_without_star
             .unwrap()
     );
     let events=setup.until(|event|matches!(event,AdapterEvent::Session{event:SessionEvent::TurnCompleted(done),..} if done.turn_id==admitted)).await;
-    assert!(events.iter().any(|event|matches!(event,AdapterEvent::Session{native_opening_id,thread_id,segment_id,event:SessionEvent::ItemCompleted(item)} if *native_opening_id==Some(opening) && *thread_id==source.thread_id && *segment_id==source.segment_id && item.native_ref=="answer")));
+    assert!(events.iter().any(|event|matches!(event,AdapterEvent::Session{thread_id,segment_id,event:SessionEvent::ItemCompleted(item)} if *thread_id==source.thread_id && *segment_id==source.segment_id && item.native_ref=="answer")));
     for method in ["turn/start", "thread/start", "thread/resume", "thread/fork"] {
         assert!(
             setup.fake.state.calls(method).is_empty(),
@@ -3036,10 +3016,7 @@ async fn unavailable_native_credentials_never_count_as_a_missing_admitted_sessio
     let error = setup
         .adapter
         .recover_turn(
-            orch_agent_contract::history::RecoverySource {
-                session: source,
-                opening_id: new_id(),
-            },
+            source,
             new_id(),
             Some("accepted-native-turn".into()),
             "/workspace".into(),

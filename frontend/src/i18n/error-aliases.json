@@ -1,7 +1,5 @@
 {
-  "pool_access_changed": "pools.liveAccessChanged",
-  "server_update_rolled_back": "serverUpdate.errors.rolledBack",
-  "server_update_failed": "serverUpdate.errors.failed",
+  "storage.data": "timeline.storage.failed",
   "read_unavailable": "ui.error.rawHistoryUnavailable",
   "context_overflow": "ui.error.contextLimit",
   "model_rerouted": "ui.error.modelRerouted",
@@ -62,6 +60,5 @@
   "mcp_server_failed": "harnessFailures.mcp_server_failed",
   "fast_mode_paused": "harnessFailures.fast_mode_paused",
   "harness_diverged": "ui.error.harnessDiverged",
-  "history_not_carried": "ui.error.historyNotCarried",
-  "storage.data": "timeline.storage.failed"
+  "history_not_carried": "ui.error.historyNotCarried"
 }

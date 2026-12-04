@@ -11,7 +11,7 @@ export function modeParameters(mode = 'on_request', more: Partial<ThreadParamete
     effort: { value: null, writable: true, supported: false, source: { scope: 'default', node: null } },
     parameters: [], approval_mode: mode, approval_modes: ['ask', 'on_request'], approval_reviewer: null,
     composer: { default_delivery: 'queue', paste_inline_context_share: 25, plan_first: false, owner_reads: false,
-      auto_unavailable: false, approval_default: approval !== undefined && approval.source.scope !== 'thread',
+      approval_default: approval !== undefined && approval.source.scope !== 'thread',
       sandbox_mode: typeof sandbox?.value === 'string' ? sandbox.value : null,
       sandbox_default: sandbox !== undefined && sandbox.source.scope !== 'thread' }, ...more };
 }

@@ -11,7 +11,7 @@ import type { RawCapture, RawRetention } from '@/generated/api-types';
 import { CaptureFacts } from '@/features/inspector/CaptureFacts';
 import { OutlineView } from '@/features/inspector/Outline';
 import { ParametersView } from '@/features/inspector/Parameters';
-import { ViewInstanceProvider } from '@/features/workbench/instance';
+import { ViewInstanceContext } from '@/features/workbench/instance';
 import { ThreadReadProvider } from '@/realtime/threadReadContext';
 import { resultThreadRead } from '@/realtime/threadScope';
 import { threadWriter } from '@/realtime/stores/thread';
@@ -34,9 +34,9 @@ vi.mock('@/realtime/live', async (load) => ({ ...await load<typeof Live>(), useT
 afterEach(async () => { cleanup(); threadWriter.clear(); calls.outline.mockClear(); calls.parameters.mockClear(); calls.follows.mockClear(); useAppearance.setState(appearance); await setLocale('en'); });
 
 it('file/workspace focus shows the existing empty state and opens no conversation or parameter reader', () => {
-  show(<ViewInstanceProvider value={{ id: 'following-panel', root: createRef(), target: { kind: 'environment', id: 'workspace-a', workspace: { environmentId: 'workspace-a', threadId: 'permission-supplier' } }, headingOwner: 'file-view', content: false, focusedContent: false }}>
+  show(<ViewInstanceContext.Provider value={{ id: 'following-panel', root: createRef(), target: { kind: 'environment', id: 'workspace-a', workspace: { environmentId: 'workspace-a', threadId: 'permission-supplier' } }, headingOwner: 'file-view', content: false, focusedContent: false }}>
     <ThreadReadProvider read={null}><OutlineView tab={{ id: 'outline', view: 'outline' }} area="right" /><ParametersView tab={{ id: 'parameters', view: 'parameters' }} area="right" /></ThreadReadProvider>
-  </ViewInstanceProvider>);
+  </ViewInstanceContext.Provider>);
   expect(screen.getAllByText(i18n.t('inspector.frame.noThread'))).toHaveLength(2);
   expect(calls.outline).not.toHaveBeenCalled(); expect(calls.parameters).not.toHaveBeenCalled();
   expect(calls.follows.mock.calls.every(([target]) => target === null)).toBe(true);
@@ -45,10 +45,10 @@ it('file/workspace focus shows the existing empty state and opens no conversatio
 it('an actual thread can read its outline without an environment, using its own history owner', async () => {
   const id = 'actual-thread', read = resultThreadRead(id, 'actual-outline'), cut = snapshot();
   threadWriter.reset(read, { ...cut, thread: { ...cut.thread, id, environment: null } }, false);
-  show(<ViewInstanceProvider value={{ id: 'actual-outline', root: createRef(), target: { kind: 'thread', id }, headingOwner: 'actual-view', content: false, focusedContent: false }}>
+  show(<ViewInstanceContext.Provider value={{ id: 'actual-outline', root: createRef(), target: { kind: 'thread', id }, headingOwner: 'actual-view', content: false, focusedContent: false }}>
     <ThreadReadProvider read={read}><OutlineView tab={{ id: 'actual-outline', view: 'outline' }} area="right" /></ThreadReadProvider>
-  </ViewInstanceProvider>);
-  await waitFor(() => expect(calls.outline).toHaveBeenCalledWith(read, { q: '' }));
+  </ViewInstanceContext.Provider>);
+  await waitFor(() => expect(calls.outline).toHaveBeenCalledWith(read));
   expect(screen.queryByText(i18n.t('inspector.frame.noThread'))).not.toBeInTheDocument();
   expect(calls.follows.mock.calls.every(([target]) => target === id)).toBe(true);
 });

@@ -282,9 +282,9 @@ pub async fn job(conn: &mut Conn, id: Id) -> Result<Option<JobRow>, DbError> {
 /// journal is the same single-command association as creator source preparation.
 pub async fn lock_source_command_owners(conn: &mut Conn, command: Id) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT id FROM jobs WHERE job_command_references(plan) @> ARRAY[$1::text] AND (plan->'active_command'->>'id'=$1::text
+        "SELECT id FROM jobs WHERE plan->'active_command'->>'id'=$1::text
         OR plan->'creator_command'->>'id'=$1::text
-        OR plan->'publication_command'->>'id'=$1::text) ORDER BY id FOR UPDATE",
+        OR plan->'publication_command'->>'id'=$1::text ORDER BY id FOR UPDATE",
     )
     .bind(command)
     .fetch_all(conn)
@@ -308,7 +308,7 @@ pub async fn creator_provision_command_owners(
     command: Id,
 ) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT id FROM jobs WHERE job_command_references(plan) @> ARRAY[$1::text] AND (plan ? 'creator_provision' OR plan ? 'creator_provision_version' OR plan ? 'creator_provision_commands') AND
+        "SELECT id FROM jobs WHERE (plan ? 'creator_provision' OR plan ? 'creator_provision_version' OR plan ? 'creator_provision_commands') AND
         (plan->'active_command'->>'id'=$1::text OR plan->'creator_provision_commands' ? $1::text)
         ORDER BY id",
     )
@@ -323,7 +323,7 @@ pub async fn lock_creator_provision_command_owners(
     command: Id,
 ) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT id FROM jobs WHERE job_command_references(plan) @> ARRAY[$1::text] AND (plan ? 'creator_provision' OR plan ? 'creator_provision_version' OR plan ? 'creator_provision_commands') AND
+        "SELECT id FROM jobs WHERE (plan ? 'creator_provision' OR plan ? 'creator_provision_version' OR plan ? 'creator_provision_commands') AND
         (plan->'active_command'->>'id'=$1::text OR plan->'creator_provision_commands' ? $1::text)
         ORDER BY id FOR UPDATE",
     )
@@ -339,7 +339,7 @@ pub async fn lock_initial_files_command_owners(
     command: Id,
 ) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT id FROM jobs WHERE job_command_references(plan) @> ARRAY[$1::text] AND plan ? 'initial_files' AND
+        "SELECT id FROM jobs WHERE plan ? 'initial_files' AND
         (plan->'active_command'->>'id'=$1::text OR plan->'initial_files_commands' ? $1::text)
         ORDER BY id FOR UPDATE",
     )
@@ -355,9 +355,9 @@ pub async fn lock_provider_creator_command_owners(
     command: Id,
 ) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT id FROM jobs WHERE job_command_references(plan) @> ARRAY[$1::text] AND (
+        "SELECT id FROM jobs WHERE
         (plan ? 'provider_creator' AND plan->'active_command'->>'id'=$1::text)
-        OR plan->'provider_creator_commands' ? $1::text)
+        OR plan->'provider_creator_commands' ? $1::text
         ORDER BY id FOR UPDATE",
     )
     .bind(command)
@@ -398,7 +398,7 @@ pub async fn lock_provider_update_command_owners(
     conn: &mut Conn,
     command: Id,
 ) -> Result<Vec<Id>, DbError> {
-    Ok(sqlx::query_scalar("SELECT id FROM jobs WHERE job_command_references(plan) @> ARRAY[$1::text] AND (
+    Ok(sqlx::query_scalar("SELECT id FROM jobs WHERE
         ((plan ? 'provider_update_origins' OR plan ? 'provider_update_binding'
             OR plan ? 'provider_update_commands' OR plan ? 'provider_update_notice_commands'
             OR plan ? 'environment_update' OR plan ? 'environment_update_binding' OR plan ? 'environment_update_batch_commands' OR plan ? 'environment_update_batch_notice_commands' OR plan ? 'environment_update_commands'
@@ -409,7 +409,7 @@ pub async fn lock_provider_update_command_owners(
         OR plan->'provider_recreate_commands' ? $1::text OR plan->'provider_recreate_notice_commands' ? $1::text
         OR plan->'environment_update_commands' ? $1::text OR plan->'environment_update_notice_commands' ? $1::text
         OR plan->'environment_update_composed_commands' ? $1::text
-        OR plan->'environment_update_batch_commands' ? $1::text OR plan->'environment_update_batch_notice_commands' ? $1::text)
+        OR plan->'environment_update_batch_commands' ? $1::text OR plan->'environment_update_batch_notice_commands' ? $1::text
         ORDER BY id FOR UPDATE").bind(command).fetch_all(conn).await?)
 }
 
@@ -1455,45 +1455,23 @@ pub mod provider_jobs {
             return Ok(Queued::Running(Box::new(running)));
         }
         let progress = initial_progress(making.phases);
-        let mut job = super::insert(
-            conn,
-            &super::NewJob {
-                id: orch_types::new_id(),
-                kind: making.kind,
-                node_id: None,
-                environment_id: None,
-                provider_id: Some(making.provider),
-                plan: &making.plan,
-                progress: &progress,
-                created_by: making.created_by,
-            },
-            now,
-        )
-        .await?;
-        if making.kind == PROVISION
-            && matches!(
-                making.plan.get("mode").and_then(Json::as_str),
-                Some("start" | "renew")
+        Ok(Queued::Made(Box::new(
+            super::insert(
+                conn,
+                &super::NewJob {
+                    id: orch_types::new_id(),
+                    kind: making.kind,
+                    node_id: None,
+                    environment_id: None,
+                    provider_id: Some(making.provider),
+                    plan: &making.plan,
+                    progress: &progress,
+                    created_by: making.created_by,
+                },
+                now,
             )
-            && making.phases.iter().any(|(name, _)| *name == "start")
-        {
-            let runtime =
-                crate::queries::resources::provider_runtime::live_runtime(conn, making.provider)
-                    .await?
-                    .map(|runtime| runtime.id);
-            job.plan["runtime"] = serde_json::json!(runtime);
-            super::merge_plan(conn, job.id, &serde_json::json!({"runtime":runtime}), now).await?;
-            if let Some(runtime) = runtime {
-                crate::queries::runtime_controls::accept_job(
-                    conn,
-                    runtime,
-                    orch_types::new_id(),
-                    job.id,
-                )
-                .await?;
-            }
-        }
-        Ok(Queued::Made(Box::new(job)))
+            .await?,
+        )))
     }
 
     /// Queues the job that starts a stopped runtime so that its harness looks at the sign-in it holds,
@@ -1893,45 +1871,6 @@ pub mod changes {
         .await?)
     }
 
-    /// The job holding the thread bound as $1. An active hold takes precedence over native preparation.
-    pub(crate) fn holding_job_sql() -> String {
-        format!(
-            "COALESCE(
-                (SELECT j.id FROM jobs j WHERE {} ORDER BY j.created_at, j.id LIMIT 1),
-                (SELECT preparation_job FROM thread_native_guards WHERE thread_id=$1 AND NOT ready))",
-            thread_hold_predicate("$1")
-        )
-    }
-
-    /// The first active hold takes precedence over an unfinished native preparation,
-    /// even when that preparation still points at a failed job.
-    pub async fn thread_hold_or_preparation(
-        conn: &mut Conn,
-        thread: Id,
-    ) -> Result<Option<JobRow>, DbError> {
-        let selected = crate::queries::read_facts::with_opening(conn, |facts| {
-            facts
-                .details
-                .as_ref()
-                .filter(|row| row.node_id == thread)
-                .map(|row| row.holding_job)
-        })
-        .flatten();
-        if let Some(job) = selected {
-            return match job {
-                Some(id) => super::job(conn, id).await,
-                None => Ok(None),
-            };
-        }
-        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT held.* FROM jobs held WHERE held.id = {}",
-            holding_job_sql()
-        )))
-        .bind(thread)
-        .fetch_optional(conn)
-        .await?)
-    }
-
     /// A job using an environment, including a fork that copies from or into it.
     pub async fn environment_hold(
         conn: &mut Conn,
@@ -2138,26 +2077,25 @@ pub mod changes {
             .collect()
     }
 
-    /// The unit, physical host machine and frozen build list from its last successful or running producer.
+    /// Every unit's frozen build list, using the same successful or running producer as a single read.
     pub async fn tools_among(
         conn: &mut Conn,
         runtimes: &[Id],
-    ) -> Result<Vec<(Id, Id, Option<Json>)>, DbError> {
-        let rows: Vec<(Id, Id, Option<Json>)> = sqlx::query_as(
-            "SELECT r.id, h.machine_id,
+    ) -> Result<Vec<(Id, Option<Json>)>, DbError> {
+        let rows: Vec<(Id, Option<Json>)> = sqlx::query_as(
+            "SELECT r.id,
             (SELECT j.plan->'tools' FROM jobs j WHERE j.plan->>'runtime'=r.id::text
                 AND j.plan->'tools' IS NOT NULL AND j.state IN ('running','succeeded')
                 ORDER BY j.created_at DESC,j.id DESC LIMIT 1)
-            FROM runtimes r JOIN hosts h ON h.id=r.host_id WHERE r.id=ANY($1)",
+            FROM runtimes r WHERE r.id=ANY($1)",
         )
         .bind(runtimes)
         .fetch_all(conn)
         .await?;
         rows.into_iter()
-            .map(|(id, machine, value)| {
+            .map(|(id, value)| {
                 Ok((
                     id,
-                    machine,
                     value.map(orch_types::storable::decode_exact).transpose()?,
                 ))
             })
@@ -2236,22 +2174,9 @@ pub async fn document_notices_page(
     after: Option<Id>,
     limit: i64,
 ) -> Result<Vec<JobRow>, DbError> {
-    document_notices_search(conn, by, document, after, limit, &[]).await
-}
-
-/// Active owned work is searchable by its displayed state, phase, progress message and date.
-pub async fn document_notices_search(
-    conn: &mut Conn,
-    by: Id,
-    document: Id,
-    after: Option<Id>,
-    limit: i64,
-    patterns: &[String],
-) -> Result<Vec<JobRow>, DbError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM jobs WHERE kind='document_notices' AND state IN ('queued','running')
-        AND created_by=$1 AND plan#>>'{{notice,document}}'=$2::uuid::text AND ($3::uuid IS NULL OR id<$3)
-        AND concat_ws(' ',state,progress->>'phase',progress->>'message',created_at::text) ILIKE ALL($5::text[]) ORDER BY id DESC LIMIT $4")))
-        .bind(by).bind(document).bind(after).bind(limit).bind(patterns).fetch_all(conn).await?)
+        AND created_by=$1 AND plan#>>'{{notice,document}}'=$2::uuid::text AND ($3::uuid IS NULL OR id<$3) ORDER BY id DESC LIMIT $4")))
+        .bind(by).bind(document).bind(after).bind(limit).fetch_all(conn).await?)
 }
 
 macro_rules! runnable_document_notice {
@@ -2319,7 +2244,7 @@ pub async fn lock_capability_command_owners(
     command: Id,
 ) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT id FROM jobs WHERE job_command_references(plan) @> ARRAY[$1::text] AND kind='capability_change' AND ((plan->'active_command'->>'id'=$1::text AND (plan ? 'approval_origin' OR plan ? 'approval_binding' OR plan->>'approval_origin_required'='true' OR plan ? 'revocation_origin' OR plan->>'revocation_origin_required'='true')) OR plan->'capability_commands' ? $1::text) ORDER BY id FOR UPDATE",
+        "SELECT id FROM jobs WHERE kind='capability_change' AND ((plan->'active_command'->>'id'=$1::text AND (plan ? 'approval_origin' OR plan ? 'approval_binding' OR plan->>'approval_origin_required'='true' OR plan ? 'revocation_origin' OR plan->>'revocation_origin_required'='true')) OR plan->'capability_commands' ? $1::text) ORDER BY id FOR UPDATE",
     )
     .bind(command)
     .fetch_all(conn)

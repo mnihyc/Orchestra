@@ -47,9 +47,9 @@ async function currentSection(page: Page, id: string, title: string) {
     return frame.clientWidth;
   });
   // This is SectionNav's existing container threshold, not the browser viewport width.
-  await expect(sections.getByRole('list')).toHaveCSS('flex-direction', room < 600 ? 'row' : 'column');
-  await expect(link).toBeVisible();
-  await expect(link).toHaveAccessibleName(title);
+  if (room < 600) {
+    await expect(link).toBeHidden(); await expect(sections.getByRole('combobox', { name: 'Management sections', exact: true })).toHaveValue(title);
+  } else await expect(link).toBeVisible();
   return sections;
 }
 
@@ -88,17 +88,7 @@ async function openMenu(page: Page, person: string): Promise<void> {
 
 test.describe('who is in Management', () => {
   test('a system admin finds Management in the account menu, and somebody who is none never does and reads the refusal at its address', async ({ page }) => {
-    // The same entrance is used by the cases that set the browser clock to show an expiring lock.
-    await page.clock.install();
-    await page.clock.resume();
-    const shellReads: string[] = [];
-    page.on('request', (request) => {
-      const path = new URL(request.url()).pathname;
-      if (request.method() === 'GET' && (path === '/api/v1/me/bootstrap' || path === '/api/v1/me/landing')) shellReads.push(path);
-    });
     await signIn(page);
-    await expect(page.getByRole('switch', { name: 'As admin: On', exact: true })).toBeChecked();
-    expect(shellReads[0]).toBe('/api/v1/me/landing');
     await page.getByRole('button', { name: 'Your account' }).click();
     await page.getByRole('menuitem', { name: 'Management' }).click();
     await expect(page).toHaveURL(/\/admin\/overview$/);
@@ -164,7 +154,7 @@ test.describe('the Overview', () => {
 
     await system({ stored: false });
     await page.reload();
-    await expect(page.getByText('No readings in this range').first()).toBeVisible();
+    await expect(page.getByText('Nothing is stored for this span yet.').first()).toBeVisible();
   });
 
   test('puts up a notice for everybody, which every page shows at once, and takes it down', async ({ page }) => {
@@ -208,7 +198,7 @@ test.describe('Users', () => {
     await dialog.getByRole('checkbox', { name: 'Only they are in it' }).uncheck();
     await dialog.getByRole('button', { name: 'Make user' }).click();
 
-    const made = page.getByRole('dialog', { name: 'Rosalind Franklin was created' });
+    const made = page.getByRole('dialog', { name: 'Rosalind Franklin is made' });
     await expect(made).toBeVisible();
     await expect(made.getByRole('textbox', { name: 'Link' })).toHaveValue(/\/reset\/reset-[0-9a-f-]+$/);
     await expect(made.getByRole('button', { name: 'Copy link' })).toBeVisible();
@@ -277,7 +267,7 @@ test.describe('Users', () => {
     await page.getByRole('menuitem', { name: 'Remove system admin…' }).click();
     const unmake = page.getByRole('dialog', { name: /^Remove the system admin role from Ada Lovelace/ });
     await unmake.getByRole('checkbox', { name: /^This person is a system admin/ }).check();
-    await unmake.getByRole('button', { name: 'Remove the system admin role from Ada Lovelace', exact: true }).click();
+    await unmake.getByRole('button', { name: /^Take away the role of Ada Lovelace/ }).click();
     await expect(unmake.getByText('The last system administrator cannot be removed. Name another one first.')).toBeVisible();
     await unmake.getByRole('button', { name: 'Cancel' }).click();
 
@@ -295,7 +285,7 @@ test.describe('Users', () => {
     await page.getByRole('menuitem', { name: 'Remove system admin…' }).click();
     const second = page.getByRole('dialog', { name: /^Remove the system admin role from Ada Lovelace/ });
     await second.getByRole('checkbox', { name: /^This person is a system admin/ }).check();
-    await second.getByRole('button', { name: 'Remove the system admin role from Ada Lovelace', exact: true }).click();
+    await second.getByRole('button', { name: /^Take away the role of Ada Lovelace/ }).click();
     await expect(notices(page).getByText('Ada Lovelace is no system admin')).toBeVisible();
   });
 
@@ -380,7 +370,7 @@ test.describe('Organizations', () => {
     const dialog = page.getByRole('dialog', { name: 'Name an owner of Orphans Inc' });
     await dialog.getByRole('combobox', { name: 'Person' }).fill('vera');
     await page.getByRole('option', { name: /Vera Rubin/ }).click();
-    await dialog.getByRole('button', { name: 'Make them an owner' }).click();
+    await dialog.getByRole('button', { name: 'Name them an owner' }).click();
     await expect(notices(page).getByText('Vera Rubin is an owner of Orphans Inc')).toBeVisible();
     await expect(row(page, /Orphans Inc/)).not.toContainText('No owners left');
     await expect(row(page, /Orphans Inc/)).toContainText('Vera Rubin');
@@ -422,7 +412,7 @@ test.describe('Sign-in', () => {
     await expect(invite).toBeChecked();
     // Compact choices keep their full explanation on focus.
     await invite.focus();
-    await expect(page.getByRole('tooltip')).toContainText('An invitation into any organization here, a department included, or one of the system\'s. Each root organization decides which forms it gives out.');
+    await expect(page.getByRole('tooltip')).toContainText('An invitation into any org here, a department included, or one of the system\'s. Each root org decides which forms it gives out.');
     // Personal organizations now have a separate creation setting, enabled as shipped.
     await expect(page.getByRole('switch', { name: 'Create personal organizations', exact: true })).toBeChecked();
 
@@ -446,7 +436,7 @@ test.describe('Sign-in', () => {
     await page.goto('/admin/users');
     await openMenu(page, 'Vera Rubin');
     await page.getByRole('menuitem', { name: /Invite to found an org/ }).click();
-    await expect(notices(page).getByText('Vera Rubin may make one team organization.')).toBeVisible();
+    await expect(notices(page).getByText('Vera Rubin may make one team org.')).toBeVisible();
     await expect(row(page, /Vera Rubin/)).toContainText('Invited to make an org');
     await openMenu(page, 'Vera Rubin');
     await page.getByRole('menuitem', { name: /Take back the invitation/ }).click();
@@ -494,7 +484,7 @@ test.describe('Sign-in', () => {
     await expect(page.getByRole('switch', { name: 'Hold every org to it' })).toBeChecked();
 
     // The line that says how wrong tries are counted is there, since it is asked.
-    await expect(page.getByText(/^Eight wrong attempts for one username within three hours lock that way of signing in for that username/)).toBeVisible();
+    await expect(page.getByText(/^Eight wrong tries at one name in three hours lock that proof for that name/)).toBeVisible();
 
     // A setting changed here can be put back to what Orch ships.
     const set = page.getByText('Set for this system');
@@ -542,7 +532,7 @@ test.describe('Sign-in', () => {
     await dialog.getByRole('textbox', { name: /^Name of the provider/ }).fill('Corporate sign-on');
     await dialog.getByRole('textbox', { name: 'Issuer' }).fill('http://insecure.example');
     await dialog.getByLabel('Client id').fill('orch');
-    await dialog.getByLabel('Client secret', { exact: true }).fill('s3cret');
+    await dialog.getByLabel('Client secret').fill('s3cret');
     await dialog.getByRole('button', { name: 'Add the provider' }).click();
     await expect(dialog.getByText('Give an https address without a query or a fragment (http only for this machine).')).toBeVisible();
     await dialog.getByRole('textbox', { name: 'Issuer' }).fill('https://id.corp.example');
@@ -744,7 +734,11 @@ test.describe('the rest of Management', () => {
       const link = sections.locator(`a[data-section-id="${id}"]`);
       await expect(link).toHaveText(name); await expect(link).toHaveAttribute('href', `/admin/${id}`);
     }
-    await sections.getByRole('link', { name: 'Rates', exact: true }).click();
+    const chooser = sections.getByRole('combobox', { name: 'Management sections', exact: true });
+    if (await chooser.isVisible()) {
+      await chooser.click(); await chooser.fill('Rates');
+      await page.getByRole('listbox', { name: 'Management sections', exact: true }).getByRole('option', { name: 'Rates', exact: true }).click();
+    } else await sections.getByRole('link', { name: 'Rates', exact: true }).click();
     await expect(page).toHaveURL(/\/admin\/rates$/u); await expect(page.getByRole('heading', { level: 1, name: 'Rates', exact: true })).toBeVisible();
     await currentSection(page, 'rates', 'Rates');
     await page.goto('/admin/nowhere');

@@ -6,8 +6,6 @@ keywords: inherited settings, locks, defaults, speed, effort, context, usage, cr
 summary: Read inherited settings and locks, manage your own choices, and see what was used and what limits it.
 ---
 
-Changes apply the next time a thread uses the setting or a unit starts. An action that stops running work shows a warning.
-
 # Settings and consumption
 
 A setting belongs to the place or resource it controls. Your screen layout and your notification routes belong to you. Usage records what ran and what its provider reported. Orch measures consumption; it does not bill your team.
@@ -70,7 +68,7 @@ The access program of Codex ships on, so a program that a
 manager enabled for a model is offered in a thread; a place that does not want it
 offered switches the feature off there, and the others keep it.
 
-Model and reasoning effort apply from the next turn. Steering a
+Model and reasoning effort apply from the next turn; each parameter states when it applies. Steering a
 running turn adds a message and does not change that turn's parameters. Stop,
 change and continue when the new setting must take effect sooner. The provider
 page may show a plan window or fast-mode cooldown; an unknown native window
@@ -78,14 +76,21 @@ stays unknown, and an explicit manager-supplied value keeps its source.
 
 ## Sub-agents
 
-Sub-agents use the thread’s provider and environment. Two settings in **Parameters** control how many can work together.
+The harness runs its sub-agents inside the thread's provider use and environment
+limits. `agents.subagents_at_once` ships as **8**;
+`agents.subagent_depth` ships as **1**. A place can raise either default unless a
+smaller value is set above it. Each agent program can also have its own limits
+and says when a control does not apply. Depth 1 lets the main
+agent start sub-agents, while those sub-agents start none of their own. The
+Parameters panel shows each effective value, where it comes from and when the
+harness takes a change; an unsupported control explains why it does not apply.
 
-- **How many at once** defaults to 8.
-- **How deep they nest** defaults to 1. The main agent can start sub-agents. At depth 1 those sub-agents cannot start their own.
+- **How many at once**: 1 to 64, and 8 by default.
+- **How deep they nest**: 1 to 5, and 1 by default. At depth 1 the main agent can start sub-agents and those start none of their own.
 
-The **Parameters** panel shows each value in force and where it comes from. A control the program does not support says why it does not apply.
+The **Parameters** panel shows each value in force, where it comes from and when the agent program takes a change. A control the program does not support says why it does not apply.
 
-A place can raise either value unless a smaller limit applies above it. To let the threads of an organization run at most four sub-agents at once, without nesting, set both values in that organization's defaults: four at once and depth 1. The smallest value along the tree wins: a folder may reduce four to two, but a thread cannot raise it to eight. **Reset** returns to the next bound above, or to the default. When a sub-agent is refused, the thread shows it as the agent program reports it.
+To let the threads of an organization run at most four sub-agents at once, without nesting, set both values in that organization's defaults: four at once and depth 1. The smallest value along the tree wins: a folder may reduce four to two, but a thread cannot raise it to eight. **Reset** returns to the next bound above, or to the default. When a sub-agent is refused, the thread shows it as the agent program reports it.
 
 ## Agent history
 

@@ -107,16 +107,6 @@ it('is never a dropdown at 400 px: the names are one row that scrolls sideways, 
   } finally { Object.defineProperty(window, 'innerWidth', { configurable: true, value: width }); }
 });
 
-it.each([1440, 400])('keeps every nested group reachable without horizontal scrolling at %i px', (width) => {
-  vi.stubGlobal('innerWidth', width);
-  try {
-    show(<SectionContent><SectionNav label="Groups" onThisPage current="defaults" items={items(vi.fn())} /></SectionContent>);
-    const nav = screen.getByRole('navigation', { name: 'Groups' });
-    expect(nav.querySelector('ul')).toHaveClass('flex-wrap');
-    expect(within(nav).getAllByRole('link')).toHaveLength(sections.length);
-  } finally { vi.unstubAllGlobals(); }
-});
-
 it('draws a list inside the content of another list as a strip whatever the room', () => {
   show(<SectionContent><SectionNav label="Groups" current="defaults" items={items(vi.fn())} /></SectionContent>);
   const nav = screen.getByRole('navigation', { name: 'Groups' });

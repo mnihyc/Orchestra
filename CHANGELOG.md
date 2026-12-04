@@ -2,105 +2,66 @@
 
 All notable changes to Orch, newest first. Each version has the same parts, in the form of [the template](.github/release-notes/TEMPLATE.md); the entry for a version is also its release page.
 
-## 0.1.3
+## Unreleased
 
-A preview of the next release: agents and their sub-agents in the thread, Claude Code through Orch from its first turn to Stop, shortcuts, and faster pages that do not stop to ask.
-
-**Status:** Pre-release. **Released:** 2026-11-27. [Upgrade notes](#upgrade-notes) · [Downloads](#downloads) · [Full list of changes](https://github.com/mnihyc/Orchestra/compare/v0.1.2...v0.1.3)
+What the next release holds so far. Lines marked **In progress** are being built and are not part of the update yet.
 
 ### Upgrade notes
 
-- Install it by its tag in a new directory: `./update.sh first-start v0.1.3`. `latest` still installs 0.1.2.
-- This version requires a fresh installation with a fresh database. Settings, data and keys of 0.1.2 are not carried over.
-- Set `[system] public_url` to the address people open.
-- Issue fresh personal and service-account API keys. Each key includes the public key ID shown in lists and audit events.
-- After the first start, the build checks of installed agent programs run by themselves.
+- Install this pre-release with a fresh database and set `[system] public_url` to the address people open.
+- After the update, the build checks run again by themselves for builds that lack the new cases.
 
 ### Breaking changes
 
-- A fresh installation is required (see above).
-- Configuration keys that were replaced or removed are refused at start like any unknown key, among them `tunnel_replay_buffer_bytes`. There is no compatibility layer for 0.1.x configuration files.
+This version requires a fresh installation.
 
 ### Highlights
 
-- **Agents and sub-agents in the thread.** Tool calls read with their results, edits as diffs, todos as a checklist; each sub-agent is a row to open and leave.
-- **Claude Code through Orch.** Later turns start, **Stop** ends the work at once, and the composer says before you send when its sandbox cannot start on a machine.
-- **Your message stays where you sent it** while a turn starts, under one clock, and stays marked "Not delivered" with **Copy** if the start fails.
-- **Shortcuts** to documents, chats, threads and projects follow moves and renames and grant nothing; stars are your own shortcuts.
-- **Acts that do not stop to ask.** Moving, archiving, deleting to the Trash and switching off happen at once with **Undo**; delete many items in one act.
-- **Faster pages that keep what they show** while they update, and turns that start sooner.
+- Administrators can enable hCaptcha or reCAPTCHA for sign-in, registration, recovery and mailed codes.
+- The updater installs deployment files with the release. Run `./update.sh doctor` to check the stack and the public edge.
+- Moving someone else's thread to another environment now asks whether the thread owner's provider may run there, so a manager of both environments can move it.
+- **Move to another machine…** works for environments with recorded file changes or a home.
+- Build checks have their own cases for editing a sent message, continuing from an earlier version and ending background commands.
 
 ### Changes
 
 #### Fixed
-- A thread opens with its whole history when its provider, model, environment, agent profile or machine was deleted; one line names what is gone, with **Choose another**.
-- New thread and Add provider work with their defaults for every member on the bundled host, and say before the act when a default cannot work. A thread whose environment failed says why, with **Retry** and **Run somewhere else**.
-- Claude Code's check on the bundled host no longer fails on the node's own program path.
-- Managed providers and environments can be created again; a provider that failed to start can be stopped, deleted or started again.
-- A provider's runtime shows what it is doing while it is created and started, and a refresh that cannot finish says why instead of timing out.
-- Add provider offers your own connected machine even when it lacks the Provider role, says which role it needs and changes it in place.
-- **Add machine** moves on as soon as the machine is online.
-- Removing machines and environments finishes even when one of them is gone or broken.
-- A narrower place can only narrow a setting that a wider place set, never widen it.
-- A pool's members fit the page at every width, each with its provider and a visible Remove.
-- The model picker offers only the models that fit the use, recent ones first, with effort, speed and context window in one place.
-- Ask works in organizations shared with you and in administrator mode; its limits are counted in tokens.
-- Summaries run with the provider you chose and show what they were given.
-- A failed turn states its cause once, in plain words.
-- The thread's header stays at the top, and your own messages are easy to find in long conversations.
-- Headers and summaries that took much of the screen open folded.
-- Moving another person's thread to another environment asks whether the thread owner's provider may run there.
-- **Move to another machine…** works for environments with recorded file changes or a home.
-- Mail and webhook channels name the field that is wrong.
+- When you move another person's thread to another environment, the plan now asks the thread's owner, not you, whether the owner's provider may run at the destination.
+- A manager of both environments can move such a thread without holding its provider.
+- If the owner's provider entry leaves the destination out, the person who moves the thread is told only that the place is not allowed.
+- **Move to another machine…** no longer fails with "the content store refused: 403" while importing an environment's recorded file changes or its home. In 0.1.2 the move was undone and nothing was lost.
+- A place's allowed approval modes no longer list **Auto** for an agent program that cannot offer it.
+- Ending a background command on a Codex build that answers in a form Orch does not know now says so ("This Codex build answered background terminals in a form Orch does not know"), instead of saying that the session cannot be reached.
+- The message for a conversation written by a Claude Code build older than 2.1.319 now says which build wrote it and what cannot be done with it.
 
 #### Changed
-- Approvals offer **Allow for this thread** and **Deny with note**, and whoever manages a thread chooses its tool access.
-- Add provider offers a Google Gemini preset; tool calls, grounded citations and Google's token counts are kept. Antigravity runs through Google's own `agy acp` program in an isolated home.
-- Administrators can enable hCaptcha or reCAPTCHA for sign-in, registration, recovery and mailed codes.
-- File relay is on by default: browser reads stream from the environment, and temporary copies between machines are released when the transfer ends.
-- The node and the connector for Linux are self-contained programs, and the connector runs on Windows (x86-64 and ARM).
-- The updater installs deployment files with the release; `./update.sh doctor` checks the stack and the public edge.
-- Build checks have their own cases for editing a sent message, continuing from an earlier version and ending background commands, and a build that passed keeps what it proved when a later release adds cases.
-- **Run the connection on** in Add provider lists environments as well as machines.
-- The Default environment image includes what Claude Code's sandbox needs on Linux.
+- A build check has its own cases for editing a sent message and continuing from an earlier version (Claude Code) and for ending background commands (Codex). It also requires the message id used for steering. A function is switched off for a build only when that build's own case fails.
+- A build that passed its check keeps what it proved when a later release adds cases. New cases show as pending ("Checked · N checks pending") until they have run, and they run without anyone pressing **Check**. A case that an older node does not know is pending, not failed.
 - The README, the changelog and the issue forms are rewritten, and a security policy and a code of conduct are added.
 
 #### Removed
 - Internal working notes are no longer in the repository or in the release archive.
 
+#### In progress
+- **In progress:** file relay (`storage.relay_transfers`, on by default). Files uploaded to an environment or read from it pass through the server without being kept on its disk; transfers between machines are kept only while they run. A file of an offline machine cannot be opened, and recovery of a lost environment restores from snapshots only.
+
 ### Known issues
 
-- On a busy server, the first opening of Home, Providers and Machines can still take longer than a second, and the first page after about ten idle minutes is slower than the next ones.
-- Google Gemini and Antigravity have not yet been tested against a live account.
-- A connector whose disk filled up may stop reconnecting until it is restarted.
-- A model pool cannot yet be chosen as a thread's model.
-- **Add machine** can still wait up to 30 seconds after the machine is online when its live notice is missed.
-- The usage page's records and breakdowns take more room than they should.
-- The Files view and a thread's raw event log still clear while they are read again.
-- Lines such as "Unrecognized Codex event …" can appear in conversations.
-- A thread's native history is not imported across builds of an agent program; the conversation is carried over as items.
+- After access to a thread is given, the page of the person who asked can show it as missing until it is reloaded.
+- Lines such as "Unrecognized Codex event …" appear in conversations.
+- A new build is checked only where a host that can run a check exists.
+- A thread's native history is not imported across builds of an agent program. The conversation is carried over as items.
 - Claude Code older than 2.1.319 and Codex older than 0.167.0 do not start.
 - Copying a thread with a very long history can exceed the API's 15-second statement limit and fail.
-- This preview was published before its whole automated test suite passed; some cases still fail.
 
-The known issues of 0.1.2 are listed with that version.
+The known issues of 0.1.2 are listed with that version below.
 
 ### Compatibility
 
 | | Tested |
 |---|---|
-| Claude Code | 2.1.322 (pinned) and 2.1.323 |
-| Codex | 0.167.2 (pinned) and 0.169.0 |
-
-### Downloads
-
-| File | For |
-|---|---|
-| `orch-deploy-v0.1.3.tar.gz` | The deployment directory (install and update) |
-| `orch-server-linux-<arch>.zip`, `orch-frontend-dist.tar.gz`, `orchctl-linux-<arch>-musl` | The server, the web application, the command line |
-| `orch-connector-<os>-<arch>` | The connector for a person's own machine |
-| `orch-node-linux-<arch>-musl` | The node for a Linux host |
-| `version.json` | Every file with its size and checksum; `update.sh` checks each file against it before it installs anything |
+| Claude Code | 2.1.322 (pinned) and 2.1.323 (the newest on 2026-11-13) |
+| Codex | 0.167.2 (pinned) and 0.169.0 (the newest on 2026-11-13) |
 
 ## 0.1.2
 

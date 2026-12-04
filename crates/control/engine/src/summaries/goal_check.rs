@@ -40,7 +40,9 @@ pub(crate) enum Checked {
 /// provider and a model.
 pub(crate) async fn available(conn: &mut orch_db::Conn, node: Id) -> Result<bool, EngineError> {
     Ok(choice(conn, node).await?.is_some_and(|chosen: Choice| {
-        chosen.kind == "model" && Config::read(&chosen.config).is_ok()
+        chosen.kind == "model"
+            && chosen.config["provider_id"].is_string()
+            && chosen.config["model_name"].is_string()
     }))
 }
 
@@ -174,7 +176,6 @@ pub(crate) async fn ask(
             "the summary model is not configured".to_owned(),
         ));
     };
-    let offering = config.offering().map_err(EngineError::unreadable)?;
     let system = config
         .prompts
         .get(PROMPT_KEY)
@@ -200,8 +201,8 @@ pub(crate) async fn ask(
     let budget = super::budget::input_budget(
         &mut conn,
         thread,
-        offering.provider,
-        &offering.offering,
+        config.provider_id,
+        &config.model_name,
         output,
     )
     .await?;
@@ -313,7 +314,7 @@ pub(crate) async fn ask(
         }),
     };
     let reasoning = match host
-        .reasoning(thread, offering.provider, &offering.offering)
+        .reasoning(thread, config.provider_id, &config.model_name)
         .await
     {
         Ok(reasoning) => reasoning,

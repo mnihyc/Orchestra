@@ -291,11 +291,11 @@ pub async fn list_beside(
     } else {
         "NOT $3 AND d.node_id = $1"
     };
-    let patterns = super::search::Query::parse(which.q.unwrap_or("")).like_patterns();
-    let matching = if patterns.is_empty() {
-        "cardinality($8::text[])=0"
+    // Separate statement shapes keep a supplied title filter usable by its trigram index.
+    let title = if which.q.is_some() {
+        "AND d.title ILIKE $8"
     } else {
-        "d.title ILIKE ($8::text[])[1] AND d.title ILIKE ALL($8::text[])"
+        "AND $8::text IS NULL"
     };
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {DOCUMENT_COLUMNS}
@@ -304,8 +304,8 @@ pub async fn list_beside(
           WHERE ({reach})
             AND (d.deleted_at IS NOT NULL) = $2
             AND NOT EXISTS (SELECT 1 FROM nodes a WHERE a.id = ANY(n.path) AND a.deleted_at IS NOT NULL)
-            AND {matching}
             AND ($4::uuid IS NULL OR (d.updated_at, d.id) < ($5, $4))
+            {title}
           ORDER BY d.updated_at DESC, d.id DESC
           LIMIT $6 OFFSET $7"
     )))
@@ -316,7 +316,7 @@ pub async fn list_beside(
     .bind(which.after.map(|cursor| cursor.at))
     .bind(which.limit)
     .bind(which.offset)
-    .bind(patterns)
+    .bind(which.q.map(super::search::substring))
     .fetch_all(conn)
     .await?)
 }
@@ -343,25 +343,25 @@ pub async fn names_beside(
     limit: i64,
     q: Option<&str>,
 ) -> Result<Vec<DocumentNameRow>, DbError> {
-    let patterns = super::search::Query::parse(q.unwrap_or("")).like_patterns();
-    let matching = if patterns.is_empty() {
-        "cardinality($5::text[])=0"
+    let title = if q.is_some() {
+        "AND d.title ILIKE $5"
     } else {
-        "d.title ILIKE ($5::text[])[1] AND d.title ILIKE ALL($5::text[])"
+        "AND $5::text IS NULL"
     };
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT d.id, d.node_id, d.owner_id, d.title
            FROM documents d JOIN nodes n ON n.id = d.node_id
           WHERE ($2 AND $1 = ANY(n.path) OR NOT $2 AND d.node_id = $1)
-            AND d.deleted_at IS NULL AND {matching}
+            AND d.deleted_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM nodes a WHERE a.id = ANY(n.path) AND a.deleted_at IS NOT NULL)
+            {title}
           ORDER BY d.title, d.id OFFSET $3 LIMIT $4"
     )))
     .bind(node)
     .bind(under)
     .bind(offset)
     .bind(limit)
-    .bind(patterns)
+    .bind(q.map(super::search::substring))
     .fetch_all(conn)
     .await?)
 }

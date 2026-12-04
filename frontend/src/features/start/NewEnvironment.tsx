@@ -1,16 +1,11 @@
 /** The same searchable host and template fields wherever work is placed. */
 import { useQuery } from '@tanstack/react-query';
-import { useStore } from 'zustand';
 import { type KeyboardEvent, useState } from 'react';
 import { isComposing } from '@/lib/shortcuts';
 import { useTranslation } from 'react-i18next';
 
 import { placesQuery } from '@/api/forks';
 import { templatesQuery } from '@/api/resources';
-import { client } from '@/api/client';
-import { poolQuery } from '@/api/pools';
-import { usePoolTargetChoices } from '@/features/resources/pools/targetChoices';
-import { HOST_POOL_PREFIX, hostChoiceTarget, hostPoolId, singleHostId } from '@/features/resources/pools/hostTarget';
 import { ResourceHint } from '@/features/resource-facts/ResourceFacts';
 import { hostUnavailable, templateUnavailable } from '@/features/resources/choiceAvailability';
 import { HostCapacityLine } from '@/features/start/PlaceCapacity';
@@ -21,7 +16,6 @@ import type { Host, Place, PlaceHost } from '@/generated/api-types';
 import { Button } from '@/ui/Button';
 import { Combobox, type ComboboxOption } from '@/ui/Combobox';
 import { ErrorAlert } from '@/ui/ErrorState';
-import { Input } from '@/ui/Input';
 
 import type { NewPlacement } from './choices';
 import { StartingFiles } from './StartingFiles';
@@ -30,16 +24,6 @@ const MOST_ROOM = '\u0000most-room';
 const DEFAULT_HOST = '\u0000default-host';
 const PLACE_TEMPLATE = '\u0000place-template';
 const isHost = (place: Place): place is PlaceHost => 'automatic' in place;
-
-/** Whether "Default host" comes to a host for this person when the place names none: the usable one with the most room.
- * A provider's new container holds its sign-in, so the server places it by itself only on a host of its owner's or one
- * nobody owns; another person's host takes it only when it is named. Hosts are their owners' unless shared, the bundled
- * host included, so this is false for anyone who may use none. */
-export function automaticHostWorks(hosts: readonly (PlaceHost | Host)[], kind: 'environment' | 'provider', me: string | null,
-  refusal: (host: Host) => string | null): boolean {
-  return hosts.some((entry) => 'automatic' in entry ? entry.usable
-    : refusal(entry) === null && (kind !== 'provider' || entry.owner === null || entry.owner.id === me));
-}
 
 export interface PlacementFieldsProps {
   hosts: readonly (PlaceHost | Host)[];
@@ -57,31 +41,20 @@ export function PlacementFields({ hosts, value, onChange, kind = 'environment', 
   const { t, i18n } = useTranslation();
   const templates = useQuery(templatesQuery(kind, null));
   const [hostQuery, setHostQuery] = useState('');
-  const [hostOpen, setHostOpen] = useState(false);
-  const reader = useStore(client.session, (state) => `${state.userId ?? ''}:${state.readerVersion ?? 0}`);
-  const me = useStore(client.session, (state) => state.userId);
-  const pools = usePoolTargetChoices('host', hostOpen, hostQuery);
   const [templateQuery, setTemplateQuery] = useState('');
   const host = value?.host_id;
-  const hostId = singleHostId(host), poolId = hostPoolId(host);
-  const selectedPool = useQuery({ ...poolQuery(poolId ?? '', reader), enabled: poolId !== undefined, retry: false });
-  const poolName = pools.rows.find((row) => row.id === poolId)?.name ?? selectedPool.data?.name;
   const template = value?.template_id ?? null;
   const hostOf = (entry: PlaceHost | Host) => 'automatic' in entry ? entry.host : entry;
-  const chosenHost = hostId === undefined ? undefined : hosts.find((entry) => hostOf(entry).id === hostId);
+  const chosenHost = typeof host === 'string' ? hosts.find((entry) => hostOf(entry).id === host) : undefined;
   const chosenName = chosenHost === undefined ? undefined : hostOf(chosenHost).name;
-  const [remembered, setRemembered] = useState<{ id: string; name: string; reader: string } | null>(null);
-  if (hostId !== undefined && chosenName !== undefined && (remembered?.id !== hostId || remembered.name !== chosenName || remembered.reader !== reader)) {
-    setRemembered({ id: hostId, name: chosenName, reader });
+  const [remembered, setRemembered] = useState<{ id: string; name: string } | null>(null);
+  if (typeof host === 'string' && chosenName !== undefined && (remembered?.id !== host || remembered.name !== chosenName)) {
+    setRemembered({ id: host, name: chosenName });
   }
   const automatic = hosts.find((entry): entry is PlaceHost => 'automatic' in entry && entry.automatic);
   const autoName = automatic === undefined ? t('start.where.hostAuto') : t('start.where.hostAutoNamed', { host: automatic.host.name });
-  const goneName = remembered !== null && remembered.id === hostId && remembered.reader === reader ? remembered.name : t('start.where.unavailable');
-  const poolLabel = poolName ?? t(selectedPool.isPending ? 'common.loading' : 'resourceGroups.selectionUnavailable');
-  const selectedValue = poolId === undefined ? hostId : `${HOST_POOL_PREFIX}${poolId}`;
+  const goneName = typeof host === 'string' ? remembered?.id === host ? remembered.name : t('start.where.unavailable') : '';
   const defaultHost = t('start.where.hostDefault');
-  const driver = (templates.data ?? []).find((row) => row.id === (template ?? defaultTemplate))?.driver;
-  const defaultWorks = automaticHostWorks(hosts, kind, me, (entry) => hostUnavailable(entry, t, kind, driver));
   const matches = (name: string, query: string) => name.normalize('NFKC').toLocaleLowerCase(i18n.language).includes(query.trim().normalize('NFKC').toLocaleLowerCase(i18n.language));
   const hostOptions: ComboboxOption<string>[] = [
     { value: DEFAULT_HOST, label: defaultHost, text: defaultHost },
@@ -90,6 +63,7 @@ export function PlacementFields({ hosts, value, onChange, kind = 'environment', 
       disabled: !hosts.some((entry) => 'automatic' in entry ? entry.usable : hostUnavailable(entry, t, kind) === null) }] : []),
     ...hosts.map((entry) => {
       if (!('automatic' in entry)) {
+        const driver = (templates.data ?? []).find((row) => row.id === (template ?? defaultTemplate))?.driver;
         const refusal = hostUnavailable(entry, t, kind, driver);
         return { value: entry.id, label: entry.name, text: entry.name, disabled: refusal ?? false,
           description: refusal ?? <ResourceHint subject={{ kind: 'host', host: entry }} /> };
@@ -99,7 +73,7 @@ export function PlacementFields({ hosts, value, onChange, kind = 'environment', 
         description: <HostCapacityLine host={entry} reason={notes.off ?? notes.warn ?? (entry.usable ? null : t('start.where.hostClosed'))} />,
         disabled: !entry.usable };
     }),
-    ...(hostId !== undefined && chosenHost === undefined ? [{ value: hostId, label: goneName, text: goneName, disabled: t('start.where.hostGone') }] : []),
+    ...(typeof host === 'string' && chosenHost === undefined ? [{ value: host, label: goneName, text: goneName, disabled: t('start.where.hostGone') }] : []),
   ];
   const inheritedName = (templates.data ?? []).find((entry) => entry.id === defaultTemplate)?.name;
   const defaultName = [t('start.where.templateDefault'), inheritedName].filter(Boolean).join(t('startFlow.separator'));
@@ -123,30 +97,26 @@ export function PlacementFields({ hosts, value, onChange, kind = 'environment', 
   return <div className="contents" onKeyDownCapture={keepSearchKey}>
     <div className="flex min-w-0 flex-wrap items-start gap-3">
       <Combobox<string> label={t('start.where.host')} fieldClassName="min-w-0 basis-(--field-narrow) flex-1" disabled={disabled}
-        query={hostQuery} onQueryChange={setHostQuery} displayValue={host === undefined ? defaultHost : host === null ? autoName : poolId !== undefined ? poolLabel : chosenName ?? goneName}
-        initialActiveValue={host === undefined ? DEFAULT_HOST : host === null ? MOST_ROOM : selectedValue} loading={pending}
-        groups={[{ id: 'hosts', label: '', options: hostOptions.filter((entry) => matches(entry.text, hostQuery)) },
-          { id: 'pools', label: t('screens.pools.title'), options: [...pools.options,
-            ...(poolId !== undefined && !pools.rows.some((row) => row.id === poolId) ? [{ value: `${HOST_POOL_PREFIX}${poolId}`, label: poolLabel, text: poolLabel, disabled: t('resourceGroups.selectionUnavailable') }] : [])].filter((entry) => matches(entry.text, hostQuery)) }]}
-        footer={pools.footer} empty={t('start.where.noMatches')} onOpenChange={(open) => { setHostOpen(open); if (!open) setHostQuery(''); }}
-        onSelect={(entry) => { const { host_id: _host, ...kept } = value ?? {}; onChange(entry.value === DEFAULT_HOST ? kept : { ...kept, host_id: entry.value === MOST_ROOM ? null : hostChoiceTarget(entry.value) }); setHostQuery(''); }} />
+        query={hostQuery} onQueryChange={setHostQuery} displayValue={host === undefined ? defaultHost : host === null ? autoName : chosenName ?? goneName}
+        initialActiveValue={host === undefined ? DEFAULT_HOST : host ?? MOST_ROOM} loading={pending}
+        groups={[{ id: 'hosts', label: '', options: hostOptions.filter((entry) => matches(entry.text, hostQuery)) }]}
+        empty={t('start.where.noMatches')} onOpenChange={(open) => { if (!open) setHostQuery(''); }}
+        onSelect={(entry) => { const { host_id: _host, ...kept } = value ?? {}; onChange(entry.value === DEFAULT_HOST ? kept : { ...kept, host_id: entry.value === MOST_ROOM ? null : entry.value }); setHostQuery(''); }} />
       <Combobox<string> label={t('start.where.template')} fieldClassName="min-w-0 basis-(--field-narrow) flex-1" disabled={disabled}
         query={templateQuery} onQueryChange={setTemplateQuery} displayValue={template === null ? defaultName : chosenTemplate?.text ?? templateName}
         initialActiveValue={template ?? PLACE_TEMPLATE} loading={templates.isPending}
         groups={[{ id: 'templates', label: '', options: templateOptions.filter((entry) => matches(entry.text, templateQuery)) }]}
         empty={t('start.where.noMatches')} onOpenChange={(open) => { if (!open) setTemplateQuery(''); }}
         onSelect={(entry) => {
-          const { template_id: _template, ...kept } = value ?? {};
+          const { template_id: _template, ...kept } = kind === 'provider' ? value ?? {} : {};
           onChange(entry.value === PLACE_TEMPLATE ? kept : { ...kept, template_id: entry.value });
           setTemplateQuery('');
         }} />
     </div>
-    {((hostId !== undefined && chosenHost === undefined && !pending && !failed) || (missingTemplate && templates.isSuccess)) && <span role="status" className="text-sm text-text-muted">{[
-      hostId !== undefined && chosenHost === undefined && !pending && !failed ? t('start.where.hostGone') : null,
+    {((typeof host === 'string' && chosenHost === undefined && !pending && !failed) || (missingTemplate && templates.isSuccess)) && <span role="status" className="text-sm text-text-muted">{[
+      typeof host === 'string' && chosenHost === undefined && !pending && !failed ? t('start.where.hostGone') : null,
       missingTemplate && templates.isSuccess ? t('start.where.templateGone') : null,
     ].filter((reason) => reason !== null).join(' · ')}</span>}
-    {host === undefined && !pending && !failed && !defaultWorks && <span role="status" className="text-sm text-warning-text" data-default-host="none">
-      {t(kind === 'provider' ? 'start.where.hostDefaultNoneProvider' : 'start.where.hostDefaultNone')}</span>}
     {failed !== undefined && failed !== null && <ErrorAlert error={failed} action={onRetry === undefined ? undefined : <Button size="sm" onClick={onRetry}>{t('common.tryAgain')}</Button>} />}
     {templates.isError && <ErrorAlert error={templates.error} action={<Button size="sm" onClick={() => void templates.refetch()}>{t('common.tryAgain')}</Button>} />}
   </div>;
@@ -168,8 +138,6 @@ export function NewEnvironmentForm({ place, hosts, value, onChange, disabled = f
   const reread = useQuery({ ...placesQuery(place.id, template), enabled: !assessed && template !== null });
   const offered = assessed || template === null ? hosts : (reread.data ?? []).filter(isHost);
   return <div className="flex min-w-0 flex-col gap-3" data-new-environment>
-    <Input label={t('start.where.environmentName')} optional placeholder={t('start.where.environmentNameDefault')} value={value?.name ?? ''} disabled={disabled}
-      onChange={(event) => onChange({ ...value, name: event.target.value })} />
     <PlacementFields hosts={offered} value={value} disabled={disabled} pending={!assessed && template !== null && reread.isPending}
       failed={!assessed && template !== null ? reread.error : null} onRetry={() => void reread.refetch()}
       onChange={(placement) => { const { host_id: _host, template_id: _template, ...kept } = value ?? {}; onChange({ ...kept, ...placement }); }} />

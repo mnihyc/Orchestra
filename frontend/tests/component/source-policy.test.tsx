@@ -3,7 +3,6 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { waitingWords } from '@/features/timeline/waiting';
 import { SourcePreparation } from '@/features/source/Preparation';
 import { RepositoryChoice } from '@/features/source/RepositoryChoice';
 import type { Job, Thread } from '@/generated/api-types';
@@ -101,23 +100,4 @@ it.each(['en', 'zh-CN'] as const)('opens the source job on demand and shows its 
   } finally {
     await setLocale(previous);
   }
-});
-
-it('names the stalled remote and measured idle allowance beside Retry', () => {
-  const thread = {
-    id: 'silent-source', directory: 'checkout', state: 'blocked', blocked: { reason: 'source_failed' },
-    environment: { id: 'environment', name: 'Workspace' }, environment_permissions: ['environment.manage'],
-    source: { kind: 'repository', directory: 'checkout', repository_url: 'https://origin.example/team/repo.git',
-      branch: null, head: null, state: 'failed', reason: 'clone_stalled', job: { id: 'attempt', state: 'failed',
-        percent: 5, phase: 'apply', clone: { bytes: 80, objects: 2, idle_seconds: 17 } } },
-  } as unknown as Thread;
-  show(<SourcePreparation thread={thread} />);
-  expect(screen.getByText(/origin\.example.*17 seconds/)).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
-});
-
-it('shows the bytes and objects received before the thread has a turn', () => {
-  const thread = { state: 'starting', starting_step: 'source', starting_work: null, lock: null,
-    source: { state: 'preparing', job: { clone: { bytes: 1536, objects: 3, idle_seconds: 30 } } } } as unknown as Thread;
-  expect(waitingWords(thread, i18n.getFixedT('en'))).toBe('Cloning the repository · 1.5 KiB received · 3 objects');
 });

@@ -75,11 +75,10 @@ fn native_search_results_text_and_reported_grounding_counts_survive_fragmented_s
         json!({"event_type":"interaction.created","interaction":{"id":"native-request","model":"gemini-test","status":"in_progress"}}),
         json!({"event_type":"step.start","index":0,"step":{"type":"google_search_call","id":"search","arguments":{"queries":["example"]}}}),
         json!({"event_type":"step.stop","index":0}),
-        json!({"event_type":"step.start","index":1,"step":{"type":"google_search_result","call_id":"search","signature":"native-signature","result":[{"search_suggestions":"Suggestions"}]}}),
+        json!({"event_type":"step.start","index":1,"step":{"type":"google_search_result","call_id":"search","signature":"native-signature","result":[{"url":"https://example.invalid/source","title":"Source","snippet":"A useful result"}]}}),
         json!({"event_type":"step.stop","index":1}),
         json!({"event_type":"step.start","index":2,"step":{"type":"model_output","content":[]}}),
         json!({"event_type":"step.delta","index":2,"delta":{"type":"text","text":"An answer 🙂"}}),
-        json!({"event_type":"step.delta","index":2,"delta":{"type":"text_annotation_delta","annotations":[{"type":"url_citation","url":"https://example.invalid/source","title":"Source","start_index":0,"end_index":2}]}}),
         json!({"event_type":"step.stop","index":2,"usage":{"total_input_tokens":7,"total_cached_tokens":2,"total_output_tokens":23,"total_thought_tokens":49,"grounding_tool_count":[{"type":"google_search","count":2}]}}),
         json!({"event_type":"interaction.completed","interaction":{"id":"native-request","model":"gemini-test","status":"completed"}}),
     ]);
@@ -100,7 +99,7 @@ fn native_search_results_text_and_reported_grounding_counts_survive_fragmented_s
         "native-signature"
     );
     assert_eq!(
-        answer.native_result["response"]["steps"][2]["content"][0]["annotations"][0]["url"],
+        answer.native_result["response"]["steps"][1]["result"][0]["url"],
         "https://example.invalid/source"
     );
     let usage = meter.usage().unwrap();
@@ -261,103 +260,4 @@ fn streamed_thoughts_keep_their_native_type_summary_and_signature_on_the_next_re
         assert_eq!(request["input"][0], expected);
         assert_eq!(request["store"], false);
     }
-}
-
-// Examples from Google's Interactions streaming and grounding guides. These are
-// transcribed public wire shapes, not recordings of a customer's account.
-#[test]
-fn a_streamed_function_call_replays_object_arguments_and_its_native_id() {
-    let frames = stream(&[
-        json!({"event_type":"step.start","index":0,"step":{"type":"function_call","id":"f1","name":"get_weather","arguments":{}}}),
-        json!({"event_type":"step.delta","index":0,"delta":{"type":"arguments_delta","arguments":"{\"location\":"}}),
-        json!({"event_type":"step.delta","index":0,"delta":{"type":"arguments_delta","arguments":"\"Paris\"}"}}),
-        json!({"event_type":"step.stop","index":0}),
-        json!({"event_type":"interaction.completed","interaction":{"id":"i1","status":"requires_action"}}),
-    ]);
-    let mut stream = GoogleInteractions.generation_stream().unwrap();
-    for chunk in frames.chunks(3) {
-        stream.push(chunk).unwrap();
-    }
-    let answer = stream.finish().unwrap();
-    assert_eq!(answer.stop, GenerationStop::Tools);
-    let input = GenerationInput {
-        system: String::new(),
-        messages: vec![
-            answer.message,
-            GenerationMessage {
-                role: GenerationRole::User,
-                content: vec![GenerationPart::ToolResult {
-                    call_id: "f1".into(),
-                    content: "Sunny".into(),
-                    is_error: false,
-                    witness: None,
-                }],
-                continuation: vec![],
-            },
-        ],
-        tools: vec![],
-        max_output_tokens: 64,
-    };
-    let (_, _, body) = GoogleInteractions
-        .generation_request("gemini-4-hydrogen", &input, false)
-        .unwrap();
-    let body: Json = serde_json::from_slice(&body).unwrap();
-    assert_eq!(body["input"][0]["arguments"], json!({"location":"Paris"}));
-    assert_eq!(body["input"][1]["call_id"], "f1");
-    assert_eq!(body["store"], false);
-}
-
-#[test]
-fn a_streamed_citation_stays_with_its_text_and_a_leased_model_has_a_google_resource_name() {
-    let annotation = json!({"type":"url_citation","url":"https://example.org/score","title":"Match report","start_index":0,"end_index":5});
-    let bytes = stream(&[
-        json!({"event_type":"step.start","index":0,"step":{"type":"model_output","content":[]}}),
-        json!({"event_type":"step.delta","index":0,"delta":{"type":"text","text":"Spain"}}),
-        json!({"event_type":"step.delta","index":0,"delta":{"type":"text_annotation_delta","annotations":[annotation]}}),
-        json!({"event_type":"step.stop","index":0}),
-        json!({"event_type":"interaction.completed","interaction":{"status":"completed"}}),
-    ]);
-    let mut reader = GoogleInteractions.generation_stream().unwrap();
-    reader.push(&bytes).unwrap();
-    let result = reader.finish().unwrap();
-    assert_eq!(
-        result.message.continuation[0]["content"][0]["annotations"][0],
-        annotation
-    );
-    let interfaces = orch_provider_contract::capabilities::protocol_interfaces().unwrap();
-    let binding = &interfaces["google-interactions"].native_tools["web_search"];
-    let sources = orch_provider_contract::capabilities::project_result(
-        binding,
-        &json!({"query":"score"}),
-        &result.native_result["response"],
-        2,
-    )
-    .unwrap();
-    assert_eq!(sources[0]["url"], annotation["url"]);
-    let response = GoogleInteractions.models_response(&["gemini-4-neon".into()]);
-    assert_eq!(
-        GoogleInteractions.parse_models(response.body())[0].model_name,
-        "gemini-4-neon"
-    );
-}
-
-#[test]
-fn the_ledger_keeps_googles_reported_total_including_other_internal_tokens() {
-    let mut meter = GoogleInteractions.usage_observer();
-    let response = json!({"id":"example","status":"completed","usage":{
-        "total_input_tokens":7,"total_output_tokens":3,"total_thought_tokens":2,
-        "total_tool_use_tokens":4,"total_tokens":16
-    }});
-    meter.observe(response.to_string().as_bytes());
-    meter.finish(true);
-    let tokens = meter.usage().unwrap().tokens;
-    assert_eq!(tokens.total_tokens, 16);
-    assert_eq!(
-        (
-            tokens.input_tokens,
-            tokens.output_tokens,
-            tokens.reasoning_tokens
-        ),
-        (7, 5, 2)
-    );
 }

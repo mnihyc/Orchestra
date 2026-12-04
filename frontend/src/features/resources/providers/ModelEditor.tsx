@@ -523,8 +523,8 @@ export function AddModelDialog({ provider, onClose }: { provider: Provider; onCl
           submit();
         }}
       >
-        <Input label={t('providers.models.displayName')} optional hint={t('providers.models.displayHint')} placeholder={routing.trim() === '' ? t('models.editor.none') : routing.trim()} error={refused.faults.display} value={display} disabled={add.isPending} onChange={(event) => setDisplay(event.target.value)} autoComplete="off" />
         <Input label={t('providers.models.routingName')} hint={t('providers.models.routingHint')} mono value={routing} error={routingFault} disabled={add.isPending} onChange={(event) => setRouting(event.target.value)} autoComplete="off" />
+        <Input label={t('providers.models.displayName')} optional hint={t('providers.models.displayHint')} placeholder={routing.trim() === '' ? t('models.editor.none') : routing.trim()} error={refused.faults.display} value={display} disabled={add.isPending} onChange={(event) => setDisplay(event.target.value)} autoComplete="off" />
         {defaults.error !== null && <ErrorState compact error={defaults.error} onRetry={() => void defaults.refetch()} retrying={defaults.isFetching} />}
         <EntryFields
           base={base}

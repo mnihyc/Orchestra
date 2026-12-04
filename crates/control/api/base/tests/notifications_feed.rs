@@ -139,7 +139,6 @@ async fn an_approval_that_waits_for_the_person_is_counted_in_the_second_counter(
                         style: OptionStyle::Allow,
                         scope: Some(OptionScope::Once),
                         rule: None,
-                        note: false,
                     },
                     ApprovalOption {
                         id: "deny".to_owned(),
@@ -147,7 +146,6 @@ async fn an_approval_that_waits_for_the_person_is_counted_in_the_second_counter(
                         style: OptionStyle::Deny,
                         scope: None,
                         rule: None,
-                        note: false,
                     },
                 ],
             },

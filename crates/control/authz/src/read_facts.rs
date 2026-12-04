@@ -37,10 +37,7 @@ pub async fn scope<'a, T>(
         rows: Store::default(),
         loaded: HashSet::new(),
     };
-    orch_db::pool::reading_facts(tx, move |conn| {
-        CURRENT.scope(RefCell::new(facts), read(conn))
-    })
-    .await
+    orch_db::pool::reading_facts(CURRENT.scope(RefCell::new(facts), read(tx))).await
 }
 
 fn connection(conn: &Conn) -> usize {

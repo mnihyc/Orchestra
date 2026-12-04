@@ -6,10 +6,6 @@ import { ApiError, client } from '@/api/client';
 import { refreshResourceSummary, resourceSummaryQuery, summaryReaderKey, type ResourceSummaryRange, type ResourceSummaryTarget } from '@/api/summaries';
 import { openAskWithDraft } from '@/features/ask/open';
 import { ArticleGuideLink } from '@/features/help/ArticleGuideLink';
-import { ResourceDetails } from '@/features/resources/DetailSections';
-import { programBackend } from '@/features/settings/capabilityBackendValue';
-import { CapabilityHelper } from '@/features/timeline/tools/CapabilityHelper';
-import { CapabilityPlan } from '@/features/timeline/tools/CapabilityPlan';
 import { useActKey } from '@/lib/forms';
 import { Button } from '@/ui/Button';
 import { ErrorAlert } from '@/ui/ErrorState';
@@ -29,14 +25,12 @@ export interface ResourceSummaryProps {
   enabled?: boolean;
   onConfigure?: () => void;
   className?: string;
-  /** Shown as one closed row while it has nothing yet (a place's page). */
-  foldWhenEmpty?: boolean;
 }
 export function ResourceSummary(props: ResourceSummaryProps) {
   const reader = useStore(client.session, summaryReaderKey);
   return <CurrentSummary key={JSON.stringify([reader, props.target.kind, props.target.id, props.range?.after ?? null, props.range?.through ?? null])} {...props} reader={reader} />;
 }
-function CurrentSummary({ target, reference, range, enabled = true, onConfigure, className, foldWhenEmpty = false, reader }: ResourceSummaryProps & { reader: string }) {
+function CurrentSummary({ target, reference, range, enabled = true, onConfigure, className, reader }: ResourceSummaryProps & { reader: string }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? 'en';
   const cache = useQueryClient();
@@ -45,9 +39,7 @@ function CurrentSummary({ target, reference, range, enabled = true, onConfigure,
   const query = useQuery({ ...options, enabled });
   if (!enabled) return null;
   if (query.isError) return <ErrorAlert error={query.error} action={<Button size="sm" onClick={() => void query.refetch()}>{t('common.tryAgain')}</Button>} />;
-  // A summary is written beside its page (on a place, it comes with the place's chat opening): the page's content is
-  // shown without waiting for it.
-  if (query.data === undefined) return <div data-after-content><SkeletonRows rows={foldWhenEmpty ? 1 : 2} /></div>;
+  if (query.data === undefined) return <SkeletonRows rows={2} />;
   const reply = query.data;
   const manualReason = reply.manual_problem === 'cap_reached' ? t('summaryBox.manualCap')
     : reply.manual_problem === 'no_model' ? t('summaryBox.manualModel') : undefined;
@@ -68,10 +60,6 @@ function CurrentSummary({ target, reference, range, enabled = true, onConfigure,
     const rate = rates[key];
     return rate?.currency === 'credits' && rate.unit === 'million_tokens' ? [{ key, label, amount: rate.amount }] : [];
   });
-  const program = reply.program;
-  const retained = program !== undefined && program !== null;
-  const native = retained || programBackend({route:reply.route?.route_view?.id});
-  const subscription = retained ? program.provider?.id : native ? reply.route?.provider?.id : undefined;
   const proposal = reply.inspecting ? null : reply.refresh_proposal;
   const lastAttempt = reply.last_attempt;
   const groups: FactGroup[] = [
@@ -100,7 +88,7 @@ function CurrentSummary({ target, reference, range, enabled = true, onConfigure,
       { key: 'usage', label: t('summaryFacts.recordedUsage'), value: usageWords(lastAttempt.captured_usage, t, locale) },
       { key: 'at', label: t('summaryFacts.lastAttempt'), value: <RelativeTime at={lastAttempt.at} /> },
     ] }]),
-    ...(native ? [] : [{ key: 'rates', title: t('summaryBox.baseRates'), facts: readableRates.map((rate) => ({ key: rate.key, label: rate.label, value: t('summaryBox.perMillion', { amount: rate.amount }) })) }]),
+    { key: 'rates', title: t('summaryBox.baseRates'), facts: readableRates.map((rate) => ({ key: rate.key, label: rate.label, value: t('summaryBox.perMillion', { amount: rate.amount }) })) },
   ];
   const fragment = lastAttempt?.outcome === 'discarded' ? t('summaryFacts.resultDiscarded') : conformanceFragment(reply.result_facts, t);
   const detailsLabel = t(summaryActionKey(target.kind, 'details'));
@@ -112,13 +100,10 @@ function CurrentSummary({ target, reference, range, enabled = true, onConfigure,
         <ArticleGuideLink article="summaries" title={t('summaryBox.title')} />
       </div>}>
       {reply.input !== null && <p className="text-sm text-text-muted" data-summary-input-facts>{t('summaryBox.inputFacts', { included: reply.input.included_items, shortened: reply.input.shortened_items, omitted: reply.input.omitted_items })}</p>}
-      {program?.helper_id !== undefined && program.helper_id !== null ? <CapabilityHelper result={{helper:{thread_id:program.helper_id,actor:program.actor,provider_id:subscription}}} />
-        : subscription !== undefined && <ResourceDetails label={t('timeline.capabilitySubscription')}>{()=> <CapabilityPlan providerId={subscription} />}</ResourceDetails>}
-      {native && subscription === undefined && <StateLine compact title={t('providerPlan.roomHidden')} />}
-      {!native && readableRates.length === 0 && <div className="flex min-w-0 flex-col gap-2"><p className="text-sm font-medium text-text">{t('summaryBox.baseRates')}</p><StateLine compact title={t('summaryBox.noRates')} /></div>}
+      {readableRates.length === 0 && <div className="flex min-w-0 flex-col gap-2"><p className="text-sm font-medium text-text">{t('summaryBox.baseRates')}</p><StateLine compact title={t('summaryBox.noRates')} /></div>}
     </FactDisclosure>
   </>;
-  return <SummaryBox readerKey={reader} target={{ kind: target.kind, reference }} className={className} foldWhenEmpty={foldWhenEmpty}
+  return <SummaryBox readerKey={reader} target={{ kind: target.kind, reference }} className={className}
     summary={{ revision: JSON.stringify(reply), state: reply.state, text: reply.text, producer: summaryProducer(reply.producer, t('summaryBox.model')), updated_at: reply.updated_at, wait: reply.wait,
       ...(reply.problem === null ? {} : { error: new ApiError(reply.problem, null) }) }}
     onRefresh={refresh} refreshBlockedReason={reply.inspecting ? t('summaryBox.inspection') : manualReason}

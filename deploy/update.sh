@@ -13,7 +13,7 @@
 #   ./update.sh dumps remove <name> [--yes]
 #   ./update.sh uninstall [--purge] [--no-backup] [--plan|--yes]
 #
-# Readiness checks the committed public address from this host as well as the
+# Readiness checks the operator's public_url from this host as well as the
 # services inside the stack. ORCH_READY_URL may select the reachable edge URL
 # when this host uses a different route to the same deployment. `doctor` runs
 # the same two checks once, at any time, and prints every line of both with the
@@ -90,11 +90,7 @@ say() { printf '%s\n' "$*"; }
 # A count with its noun in the right number: 1 environment, 2 environments.
 noun() { if [ "$1" = 1 ]; then printf '%s %s' "$1" "$2"; else printf '%s %ss' "$1" "$2"; fi; }
 note() { printf 'update.sh: %s\n' "$*" >&2; }
-die() {
-  printf 'update.sh: %s\n' "$*" >&2
-  if [[ "${ORCH_UPDATE_JOB:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then update_job_exit; fi
-  exit 1
-}
+die() { printf 'update.sh: %s\n' "$*" >&2; exit 1; }
 stamp() { date -u +%Y%m%dT%H%M%SZ; }
 
 need() { command -v "$1" > /dev/null 2>&1 || die "$1 is needed and is not installed"; }
@@ -554,30 +550,6 @@ link_set() {
   mv -T "$path.new" "$path"
 }
 
-# A bundled-node job records only its fixed phases beside that node's state. It never
-# publishes native output, configuration or credentials. The shell path has no job.
-update_job_state() {
-  [ -n "${ORCH_UPDATE_JOB:-}" ] || return 0
-  [[ "$ORCH_UPDATE_JOB" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || die "the update job identity is invalid"
-  local directory="runtime/node/server-updates/$ORCH_UPDATE_JOB" stage="$1" reason="${2:-}"
-  mkdir -p "$directory"
-  { printf 'stage=%s\nreason=%s\nfrom=%s\nto=%s\n' "$stage" "$reason" "${J[from_tag]:-${SERVER_UPDATE_FROM:-}}" "${J[to_tag]:-${SERVER_UPDATE_TARGET:-}}"; } > "$directory/status.new"
-  chmod 640 "$directory/status.new"
-  if [ "$(id -u)" = 0 ]; then chown "$(stat -c '%u:%g' runtime/node)" "$directory" "$directory/status.new"; fi
-  sync "$directory/status.new"
-  mv -T "$directory/status.new" "$directory/status"
-  sync "$directory"
-}
-
-update_job_exit() {
-  [ -n "${ORCH_UPDATE_JOB:-}" ] || return 0
-  local status="runtime/node/server-updates/$ORCH_UPDATE_JOB/status" stage
-  stage="$(sed -n 's/^stage=//p' "$status" 2> /dev/null || true)"
-  case "$stage" in updated | rolled_back | failed) return 0 ;; esac
-  if [ -f "$JOURNAL" ]; then update_job_state recovering recovery_required
-  else update_job_state failed update_failed; fi
-}
-
 # --- The journal -----------------------------------------------------------------------
 
 declare -A J=()
@@ -602,14 +574,6 @@ journal_load() {
 jset() {
   J["$1"]="${*:2}"
   journal_save
-  if [ "$1" = step ]; then
-    case "${*:2}" in
-      begin | staged) update_job_state applying ;;
-      stopping | dumping | activating | starting) update_job_state "${*:2}" ;;
-      verifying) update_job_state checking ;;
-      restoring | restarting | restoring_entered) update_job_state rolling_back health_check_failed ;;
-    esac
-  fi
   # For the smoke scenarios: stop dead right after a step has been recorded and
   # before it is taken, as a power cut would. Never set in a deployment.
   if [ "$1" = step ] && [ "${ORCH_UPDATE_CRASH_AT:-}" = "${*:2}" ]; then kill -KILL "$$"; fi
@@ -880,7 +844,7 @@ plan_files() {
     [ "$FS_MINIMUM" = "$minimum" ] || die "version.json asks for deployment files of generation $minimum and the bundle says $FS_MINIMUM"
     FILES_MAIN="main"
     [ -n "${FS_MEMBERS[main]:-}" ] || die "FILE_SETS names no set called main"
-    while IFS= read -r member; do followed+=("$member"); done < <(cd "$FILES_STAGE/deploy" && find . -type f ! -path './config/*' | sed 's|^\./||' | LC_ALL=C sort)
+    while IFS= read -r member; do followed+=("$member"); done < <(cd "$FILES_STAGE/deploy" && find . -type f ! -path ./FILE_SETS ! -path './config/*' | sed 's|^\./||' | LC_ALL=C sort)
     for member in ${FS_MEMBERS[main]}; do
       [ -f "$FILES_STAGE/deploy/$member" ] || die "FILE_SETS names $member, which the bundle does not hold"
     done
@@ -1104,25 +1068,13 @@ database_start() {
   compose up -d --quiet-pull --wait postgres > /dev/null || die "the database did not become healthy; docker compose logs postgres"
 }
 
-# Build the service checks for both the one-shot doctor and the install readiness loop.
-inner_doctor_command() {
-  local version="${1:-}" skip=() services
-  # The list is read whole before it is searched: grep -q leaves at its first match, and the writer of a pipe it
-  # leaves is killed, which under pipefail made the node look absent now and then.
-  services="$(compose config --services 2> /dev/null)" || services=""
-  grep -qx node <<< "$services" || skip=(--skip node)
-  INNER_DOCTOR=(compose exec -T api /opt/orchctl/orchctl doctor)
-  [ -z "$version" ] || INNER_DOCTOR+=(--expect-version "$version")
-  [ "${#skip[@]}" -eq 0 ] || INNER_DOCTOR+=("${skip[@]}")
-}
-
-edge_doctor_command() {
-  EDGE_DOCTOR=(runtime/cli/current/orchctl doctor --url "$1"
-    --config config/orch.toml --secrets-dir config/secrets
-    --only "edge-page,edge-api,edge-link")
-}
-
+# doctor_commands [VERSION]: the two checks the readiness of the stack is judged by, built once for the wait of an
+# update and for `doctor`. INNER_DOCTOR is orchctl doctor in the API's container (it expects the release VERSION when
+# one is given, and leaves the node out where the Compose file has none); EDGE_DOCTOR is the edge check from this host,
+# against EDGE_URL, which EDGE_SOURCE says the address of came from: ORCH_READY_URL (set in the environment or in
+# .env) or [system] public_url in config/orch.toml. Fails, with the reason, when no address is known.
 doctor_commands() {
+  local version="${1:-}" skip=() services
   if [ -n "${ORCH_READY_URL:-}" ]; then
     EDGE_URL="$ORCH_READY_URL"; EDGE_SOURCE="ORCH_READY_URL in the environment"
   elif [ -n "$(env_get ORCH_READY_URL)" ]; then
@@ -1135,36 +1087,33 @@ doctor_commands() {
     note "readiness needs [system] public_url or ORCH_READY_URL for the operator's web edge"
     return 1
   fi
-  inner_doctor_command
-  edge_doctor_command "$EDGE_URL"
+  # The list is read whole before it is searched: grep -q leaves at its first match, and the writer of a pipe it
+  # leaves is killed, which under pipefail made the node look absent now and then.
+  services="$(compose config --services 2> /dev/null)" || services=""
+  grep -qx node <<< "$services" || skip=(--skip node)
+  INNER_DOCTOR=(compose exec -T api /opt/orchctl/orchctl doctor)
+  [ -z "$version" ] || INNER_DOCTOR+=(--expect-version "$version")
+  [ "${#skip[@]}" -eq 0 ] || INNER_DOCTOR+=("${skip[@]}")
+  EDGE_DOCTOR=(runtime/cli/current/orchctl doctor --url "$EDGE_URL"
+    --config config/orch.toml --secrets-dir config/secrets
+    --only "edge-page,edge-api,edge-link")
 }
 
 # wait_ready TAG: the services and the operator's web edge serve the release.
 wait_ready() {
-  local version="${1#v}" deadline=$((SECONDS + READY_TIMEOUT)) next=$((SECONDS + 15)) output edge_output edge_url operator_edge fails
-  operator_edge="${ORCH_READY_URL:-$(env_get ORCH_READY_URL)}"
-  inner_doctor_command "$version"
-  INNER_DOCTOR+=(--skip edge)
+  local version="${1#v}" deadline=$((SECONDS + READY_TIMEOUT)) next=$((SECONDS + 15)) output edge_output fails
+  doctor_commands "$version" || return 1
+  local edge_url="$EDGE_URL"
   while :; do
     if output="$("${INNER_DOCTOR[@]}" 2>&1)"; then
-      edge_url="$operator_edge"
-      if [ -z "$edge_url" ]; then
-        # Read again for every attempt: a file edit is only a seed, and publication can change while readiness waits.
-        edge_url="$(compose exec -T api /opt/orchctl/orchctl public-address get 2>/dev/null)" || edge_url=
-      fi
-      if [ -z "$edge_url" ]; then
-        edge_output='FAIL  ready-url        the committed public address could not be read through the local database'
-      else
-        edge_doctor_command "$edge_url"
-        if edge_output="$("${EDGE_DOCTOR[@]}" 2>&1)"; then
-          # The edge doctor reports the API version it actually reached. It may
-          # reach a stale upstream even while the internal API runs this release.
-          if printf '%s\n' "$edge_output" | grep -Fq "release $version (build "; then
-            printf '%s\n%s\n' "$output" "$edge_output"
-            return 0
-          fi
-          edge_output+=$'\n'"FAIL  edge-version     $edge_url did not serve release $version"
+      if edge_output="$("${EDGE_DOCTOR[@]}" 2>&1)"; then
+        # The edge doctor reports the API version it actually reached. It may
+        # reach a stale upstream even while the internal API runs this release.
+        if printf '%s\n' "$edge_output" | grep -Fq "release $version (build "; then
+          printf '%s\n%s\n' "$output" "$edge_output"
+          return 0
         fi
+        edge_output+=$'\n'"FAIL  edge-version     $edge_url did not serve release $version"
       fi
       output+=$'\n'"$edge_output"
     fi
@@ -1464,15 +1413,11 @@ transact() {
   jset step verifying
   if wait_ready "$to"; then
     finish_transaction
-    update_job_state updated
     return 0
   fi
-  update_job_state rolling_back health_check_failed
   if undo_with_database; then
-    update_job_state rolled_back health_check_failed
     die "release $to did not become ready; $from is running again as it was"
   fi
-  update_job_state failed recovery_required
   die "release $to did not become ready, and $from could not be brought back either"
 }
 
@@ -1482,16 +1427,13 @@ cmd_update() {
   local selector=$1 kind
   require_installed
   WANT_BUNDLE=1
-  update_job_state fetching
   fetch_release "$selector"
-  update_job_state verifying
   if [ "$TAG" = "$(state_get current_tag)" ]; then
     files_notice
     say "release $TAG is installed already; nothing to do"
     return 0
   fi
   say "installing release $TAG over $(state_get current_tag)"
-  update_job_state applying
   for kind in $PAYLOADS; do unpack "$kind"; NEW_RELEASE[$kind]="$UNPACKED"; done
   # What becomes of the deployment files is decided now, before anything is stopped.
   plan_files
@@ -1671,7 +1613,6 @@ begin_transaction() {
   local kind
   J=()
   J[id]="$(stamp)-$$"; J[kind]="$1"; J[from_tag]="$2"; J[to_tag]="$3"
-  if [ -n "${ORCH_UPDATE_JOB:-}" ]; then J[job]="$ORCH_UPDATE_JOB"; fi
   for kind in $PAYLOADS; do
     J[${kind}_current_before]="$(link_get "$kind" current)"
     J[${kind}_previous_before]="$(link_get "$kind" previous)"
@@ -1717,9 +1658,7 @@ cmd_first_start() {
   files_record_first_start
   publish_storage_metadata
   fingerprint="$(authority_fingerprint)"
-  url="$(compose exec -T api /opt/orchctl/orchctl public-address get 2>/dev/null)" || url=
-  local browser_line="The committed browser address could not be read; the stack is ready."
-  if [ -n "$url" ]; then browser_line="Open $url and make the first administrator at /setup."; fi
+  url="$(sed -n 's/^public_url[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' config/orch.toml | head -n 1)"
   bind="$(env_get ORCH_FRONTEND_BIND)"; bind="${bind:-127.0.0.1:5180}"
   cat << EOF
 
@@ -1727,8 +1666,8 @@ Orch $TAG is running.
 
   Authority fingerprint (SHA-256): $fingerprint
     A machine that enrolls shows this; compare it before trusting the system.
-  $browser_line
-  The stack's own web edge listens on http://$bind.
+  Open $url (the stack's own web edge listens on http://$bind),
+  and make the first administrator at /setup.
   Back up config/ (it holds the secrets) off this host now; losing config/secrets/orch_master_key or
   orch_ca_key.pem cannot be undone.
 EOF
@@ -1865,7 +1804,6 @@ cmd_uninstall() {
 }
 
 usage() {
-  sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   case "${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}" in
     zh*)
       say './update.sh uninstall [--purge] [--no-backup] [--plan|--yes]'
@@ -1883,23 +1821,12 @@ usage() {
       say './update.sh dumps remove <name> removes a verified dump, manifest and paired blob copy.'
       ;;
   esac
+  sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 # --- Main --------------------------------------------------------------------------------------
 
 main() {
-  if [ -n "${ORCH_UPDATE_JOB:-}" ]; then
-    [[ "$ORCH_UPDATE_JOB" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || die "the update job identity is invalid"
-    local final_stage final_file="runtime/node/server-updates/$ORCH_UPDATE_JOB/status"
-    final_stage="$(sed -n 's/^stage=//p' "$final_file" 2> /dev/null || true)"
-    case "$final_stage" in
-      updated | rolled_back | failed)
-        : > "runtime/node/server-updates/$ORCH_UPDATE_JOB/parked"
-        # The completed process already ran its ordinary cleanup. The node may now remove its helper.
-        sleep infinity
-        return ;;
-    esac
-  fi
   local command="${1:-help}" selector="" argument
   shift || true
   if [ "$command" = dumps ]; then
@@ -1951,7 +1878,7 @@ main() {
   flock -n 8 || die "another update.sh is running here"
 
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/orch-update.XXXXXX")"
-  trap 'update_job_exit; rm -rf -- "$WORK"' EXIT
+  trap 'rm -rf -- "$WORK"' EXIT
   declare -gA NEW_RELEASE=()
   TOOLBOX_IMAGE="$(image_of nginx)"; RUNTIME_IMAGE="$(image_of debian)"
   if [ -z "$TOOLBOX_IMAGE" ] || [ -z "$RUNTIME_IMAGE" ]; then die "compose.yml names no nginx or debian image"; fi
@@ -1962,26 +1889,6 @@ main() {
       || die "the configured release source could not be read"
   fi
   export ORCH_RELEASE_URL="$RELEASE_URL"
-
-  if [ -n "${ORCH_UPDATE_JOB:-}" ]; then
-    [[ "$ORCH_UPDATE_JOB" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || die "the update job identity is invalid"
-    case "$command" in v[0-9]*) ;; *) die "a bundled update selects one exact release" ;; esac
-    SERVER_UPDATE_TARGET="$command"; SERVER_UPDATE_FROM="$(state_get current_tag)"
-    local recorded_stage
-    recorded_stage="$(sed -n 's/^stage=//p' "runtime/node/server-updates/$ORCH_UPDATE_JOB/status" 2> /dev/null || true)"
-    case "$recorded_stage" in updated | rolled_back | failed) return ;; esac
-    if [ -f "$JOURNAL" ]; then
-      journal_load || die "the interrupted update journal could not be read"
-      [ "${J[job]:-}" = "$ORCH_UPDATE_JOB" ] && [ "${J[to_tag]:-}" = "$command" ] || die "the unfinished update belongs to another operation; run ./update.sh recover"
-      SERVER_UPDATE_FROM="${J[from_tag]}"
-      update_job_state recovering recovery_required
-      cmd_recover
-      if [ "$(state_get current_tag)" = "$command" ]; then update_job_state updated
-      else update_job_state rolled_back health_check_failed; fi
-      return
-    fi
-    update_job_state queued
-  fi
 
   case "$command" in
     first-start) cmd_first_start "$selector" ;;
@@ -1997,11 +1904,6 @@ main() {
     uninstall) [ -z "$selector" ] || die "uninstall takes no release"; cmd_uninstall ;;
     *) die "unknown command $command (./update.sh help)" ;;
   esac
-  if [ -n "${ORCH_UPDATE_JOB:-}" ]; then
-    update_job_state updated
-    # Exit normally so the existing temporary-file cleanup runs. Docker restarts
-    # the helper into the completed-state wait above until the node removes it.
-  fi
 }
 
 [ "${BASH_SOURCE[0]}" != "$0" ] || { main "$@"; exit "$?"; }

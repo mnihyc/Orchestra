@@ -426,7 +426,7 @@ it('marks the first-message Plan default from compact composer facts without a s
   native = { ...native, state: 'idle', current_turn_id: null, usage: null, binding: { ...native.binding, plan_mode: true } };
   threadWriter.reset(native.id, { thread: native, turns: [] }, false);
   parameters.composer = { default_delivery: 'queue', paste_inline_context_share: 25, plan_first: true, owner_reads: false,
-    auto_unavailable: false, approval_default: false, sandbox_mode: null, sandbox_default: false };
+    approval_default: false, sandbox_mode: null, sandbox_default: false };
   show(<Composer thread={native} />);
   const plan = () => screen.getByRole('button', { name: i18n.t('composer.plan.label') });
   await waitFor(() => expect(plan()).toHaveAttribute('aria-pressed', 'true'));

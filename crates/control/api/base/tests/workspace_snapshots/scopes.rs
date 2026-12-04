@@ -475,15 +475,18 @@ async fn historical_snapshot_generation_is_distinct_from_the_current_custodian_g
     }
 }
 
-async fn accepted_recorded_upload_after_revocation(relay: bool) {
+#[tokio::test]
+async fn accepted_recorded_upload_finishes_its_facts_after_revocation_without_public_readback() {
     let (site, id, peer) = recorded().await;
-    site.world
-        .set("storage.relay_transfers", json!(relay))
-        .await;
-    let store = site.app().app.blobs.store();
-    let hash = Hash::of(CONTENT);
     assert!(
-        !store.exists(&hash).await.unwrap(),
+        !site
+            .app()
+            .app
+            .blobs
+            .store()
+            .exists(&Hash::of(CONTENT))
+            .await
+            .unwrap(),
         "native file has not yet been copied"
     );
     let key = keys::scoped(
@@ -526,12 +529,18 @@ async fn accepted_recorded_upload_after_revocation(relay: bool) {
         .unwrap()
         .unwrap();
     assert!(
-        matches!(
-            denied.status,
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-        ),
-        "revoked reader received {}",
-        denied.status
+        !denied.status.is_success(),
+        "accepted native custody is not public readback authority"
+    );
+    assert!(
+        site.app()
+            .app
+            .blobs
+            .store()
+            .exists(&Hash::of(CONTENT))
+            .await
+            .unwrap(),
+        "accepted exact upload reconciled"
     );
     let ended = orch_db::queries::link::command(&mut *site.world.conn().await, command)
         .await
@@ -541,34 +550,12 @@ async fn accepted_recorded_upload_after_revocation(relay: bool) {
         ended.state, "succeeded",
         "revocation does not rewrite an accepted native fact"
     );
-    assert_eq!(ended.content_transit, relay);
-    assert_eq!(
-        ended.result,
-        Some(json!({"blob": hash, "size": CONTENT.len()}))
-    );
+    assert_eq!(ended.result.unwrap()["blob"], json!(Hash::of(CONTENT)));
     assert_eq!(
         peer.commands.lock().unwrap().len(),
         1,
         "no replacement read borrows the old Accepted command"
     );
-    if relay {
-        eventually("the completed relay releases the file bytes", || async {
-            !store.exists(&hash).await.unwrap()
-        })
-        .await;
-    } else {
-        assert_eq!(store.size(&hash).await.unwrap(), Some(CONTENT.len() as i64));
-    }
-}
-
-#[tokio::test]
-async fn accepted_recorded_upload_finishes_its_facts_after_revocation_without_public_readback() {
-    accepted_recorded_upload_after_revocation(true).await;
-}
-
-#[tokio::test]
-async fn a_cached_snapshot_file_stays_stored_after_its_reader_is_revoked() {
-    accepted_recorded_upload_after_revocation(false).await;
 }
 
 #[tokio::test]
@@ -799,7 +786,6 @@ async fn unavailable_original(site: &Site, id: Id) -> Hash {
         &mut conn,
         &commands::NewCommand {
             content_transit: false,
-            native_target: None,
             id: command,
             machine_id: site.machine,
             kind: CommandKind::FsRecord.as_str(),

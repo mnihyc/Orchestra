@@ -61,7 +61,7 @@ it.each(['en', 'zh-CN'] as const)('explains every Live cause, its reported limit
 });
 
 it('lists journal paths even when no file tool supplied a patch', () => {
-  const changes = turnChanges(new Map(), [], 'large-turn', { observed: ['shell.txt', 'code.txt', 'shell.txt'] });
+  const changes = turnChanges(new Map(), [], 'large-turn', ['shell.txt', 'code.txt', 'shell.txt']);
   expect(changes.files.map(({ change }) => change.path)).toEqual(['shell.txt', 'code.txt']);
   expect(changes.partial).toBe(true);
 });
@@ -97,10 +97,10 @@ it.each(['en', 'zh-CN'] as const)('keeps the captured index progress available i
 it('uses observed end coverage instead of counting reverted tool edits as directory changes', () => {
   const edit = fileChange('reported-edit', { turn: 'covered-turn', changes: [change('reverted.txt', null)] });
   const items = new Map([[edit.id, edit]]);
-  const known = turnChanges(items, [edit.id], 'covered-turn', { observed: ['shell.txt'] });
+  const known = turnChanges(items, [edit.id], 'covered-turn', ['shell.txt']);
   expect(known.files.map(({ change: file }) => file.path)).toEqual(['shell.txt']);
   expect(known.coverage).toBe('observed');
-  const unchanged = turnChanges(items, [edit.id], 'covered-turn', { observed: [] });
+  const unchanged = turnChanges(items, [edit.id], 'covered-turn', []);
   expect(unchanged.files).toEqual([]);
   expect(unchanged.reported).toBe(1);
 });
@@ -140,7 +140,7 @@ it.each(['en', 'zh-CN'] as const)('names the file-tool coverage of individual re
 it.each(['en', 'zh-CN'] as const)('names observed changed files without a retired view-mode label in %s', async (locale) => {
   await setLocale(locale);
   try {
-    const observed = turnChanges(new Map(), [], 'observed-turn', { observed: ['shell.txt'] });
+    const observed = turnChanges(new Map(), [], 'observed-turn', ['shell.txt']);
     expect(turnFilesLabel(i18n.t, observed)).toBe(locale === 'en' ? '1 file changed' : '更改了 1 个文件');
   } finally { await setLocale('en'); }
 });

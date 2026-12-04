@@ -201,25 +201,6 @@ async fn binding_options_show_resolved_source_names_and_the_place_that_supplies_
 }
 
 #[tokio::test]
-async fn an_embedding_only_model_is_absent_from_a_threads_generation_choices() {
-    let s = Scene::new().await;
-    let thread = s.thread().await.base.id;
-    sqlx::query("UPDATE provider_models SET parameters=parameters || $2 WHERE provider_id=$1")
-        .bind(s.on.provider)
-        .bind(json!({"purposes":["embedding"]}))
-        .execute(s.rig.db.pool())
-        .await
-        .unwrap();
-    let options = options_for(&s, &s.ada, thread).await;
-    assert!(
-        provider_of(&options, s.on.provider)
-            .models
-            .iter()
-            .all(|model| model.model_name != MODEL)
-    );
-}
-
-#[tokio::test]
 async fn the_manager_of_a_thread_is_told_the_providers_they_may_use_with_their_models_and_the_ways_an_agent_can_be_placed()
  {
     let s = Scene::new().await;
@@ -1250,7 +1231,6 @@ async fn grouping_uses_the_same_native_arrangements_and_preserves_unavailable_ch
 async fn a_translated_pairing_shows_its_actual_interfaces_and_limits_before_policy_can_close_it() {
     let s = Scene::new().await;
     let thread = s.thread().await.base.id;
-    offering_plain(&s, s.on.environment).await;
     sqlx::query("UPDATE providers SET kind='api',agent_id=NULL,harness_kind=NULL,key_machine_id=$2,
         protocols=ARRAY['anthropic-messages'],arrangements=ARRAY['separated'],
         upstreams=$3 WHERE id=$1")
@@ -1320,35 +1300,6 @@ async fn a_translated_pairing_shows_its_actual_interfaces_and_limits_before_poli
         capture.from, "openai-responses",
         "the earlier capture is not filled from today's policy"
     );
-}
-
-#[tokio::test]
-async fn a_directory_choice_reads_updated_capacity_with_its_machine_view_permission() {
-    let s = Scene::new().await;
-    let thread = s.thread().await.base.id;
-    let directory = a_directory_on_a_machine(&s, "Measured directory").await;
-    names(
-        &s,
-        "machine",
-        s.rig.machine_id,
-        "machine.view",
-        &s.ada,
-        json!({}),
-    )
-    .await;
-    for memory in [42_764_201_984_i64, 41_696_751_616] {
-        sqlx::query("UPDATE machines SET facts=COALESCE(facts,'{}'::jsonb) || $2 WHERE id=$1")
-            .bind(s.rig.machine_id)
-            .bind(json!({"cpus":4,"memory_bytes":memory,"data_volume_bytes":128_000_000_000_i64,"capacity_refresh_secs":600}))
-            .execute(&mut *s.rig.db.acquire().await.unwrap()).await.unwrap();
-        let options = options_for(&s, &s.ada, thread).await;
-        let shown = options
-            .environments
-            .iter()
-            .find(|p| p.environment.id == directory)
-            .unwrap();
-        assert_eq!(shown.capacity.as_ref().unwrap().memory_bytes, Some(memory));
-    }
 }
 
 #[tokio::test]

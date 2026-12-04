@@ -197,7 +197,7 @@ impl Engine {
             &json!({"keep_intent":{"environment":environment,"generation":runtime.generation}}),
         )
         .await?;
-        let kept = job
+        let value = job
             .command(
                 Outgoing::new(
                     ids::derived("kept.image.archive", &[job.id().as_bytes()]),
@@ -212,17 +212,7 @@ impl Engine {
                 )
                 .map_err(EngineError::from)?,
             )
-            .await;
-        let value = match kept {
-            Ok(value) => value,
-            // The host no longer has the unit (removed by hand, or gone with its disk): there are no installed
-            // files left to keep, and nothing was captured. The removal goes on; the volumes are kept as before.
-            Err(Stop::Failed(failure)) if failure.code == "not_found" => {
-                tracing::info!(environment = %environment, runtime = %runtime.id, "the unit is gone from its host; there are no installed files to keep");
-                return Ok(());
-            }
-            Err(other) => return Err(other),
-        };
+            .await?;
         let image: KeptImage = serde_json::from_value(value).map_err(EngineError::from)?;
         let mut tx = self.db().begin().await.map_err(EngineError::from)?;
         sqlx::query("UPDATE runtimes SET kept_image=$2 WHERE id=$1")

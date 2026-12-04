@@ -15,10 +15,10 @@ Orch lets the people on a team start coding agents such as Codex and Claude Code
 
 - **Shared threads.** Everyone with access sees an agent's commands, edits and sub-agents step by step, and can send input, approve or deny what the agent asks, or stop it.
 - **Your agents, your models.** Use Codex and Claude Code subscriptions, or any compatible API key.
-- **Environments where the work is.** Managed environments run on Linux Docker hosts; directory environments require a Linux connector. macOS and Windows connectors can run compatible agent programs and model connections. Open the files, terminals, browsers and ports an environment provides.
+- **Environments where the work is.** Managed Docker environments on your hosts, or a directory shared by a Linux connector. macOS and Windows connectors can run compatible agent programs and model connections. Files, terminals, browsers and ports are available in the browser.
 - **Permissions on everything.** Organizations, projects, topics and threads each have a permission page, and every change of access is recorded.
 - **Documents and chat beside the work,** written by people and agents together.
-- **Self-hosted.** Logs and metrics are kept locally. Model requests and notifications go to the destinations you configure.
+- **Self-hosted.** One Linux Docker host. Nothing leaves your installation unless you configure it to (mail, webhooks, model providers).
 
 ## Requirements
 
@@ -36,7 +36,7 @@ The estimates rest on what the stack is made of, not on a measurement of a busy 
 This starts Orch on one host for a trial. For a team, read [Install Orch](docs/operator/deployment.md) first. Pick the way that fits the host, then do the common steps.
 
 ```sh
-TAG=v0.1.3                  # choose the release you are installing: https://github.com/mnihyc/Orchestra/releases/latest
+TAG=v0.1.2                  # the latest release: https://github.com/mnihyc/Orchestra/releases/latest
 ARCH=$(uname -m)            # x86_64 or aarch64
 ```
 

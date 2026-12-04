@@ -11,7 +11,7 @@ use orch_types::{Json, new_id};
 use serde_json::json;
 
 /// The previously uncovered kinds, in catalogue order.
-pub const KINDS: [CommandKind; 19] = [
+pub const KINDS: [CommandKind; 18] = [
     CommandKind::MachineDirectoryList,
     CommandKind::AgentDiscoverSessions,
     CommandKind::AgentHistoryManage,
@@ -29,7 +29,6 @@ pub const KINDS: [CommandKind; 19] = [
     CommandKind::FsRestorePlan,
     CommandKind::WorkspaceObserve,
     CommandKind::ProcList,
-    CommandKind::NodeRuntimeStop,
     CommandKind::NodeResourcesList,
 ];
 
@@ -88,10 +87,6 @@ pub fn example(kind: CommandKind, minimum: usize) -> Frame {
     if let Some(body) = request {
         let typed = Command::decode(kind.as_str(), body).expect("a valid command example");
         return Frame::Cmd(Cmd {
-            native_target: None,
-            authority_until: None,
-            native_members: None,
-            native_revision: None,
             id,
             kind: kind.as_str().into(),
             key: None,
@@ -125,9 +120,6 @@ pub fn example(kind: CommandKind, minimum: usize) -> Frame {
         }
         K::ProcList => {
             json!({"as_of":at, "processes":rows(minimum, |n| json!({"pid":n+1, "ppid":1, "name":"worker", "command":"x".repeat(256), "user":"fixture", "state":"running", "cpu_percent":0.0, "memory_bytes":1024, "started_at":at, "thread_id":null, "item_id":null}))})
-        }
-        K::NodeRuntimeStop => {
-            json!({"outcome":"absent", "originals":rows(minimum, |_| json!(new_id()))})
         }
         K::NodeResourcesList => {
             json!({"observed_at":at, "resources":rows(minimum, |n| json!({"resource":{"kind":"volume", "id":format!("volume-{n}")}, "name":"x".repeat(256), "size_bytes":1024, "labels":{}, "depends_on":[], "last_used_at":at, "busy":false})), "unavailable":[]})
@@ -204,7 +196,6 @@ pub fn example_for_side(kind: CommandKind, minimum: usize, answer: bool) -> Opti
             K::AgentDiscoverSessions
             | K::AgentHistoryHomeCleanup
             | K::ProcList
-            | K::NodeRuntimeStop
             | K::NodeResourcesList => return None,
             _ => panic!("{kind} has no growing request example"),
         }
@@ -220,10 +211,6 @@ pub fn example_for_side(kind: CommandKind, minimum: usize, answer: bool) -> Opti
         let typed =
             Command::decode(kind.as_str(), body).expect("a typed large request for this direction");
         Some(Frame::Cmd(Cmd {
-            native_target: None,
-            authority_until: None,
-            native_members: None,
-            native_revision: None,
             id: new_id(),
             kind: kind.as_str().into(),
             key: None,

@@ -1,5 +1,4 @@
 /** Ask answers use the ordinary Markdown, reference chips, attachments and hover actions. */
-import { PathLink } from '@/shell/TrailLink';
 import { Copy, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { AttachmentChips } from '@/features/composer/Attachments';
@@ -34,7 +33,7 @@ export function AskCitationChip({ citation }: { citation: AskCitation }) {
     if (object.kind === 'mcp_server') return <ResourceChip subject={{ kind: 'mcp_server', server: named }} hint={false} />;
     if (object.kind === 'skill') return <ResourceChip subject={{ kind: 'skill', skill: named }} hint={false} />;
   }
-  return <PathLink className={REFERENCE_CHIP_CLASS} href={`${url.pathname}${url.search}${url.hash}`}>{name}</PathLink>;
+  return <a className={REFERENCE_CHIP_CLASS} href={`${url.pathname}${url.search}${url.hash}`}>{name}</a>;
 }
 
 /** Whether an Ask message is a step that wrote nothing: it only read sources on the way to an answer. */

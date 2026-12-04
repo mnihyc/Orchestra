@@ -63,26 +63,9 @@ pub enum PublishError {
         /// The most a message may have.
         max: usize,
     },
-    /// The event has no wire representation.
-    #[error("the native event could not be encoded")]
-    Encoding,
     /// The spool failed.
     #[error("{0}")]
     Spool(#[from] SpoolError),
-}
-
-impl PublishError {
-    /// The producer should finish this record with a refusal.
-    #[must_use]
-    pub const fn is_permanent_refusal(&self) -> bool {
-        matches!(
-            self,
-            Self::RoleMissing(..)
-                | Self::WrongStream { .. }
-                | Self::Encoding
-                | Self::Spool(SpoolError::TooLarge { .. })
-        )
-    }
 }
 
 /// How a stream stands, for whoever feeds it.
@@ -136,7 +119,6 @@ pub struct StreamSender {
 
 fn entry_of(numbered: &Numbered) -> EvbEntry {
     EvbEntry {
-        native_opening_id: numbered.event.native_opening_id,
         seq: numbered.seq,
         at: numbered.event.at,
         kind: numbered.event.kind.clone(),
@@ -239,19 +221,6 @@ impl StreamSender {
         body: Json,
         now: Instant,
     ) -> Result<Vec<Frame>, PublishError> {
-        self.publish_from(None, stream, at, kind, body, now)
-    }
-
-    /// Publishes the producer captured before queueing without changing stream numbering.
-    pub fn publish_from(
-        &mut self,
-        native_opening_id: Option<orch_types::Id>,
-        stream: &Stream,
-        at: Time,
-        kind: &str,
-        body: Json,
-        now: Instant,
-    ) -> Result<Vec<Frame>, PublishError> {
         if let Some(role) = stream.family().source()
             && !self.roles.contains(&role)
         {
@@ -259,7 +228,6 @@ impl StreamSender {
         }
         let name = stream.to_string();
         let event = SpoolEvent {
-            native_opening_id,
             at,
             kind: kind.to_owned(),
             body,
@@ -272,7 +240,6 @@ impl StreamSender {
             body.insert("n".to_owned(), Json::from(Seq::MAX));
         }
         let framed = serde_json::to_string(&EvbEntry {
-            native_opening_id,
             seq: Seq::MAX,
             at,
             kind: event.kind.clone(),
@@ -676,7 +643,6 @@ impl StreamSender {
                 let slice = &entries[placed..placed + fit];
                 frames.push(if let [only] = slice {
                     Frame::Ev(Ev {
-                        native_opening_id: only.native_opening_id,
                         stream: name.to_owned(),
                         seq: only.seq,
                         at: only.at,
@@ -796,8 +762,6 @@ impl StreamSender {
 /// One event that is to be applied.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeliveredEvent {
-    /// The original physical producer from the durable wire record.
-    pub native_opening_id: Option<orch_types::Id>,
     /// Its number in its stream.
     pub seq: Seq,
     /// When it happened.
@@ -829,18 +793,6 @@ impl Delivery {
             stream: self.stream,
             events: vec![event.clone()],
             last_seq: event.seq,
-            plan: self.plan.clone(),
-        }
-    }
-
-    /// A view that applies only `events` of this delivery (none of them empty, all of them its own); the original
-    /// delivery is acknowledged and its cursor stored, with the reports left out refused.
-    #[must_use]
-    pub fn only(&self, events: Vec<DeliveredEvent>) -> Self {
-        Self {
-            stream: self.stream,
-            events,
-            last_seq: self.last_seq,
             plan: self.plan.clone(),
         }
     }
@@ -956,7 +908,6 @@ impl StreamReceiver {
         self.take(
             &name,
             vec![EvbEntry {
-                native_opening_id: ev.native_opening_id,
                 seq: ev.seq,
                 at: ev.at,
                 kind: ev.kind,
@@ -994,7 +945,6 @@ impl StreamReceiver {
             .iter()
             .filter_map(|place| entries.get(*place))
             .map(|entry| DeliveredEvent {
-                native_opening_id: entry.native_opening_id,
                 seq: entry.seq,
                 at: entry.at,
                 kind: entry.kind.clone(),
@@ -1149,7 +1099,6 @@ mod receiver_tests {
             stream: stream.to_string(),
             events: numbers
                 .map(|seq| EvbEntry {
-                    native_opening_id: None,
                     seq,
                     at: Time::new(chrono::Utc::now()),
                     kind: "session.title".to_owned(),

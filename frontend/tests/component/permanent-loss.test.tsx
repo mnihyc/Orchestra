@@ -40,18 +40,6 @@ beforeEach(() => {
 });
 afterEach(async () => { await setLocale('en'); });
 
-it('keeps every visible loss-plan resource destination in the current application document',async()=>{
-  const view=show(<DeclareLostDialog target={{type:'host',id:'host'}} name="host-2" onClose={vi.fn()}/>);
-  await screen.findByRole('textbox',{name:i18n.t('loss.typeName',{name:'host-2'})});
-  for(const group of view.baseElement.querySelectorAll('details'))group.open=true;
-  for(const link of screen.getAllByRole('link',{name:'Main'})){
-    const event=new MouseEvent('click',{bubbles:true,cancelable:true,button:0});
-    fireEvent(link,event);
-    expect(event.defaultPrevented).toBe(true);
-  }
-  expect(calls.declare).not.toHaveBeenCalled();
-});
-
 it('keeps the destructive confirmation and its name disabled while permanent loss is being committed',async()=>{
   calls.declare.mockImplementation(()=>new Promise<LossPlan>(()=>undefined));
   const user=userEvent.setup();show(<DeclareLostDialog target={{type:'host',id:'host'}} name="host-2" onClose={vi.fn()}/>);

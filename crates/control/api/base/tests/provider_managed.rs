@@ -592,8 +592,9 @@ async fn a_provider_runs_through_the_existing_environments_connector_without_mak
 async fn an_environment_connection_cannot_be_chosen_by_somebody_who_cannot_use_that_environment() {
     let s = scene().await;
     hosted_connection(&s).await;
+    let own = s.rig.tree(&s.bea).await;
     let request: CreateProvider = serde_json::from_value(json!({
-        "kind":"api", "name":"Unavailable connection", "home_id":s.bea.person.personal_org,
+        "kind":"api", "name":"Unavailable connection", "home_id":own.org.base.id,
         "runtime_location":{"kind":"environment","environment_id":s.on.environment},
         "upstreams":[{"protocol":"openai-responses","base_url":"https://api.example.com/v1","options":{}}]
     })).unwrap();
@@ -1064,72 +1065,6 @@ async fn a_person_adds_a_subscription_and_is_given_the_job_that_makes_its_runtim
         runtime.job.map(|job| job.kind).as_deref(),
         Some("provider_provision")
     );
-}
-
-#[tokio::test]
-async fn a_provider_placed_on_a_host_that_has_not_loaded_its_templates_driver_is_refused_with_that_reason()
- {
-    let s = scene().await;
-    let host = a_host(&s, "Bare box").await;
-    let template = a_template(&s).await;
-    let mut conn = s.rig.world.conn().await;
-    sqlx::query("UPDATE hosts SET drivers = '{}'::jsonb WHERE id = $1")
-        .bind(host)
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-    drop(conn);
-    let mut body = subscription(&s, "On a bare host");
-    let CreateProvider::Subscription { runtime_config, .. } = &mut body else {
-        unreachable!("a subscription")
-    };
-    *runtime_config = Some(json!({
-        "runtime.host_id": { "type": "single", "resource": { "kind": "host", "id": host } },
-        "runtime.template_id": template,
-    }));
-    let refused = s
-        .rig
-        .world
-        .app
-        .call(ProviderCreate, &[])
-        .token(&s.ada.token)
-        .body(&body)
-        .send()
-        .await
-        .problem();
-    assert_eq!(refused.code, ErrorCode::RequestInvalid, "{refused:?}");
-    assert_eq!(
-        refused.extra["errors"][0]["path"],
-        "runtime_config.runtime.host_id"
-    );
-    assert_eq!(
-        refused.extra["errors"][0]["message"],
-        "Bare box has not loaded the docker driver this template needs; a host loads a driver its policy allows when its node starts"
-    );
-    let made: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM providers WHERE name = 'On a bare host'")
-            .fetch_one(&s.rig.world.db.pool)
-            .await
-            .unwrap();
-    assert_eq!(made, 0, "nothing is made that its first Start would refuse");
-    // The same host, once it reports the driver, takes the same provider.
-    let loaded = a_host(&s, "Loaded box").await;
-    let CreateProvider::Subscription { runtime_config, .. } = &mut body else {
-        unreachable!("a subscription")
-    };
-    *runtime_config = Some(json!({
-        "runtime.host_id": { "type": "single", "resource": { "kind": "host", "id": loaded } },
-        "runtime.template_id": template,
-    }));
-    s.rig
-        .world
-        .app
-        .call(ProviderCreate, &[])
-        .token(&s.ada.token)
-        .body(&body)
-        .send()
-        .await
-        .ok();
 }
 
 #[tokio::test]

@@ -286,21 +286,9 @@ pub async fn subscribers_of(
     actor: Option<Id>,
     at: DateTime<Utc>,
 ) -> Result<Vec<Id>, EngineError> {
-    matching_subscribers(conn, node, reach, actor, at, false).await
-}
-
-async fn matching_subscribers(
-    conn: &mut Conn,
-    node: Id,
-    reach: Reach,
-    actor: Option<Id>,
-    at: DateTime<Utc>,
-    manual_only: bool,
-) -> Result<Vec<Id>, EngineError> {
     let followers: Vec<Id> = subscribers::followers_of(conn, node)
         .await?
         .into_iter()
-        .filter(|follower| !manual_only || follower.manual)
         .filter(|follower| reach.takes(&follower.level) && Some(follower.user_id) != actor)
         .map(|follower| follower.user_id)
         .collect();
@@ -983,7 +971,6 @@ pub(crate) async fn turn_ended(
     turn: &TurnRow,
     end: &TurnEnd,
     watching_author: Option<Id>,
-    live: &dyn crate::live::LiveSink,
 ) -> Result<(), EngineError> {
     let suppressed = if end
         .error
@@ -1012,34 +999,14 @@ pub(crate) async fn turn_ended(
             at,
         )
         .await?;
-        let kind = if end.state == turn_state::FAILED {
-            Kind::TurnFailed
-        } else {
-            Kind::TurnCompleted
-        };
-        let Some(reach) = reach_of(kind, false) else {
-            return Ok(());
-        };
-        let mut matching =
-            matching_subscribers(unit.conn, thread.node_id, reach, None, at, true).await?;
-        matching.retain(|person| !live.thread_is_visible(thread.node_id, *person));
-        if !matching.is_empty() {
-            let requested = orch_db::queries::notifications::operations::receivers(
-                unit.conn,
-                &matching,
-                &word(kind),
-            )
-            .await?;
-            orch_db::queries::notifications::decisions::record_requests(
-                unit.conn,
-                turn.id,
-                thread.node_id,
-                &requested,
-                reason,
-                at,
-            )
-            .await?;
-        }
+    }
+    if end
+        .error
+        .as_ref()
+        .and_then(|error| error.pointer("/recovery/automatic"))
+        .and_then(Json::as_bool)
+        == Some(true)
+    {
         return Ok(());
     }
     let (kind, title, body) = match end.state {

@@ -46,22 +46,6 @@ const CPU_MILLIS_PER_CPU: i64 = 1_000;
 /// The word of the source a template names when it names none of the three.
 const SOURCE_NONE: &str = "image";
 
-/// How a host comes to have a driver, said wherever one is missing: a driver its policy allows is loaded when
-/// its node starts, so allowing one takes a restart of the node.
-pub const DRIVER_LOADING: &str = "a host loads a driver its policy allows when its node starts";
-
-/// Whether a host whose drivers report `drivers` (by name) makes a template of `kind` with `driver`: the
-/// driver is loaded there and offers that kind, or names no kinds at all.
-#[must_use]
-pub fn driver_makes(drivers: &Json, driver: &str, kind: &str) -> bool {
-    drivers.get(driver).is_some_and(|descriptor| {
-        descriptor
-            .get("spec_schemas")
-            .and_then(Json::as_object)
-            .is_none_or(|pools| pools.contains_key(kind))
-    })
-}
-
 /// What an environment declares it needs: the least it is of use with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Needs {
@@ -732,35 +716,9 @@ pub async fn host_places_among(
     .await
 }
 
-/// Judge one factual pool member through the ordinary native host/template admission.
-pub async fn host_places_at_pool(
-    conn: &mut Conn,
-    principal: &Principal,
-    ask: &Ask<'_>,
-    selection: orch_authz::pools::Selection<'_>,
-    registered: Option<Id>,
-) -> Result<Vec<HostPlace>, EngineError> {
-    if selection.path.is_empty() {
-        return Err(EngineError::unreadable(
-            "the host pool has no current membership path",
-        ));
-    }
-    host_places_inner(
-        conn,
-        principal,
-        ask,
-        None,
-        None,
-        Some(HostSelection::Pool(selection, registered)),
-    )
-    .await
-}
-
-#[derive(Clone, Copy)]
 enum HostSelection<'a> {
     Capped(&'a [Id]),
     Window(&'a [Id]),
-    Pool(orch_authz::pools::Selection<'a>, Option<Id>),
 }
 
 /// Plans placement of this current environment, retaining only its own existing capacity slot.
@@ -771,25 +729,6 @@ pub async fn host_places_for_environment(
     environment: Id,
 ) -> Result<Vec<HostPlace>, EngineError> {
     host_places_inner(conn, principal, ask, Some(environment), None, None).await
-}
-
-/// Recheck an accepted host window while retaining this new registration's own capacity slot.
-pub async fn host_places_for_environment_among(
-    conn: &mut Conn,
-    principal: &Principal,
-    ask: &Ask<'_>,
-    environment: Id,
-    hosts: &[Id],
-) -> Result<Vec<HostPlace>, EngineError> {
-    host_places_inner(
-        conn,
-        principal,
-        ask,
-        Some(environment),
-        None,
-        Some(HostSelection::Window(hosts)),
-    )
-    .await
 }
 
 /// A completed environment may retain its exact published host/template through
@@ -841,26 +780,12 @@ async fn host_places_inner(
     retained_host: Option<Id>,
     selected: Option<HostSelection<'_>>,
 ) -> Result<Vec<HostPlace>, EngineError> {
-    let (pool, registered) = match selected {
-        Some(HostSelection::Pool(selection, registered)) => (Some(selection), registered),
-        _ => (None, None),
-    };
     let may_use = if let Some(host) = retained_host {
         vec![host]
-    } else if let Some(selection) = pool {
-        match selection.leaf {
-            orch_provider_contract::pools::Leaf::Host { id } => vec![*id],
-            _ => return Err(EngineError::unreadable("the selected member is not a host")),
-        }
     } else if let Some(selection) = selected {
         let (ids, capped) = match selection {
             HostSelection::Capped(ids) => (ids, true),
             HostSelection::Window(ids) => (ids, false),
-            HostSelection::Pool(..) => {
-                return Err(EngineError::unreadable(
-                    "the host pool selection was not prepared",
-                ));
-            }
         };
         let mut allowed = resources::effective_among(conn, principal, ids, Policy::default())
             .await?
@@ -924,14 +849,7 @@ async fn host_places_inner(
     let mut loads = loads_by_host(rows::loads(conn, &may_use).await?);
     let system_when_full = system_when_full(conn).await?;
     let full_percent = system_full_percent(conn).await?;
-    let policies = if let Some(selection) = pool {
-        let mut ids = ask.wanted.mounts.clone();
-        ids.extend(may_use.iter().copied());
-        ids.push(ask.wanted.template.id);
-        crate::access::resource_policies_for_choice(conn, &ids, selection.path).await?
-    } else {
-        policies_at(conn, ask.home).await?
-    };
+    let policies = policies_at(conn, ask.home).await?;
     let wanted = ask.wanted;
     let mut places: Vec<HostPlace> = Vec::new();
     for host in hosts {
@@ -953,10 +871,9 @@ async fn host_places_inner(
             |policy| {
                 let capabilities=orch_driver_contract::capabilities::CapabilityState {base:wanted.capabilities.clone(),..Default::default()};
                 let template=wanted.template.id.to_string();
-                // A host without the template's driver cannot make it at all, which its Driver reason below says;
-                // a policy refusal is only what the policy of a driver that is there refuses.
                 host.drivers.get(&wanted.template.driver)
-                    .and_then(|descriptor| policy_descriptor(&wanted.template.driver, descriptor).map_or_else(|| Some("the host has not reported a complete driver descriptor".into()), |descriptor| policy.drivers.check(&descriptor,&wanted.template.spec,Some(&template),&capabilities).err()))
+                    .and_then(|descriptor| policy_descriptor(&wanted.template.driver, descriptor))
+                    .map_or_else(|| Some("the host has not reported a complete driver descriptor".into()), |descriptor| policy.drivers.check(&descriptor,&wanted.template.spec,Some(&template),&capabilities).err())
                     .or_else(||serde_json::from_value(wanted.limits.clone()).ok().and_then(|limits|policy.bounded_resources(limits).err()))
             });
         if policy_refusal.is_some() {
@@ -967,7 +884,10 @@ async fn host_places_inner(
             reasons.push(HostReason::Unschedulable);
         }
         let driver = &wanted.template.driver;
-        let makes = driver_makes(&host.drivers, driver, &wanted.template.kind);
+        let makes = host.drivers.get(driver).is_some_and(|descriptor| {
+            let pools = descriptor.get("spec_schemas").and_then(Json::as_object);
+            pools.is_none_or(|pools| pools.contains_key(&wanted.template.kind))
+        });
         let classes = descriptor_lists(&host, driver, "runtime_classes").unwrap_or_default();
         let class_missing = wanted
             .runtime_class
@@ -1052,28 +972,7 @@ async fn host_places_inner(
                     )
                     .await?
                 }
-                None => match pool {
-                    Some(selection) => match registered {
-                        Some(environment) => {
-                            orch_authz::environments::check_registered_creation_at_pool(
-                                conn,
-                                principal,
-                                &request,
-                                &policies,
-                                selection,
-                                environment,
-                            )
-                            .await?
-                        }
-                        None => {
-                            orch_authz::environments::check_creation_at_pool(
-                                conn, principal, &request, &policies, selection,
-                            )
-                            .await?
-                        }
-                    },
-                    None => check_creation(conn, principal, &request, &policies).await?,
-                },
+                None => check_creation(conn, principal, &request, &policies).await?,
             };
             match decision {
                 Creating::Allowed(created) => Some(*created),

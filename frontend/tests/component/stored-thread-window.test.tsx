@@ -5,7 +5,6 @@ import userEvent from '@testing-library/user-event';
 import { StoredTimeline } from '@/features/timeline/Timeline';
 import { threadViewOf, threadWriter } from '@/realtime/stores/thread';
 import { A, B, answer, projection, snapshot } from '../unit/continuation-fixtures';
-import { me, userRef } from '../doubles/fixtures';
 import { command } from '../doubles/thread-rows';
 import { show } from './support';
 
@@ -49,21 +48,4 @@ it('renders stored text and stored output without replacing the same thread’s 
   expect(path.searchParams.get('expected_blob')).toBe(retained);
   expect(threadViewOf(id)).toBe(before);
   shown.unmount(); expect(threadViewOf(id)).toBe(before);
-});
-
-it('shows a cancelled author’s words with the recorded reason for losing access', async () => {
-  const data = snapshot();
-  const message = { id: 'queued', continuation_id: A, after_item: null, author: userRef(me(1, 'ada', 'Ada Lovelace')),
-    parts: [{ type: 'text' as const, text: 'Keep my explanation here' }], submitted_at: '2026-11-01T12:00:00Z',
-    outcome: { cause: 'access_changed' as const, at: '2026-11-01T12:05:00Z', by: null }, seq_created: 3, seq_updated: 9 };
-  show(<StoredTimeline snapshot={{ ...data, items: [], retained_inputs: [message] }} />);
-  expect(await screen.findByText('Keep my explanation here')).toBeVisible();
-  expect(screen.getByText('Ada Lovelace')).toBeVisible();
-  expect(screen.getByText('Cancelled · Access changed')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Copy' })).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: 'Details' }));
-  const reason = await screen.findByText('Can no longer send to this thread');
-  expect(reason).toBeVisible();
-  expect(reason.closest('dl')?.querySelector('time')).toHaveAttribute('datetime', message.outcome.at);
-  expect(screen.queryByRole('button', { name: /retry/i })).toBeNull();
 });

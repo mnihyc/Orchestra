@@ -169,8 +169,8 @@ async fn grant(rig: &Rig, person: Id, kind: &str, object: Id, permission: &str) 
 }
 
 fn sample(rig: &Rig, cpu: f64) -> Json {
-    json!({"generation":1,"cpu_interval_started_at":null,"sample":{"at":rig.clock.time(),"cpu_percent":cpu,"cpu_limit_millis":null,"memory_bytes":123,
-        "memory_limit_bytes":null,"disk_used_bytes":null,"disk_limit_bytes":null,"net_rx_bps":0,"net_tx_bps":0,"pids":1}})
+    json!({"at":rig.clock.time(),"cpu_percent":cpu,"cpu_limit_millis":null,"memory_bytes":123,
+        "memory_limit_bytes":null,"disk_used_bytes":null,"disk_limit_bytes":null,"net_rx_bps":0,"net_tx_bps":0,"pids":1})
 }
 
 fn entry(rig: &Rig, name: &str) -> Json {
@@ -620,7 +620,7 @@ async fn terminal_host(rig: &Rig) {
     .unwrap();
     // A unit uses its physical host's ceiling, not the unit connector's harness facts.
     // Establish it before any terminal exists, so even the first keeper pass sees a valid shell.
-    sqlx::query("UPDATE environments SET config=config || jsonb_build_object('env.host_id',jsonb_build_object('type','single','resource',jsonb_build_object('kind','host','id',$2::text))) WHERE id=$1")
+    sqlx::query("UPDATE environments SET config=config || jsonb_build_object('env.host_id',$2::text) WHERE id=$1")
         .bind(rig.environment).bind(host.to_string()).execute(&mut *conn).await.unwrap();
     let facts = environment_facts::of(&mut conn, rig.environment)
         .await

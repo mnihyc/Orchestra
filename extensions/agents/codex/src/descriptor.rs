@@ -272,7 +272,6 @@ pub fn descriptor(version: &str) -> AgentDescriptor {
             SandboxMode::Workspace,
             SandboxMode::Open,
         ],
-        sandbox_reason: None,
         // A side conversation's reading boundary is offered only once its conformance cases have proved it
         // on the pinned build and loaded configuration; the app server accepting a read-only selection
         // proves no boundary. Until then an aside is refused with why, never opened with writable tools.
@@ -285,7 +284,6 @@ pub fn descriptor(version: &str) -> AgentDescriptor {
         parameters: parameters::definitions(),
         text: text(),
         extensions: serde_json::from_value(serde_json::json!({
-            "x_program_work": {"origins":["https://chatgpt.com/","https://auth.openai.com/"]},
             "x_capability_program": serde_json::from_str::<orch_types::Json>(include_str!("capability-program.json")).unwrap_or(orch_types::Json::Null),
             "x_profile_parameters": crate::parameters::profile_parameters(),
             "x_turn_end_delays": {"version":1,"delays":[{

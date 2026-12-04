@@ -174,7 +174,6 @@ async fn request(
     dispatcher
         .issue_stored_before(
             crate::dispatch::StoredCommand {
-                native_target: command.native_target,
                 id: Some(command.id),
                 machine: command.machine,
                 kind: command.kind.as_str().into(),

@@ -415,7 +415,6 @@ impl CallSource {
         self.current_command(
             conn,
             &orch_db::queries::link::NewCommand {
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine_id,
                 kind: &command.kind,

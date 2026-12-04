@@ -176,10 +176,6 @@ impl Journal {
         Ok(journal)
     }
 
-    pub(crate) fn native_fences_directory(&self) -> PathBuf {
-        self.dir.join("native-fences")
-    }
-
     fn path_of(&self, id: Id) -> PathBuf {
         path_in(&self.dir, id)
     }

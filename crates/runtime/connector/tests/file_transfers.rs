@@ -153,11 +153,11 @@ async fn a_workspace_file_read_cannot_escape_its_root_or_read_a_detached_environ
         })
         .await;
     assert_eq!(inside["hash"], json!(Hash::of(b"inside the environment")));
-    for (path, refusal) in [
-        ("../personal/secret.txt".to_owned(), "not_found"),
-        (secret.display().to_string(), "files.reach_denied"),
-        ("escape.txt".into(), "not_found"),
-        ("escape-dir/secret.txt".into(), "not_found"),
+    for path in [
+        "../personal/secret.txt".to_owned(),
+        secret.display().to_string(),
+        "escape.txt".into(),
+        "escape-dir/secret.txt".into(),
     ] {
         let (code, detail) = rig
             .failure(&FsFetch {
@@ -165,7 +165,7 @@ async fn a_workspace_file_read_cannot_escape_its_root_or_read_a_detached_environ
                 ..fetch.clone()
             })
             .await;
-        assert_eq!(code, refusal, "{path}: {detail}");
+        assert_eq!(code, "not_found", "{path}: {detail}");
         assert!(!detail.is_empty());
         if path.starts_with("escape") {
             assert!(detail.contains("outside the workspace"), "{detail}");

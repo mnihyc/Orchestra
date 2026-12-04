@@ -914,6 +914,7 @@ impl Inner {
         let Some(entry) = registry.sources.get_mut(&source) else {
             return;
         };
+        entry.streaming = Some(tokio::time::Instant::now());
         if entry.waiting.len() < MOST_WAITING {
             entry.waiting.push(delta.clone());
         }

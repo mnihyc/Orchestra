@@ -40,7 +40,6 @@ use orch_db::Conn;
 use orch_types::{Id, Json};
 
 use crate::engine::{Frame, Graph, PageRef, Site};
-use crate::holders::FrameSubject;
 use crate::{Error, Policy, Principal, missing};
 
 /// Whether the checked options allow no more than the stored options. The option catalogue uses
@@ -77,7 +76,6 @@ pub(crate) fn entry_widens(before: &Entry, update: &CheckedUpdate) -> bool {
             Options::parse(Permission::ProviderUse, &before.options),
             Ok(Options::ProviderUse(before)) if after.within(&before)
         ),
-        Options::PoolUse(after) => !matches!(Options::parse(Permission::PoolUse,&before.options), Ok(Options::PoolUse(before)) if after.within(&before)),
         Options::Files(after) => !matches!(
             Options::parse(Permission::FilesView, &before.options),
             Ok(Options::Files(before)) if after.within(&before)
@@ -151,8 +149,8 @@ pub enum Judgement {
 
 /// The giver on one page: who they are there, and what the place lets them give.
 #[derive(Debug)]
-pub struct Giving<'a, 'p, S = Principal> {
-    frame: &'a Frame<'p, S>,
+pub struct Giving<'a, 'p> {
+    frame: &'a Frame<'p>,
     policy: Policy,
     site: Option<&'a Site>,
     page: PageKind,
@@ -197,17 +195,13 @@ fn is_a_place(site: &Site) -> bool {
     site.kind.node().is_some_and(|node| node.place().is_some())
 }
 
-#[allow(
-    private_bounds,
-    reason = "only sealed account facts extend the ordinary giver evaluator"
-)]
-impl<'a, 'p, S: FrameSubject> Giving<'a, 'p, S> {
+impl<'a, 'p> Giving<'a, 'p> {
     /// The giver on the page `page` of the thing `site` (for a defaults page, of the place `site`;
     /// none for the defaults of the system), under `acting`. The frame has read every permission
     /// of the page's kind, and the defaults of a place the page is of.
     #[must_use]
     pub fn of(
-        frame: &'a Frame<'p, S>,
+        frame: &'a Frame<'p>,
         site: Option<&'a Site>,
         page: PageKind,
         acting: Acting,
@@ -215,17 +209,21 @@ impl<'a, 'p, S: FrameSubject> Giving<'a, 'p, S> {
         let principal = frame.principal();
         let manages = match site {
             Some(site) => !frame.ways(site, Permission::AccessManage).is_empty(),
-            None => principal.system_defaults(),
+            None => crate::system_administration::system_defaults(principal),
         };
-        let (owns, administers) = site.map_or((false, principal.system_defaults()), |site| {
-            (frame.owns(site), frame.administers(site))
-        });
+        let (owns, administers) = site.map_or(
+            (
+                false,
+                crate::system_administration::system_defaults(principal),
+            ),
+            |site| (frame.owns(site), frame.administers(site)),
+        );
         let admin_of_the_place = match site {
             Some(site) if is_a_place(site) => frame
                 .role_at(site.id)
                 .is_some_and(|held| held.role == Role::Admin),
             Some(_) => false,
-            None => principal.system_defaults(),
+            None => crate::system_administration::system_defaults(principal),
         };
         let place = site.filter(|site| is_a_place(site));
         let places = place.map_or_else(Vec::new, |site| {
@@ -353,7 +351,7 @@ impl<'a, 'p, S: FrameSubject> Giving<'a, 'p, S> {
     /// owners and admins take (`access.manage`, `access.external`) is theirs alone, and every other
     /// row takes holding it.
     fn within_bound(&self, permission: Permission, profile: Profile) -> bool {
-        if !self.frame.principal().permits(permission) {
+        if !self.frame.principal().caller().permits(permission) {
             return false;
         }
         match permission.named_by() {
@@ -485,14 +483,17 @@ impl<'a, 'p, S: FrameSubject> Giving<'a, 'p, S> {
     }
 
     fn scope_ceiling(&self) -> Option<Role> {
-        let principal = self.frame.principal();
+        let caller = self.frame.principal().caller();
+        if caller.grant().is_none() {
+            return Some(Role::Admin);
+        }
         Role::ALL
             .iter()
             .copied()
             .filter(|role| {
                 self.role_permissions(*role)
                     .iter()
-                    .all(|permission| principal.permits(*permission))
+                    .all(|permission| caller.permits(*permission))
             })
             .max()
     }
@@ -500,9 +501,12 @@ impl<'a, 'p, S: FrameSubject> Giving<'a, 'p, S> {
     /// How the giver stands to giving roles in the place.
     #[must_use]
     pub fn role_standing(&self) -> RoleStanding {
-        let reaches = self
-            .site
-            .is_some_and(|site| self.frame.principal().reaches(site.path.as_deref()));
+        let reaches = self.site.is_some_and(|site| {
+            self.frame
+                .principal()
+                .caller()
+                .reaches(site.path.as_deref())
+        });
         RoleStanding {
             manages: self.manages && reaches,
             may_share: self.may_share() && reaches,
@@ -587,7 +591,7 @@ impl<'a, 'p, S: FrameSubject> Giving<'a, 'p, S> {
         let rows = Self::rows_of_agents(site.kind, level);
         !rows.is_empty()
             && rows.iter().all(|(permission, inside)| {
-                if !self.frame.principal().permits(*permission) {
+                if !self.frame.principal().caller().permits(*permission) {
                     return false;
                 }
                 if *inside {
@@ -621,7 +625,7 @@ impl<'a, 'p, S: FrameSubject> Giving<'a, 'p, S> {
         }
         rows.into_iter()
             .filter(|(permission, inside)| {
-                if !self.frame.principal().permits(*permission) {
+                if !self.frame.principal().caller().permits(*permission) {
                     return false;
                 }
                 if *inside {

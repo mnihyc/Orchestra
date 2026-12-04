@@ -3,7 +3,6 @@ import type * as LiveModule from '@/realtime/live';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { clearSignInLanding, expectSignInLanding } from '@/api/landingOpening';
 import { adminModeQuery } from '@/api/adminMode';
 import { permissionsKey, permissionsQuery } from '@/api/access';
 import { notificationPrefsKey, notificationPrefsQuery, notifiersKey, notifiersQuery } from '@/api/notifications';
@@ -105,29 +104,6 @@ it('keeps one bootstrap read when the joined live source has missed no personal 
     await vi.advanceTimersByTimeAsync(BASELINE_CHECK_AFTER_MS * 5);
     expect(calls.get.mock.calls.map(([path]) => path)).toEqual(['/me/bootstrap']);
   } finally { vi.useRealTimers(); retirePersonalEvents(); cache.clear(); client.session.setState(session); }
-});
-it.each(['current', 'behind'] as const)('opens Management from the landing and checks its shell only when its authority revision is behind (landing %s)', async (cut) => {
-  vi.useFakeTimers();
-  const session = client.session.getState();
-  const cache = new QueryClient({ defaultOptions: applicationQueries.getDefaultOptions() });
-  client.session.setState({ status: 'signed_in', userId: data.person.id });
-  calls.joined.mockReturnValueOnce(false).mockReturnValue(true);
-  const revision = { ...data.personal_revision };
-  if (cut === 'behind') revision.authority += 1;
-  calls.revision.mockReturnValue(revision);
-  calls.get.mockResolvedValueOnce({ shell: data, thread_id: null, thread: { status: 'omitted' } });
-  calls.get.mockResolvedValue({ ...data, personal_revision: revision });
-  expectSignInLanding(data.person.id);
-  try {
-    expect(await ensureShellBootstrap(cache, data.person.id)).toEqual(data);
-    expect(cache.getQueryData(adminModeQuery.queryKey)).toEqual({ available: true, as_admin: false });
-    expect(calls.get.mock.calls.map(([path]) => path)).toEqual(['/me/landing']);
-    paintContent();
-    await vi.advanceTimersByTimeAsync(BASELINE_CHECK_AFTER_MS * 5);
-    expect(calls.get.mock.calls.map(([path]) => path)).toEqual(cut === 'behind' ? ['/me/landing', '/me/bootstrap'] : ['/me/landing']);
-  } finally {
-    clearSignInLanding(); vi.useRealTimers(); retirePersonalEvents(); cache.clear(); client.session.setState(session);
-  }
 });
 it.each(['personal', 'inbox', 'meta', 'authority'] as const)('repairs a real gap in %s once without holding up the first content', async (member) => {
   vi.useFakeTimers();

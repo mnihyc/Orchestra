@@ -192,7 +192,7 @@ export function newActKey(): string {
 
 /** The authenticated client selects this only for binary upload pieces. XHR exposes actual
  * outbound progress, so a long upload renews the same silence timer as an incoming stream. */
-export async function sendFilePiece(request: Request, moved: () => void, sent?: (started: number) => void): Promise<Response> {
+export async function sendFilePiece(request: Request, moved: () => void): Promise<Response> {
   const body = await request.blob(); request.signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -214,8 +214,6 @@ export async function sendFilePiece(request: Request, moved: () => void, sent?: 
       resolve(new Response(xhr.response as ArrayBuffer, { status: xhr.status, statusText: xhr.statusText, headers }));
     };
     request.signal.addEventListener('abort', abort, { once: true });
-    const started = performance.now();
-    xhr.upload.onload = () => { moved(); sent?.(started); };
     xhr.send(body);
   });
 }

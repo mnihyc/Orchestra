@@ -1100,11 +1100,7 @@ async fn a_page_that_could_not_load_its_widget_is_let_in_only_where_the_service_
         .await
         .problem();
     assert_eq!(problem.code, ErrorCode::HumanCheckRequired);
-    assert_eq!(
-        VENDOR.calls().len(),
-        1,
-        "the service was asked once, with a token of the server's own"
-    );
+    assert_eq!(VENDOR.calls().len(), 1, "the service was asked once, with a token of the server's own");
     // What was found is remembered: the next claim does not ask the service again (a second call would find it
     // unreachable, and let the person in).
     let again = sign_in_as(&world, &ada, "198.51.100.11", Some("unloaded"))
@@ -1333,11 +1329,7 @@ async fn what_was_found_of_the_edge_is_used_while_a_new_look_is_made_and_nobody_
     world.set("human_check.look_secs", json!(3)).await;
     EDGE.serving(STACK_EDGE, &[POLICY_BEFORE]);
     sign_in_as(&world, &ada, "198.51.100.50", None).await.ok();
-    assert_eq!(
-        EDGE.asked().len(),
-        2,
-        "the address people open, and the edge inside, once"
-    );
+    assert_eq!(EDGE.asked().len(), 2, "the address people open, and the edge inside, once");
     // Within the time, nothing is looked at again.
     sign_in_as(&world, &ada, "198.51.100.51", None).await.ok();
     assert_eq!(EDGE.asked().len(), 2);

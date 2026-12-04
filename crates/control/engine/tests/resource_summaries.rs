@@ -77,7 +77,7 @@ async fn accept_as(world: &World, target: SummaryTarget, issuer: Id) -> Id {
         range: None,
     })
     .unwrap();
-    let source = json!({"target":target,"range":selected.pinned_range(),"snapshot":selected.material.snapshot,"policy":selected.policy.fingerprint,"selection":selected.backend_selection().unwrap()});
+    let source = json!({"target":target,"range":selected.pinned_range(),"snapshot":selected.material.snapshot,"policy":selected.policy.fingerprint});
     let accepted = rows::enqueue(
         &mut tx,
         cache.id,
@@ -172,7 +172,7 @@ async fn chosen(world: &World) {
         .set(
             world.topic,
             "auto.summarizer",
-            json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":world.provider,"offering":MODEL}}}),
+            json!({"kind":"model","provider_id":world.provider,"model_name":MODEL}),
         )
         .await;
 }

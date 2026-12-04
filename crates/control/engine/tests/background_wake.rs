@@ -728,8 +728,7 @@ async fn human_input_without_a_background_hold_preserves_the_existing_ordinary_q
 }
 
 #[tokio::test]
-async fn a_stopped_turns_task_never_starts_a_turn_by_itself_and_its_result_arrives_with_the_next_input_a_person_lets_run()
- {
+async fn stop_holds_its_future_completion_until_human_input_without_resuming_the_ordinary_queue() {
     use orch_link_contract::background::{BackgroundTaskState, BackgroundTasks};
     let world = World::new().await;
     let thread = world.thread("Stop completion hold").await;
@@ -763,54 +762,27 @@ async fn a_stopped_turns_task_never_starts_a_turn_by_itself_and_its_result_arriv
             }),
         )
         .await;
-    let held_completion = || async {
-        sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE thread_id=$1 AND state='pending' AND state_detail='background_stopped')")
+    common::eventually("the stopped turn's completion to be held", || async {
+        sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE thread_id=$1 AND state_detail='background_stopped')")
             .bind(thread).fetch_one(world.pool.pool()).await.unwrap()
-    };
-    common::eventually("the stopped turn's completion to be held", held_completion).await;
+    }).await;
     assert_eq!(world.turn_starts(thread).len(), 1);
-    // A message a person sends while the Stop holds the queue starts nothing either: the finished task does not
-    // take the turn it was stopped from (no paid work that nobody asked for), and waits, shown as finished.
     world
         .engine()
         .submit_input(&caller, thread, queued("I am back"))
         .await
         .unwrap();
-    world.engine().wake(thread);
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    assert_eq!(
-        world.turn_starts(thread).len(),
-        1,
-        "a stopped turn's task never starts a turn by itself"
-    );
-    assert!(held_completion().await);
+    let next = world.turn_start(thread, 1).await;
+    assert!(next.text.starts_with("Background task \"Build\" finished"));
     let held: bool = sqlx::query_scalar("SELECT queue_held FROM thread_inputs WHERE id=$1")
         .bind(waiting.input.id)
         .fetch_one(world.pool.pool())
         .await
         .unwrap();
-    assert!(held, "the ordinary queue stays held by the Stop");
-    // Resumed, the queue runs the person's messages, and the finished task's result arrives with the first of them.
-    let sync = world.sync(thread).await;
-    world
-        .engine()
-        .resume_queue(&caller, thread, sync.thread.queue.revision)
-        .await
-        .unwrap();
-    let next = world.turn_start(thread, 1).await;
-    assert!(next.text.contains("Already queued"), "{}", next.text);
     assert!(
-        next.text.contains("Background task \"Build\" finished"),
-        "{}",
-        next.text
+        held,
+        "a new input releases completion holds but does not resume the ordinary queue"
     );
-    // The result counts as given once the program takes the turn that carries it.
-    world.say(thread, common::turn_began(next.turn_id)).await;
-    common::eventually(
-        "the result to be delivered with the person's message",
-        || async { !held_completion().await },
-    )
-    .await;
 }
 
 #[tokio::test]
@@ -873,8 +845,6 @@ async fn a_lost_session_records_the_loss_and_never_revives_a_task_from_late_hist
             thread,
             orch_link_contract::events::Event::SessionLost(
                 orch_link_contract::events::SessionLost {
-                    expected: false,
-                    opening_id: world.opening_of(thread).await,
                     uncertain: false,
                     reason: "the native process ended".into(),
                 },
@@ -930,91 +900,6 @@ async fn a_lost_session_records_the_loss_and_never_revives_a_task_from_late_hist
         .bind(thread).fetch_one(world.pool.pool()).await.unwrap();
     assert!(lost);
     assert_eq!(world.turn_starts(thread).len(), 1);
-}
-
-#[tokio::test]
-async fn a_command_using_an_existing_session_keeps_its_source_while_its_owner_holds_the_thread() {
-    use orch_db::queries::{link, session_dependencies, threads};
-    use orch_link_contract::commands::{SerialKey, SessionBackground, SessionBackgroundEnd};
-    let world = World::new().await;
-    let thread = world.thread("Held native End").await;
-    let (turn, _) = world.running_turn(thread, "Begin").await;
-    world
-        .say(thread, turn_ended(turn.turn_id, TurnOutcome::Completed))
-        .await;
-    world.wait_state(thread, "idle").await;
-    let segment = world.segment_of(thread).await;
-    let mut conn = world.pool.acquire().await.unwrap();
-    let original = session_dependencies::target(&mut conn, thread, Some(segment))
-        .await
-        .unwrap();
-    let orch_link_contract::commands::NativeTarget::Session(binding) = &original else {
-        panic!("the original background session must keep its own session target");
-    };
-    assert_eq!(binding.opening_id, Some(world.opening_of(thread).await));
-    let mut held = world.pool.begin().await.unwrap();
-    threads::lock(&mut held, thread).await.unwrap();
-    let key = SerialKey::Thread(thread).wire();
-    for provided in [false, true] {
-        for (kind, body) in [
-            (
-                CommandKind::SessionBackground,
-                serde_json::to_value(SessionBackground {
-                    limits: Default::default(),
-                    thread_id: thread,
-                    segment_id: segment,
-                    cursor: None,
-                })
-                .unwrap(),
-            ),
-            (
-                CommandKind::SessionBackgroundEnd,
-                serde_json::to_value(SessionBackgroundEnd {
-                    thread_id: thread,
-                    segment_id: segment,
-                    command_id: "actual-native-task".into(),
-                })
-                .unwrap(),
-            ),
-        ] {
-            let id = orch_types::new_id();
-            let inserted = tokio::time::timeout(
-                common::PATIENCE,
-                link::insert_command(
-                    &mut conn,
-                    &link::NewCommand {
-                        content_transit: false,
-                        native_target: provided.then_some(&original),
-                        id,
-                        machine_id: world.machine_id,
-                        kind: kind.as_str(),
-                        body: &body,
-                        serial_key: key.as_deref(),
-                        deadline_at: world.clock.now()
-                            + chrono::Duration::seconds(i64::from(kind.deadline_secs())),
-                    },
-                    world.clock.now(),
-                ),
-            )
-            .await;
-            if inserted.is_err() {
-                held.rollback().await.unwrap();
-                panic!(
-                    "an existing-session command cannot wait on its own controller's thread lock"
-                );
-            }
-            assert!(inserted.unwrap().unwrap());
-            assert_eq!(
-                session_dependencies::command_native_target(&mut conn, id)
-                    .await
-                    .unwrap(),
-                Some(original.clone())
-            );
-        }
-    }
-    held.rollback().await.unwrap();
-    drop(conn);
-    world.shutdown().await;
 }
 
 #[tokio::test]

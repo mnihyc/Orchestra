@@ -53,15 +53,14 @@ fn largest(kind: CommandKind) -> Largest {
         | K::ProcResumeOwned
         | K::WatchSet
         | K::NodeRuntimeStart
+        | K::NodeRuntimeStop
         | K::NodeKeepEstimate
         | K::PortClose => Largest::ByType,
         K::MachineProbe
         | K::MachineUpdateNow
-        | K::NodeServerUpdate
         | K::MachinePolicySet
         | K::MachinePrograms
         | K::MachineRolesSet
-        | K::MachineGatewaySet
         | K::UnitAfterUp
         | K::PtyOpen
         | K::ScreenLook
@@ -134,9 +133,6 @@ fn largest(kind: CommandKind) -> Largest {
         | K::NodeSkillFetch
         | K::HostPorts
         | K::PortPublish => Largest::Checked,
-        K::NodeRuntimeStop => Largest::Paged(
-            "an absent runtime reports each original opening it has confirmed closed; their identities can span transport parts",
-        ),
         K::PtyStatus
         | K::FsRecordPrune
         | K::NodeKeptSweep
@@ -164,7 +160,6 @@ fn largest(kind: CommandKind) -> Largest {
         | K::McpRestart
         | K::McpImport
         | K::NodeRuntimeCreate
-        | K::NodeProgramAdmit
         | K::NodeRuntimeRemove
         | K::NodeNetworkApply
         | K::NodeMountsApply
@@ -273,10 +268,6 @@ fn every_growing_kind_is_checked_at_the_exact_serialized_byte_boundary() {
         // Cmd accepts neutral JSON until the catalogue decodes it; transport admission must
         // account for every byte even if a body is later refused for a different reason.
         let request = Frame::Cmd(Cmd {
-            native_target: None,
-            authority_until: None,
-            native_members: None,
-            native_revision: None,
             id: new_id(),
             kind: kind.as_str().into(),
             key: None,
@@ -339,7 +330,6 @@ fn every_kind_has_an_executable_carriage_decision_and_the_paged_kinds_are_named(
             "fs.restore.plan",
             "workspace.observe",
             "proc.list",
-            "node.runtime.stop",
             "node.resources.list",
         ]
     );
@@ -458,7 +448,6 @@ fn fixed_paged_side(kind: CommandKind, answer: bool) -> Option<String> {
         (K::AgentDiscoverSessions, false) => "AgentDiscoverSessions",
         (K::AgentHistoryHomeCleanup, false) => "AgentHistoryHomeCleanup",
         (K::ProcList, false) => "ProcList",
-        (K::NodeRuntimeStop, false) => "NodeRuntimeStop",
         (K::NodeResourcesList, false) => "NodeResourcesList",
         (K::OrchToolResult, true) => "Empty",
         _ => return None,

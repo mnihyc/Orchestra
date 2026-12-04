@@ -282,7 +282,6 @@ async fn input_access(
             .provider_use(
                 conn,
                 &ProviderUse {
-                    pool: None,
                     purpose: orch_access_contract::permissions::UsagePurpose::Turn,
                     person: principal.user(),
                     node: thread,
@@ -352,33 +351,27 @@ pub(super) async fn held_on_environment(
     let Some(environment) = environment else {
         return Ok(Vec::new());
     };
-    let object = ObjectRef {
-        kind: ObjectKind::Environment,
-        id: environment,
-    };
-    let (graph, resource, site) = match resources::site(conn, object).await {
-        Ok(found) => found,
-        Err(orch_authz::Error::NotFound(_)) => return Ok(Vec::new()),
-        Err(error) => return Err(ApiError::internal(error)),
-    };
-    let policies = orch_engine::access::resource_policies_at_home(conn, resource.home)
+    let policies = AuthzAccess::policies(conn, environment)
         .await
         .map_err(ApiError::internal)?;
-    let holdings = match resources::held_at_site(
+    let effective = match resources::effective(
         conn,
         principal,
-        graph,
-        &site,
-        policies.at(resource.home).node_policy(),
+        ObjectRef {
+            kind: ObjectKind::Environment,
+            id: environment,
+        },
+        policies.at(None).node_policy(),
     )
     .await
     {
-        Ok(holdings) => holdings,
+        Ok(effective) => effective,
         Err(orch_authz::Error::NotFound(_)) => return Ok(Vec::new()),
         Err(error) => return Err(ApiError::internal(error)),
     };
-    let mut held: Vec<String> = holdings
-        .into_iter()
+    let mut held: Vec<String> = effective
+        .held
+        .iter()
         .map(|held| held.permission)
         .filter(|permission| permission.area() == Area::Environment || permission.area().is_door())
         .map(|permission| permission.as_str().to_owned())
@@ -601,7 +594,6 @@ async fn thread_with_parts(
                 orch_tools_of(conn, id, environment, binding).await?
             };
             Some(ThreadBinding {
-                session_skills: binding.session_skills.clone(),
                 call_route: if inspecting {
                     None
                 } else {
@@ -791,11 +783,9 @@ async fn thread_with_parts(
             reference.thread_display = Some(Box::new(facts.display.clone()));
         }
     }
-    let environment_preparation = if !inspecting
-        && parts.row.state == rows::thread_state::STARTING
-        && parts.row.starting_step.as_deref() == Some("environment")
-        && let Some(environment) = &facts.environment
-    {
+    let environment_preparation = if inspecting {
+        None
+    } else if let Some(environment) = &facts.environment {
         orch_engine::environment_preparation::of_thread(conn, id, environment.id)
             .await
             .map_err(ApiError::internal)?
@@ -811,7 +801,6 @@ async fn thread_with_parts(
     } else {
         None
     };
-    let source = orch_engine::jobs::source::visible_source(facts.source, &environment_permissions);
     Ok(Thread {
         environment_preparation,
         program: facts.program,
@@ -836,7 +825,7 @@ async fn thread_with_parts(
         environment: facts.environment,
         environment_permissions,
         directory: facts.directory,
-        source,
+        source: facts.source,
         links: facts.links,
         suggested_links: facts.suggested_links,
         work: facts.work,

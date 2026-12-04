@@ -35,7 +35,7 @@ struct Journal {
     request: Hash,
     generation: i64,
     parent_device: u64,
-    parent_inode: crate::platform::FileNumber,
+    parent_inode: u64,
     ignore_fingerprint: Hash,
     stage: Option<Stage>,
     result: Option<FsDirectoryCopyResult>,
@@ -46,7 +46,7 @@ struct Journal {
 struct Stage {
     name: String,
     device: u64,
-    inode: crate::platform::FileNumber,
+    inode: u64,
 }
 
 fn conditional_request(request: &FsMaterializeIfAbsent) -> FsMaterialize {

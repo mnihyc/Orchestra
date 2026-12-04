@@ -164,8 +164,6 @@ use orch_api_contract::auth::TokenCreateResponse;
 
 use orch_api_contract::auth::TokenCreated;
 
-use orch_api_contract::common::{CollectionQuery, Page};
-
 use orch_api_contract::common::ErrorCode;
 
 use orch_api_contract::common::FieldFault;
@@ -1494,7 +1492,7 @@ fn session_list_operation<'a>(
     ctx: &'a Ctx,
     conn: &'a mut Conn,
     caller: &'a Caller,
-    _query: CollectionQuery,
+    (): (),
     (): (),
 ) -> OperationFuture<'a> {
     Box::pin(async move {
@@ -1514,21 +1512,14 @@ fn session_list_operation<'a>(
     })
 }
 
-async fn sessions(ctx: Ctx, query: CollectionQuery, (): ()) -> ApiResult<Page<SessionInfo>> {
+async fn sessions(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<SessionInfo>> {
     use crate::key_operations::credentials::{self, Read};
     let mut tx = orch_db::queries::feeds::begin_reading(&ctx.app.db).await?;
     let principal = ctx.operation_principal(&mut tx).await?;
     let read = ctx.operation_data::<Read<Vec<SessionInfo>>>()?;
     let data = credentials::complete(&ctx, &mut tx, &principal, read.as_ref()).await?;
     tx.commit().await.map_err(orch_db::DbError::from)?;
-    orch_api_base::collection::snapshot(
-        &query,
-        &format!("{}:{}", ctx.route.name, principal.caller().user()),
-        data,
-        |row| (row.last_used_at.unix_millis().saturating_neg(), row.id),
-        |row| format!("{} {}", row.user_agent, row.ip.as_deref().unwrap_or("")),
-        false,
-    )
+    Ok(data)
 }
 
 async fn session_infos(
@@ -1701,7 +1692,7 @@ fn token_list_operation<'a>(
     ctx: &'a Ctx,
     conn: &'a mut Conn,
     caller: &'a Caller,
-    _query: CollectionQuery,
+    (): (),
     (): (),
 ) -> OperationFuture<'a> {
     Box::pin(async move {
@@ -1719,21 +1710,14 @@ fn token_list_operation<'a>(
     })
 }
 
-async fn tokens(ctx: Ctx, query: CollectionQuery, (): ()) -> ApiResult<Page<ApiTokenInfo>> {
+async fn tokens(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<ApiTokenInfo>> {
     use crate::key_operations::credentials::{self, Read};
     let mut tx = orch_db::queries::feeds::begin_reading(&ctx.app.db).await?;
     let principal = ctx.operation_principal(&mut tx).await?;
     let read = ctx.operation_data::<Read<Vec<ApiTokenInfo>>>()?;
     let data = credentials::complete(&ctx, &mut tx, &principal, read.as_ref()).await?;
     tx.commit().await.map_err(orch_db::DbError::from)?;
-    orch_api_base::collection::snapshot(
-        &query,
-        &format!("{}:{}", ctx.route.name, principal.caller().user()),
-        data,
-        |row| (row.created_at.unix_millis().saturating_neg(), row.id),
-        |row| row.name.clone(),
-        false,
-    )
+    Ok(data)
 }
 
 /// Whether the person may see the node, which is what it takes to keep a

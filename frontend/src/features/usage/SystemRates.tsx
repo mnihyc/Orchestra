@@ -1,5 +1,4 @@
 /** The system's own pattern rate card and guarded catalogue replacement, using the same rate form. */
-import { PathLink } from '@/shell/TrailLink';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -71,7 +70,7 @@ export function SystemRates() {
       {catalogue.data !== undefined && catalogue.data !== null && <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-text-muted"><span>{t('usage.rates.catalogueFrom',{date:catalogue.data.as_of,origin:t(`usageAdmin.origins.${catalogue.data.origin}`)})}</span><span>{t('usage.rates.catalogueLoaded')} <RelativeTime at={catalogue.data.loaded_at} /></span></p>}
       {catalogue.data === null && <EmptyState compact title={t('usage.rates.catalogue.none')} description={t('usage.rates.catalogue.noneAbout')} />}
       {catalogue.error && <ErrorAlert error={catalogue.error} />}
-      <div className="flex flex-wrap gap-2"><Button onClick={() => setSeeing(true)}>{t('usage.rates.see')}</Button><Button pending={replace.isPending} blocked={!canFetch} reason={!canFetch ? t('usageAdmin.fetchSourceMissing') : undefined} onClick={() => replace.mutate('fetch')}>{t('usageAdmin.fetch')}</Button><Button disabled={replace.isPending} onClick={() => replace.mutate('shipped')}>{t('usageAdmin.shipped')}</Button><Button size="sm" variant="ghost" asChild><PathLink href="/admin/settings?setting=usage.catalogue_url">{t('usageAdmin.source')}</PathLink></Button></div>
+      <div className="flex flex-wrap gap-2"><Button onClick={() => setSeeing(true)}>{t('usage.rates.see')}</Button><Button pending={replace.isPending} blocked={!canFetch} reason={!canFetch ? t('usageAdmin.fetchSourceMissing') : undefined} onClick={() => replace.mutate('fetch')}>{t('usageAdmin.fetch')}</Button><Button disabled={replace.isPending} onClick={() => replace.mutate('shipped')}>{t('usageAdmin.shipped')}</Button><Button size="sm" variant="ghost" asChild><a href="/admin/settings?setting=usage.catalogue_url">{t('usageAdmin.source')}</a></Button></div>
       <Input type="file" accept="application/json,.json" label={t('usageAdmin.file')} onChange={(event) => setFile(event.target.files?.[0] ?? null)} disabled={replace.isPending} />
       <Button className="self-start" disabled={file === null || replace.isPending} onClick={() => replace.mutate('file')}>{t('usageAdmin.upload')}</Button>
       {replace.isSuccess && <StateLine compact role="status" title={unchanged ? t('usageAdmin.nothingNew') : t(replace.data.source === 'fetch' ? 'usageAdmin.fetched' : 'usageAdmin.updated', { count: replace.data.after.families.length, total: formatNumber(replace.data.after.families.length, locale) })} message={<RelativeTime at={replace.data.after.loaded_at} />} />}

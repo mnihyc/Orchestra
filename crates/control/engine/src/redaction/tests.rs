@@ -778,10 +778,8 @@ async fn malformed_native_values_never_escape_into_decode_logs() {
         .with_writer(move || writer.clone())
         .finish();
     let engine = world.engine();
-    let opening = world.opening_of(thread).await;
     let mut tx = world.pool.begin().await.unwrap();
     let events = [orch_link::streams::DeliveredEvent {
-        native_opening_id: Some(opening),
         seq: 900,
         at: world.clock.time(),
         kind: "item.started".into(),

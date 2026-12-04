@@ -209,44 +209,6 @@ describe('answers replace rows', () => {
     cache.clear();
   });
 
-  it('resolves initial data for missing, disabled and available details without enumerating 5,000 cached reads', () => {
-    const cache = new LiveQueryClient();
-    for (let i = 0; i < 5_000; i++) cache.setQueryData(['background', i], i);
-    const list = ['environments', 'reader'];
-    const row = { id: 'env', name: 'Workspace', access: { permissions: ['environment.view'] } };
-    cache.setQueryData(list, [row]);
-    const all = vi.spyOn(cache.getQueryCache(), 'getAll');
-    try {
-      for (let i = 0; i < 20; i++) {
-        expect(cachedRow(cache, 'environment', '')).toBeUndefined();
-        expect(cachedRow(cache, 'environment', 'missing')).toBeUndefined();
-        expect(cachedRow(cache, 'environment', row.id)).toBe(row);
-      }
-      expect(all).not.toHaveBeenCalled();
-      expect(cachedRow(cache, 'provider', row.id)).toBeUndefined();
-      const second = ['everything', 'reader', 'resources'];
-      cache.setQueryData(second, { pages: [{ items: [{ id: row.id, resource: { kind: 'environment', value: row } }] }] });
-      cache.removeQueries({ queryKey: list, exact: true });
-      expect(cachedRow(cache, 'environment', row.id)).toBe(row);
-      cache.setQueryData(second, { pages: [{ items: [{ id: row.id, content_hidden: true }] }] });
-      expect(cachedRow(cache, 'environment', row.id)).toBeUndefined();
-    } finally { all.mockRestore(); cache.clear(); }
-  });
-
-  it('sees a list replacement or withdrawal while that list is notifying its detail readers', () => {
-    const cache = new LiveQueryClient();
-    const key = ['providers', 'mine'];
-    cache.setQueryData(key, [before]);
-    const names: (string | undefined)[] = [];
-    const observer = new QueryObserver(cache, { queryKey: key, enabled: false });
-    const off = observer.subscribe(() => names.push(cachedRow(cache, 'provider', before.id)?.name));
-    try {
-      cache.setQueryData(key, [after]);
-      cache.setQueryData(key, []);
-      expect(names).toEqual([after.name, undefined]);
-    } finally { off(); cache.clear(); }
-  });
-
   it('does not seed a provider page from a list row that holds none of its models', () => {
     const cache = new QueryClient();
     const row = { ...before, models_count: 2, models: [] };

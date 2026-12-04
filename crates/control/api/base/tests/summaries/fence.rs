@@ -14,7 +14,6 @@ const WATCHDOG: Duration = Duration::from_secs(5);
 
 fn stored(command: orch_engine::commands::Outgoing) -> StoredCommand {
     StoredCommand {
-        native_target: command.native_target,
         id: Some(command.id),
         machine: command.machine,
         kind: command.kind.as_str().into(),
@@ -43,14 +42,8 @@ async fn pending_as(s: &Scene, thread: Id, provider: Id, token: &str) -> StoredC
         .body(&SummaryRefreshBody {
             client_id: new_id(),
             model: Some(SummaryModelChoice {
-                backend: orch_provider_contract::capabilities::BackendRef {
-                    route: "summarizer-model.complete".into(),
-                    offering: Some(orch_provider_contract::capabilities::OfferingRef {
-                        provider,
-                        offering: MODEL.into(),
-                    }),
-                    ..Default::default()
-                },
+                provider_id: provider,
+                model: MODEL.into(),
                 params: None,
             }),
             range: None,

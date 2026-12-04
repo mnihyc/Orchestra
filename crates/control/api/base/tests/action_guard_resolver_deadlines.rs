@@ -341,14 +341,14 @@ async fn run(case: Case) {
             .await
             .unwrap();
         identity_lock.rollback().await.unwrap();
-        // Both the first lookup and the validation of a saved snapshot must reach
-        // this backend's role or permission lock before the test advances the clock.
+        // This native holder-frame query compares current role AND page expiry in its
+        // valid-until stamp, even when the holder identities themselves are cached.
         let reached = blocked_frame(
             &world,
             frame_pid,
             request_backend,
             &pending,
-            "/* effective holder identities and their validity interval. */%",
+            "%with kept as materialized%pg_snapshot_xmin%access_changes_floor%",
         )
         .await;
         if !reached {

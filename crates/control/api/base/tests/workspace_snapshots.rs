@@ -562,10 +562,7 @@ async fn a_selection_must_name_a_path_inside_the_workspace() {
     .await
     .problem();
     assert_eq!(empty.code, ErrorCode::RequestInvalid);
-    for (outside, code) in [
-        ("../x", ErrorCode::NotFound),
-        ("/etc", ErrorCode::RequestInvalid),
-    ] {
+    for outside in ["../x", "/etc"] {
         let refused = create(
             &site,
             &site.ada,
@@ -579,7 +576,7 @@ async fn a_selection_must_name_a_path_inside_the_workspace() {
         )
         .await
         .problem();
-        assert_eq!(refused.code, code, "{outside}");
+        assert_eq!(refused.code, ErrorCode::NotFound, "{outside}");
     }
     let malformed = create(
         &site,

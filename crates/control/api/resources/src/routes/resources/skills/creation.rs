@@ -314,7 +314,6 @@ impl Opening {
             .issue_stored_before(
                 crate::dispatch::StoredCommand {
                     content_transit: false,
-                    native_target: entry.command.native_target.clone(),
                     id: Some(entry.command.id),
                     machine: entry.command.machine,
                     kind: entry.command.kind.as_str().into(),

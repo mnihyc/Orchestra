@@ -63,47 +63,11 @@ async fn private_command_operands_and_reply_identifiers_keep_their_exact_bytes_i
     let machine = insert_machine(&mut conn, "private reply host", "connected")
         .await
         .unwrap();
-    use orch_db::queries::{
-        hierarchy::testing::insert_node,
-        resources::{access_fixtures::insert_resource, testing::insert_user},
-    };
-    let owner = insert_user(&mut conn, "operator").await.unwrap();
-    let (org, project, topic, thread, segment) = (new_id(), new_id(), new_id(), new_id(), new_id());
-    for (id, kind, parent) in [
-        (org, "org", None),
-        (project, "project", Some(org)),
-        (topic, "topic", Some(project)),
-        (thread, "thread", Some(topic)),
-    ] {
-        insert_node(&mut conn, id, kind, parent, kind, owner)
-            .await
-            .unwrap();
-    }
-    let agent = insert_resource(&mut conn, "agent", Some(owner), Some(topic), "Agent")
-        .await
-        .unwrap();
-    let provider = insert_resource(&mut conn, "provider", Some(owner), Some(topic), "Provider")
-        .await
-        .unwrap();
-    let environment = orch_db::queries::hierarchy::testing::put_thread_in_environment(
-        &mut conn,
-        thread,
-        "connected",
-        owner,
-        topic,
-    )
-    .await
-    .unwrap();
-    sqlx::query("INSERT INTO segments(id,thread_id,continuation_id,ordinal,agent_id,provider_id,environment_id,machine_id,env_generation,arrangement,credential_path,seq_updated)
-        SELECT $2,node_id,active_continuation_id,1,$3,$4,$5,$6,1,'together','native',0 FROM threads WHERE node_id=$1")
-        .bind(thread).bind(segment).bind(agent).bind(provider).bind(environment).bind(machine)
-        .execute(&mut *conn).await.unwrap();
     let id = new_id();
-    let body = json!({"thread_id":thread,"segment_id":segment,"native_session_ref":"native\0id","text":"literal�value"});
+    let body = json!({"native_session_ref":"native\0id","text":"literal�value"});
     link::insert_command(
         &mut conn,
         &NewCommand {
-            native_target: None,
             id,
             machine_id: machine,
             kind: "session.open",

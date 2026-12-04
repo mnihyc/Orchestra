@@ -163,10 +163,6 @@
       {
         "name": "input_prefix",
         "feature": "native_input_prefix"
-      },
-      {
-        "name": "confinement.no_tools",
-        "feature": "side_thread_modes.no_tools"
       }
     ],
     "tool_names": {

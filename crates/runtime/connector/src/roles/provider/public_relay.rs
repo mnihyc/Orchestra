@@ -120,9 +120,10 @@ impl ProviderRole {
         for (name, value) in body.headers {
             let name = http::HeaderName::try_from(name).map_err(failed)?;
             let value = http::HeaderValue::try_from(value).map_err(failed)?;
-            if orch_model_contract::protocol::relay_request_headers()
-                .any(|allowed| allowed == name.as_str())
-            {
+            if matches!(
+                name.as_str(),
+                "accept" | "content-type" | "anthropic-version" | "anthropic-beta" | "openai-beta"
+            ) {
                 request.headers_mut().insert(name, value);
             }
         }

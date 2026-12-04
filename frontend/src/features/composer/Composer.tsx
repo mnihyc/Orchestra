@@ -9,7 +9,8 @@
  * also holds references, binding, model and effort, native approval mode and context. Before a message
  * goes past a limit, the limit is read first.
  */
-import { captureThreadExecution } from '@/api/threadRead';
+import { LinkSharing, useLinkSharing } from '@/features/sharing/LinkSharing';
+import { captureThreadRead, isCurrentThreadRead } from '@/api/threadRead';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { useViewInstance } from '@/features/workbench/instance';
 import { useQuery } from '@tanstack/react-query';
@@ -37,7 +38,6 @@ import { sideAvailable, sideRefusal } from '@/features/side-threads/availability
 import { composerWriter, steerRefusedFor, submitInput, useAttachmentParts, useBox, useComposerStore, useDraftSync } from '@/features/composer/Draft';
 import { ModelEffort } from '@/features/composer/ModelEffort';
 import { ViewerAccessLine } from '@/features/composer/ViewerAccessLine';
-import { SandboxShortfallLine } from '@/features/composer/SandboxShortfall';
 import { needsPlanDefault, planningFor } from '@/features/composer/planning';
 import { PlanSwitch } from '@/features/composer/PlanSwitch';
 import { type ControlName, contextStart, statesOf } from '@/features/composer/modelState';
@@ -82,6 +82,7 @@ export function Composer(props: { thread: Thread; onSent?: () => void } | { ask:
 function ThreadComposer({ thread, onSent }: { thread: Thread; onSent?: () => void }) {
   const { t, i18n } = useTranslation();
   const threadId = thread.id;
+  const agentId = thread.binding?.agent.id ?? null;
   const shown = useViewShown();
   const read = useThreadReadRef(threadId);
   const instance = useViewInstance();
@@ -105,7 +106,6 @@ function ThreadComposer({ thread, onSent }: { thread: Thread; onSent?: () => voi
   });
   const composing = useRef(false);
   const [prompt, setPrompt] = useState<Delivery | null>(null);
-  const [sendError, setSendError] = useState<unknown>(null);
   const [blockedSend, setBlockedSend] = useState<Delivery | null>(null);
   const [reference, setReference] = useState<{ kind: ReferenceKind; query: string } | null>(null);
   // The control whose list is open, where a command of the box opens it.
@@ -118,8 +118,6 @@ function ThreadComposer({ thread, onSent }: { thread: Thread; onSent?: () => voi
   const mayDrive = holds(thread.access, 'thread.interact');
   const parametersState = useQuery({ ...parametersQuery(threadId), enabled: mayDrive && shown });
   const parameters = parametersState.data;
-  // A thread already held for its tool access says so in its banner, with the same act.
-  const shortfall = thread.blocked?.sandbox === null || thread.blocked?.sandbox === undefined ? parameters?.composer?.sandbox_shortfall ?? null : null;
   const model = thread.model ?? parameters?.model.value;
   const program = thread.binding?.program;
   const buildOff = program?.build?.check?.off ?? [];
@@ -183,9 +181,8 @@ function ThreadComposer({ thread, onSent }: { thread: Thread; onSent?: () => voi
   const stop = useStop(threadId, over ? null : activeTurnId, live, starting);
   const draft = useDraftSync(threadId, mayDrive, main, shown);
 
-  // Engines without content-sized textareas measure the draft when text or cell width changes.
+  // Text and cell-width changes use the same existing twelve-line bound.
   useEffect(() => {
-    if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content')) return;
     const element = box.current;
     if (element === null) return;
     const resize = () => {
@@ -250,17 +247,24 @@ function ThreadComposer({ thread, onSent }: { thread: Thread; onSent?: () => voi
   const blockedReason = blockedSend === null || empty ? false : inputReason || whyNot(blockedSend, state, t);
   const schedule = useScheduleComposer(thread, mayDrive && shown, inputUnavailable(state, { mayDrive, empty, tooLong, attachmentsWaiting }, t), { plan: planning, delivery: preferred });
 
+  const sharing = useLinkSharing({ origin: { kind: 'thread_input', thread_id: threadId }, placeId: threadId, sender: null,
+    agent: { id: threadId, kind: 'thread', name: thread.name, redacted: false }, version: JSON.stringify([read.key, agentId, planning]) },
+  [...(text === '' ? [] : [{ type: 'text' as const, text }]), ...parts], mayDrive && shown);
+
   const sendInput = (delivery: Delivery, bypass: Parameters<typeof submitInput>[3]) => {
     if (inputReason !== false || whyNot(delivery, state, t) !== false) {
       setBlockedSend(delivery);
       return;
     }
+    if (sharing.blocked) return;
     setBlockedSend(null);
-    try { captureThreadExecution(read); } catch (error) { setSendError(error); return; }
-    setSendError(null);
+    let captured: ReturnType<typeof captureThreadRead>;
+    try { captured = captureThreadRead(read); } catch (error) { sharing.fail(error); return; }
     const content = [...(text === '' ? [] : [{ type: 'text' as const, text }]), ...parts];
-    setText(''); composerWriter.setParts(threadId, []); composerWriter.letNextPass(threadId, undefined);
-    submitInput(read, content, delivery, bypass, undefined, planning); onSent?.();
+    void sharing.send(() => {
+      setText(''); composerWriter.setParts(threadId, []); composerWriter.letNextPass(threadId, undefined);
+      submitInput(read, content, delivery, bypass, undefined, planning); onSent?.();
+    }, () => isCurrentThreadRead(captured));
   };
 
   const send = (delivery: Delivery) => {
@@ -268,6 +272,7 @@ function ThreadComposer({ thread, onSent }: { thread: Thread; onSent?: () => voi
       setBlockedSend(delivery);
       return;
     }
+    if (sharing.blocked) return;
     setBlockedSend(null);
     // A person who already said that the next message may go past what is in its way is not asked again.
     const requestedPass = useComposerStore.getState().passNext[threadId];
@@ -358,7 +363,7 @@ function ThreadComposer({ thread, onSent }: { thread: Thread; onSent?: () => voi
           rows={1}
           placeholder={mayDrive ? t('composer.placeholder', { agent: agent === '' ? t('composer.theAgent') : agent }) : t('thread.watching.title')}
           value={text}
-          disabled={!mayDrive}
+          disabled={!mayDrive || sharing.busy}
           onChange={(event) => { if (mayDrive) setText(event.target.value); }}
           onKeyDown={onKeyDown}
           {...slash.boxProps}
@@ -371,18 +376,16 @@ function ThreadComposer({ thread, onSent }: { thread: Thread; onSent?: () => voi
               fileDrops.read(event.clipboardData, t('uploads.target.thread'), (files) => uploads.add(files));
             } else if (pastes.paste(event.clipboardData.getData('text/plain'))) event.preventDefault();
           }}
-          className="field-sizing-content resize-none border-0 bg-transparent px-2 py-1 shadow-none focus-visible:outline-none"
-          style={{ maxHeight: `min(var(--composer-max-height), calc(${MOST_LINES}lh + 2 * var(--spacing-1)))` }}
+          className="max-h-(--composer-max-height) resize-none border-0 bg-transparent px-2 py-1 shadow-none focus-visible:outline-none"
           fieldClassName="w-full"
         />
         <ComposerControls thread={thread}
           notices={mayDrive ? <DraftMark status={draft} threadId={threadId} /> : undefined}
-          access={mayDrive ? shortfall === null ? undefined : <SandboxShortfallLine thread={thread} report={shortfall} /> : <ViewerAccessLine thread={thread} />}
-          gone={mayDrive ? parameters?.gone : undefined} onChooseModel={() => setControl('model')}
+          access={mayDrive ? undefined : <ViewerAccessLine thread={thread} />}
           attachment={<AttachButton onPress={() => fileInput.current?.click()} disabled={!mayDrive} onFile={() => setReference({ kind: 'file', query: '' })} onDocument={() => setReference({ kind: 'document', query: '' })} fileReason={fileReason} extras={actEntries} />}
           contextOpen={control === 'context'} onContextOpenChange={(open) => setControl((held) => open ? 'context' : held === 'context' ? null : held)}
           model={thread.program?.id === 'orch' ? undefined : <ModelEffort thread={thread} variant="composer" compact readOnly={!mayDrive} open={control === 'context' ? null : control} onOpenChange={setControl} />}
-          delivery={<DeliveryControl state={state} stop={stop} mayDrive={mayDrive} empty={empty} tooLong={tooLong} attachmentsWaiting={attachmentsWaiting} onSend={send} onSchedule={schedule.open} scheduleUnavailable={schedule.reason} onAskOnSide={undefined} />}
+          delivery={<DeliveryControl state={state} stop={stop} mayDrive={mayDrive} empty={empty} tooLong={tooLong} attachmentsWaiting={attachmentsWaiting || sharing.blocked} onSend={send} onSchedule={schedule.open} scheduleUnavailable={schedule.reason} onAskOnSide={undefined} />}
           plan={planOffered || planUnavailable !== undefined ? <PlanSwitch on={planning} defaulted={needsPlan && planDefaultsKnown} onChange={(on) => composerWriter.setPlanning(threadId, on)} unavailable={!mayDrive ? t('composer.row.readOnly') : planUnavailable ?? (planPending ? t('composer.plan.checking') : undefined)} /> : undefined}
         />
         {mayDrive && active && live && <p className="px-2 text-xs text-text-muted" data-delivery-hint>{t(noSteer ? 'composer.runningQueueHint' : isApplePlatform() ? 'composer.runningHintMac' : 'composer.runningHint')}</p>}
@@ -397,7 +400,7 @@ function ThreadComposer({ thread, onSent }: { thread: Thread; onSent?: () => voi
       </ComposerFrame>
       </DropTarget>
       {schedule.dialog}
-      {mayDrive && sendError !== null && <ErrorAlert error={sendError} />}
+      {mayDrive && <LinkSharing sharing={sharing} />}
       {mayDrive && slash.problem}
       {mayDrive && blockedReason !== false && <p role="status" className="text-sm text-text-muted">{blockedReason}</p>}
       {mayDrive && planPending && planReadError !== null && <ErrorAlert error={planReadError} action={<Button size="sm" onClick={() => { void (parametersState.isSuccess ? planSettings.refetch() : parametersState.refetch()); }}>{t('common.tryAgain')}</Button>} />}

@@ -1,7 +1,7 @@
 ---
 group: resources
 title: Resources and movement
-screens: /resources/pools, /resources/pools/$id, /resources, /resources/agents/$id, /resources/machines/$id, /resources/providers/$id, /resources/environments/$id, /thread/$threadId
+screens: /resources, /resources/agents/$id, /resources/machines/$id, /resources/providers/$id, /resources/environments/$id, /thread/$threadId
 keywords: environment, provider, home, browser, display, port, files, terminal, folders, fork, move, connect a machine, install, service, foreground, data directory, remove, multiple connectors
 summary: Understand environments, providers, agent profiles and machines before you change where work runs.
 ---
@@ -102,14 +102,3 @@ A request to copy a home or a private layer needs its reviewed way of transfer. 
 Each resource has owners and a home, shown with the place that contains it. It is used where its permission page gives access, not only where it was made. Deleting or moving it needs **Manage** and does not borrow the permission of another person from a thread that happens to use it. Read [sharing](workflows.md#share-a-thing-or-a-place) before you give access, and [settings and usage](settings-and-usage.md#limits) for limits on its work.
 
 A resource you can read keeps the actions to manage it visible. Without **Manage**, the action stays disabled and names that requirement. Opening or copying its link still works. Actions that depend on a state, and the reviews before deleting, keep their usual checks.
-
-
-<a id="pools"></a>
-
-## Pools
-
-A pool is a configured group chosen as one model, provider, environment or host. Make it from the existing group and choose its policy. A disabled draft stays available to inspect and edit. Enable and Lend members are separate explicit choices.
-
-Pool Use alone grants no member Use. Lending also needs the member's Through pools consent and its giver's current sharing rights. Models, services, efforts, arrangements and places must fit one complete allowance. An inherited private cut or lock applies to lending too. A hidden member stays hidden unless its member-side entry permits names.
-
-The chosen member, policy and skipped reasons appear where the choice happens. A pool does not move a thread's environment or create another retry engine. Call recovery owns what happens after a failure; an uncertain admitted request retains its original member and receipt.

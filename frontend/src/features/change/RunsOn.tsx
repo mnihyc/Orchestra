@@ -12,7 +12,6 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { agentsQuery, providerModelsQuery, providersQuery } from '@/api/resources';
-import { hostChoiceTarget } from '@/features/resources/pools/hostTarget';
 import { startOptionsQuery, threadBindingOptionsQuery } from '@/api/start';
 import type { Agent, ModelOption, Provider, ProviderModel, Thread } from '@/generated/api-types';
 import { agentChoicesOf, type AgentChoice, AgentChip } from '@/features/composer/BindingLists';
@@ -177,7 +176,7 @@ function DestinationRuns({ thread, topic, choices, onChange }: RunsOnProps & { t
   const { t } = useTranslation();
   const where = choices.where;
   const environment = where.kind === 'same' ? thread.environment?.id ?? null : where.kind === 'use' ? where.id || null : 'new';
-  const options = useQuery(startOptionsQuery(topic, environment, undefined, where.kind === 'new' ? { host_id: where.hostId === null ? null : hostChoiceTarget(where.hostId) } : undefined));
+  const options = useQuery(startOptionsQuery(topic, environment, undefined, where.kind === 'new' ? { host_id: where.hostId } : undefined));
   const runs = runsOf(choices, thread);
   const providers = options.data?.providers ?? [];
   const selected = providers.find((entry) => entry.provider.id === runs.providerId);

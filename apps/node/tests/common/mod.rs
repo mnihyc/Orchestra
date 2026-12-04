@@ -564,13 +564,13 @@ pub struct Api {
     pub app: App,
     pub port: u16,
     pub applier: Arc<RecordingApplier>,
-    /// A controlled pause on nonzero download ranges of a selected upload.
+    /// A controlled pause after the first real download piece of a selected upload.
     pub download: Arc<DownloadGate>,
     stop: CancellationToken,
     task: Option<JoinHandle<std::io::Result<()>>>,
 }
 
-/// Holds later ranges of one real native download while its first piece can finish.
+/// Holds later ranges of one real native download, after its first piece was written.
 pub struct DownloadGate {
     hash: Mutex<Option<orch_types::Hash>>,
     entered: tokio::sync::Semaphore,
@@ -593,7 +593,7 @@ impl DownloadGate {
         *selected = Some(hash);
     }
 
-    /// Waits until the source has a nonzero range parked.
+    /// Waits for a range after a completed first piece, using the lab's original patience.
     pub async fn entered(&self) {
         tokio::time::timeout(PATIENCE, self.entered.acquire())
             .await

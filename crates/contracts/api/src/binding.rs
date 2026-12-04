@@ -394,9 +394,6 @@ pub struct BindingEnvironment {
     /// Most recently measured room on this choice's visible placement source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<crate::environment::PlaceRoom>,
-    /// Last reported capacity of a visible machine providing this directory.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub capacity: Option<crate::environment::MachineCapacity>,
     /// Its first owner, using the resource's existing protected owner reference.
     #[serde(default)]
     pub owner: Option<crate::users::UserRef>,
@@ -607,15 +604,15 @@ pub struct NewEnvironment {
     /// The template; what its home resolves when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template_id: Option<Id>,
-    /// A canonical host or host-pool target. Omission inherits the home; `null` explicitly chooses
-    /// Most room. An accepted creation retains its exact native host separately from this intent.
+    /// The host. When left out, whatever the home resolves; when `null`, the host with the most
+    /// room among those the caller may use.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "absent_or_null"
     )]
-    #[schemars(with = "Option<orch_provider_contract::pools::Target>")]
-    pub host_id: Option<Option<orch_provider_contract::pools::Target>>,
+    #[schemars(with = "Option<Id>")]
+    pub host_id: Option<Option<Id>>,
     /// Values of its own for the keys whose scope is environment: mounts, storage, resources, what
     /// it needs, variables, idle stop, update, removal when unused, and what its exec node offers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
