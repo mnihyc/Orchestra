@@ -9,7 +9,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, ShieldCheck, ShieldQuestionMark, ShieldX } from 'lucide-react';
 import type { TFunction } from 'i18next';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { asPortApproval, PortApprovalCard } from '@/features/ports/Request';
@@ -26,6 +26,7 @@ import { ApprovalDeliveryFacts, approvalDeliveryFragment } from '@/features/appr
 import { approvalAtItem, approvalOutcome } from '@/features/approvals/current';
 import { approvalSnapshot } from '@/features/approvals/snapshot';
 import { AnswersForm, decisionOfOption, ElicitationForm, type HarnessApproval, OptionButtons, optionWords, planDecision, RequestBody } from '@/features/approvals/Harness';
+import { PREVIEW_LINES } from '@/ui/Preview';
 import { PlanAnswer } from '@/features/approvals/PlanAnswer';
 import { useConversationTurn, useTimelineContext } from '@/features/timeline/context';
 import { ItemFrame } from '@/features/timeline/ItemActions';
@@ -64,6 +65,34 @@ function decidedWhat(approval: Approval, t: TFunction): string {
     case 'pending':
       return t('approvals.waiting');
   }
+}
+
+/** What the decision came to, as the step it was made for tells it: "Allowed once", "Allowed for this thread", "Denied: the person's note". */
+function decisionWords(approval: Approval, t: TFunction): string {
+  if (approval.kind === 'harness') {
+    const decision = approval.decision as { option_id?: string; note?: string } | null;
+    const option = approval.request.options.find((candidate) => candidate.id === decision?.option_id);
+    if (option?.style === 'allow' && option.scope === 'once') return t('approvals.decided.once');
+    if (option?.style === 'allow' && option.scope === 'thread') return t('approvals.decided.thread');
+    if (option?.style === 'allow' && option.scope === 'session') return t('approvals.decided.session');
+    if (option?.style === 'deny') return decision?.note !== undefined && decision.note.trim() !== '' ? t('approvals.decided.deniedNote', { note: decision.note.trim() }) : t('approvals.denied');
+  }
+  return decidedWhat(approval, t);
+}
+
+/** The decision of a command or a change of files, in the opened detail of the step it was made for: one line, no card of its own. */
+export function StepDecision({ item }: { item: ApprovalItem }) {
+  const { t } = useTranslation();
+  const id = item.payload.approval_id;
+  const inline = approvalSnapshot(item.payload.approval, id);
+  const query = useQuery({ ...approvalQuery(id), enabled: inline?.state === 'pending' });
+  const approval = approvalAtItem(item, query.data);
+  if (approval === undefined || approval.state === 'pending') return null;
+  const by = approval.decided_automatically ? ` ${t('approvals.automatically')}` : approval.decided_by !== null ? ` ${t('approvals.by', { name: approval.decided_by.display_name })}` : '';
+  return <p className="flex flex-wrap items-baseline gap-x-2 text-sm text-text-muted" data-step-decision={item.id}>
+    <span className="inline-flex items-center gap-1">{['approved', 'answered'].includes(approvalOutcome(approval)) ? <ShieldCheck className="text-success" aria-hidden /> : <ShieldX className="text-text-subtle" aria-hidden />}<span>{decisionWords(approval, t)}{by}</span></span>
+    {approval.decided_at !== null && <><span aria-hidden>·</span><TimeOfDay at={approval.decided_at} /></>}
+  </p>;
 }
 
 /** The sub-agent that asks, where it is one and this is not its own conversation: its kind and task, and its step, which opens it. */
@@ -138,54 +167,67 @@ function QuestionAnswers({ approval }: { approval: HarnessApproval }) {
   })}</dl>;
 }
 
-function HarnessPending({ approval, itemId, threadId, onLost, asker }: { approval: HarnessApproval; itemId: string; threadId: string; onLost: (approval: Approval) => void; asker: { id: string; words: string } | null }) {
+/** A waiting request is one compact card: what is asked and who asks it on one line, the command or the difference under it
+ * (about eight lines, whole when asked for, scrolling inside the card), and the answers in one row that never scrolls away. */
+function HarnessPending({ approval, itemId, threadId, onLost, asker, pager }: { approval: HarnessApproval; itemId: string; threadId: string; onLost: (approval: Approval) => void; asker: { id: string; words: string } | null; pager?: React.ReactNode }) {
   const { t } = useTranslation();
   const { live } = useTimelineContext();
   const owner = useThreadPart(threadId, (view) => view.thread?.owner ?? null);
   const decision = useDecision(approval.id, { onLost });
+  const [whole, setWhole] = useState(false);
+  const body = useId();
   const request = approval.request;
   const may = approval.can_decide && live;
   const busy = decision.pending;
   const reason = decisionReason(approval, live, busy, t);
+  const answers = request.request_kind !== 'user_input' && request.request_kind !== 'mcp_elicitation' && request.request_kind !== 'plan';
+  const where = request.request_kind === 'command' ? request.detail.cwd : null;
+  // A difference is cut to its first lines until it is asked for whole; a command is cut by its own block.
+  const cut = request.request_kind === 'file_change' && (request.detail.changes.length > 1 || request.detail.changes.some((change) => (change.diff ?? '').split('\n').length > PREVIEW_LINES + 2));
   return (
     <ApprovalSubjectScope subject={approval.title}><section
       aria-label={approval.title}
       data-approval={itemId}
       data-tutorial-target="approval-card"
-      className={cx('flex flex-col gap-3 rounded-lg border-2 border-warning bg-surface px-3 py-3')}
+      style={{ maxHeight: 'var(--approval-max-height, none)', ...(request.request_kind === 'file_change' ? { '--diff-max-height': cut && !whole ? '10rem' : 'none' } as React.CSSProperties : {}) }}
+      className={cx('flex min-h-0 flex-col gap-2 rounded-lg border-2 border-warning bg-surface px-3 py-2', !answers && 'overflow-y-auto')}
     >
       <header className="flex items-start gap-2">
-        <ShieldQuestionMark className="mt-0.5 text-warning" aria-hidden />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <h3 className="text-base font-semibold text-text">{approval.title}</h3>
-          <p className="flex flex-wrap items-baseline gap-x-2 text-xs text-text-subtle">
-            <span>{t('approvals.requested')} <RelativeTime at={approval.created_at} /></span>
-            {asker !== null && <AskerLink asker={asker} />}
-          </p>
+        <ShieldQuestionMark className="mt-0.5 shrink-0 text-warning" aria-hidden />
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+          <h3 data-approval-title title={approval.title} className="min-w-0 max-w-full truncate text-sm font-semibold text-text">{approval.title}</h3>
+          {asker !== null && <span className="text-xs text-text-subtle"><AskerLink asker={asker} /></span>}
+          {where !== null && <span className="text-xs wrap-anywhere text-text-subtle">{t('approvals.in', { directory: where })}</span>}
+          <span className="text-xs text-text-subtle">{t('approvals.requested')} <RelativeTime at={approval.created_at} /></span>
         </div>
+        {pager}
       </header>
-      <RequestBody request={request} />
-      {request.request_kind === 'user_input' ? (
-        <AnswersForm
-          questions={request.detail.questions}
-          disabled={!may || busy} reason={reason}
-          pending={busy}
-          onSend={(answers) => decision.decide({ answers }, t('approvals.sendAnswers'))}
-        />
-      ) : request.request_kind === 'mcp_elicitation' ? (
-        <ElicitationForm
-          schema={request.detail.schema}
-          message={request.detail.message}
-          disabled={!may || busy} reason={reason}
-          pending={busy}
-          onSend={(action, content) => decision.decide({ action, ...(content === undefined ? {} : { content }) }, t('approvals.accept'))}
-        />
-      ) : request.request_kind === 'plan' ? (
-        <PlanAnswer disabled={!may} reason={reason} pending={decision.pressed === t('plan.proceed') ? 'proceed' : decision.pressed === t('plan.keepPlanning') ? 'keep' : null}
-          onProceed={() => decision.decide(planDecision(true), t('plan.proceed'))}
-          onKeepPlanning={(words) => decision.decide(planDecision(false, words), t('plan.keepPlanning'))} />
-      ) : (
-        <OptionButtons target={request.request_kind === 'command' ? request.detail.command : approval.title}
+      <div className={cx('min-w-0 flex flex-col gap-2', answers && 'min-h-0 flex-1 overflow-y-auto')} data-approval-body id={body}>
+        <RequestBody request={request} compact />
+        {request.request_kind === 'user_input' ? (
+          <AnswersForm
+            questions={request.detail.questions}
+            disabled={!may || busy} reason={reason}
+            pending={busy}
+            onSend={(answers) => decision.decide({ answers }, t('approvals.sendAnswers'))}
+          />
+        ) : request.request_kind === 'mcp_elicitation' ? (
+          <ElicitationForm
+            schema={request.detail.schema}
+            message={request.detail.message}
+            disabled={!may || busy} reason={reason}
+            pending={busy}
+            onSend={(action, content) => decision.decide({ action, ...(content === undefined ? {} : { content }) }, t('approvals.accept'))}
+          />
+        ) : request.request_kind === 'plan' ? (
+          <PlanAnswer disabled={!may} reason={reason} pending={decision.pressed === t('plan.proceed') ? 'proceed' : decision.pressed === t('plan.keepPlanning') ? 'keep' : null}
+            onProceed={() => decision.decide(planDecision(true), t('plan.proceed'))}
+            onKeepPlanning={(words) => decision.decide(planDecision(false, words), t('plan.keepPlanning'))} />
+        ) : null}
+      </div>
+      {cut && <button type="button" aria-expanded={whole} aria-controls={body} onClick={() => setWhole(!whole)} className={cx(linkButtonClasses, 'focus-inset min-h-6 self-start text-sm')}>{t(whole ? 'ui.preview.showLess' : 'ui.preview.showAll')}</button>}
+      {answers && (
+        <OptionButtons target={request.request_kind === 'command' ? request.detail.command : approval.title} compact
           options={request.options}
           disabled={!may || busy} reason={reason}
           pressed={decision.pressed}
@@ -268,7 +310,7 @@ function NativeQuestionWork({ item }: { item: ApprovalItem }) {
   </details>;
 }
 
-export function ApprovalCard({ item, pinned = false }: { item: ApprovalItem; pinned?: boolean }) {
+export function ApprovalCard({ item, pinned = false, pager }: { item: ApprovalItem; pinned?: boolean; pager?: React.ReactNode }) {
   const { t } = useTranslation();
   const { threadId, live, pinApprovals } = useTimelineContext();
   const queryClient = useQueryClient();
@@ -295,15 +337,8 @@ export function ApprovalCard({ item, pinned = false }: { item: ApprovalItem; pin
   // A confirmed local decision wins over an older pending item until its live replacement arrives.
   const approval = approvalAtItem(item, query.data);
   const asker = useApprovalAsker(item);
-  // The timeline keeps its history anchor, while only the pinned instance owns a waiting form.
-  if (pinApprovals === true && !pinned && item.status === 'pending' && (approval === undefined || approval.state === 'pending')) {
-    return <ItemFrame item={item} label={t('timeline.approval.menu')}><Button size="sm" variant="ghost" onClick={(event) => {
-      const scope = event.currentTarget.closest('[data-screen="thread"]');
-      const target = Array.from(scope?.querySelectorAll<HTMLElement>('[data-pinned-approval]') ?? []).find((node) => node.dataset.pinnedApproval === item.id);
-      target?.scrollIntoView({ block: 'nearest' });
-      target?.focus();
-    }}>{t('approvals.review')}</Button></ItemFrame>;
-  }
+  // The card docked above the composer owns a waiting form; the conversation has no row for it.
+  if (pinApprovals === true && !pinned && item.status === 'pending' && (approval === undefined || approval.state === 'pending')) return null;
   const portApproval = asPortApproval(approval);
   let body: React.ReactNode;
   if (approval === undefined) {
@@ -321,7 +356,7 @@ export function ApprovalCard({ item, pinned = false }: { item: ApprovalItem; pin
   } else if (approval.state === 'pending' && item.status === 'pending') {
     body =
       approval.kind === 'harness' ? (
-        <HarnessPending approval={approval} itemId={item.id} threadId={threadId} onLost={setLostTo} asker={asker} />
+        <HarnessPending approval={approval} itemId={item.id} threadId={threadId} onLost={setLostTo} asker={asker} {...(pager === undefined ? {} : { pager })} />
       ) : approval.kind === 'capability' ? (
         <CapabilityPending approval={approval} itemId={item.id} onLost={setLostTo} />
       ) : (

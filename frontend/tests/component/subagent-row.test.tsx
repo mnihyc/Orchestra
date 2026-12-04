@@ -166,7 +166,7 @@ describe('a sub-agent row', () => {
     expect(entry).toHaveTextContent(i18n.t('timeline.subagent.tools', { count: 1, number: '1' }));
     expect(entry).toHaveTextContent('No README at the top level.');
     // The panel fits the card it opens in: no row of it is wider than the card.
-    expect(view.container.querySelector('[data-agents-panel]')).toHaveClass('w-80', 'max-w-full');
+    expect(view.container.querySelector('[data-agents-panel]')).toHaveClass('min-w-80', 'max-w-full');
   });
 
   it('says which sub-agent asks an approval filed beside the main conversation, opens it, and shows the request in its own conversation', async () => {
