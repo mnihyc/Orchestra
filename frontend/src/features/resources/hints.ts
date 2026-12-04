@@ -43,7 +43,7 @@ export const HINTED_FORMS = {
   /** The dialog that removes a unit from a host. */
   'host-remove-runtime': ['host-volumes'],
   /** The dialog that adds a machine. */
-  'add-machine': ['machine-delegate'],
+  'add-machine': ['machine-delegate', 'machine-programs'],
   /** An agent profile's Profile tab. */
   'agent-profile': ['agent-pin', 'agent-profile'],
   /** The dialog that edits an agent profile. */
