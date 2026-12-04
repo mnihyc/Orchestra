@@ -1,7 +1,7 @@
 /** The common rows keep their order, exact native targets and person-anchored checkpoint. */
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as Threads from '@/api/threads';
 import type * as Source from '@/api/source';
 import type * as ImmediateFork from '@/features/thread/ImmediateFork';
@@ -19,7 +19,7 @@ import { agentMessage, change, fileChange, threadInput, turn, userMessage } from
 import { A, snapshot, summary } from '../unit/continuation-fixtures';
 import { show } from './support';
 
-const wire = vi.hoisted(() => ({ copy: vi.fn(), fork: vi.fn(), reveal: vi.fn(), retry: vi.fn<typeof Threads.retryTurn>(), send: vi.fn<typeof Threads.sendInput>(), checkpoint: vi.fn<(id: string) => Promise<Snapshot>>() }));
+const wire = vi.hoisted(() => ({ copy: vi.fn(), fork: vi.fn(), reveal: vi.fn(), retry: vi.fn<typeof Threads.retryTurn>(), send: vi.fn<typeof Threads.sendInput>(), checkpoint: vi.fn<(id: string) => Promise<Snapshot>>(), plan: vi.fn<typeof Source.planRestore>(), restore: vi.fn<typeof Source.restoreFiles>() }));
 vi.mock('@/ui/clipboard', async (original) => ({ ...await original<object>(), copyText: wire.copy }));
 vi.mock('@/features/thread/ImmediateFork', async (original) => ({
   ...await original<typeof ImmediateFork>(),
@@ -27,14 +27,14 @@ vi.mock('@/features/thread/ImmediateFork', async (original) => ({
 }));
 vi.mock('@/features/workbench/openView', async (original) => ({ ...await original<object>(), revealView: wire.reveal }));
 vi.mock('@/api/threads', async (original) => ({ ...await original<typeof Threads>(), retryTurn: wire.retry, sendInput: wire.send }));
-vi.mock('@/api/source', async (original) => ({ ...await original<typeof Source>(), snapshotQuery: (id: string) => ({ queryKey: ['checkpoint', id], queryFn: () => wire.checkpoint(id) }) }));
+vi.mock('@/api/source', async (original) => ({ ...await original<typeof Source>(), planRestore: wire.plan, restoreFiles: wire.restore, snapshotQuery: (id: string) => ({ queryKey: ['checkpoint', id], queryFn: () => wire.checkpoint(id) }) }));
 const appearance = useAppearance.getState(); const themeBefore = document.documentElement.dataset.theme;
 const ids: string[] = [];
 afterEach(async () => { cleanup(); for (const id of ids.splice(0)) threadWriter.evict(id); vi.resetAllMocks(); useAppearance.setState(appearance);
   if (themeBefore === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = themeBefore;
   await setLocale('en'); });
 
-function draw(width: number, middle = false, checkpoint = true, state: 'completed' | 'failed' | 'interrupted' = 'completed', under: 'footer' | 'answer' = 'footer', detail: { hasChanges?: boolean; readOnly?: boolean; tokens?: number } = {}) {
+function draw(width: number, middle = false, checkpoint = true, state: 'completed' | 'failed' | 'interrupted' = 'completed', under: 'footer' | 'answer' = 'footer', detail: { hasChanges?: boolean; readOnly?: boolean; tokens?: number; mayWrite?: boolean } = {}) {
   const source = snapshot(); const id = source.thread.id; ids.push(id);
   const completed = { ...turn('hover-turn', { ordinal: 1, state, inputId: 'hover-input', ...(detail.tokens === undefined ? {} : { tokens: detail.tokens }), completedAt: '2026-10-01T10:00:12Z' }), before_snapshot_id: checkpoint ? 'before-person-message' : null };
   const person = { ...userMessage('hover-person', 'Fix this route', { author: source.thread.owner, turn: completed.id, inputId: completed.input_id }), continuation_id: A };
@@ -42,7 +42,7 @@ function draw(width: number, middle = false, checkpoint = true, state: 'complete
   const answer = { ...agentMessage('hover-answer', 'The route is fixed.', { turn: completed.id }), continuation_id: A };
   if (answer.kind !== 'agent_message') throw new Error('The answer is a message of the agent');
   const input = { ...threadInput(completed.input_id, 'Fix this route', { author: source.thread.owner, position: 'a', state: 'delivered' }), thread_id: id };
-  const thread = { ...source.thread, state: 'idle' as const, current_turn_id: null, environment_permissions: ['files.view', 'files.manage'], can: { ...source.thread.can, fork: true } };
+  const thread = { ...source.thread, state: 'idle' as const, current_turn_id: null, environment_permissions: detail.mayWrite === false ? ['files.view'] : ['files.view', 'files.manage'], can: { ...source.thread.can, fork: true } };
   threadWriter.reset(id, { ...source, thread, items: [person, ...(detail.hasChanges === true ? [{ ...fileChange('hover-edit', { turn: completed.id, changes: [change('src/route.ts', '-old\n+new')] }), continuation_id: A }] : []), answer], inputs: [input], turns: [completed,
     ...(middle ? [turn('later', { ordinal: 2, state: 'completed', inputId: 'later-input' })] : [])],
     prompt_summaries: [{ ...summary(input.id), author: source.thread.owner, total: 1, edit: { available: true, reason: null, detail: null } }] }, false, captureThreadRead(id));
@@ -219,4 +219,44 @@ it('opens the same turn figures from the answer menu and keeps unavailable chang
   expect(menu.getByRole('menuitem', { name: i18n.t('timeline.footer.retry') })).toHaveAttribute('aria-disabled', 'true');
   await user.click(menu.getByRole('menuitem', { name: i18n.t('statusItems.items.usage') }));
   expect(await screen.findByRole('dialog', { name: i18n.t('timeline.figures.title', { ordinal: view.completed.ordinal }) })).toBeVisible();
+});
+
+describe('retrying a turn that changed files', () => {
+  const plan = { preflight_id: 'plan-1', paths: [{ path: 'src/route.ts', later_change: false }], undo_available: true, blockers: [], form: { kind: 'whole' }, options: {} } as never;
+  const retryButton = () => screen.getByRole('button', { name: i18n.t('timeline.footer.retry') });
+
+  it('retries at once, with no menu, when the turn changed no file', async () => {
+    const view = draw(1440, false, true, 'failed');
+    await userEvent.click(retryButton());
+    await waitFor(() => expect(wire.retry).toHaveBeenCalledWith(expect.objectContaining({ threadId: view.id }), view.completed.id, expect.any(String)));
+    expect(screen.queryByRole('menu')).toBeNull(); expect(wire.plan).not.toHaveBeenCalled();
+  });
+
+  it('offers to keep the files or to restore them first, and keeping leaves them alone', async () => {
+    const view = draw(1440, false, true, 'failed', 'footer', { hasChanges: true });
+    await userEvent.click(retryButton());
+    const menu = within(await screen.findByRole('menu'));
+    expect(menu.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([i18n.t('timeline.footer.retryKeep'), i18n.t('timeline.footer.retryRestore', { count: 1 })]);
+    expect(wire.retry).not.toHaveBeenCalled();
+    await userEvent.click(menu.getByRole('menuitem', { name: i18n.t('timeline.footer.retryKeep') }));
+    await waitFor(() => expect(wire.retry).toHaveBeenCalledWith(expect.objectContaining({ threadId: view.id }), view.completed.id, expect.any(String)));
+    expect(wire.plan).not.toHaveBeenCalled(); expect(wire.restore).not.toHaveBeenCalled();
+  });
+
+  it('puts the files back through the turn\'s recording and then retries', async () => {
+    const view = draw(1440, false, true, 'failed', 'footer', { hasChanges: true });
+    wire.plan.mockResolvedValue(plan); wire.restore.mockResolvedValue({ id: 'restore-job', state: 'succeeded' } as never);
+    await userEvent.click(retryButton());
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: i18n.t('timeline.footer.retryRestore', { count: 1 }) }));
+    await waitFor(() => expect(wire.retry).toHaveBeenCalledWith(expect.objectContaining({ threadId: view.id }), view.completed.id, expect.any(String)));
+    expect(wire.plan).toHaveBeenCalledWith(expect.any(String), 'before-person-message', {});
+    expect(wire.restore).toHaveBeenCalledWith(expect.any(String), 'plan-1', expect.any(String));
+    expect(wire.restore.mock.invocationCallOrder[0]).toBeLessThan(wire.retry.mock.invocationCallOrder[0] ?? 0);
+  });
+
+  it('offers only to keep the files where the person may not restore them', async () => {
+    draw(1440, false, true, 'failed', 'footer', { hasChanges: true, mayWrite: false });
+    await userEvent.click(retryButton());
+    expect(within(await screen.findByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([i18n.t('timeline.footer.retryKeep')]);
+  });
 });

@@ -168,6 +168,12 @@ export class ThreadWorld implements Part {
     return item?.kind === 'tool_call' && item.payload.tool.kind === 'file_change' ? item.turn_id : null;
   }
 
+  /** What the server observed changed at the end of the turns of one thread (every thread where none is named), or of one turn: what a command wrote is here and in no tool call. */
+  observedPaths(threadId: string | null, turnId: string | null): string[] {
+    const held = threadId === null ? [...this.threads.values()] : [this.threads.get(threadId)].filter((one) => one !== undefined);
+    return [...new Set(held.flatMap((one) => [...one.turns.values()]).filter((turn) => turnId === null || turn.id === turnId).flatMap((turn) => turn.files_changed_paths ?? []))];
+  }
+
   private rowOf(threadId: string): TreeNode {
     const row = this.places.rowOf(threadId);
     if (row?.kind !== 'thread') throw new Refusal(404, 'not_found', 'there is no such thread, or it was deleted');
@@ -831,6 +837,17 @@ export class ThreadWorld implements Part {
       const revision = current?.own?.revision ?? 0;
       if (typeof body.expected_revision === 'number' && body.expected_revision !== revision) throw new Refusal(409, 'conflict.stale_revision', 'somebody changed this first', { current, changed_by: this.settingRows.get(threadId)?.get(key)?.by ?? null });
       if (key === 'agent.params' && held.lockedBy !== null && held.lockedBy !== undefined) throw new Refusal(403, 'access.locked', 'a place above locks the choices of this thread');
+      // A model's reviewed companions (`model_choice`: the effort, and the own parameters with what the model lacks dropped) commit with it, or the whole act is refused.
+      const companions = key === 'agent.model' ? (body.model_choice as { effort?: { value: unknown; expected_revision: number } | null; params?: { value: unknown; expected_revision: number } | null } | null | undefined) : undefined;
+      if (companions !== undefined && companions !== null) {
+        const stale = (companion: { expected_revision: number } | null | undefined, companionKey: string) => {
+          if (companion === undefined || companion === null) return;
+          const own = this.settingsOf(threadId).find((setting) => setting.key === companionKey);
+          if (companion.expected_revision !== (own?.own?.revision ?? 0)) throw new Refusal(409, 'conflict.stale_revision', 'somebody changed this first', { current: own, changed_by: this.settingRows.get(threadId)?.get(companionKey)?.by ?? null });
+        };
+        stale(companions.effort, 'agent.effort');
+        stale(companions.params, 'agent.params');
+      }
       const rows = this.settingRows.get(threadId) ?? new Map<string, { value: unknown; revision: number; by: Person['me'] }>();
       rows.set(key, { value, revision: revision + 1, by: person.me });
       this.settingRows.set(threadId, rows);
@@ -839,7 +856,17 @@ export class ThreadWorld implements Part {
         const display = chosen?.display_name ?? value;
         // A model that takes no effort leaves the thread with none.
         const takesEffort = (chosen?.parameters.efforts ?? []).length > 0;
-        this.emit(threadId, { thread: { model: value, model_display: display, ...(takesEffort ? {} : { effort: null }) } });
+        const effort = companions?.effort;
+        if (effort !== undefined && effort !== null) {
+          const own = this.settingsOf(threadId).find((setting) => setting.key === 'agent.effort');
+          rows.set('agent.effort', { value: effort.value, revision: (own?.own?.revision ?? 0) + 1, by: person.me });
+        }
+        const params = companions?.params;
+        if (params !== undefined && params !== null && typeof params.value === 'object' && params.value !== null && !Array.isArray(params.value)) {
+          held.params = { ...(params.value as Record<string, unknown>) };
+          held.paramsRevision += 1;
+        }
+        this.emit(threadId, { thread: { model: value, model_display: display, ...(takesEffort ? {} : { effort: null }), ...(effort !== undefined && effort !== null ? { effort: typeof effort.value === 'string' ? effort.value : null } : {}) } });
       } else if (key === 'agent.effort') {
         this.emit(threadId, { thread: { effort: typeof value === 'string' ? value : null } });
       } else if (key === 'agent.params' && typeof value === 'object' && value !== null && !Array.isArray(value)) {
