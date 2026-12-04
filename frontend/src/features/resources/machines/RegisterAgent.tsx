@@ -5,9 +5,11 @@ import { useNavigate } from '@tanstack/react-router';
 import { useEffect,useRef,useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { harnessKindsQuery, registerAgent,registerProvider,machineQuery,machineKey,agentKey,providerKey } from '@/api/resources';
+import { harnessKindsQuery, registerAgent,registerProvider,machineQuery,machineKey,probeMachine,agentKey,providerKey } from '@/api/resources';
 import { readMachineFacts, registrableHarnesses,harnessPolicyDelegated } from '@/features/resources/machines/facts';
-import { LocalHarnessCommand, useMachineRefresh } from '@/features/resources/machines/LocalHarnessCommand';
+import { CommandBox } from '@/features/resources/Facts';
+import { installationOf } from '@/features/resources/machines/Installation';
+import { policyCommand } from '@/features/resources/machines/Policy';
 import { HomePicker } from '@/features/resources/HomePicker';
 import { holds } from '@/lib/permissions';
 import { useActKey, useForm } from '@/lib/forms';
@@ -126,13 +128,17 @@ function InstalledSignIn({machine,initialHome,onClose,onDone}:{machine:Machine;i
     : !machine.roles.includes('agent') ? t('machineSignup.agentNeeded') : null;
   const localSelection = machine.online && roleReason === null && created === null && chosen !== undefined
     && !isConfirmed && holds(machine.access, 'machine.manage') && !harnessPolicyDelegated(facts);
-  const reason = !machine.online ? t('machines.registered.offline') : roleReason ?? (
-    created !== null ? null
-      : chosen === undefined ? t('machineSignup.chooseProgram')
-      : !isConfirmed && !holds(machine.access, 'machine.manage') ? t('machineSignup.manageNeeded')
-      : !isConfirmed && !harnessPolicyDelegated(facts) ? t('machinePrograms.nativeKept')
-      : home === '' ? t('machineSignup.chooseHome') : null
-  );
+  const reportedHarnesses = facts.policy?.['agent.harnesses'];
+  const currentHarnesses: readonly unknown[] | null = Array.isArray(reportedHarnesses) ? reportedHarnesses : null;
+  const policy = (machine.installation ?? installationOf(machine.facts))?.commands.policy;
+  const localCommand = localSelection && policy && currentHarnesses !== null
+    ? policyCommand('agent.harnesses', [
+      ...currentHarnesses.filter((entry) => typeof entry !== 'object' || entry === null || !('kind' in entry) || entry.kind !== chosen.kind),
+      { kind: chosen.kind, path: chosen.path },
+    ], policy, machine.platform_os === 'windows')
+    : null;
+  const reason=!machine.online?t('machines.registered.offline'):roleReason
+    ?? (created!==null?null:chosen===undefined?t('machineSignup.chooseProgram'):!isConfirmed && !holds(machine.access,'machine.manage')?t('machineSignup.manageNeeded'):!isConfirmed && !harnessPolicyDelegated(facts)?t('machinePrograms.nativeKept'):home===''?t('machineSignup.chooseHome'):null);
   const register=useMutation({mutationFn:async()=>{
     if(chosen===undefined || reason!==null)throw new Error('The registration selection is unavailable.');
     const reader=defaultProviderReader();const current=()=>{if(defaultProviderReader()!==reader)throw new DOMException('The reader changed.','AbortError');};
@@ -160,7 +166,10 @@ function InstalledSignIn({machine,initialHome,onClose,onDone}:{machine:Machine;i
     if(onDone!==undefined)onDone(agent,provider);
     else {onClose();void navigate({to:'/resources/providers/$id',params:{id:provider.id}});}
   },onSettled:()=>setStep(null)});
-  const refresh=useMachineRefresh(machine.id);
+  const refresh=useMutation({
+    mutationFn:async()=>{ const reader=defaultProviderReader(); return {reader,machine:await probeMachine(machine.id)}; },
+    onSuccess:(answer)=>{ if(mounted.current && defaultProviderReader()===answer.reader) cache.setQueryData(machineKey(machine.id),answer.machine); },
+  });
   const locked=register.isPending || created!==null;
   return <Dialog open title={t('machineSignup.title')} dismissible={!register.isPending} onOpenChange={(open)=>!open && !register.isPending && onClose()}
     footer={<><span className="min-w-0 text-sm text-text-muted">{reason}</span><Button disabled={register.isPending} onClick={onClose}>{t('common.cancel')}</Button>
@@ -171,7 +180,11 @@ function InstalledSignIn({machine,initialHome,onClose,onDone}:{machine:Machine;i
           options={found.map((row)=>({value:idOf(row),label:t('machines.agent.harnessOption',{harness:titleOf(row.kind),version:row.version}),description:row.path}))}/>
         <HomePicker value={home} onChange={setHome} disabled={locked}/>
       </>:<div className="flex min-w-0 flex-wrap items-center gap-2"><ResourceName subject={{kind:'agent',agent:created}} hint={false}/><span className="text-sm text-text-muted">{t('machineSignup.profileReady')}</span></div>}
-      {localSelection && <LocalHarnessCommand machine={machine} program={chosen} accept/>}
+      {localSelection && <div className="flex flex-col items-start gap-2">
+        {localCommand ? <CommandBox command={localCommand} label={t('machines.policy.copy')} />
+          : <span className="text-sm text-text-muted">{t('machinePrograms.nativeCommandNotReported')}</span>}
+        <Button size="sm" pending={refresh.isPending} onClick={()=>refresh.mutate()}>{t('machinePrograms.nativeRefresh')}</Button>
+      </div>}
       {found.length===0 && <StateLine compact message={t('machineSignup.notFound')} action={<Button size="sm" pending={refresh.isPending} onClick={()=>refresh.mutate()}>{t('machinePrograms.nativeRefresh')}</Button>}/>}
       {register.error!==null && <ErrorAlert error={register.error}/>}
       {refresh.error!==null && <ErrorAlert error={refresh.error}/>}

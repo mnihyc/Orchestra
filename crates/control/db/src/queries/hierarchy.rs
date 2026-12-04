@@ -1,4 +1,4 @@
-//! Nodes with orgs inside orgs and the two limits of a root org, topics, tags, shortcuts and recents; what was deleted and when it is purged.
+//! Nodes with orgs inside orgs and the two limits of a root org, topics, tags, favorites and recents; what was deleted and when it is purged.
 //!
 //! This first part is what the access engine reads: a node with the whole
 //! path above it, the nodes inside one, and the two limits of a root org.
@@ -75,18 +75,11 @@ pub async fn thread_environments(
 /// The nodes `ids` and every node on the way from their root orgs down to
 /// them, each once. A node that does not exist is not among them.
 pub async fn with_ancestors(conn: &mut Conn, ids: &[Id]) -> Result<Vec<NodeRow>, DbError> {
-    if super::read_facts::with_opening(conn, |_| ()).is_some() {
-        return Ok(governed_rows(conn, ids)
-            .await?
-            .into_iter()
-            .map(|row| row.node)
-            .collect());
-    }
     ancestor_rows(conn, ids).await
 }
 
-#[derive(Clone, sqlx::FromRow)]
-pub(super) struct GovernedNode {
+#[derive(sqlx::FromRow)]
+struct GovernedNode {
     #[sqlx(flatten)]
     node: NodeRow,
     ask_root_org_id: Option<Id>,
@@ -103,7 +96,7 @@ pub async fn with_ancestor_governance(
     conn: &mut Conn,
     ids: &[Id],
 ) -> Result<Vec<(NodeRow, Option<super::ask::Governance>)>, DbError> {
-    let rows = governed_rows(conn, ids).await?;
+    let rows: Vec<GovernedNode> = ancestor_rows(conn, ids).await?;
     rows.into_iter()
         .map(|row| {
             let governance = match row.ask_root_org_id {
@@ -138,58 +131,23 @@ pub async fn with_ancestor_governance(
         .collect()
 }
 
-async fn governed_rows(conn: &mut Conn, ids: &[Id]) -> Result<Vec<GovernedNode>, DbError> {
-    if let Some(rows) = super::read_facts::with_opening(conn, |facts| {
-        let mut ancestors = std::collections::BTreeSet::new();
-        for id in ids {
-            ancestors.extend(facts.ancestors.get(id)?.node.path.iter().copied());
-        }
-        ancestors
-            .into_iter()
-            .map(|id| facts.ancestors.get(&id).cloned())
-            .collect::<Option<Vec<_>>>()
-    })
-    .flatten()
-    {
-        return Ok(rows);
-    }
-    let rows: Vec<GovernedNode> = ancestor_rows(conn, ids).await?;
-    let _ = super::read_facts::with_opening(conn, |facts| {
-        facts
-            .ancestors
-            .extend(rows.iter().map(|row| (row.node.id, row.clone())));
-    });
-    Ok(rows)
-}
-
 async fn ancestor_rows<R>(conn: &mut Conn, ids: &[Id]) -> Result<Vec<R>, DbError>
 where
     R: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Unpin + Send,
 {
-    Ok(sqlx::query_as(ancestor_statement(conn))
+    // Both the storage home and Ask's distinct governing root are watched in this
+    // same statement; the native graph keeps these factual associations together.
+    Ok(sqlx::query_as(include_str!("hierarchy_ancestors.sql"))
         .bind(ids)
         .fetch_all(conn)
         .await?)
-}
-
-fn ancestor_statement(conn: &Conn) -> &'static str {
-    if super::read_facts::with_opening(conn, |_| ()).is_some() {
-        return include_str!("hierarchy_ancestors.sql");
-    }
-    // A writer watches both the storage home and Ask's governing root in the same statement.
-    concat!("WITH found AS MATERIALIZED (", include_str!("hierarchy_ancestors.sql"), "),
-        watched AS MATERIALIZED (
-            SELECT orch_authz_saw(orch_authz_epochs(ARRAY(
-                SELECT org_id FROM found UNION SELECT ask_root_org_id FROM found WHERE ask_root_org_id IS NOT NULL)))
-             WHERE COALESCE(current_setting('orch.authz_seen', true), '') <> ''
-        ) SELECT found.* FROM found, (SELECT count(*) FROM watched) w")
 }
 
 /// The same ancestor/governance read with its actual plan and buffer work.
 pub async fn explain_ancestors(conn: &mut Conn, ids: &[Id]) -> Result<orch_types::Json, DbError> {
     Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) {}",
-        ancestor_statement(conn)
+        include_str!("hierarchy_ancestors.sql")
     )))
     .bind(ids)
     .fetch_one(conn)
@@ -397,8 +355,6 @@ pub struct NodeDetail {
     pub path: Vec<Id>,
     /// Its name.
     pub name: String,
-    /// The document selected as this node's README, before any document access check.
-    pub readme_document_id: Option<Id>,
     /// Its description.
     pub description: String,
     /// The icon's palette colour, or the colour of its kind when absent.
@@ -464,7 +420,7 @@ pub async fn details(
     now: DateTime<Utc>,
 ) -> Result<Vec<NodeDetail>, DbError> {
     Ok(sqlx::query_as(
-        "SELECT n.id, n.kind, n.parent_id, n.org_id, n.path, n.name, n.readme_document_id, n.description, n.color, n.custom_color, n.title_source,
+        "SELECT n.id, n.kind, n.parent_id, n.org_id, n.path, n.name, n.description, n.color, n.custom_color, n.title_source,
                 n.auto_updated_at, ns.automatic_fields,
                 CASE WHEN ns.node_id IS NOT NULL THEN jsonb_build_object('due_at',ns.due_at,'next_at',ns.next_at,'last_at',ns.last_at,'failures',ns.failures,'reason_code',ns.reason_code,'has_reason',ns.reason IS NOT NULL,'run_id',ns.run_id,'retry_policy',ns.retry_policy) END AS automatic_schedule,
                 n.owner_id, n.archived_at, n.archived_by,
@@ -1242,8 +1198,6 @@ pub struct TreeRow {
     pub docs: i64,
     /// The document namespace's own membership stamp.
     pub docs_seq: i64,
-    /// Shortcuts kept in it.
-    pub shortcuts: i64,
     /// Whether it, or a node above it, is archived.
     pub archived: bool,
     /// Whether it was deleted, itself or through a node above.
@@ -1375,13 +1329,8 @@ async fn tree_rows(
                                 WHERE r.object_kind = 'document' AND r.object_id = d.id
                                   AND r.page = 'live' AND r.permission = 'doc.view' AND NOT r.inherit)
              GROUP BY d.node_id
-         ), shortcut_counts AS (
-            SELECT s.node_id, count(*) AS shortcuts FROM shortcuts s
-             JOIN candidate_nodes selected ON selected.id = s.node_id
-             GROUP BY s.node_id
          )
          SELECT n.id, n.kind, n.parent_id, n.name, n.owner_id, n.color, n.custom_color, COALESCE(dc.docs, 0) AS docs,
-                COALESCE(sc.shortcuts, 0) AS shortcuts,
                 COALESCE(ds.seq, 0) AS docs_seq,
                 CASE WHEN n.kind = 'org' THEN (SELECT string_agg(o.slug, '.' ORDER BY p.ord) FROM unnest(n.path) WITH ORDINALITY p(id, ord) JOIN orgs o ON o.node_id = p.id) END AS address,
                 EXISTS (SELECT 1 FROM nodes a WHERE a.id = ANY(n.path) AND a.archived_at IS NOT NULL) AS archived,
@@ -1400,7 +1349,6 @@ async fn tree_rows(
            LEFT JOIN threads th ON th.node_id = n.id
            LEFT JOIN chats c ON c.node_id = n.id
            LEFT JOIN document_counts dc ON dc.node_id = n.id
-           LEFT JOIN shortcut_counts sc ON sc.node_id = n.id
            LEFT JOIN document_tree_scopes ds ON ds.node_id = n.id
            __OUTER_ORDER_JOINS__
           ORDER BY __ORDER__".replace("__WORK_ATTENTION__", super::source::ATTENTION_SQL).replace("__PARENT_SCOPE__", parent_scope).replace("__CANDIDATES__",&candidates).replace("__OUTER_ORDER_JOINS__",&ordered.joins()).replace("__AFTER__",&ordered.after()).replace("__ORDER__",&ordered.ordering()),
@@ -1591,234 +1539,28 @@ pub async fn pages_following_defaults(conn: &mut Conn, node: Id) -> Result<i64, 
     .await?)
 }
 
-// ---- shortcuts (a person's own list is what they starred), recents, and what a person is subscribed to ----
+// ---- favorites, recents, and what a person is subscribed to ----
 
-/// A shortcut: what it points to, where it is kept and who put it there.
+/// A favorite of a person.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
-pub struct ShortcutRow {
-    /// Its identity.
-    pub id: Id,
-    /// Who put it where it is; in a person's own list, whose it is.
-    pub user_id: Id,
-    /// The place it is kept in; none in a person's own list.
-    pub node_id: Option<Id>,
-    /// The kind of thing it points to.
-    pub kind: String,
-    /// The thing it points to.
-    pub target_id: Id,
-    /// Its place in its list, as a number written out.
+pub struct FavoriteRow {
+    /// The node.
+    pub node_id: Id,
+    /// Its place among the favorites, as a number written out.
     pub position: String,
     /// For a project starred with a view: that view.
     pub view: Option<orch_types::Json>,
 }
 
-const SHORTCUT_COLUMNS: &str =
-    "id, user_id, node_id, kind, target_id, position::text AS position, view";
-
-/// The kinds of thing a place keeps shortcuts to.
-pub const PLACE_SHORTCUT_KINDS: &[&str] = &["project", "topic", "thread", "document", "chat"];
-
-/// The shortcuts of the given kinds in `user`'s own list, in order.
-pub async fn own_shortcuts(
-    conn: &mut Conn,
-    user: Id,
-    kinds: &[&str],
-) -> Result<Vec<ShortcutRow>, DbError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {SHORTCUT_COLUMNS} FROM shortcuts
-          WHERE user_id = $1 AND node_id IS NULL AND kind = ANY($2) ORDER BY position, kind, target_id"
-    )))
-    .bind(user)
-    .bind(kinds)
-    .fetch_all(conn)
-    .await?)
-}
-
-/// One page of the shortcuts kept in `place`, in order, after the shortcut `after` when it is given.
-pub async fn place_shortcuts(
-    conn: &mut Conn,
-    place: Id,
-    after: Option<Id>,
-    limit: i64,
-) -> Result<Vec<ShortcutRow>, DbError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {SHORTCUT_COLUMNS} FROM shortcuts s
-          WHERE s.node_id = $1
-            AND ($2::uuid IS NULL OR (s.position, s.id) > (SELECT a.position, a.id FROM shortcuts a WHERE a.id = $2))
-          ORDER BY s.position, s.id LIMIT $3"
-    )))
-    .bind(place)
-    .bind(after)
-    .bind(limit)
-    .fetch_all(conn)
-    .await?)
-}
-
-/// How many shortcuts each of `places` keeps.
-pub async fn shortcut_counts(conn: &mut Conn, places: &[Id]) -> Result<Vec<(Id, i64)>, DbError> {
+/// The favorites of `user`, in order.
+pub async fn favorites_of(conn: &mut Conn, user: Id) -> Result<Vec<FavoriteRow>, DbError> {
     Ok(sqlx::query_as(
-        "SELECT node_id, count(*) FROM shortcuts WHERE node_id = ANY($1) GROUP BY node_id",
+        "SELECT id AS node_id, position::text AS position, view FROM favorites
+          WHERE user_id = $1 AND kind IN ('org','project','topic','thread') ORDER BY position, kind, id",
     )
-    .bind(places)
+    .bind(user)
     .fetch_all(conn)
     .await?)
-}
-
-/// One shortcut, locked against another change of it until the transaction ends.
-pub async fn shortcut_for_change(conn: &mut Conn, id: Id) -> Result<Option<ShortcutRow>, DbError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {SHORTCUT_COLUMNS} FROM shortcuts WHERE id = $1 FOR UPDATE"
-    )))
-    .bind(id)
-    .fetch_optional(conn)
-    .await?)
-}
-
-/// The shortcut to `kind`/`target` kept in `place`, or in `user`'s own list when `place` is none.
-pub async fn shortcut_to(
-    conn: &mut Conn,
-    place: Option<Id>,
-    user: Id,
-    kind: &str,
-    target: Id,
-) -> Result<Option<ShortcutRow>, DbError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {SHORTCUT_COLUMNS} FROM shortcuts
-          WHERE kind = $3 AND target_id = $4
-            AND CASE WHEN $1::uuid IS NULL THEN node_id IS NULL AND user_id = $2 ELSE node_id = $1 END"
-    )))
-    .bind(place)
-    .bind(user)
-    .bind(kind)
-    .bind(target)
-    .fetch_optional(conn)
-    .await?)
-}
-
-/// Keeps a shortcut to `kind`/`target` in `place`, put there by `user`, last of the place's. The one kept there
-/// already is answered as it is.
-pub async fn put_place_shortcut(
-    conn: &mut Conn,
-    place: Id,
-    user: Id,
-    kind: &str,
-    target: Id,
-    at: DateTime<Utc>,
-) -> Result<ShortcutRow, DbError> {
-    let made: Option<ShortcutRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO shortcuts (id, user_id, node_id, kind, target_id, position, created_at)
-         SELECT $1, $2, $3, $4, $5, COALESCE((SELECT max(position) + 1 FROM shortcuts WHERE node_id = $3), 1), $6
-         ON CONFLICT (node_id, kind, target_id) WHERE node_id IS NOT NULL DO NOTHING
-         RETURNING {SHORTCUT_COLUMNS}"
-    )))
-    .bind(orch_types::new_id())
-    .bind(user)
-    .bind(place)
-    .bind(kind)
-    .bind(target)
-    .bind(at)
-    .fetch_optional(&mut *conn)
-    .await?;
-    match made {
-        Some(made) => Ok(made),
-        // Another request kept it first; its row is committed, so this second statement sees it.
-        None => shortcut_to(conn, Some(place), user, kind, target)
-            .await?
-            // Removed again in between: the request is run once more.
-            .ok_or(DbError::Retry),
-    }
-}
-
-/// Puts the shortcut `id` in `place`, or in `user`'s own list when `place` is none, last there; `user` is who put
-/// it there from then on. Where the same thing has a shortcut there already, the moved one goes and that one answers.
-pub async fn move_shortcut(
-    conn: &mut Conn,
-    id: Id,
-    place: Option<Id>,
-    user: Id,
-    kind: &str,
-    target: Id,
-) -> Result<ShortcutRow, DbError> {
-    if let Some(kept) = shortcut_to(conn, place, user, kind, target).await? {
-        if kept.id != id {
-            delete_shortcut(conn, id).await?;
-        }
-        return Ok(kept);
-    }
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "UPDATE shortcuts SET node_id = $2, user_id = $3,
-                view = CASE WHEN $2::uuid IS NULL THEN view END,
-                position = COALESCE((SELECT max(o.position) + 1 FROM shortcuts o
-                                      WHERE o.id <> $1 AND CASE WHEN $2::uuid IS NULL THEN o.node_id IS NULL AND o.user_id = $3
-                                                                ELSE o.node_id = $2 END), 1)
-          WHERE id = $1
-         RETURNING {SHORTCUT_COLUMNS}"
-    )))
-    .bind(id)
-    .bind(place)
-    .bind(user)
-    .fetch_one(conn)
-    .await?)
-}
-
-/// Removes the shortcut `id`; its target is not touched. Says whether there was one.
-pub async fn delete_shortcut(conn: &mut Conn, id: Id) -> Result<bool, DbError> {
-    Ok(sqlx::query("DELETE FROM shortcuts WHERE id = $1")
-        .bind(id)
-        .execute(conn)
-        .await?
-        .rows_affected()
-        > 0)
-}
-
-/// What is known of a thing a shortcut points to that does not open for its reader: whether it is gone (deleted, to
-/// the trash or for good, or lying in a place that was), and the root org it lies in, where it still lies anywhere.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ClosedTarget {
-    /// Whether it is gone; a thing restored from the trash is no longer gone.
-    pub gone: bool,
-    /// Its root org.
-    pub org_id: Option<Id>,
-}
-
-/// What is known of the things named by kind and identity that do not open for a reader: each is looked up by its
-/// own identity, so the cost follows the number asked about and not the size of the tree.
-pub async fn closed_targets(
-    conn: &mut Conn,
-    targets: &[(String, Id)],
-) -> Result<std::collections::HashMap<(String, Id), ClosedTarget>, DbError> {
-    if targets.is_empty() {
-        return Ok(std::collections::HashMap::new());
-    }
-    let (kinds, ids): (Vec<String>, Vec<Id>) = targets.iter().cloned().unzip();
-    let rows: Vec<(String, Id, Option<Id>, bool)> = sqlx::query_as(
-        "WITH wanted(kind, id) AS (SELECT * FROM unnest($1::text[], $2::uuid[]))
-         SELECT w.kind, w.id,
-                CASE w.kind
-                  WHEN 'document' THEN (SELECT d.org_id FROM documents d WHERE d.id = w.id)
-                  WHEN 'chat' THEN (SELECT c.org_id FROM chats c WHERE c.id = w.id)
-                  ELSE (SELECT n.org_id FROM nodes n WHERE n.id = w.id) END AS org_id,
-                NOT CASE w.kind
-                  WHEN 'document' THEN EXISTS (
-                    SELECT 1 FROM documents d JOIN nodes p ON p.id = d.node_id
-                     WHERE d.id = w.id AND d.deleted_at IS NULL
-                       AND (SELECT state.live FROM orch_path_state(p.path) state))
-                  WHEN 'chat' THEN EXISTS (
-                    SELECT 1 FROM chats c JOIN nodes p ON p.id = COALESCE(c.node_id, c.home_id, c.org_id)
-                     WHERE c.id = w.id AND (SELECT state.live FROM orch_path_state(p.path) state))
-                  ELSE EXISTS (
-                    SELECT 1 FROM nodes n
-                     WHERE n.id = w.id AND (SELECT state.live FROM orch_path_state(n.path) state)) END AS gone
-           FROM wanted w",
-    )
-    .bind(&kinds)
-    .bind(&ids)
-    .fetch_all(conn)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(kind, id, org_id, gone)| ((kind, id), ClosedTarget { gone, org_id }))
-        .collect())
 }
 
 /// Where a favorite goes in the list.
@@ -1896,8 +1638,7 @@ pub enum ItemPlacing<'a> {
     },
 }
 
-/// Stars or reorders any readable kind in `user`'s own list; the route authorizes the target, this writes only
-/// personal state.
+/// Stars or reorders any readable kind; the route authorizes the target, this writes only personal state.
 pub async fn put_item_favorite(
     conn: &mut Conn,
     user: Id,
@@ -1911,14 +1652,13 @@ pub async fn put_item_favorite(
         ItemPlacing::Last => ("last", None, None),
         ItemPlacing::After { kind, id } => ("after", Some(kind), Some(id)),
     };
-    Ok(sqlx::query("WITH own AS (SELECT * FROM shortcuts WHERE user_id=$1 AND node_id IS NULL AND (kind,target_id)<>($2,$3)),
-        position AS (SELECT CASE
-        WHEN $4::text='first' THEN (SELECT COALESCE(min(position)-1,1) FROM own)
-        WHEN $4='last' THEN (SELECT COALESCE(max(position)+1,1) FROM own)
-        ELSE (SELECT (a.position+COALESCE((SELECT min(b.position) FROM own b WHERE b.position>a.position),a.position+2))/2
-              FROM own a WHERE a.kind=$5 AND a.target_id=$6) END value)
-        INSERT INTO shortcuts (user_id,kind,target_id,position,created_at) SELECT $1,$2,$3,value,$7 FROM position WHERE value IS NOT NULL
-        ON CONFLICT(user_id,kind,target_id) WHERE node_id IS NULL DO UPDATE SET position=EXCLUDED.position")
+    Ok(sqlx::query("WITH position AS (SELECT CASE
+        WHEN $4::text='first' THEN (SELECT COALESCE(min(position)-1,1) FROM favorites WHERE user_id=$1 AND (kind,id)<>($2,$3))
+        WHEN $4='last' THEN (SELECT COALESCE(max(position)+1,1) FROM favorites WHERE user_id=$1 AND (kind,id)<>($2,$3))
+        ELSE (SELECT (a.position+COALESCE((SELECT min(b.position) FROM favorites b WHERE b.user_id=$1 AND b.position>a.position AND (b.kind,b.id)<>($2,$3)),a.position+2))/2
+              FROM favorites a WHERE a.user_id=$1 AND a.kind=$5 AND a.id=$6 AND (a.kind,a.id)<>($2,$3)) END value)
+        INSERT INTO favorites (user_id,kind,id,position,created_at) SELECT $1,$2,$3,value,$7 FROM position WHERE value IS NOT NULL
+        ON CONFLICT(user_id,kind,id) DO UPDATE SET position=EXCLUDED.position")
         .bind(user).bind(kind).bind(id).bind(position).bind(after_kind).bind(after_id).bind(at)
         .execute(conn).await?.rows_affected()>0)
 }
@@ -1931,7 +1671,7 @@ pub async fn set_favorite_view(
     node: Id,
     view: Option<&orch_types::Json>,
 ) -> Result<(), DbError> {
-    sqlx::query("UPDATE shortcuts SET view = $3 WHERE user_id = $1 AND node_id IS NULL AND target_id = $2 AND kind=(SELECT kind FROM nodes WHERE id=$2)")
+    sqlx::query("UPDATE favorites SET view = $3 WHERE user_id = $1 AND id = $2 AND kind=(SELECT kind FROM nodes WHERE id=$2)")
         .bind(user)
         .bind(node)
         .bind(view)
@@ -1942,7 +1682,7 @@ pub async fn set_favorite_view(
 
 /// Takes `node` out of the favorites of `user`.
 pub async fn delete_favorite(conn: &mut Conn, user: Id, node: Id) -> Result<(), DbError> {
-    sqlx::query("DELETE FROM shortcuts WHERE user_id = $1 AND node_id IS NULL AND target_id = $2 AND kind=(SELECT kind FROM nodes WHERE id=$2)")
+    sqlx::query("DELETE FROM favorites WHERE user_id = $1 AND id = $2 AND kind=(SELECT kind FROM nodes WHERE id=$2)")
         .bind(user)
         .bind(node)
         .execute(conn)
@@ -2014,14 +1754,12 @@ pub async fn delete_item_favorite(
     kind: &str,
     id: Id,
 ) -> Result<(), DbError> {
-    sqlx::query(
-        "DELETE FROM shortcuts WHERE user_id=$1 AND node_id IS NULL AND kind=$2 AND target_id=$3",
-    )
-    .bind(user)
-    .bind(kind)
-    .bind(id)
-    .execute(conn)
-    .await?;
+    sqlx::query("DELETE FROM favorites WHERE user_id=$1 AND kind=$2 AND id=$3")
+        .bind(user)
+        .bind(kind)
+        .bind(id)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 
@@ -3694,30 +3432,6 @@ pub async fn tree_fold_containers(
     Ok(sqlx::query_scalar("SELECT parent.id FROM unnest($2::uuid[]) parent(id)
         CROSS JOIN LATERAL (SELECT 1 FROM nodes child WHERE child.org_id=$1 AND child.parent_id=parent.id LIMIT 1) witness")
         .bind(root).bind(parents).fetch_all(conn).await?)
-}
-
-/// The first direct child of each of `parents`, live and archived apart, by the same order and conditions as the
-/// first window of [`tree_fold_structure_window`]: one indexed probe per place and class, in one statement.
-pub async fn tree_fold_first_children(
-    conn: &mut Conn,
-    root: Id,
-    parents: &[Id],
-) -> Result<Vec<(Id, bool, Id)>, DbError> {
-    if parents.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(sqlx::query_as(
-        "SELECT parent.id, class.archived, first.id FROM unnest($2::uuid[]) parent(id)
-         CROSS JOIN (VALUES (false), (true)) class(archived)
-         CROSS JOIN LATERAL (SELECT n.id FROM nodes n WHERE n.org_id=$1 AND n.id<>parent.id AND n.parent_id=parent.id
-           AND class.archived=EXISTS(SELECT 1 FROM nodes a WHERE a.id=ANY(n.path) AND a.archived_at IS NOT NULL)
-           AND NOT EXISTS(SELECT 1 FROM nodes a WHERE a.id=ANY(n.path) AND a.deleted_at IS NOT NULL)
-           ORDER BY n.id LIMIT 1) first",
-    )
-    .bind(root)
-    .bind(parents)
-    .fetch_all(conn)
-    .await?)
 }
 
 pub async fn tree_fold_structure_window(

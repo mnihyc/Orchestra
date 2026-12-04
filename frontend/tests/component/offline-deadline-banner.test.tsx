@@ -84,15 +84,3 @@ it.each(['en', 'zh-CN'] as const)('says queued work waits for native end confirm
   expect(view.container.querySelector('[data-blocked]')).not.toHaveTextContent('native_turn_still_running');
   expect(view.container.querySelector('[data-blocked]')).not.toHaveTextContent(i18n.t('thread.blocked.error', { detail: '' }));
 });
-
-it.each(['en', 'zh-CN'] as const)('names a failure the conversation shows at its turn in one line, without saying the program’s text again, in %s', async (locale) => {
-  await setLocale(locale);
-  const said = 'exited with status 1: ⚠ connectors are disabled | | Error: sandbox required but unavailable |';
-  const failed = Object.assign(nativeTurn(turn, { ordinal: 1, inputId: 'failed-input', state: 'failed' }), { seq_updated: ++factRevision,
-    error: { code: 'harness_error', message: 'The agent program could not finish its work.', retryable: false, window: null, said: null, resets_at: null, incomplete: false } });
-  const blocked: Thread = { ...thread(), current_turn_id: null, blocked: { reason: 'error', sandbox: null, detail: said } };
-  threadWriter.reset(snapshot().thread.id, { ...snapshot(), seq: failed.seq_updated, thread: { ...blocked, seq: failed.seq_updated }, turns: [failed] }, false);
-  const view = show(<BlockedBanner thread={blocked} onProceed={vi.fn()} />);
-  expect(view.container.querySelector('[data-blocked]')).toHaveTextContent(i18n.t('thread.blocked.lastTurnFailed'));
-  expect(view.container.querySelector('[data-blocked]')).not.toHaveTextContent('sandbox required');
-});

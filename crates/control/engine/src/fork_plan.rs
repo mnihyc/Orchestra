@@ -2805,7 +2805,6 @@ impl Engine {
                     )),
                     version: limited.harness.version.clone(),
                     build: None,
-                    installed: None,
                 });
         let decide = |declined: &[AgentMethod]| {
             if turns == 0 && counts.items_total() == 0 {

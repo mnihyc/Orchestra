@@ -70,7 +70,6 @@ async fn a_grouped_operation_does_not_publish_after_its_recipient_loses_resource
         );
     }
     let operation = NotificationOperation {
-        actor: world.ada,
         id: new_id(),
         kind: "recover".into(),
         name: "Private provider".into(),
@@ -976,13 +975,7 @@ async fn an_approval_that_the_harness_withdrew_is_read_for_everybody_too() {
         )
         .await;
     world.wait_state(thread, "running").await;
-    common::eventually("the withdrawn approval settles its Inbox row", || async {
-        inbox_of(&world, world.ada, "approval.requested")
-            .await
-            .first()
-            .is_some_and(|row| row.2)
-    })
-    .await;
+    assert!(inbox_of(&world, world.ada, "approval.requested").await[0].2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1499,7 +1492,6 @@ async fn a_chosen_operation_uses_an_immediate_push_route_and_keeps_one_inbox_ide
     .await
     .unwrap();
     let operation = NotificationOperation {
-        actor: world.ada,
         id: new_id(),
         kind: "recover".into(),
         name: "Unrelated private initiator".into(),

@@ -15,18 +15,6 @@ const MIB: usize = 1024 * 1024;
 /// Default stack reservation for a service runtime thread; deployments may raise or lower it.
 pub const WORKER_STACK_BYTES: usize = 64 * MIB;
 
-/// Compiled database defaults, also used by library callers without a service configuration.
-pub const DATABASE_ACQUIRE_TIMEOUT_MS: u64 = 10_000;
-/// Request statements normally finish well inside this default.
-pub const DATABASE_REQUEST_STATEMENT_TIMEOUT_MS: u64 = 15_000;
-/// Background statements may run without a deadline unless configured otherwise.
-pub const DATABASE_BACKGROUND_STATEMENT_TIMEOUT_MS: u64 = 0;
-/// An idle transaction normally releases its connection and locks after this default.
-pub const DATABASE_IDLE_TRANSACTION_TIMEOUT_MS: u64 = 10_000;
-/// Statements a database connection keeps prepared: a turn's start alone runs a few hundred distinct ones, and the
-/// five hundred most used statements make almost all that the services run.
-pub const DATABASE_PREPARED_STATEMENTS: usize = 512;
-
 /// The service whose runtime is about to start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeComponent {
@@ -68,9 +56,6 @@ macro_rules! section {
 section! {
     /// The whole of `orch.toml`.
     ServerConfig {
-        /// Frozen public startup facts; callers that did not use the reader have none.
-        #[serde(skip)]
-        startup_facts: Option<crate::observed::StartupConfiguration> = None,
         /// The version of this file's format.
         version: u32 = 1,
         /// The system's name and address.
@@ -126,23 +111,12 @@ section! {
     System {
         /// What the system calls itself.
         name: String = s("Orch"),
-        /// First seed of the stored primary browser origin; later edits use Management or the local reset command.
-        public_url: String = s(orch_api_contract::public_addresses::SHIPPED_PUBLIC_ORIGIN),
+        /// The origin a browser opens; used in links and mail.
+        public_url: String = s("https://orch.example.com"),
         /// Public HTTPS or mailto contact sent to push services. Empty uses the installation's HTTPS origin if available.
         web_push_contact: String = String::new(),
-        /// First seed of the stored alternate browser origins, including explicitly declared literal IPs.
+        /// Other browser origins of this installation, including literal IPs only when declared.
         alternate_urls: Vec<String> = Vec::new(),
-    }
-}
-
-impl System {
-    /// File configuration is only the first seed of the installation's committed address snapshot.
-    #[must_use]
-    pub fn address_seed(&self) -> orch_api_contract::public_addresses::PublicAddresses {
-        orch_api_contract::public_addresses::PublicAddresses {
-            public_url: self.public_url.clone(),
-            alternate_urls: self.alternate_urls.clone(),
-        }
     }
 }
 
@@ -163,6 +137,8 @@ section! {
         /// Proxy ranges allowed to describe caller addresses for the API and gateway edge.
         /// Empty trusts only the socket peer; a deployment names its proxy network.
         trusted_proxy_cidrs: Vec<String> = Vec::new(),
+        /// How long an idempotency key replays its first answer.
+        idempotency_ttl_hours: u64 = 24,
     }
 }
 
@@ -395,6 +371,8 @@ section! {
         tunnel_window_bytes: u64 = 1_048_576,
         /// How long a tunnel whose session dropped may be taken up again.
         tunnel_resume_grace_secs: u64 = 60,
+        /// How much of a tunnel is kept for that.
+        tunnel_replay_buffer_bytes: u64 = 8_388_608,
         /// Live TCP connections carried to one environment's ports at once.
         port_connections_max: u64 = 64,
         /// Accepted TCP connections to a port waiting for their open result.
@@ -447,17 +425,6 @@ section! {
         slow_statement_ms: u64 = 1_000,
         /// Log a successful pooled connection acquisition taking more than this many milliseconds.
         slow_acquire_ms: u64 = 1_000,
-        /// How long pool acquisition may take, in milliseconds; must be positive.
-        acquire_timeout_ms: u64 = DATABASE_ACQUIRE_TIMEOUT_MS,
-        /// API statement deadline in milliseconds; zero disables it.
-        request_statement_timeout_ms: u64 = DATABASE_REQUEST_STATEMENT_TIMEOUT_MS,
-        /// Worker and maintenance statement deadline in milliseconds; zero disables it.
-        background_statement_timeout_ms: u64 = DATABASE_BACKGROUND_STATEMENT_TIMEOUT_MS,
-        /// Idle transaction deadline in milliseconds; zero disables it.
-        idle_transaction_timeout_ms: u64 = DATABASE_IDLE_TRANSACTION_TIMEOUT_MS,
-        /// Statements each database connection keeps prepared, the least recently used given up first; a statement
-        /// that is not kept is parsed and planned again each time it runs. Zero keeps none.
-        prepared_statements: usize = DATABASE_PREPARED_STATEMENTS,
     }
 }
 
@@ -554,7 +521,7 @@ section! {
         live_helper_image: Option<String> = None,
         /// Static orch-node binary; when unset the running node executable is used if it is static.
         live_helper_binary: Option<std::path::PathBuf> = None,
-        /// Trusted preloaded image for native checks; absent prepares the release's environment base recipe.
+        /// Preloaded image for native build checks; empty uses the release's environment base image.
         conformance_image: Option<String> = None,
         /// The Docker daemon's socket.
         socket: String = s("/var/run/docker.sock"),
@@ -662,8 +629,7 @@ section! {
 section! {
     /// `[node.host]`: process-driver files, separate from the node's private link identity.
     NodeHost {
-        /// Absolute base for the driver's records, private to the node; absent uses data_dir/host. Each unit's own
-        /// directory and the default storage's volumes are in the units directory beside the data directory.
+        /// Absolute base for records and default volumes; absent uses data_dir/host for the node's own account.
         base: Option<PathBuf> = None,
         /// Probe native systemd scopes, otherwise report resource use without enforcement.
         scopes: bool = true,
@@ -717,6 +683,8 @@ section! {
     Engine {
         /// How long a plan for a fork, a switch, a move or an update may be executed.
         preflight_ttl_secs: u64 = 900,
+        /// How long a job waits for an interrupted turn to end.
+        interrupt_wait_secs: u64 = 60,
         /// After how long an unanswered interrupt is forced.
         interrupt_force_secs: u64 = 30,
         /// The longest that what a person typed for a sign-in is kept while its runtime is made.
@@ -734,6 +702,10 @@ section! {
         reaper_retry_max_secs: u64 = 3_600,
         /// How long before an unused environment is removed its owner is told.
         removal_notice_hours: u64 = 24,
+        /// The transfer rate assumed before a machine was measured.
+        assumed_rate_bytes_per_sec: u64 = 4_194_304,
+        /// A job that ran longer than this tells its creator when it ends.
+        job_notify_after_secs: u64 = 30,
         /// How often an environment's resources are sampled.
         stats_interval_secs: u64 = 5,
         /// How much of those samples is kept in memory.
@@ -744,6 +716,10 @@ section! {
 section! {
     /// `[retention]`
     Retention {
+        /// Deleted things are purged after this.
+        soft_delete_days: u64 = 30,
+        /// An unreferenced blob is kept this long.
+        blob_grace_hours: u64 = 24,
         /// How long the hourly history of measurements is kept; 0 keeps it for good.
         metrics_days: u64 = 0,
         /// How long each minute is kept before only its hour is; 0 keeps every minute.
@@ -877,66 +853,11 @@ pub const SCHEDULE_JOB_NAMES: &[&str] = &[
 ];
 
 impl Validate for ServerConfig {
-    fn capture_origins(&mut self, origins: crate::observed::Origins) {
-        self.startup_facts = Some(crate::observed::StartupConfiguration::new(
-            [
-                (
-                    "database.acquire_timeout_ms",
-                    self.database.acquire_timeout_ms,
-                ),
-                (
-                    "database.request_statement_timeout_ms",
-                    self.database.request_statement_timeout_ms,
-                ),
-                (
-                    "database.background_statement_timeout_ms",
-                    self.database.background_statement_timeout_ms,
-                ),
-                (
-                    "database.idle_transaction_timeout_ms",
-                    self.database.idle_transaction_timeout_ms,
-                ),
-            ]
-            .into_iter()
-            .map(|(key, milliseconds)| crate::observed::StartupValue {
-                key,
-                milliseconds,
-                origin: origins.get(key).copied(),
-            })
-            .collect(),
-        ));
-    }
-
     fn validate(&self) -> Result<(), ConfigError> {
         let invalid = |key: &str, message: &str| ConfigError::Invalid {
             key: key.to_owned(),
             message: message.to_owned(),
         };
-        if self.database.acquire_timeout_ms == 0 {
-            return Err(invalid("database.acquire_timeout_ms", "must be positive"));
-        }
-        // PostgreSQL stores these timeout settings in signed 32-bit milliseconds.
-        for (key, value) in [
-            (
-                "database.request_statement_timeout_ms",
-                self.database.request_statement_timeout_ms,
-            ),
-            (
-                "database.background_statement_timeout_ms",
-                self.database.background_statement_timeout_ms,
-            ),
-            (
-                "database.idle_transaction_timeout_ms",
-                self.database.idle_transaction_timeout_ms,
-            ),
-        ] {
-            if i32::try_from(value).is_err() {
-                return Err(invalid(
-                    key,
-                    "exceeds PostgreSQL's signed 32-bit millisecond representation",
-                ));
-            }
-        }
         for (job, seconds) in &self.schedule {
             let key = format!("schedule.{job}");
             if !SCHEDULE_JOB_NAMES.contains(&job.as_str()) {
@@ -949,8 +870,40 @@ impl Validate for ServerConfig {
         if self.version != 1 {
             return Err(invalid("version", "this build reads version 1"));
         }
-        // Browser addresses are validated at first database seeding or explicit local reset.
-        // An unused file seed must not veto an installation's committed address on restart.
+        for (key, address) in std::iter::once(("system.public_url", &self.system.public_url)).chain(
+            self.system
+                .alternate_urls
+                .iter()
+                .map(|url| ("system.alternate_urls", url)),
+        ) {
+            if key == "system.public_url" && address.is_empty() {
+                continue;
+            }
+            let message = "must be an HTTP(S) origin without credentials, path, query or fragment";
+            let url = address
+                .parse::<http::Uri>()
+                .map_err(|_| invalid(key, message))?;
+            if !matches!(url.scheme_str(), Some("http" | "https"))
+                || url.host().is_none_or(str::is_empty)
+                || url.authority().is_some_and(|authority| {
+                    let suffix = authority
+                        .as_str()
+                        .strip_prefix(authority.host())
+                        .unwrap_or("");
+                    authority.as_str().contains('@')
+                        || authority.port_u16() == Some(0)
+                        || !suffix.is_empty()
+                            && suffix
+                                .strip_prefix(':')
+                                .is_none_or(|port| port.parse::<u16>().is_err())
+                })
+                || !matches!(url.path(), "" | "/")
+                || url.query().is_some()
+                || address.contains(['#', '\\', '%'])
+            {
+                return Err(invalid(key, message));
+            }
+        }
         for component in [
             RuntimeComponent::Api,
             RuntimeComponent::Gateway,
@@ -1172,30 +1125,6 @@ mod provider_read_tests {
         .unwrap();
         assert_eq!(config.engine.provider_facts_page_secs, 120);
     }
-
-    #[test]
-    fn keys_nothing_reads_or_that_settings_now_hold_are_unknown() {
-        for (section, key) in [
-            ("link", "tunnel_replay_buffer_bytes"),
-            ("engine", "interrupt_wait_secs"),
-            ("engine", "assumed_rate_bytes_per_sec"),
-            ("engine", "job_notify_after_secs"),
-            ("api", "idempotency_ttl_hours"),
-            ("retention", "soft_delete_days"),
-            ("retention", "blob_grace_hours"),
-        ] {
-            let error = crate::loader::load_text::<ServerConfig>(
-                &format!("[{section}]\n{key}=1\n"),
-                "orch.toml",
-                |_| None,
-            )
-            .unwrap_err();
-            assert!(
-                error.to_string().contains("unknown field") && error.to_string().contains(key),
-                "the removed key must be named: {error}"
-            );
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1273,7 +1202,7 @@ mod plugin_tests {
             "http://192.0.2.15:8080".to_owned(),
             "https://[2001:db8::15]/".to_owned(),
         ];
-        assert!(config.system.address_seed().validated().is_ok());
+        assert!(config.validate().is_ok());
         for invalid in [
             "inside.example.test",
             "wss://inside.example.test/link",
@@ -1288,20 +1217,10 @@ mod plugin_tests {
             "https://[2001:db8::15]:99999",
         ] {
             config.system.alternate_urls = vec![invalid.to_owned()];
-            assert!(
-                config.system.address_seed().validated().is_err(),
-                "{invalid}"
-            );
-            assert!(
-                config.validate().is_ok(),
-                "an unused seed is admitted only by the database initializer"
-            );
+            assert!(config.validate().is_err(), "{invalid}");
             config.system.alternate_urls.clear();
             config.system.public_url = invalid.to_owned();
-            assert!(
-                config.system.address_seed().validated().is_err(),
-                "public {invalid}"
-            );
+            assert!(config.validate().is_err(), "public {invalid}");
             config.system.public_url = ServerConfig::default().system.public_url;
         }
         let loaded = crate::loader::load_text::<ServerConfig>(

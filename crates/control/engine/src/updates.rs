@@ -1416,7 +1416,6 @@ mod observation_tests {
     fn runtime(driver: &str, template: Id, hash: &Hash) -> envs::RuntimeFull {
         let now = Utc::now();
         envs::RuntimeFull {
-            loss_missing: false,
             kept_image: None,
             id: orch_types::new_id(),
             kind: "environment".to_owned(),

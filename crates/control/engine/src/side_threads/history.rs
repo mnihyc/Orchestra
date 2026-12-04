@@ -622,7 +622,6 @@ pub(crate) async fn saved(
         &mut tx,
         &link::NewCommand {
             content_transit: false,
-            native_target: None,
             id: command.id,
             machine_id: command.machine,
             kind: command.kind.as_str(),
@@ -769,7 +768,6 @@ pub(crate) async fn save_first_turn(
         &mut tx,
         &link::NewCommand {
             content_transit: false,
-            native_target: None,
             id: command.id,
             machine_id: command.machine,
             kind: command.kind.as_str(),
@@ -1003,7 +1001,6 @@ async fn verify_child(
             &mut tx,
             &link::NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: read.id,
                 machine_id: read.machine,
                 kind: read.kind.as_str(),
@@ -1286,7 +1283,6 @@ pub(crate) async fn reap_closed(engine: &Engine) -> Result<(), EngineError> {
                 &mut tx,
                 &link::NewCommand {
                     content_transit: false,
-                    native_target: None,
                     id: fence,
                     machine_id: command.machine,
                     kind: CommandKind::MachineProbe.as_str(),

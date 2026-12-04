@@ -1139,7 +1139,6 @@ impl CodexAdapter {
         let resumed = matches!(mode, SessionMode::Resume | SessionMode::Adopt);
         let settings = &spec.settings;
         let mut mapper = Mapper::new(MapperConfig {
-            opening_id: spec.opening_id,
             output_capture_bytes: settings.output_capture_bytes,
             thread_id: settings.thread_id,
             segment_id: settings.segment_id,
@@ -1201,7 +1200,6 @@ impl CodexAdapter {
                 record,
                 settings.raw_events,
                 SessionEvent::SessionOpened(SessionOpenedEvent {
-                    opening_id: spec.opening_id,
                     native_session_ref: native.clone(),
                     resumed,
                 }),
@@ -1275,11 +1273,10 @@ impl CodexAdapter {
         if digest.is_some() && digest == reload.digest {
             return Ok(());
         }
-        let (native, instructions_notice, planning) = shared.with_session(thread, |record| {
+        let (native, instructions_notice) = shared.with_session(thread, |record| {
             (
                 record.mapper.native_thread().to_owned(),
                 record.instructions_notice.clone(),
-                record.planning,
             )
         })?;
         let mut spec = *reload.spec;
@@ -1301,7 +1298,6 @@ impl CodexAdapter {
         // existing deferred-change notice has already been shown, rather than inventing another.
         shared.with_session(thread, |record| {
             record.instructions_notice = instructions_notice;
-            record.planning = planning;
         })?;
         shared
             .report(
@@ -1360,7 +1356,6 @@ impl CodexAdapter {
             (
                 record.mapper.native_thread().to_owned(),
                 MapperConfig {
-                    opening_id: record.mapper.opening_id(),
                     output_capture_bytes: record.mapper.output_capture_bytes(),
                     thread_id: record.mapper.thread_id(),
                     segment_id: record.mapper.segment_id(),
@@ -2200,15 +2195,13 @@ impl AgentAdapter for CodexAdapter {
 
     async fn recover_turn(
         &mut self,
-        source: orch_agent_contract::history::RecoverySource,
+        source: orch_agent_contract::history::NativePrefixSource,
         turn_id: Id,
         native_turn_ref: Option<String>,
         directory: String,
         _cwd: String,
         output_capture_bytes: u64,
     ) -> Result<bool, AdapterError> {
-        let opening_id = source.opening_id;
-        let source = source.session;
         let (shared, _) = self.live()?;
         let ctx = Context {
             clock: shared.clock().as_ref(),
@@ -2216,7 +2209,6 @@ impl AgentAdapter for CodexAdapter {
             windows: None,
         };
         let config = MapperConfig {
-            opening_id,
             thread_id: source.thread_id,
             segment_id: source.segment_id,
             native_thread: source.native_session_ref,
@@ -2229,7 +2221,7 @@ impl AgentAdapter for CodexAdapter {
             turn_id,
             native_turn_ref,
             &ctx,
-            &shared.sink().for_opening(opening_id),
+            shared.sink(),
         )
         .await
     }

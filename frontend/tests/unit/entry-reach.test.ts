@@ -5,7 +5,7 @@ import { relative, resolve } from 'node:path';
 import ts from 'typescript';
 
 import { entryGraph, wayTo } from './entry-graph';
-import { resolveImport, staticSpecifiers } from '../../build/module-graph';
+import { resolveImport } from '../../build/module-graph';
 
 /** Loaded when first used: the code editor, the difference view, the settings registry, and what the workbench's screens stand on. */
 const MODULES = [
@@ -74,69 +74,4 @@ it('shows a pending schedule without fetching its settings editor or complete ma
   const graph = await entryGraph(relative(process.cwd(), target.file));
   const deferred = ['features/schedules/Schedules.tsx', 'features/schedules/Editor.tsx', 'features/settings/Editor.tsx'];
   expect(deferred.filter((module) => graph.modules.has(module)).map((module) => wayTo(graph, module).join(' -> '))).toEqual([]);
-});
-
-it('opens the workbench frame without loading optional views and command palette registrations', { timeout: 120_000 }, async () => {
-  const graph = await entryGraph('src/shell/Shell.tsx');
-  for (const path of ['features/help/HelpView.tsx', 'features/help/Tutorial.tsx', 'features/finder/shellCommands.tsx', 'features/chat/ChatPanel.tsx', 'features/navigation/Sidebar.tsx', 'features/start/BindingDialog.tsx', 'features/navigation/RecentlyDeleted.tsx', 'features/navigation/NodeDialogBody.tsx']) {
-    expect(graph.modules.has(path), wayTo(graph, path).join(' -> ')).toBe(false);
-  }
-});
-
-it('opens the thread frame without fetching usage boards or performance comparisons', { timeout: 120_000 }, async () => {
-  const graph = await entryGraph('src/shell/Shell.tsx');
-  for (const report of ['features/usage/Board.tsx', 'features/usage/Performance.tsx']) {
-    expect(graph.modules.has(report), wayTo(graph, report).join(' -> ')).toBe(false);
-  }
-});
-
-it('shows the workbench’s view chooser button before downloading the command palette', { timeout: 120_000 }, async () => {
-  const graph = await entryGraph('src/shell/Shell.tsx');
-  expect(graph.modules.has('ui/Palette.tsx'), wayTo(graph, 'ui/Palette.tsx').join(' -> ')).toBe(false);
-  expect(graph.packages.has('cmdk')).toBe(false);
-});
-
-it('opens the conversation header without importing the editor for the background wake setting', () => {
-  const file = resolve(process.cwd(), 'src/features/thread/Header.tsx');
-  expect(staticSpecifiers(file, readFileSync(file, 'utf8'))).not.toContain('@/features/settings/Editor');
-});
-
-it.each(['src/shell/Shell.tsx', 'src/features/thread/Thread.tsx'])('shows %s before loading a file editor', { timeout: 120_000 }, async (entry) => {
-  const graph = await entryGraph(entry);
-  expect(graph.modules.has('ui/CodeView.tsx'), wayTo(graph, 'ui/CodeView.tsx').join(' -> ')).toBe(false);
-  const editors = [...graph.packages].filter(([name]) => name.startsWith('@codemirror/') || name.startsWith('@lezer/'));
-  expect(editors).toEqual([]);
-});
-
-it('draws conversation rows before loading the panel for managing browsers', { timeout: 120_000 }, async () => {
-  const graph = await entryGraph('src/features/timeline/ConversationRow.tsx');
-  const panel = 'features/browser/Browsers.tsx';
-  expect(graph.modules.has(panel), wayTo(graph, panel).join(' -> ')).toBe(false);
-});
-
-it('shows a thread and its limits without loading the form for changing a cap', { timeout: 120_000 }, async () => {
-  const graph = await entryGraph('src/features/thread/Thread.tsx');
-  const form = 'features/usage/CapDialog.tsx';
-  expect(graph.modules.has(form), wayTo(graph, form).join(' -> ')).toBe(false);
-});
-
-it('opens a conversation before loading the dialogs for moving, binding or scheduling it', { timeout: 120_000 }, async () => {
-  const graph = await entryGraph('src/features/thread/Thread.tsx');
-  for (const dialog of ['features/thread-move/MoveToTopic.tsx', 'features/start/SetUpThread.tsx', 'features/schedules/Editor.tsx']) {
-    expect(graph.modules.has(dialog), wayTo(graph, dialog).join(' -> ')).toBe(false);
-  }
-});
-
-it('opens an ordinary conversation without downloading the settings catalogue for model help and program forks', { timeout: 120_000 }, async () => {
-  const graph = await entryGraph('src/features/thread/Thread.tsx');
-  for (const later of ['generated/settings-registry.ts', 'features/help/SettingHelpGroup.tsx', 'features/ask/Keep.tsx']) {
-    expect(graph.modules.has(later), wayTo(graph, later).join(' -> ')).toBe(false);
-  }
-});
-
-it('opens a conversation without loading the access editor for a future fork', { timeout: 120_000 }, async () => {
-  const graph = await entryGraph('src/features/thread/ImmediateFork.tsx');
-  for (const later of ['features/start/AgentAccess.tsx', 'features/access/AgentAccessChoice.tsx', 'features/settings/ValueControl.tsx']) {
-    expect(graph.modules.has(later), wayTo(graph, later).join(' -> ')).toBe(false);
-  }
 });

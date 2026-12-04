@@ -223,10 +223,12 @@ pub async fn environment_ref_json_with_names(
     now: Time,
     names: Option<&std::collections::BTreeSet<Id>>,
 ) -> Result<Json, EngineError> {
-    let orgs = names.map(|allowed| allowed.iter().copied().collect::<Vec<_>>());
     let address =
-        orch_db::queries::addresses::environment_address(conn, environment.id, orgs.as_deref())
+        orch_authz::resources::addresses_with_name_sources(conn, &[environment.id], names)
             .await?
+            .into_iter()
+            .next()
+            .map(|(_, address)| address)
             .unwrap_or_default();
     let owner = user_ref_json(conn, environment.owner_id).await?;
     let exposed = crate::ports::exposures(conn, &[environment.id], now)
@@ -989,8 +991,6 @@ impl ThreadSyncData {
     #[must_use]
     pub fn assemble(self, frame: ThreadFrame) -> ThreadSync {
         let facts = self.thread;
-        let source =
-            crate::jobs::source::visible_source(facts.source, &frame.environment_permissions);
         let mut base = frame.base;
         for reference in &mut base.path {
             if reference.id == facts.id {
@@ -1030,7 +1030,7 @@ impl ThreadSyncData {
                 environment: facts.environment,
                 environment_permissions: frame.environment_permissions,
                 directory: facts.directory,
-                source,
+                source: facts.source,
                 links: facts.links,
                 suggested_links: facts.suggested_links,
                 work: facts.work,
@@ -1251,91 +1251,6 @@ impl Engine {
         limit: u32,
         selection: ThreadReadSelector,
     ) -> Result<ThreadSyncData, ReadError> {
-        let (row, rows) = self
-            .sync_window_rows(conn, thread, since, limit, selection)
-            .await?;
-        let mut facts = thread_facts(conn, &row, viewer, Time::new(self.inner.clock.now())).await?;
-        if rows.projection.viewed_continuation_id != row.active_continuation_id {
-            facts.queue.eligibility =
-                Some(orch_api_contract::threads::QueueEligibility::Unreported);
-        }
-        if let Some(viewer) = viewer {
-            facts.my_last_read_seq = history_rows::last_read(
-                conn,
-                viewer,
-                thread,
-                rows.projection.viewed_continuation_id,
-            )
-            .await?;
-        }
-        Ok(ThreadSyncData {
-            retained_inputs: rows.retained_inputs,
-            retained_inputs_next: rows.retained_inputs_next,
-            projection: rows.projection,
-            inputs_next_after: rows.inputs_next_after,
-            inputs_queue_revision: rows.inputs_queue_revision,
-            thread: facts,
-            seq: rows.seq,
-            since,
-            complete: rows.complete,
-            items: rows.items,
-            turns: rows.turns,
-            inputs: rows.inputs,
-            segments: rows.segments,
-            has_older: rows.has_older,
-        })
-    }
-
-    /// Read the selected history beside the caller's thread view from the same snapshot.
-    pub async fn sync_with_thread_in(
-        &self,
-        conn: &mut Conn,
-        mut thread: Thread,
-        viewer: Id,
-        since: Option<Seq>,
-        limit: u32,
-        selection: ThreadReadSelector,
-    ) -> Result<ThreadSync, ReadError> {
-        let id = thread.base.id;
-        let (row, rows) = self
-            .sync_window_rows(conn, id, since, limit, selection)
-            .await?;
-        let viewed = rows.projection.viewed_continuation_id;
-        if viewed != row.active_continuation_id {
-            thread.queue.eligibility =
-                Some(orch_api_contract::threads::QueueEligibility::Unreported);
-        }
-        thread.my_last_read_seq = history_rows::last_read(conn, viewer, id, viewed).await?;
-        // Preparation jobs have their own read. Sync has always omitted that pane.
-        thread.environment_preparation = None;
-        Ok(ThreadSync {
-            retained_inputs: rows.retained_inputs,
-            retained_inputs_next: rows.retained_inputs_next,
-            projection: Some(rows.projection),
-            prompt_summaries: Vec::new(),
-            viewed_prompt: None,
-            inputs_next_after: rows.inputs_next_after,
-            inputs_queue_revision: Some(rows.inputs_queue_revision),
-            thread,
-            seq: rows.seq,
-            since,
-            complete: rows.complete,
-            items: rows.items,
-            turns: rows.turns,
-            inputs: rows.inputs,
-            segments: rows.segments,
-            has_older: rows.has_older,
-        })
-    }
-
-    async fn sync_window_rows(
-        &self,
-        conn: &mut Conn,
-        thread: Id,
-        since: Option<Seq>,
-        limit: u32,
-        selection: ThreadReadSelector,
-    ) -> Result<(threads::ThreadRow, ThreadSyncRows), ReadError> {
         let ThreadReadSelector {
             continuation_id: continuation,
             projection_revision: revision,
@@ -1357,7 +1272,32 @@ impl Engine {
             revision,
         )
         .await?;
-        Ok((row, rows))
+        let mut facts = thread_facts(conn, &row, viewer, Time::new(self.inner.clock.now())).await?;
+        if projection.viewed_continuation_id != row.active_continuation_id {
+            facts.queue.eligibility =
+                Some(orch_api_contract::threads::QueueEligibility::Unreported);
+        }
+        if let Some(viewer) = viewer {
+            facts.my_last_read_seq =
+                history_rows::last_read(conn, viewer, thread, projection.viewed_continuation_id)
+                    .await?;
+        }
+        Ok(ThreadSyncData {
+            retained_inputs: rows.retained_inputs,
+            retained_inputs_next: rows.retained_inputs_next,
+            projection: rows.projection,
+            inputs_next_after: rows.inputs_next_after,
+            inputs_queue_revision: rows.inputs_queue_revision,
+            thread: facts,
+            seq: rows.seq,
+            since,
+            complete: rows.complete,
+            items: rows.items,
+            turns: rows.turns,
+            inputs: rows.inputs,
+            segments: rows.segments,
+            has_older: rows.has_older,
+        })
     }
 
     /// Reads changed rows in the same wire shape as sync, leaving the thread view to its caller.
@@ -1448,7 +1388,35 @@ async fn read_sync_rows(
             }
         }
     } else {
-        let (items, has_older) = history_rows::opening_items(conn, thread, view, limit).await?;
+        let mut items =
+            history_rows::items(conn, thread, view, None, false, None, i64::from(limit)).await?;
+        let main = history_rows::items(
+            conn,
+            thread,
+            view,
+            None,
+            false,
+            Some("main"),
+            i64::from(limit),
+        )
+        .await?;
+        let known: BTreeSet<_> = items.iter().map(|item| item.id).collect();
+        items.extend(main.into_iter().filter(|item| !known.contains(&item.id)));
+        items.sort_by_key(|item| item.seq_created);
+        let has_older = match items.iter().find(|item| item.stream == "main") {
+            Some(first) => !history_rows::items(
+                conn,
+                thread,
+                view,
+                Some(first.seq_created),
+                false,
+                Some("main"),
+                1,
+            )
+            .await?
+            .is_empty(),
+            None => false,
+        };
         let input_limit = i64::from(orch_api_contract::threads::ITEMS_DEFAULT_LIMIT);
         let mut inputs =
             history_rows::open_inputs(conn, thread, view, None, input_limit + 1).await?;
@@ -1599,7 +1567,7 @@ async fn read_sync_rows(
                     limit,
                     admit_first: item_views.is_empty() && input_views.is_empty(),
                 },
-                &item_views,
+                item_views.iter().map(|item| item.id).collect(),
                 &mut remaining,
             )
             .await?;
@@ -1610,9 +1578,12 @@ async fn read_sync_rows(
     Ok(ThreadSyncRows {
         retained_inputs,
         retained_inputs_next,
-        projection: scoped,
+        projection: crate::continuations::projection::scope(projection),
         inputs_next_after,
-        inputs_queue_revision: projection.queue_revision,
+        inputs_queue_revision: continuation_rows::continuation(conn, thread, view)
+            .await?
+            .ok_or(ReadError::NotFound)?
+            .queue_revision,
         seq,
         state_stamp: row.seq_state,
         complete,
@@ -1639,6 +1610,7 @@ struct CapturedThreadFacts {
     credits: orch_db::usage::ledger::ThreadCredits,
     activity: threads::ThreadActivity,
     display: orch_db::queries::source::ThreadDisplayFacts,
+    answer: Option<Json>,
 }
 
 async fn thread_facts_resolved(
@@ -1650,13 +1622,14 @@ async fn thread_facts_resolved(
     captured: Option<CapturedThreadFacts>,
 ) -> Result<ThreadFacts, EngineError> {
     {
-        let (credits, activity, display_facts) = match captured {
+        let (credits, activity, display_facts, answer) = match captured {
             Some(value) => (
                 Some(value.credits),
                 Some(value.activity),
                 Some(value.display),
+                Some(value.answer),
             ),
-            None => (None, None, None),
+            None => (None, None, None, None),
         };
         let environment = match row.environment_id {
             Some(id) => {
@@ -1681,8 +1654,9 @@ async fn thread_facts_resolved(
             None => None,
         };
         let model_display = match (&settings.model, row.provider_id) {
-            (Some(model), Some(provider)) => resources::model_display_name(conn, provider, model)
+            (Some(model), Some(provider)) => resources::model(conn, provider, model)
                 .await?
+                .map(|row| row.display_name)
                 .filter(|name| !name.is_empty()),
             _ => None,
         };
@@ -1751,24 +1725,20 @@ async fn thread_facts_resolved(
             && let Some(reference) = &source.job
             && let Some(job) = orch_db::queries::jobs::job(conn, reference.id).await?
         {
-            source.job = Some(crate::jobs::source::thread_job(&job));
+            source.job = Some(crate::jobs::source::reference(&job));
         }
         let links = read::<Vec<orch_api_contract::source::ThreadLink>>(
             row.links.clone(),
             "a thread's links",
         )?;
-        let suggested_links = match &activity {
-            Some(activity) => activity
-                .answer_link_text
-                .as_deref()
-                .map(crate::git_work::suggested_links_in_text)
-                .unwrap_or_default(),
-            None => orch_db::queries::source::last_agent_message(conn, row.node_id)
-                .await?
-                .as_ref()
-                .map(crate::git_work::suggested_links)
-                .unwrap_or_default(),
+        let answer = match answer {
+            Some(value) => value,
+            None => orch_db::queries::source::last_agent_message(conn, row.node_id).await?,
         };
+        let suggested_links = answer
+            .as_ref()
+            .map(crate::git_work::suggested_links)
+            .unwrap_or_default();
         let mut work = row
             .work_observed
             .clone()
@@ -2136,7 +2106,7 @@ impl Engine {
                 limit: u32::try_from(limit).unwrap_or(u32::MAX),
                 admit_first: false,
             },
-            &item_views,
+            item_views.iter().map(|item| item.id).collect(),
             &mut remaining,
         )
         .await?;
@@ -2576,8 +2546,6 @@ impl Engine {
 /// placed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BindingParts {
-    /// Actual accepted-session skill state, when reported by its segment.
-    pub session_skills: Option<orch_api_contract::skills::SessionSkillsSummary>,
     /// The exact segment selected with these binding rows.
     pub segment: Id,
     /// The connector's captured selection, independent of the current machine policy.
@@ -2596,22 +2564,6 @@ pub struct BindingParts {
     pub credential_path: orch_api_contract::binding::CredentialPath,
     /// What the profile's harness declares of itself.
     pub descriptor: Option<orch_agent_contract::descriptor::AgentDescriptor>,
-    /// What of these rows is gone, read with them: a reference stays by identity and the reader
-    /// learns at the point of use.
-    pub rows: BindingRowFacts,
-}
-
-/// The deletion facts of a binding's own rows, read with them and never by another query.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct BindingRowFacts {
-    /// The provider row is deleted.
-    pub provider_deleted: bool,
-    /// The agent profile row is deleted.
-    pub agent_deleted: bool,
-    /// The environment the segment ran in.
-    pub segment_environment: Option<Id>,
-    /// The machine the agent profile is installed on.
-    pub agent_machine: Option<Id>,
 }
 
 /// What a thread's own view needs beyond what any node has: the engine's
@@ -2739,6 +2691,7 @@ pub async fn thread_parts_many(
         .into_iter()
         .map(|row| (row.id, row))
         .collect::<BTreeMap<_, _>>();
+    let mut answers = orch_db::queries::source::last_agent_messages(conn, &threads).await?;
     let mut result = BTreeMap::new();
     for row in rows {
         let resolved = settings
@@ -2753,6 +2706,9 @@ pub async fn thread_parts_many(
         let display = display.remove(&row.node_id).ok_or_else(|| {
             EngineError::unreadable("a thread's native display facts are missing")
         })?;
+        let answer = answers.remove(&row.node_id).ok_or_else(|| {
+            EngineError::unreadable("a thread's completed-message source is missing")
+        })?;
         result.insert(
             row.node_id,
             thread_parts_resolved(
@@ -2765,6 +2721,7 @@ pub async fn thread_parts_many(
                     credits: credit,
                     activity,
                     display,
+                    answer,
                 }),
             )
             .await?,
@@ -2783,40 +2740,8 @@ async fn thread_parts_resolved(
 ) -> Result<ThreadParts, EngineError> {
     let memory_setting = settings.memory;
     let facts = thread_facts_resolved(conn, &row, viewer, now, settings, captured).await?;
-    let binding = thread_binding_parts(conn, &row).await?;
-    let directory_threads = match row.environment_id {
-        Some(environment) => {
-            threads::threads_in_directory(conn, environment, &row.workspace_dir, row.node_id)
-                .await?
-        }
-        None => 0,
-    };
-    Ok(ThreadParts {
-        row,
-        facts,
-        binding,
-        directory_threads,
-        memory_setting,
-    })
-}
-
-/// The binding and its descriptor as shown in the thread header and parameter controls.
-pub async fn thread_binding_parts(
-    conn: &mut Conn,
-    row: &threads::ThreadRow,
-) -> Result<Option<BindingParts>, EngineError> {
-    Ok(match binding_rows(conn, row).await? {
+    let binding = match binding_rows(conn, &row).await? {
         Some((segment, agent, provider)) => Some(BindingParts {
-            rows: BindingRowFacts {
-                provider_deleted: provider.deleted_at.is_some(),
-                agent_deleted: agent.deleted_at.is_some(),
-                segment_environment: Some(segment.environment_id),
-                agent_machine: agent.machine_id,
-            },
-            session_skills: segment
-                .session_skills
-                .map(|value| read(value, "the accepted session skills"))
-                .transpose()?,
             segment: segment.id,
             sandbox_resolution: segment
                 .sandbox_resolution
@@ -2837,7 +2762,7 @@ pub async fn thread_binding_parts(
             // An invalid persisted profile disables its descriptor-derived
             // controls; it must not hide authoritative turn/state progress.
             // Execution admission continues to reject that profile strictly.
-            descriptor: match crate::harnesses::descriptor_for_thread(conn, &agent, &provider, row)
+            descriptor: match crate::harnesses::descriptor_for_thread(conn, &agent, &provider, &row)
                 .await
             {
                 Ok(descriptor) => descriptor,
@@ -2848,6 +2773,20 @@ pub async fn thread_binding_parts(
             },
         }),
         None => None,
+    };
+    let directory_threads = match row.environment_id {
+        Some(environment) => {
+            threads::threads_in_directory(conn, environment, &row.workspace_dir, row.node_id)
+                .await?
+        }
+        None => 0,
+    };
+    Ok(ThreadParts {
+        row,
+        facts,
+        binding,
+        directory_threads,
+        memory_setting,
     })
 }
 

@@ -533,7 +533,12 @@ async fn candidates_scoped(
             lacks.push("the provider's owner may not use the template");
         }
         let descriptor = host.drivers.get(&template.driver);
-        let makes = crate::places::driver_makes(&host.drivers, &template.driver, &template.kind);
+        let makes = descriptor.is_some_and(|descriptor| {
+            descriptor
+                .get("spec_schemas")
+                .and_then(Json::as_object)
+                .is_none_or(|pools| pools.contains_key(&template.kind))
+        });
         if !makes {
             lacks.push("its driver cannot make this template");
         } else if let Some(descriptor) = descriptor {
@@ -772,10 +777,6 @@ impl ProviderProvision {
     }
 
     async fn placed(&self, job: &Job) -> Result<Placed, Stop> {
-        self.placed_for(job, false).await
-    }
-
-    async fn placed_for(&self, job: &Job, creating: bool) -> Result<Placed, Stop> {
         let plan = job.plan().await?;
         let mut conn = self
             .engine
@@ -794,22 +795,12 @@ impl ProviderProvision {
             .and_then(|id| id.parse::<Id>().ok());
         let runtime = match planned {
             Some(id) => env_rows::runtime(&mut conn, id).await?,
-            None if plan.get("runtime").is_some() => None,
             None => rows::live_runtime(&mut conn, provider.id).await?,
         }
         .ok_or_else(|| failed("runtime_gone", "the provider has no unit to work on"))?;
         let host = host_rows::host(&mut conn, runtime.host_id)
             .await?
             .ok_or_else(|| failed("no_host", "the host the unit is on is gone"))?;
-        super::runtime_commands::placement(
-            &mut conn,
-            job.id(),
-            runtime.id,
-            runtime.host_id,
-            host.machine_id,
-            creating,
-        )
-        .await?;
         if host.disabled || provider.status == "disabled" {
             return Err(failed(
                 "provider_unavailable",
@@ -1019,6 +1010,13 @@ impl ProviderProvision {
             )
             .await?;
         }
+        if matches!(
+            target,
+            Some(orch_provider_contract::pools::Target::Pool { .. })
+        ) && recovery.is_none()
+        {
+            orch_db::queries::jobs::merge_plan(&mut tx,owner.id,&json!({"pool_choice":owner.id,"retained_host":previous.as_ref().map(|runtime|runtime.host_id)}),now).await?;
+        }
         // A unit that failed is taken away before its successor is made, so that two never run at once.
         let fresh = previous.is_none();
         if let Some(old) = &previous {
@@ -1103,24 +1101,21 @@ impl ProviderProvision {
         }
         let (runtime_id, name) =
             made.ok_or_else(|| failed(INTERNAL, "no free name for the unit was found"))?;
-        super::runtime_commands::capture(&mut tx, job.id(), runtime_id).await?;
-        let mut allocation = json!({
-            "calculation": listed.iter().find(|candidate|candidate.host.id==host.id).and_then(|candidate|candidate.calculation.as_ref()),
-            "host": host.id,
-            "host_name": host.name,
-            "runtime": runtime_id,
-            "unit": name,
-            "fresh": fresh,
-            "warnings": warnings,
-        });
-        if matches!(
-            target,
-            Some(orch_provider_contract::pools::Target::Pool { .. })
-        ) {
-            allocation["pool_choice"] = json!(owner.id);
-            allocation["retained_host"] = json!(previous.as_ref().map(|runtime| runtime.host_id));
-        }
-        orch_db::queries::jobs::merge_plan(&mut tx, job.id(), &allocation, now).await?;
+        orch_db::queries::jobs::merge_plan(
+            &mut tx,
+            job.id(),
+            &json!({
+                "calculation": listed.iter().find(|candidate|candidate.host.id==host.id).and_then(|candidate|candidate.calculation.as_ref()),
+                "host": host.id,
+                "host_name": host.name,
+                "runtime": runtime_id,
+                "unit": name,
+                "fresh": fresh,
+                "warnings": warnings,
+            }),
+            now,
+        )
+        .await?;
         tx.commit().await.map_err(DbError::from)?;
         Ok(Done::Finished)
     }
@@ -1266,7 +1261,7 @@ impl ProviderProvision {
     // ------------------------------------------------------------ create, start
 
     async fn create(&self, job: &Job) -> Result<Done, Stop> {
-        let placed = self.placed_for(job, true).await?;
+        let placed = self.placed(job).await?;
         let plan = job.plan().await?;
         let services = self.services()?;
         let enrollment: Enrollment = match plan.get("enrollment") {
@@ -1468,30 +1463,9 @@ impl ProviderProvision {
             &NodeRuntimeCreate(serde_json::from_value(spec).map_err(EngineError::from)?),
         )
         .map_err(body_stop)?;
-        let (original, made) = super::runtime_commands::prepare_create(
-            &self.engine,
-            job.id(),
-            placed.runtime.id,
-            made,
-        )
-        .await?;
-        let created_command = made.id;
-        let created_result = job
-            .command(made)
-            .await
-            .map_err(|stop| explain_creation(&plan, &placed, stop))?;
-        let created_source = match original.as_ref() {
-            Some(original) => Some(
-                super::runtime_commands::created(
-                    &self.engine,
-                    original,
-                    created_command,
-                    &created_result,
-                )
-                .await?,
-            ),
-            None => None,
-        };
+        if let Err(stop) = job.command(made).await {
+            return Err(explain_creation(&plan, &placed, stop));
+        }
         job.progress(0.5, Some("starting the unit")).await?;
         let started = Outgoing::new(
             ids::derived("node.runtime.start", &[job.id().as_bytes(), b"create"]),
@@ -1502,28 +1476,9 @@ impl ProviderProvision {
             },
         )
         .map_err(body_stop)?;
-        let started = match (original.as_ref(), created_source) {
-            (Some(original), Some(source)) => {
-                super::runtime_commands::prepare_start(&self.engine, original, source, started)
-                    .await?
-            }
-            _ => started,
-        };
-        let start_command = started.id;
-        let start_result = job
-            .command(started)
+        job.command(started)
             .await
             .map_err(|stop| explain_creation(&plan, &placed, stop))?;
-        if let (Some(original), Some(source)) = (original.as_ref(), created_source) {
-            super::runtime_commands::started(
-                &self.engine,
-                original,
-                source,
-                start_command,
-                &start_result,
-            )
-            .await?;
-        }
         Ok(Done::Finished)
     }
 
@@ -1568,15 +1523,23 @@ impl ProviderProvision {
                 .await?;
             }
         }
-        let original = super::runtime_commands::starting(
-            &self.engine,
-            job.id(),
+        let mut conn = self
+            .engine
+            .inner
+            .db
+            .acquire()
+            .await
+            .map_err(EngineError::from)?;
+        env_rows::set_runtime_state(
+            &mut conn,
             placed.runtime.id,
-            placed.host.id,
-            placed.host.machine_id,
+            &[runtime_state::STOPPED, runtime_state::FAILED],
+            runtime_state::CREATING,
+            None,
             job.now(),
         )
         .await?;
+        drop(conn);
         let command = Outgoing::new(
             ids::derived("node.runtime.start", &[job.id().as_bytes(), b"start"]),
             placed.host.machine_id,
@@ -1586,33 +1549,9 @@ impl ProviderProvision {
             },
         )
         .map_err(body_stop)?;
-        let command = match original.as_ref() {
-            Some(original) => {
-                super::runtime_commands::prepare_start(
-                    &self.engine,
-                    original,
-                    original.source(),
-                    command,
-                )
-                .await?
-            }
-            None => command,
-        };
-        let id = command.id;
-        let result = job
-            .command(command)
+        job.command(command)
             .await
             .map_err(|stop| explain_creation(&json!({}), &placed, stop))?;
-        if let Some(original) = original.as_ref() {
-            super::runtime_commands::started(
-                &self.engine,
-                original,
-                original.source(),
-                id,
-                &result,
-            )
-            .await?;
-        }
         Ok(Done::Finished)
     }
 
@@ -1780,15 +1719,6 @@ impl ProviderProvision {
             .await?
             .filter(|state| state.deleted_at.is_none())
             .ok_or_else(|| failed("provider_gone", "the provider was deleted"))?;
-        super::runtime_commands::placement(
-            &mut tx,
-            job.id(),
-            placed.runtime.id,
-            placed.runtime.host_id,
-            placed.host.machine_id,
-            false,
-        )
-        .await?;
         env_rows::set_runtime_state(
             &mut tx,
             placed.runtime.id,
@@ -2198,18 +2128,6 @@ impl Phased for ProviderProvision {
                 tracing::info!(provider = %self.provider, job = %job.id(), runtime = %unit, mode = self.mode.word(), "provider runtime: the job was cancelled and is undone");
             }
             Stop::Lost => {}
-        }
-        if let Ok(plan) = job.plan().await
-            && let Some(runtime) = plan
-                .get("runtime")
-                .and_then(Json::as_str)
-                .and_then(|id| id.parse::<Id>().ok())
-        {
-            match super::runtime_commands::undo_current(&self.engine, job.id(), runtime).await {
-                Ok(true) => {},
-                Ok(false) => return Undone::Partly("The original native unit or control changed; its unit and data were left unchanged.".into()),
-                Err(error) => return Undone::Deferred(format!("The original native unit could not be confirmed before cleanup: {error:?}")),
-            }
         }
         if let Err(error) = creator_authority::copy_audit(job).await {
             tracing::warn!(job=%job.id(),?error,"a completed owner credential copy could not be audited before its compensation");

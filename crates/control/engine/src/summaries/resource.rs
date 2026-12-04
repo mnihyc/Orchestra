@@ -394,28 +394,7 @@ pub async fn judge_model(
     judge_model_at(conn, principal, Some(place), config).await
 }
 
-/// The judgment of a model choice, once in a read that is deciding once (see [`super::once`]).
 async fn judge_model_at(
-    conn: &mut Conn,
-    principal: &Principal,
-    place: Option<Id>,
-    config: &Config,
-) -> Result<Result<Option<Id>, Reason>, EngineError> {
-    let choice = super::once::ModelChoice {
-        caller: principal.caller().clone(),
-        place,
-        backend: serde_json::to_string(&config.backend)?,
-        params: serde_json::to_string(&config.params)?,
-    };
-    if let Some(known) = super::once::model(&choice) {
-        return Ok(known);
-    }
-    let judged = judge_model_now(conn, principal, place, config).await?;
-    super::once::keep_model(choice, judged);
-    Ok(judged)
-}
-
-async fn judge_model_now(
     conn: &mut Conn,
     principal: &Principal,
     place: Option<Id>,
@@ -464,8 +443,8 @@ async fn judge_model_now(
         return Ok(Err(Reason::NoInterface));
     }
     if let Some(place) = place {
-        let allowed = crate::resolved::models_allowed(conn, place).await?;
-        if allowed.as_ref().is_some_and(|patterns| {
+        let effective = crate::resolved::load(conn, place).await?;
+        if effective.models_allowed.as_ref().is_some_and(|patterns| {
             !crate::models::allowed_by(patterns, &offering.offering, &model.groups)
         }) {
             return Ok(Err(Reason::ModelNotAllowed));

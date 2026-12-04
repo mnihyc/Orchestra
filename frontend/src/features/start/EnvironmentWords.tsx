@@ -5,7 +5,6 @@
  * the person wanted cannot run in the environment that stands, with the reason, what runs instead, and, where the reason is
  * a program of a machine that is a version apart or has not been confirmed, the act that lifts it, or whom to ask.
  */
-import { PathLink } from '@/shell/TrailLink';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -63,7 +62,7 @@ function AllowVersion({ id, harnessKind, onChanged }: { id: string; harnessKind:
   const programs = environment.exec.machine_programs ?? [];
   const program = programs.find((entry) => entry.harness_kind === harnessKind) ?? (programs.length === 1 ? programs[0] : undefined);
   const config = program === undefined ? null : programVersionConfig(environment.config, program, true);
-  const tools = <PathLink href={`/resources/environments/${id}?tab=tools`} className="text-accent-text hover:underline">{t('start.where.openTools')}</PathLink>;
+  const tools = <a href={`/resources/environments/${id}?tab=tools`} className="text-accent-text hover:underline">{t('start.where.openTools')}</a>;
   if (program === undefined || config === null || !holds(environment.access, 'environment.manage')) {
     return <span className="flex flex-wrap items-center gap-x-2 text-sm text-text-muted">{t('start.where.askOwner', { name: environment.owner.display_name })}{tools}</span>;
   }
@@ -84,7 +83,7 @@ export function AgentHereLine({ here, environment, onChanged }: { here: AgentHer
   const program = machine === null ? null : programKind(closed?.detail ?? null);
   const act = environment === null || machine === null || program === null ? undefined
     : program === 'version' ? <AllowVersion id={environment.environment.id} harnessKind={here.wanted.entry.agent.harness_kind} onChanged={onChanged} />
-    : <PathLink href={`/resources/machines/${machine.id}`} className="text-sm text-accent-text hover:underline">{t('start.where.openMachine')}</PathLink>;
+    : <a href={`/resources/machines/${machine.id}`} className="text-sm text-accent-text hover:underline">{t('start.where.openMachine')}</a>;
   return <InlineAlert tone="warning" action={act}>
     <span data-agent-here>
       {t('start.where.cannotRun', { agent: here.wanted.entry.agent.name, where })}{' '}{why}

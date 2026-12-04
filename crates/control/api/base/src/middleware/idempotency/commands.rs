@@ -302,7 +302,6 @@ pub mod tests {
                             &mut tx,
                             &NewCommand {
                                 content_transit: false,
-                                native_target: None,
                                 id,
                                 machine_id: machine,
                                 kind: kind.as_str(),
@@ -442,7 +441,6 @@ pub mod tests {
                         &mut tx,
                         &NewCommand {
                             content_transit: false,
-                            native_target: None,
                             id,
                             machine_id: machine,
                             kind: "mcp.import",

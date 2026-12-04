@@ -551,12 +551,6 @@ pub mod thread_engine {
 
     /// The environment `id`.
     pub async fn environment(conn: &mut Conn, id: Id) -> Result<Option<EnvironmentRow>, DbError> {
-        use crate::queries::read_facts::with_opening;
-        if let Some(row) =
-            with_opening(conn, |facts| facts.environments.get(&id).cloned()).flatten()
-        {
-            return Ok(Some(row));
-        }
         let mut found: Option<EnvironmentRow> = sqlx::query_as(
             "SELECT revision, id, name, owner_id, org_id, placement, home_node_id, workspace_root, config, machine_id, template_id,
                     generation, status, status_detail, facts, remove_at, deleted_at
@@ -572,9 +566,6 @@ pub mod thread_engine {
                 row.facts = serde_json::json!({});
             }
             row.facts["environment_descriptor"] = machine.descriptor.unwrap_or(Json::Null);
-        }
-        if let Some(row) = &found {
-            let _ = with_opening(conn, |facts| facts.environments.insert(id, row.clone()));
         }
         Ok(found)
     }
@@ -950,8 +941,7 @@ pub mod routes {
         ids: &[Id],
     ) -> Result<Vec<(Id, Json)>, DbError> {
         Ok(sqlx::query_as(
-            "SELECT id, jsonb_build_object('policy',facts->'policy','harnesses',facts->'harnesses',
-                                           'program_checks',facts->'program_checks')
+            "SELECT id, jsonb_build_object('policy',facts->'policy','harnesses',facts->'harnesses')
                FROM machines WHERE id = ANY($1)",
         )
         .bind(ids)
@@ -1701,8 +1691,6 @@ pub mod hosting {
     /// A runtime, as stored.
     #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
     pub struct RuntimeFull {
-        /// The host's latest complete report says that this unit no longer exists.
-        pub loss_missing: bool,
         /// Exact owned installed-files source, retained even when its archived unit is absent.
         #[sqlx(default)]
         pub kept_image: Option<Json>,
@@ -1746,7 +1734,7 @@ pub mod hosting {
         pub updated_at: DateTime<Utc>,
     }
 
-    const RUNTIME_COLUMNS: &str = "id, kind, host_id, machine_id, unit_name, successor_of, provider_id, environment_id, loss_missing,
+    const RUNTIME_COLUMNS: &str = "id, kind, host_id, machine_id, unit_name, successor_of, provider_id, environment_id,
         driver, template_id, spec_hash, generation, state, state_detail, remove_at, volumes, kept_image, last_active_at,
         created_at, updated_at";
 

@@ -264,7 +264,7 @@ pub(super) async fn select(
     job: &JobRow,
     target: &Target,
     pinned: Option<Id>,
-) -> Result<Selected, Stop> {
+) -> Result<Selected, EngineError> {
     target
         .validate(Kind::Host)
         .map_err(EngineError::unreadable)?;
@@ -285,9 +285,8 @@ pub(super) async fn select(
     })
     .await?;
     let Some(Leaf::Host { id }) = choice.leaf.as_ref() else {
-        return Err(failed(
-            "no_host",
-            "The selected host pool has no eligible member.",
+        return Err(EngineError::unreadable(
+            "the selected host pool has no eligible member",
         ));
     };
     let leaf = Leaf::Host { id: *id };
@@ -307,10 +306,12 @@ pub(super) async fn select(
     .await?
     .into_iter()
     .find(|candidate| candidate.host.id == *id && candidate.usable())
-    .ok_or_else(|| failed("no_host", "The selected provider host is unavailable."))?;
+    .ok_or_else(|| EngineError::unreadable("the selected provider host is unavailable"))?;
     let created = placement_bounds(conn, principal, provider, template, *id, Some(selection))
         .await?
-        .ok_or_else(|| failed("no_host", "The pool no longer permits this placement."))?;
+        .ok_or_else(|| {
+            EngineError::unreadable("the provider host no longer has its bounded pool authority")
+        })?;
     Ok(Selected { candidate, created })
 }
 

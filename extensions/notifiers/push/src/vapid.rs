@@ -47,19 +47,57 @@ pub enum VapidError {
 pub struct Vapid {
     key: SigningKey,
     public_key: String,
+    contact: Option<String>,
 }
 
 impl std::fmt::Debug for Vapid {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Vapid")
             .field("public_key", &self.public_key)
+            .field("contact", &self.contact)
             .finish_non_exhaustive()
     }
 }
 
 impl Vapid {
-    /// Reads only the sender's key. Each signature is given its current contact separately.
-    pub fn read(secret: &str) -> Result<Self, VapidError> {
+    /// Reads the key from `secret` and names the sender by `contact`, an
+    /// `https://` address or a `mailto:` one, which a push service may use to
+    /// reach whoever runs this system.
+    pub fn read(secret: &str, contact: &str) -> Result<Self, VapidError> {
+        let contact = contact.trim();
+        let uri = Url::parse(contact).map_err(|_| VapidError::NoContact)?;
+        let valid = match uri.scheme() {
+            "https" => uri.has_host() && uri.username().is_empty() && uri.password().is_none(),
+            "mailto" => uri
+                .path()
+                .split_once('@')
+                .is_some_and(|(user, domain)| !user.is_empty() && !domain.is_empty()),
+            _ => false,
+        };
+        if !valid {
+            return Err(VapidError::NoContact);
+        }
+        Self::from_key(secret, Some(contact.to_owned()))
+    }
+
+    /// Uses the operator's contact, or the public HTTPS address by default.
+    /// A local HTTP installation can register browsers and sign messages without
+    /// publishing its loopback address to their push services (RFC 8292, 2.1).
+    pub fn for_installation(
+        secret: &str,
+        public_url: &str,
+        contact: &str,
+    ) -> Result<Self, VapidError> {
+        if !contact.trim().is_empty() {
+            return Self::read(secret, contact);
+        }
+        if Url::parse(public_url).is_ok_and(|url| url.scheme() == "https") {
+            return Self::read(secret, public_url);
+        }
+        Self::from_key(secret, None)
+    }
+
+    fn from_key(secret: &str, contact: Option<String>) -> Result<Self, VapidError> {
         let text = secret.trim();
         let secret = if text.contains("-----BEGIN") {
             SecretKey::from_pkcs8_pem(text)
@@ -78,26 +116,8 @@ impl Vapid {
         Ok(Self {
             public_key: URL_SAFE_NO_PAD.encode(key.verifying_key().to_sec1_point(false).as_bytes()),
             key,
+            contact,
         })
-    }
-
-    /// Whether `contact` may name the sender to a push service: an `https://` address with a
-    /// host and no credentials, or a `mailto:` one with a user and a domain.
-    pub fn check_contact(contact: &str) -> Result<(), VapidError> {
-        let uri = Url::parse(contact.trim()).map_err(|_| VapidError::NoContact)?;
-        let valid = match uri.scheme() {
-            "https" => uri.has_host() && uri.username().is_empty() && uri.password().is_none(),
-            "mailto" => uri
-                .path()
-                .split_once('@')
-                .is_some_and(|(user, domain)| !user.is_empty() && !domain.is_empty()),
-            _ => false,
-        };
-        if valid {
-            Ok(())
-        } else {
-            Err(VapidError::NoContact)
-        }
     }
 
     /// The public half of the key, in URL-safe base64 without padding: what a
@@ -107,19 +127,8 @@ impl Vapid {
         &self.public_key
     }
 
-    /// The authorization for this endpoint's origin, signed with the sender's key. An empty
-    /// contact names no sender: a local HTTP installation can register browsers and sign
-    /// messages without publishing its loopback address to their push services (RFC 8292, 2.1).
-    pub(crate) fn sign_for(
-        &self,
-        endpoint: &Url,
-        contact: &str,
-        clock: &dyn Clock,
-    ) -> Result<String, VapidError> {
-        let contact = contact.trim();
-        if !contact.is_empty() {
-            Self::check_contact(contact)?;
-        }
+    /// The authorization for this endpoint's origin, signed with the sender's key.
+    pub(crate) fn sign_for(&self, endpoint: &Url, clock: &dyn Clock) -> Result<String, VapidError> {
         let expires = clock
             .now()
             .timestamp()
@@ -129,7 +138,7 @@ impl Vapid {
             "aud": endpoint.origin().ascii_serialization(),
             "exp": expires,
         });
-        if !contact.is_empty() {
+        if let Some(contact) = &self.contact {
             claims["sub"] = json!(contact);
         }
         let claims = serde_json::to_vec(&claims).map_err(|_| VapidError::CannotSign)?;
@@ -150,53 +159,9 @@ impl Vapid {
     }
 }
 
-/// The contact an installation signs with: the operator's configured contact, or else its public
-/// HTTPS address, or else none, so that a local HTTP installation still offers Web Push.
-#[must_use]
-pub fn installation_contact(public_url: &str, configured: &str) -> String {
-    let configured = configured.trim();
-    if !configured.is_empty() {
-        return configured.to_owned();
-    }
-    let public_url = public_url.trim();
-    if Url::parse(public_url).is_ok_and(|url| url.scheme() == "https") {
-        return public_url.to_owned();
-    }
-    String::new()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_sender_keeps_its_key_while_each_delivery_names_the_current_contact() {
-        let vapid = Vapid::read(PRIVATE_BASE64).unwrap();
-        let endpoint = Url::parse("https://push.example/device").unwrap();
-        let clock = orch_types::ManualClock::new(
-            "2026-10-14T01:00:00Z"
-                .parse::<orch_types::Time>()
-                .unwrap()
-                .get(),
-        );
-        for contact in ["https://first.example", "https://changed.example"] {
-            let authorization = vapid.sign_for(&endpoint, contact, &clock).unwrap();
-            let token = authorization
-                .strip_prefix("vapid t=")
-                .unwrap()
-                .split(',')
-                .next()
-                .unwrap();
-            let claims: serde_json::Value = serde_json::from_slice(
-                &URL_SAFE_NO_PAD
-                    .decode(token.split('.').nth(1).unwrap())
-                    .unwrap(),
-            )
-            .unwrap();
-            assert_eq!(claims["sub"], contact);
-            assert!(authorization.ends_with(PUBLIC_BASE64));
-        }
-    }
 
     /// A published VAPID test key, whose public value browsers subscribe with.
     const PRIVATE_BASE64: &str = "IQ9Ur0ykXoHS9gzfYX0aBjy9lvdrjx_PFUXmie9YRcY";
@@ -205,10 +170,10 @@ mod tests {
 
     #[test]
     fn a_key_written_as_base64_gives_the_public_key_a_browser_subscribes_with() {
-        let vapid = Vapid::read(PRIVATE_BASE64).unwrap();
+        let vapid = Vapid::read(PRIVATE_BASE64, "https://orch.example").unwrap();
         assert_eq!(vapid.public_key(), PUBLIC_BASE64);
         assert_eq!(
-            Vapid::read(&format!("{PRIVATE_BASE64}\n"))
+            Vapid::read(&format!("{PRIVATE_BASE64}\n"), "mailto:ops@orch.example")
                 .unwrap()
                 .public_key(),
             PUBLIC_BASE64,
@@ -220,39 +185,35 @@ mod tests {
     fn what_is_not_a_key_or_names_no_contact_is_refused() {
         for bytes in [[0; PRIVATE_VALUE_BYTES], [u8::MAX; PRIVATE_VALUE_BYTES]] {
             assert_eq!(
-                Vapid::read(&URL_SAFE_NO_PAD.encode(bytes)).unwrap_err(),
+                Vapid::read(&URL_SAFE_NO_PAD.encode(bytes), "https://orch.example").unwrap_err(),
                 VapidError::NotAKey,
                 "a scalar outside the curve's range is refused without panicking"
             );
         }
-        assert_eq!(Vapid::read("not a key").unwrap_err(), VapidError::NotAKey);
-        assert_eq!(Vapid::read("").unwrap_err(), VapidError::NotAKey);
         assert_eq!(
-            Vapid::read("AAAA").unwrap_err(),
+            Vapid::read("not a key", "https://orch.example").unwrap_err(),
+            VapidError::NotAKey
+        );
+        assert_eq!(
+            Vapid::read("", "https://orch.example").unwrap_err(),
+            VapidError::NotAKey
+        );
+        assert_eq!(
+            Vapid::read("AAAA", "https://orch.example").unwrap_err(),
             VapidError::NotAKey,
             "too short"
         );
         assert_eq!(
-            Vapid::read("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----")
-                .unwrap_err(),
+            Vapid::read(
+                "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----",
+                "https://orch.example"
+            )
+            .unwrap_err(),
             VapidError::NotAKey
         );
-        for contact in [
-            "ops@orch.example",
-            "http://orch.example",
-            "ftp://x",
-            "https://",
-            "mailto:",
-        ] {
+        for contact in ["", "ops@orch.example", "http://orch.example", "ftp://x"] {
             assert_eq!(
-                Vapid::read(PRIVATE_BASE64)
-                    .unwrap()
-                    .sign_for(
-                        &Url::parse("https://push.example/device").unwrap(),
-                        contact,
-                        &orch_types::SystemClock
-                    )
-                    .unwrap_err(),
+                Vapid::read(PRIVATE_BASE64, contact).unwrap_err(),
                 VapidError::NoContact,
                 "{contact:?}"
             );
@@ -269,17 +230,15 @@ mod tests {
         let local = "http://127.0.0.1:41400";
         let https = "https://orch.example";
         let mail = "mailto:ops@orch.example";
-        let vapid = Vapid::read(PRIVATE_BASE64).unwrap();
-        assert_eq!(vapid.public_key(), PUBLIC_BASE64);
         for (origin, contact, subject) in [
             (local, "", None),
             (https, "", Some(https)),
             (local, mail, Some(mail)),
             (https, mail, Some(mail)),
         ] {
-            let auth = vapid
-                .sign_for(&endpoint, &installation_contact(origin, contact), &clock)
-                .unwrap();
+            let vapid = Vapid::for_installation(PRIVATE_BASE64, origin, contact).unwrap();
+            assert_eq!(vapid.public_key(), PUBLIC_BASE64);
+            let auth = vapid.sign_for(&endpoint, &clock).unwrap();
             let encoded = auth
                 .strip_prefix("vapid t=")
                 .unwrap()
@@ -295,7 +254,10 @@ mod tests {
                 subject.map(|value| json!(value))
             );
         }
-        assert_eq!(Vapid::read("invalid").unwrap_err(), VapidError::NotAKey);
+        assert_eq!(
+            Vapid::for_installation("invalid", local, "").unwrap_err(),
+            VapidError::NotAKey
+        );
         for invalid in [
             "ops@orch.example",
             "https://",
@@ -303,7 +265,7 @@ mod tests {
             "http://orch.example",
         ] {
             assert_eq!(
-                Vapid::check_contact(invalid).unwrap_err(),
+                Vapid::for_installation(PRIVATE_BASE64, https, invalid).unwrap_err(),
                 VapidError::NoContact
             );
         }
@@ -311,7 +273,10 @@ mod tests {
 
     #[test]
     fn the_debug_form_shows_the_public_key_and_never_the_private_one() {
-        let shown = format!("{:?}", Vapid::read(PRIVATE_BASE64).unwrap());
+        let shown = format!(
+            "{:?}",
+            Vapid::read(PRIVATE_BASE64, "https://orch.example").unwrap()
+        );
         assert!(shown.contains(PUBLIC_BASE64) && !shown.contains(PRIVATE_BASE64));
     }
 
@@ -325,7 +290,12 @@ mod tests {
             secret.to_pkcs8_pem(LineEnding::LF).unwrap(),
             secret.to_sec1_pem(LineEnding::LF).unwrap(),
         ] {
-            assert_eq!(Vapid::read(&pem).unwrap().public_key(), PUBLIC_BASE64);
+            assert_eq!(
+                Vapid::read(&pem, "mailto:ops@orch.example")
+                    .unwrap()
+                    .public_key(),
+                PUBLIC_BASE64
+            );
         }
     }
 
@@ -336,16 +306,14 @@ mod tests {
 
         let at = "2026-10-14T01:00:00.000Z".parse::<Time>().unwrap().get();
         let clock = ManualClock::new(at);
-        let vapid = Vapid::read(PRIVATE_BASE64).unwrap();
+        let vapid = Vapid::read(PRIVATE_BASE64, "mailto:ops@orch.example").unwrap();
         for origin in [
             "https://push.example",
             "https://push.example:8443",
             "https://[2001:db8::1]:8443",
         ] {
             let endpoint = Url::parse(&format!("{origin}/push/device?secret=example")).unwrap();
-            let authorization = vapid
-                .sign_for(&endpoint, "mailto:ops@orch.example", &clock)
-                .unwrap();
+            let authorization = vapid.sign_for(&endpoint, &clock).unwrap();
             let token = authorization
                 .strip_prefix("vapid t=")
                 .unwrap()

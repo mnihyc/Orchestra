@@ -13,7 +13,7 @@ use orch_config::ServerConfig;
 use orch_db::Db;
 use orch_db::secrets::MasterKey;
 use orch_notifier_email::EmailNotifier;
-use orch_notifier_push::{Contact, PushNotifier, Vapid, installation_contact};
+use orch_notifier_push::{PushNotifier, Vapid};
 use orch_notifier_telegram::TelegramNotifier;
 use orch_notifier_webhook::WebhookNotifier;
 use orch_telemetry::{LogFormat, Readings};
@@ -61,50 +61,14 @@ fn newest_migration(dir: &Path) -> anyhow::Result<i64> {
     newest.with_context(|| format!("{} holds no migrations", dir.display()))
 }
 
-/// The sender contact of each delivery: the configured `[system] web_push_contact`, or else the
-/// installation's current public address when it is HTTPS, or else none (a local HTTP installation).
-fn public_address_contact(db: &Db, config: &ServerConfig) -> Contact {
-    let db = db.clone();
-    let seed = config.system.address_seed();
-    let configured = config.system.web_push_contact.trim().to_owned();
-    Contact::new(move || {
-        let db = db.clone();
-        let seed = seed.clone();
-        let configured = configured.clone();
-        async move {
-            if !configured.is_empty() {
-                return Ok(configured);
-            }
-            let unavailable = |_| {
-                orch_notifier_contract::delivery::DeliverError::temporary(
-                    "message",
-                    "The effective public address cannot be read",
-                )
-            };
-            let mut conn = db.acquire().await.map_err(unavailable)?;
-            let public_url =
-                orch_db::queries::public_addresses::read(&mut conn, &seed, SystemClock.now())
-                    .await
-                    .map_err(unavailable)?
-                    .addresses
-                    .public_url;
-            Ok(installation_contact(&public_url, ""))
-        }
-    })
-}
-
 /// The notifiers of this deployment. Web Push is among them where the
 /// deployment has a key for it.
-fn notifiers(
-    secrets_dir: &Path,
-    contact: Contact,
-    configured_contact: &str,
-) -> anyhow::Result<Notifiers> {
+fn notifiers(config: &ServerConfig, secrets_dir: &Path) -> anyhow::Result<Notifiers> {
     let mut notifiers = Notifiers::new();
     notifiers.register(Arc::new(EmailNotifier::new()))?;
     notifiers.register(Arc::new(WebhookNotifier::new()))?;
     notifiers.register(Arc::new(TelegramNotifier::new()))?;
-    match web_push(secrets_dir, contact, configured_contact) {
+    match web_push(config, secrets_dir) {
         Ok(Some(push)) => notifiers.register(Arc::new(push))?,
         Ok(None) => tracing::info!("there is no key for Web Push, so browsers are not notified"),
         // A key that is wrong takes Web Push away, not the mail and the bots.
@@ -115,24 +79,20 @@ fn notifiers(
 
 /// Web Push signed with the deployment's key, which is told to a push service
 /// together with the sender contact when the installation has one.
-fn web_push(
-    secrets_dir: &Path,
-    contact: Contact,
-    configured_contact: &str,
-) -> anyhow::Result<Option<PushNotifier>> {
+fn web_push(config: &ServerConfig, secrets_dir: &Path) -> anyhow::Result<Option<PushNotifier>> {
     let file = secrets_dir.join(VAPID_KEY_FILE);
     if !file.is_file() {
         return Ok(None);
     }
     let secret = orch_config::read_secret(&file)?;
     let key = std::str::from_utf8(secret.expose()).context("the key is not text")?;
-    let vapid = Vapid::read(key).context("reading the Web Push signing key")?;
-    if !configured_contact.trim().is_empty() {
-        Vapid::check_contact(configured_contact).context(
-            "the [system] web_push_contact, which must be an https:// or mailto: address",
-        )?;
-    }
-    Ok(Some(PushNotifier::new(vapid, contact)))
+    let vapid = Vapid::for_installation(
+        key,
+        &config.system.public_url,
+        &config.system.web_push_contact,
+    )
+    .context("reading the Web Push key and the installation's sender contact")?;
+    Ok(Some(PushNotifier::new(vapid)))
 }
 
 /// What the process has measured, for a collector to read.
@@ -175,6 +135,11 @@ pub async fn run(
         orch_config::read_secret_hex::<32>(&launch.secrets_dir.join(MASTER_KEY_FILE))
             .context("reading the master key")?,
     );
+    let notifiers = notifiers(&config, launch.secrets_dir)?;
+    tracing::info!(
+        notifiers = ?notifiers.descriptors().iter().map(|each| each.name.as_str()).collect::<Vec<_>>(),
+        "the ways out of the application"
+    );
 
     let readings = orch_telemetry::install_metrics().context("keeping measurements")?;
     let stop = CancellationToken::new();
@@ -192,25 +157,14 @@ pub async fn run(
     tracing::info!(%bind, "serving measurements");
     let serving = tokio::spawn(serve_measurements(listener, readings.clone(), stop.clone()));
 
-    let db = Db::connect_with_limits(
+    let db = Db::connect_with_slow_thresholds(
         &config.database.url,
         config.worker.db_pool,
         std::time::Duration::from_millis(config.database.slow_statement_ms),
         std::time::Duration::from_millis(config.database.slow_acquire_ms),
-        orch_db::pool::Limits::background(&config.database),
     )
     .await
     .context("connecting to the database")?;
-    let notifiers = notifiers(
-        launch.secrets_dir,
-        public_address_contact(&db, &config),
-        &config.system.web_push_contact,
-    )?;
-    tracing::info!(
-        notifiers = ?notifiers.descriptors().iter().map(|each| each.name.as_str()).collect::<Vec<_>>(),
-        "the ways out of the application"
-    );
-
     // The API applies the schema; a worker that started first waits for it.
     let migrations = Path::new(&config.database.migrations_dir);
     let shipped = newest_migration(migrations).unwrap_or_else(|error| {
@@ -233,13 +187,6 @@ pub async fn run(
         orch_db::migrations::ensure_partitions(&mut conn, clock.now())
             .await
             .context("making partitions")?;
-        orch_db::queries::public_addresses::read(
-            &mut conn,
-            &config.system.address_seed(),
-            clock.now(),
-        )
-        .await
-        .context("reading the effective public addresses")?;
     }
 
     let who = Identity::begin(build.version, &*clock);
@@ -322,68 +269,28 @@ mod tests {
     #[test]
     fn a_local_worker_uses_the_same_browser_key_as_an_https_installation() {
         let dir = tempfile::tempdir().unwrap();
+        let mut config = ServerConfig::default();
+        config.system.public_url = "https://orch.example".to_owned();
         assert!(
-            web_push(
-                dir.path(),
-                Contact::new(|| async { Ok("https://orch.example".to_owned()) }),
-                ""
-            )
-            .unwrap()
-            .is_none(),
+            web_push(&config, dir.path()).unwrap().is_none(),
             "no key, no Web Push"
         );
         let key = "IQ9Ur0ykXoHS9gzfYX0aBjy9lvdrjx_PFUXmie9YRcY";
         std::fs::write(dir.path().join(VAPID_KEY_FILE), format!("{key}\n")).unwrap();
-        let push = web_push(
-            dir.path(),
-            Contact::new(|| async { Ok("https://orch.example".to_owned()) }),
-            "",
-        )
-        .unwrap()
-        .expect("a key is enough");
+        let push = web_push(&config, dir.path())
+            .unwrap()
+            .expect("a key is enough");
         assert_eq!(
             push.public_key(),
             "BMjQIp55pdbU8pfCBKyXcZjlmER_mXt5LqNrN1hrXbdBS5EnhIbMu3Au-RV53iIpztzNXkGI56BFB1udQ8Bq_H4"
         );
-        // The key is the installation's, whatever its address: a local HTTP installation offers
-        // browsers the same key, and the effective contact is read when signing a delivery.
-        let local = web_push(dir.path(), Contact::new(|| async { Ok(String::new()) }), "")
-            .unwrap()
-            .unwrap();
+        config.system.public_url = "http://localhost:8080".to_owned();
+        let local = web_push(&config, dir.path()).unwrap().unwrap();
         assert_eq!(local.public_key(), push.public_key());
-        assert!(
-            web_push(
-                dir.path(),
-                Contact::new(|| async { Ok("https://orch.example".to_owned()) }),
-                "mailto:ops@orch.example"
-            )
-            .is_ok(),
-            "the file is only a seed; the effective contact is read when signing a delivery"
-        );
-        assert!(
-            web_push(
-                dir.path(),
-                Contact::new(|| async { Ok("https://orch.example".to_owned()) }),
-                "ops@orch.example"
-            )
-            .is_err(),
-            "a configured contact is an https:// or mailto: address"
-        );
         std::fs::write(dir.path().join(VAPID_KEY_FILE), "not a key").unwrap();
-        assert!(
-            web_push(
-                dir.path(),
-                Contact::new(|| async { Ok("https://orch.example".to_owned()) }),
-                ""
-            )
-            .is_err()
-        );
-        let all = notifiers(
-            dir.path(),
-            Contact::new(|| async { Ok("https://orch.example".to_owned()) }),
-            "",
-        )
-        .unwrap();
+        config.system.public_url = "https://orch.example".to_owned();
+        assert!(web_push(&config, dir.path()).is_err());
+        let all = notifiers(&config, dir.path()).unwrap();
         let names: Vec<_> = all
             .descriptors()
             .into_iter()

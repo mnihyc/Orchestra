@@ -58,7 +58,6 @@ async fn every_previously_unbounded_command_kind_crosses_in_parts_past_one_messa
                     CommandKind::AgentDiscoverSessions
                         | CommandKind::AgentHistoryHomeCleanup
                         | CommandKind::ProcList
-                        | CommandKind::NodeRuntimeStop
                         | CommandKind::NodeResourcesList
                 )
             };

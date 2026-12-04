@@ -45,10 +45,8 @@ it('asks before revoking the selected service key and lets its manager cancel', 
   const team = org(id(1, 1), 'team', 'Team', manager, { access: { ...memberAccess, permissions: ['members.manage'] } });
   const token = { id: id(0x74, 1), name: 'Build reader', scopes: [], node: null, created_at: '2026-11-01T00:00:00Z', expires_at: null, last_used_at: null };
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-  const account = { user: service, token_count: 1, created_by: manager, created_at: token.created_at };
-  // The lists read their first page by search text; an empty search is the page the section opens with.
-  client.setQueryData([...directory.serviceAccountsKey(team.id), 'pages', ''], { pages: [{ items: [account], next_cursor: null }], pageParams: [null] });
-  client.setQueryData([...directory.serviceTokensKey(service.id), 'pages', ''], { pages: [{ items: [token], next_cursor: null }], pageParams: [null] });
+  client.setQueryData(directory.serviceAccountsKey(team.id), [{ user: service, token_count: 1, created_by: manager, created_at: token.created_at }]);
+  client.setQueryData(directory.serviceTokensKey(service.id), [token]);
   client.setQueryData(directory.orgTokensKey(team.id), { pages: [{ items: [], next_cursor: null }], pageParams: [null] });
   const revoke = vi.spyOn(directory, 'revokeServiceToken').mockResolvedValue(undefined);
   const shown = show(<ServiceAccounts org={team} />, client), user = userEvent.setup();

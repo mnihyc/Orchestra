@@ -332,31 +332,6 @@ fn gives(gives: &Gives) -> api::PageGives {
     }
 }
 
-/// Resolve the entries, origins and locks of the defaults shown beside a resource group.
-pub(crate) async fn resource_default_rows(
-    conn: &mut Conn,
-    principal: &Principal,
-    defaults: &orch_authz::pages::ResourceDefaults,
-    now: Time,
-    bounds: &NameBounds,
-) -> ApiResult<Vec<api::PermissionRow>> {
-    let wanted = Wanted::rows(&defaults.rows);
-    let role_place = defaults
-        .role_place
-        .filter(|_| wanted.roles.iter().any(|(_, place)| place.is_none()));
-    let names = Names::load(
-        conn,
-        principal,
-        defaults.root,
-        role_place,
-        now,
-        wanted,
-        bounds.limited.then_some(bounds),
-    )
-    .await?;
-    Ok(defaults.rows.iter().map(|each| row(each, &names)).collect())
-}
-
 /// The permission page a client draws from what the engine read.
 pub async fn permission_page(
     conn: &mut Conn,

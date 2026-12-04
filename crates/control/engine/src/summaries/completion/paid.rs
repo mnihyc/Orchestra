@@ -47,7 +47,6 @@ pub(super) async fn journal(engine: &Engine, outgoing: Outgoing) -> Result<Outgo
     let key = outgoing.key.wire();
     let proposed = orch_db::queries::link::NewCommand {
         content_transit: false,
-        native_target: None,
         id: outgoing.id,
         machine_id: outgoing.machine,
         kind: outgoing.kind.as_str(),

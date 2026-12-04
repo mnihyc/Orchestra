@@ -1,5 +1,5 @@
 /** Pools use the same authorized resource pager and grouping controls as their members. */
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link } from '@tanstack/react-router';
 import { Layers3 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -12,7 +12,6 @@ import { PoolDialog } from './PoolDialog';
 
 export function PoolList({ search, onSearch }: { search: { q?: string }; onSearch: (patch: { q?: string }) => void }) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const [text, setText] = useSearchText(search.q ?? '', (q) => onSearch({ q: q === '' ? undefined : q }));
   const add = <Button size="sm" onClick={() => setCreating(true)}>{t('pools.new')}</Button>;
@@ -23,5 +22,5 @@ export function PoolList({ search, onSearch }: { search: { q?: string }; onSearc
       { id: 'kind', header: t('pools.kind'), cell: (pool) => t(`pools.kinds.${pool.kind}`) },
       { id: 'policy', header: t('pools.policy.label'), cell: (pool) => t(pool.policy === null ? 'pools.policy.choose' : `pools.policy.${pool.policy.type}`) },
       { id: 'state', header: t('pools.enabled'), cell: (pool) => t(pool.enabled ? 'pools.on' : 'pools.off') }]} />
-    {creating && <PoolDialog onClose={() => setCreating(false)} onCreated={(id) => void navigate({ to: '/resources/pools/$id', params: { id } })} />}</>;
+    {creating && <PoolDialog onClose={() => setCreating(false)} />}</>;
 }

@@ -357,74 +357,6 @@ async fn an_environment_loss_keeps_its_shared_physical_machine_registered() {
 }
 
 #[tokio::test]
-async fn a_lost_environment_is_deleted_at_once_and_asks_nothing_of_its_host() {
-    let world = World::new().await;
-    let mut tx = world.pool.begin().await.unwrap();
-    let who = principal(&world, &mut tx).await;
-    sqlx::query("UPDATE machines SET online=false WHERE id=$1")
-        .bind(world.machine_id)
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    let plan = world
-        .engine()
-        .plan_loss(
-            &mut tx,
-            &who,
-            LossTarget::Environment {
-                id: world.environment,
-            },
-        )
-        .await
-        .unwrap();
-    world
-        .engine()
-        .declare_loss(
-            &mut tx,
-            &who,
-            &LossDeclareBody {
-                notify: false,
-                preflight_id: plan.preflight_id,
-                confirm: plan.name,
-            },
-        )
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    // Delete of the lost record: nothing is left on a host to wait for.
-    let mut tx = world.pool.begin().await.unwrap();
-    assert!(
-        world
-            .engine()
-            .remove_lost_environment_in(&mut tx, world.environment, world.ada, world.clock.now())
-            .await
-            .unwrap()
-    );
-    tx.commit().await.unwrap();
-    let (status, deleted, phase): (
-        String,
-        Option<chrono::DateTime<chrono::Utc>>,
-        Option<String>,
-    ) = sqlx::query_as("SELECT status, deleted_at, removal_phase FROM environments WHERE id = $1")
-        .bind(world.environment)
-        .fetch_one(world.pool.pool())
-        .await
-        .unwrap();
-    assert_eq!(status, "removed");
-    assert!(deleted.is_some());
-    assert_eq!(phase.as_deref(), Some("lost"));
-    let asked: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM jobs WHERE environment_id = $1 AND kind = 'environment_remove'",
-    )
-    .bind(world.environment)
-    .fetch_one(world.pool.pool())
-    .await
-    .unwrap();
-    assert_eq!(asked, 0, "nothing is asked of a lost environment's host");
-    world.shutdown().await;
-}
-
-#[tokio::test]
 async fn an_environment_loss_keeps_reachable_retired_copies_on_other_hosts() {
     let world = World::new().await;
     hosting::serve(&world);
@@ -2189,10 +2121,7 @@ async fn a_host_data_move_keeps_its_childs_copy_and_never_erases_the_source_befo
         .machine
         .handler
         .hold(CommandKind::NodeMountImport);
-    let source_membership_id = new_id();
     let copy = CopyDecision {
-        source_membership_id,
-        target_membership_id: None,
         mount_id: mount,
         source_machine: source.machine,
         source_driver: "docker".into(),
@@ -2292,10 +2221,7 @@ async fn a_host_data_move_keeps_its_childs_copy_and_never_erases_the_source_befo
     )
     .await
     .unwrap();
-    sqlx::query("INSERT INTO mount_locations(membership_id,mount_id,machine_id,kind,source,storage,data_kind,created_by,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
-        .bind(source_membership_id).bind(from.mount_id).bind(from.machine_id).bind(&from.kind).bind(&from.source)
-        .bind(&from.storage).bind(&from.data_kind).bind(from.created_by).bind(from.created_at)
-        .execute(&mut *tx).await.unwrap();
+    mounts::set_location(&mut tx, &from).await.unwrap();
     mounts::set_location(&mut tx, &location(target.machine, child_name.clone()))
         .await
         .unwrap();

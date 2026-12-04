@@ -57,8 +57,8 @@ export function usePlacePages(roots:readonly {id:string;name:string}[], selectio
         void query.cancel({revert:false,silent:true});
         cache.setQueryData<TreeReply>(source.key,(held)=>held===undefined?undefined:{...held,...rows,ancestors:ancestry.nodes,ancestorHidden:ancestry.hidden,seq,complete,next_cursor,ordering:readTreeOrdering(value.ordering)});
       } else if(frame.op==='resync') {
-        // The page is read again whole; what it shows stays until that answer replaces it.
         void query.cancel({revert:false,silent:true});
+        if(frame.reload===true)query.setState({data:undefined,dataUpdatedAt:0,error:null,status:'pending',fetchStatus:'idle'});
         void cache.invalidateQueries({queryKey:source.key,exact:true});
       }
       else if(frame.op==='closed' && frame.reason!=='unsubscribed' || frame.op==='error' && frame.code!=='too_many_subscriptions') {

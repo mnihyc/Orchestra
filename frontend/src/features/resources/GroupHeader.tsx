@@ -18,17 +18,14 @@ import { Popover } from '@/ui/Popover';
 import { Select } from '@/ui/Select';
 import { ResourceSharingSummary } from './SharingSummary';
 
-/** `picking`: the header of a group in a picker names the group (its name still leads to it) and folds it, as a quick
- * pick's separator does: making a pool of it and its home's sharing are acts of the lists, not of a choice being made. */
-export function ResourceGroupHeader({ group, collapsed, onToggle, kinds = [], picking = false }: {
-  group: ResourceGroup<unknown>; collapsed: boolean; onToggle: () => void; kinds?: readonly string[]; picking?: boolean;
+export function ResourceGroupHeader({ group, collapsed, onToggle, kinds = [] }: {
+  group: ResourceGroup<unknown>; collapsed: boolean; onToggle: () => void; kinds?: readonly string[];
 }) {
   const { t } = useTranslation();
   const { locale } = useFormatContext();
   const [pool, setPool] = useState<PoolDraft | null>(null);
-  const draft = picking ? null : poolFromGroup(group, kinds);
+  const draft = poolFromGroup(group, kinds);
   const Icon = collapsed ? ChevronRight : ChevronDown;
-  const managed = !picking && group.home !== undefined && group.home.kind !== 'thread';
   return <div data-resource-group={group.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1">
     <IconButton size="sm" label={t(collapsed ? 'resourceGroups.expand' : 'resourceGroups.collapse', { name: group.label })}
       aria-expanded={!collapsed} onClick={onToggle} icon={<Icon aria-hidden />} />
@@ -41,8 +38,8 @@ export function ResourceGroupHeader({ group, collapsed, onToggle, kinds = [], pi
     <span className="shrink-0 text-sm text-text-muted tabular-nums">{formatNumber(group.rows.length, locale)}</span>
     {draft !== null && <Button size="sm" variant="ghost" aria-label={t('pools.makeFrom', { name: group.label })} onClick={() => setPool(draft)}>{t('pools.make')}</Button>}
     {pool !== null && <PoolDialog initial={pool} onClose={() => setPool(null)} />}
-    {managed && group.home !== undefined && kinds.length > 0 && <ResourceSharingSummary home={group.home} kinds={kinds} />}
-    {managed && group.home !== undefined && <Button size="sm" variant="ghost" aria-label={t('resourceGroups.sharingOf',{name:group.label})}
+    {group.home !== undefined && group.home.kind !== 'thread' && kinds.length > 0 && <ResourceSharingSummary home={group.home} kinds={kinds} />}
+    {group.home !== undefined && group.home.kind !== 'thread' && <Button size="sm" variant="ghost" aria-label={t('resourceGroups.sharingOf',{name:group.label})}
       onClick={() => { if (group.home !== undefined) openAccess({kind:group.home.kind,id:group.home.id,name:group.label}, {tab:'defaults',share:false}); }}>
       {t('resourceGroups.sharingPolicy')}
     </Button>}

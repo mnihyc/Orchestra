@@ -666,7 +666,6 @@ async fn restore_uses_the_acknowledged_private_layout_after_its_command_journal_
         &mut conn,
         &orch_db::queries::link::NewCommand {
             content_transit: false,
-            native_target: None,
             id: command,
             machine_id: host.machine,
             kind: K::NodeMountsApply.as_str(),
@@ -1150,9 +1149,7 @@ async fn a_failed_purge_keeps_its_frozen_references_deadline_and_retry_phase_and
 async fn the_default_window_fits_a_shorter_system_window_and_an_incapable_driver_refuses_before_effects()
  {
     let world = world().await;
-    world
-        .set_system("retention.deleted_keep_days", serde_json::json!(3))
-        .await;
+    world.set_config(|config| config.soft_delete = std::time::Duration::from_secs(3 * 86_400));
     world.restart_api().await;
     hosting::serve(&world);
     let host = hosting::ScriptedHost::on(&world, "trace-short-window", 32_768).await;

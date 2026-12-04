@@ -50,7 +50,6 @@ const unit = (kind: ResourceUseKind) => ({turn:'turns',mcp_call:'calls',skill_in
 function givenUnit(kind:string,relation:string,use:ResourceUseKind|undefined) {
   if(relation==='explicit_giving')return 'places';
   if(relation==='binding'||kind==='skill')return 'threads';
-  if(kind==='mcp_server')return 'attachments';
   if(kind==='host')return 'units';
   return use==='provider_made'?'providers':'environments';
 }

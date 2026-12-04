@@ -7,11 +7,10 @@ import { createRealtimeSocket } from '@/realtime/socket';
 import { createThreadReadFeed, forgetThreadRead } from '@/realtime/threadFeed';
 import { followFeed, UNSUBSCRIBE_AFTER_MS } from '@/realtime/sync';
 import { defaultThreadRead, resultThreadRead, threadReadRegistryKey, type ThreadReadRef } from '@/realtime/threadScope';
-import { flushDeltas, holdThreadRead, runningTurn, setThreadReadChangeHandler, setThreadReadHolder, setThreadReadRetainer,
+import { flushDeltas, holdThreadRead, setThreadReadChangeHandler, setThreadReadHolder, setThreadReadRetainer,
   threadReadState, threadViewOf, threadWriter } from '@/realtime/stores/thread';
-import { stoppingSince } from '@/lib/threadStopping';
 import { Wire, answer, deferred, projection, snapshot, viewedPrompt } from './continuation-fixtures';
-import { AT, turn } from '../doubles/thread-rows';
+import { turn } from '../doubles/thread-rows';
 import { A, B, OLDER, SHARED, T, bodyOf, coordinator, ownedRows, serve } from './thread-read-fixtures';
 
 const route = defaultThreadRead(T), preview = resultThreadRead(T,'preview-tab'), second = resultThreadRead(T,'second-tab');
@@ -283,36 +282,4 @@ it('retains the admitted prompt-status frame sequence without a thread row and o
   expect(threadViewOf(preview).viewedPrompt?.job?.id).toBe('newer-terminal-job');
   threadWriter.apply(preview, { seq: 21, viewed_prompt: failed }, captureThreadRead(preview));
   expect(threadViewOf(preview).viewedPrompt?.job?.id).toBe('newer-terminal-job');
-});
-
-it('shows a stopped turn\'s end from the live feed at once while the running page\'s read-again is still on its way', async () => {
-  const again = deferred<Response>();
-  const server = serve((request) => new URL(request.url).pathname.endsWith('/sync') ? again.promise : undefined);
-  const rig = setup(), current = rig.follow(route), sub = await rig.wire.subscriptions.next(); ack(rig.wire, sub, route);
-  const scope = threadViewOf(route).read?.projection, opened = threadViewOf(route).thread;
-  if (opened === null) throw new Error('The opening must hold its thread');
-  const stopped = turn('turn-stopped', { ordinal: 1, state: 'running', inputId: 'input-stopped' });
-  rig.wire.say({ op: 'sync', id: sub.id, feed: sub.feed, prev: 20, seq: 21, data: { projection: scope,
-    thread: { ...opened, seq: 21, state: 'running', current_turn_id: stopped.id }, turns: [{ ...stopped, seq_updated: 21 }] } });
-  await vi.advanceTimersByTimeAsync(0);
-  expect(runningTurn(threadViewOf(route))?.id).toBe(stopped.id);
-  // While a turn is shown running the page reads the thread again by itself; this read has not answered.
-  rig.registry.refresh(threadReadRegistryKey(route));
-  await vi.advanceTimersByTimeAsync(0);
-  expect(server.calls.filter((request) => new URL(request.url).pathname.endsWith('/sync'))).toHaveLength(1);
-  // The Stop ended the turn: its end comes on the live feed, and the composer's state says Send at once.
-  rig.wire.say({ op: 'sync', id: sub.id, feed: sub.feed, prev: 21, seq: 22, data: { projection: scope,
-    thread: { ...opened, seq: 22, state: 'idle', current_turn_id: null },
-    turns: [{ ...stopped, state: 'interrupted', completed_at: AT, seq_updated: 22 }] } });
-  await vi.advanceTimersByTimeAsync(0);
-  const ended = threadViewOf(route);
-  expect(ended.thread?.state).toBe('idle');
-  expect(runningTurn(ended)).toBeNull();
-  expect(stoppingSince(ended.thread, runningTurn(ended), ended.stopping)).toBeNull();
-  expect(current.follower.lastSeq()).toBe(22);
-  // The read-again answers with a cut the page already went past, and takes nothing back.
-  again.resolve(Response.json(snapshot(scope ?? null, 21)));
-  await vi.advanceTimersByTimeAsync(0);
-  expect(threadViewOf(route).thread?.state).toBe('idle');
-  expect(current.follower.lastSeq()).toBe(22);
 });

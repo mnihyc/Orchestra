@@ -799,7 +799,6 @@ async fn unavailable_original(site: &Site, id: Id) -> Hash {
         &mut conn,
         &commands::NewCommand {
             content_transit: false,
-            native_target: None,
             id: command,
             machine_id: site.machine,
             kind: CommandKind::FsRecord.as_str(),

@@ -37,23 +37,24 @@ function words(holders: readonly AudienceHolder[], t: TFunction, locale: string)
   return new Intl.ListFormat(locale, { style: 'short', type: 'conjunction' }).format(named);
 }
 
-export function AudienceBanner({ thread, enabled = true }: { thread: Pick<Thread, 'id' | 'name' | 'owner'>; enabled?: boolean }) {
-  return <Audience id={thread.id} name={thread.name} ownerId={thread.owner.id} enabled={enabled} />;
+export function AudienceBanner({ thread }: { thread: Pick<Thread, 'id' | 'name' | 'owner'> }) {
+  return <Audience id={thread.id} name={thread.name} ownerId={thread.owner.id} />;
 }
 
-const Audience = memo(function Audience({ id, name, ownerId, enabled }: { id: string; name: string; ownerId: string; enabled: boolean }) {
+const Audience = memo(function Audience({ id, name, ownerId }: { id: string; name: string; ownerId: string }) {
   const { t, i18n } = useTranslation();
   const reader = useStore(client.session, (state) => state.userId);
   const target: AccessTarget = { kind: 'thread', id, name };
-  // Authority changes and sharing actions update or invalidate this page for every open surface.
-  const page = useQuery({ ...pageQuery(target), enabled, staleTime: Infinity, retry: false });
-  const definitions = useQuery({ ...permissionsQuery, enabled, refetchOnMount: false });
+  // Main, inline and panel surfaces observe the same page. A new surface does not
+  // repeat a completed read; current page updates and explicit invalidation still apply.
+  const page = useQuery({ ...pageQuery(target), retry: false, refetchOnMount: false });
+  const definitions = useQuery({ ...permissionsQuery, refetchOnMount: false });
   const now = useRunningClock(page.data !== undefined && audienceExpires(page.data));
   const known = page.data !== undefined && definitions.data !== undefined && page.data.object.id === id;
   const owner = page.data?.owner?.id ?? ownerId;
   const holders = page.data !== undefined && definitions.data !== undefined && page.data.object.id === id
     ? threadAudience(page.data, indexCatalogue(definitions.data), owner, now) : [];
-  const settings = useQuery({ ...parametersQuery(id), enabled: enabled && known && holders.length > 0 && !page.isError && !definitions.isError, retry: false, refetchOnMount: false });
+  const settings = useQuery({ ...parametersQuery(id), enabled: known && holders.length > 0 && !page.isError && !definitions.isError, retry: false, refetchOnMount: false });
   const [dismissed, dismiss] = useViewChoice<string | null>('thread', 'audience-dismissed', null, id);
   const readsOn = !settings.isError && settings.data?.composer?.owner_reads === true;
   const share = <Button variant="ghost" size="sm" className="shrink-0" onClick={() => openAccess(target, { share: true })}>{t('thread.audience.sharing')}</Button>;

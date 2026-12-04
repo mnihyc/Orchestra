@@ -619,7 +619,7 @@ pub(super) async fn make_document_ready(
     let document = object.target;
     let settings = crate::tools::edit::settings_at(tx, object.lies_in).await?;
     let mut rules = settings.rules;
-    rules.window_secs = crate::tools::edit::VERSION_WINDOW_SECS;
+    rules.window_secs = crate::document_tree::Options::for_engine(batch.engine).version_window_secs;
 
     // Where it goes, and under what title.
     let parent = match object.container {

@@ -8,7 +8,7 @@ import { buildRows, type Row, type RowOptions } from '@/features/timeline/rows';
 import { applyRows, EMPTY_VIEW, type ThreadView, viewFromRows } from '@/realtime/stores/thread';
 
 import { me, userRef } from '../doubles/fixtures';
-import { agentMessage, approvalItem, change, command, errorItem, fileChange, marker, plan, reasoning, threadInput, turn, userMessage } from '../doubles/thread-rows';
+import { agentMessage, approvalItem, change, command, errorItem, fileChange, marker, plan, reasoning, turn, userMessage } from '../doubles/thread-rows';
 
 const ADA = userRef(me(1, 'ada', 'Ada Lovelace'));
 const GRACE = userRef(me(2, 'grace', 'Grace Hopper'));
@@ -221,29 +221,5 @@ describe('which agent answered', () => {
   it('is not said where a segment has no agent of its own to name', () => {
     const view = viewWith(['s1', 's2'], [segment('s1', null), segment('s2', null)]);
     expect(changedAgent(view, view.turns.get('t2'))).toBeNull();
-  });
-});
-
-describe('a turn whose start failed', () => {
-  it('keeps the person’s message where the turn began, from the input it was for, and only until a message of its own exists', () => {
-    const failed = { ...turn('t1', { ordinal: 1, state: 'failed', inputId: 'asked' }) };
-    const lost = { ...threadInput('asked', 'Start two sub-agents in parallel', { author: ADA, position: '1', state: 'failed', detail: 'start_failed' }), turn_id: 't1' };
-    const items = [marker('began', { marker: 'segment_started', data: { segment_id: 's1', ordinal: 1, resumed: false } } as unknown as MarkerPayload),
-      errorItem('cause', 'The agent program could not finish its work.', { turn: 't1', code: 'harness_error' })];
-    const numbered = items.map((item, index) => ({ ...item, seq_created: index + 1, seq_updated: index + 1 }));
-    const view = viewFromRows(EMPTY_VIEW, { items: numbered, turns: [failed], inputs: [lost], thread: null }, false);
-    const rows = buildRows(view, options());
-    const at = rows.findIndex((row) => row.kind === 'unsent');
-    expect(rows[at]).toMatchObject({ kind: 'unsent', inputId: 'asked' });
-    // Before the turn's own lines and the end that says how it failed, after what came before it.
-    expect(rows.findIndex((row) => row.kind === 'start')).toBeLessThan(at);
-    expect(rows.findIndex((row) => row.kind === 'footer' && row.turnId === 't1')).toBeGreaterThan(at);
-    // Once the harness took a message for that turn, the message is that item and the input stands nowhere else.
-    const spoken = viewFromRows(EMPTY_VIEW, { items: [...numbered, { ...userMessage('person', 'Start two sub-agents in parallel', { author: ADA, turn: 't1' }), seq_created: 3, seq_updated: 3 }],
-      turns: [failed], inputs: [lost], thread: null }, false);
-    expect(buildRows(spoken, options()).some((row) => row.kind === 'unsent')).toBe(false);
-    // An input that is not failed (held again by Stop, waiting in the queue) is the queue's.
-    const held = viewFromRows(EMPTY_VIEW, { items: numbered, turns: [failed], inputs: [{ ...lost, state: 'pending' }], thread: null }, false);
-    expect(buildRows(held, options()).some((row) => row.kind === 'unsent')).toBe(false);
   });
 });

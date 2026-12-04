@@ -530,42 +530,8 @@ impl Engine {
         };
         if open {
             self.apply_stops(thread_id).await?;
-            // The program is told at once that the turn is to stop: the rest of the Stop's work (giving up a start's
-            // commands, saying that the Stop is done) takes transactions of its own, which a busy thread or database
-            // can make wait, and the program must not go on working meanwhile.
-            self.interrupt_stopped_turn(thread_id).await?;
         }
         self.drive_stop_work(thread_id).await
-    }
-
-    /// Sends the interrupt of a running turn that a person's Stop has just marked, where it has not been sent: the
-    /// same command the Stop's work sends, so that sending it again there changes nothing.
-    async fn interrupt_stopped_turn(&self, thread_id: Id) -> Result<(), EngineError> {
-        let (turn, machine) = {
-            let mut conn = self.inner.db.acquire().await?;
-            (
-                threads::active_turn(&mut conn, thread_id).await?,
-                self.harness_machine_of(&mut conn, thread_id).await?,
-            )
-        };
-        let (Some(turn), Some(machine)) = (turn, machine) else {
-            return Ok(());
-        };
-        // A start the harness has not taken is given up by the Stop's work instead.
-        if turn.state != turn_state::RUNNING || turn.interrupted_by.is_none() {
-            return Ok(());
-        }
-        if self
-            .inner
-            .commands
-            .status(ids::turn_interrupt(turn.id))
-            .await?
-            .is_none()
-        {
-            self.send_interrupt_best_effort(machine, thread_id, turn.id)
-                .await;
-        }
-        Ok(())
     }
 
     /// The sweep's look at Stops: those the engine has not carried out (a process that stopped between asking

@@ -30,7 +30,7 @@ The operation of the resource decides whether you own the source and may carry i
 
 For a definition of an MCP server that was imported, **Machine** chooses the machine that receives it, apart from the home where it is shared. Leaving **Same machine** keeps the original recipient if it can be used at the destination. A refusal asks for a machine that is eligible. Choosing another home gives no permission on a machine.
 
-A copy of a group chat starts with a new permission page and a roster containing only its creator. Copying does not notify the original group.
+A copy of a group chat starts with a new permission page and a roster that has only its creator. **Duplicate to…** offers **Notify N people** from the preview of contributors of the source. Leave it unticked for a copy in silence. If the preview fails, or the count is over its limit, notifying is not available, and a silent copy is still possible. A notice gives nobody access to the new conversation.
 
 ## When a destination is refused
 

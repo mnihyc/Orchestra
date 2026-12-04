@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { freeCpuWords, placementStorage } from '@/features/resources/hosts/words';
+import { freeCpuWords } from '@/features/resources/hosts/words';
 import type { PlaceHost, PlaceRoom } from '@/generated/api-types';
 import { useFormatContext } from '@/lib/appearance';
 import { formatBytes, formatNumber } from '@/lib/format';
@@ -25,11 +25,11 @@ export function PlaceCapacity({ room, running }: { room: PlaceRoom | null | unde
 export function HostCapacityLine({ host, reason }: { host: PlaceHost; reason?: string | null | undefined }) {
   const { t } = useTranslation();
   const { locale } = useFormatContext();
-  const storage = placementStorage(host.storages);
+  const disk = host.used.disk_gb;
   return <>
     <PlaceCapacity room={host.room} running={host.running_threads} />
-    {host.room && storage !== undefined && storage.capacity_gb > 0 && <span className="text-xs text-text-muted">{t('startFlow.separator')}{t('resourceFacts.diskFree', {
-      free: formatNumber(Math.max(0, storage.free_gb), locale), total: formatNumber(storage.capacity_gb, locale),
+    {host.room && disk !== null && host.capacity.disk_gb > 0 && <span className="text-xs text-text-muted">{t('startFlow.separator')}{t('resourceFacts.diskFree', {
+      free: formatNumber(Math.max(0, host.capacity.disk_gb - disk), locale), total: formatNumber(host.capacity.disk_gb, locale),
     })}</span>}
     {reason && <span className="block">{reason}</span>}
   </>;

@@ -422,10 +422,10 @@ test.describe('an org’s settings', () => {
     await expectAccessibleSettled(page);
 
     // Deleting a department asks two things first, after saying what it does.
-    await expect(page.getByText('Moves this org with everything in it to the Trash, where it can be restored until it is purged.')).toBeVisible();
-    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(page.getByText('Deletes this org with everything in it. It stays recoverable from “Recently deleted” until it is purged.')).toBeVisible();
+    await page.getByRole('button', { name: 'Delete…' }).click();
     const dialog = page.getByRole('alertdialog', { name: 'Delete the department Research & Development, in Acme?' });
-    await expect(dialog.getByText(/Whoever manages Acme can bring it back from the Trash until .+; then it is gone for good\./)).toBeVisible();
+    await expect(dialog.getByText(/Whoever manages Acme can bring it back from “Recently deleted” until .+; then it is gone for good\./)).toBeVisible();
     await expect(dialog.getByText(/become members of Acme, as/)).toBeVisible();
     await dialog.getByRole('button', { name: 'Cancel' }).click();
   });
@@ -435,7 +435,7 @@ test.describe('an org’s settings', () => {
     await expect(page.getByLabel('Name', { exact: true })).toHaveAttribute('readonly', '');
     await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
     await expect(page.getByText('You can’t manage Acme. Ask Ada Lovelace, who owns it.', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveAttribute('aria-disabled', 'true');
+    await expect(page.getByRole('button', { name: 'Delete…' })).toHaveAttribute('aria-disabled', 'true');
 
     await page.goto(settingsOf('acme', 'members'));
     await expect(page.getByRole('button', { name: 'Invite…' })).toHaveAttribute('aria-disabled', 'true');
@@ -455,7 +455,7 @@ test.describe('an org’s settings', () => {
     await expectAccessibleSettled(page);
   });
 
-  test('a member is moved to another domain, and the dialog says only what is lost', async ({ page }) => {
+  test('a member is moved to another domain, after the dialog says what that changes', async ({ page }) => {
     // Domain is a responsive table column; retain it beside the workbench's other views.
     await page.setViewportSize({ width: 1920, height: 1000 });
     await open(page, settingsOf('acme', 'members'));
@@ -468,10 +468,10 @@ test.describe('an org’s settings', () => {
     await expect(dialog.getByRole('button', { name: 'Move Grace Hopper' })).toHaveAttribute('aria-disabled', 'true');
     await dialog.getByRole('combobox', { name: 'Move to' }).click();
     await page.getByRole('option', { name: /^Acme \/ Research \/ ML/ }).click();
-    // Move is ready at once; what stays the same is not narrated.
-    await expect(dialog.getByRole('button', { name: 'Move Grace Hopper' })).not.toHaveAttribute('aria-disabled', 'true');
-    await expect(dialog.getByText('Nothing that names Grace Hopper changes:')).toHaveCount(0);
-    await expect(dialog.getByText(/They keep what they own/)).toHaveCount(0);
+    // What it does is written out before it is done, from the server's plan.
+    await expect(dialog.getByText("Grace Hopper's place becomes ML, and no longer Acme.")).toBeVisible();
+    await expect(dialog.getByText('Nothing that names Grace Hopper changes:')).toBeVisible();
+    await expect(dialog.getByText('They keep what they own, where it is: 2 things in Acme.')).toBeVisible();
     await expectAccessibleSettled(page, '[role="dialog"]');
     await dialog.getByRole('button', { name: 'Move Grace Hopper' }).click();
     await expect(notices(page).getByText('Grace Hopper now belongs to ML').first()).toBeVisible();

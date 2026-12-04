@@ -11,6 +11,7 @@ use axum::extract::ws::Message;
 use futures::Sink;
 
 use futures::SinkExt;
+use futures::task::AtomicWaker;
 
 use orch_types::Clock;
 
@@ -19,6 +20,9 @@ use std::future::Future;
 use std::future::poll_fn;
 
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Wake, Waker};
 
 use tokio::sync::mpsc;
 /// The preparation future is first polled AFTER socket capacity is ready. It runs the
@@ -73,98 +77,86 @@ where
     Ok(true)
 }
 
-/// Native capacity, separate from a wake hint or an authorization result. Returning
-/// Ready must leave room for this sole writer until it writes, or the original stream ends.
-pub(super) trait ReadyWrite: tokio::io::AsyncWrite + Unpin {
-    fn poll_write_ready(
-        self: Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<std::io::Result<()>>;
+/// Only the native writer can announce that its blocked first byte may now proceed.
+struct WriterWake {
+    ready: AtomicBool,
+    task: AtomicWaker,
 }
-impl ReadyWrite for orch_link::tunnels::channel::TunnelWriter {
-    fn poll_write_ready(
-        self: Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        orch_link::tunnels::channel::TunnelWriter::poll_write_ready(self.get_mut(), cx)
+
+impl Wake for WriterWake {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.ready.store(true, Ordering::Release);
+        self.task.wake();
     }
 }
 
-/// Keep the existing permission epoch and keeper cadence live while no byte has
-/// started. Positive checks during this wait are discarded, never saved for writing.
-pub(super) struct WriteWatch {
-    epoch: tokio::sync::watch::Receiver<i64>,
-    tick: tokio::time::Interval,
-}
-impl WriteWatch {
-    pub(super) fn new(
-        epoch: tokio::sync::watch::Receiver<i64>,
-        period: std::time::Duration,
-    ) -> Self {
-        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        Self { epoch, tick }
-    }
-    async fn changed(&mut self) -> bool {
-        tokio::select! {
-            changed = self.epoch.changed() => changed.is_ok(),
-            _ = self.tick.tick() => true,
-        }
-    }
-}
-
-/// A single existing parser message. Capacity comes before current authorization.
+/// A single existing parser message. Pending first bytes recheck after a native writer wake.
 /// Once actual bytes of this exact message enter the native buffer, completing only its
-/// remaining bytes preserves protocol framing; the next message obtains its own current check.
+/// remaining bytes preserves protocol framing/accepted work; no next message borrows it.
 pub(super) async fn write_message<W, Make, F>(
     writer: &mut W,
     bytes: &[u8],
     clock: &dyn Clock,
-    changes: &mut WriteWatch,
     mut prepare: Make,
 ) -> ApiResult<Option<std::io::Result<()>>>
 where
-    W: ReadyWrite,
+    W: tokio::io::AsyncWrite + Unpin,
     Make: FnMut() -> F,
     F: Future<Output = ApiResult<Option<CurrentCaller>>>,
 {
     use tokio::io::AsyncWriteExt;
-    loop {
-        let ready = tokio::select! {
-            ready = poll_fn(|cx| Pin::new(&mut *writer).poll_write_ready(cx)) => ready,
-            live = changes.changed() => {
-                if !live { return Ok(None); }
-                let Some((caller, session)) = prepare().await? else { return Ok(None); };
-                if !deadline_allows(&caller, session, clock) { return Ok(None); }
-                continue;
-            }
-        };
-        if let Err(error) = ready {
-            return Ok(Some(Err(error)));
+    let wake = Arc::new(WriterWake {
+        ready: AtomicBool::new(false),
+        task: AtomicWaker::new(),
+    });
+    let writer_waker = Waker::from(Arc::clone(&wake));
+    let mut waiting = false;
+    let mut check: Option<Pin<Box<F>>> = None;
+    let first = poll_fn(|cx| {
+        wake.task.register(cx.waker());
+        if waiting && !wake.ready.swap(false, Ordering::AcqRel) {
+            return std::task::Poll::Pending;
         }
-        let Some((caller, session)) = prepare().await? else {
-            return Ok(None);
-        };
-        if !deadline_allows(&caller, session, clock) {
-            return Ok(None);
-        }
-        // Poll the native first byte once. An unexpected Pending owns no bytes and
-        // returns to actual readiness plus fresh authorization, never a cached caller.
-        let first =
-            poll_fn(|cx| std::task::Poll::Ready(Pin::new(&mut *writer).poll_write(cx, bytes)))
-                .await;
-        match first {
-            std::task::Poll::Pending => continue,
-            std::task::Poll::Ready(Err(error)) => return Ok(Some(Err(error))),
-            std::task::Poll::Ready(Ok(0)) if !bytes.is_empty() => {
-                return Ok(Some(Err(std::io::Error::new(
-                    std::io::ErrorKind::WriteZero,
-                    "native stream accepted no bytes",
-                ))));
+        waiting = false;
+        // A database completion may wake this task after the writer became blocked. It must
+        // not start a check against an earlier policy snapshot while capacity is still absent.
+        let checked = check
+            .get_or_insert_with(|| Box::pin(prepare()))
+            .as_mut()
+            .poll(cx);
+        match checked {
+            std::task::Poll::Pending => std::task::Poll::Pending,
+            std::task::Poll::Ready(Err(error)) => std::task::Poll::Ready(Err(error)),
+            std::task::Poll::Ready(Ok(None)) => std::task::Poll::Ready(Ok(None)),
+            std::task::Poll::Ready(Ok(Some((caller, session)))) => {
+                if !deadline_allows(&caller, session, clock) {
+                    return std::task::Poll::Ready(Ok(None));
+                }
+                wake.ready.store(false, Ordering::Release);
+                let mut native = Context::from_waker(&writer_waker);
+                match Pin::new(&mut *writer).poll_write(&mut native, bytes) {
+                    std::task::Poll::Ready(result) => std::task::Poll::Ready(Ok(Some(result))),
+                    std::task::Poll::Pending => {
+                        check = None;
+                        waiting = true;
+                        std::task::Poll::Pending
+                    }
+                }
             }
-            std::task::Poll::Ready(Ok(accepted)) => {
-                return Ok(Some(writer.write_all(&bytes[accepted..]).await));
-            }
         }
+    })
+    .await?;
+    match first {
+        None => Ok(None),
+        Some(Err(error)) => Ok(Some(Err(error))),
+        Some(Ok(0)) if !bytes.is_empty() => Ok(Some(Err(std::io::Error::new(
+            std::io::ErrorKind::WriteZero,
+            "native stream accepted no bytes",
+        )))),
+        Some(Ok(accepted)) => Ok(Some(writer.write_all(&bytes[accepted..]).await)),
     }
 }

@@ -455,48 +455,6 @@ BEGIN
 END
 $$;
 
--- The holder walks use the same live places and suspension boundaries.
-CREATE FUNCTION public.access_open_places(blocked_orgs uuid[], has_deleted boolean)
-    RETURNS TABLE(id uuid, kind text, parent_id uuid, path uuid[])
-    LANGUAGE sql STABLE AS $$
-    SELECT n.id,n.kind,n.parent_id,n.path FROM nodes n
-     WHERE n.kind <> 'thread' AND n.deleted_at IS NULL AND NOT n.path && blocked_orgs
-       AND CASE WHEN has_deleted THEN (SELECT s.live FROM orch_path_state(n.path) s) ELSE true END
-$$;
-
-CREATE FUNCTION public.access_system_role_views(sampled_at timestamp with time zone)
-    RETURNS TABLE(place_kind text, target_kind text, min_grade integer)
-    LANGUAGE sql STABLE AS $$
-    -- Each node kind shares its system page. Only the lowest granting role matters for each output identity.
-    SELECT k.place_kind,access_view_identity(k.place_kind,e.permission) AS target_kind,
-           min(array_position(ARRAY['viewer','interactor','developer','admin'],e.holder_role)) AS min_grade
-      FROM permission_entries e CROSS JOIN (VALUES ('org'),('project'),('topic')) k(place_kind)
-     WHERE e.object_kind='system' AND e.page='defaults' AND e.profile='any' AND e.removed_at IS NULL
-       AND (e.expires_at IS NULL OR e.expires_at>sampled_at)
-       AND e.source<>'creation' AND e.holder_kind='role' AND e.holder_id IS NULL
-       AND access_view_identity(k.place_kind,e.permission) IS NOT NULL
-     GROUP BY 1,2
-$$;
-
-CREATE FUNCTION public.access_person_seeds(person uuid, blocked_orgs uuid[], has_deleted boolean, include_admin boolean)
-    RETURNS TABLE(kind text, id uuid, role text)
-    LANGUAGE sql STABLE AS $$
-  WITH open_nodes AS NOT MATERIALIZED (
-    SELECT * FROM access_open_places(blocked_orgs,has_deleted)
-  )
-    -- Memberships and system administration follow directly from this person.
-    SELECT 'user'::text,person,''::text
-    UNION ALL
-    SELECT DISTINCT 'members',o.id,''
-      FROM org_members m CROSS JOIN LATERAL (
-        SELECT d.* FROM open_nodes d WHERE d.id=m.domain_id OFFSET 0
-      ) d CROSS JOIN LATERAL (
-        SELECT o.* FROM open_nodes o WHERE o.kind='org' AND o.id=ANY(d.path) OFFSET 0
-      ) o WHERE m.user_id=person
-    UNION ALL
-    SELECT 'role',n.id,'admin' FROM open_nodes n WHERE include_admin
-$$;
-
 CREATE FUNCTION public.access_holders(person uuid, sampled_at timestamp with time zone, system_admin boolean DEFAULT false) RETURNS TABLE(kind text, id uuid, role text)
     LANGUAGE plpgsql STABLE
     SET jit TO 'off'
@@ -513,8 +471,6 @@ DECLARE
     check_scopes boolean;
     has_creation boolean;
     has_named boolean;
-    has_local_role_pages boolean;
-    views_are_terminal boolean;
 BEGIN
   -- These inputs are constant for the walk and share the calling statement's snapshot.
   SELECT system_admin AND u.is_system_admin,
@@ -533,75 +489,41 @@ BEGIN
                    AND e.removed_at IS NULL AND e.profile='any' AND e.source<>'creation'
                    AND e.object_kind IN ('system','node') AND e.permission<>'access.own'
                    AND e.permission NOT LIKE 'thread.%'
-                   AND (e.expires_at IS NULL OR e.expires_at>sampled_at)),
-         (EXISTS(SELECT 1 FROM permission_entries e WHERE e.object_kind='node' AND e.profile='any'
-                    AND e.removed_at IS NULL AND e.source<>'creation' AND e.holder_kind='role' AND e.holder_id IS NULL)
-           OR EXISTS(SELECT 1 FROM permission_rows r WHERE r.object_kind='node' AND r.profile='any' AND NOT r.inherit))
-    INTO include_admin,blocked_orgs,has_deleted,check_scopes,has_creation,has_named,has_local_role_pages
+                   AND (e.expires_at IS NULL OR e.expires_at>sampled_at))
+    INTO include_admin,blocked_orgs,has_deleted,check_scopes,has_creation,has_named
     FROM users u WHERE u.id=person AND u.status='active';
   IF NOT FOUND THEN
     RETURN QUERY SELECT 'user'::text, person, ''::text;
     RETURN;
   END IF;
 
-  -- With only system role pages and no consumer of a page viewer, page identities
-  -- are outputs. Compute them together after the group and role walk.
-  views_are_terminal := NOT (has_local_role_pages OR has_named OR has_creation)
-    AND NOT EXISTS (SELECT 1 FROM group_members m WHERE m.member_role='viewer')
-    AND NOT EXISTS (SELECT 1 FROM node_roles r WHERE r.subject_role='viewer' AND r.removed_at IS NULL);
-
-  -- With direct grants, organization memberships and ownership, the only remaining
-  -- role edges go from parents to children. Custom grants still use the full walk below.
-  IF views_are_terminal AND NOT EXISTS (SELECT 1 FROM group_members)
-       AND NOT EXISTS (SELECT 1 FROM node_roles r WHERE r.subject_kind='role' AND r.removed_at IS NULL) THEN
-    RETURN QUERY
-    WITH RECURSIVE open_nodes AS NOT MATERIALIZED (
-      SELECT * FROM access_open_places(blocked_orgs,has_deleted)
-    ), seeds AS MATERIALIZED (
-      SELECT * FROM access_person_seeds(person,blocked_orgs,has_deleted,include_admin)
-    ), owned AS MATERIALIZED (
-      SELECT e.target_kind,e.target_id FROM access_owned_node_edges(
-        'user',person,person,sampled_at,blocked_orgs,has_deleted) e
-    ), roots(id,grade) AS (
-      SELECT s.id,4 FROM seeds s WHERE s.kind='role'
-      UNION ALL
-      SELECT r.node_id,array_position(ARRAY['viewer','interactor','developer','admin'],r.role)
-        FROM seeds s JOIN node_roles r ON r.subject_kind=s.kind AND r.subject_id=s.id
-        JOIN open_nodes n ON n.id=r.node_id
-       WHERE NOT include_admin AND r.removed_at IS NULL AND (r.expires_at IS NULL OR r.expires_at>sampled_at)
-      UNION ALL
-      SELECT o.target_id,4 FROM owned o WHERE NOT include_admin AND o.target_kind='role'
-    ), inherited(id,grade) AS (
-      SELECT r.id,r.grade FROM roots r
-      UNION
-      SELECT n.id,p.grade FROM inherited p JOIN open_nodes n ON n.parent_id=p.id WHERE NOT include_admin
-    ), strongest AS MATERIALIZED (
-      SELECT p.id,max(p.grade) AS grade FROM inherited p GROUP BY p.id
-    ), page_ids(kind,id) AS MATERIALIZED (
-      SELECT v.target_kind,p.id FROM strongest p JOIN open_nodes n ON n.id=p.id
-        JOIN access_system_role_views(sampled_at) v ON v.place_kind=n.kind AND v.min_grade<=p.grade
-      UNION
-      SELECT o.target_kind,o.target_id FROM owned o WHERE o.target_kind='visible'
-    )
-    SELECT s.kind,s.id,s.role FROM seeds s WHERE s.kind<>'role'
-    UNION ALL
-    SELECT 'role',p.id,(ARRAY['viewer','interactor','developer','admin'])[p.grade] FROM strongest p
-    UNION ALL
-    SELECT 'visible',v.id,'viewer' FROM page_ids v WHERE v.kind='visible'
-    UNION ALL
-    SELECT 'reachable',place.id,'' FROM (
-      SELECT v.id FROM page_ids v UNION SELECT p.id FROM strongest p WHERE p.grade=4
-    ) place;
-    RETURN;
-  END IF;
-
   RETURN QUERY
   WITH RECURSIVE open_nodes AS NOT MATERIALIZED (
-    SELECT * FROM access_open_places(blocked_orgs,has_deleted)
+    SELECT n.* FROM nodes n
+     WHERE n.kind <> 'thread' AND n.deleted_at IS NULL AND NOT n.path && blocked_orgs
+       AND CASE WHEN has_deleted THEN (SELECT s.live FROM orch_path_state(n.path) s) ELSE true END
   ), system_views AS MATERIALIZED (
-    SELECT * FROM access_system_role_views(sampled_at)
+    -- Each node kind shares its system page. Only the lowest granting role matters for each output identity.
+    SELECT k.place_kind,access_view_identity(k.place_kind,e.permission) AS target_kind,
+           min(array_position(ARRAY['viewer','interactor','developer','admin'],e.holder_role)) AS min_grade
+      FROM permission_entries e CROSS JOIN (VALUES ('org'),('project'),('topic')) k(place_kind)
+     WHERE e.object_kind='system' AND e.page='defaults' AND e.profile='any' AND e.removed_at IS NULL
+       AND (e.expires_at IS NULL OR e.expires_at>sampled_at)
+       AND e.source<>'creation' AND e.holder_kind='role' AND e.holder_id IS NULL
+       AND access_view_identity(k.place_kind,e.permission) IS NOT NULL
+     GROUP BY 1,2
   ), seeds(kind,id,role) AS (
-    SELECT * FROM access_person_seeds(person,blocked_orgs,has_deleted,include_admin)
+    -- Memberships and system administration follow directly from this person.
+    SELECT 'user'::text,person,''::text
+    UNION ALL
+    SELECT 'members',o.id,''
+      FROM org_members m CROSS JOIN LATERAL (
+        SELECT d.* FROM open_nodes d WHERE d.id=m.domain_id OFFSET 0
+      ) d CROSS JOIN LATERAL (
+        SELECT o.* FROM open_nodes o WHERE o.kind='org' AND o.id=ANY(d.path) OFFSET 0
+      ) o WHERE m.user_id=person
+    UNION ALL
+    SELECT 'role',n.id,'admin' FROM open_nodes n WHERE include_admin
   ), edges(source_kind, source_id, source_role, target_kind, target_id, target_role) AS NOT MATERIALIZED (
     SELECT CASE WHEN m.user_id IS NOT NULL THEN 'user' WHEN m.member_group_id IS NOT NULL THEN 'group'
                 WHEN m.member_org_id IS NOT NULL THEN 'members' ELSE 'role' END,
@@ -641,12 +563,11 @@ BEGIN
       -- Only an actual role feeds the place's implicit page. A page-only viewer cannot inherit a role.
       SELECT v.target_kind,n.id,'viewer' FROM nodes n
       CROSS JOIN LATERAL (
-        SELECT CASE WHEN has_local_role_pages THEN
-              EXISTS(SELECT 1 FROM permission_entries p WHERE p.object_kind='node' AND p.object_id=ANY(n.path)
+        SELECT EXISTS(SELECT 1 FROM permission_entries p WHERE p.object_kind='node' AND p.object_id=ANY(n.path)
                         AND p.profile='any' AND p.removed_at IS NULL AND p.source<>'creation'
                         AND p.holder_kind='role' AND p.holder_id IS NULL)
             OR EXISTS(SELECT 1 FROM permission_rows r WHERE r.object_kind='node' AND r.object_id=ANY(n.path)
-                        AND r.profile='any' AND NOT r.inherit) ELSE false END AS local_page
+                        AND r.profile='any' AND NOT r.inherit) AS local_page
         OFFSET 0
       ) page
       CROSS JOIN LATERAL (
@@ -656,11 +577,11 @@ BEGIN
          WHERE page.local_page
         OFFSET 0
       ) v
-       WHERE NOT views_are_terminal AND h.kind='role' AND source.kind='role' AND n.id=h.id
+       WHERE h.kind='role' AND source.kind='role' AND n.id=h.id
          AND array_position(ARRAY['viewer','interactor','developer','admin'],h.role)>=v.min_grade
       UNION ALL
       -- Both sources reached a live place on this snapshot. Reachability adds no inherited role.
-      SELECT 'reachable',h.id,'' WHERE NOT views_are_terminal AND source.kind=h.kind AND
+      SELECT 'reachable',h.id,'' WHERE source.kind=h.kind AND
         (h.kind='visible' OR (h.kind='role' AND h.role='admin'))
       UNION ALL
       SELECT owned.target_kind,owned.target_id,owned.target_role FROM access_owned_node_edges(source.kind,h.id,person,sampled_at,blocked_orgs,has_deleted) owned
@@ -678,25 +599,13 @@ BEGIN
       OFFSET 0
     ) e
     -- Only a creation grant can lead onward from a reachable place.
-    WHERE (h.kind<>'reachable' OR has_creation) AND (h.kind<>'visible' OR NOT views_are_terminal)
-  ), identities AS (
-    SELECT h.kind,h.id,h.role FROM held h
-    UNION ALL
-    SELECT v.target_kind,h.id,'viewer' FROM held h
-      JOIN nodes n ON n.id=h.id JOIN system_views v ON v.place_kind=n.kind
-     WHERE views_are_terminal AND h.kind='role'
-       AND array_position(ARRAY['viewer','interactor','developer','admin'],h.role)>=v.min_grade
-  ), results AS (
-    SELECT i.kind,i.id,i.role FROM identities i
-    UNION ALL
-    SELECT 'reachable',i.id,'' FROM identities i WHERE views_are_terminal
-      AND (i.kind='visible' OR (i.kind='role' AND i.role='admin'))
+    WHERE h.kind<>'reachable' OR has_creation
   )
   SELECT h.kind, h.id,
          CASE WHEN h.kind = 'role' THEN (ARRAY['viewer','interactor','developer','admin'])[
            max(array_position(ARRAY['viewer','interactor','developer','admin'], h.role))]
            WHEN h.kind = 'visible' THEN 'viewer'::text ELSE ''::text END
-    FROM results h GROUP BY h.kind, h.id;
+    FROM held h GROUP BY h.kind, h.id;
 END
 $$;
 
@@ -1038,31 +947,6 @@ BEGIN
 END;
 $$;
 
--- The commands a job's plan names: the id of each `…_command` it holds and every member of each `…_commands`
--- journal (an object's keys, an array's elements). Their index finds the jobs that own a command without reading
--- every job's plan; each lookup still applies its own condition to the jobs it finds. Its cost tells the planner
--- that computing it for every row is dearer than reading the index.
-CREATE FUNCTION public.job_command_references(plan jsonb) RETURNS text[]
-    LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE COST 1000
-    AS $$
-  SELECT COALESCE(array_agg(DISTINCT found.reference), '{}')
-    FROM jsonb_each(CASE WHEN jsonb_typeof(plan) = 'object' THEN plan ELSE '{}' END) entry,
-         LATERAL (
-           SELECT entry.value ->> 'id'
-            WHERE right(entry.key, 8) = '_command' AND jsonb_typeof(entry.value) = 'object'
-           UNION ALL
-           SELECT jsonb_object_keys(entry.value)
-            WHERE right(entry.key, 9) = '_commands' AND jsonb_typeof(entry.value) = 'object'
-           UNION ALL
-           SELECT jsonb_array_elements_text(entry.value)
-            WHERE right(entry.key, 9) = '_commands' AND jsonb_typeof(entry.value) = 'array'
-           UNION ALL
-           SELECT entry.value #>> '{}'
-            WHERE right(entry.key, 9) = '_commands' AND jsonb_typeof(entry.value) = 'string'
-         ) found(reference)
-   WHERE found.reference IS NOT NULL
-$$;
-
 CREATE FUNCTION public.job_views_notify() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -1363,18 +1247,6 @@ BEGIN
 END
 $$;
 
-CREATE FUNCTION public.orch_mount_location_membership() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-  IF (NEW.mount_id,NEW.machine_id,NEW.kind,NEW.source,NEW.storage)
-      IS DISTINCT FROM (OLD.mount_id,OLD.machine_id,OLD.kind,OLD.source,OLD.storage) THEN
-    NEW.membership_id := gen_random_uuid();
-  END IF;
-  RETURN NEW;
-END
-$$;
-
 CREATE FUNCTION public.orch_machine_resources_unavailable() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -1502,6 +1374,20 @@ CREATE FUNCTION public.orch_participation_micros(at timestamp with time zone) RE
  SELECT CASE WHEN at='infinity'::timestamptz THEN 9223372036854775807::bigint
              WHEN at='-infinity'::timestamptz THEN '-9223372036854775808'::bigint
              ELSE ((extract(epoch FROM at)-946684800)*1000000)::bigint END
+$$;
+
+CREATE FUNCTION public.orch_participation_node_count(marker uuid, person uuid, groups uuid[], members uuid[], roots uuid[], at timestamp with time zone) RETURNS bigint
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT coalesce(sum(held.total),0)::bigint FROM (
+  SELECT 'user'::text kind,person id UNION SELECT 'group',id FROM unnest(groups) g(id)
+ ) subject CROSS JOIN unnest(roots) root(id) CROSS JOIN orch_participation_after_keys(at) t
+ CROSS JOIN LATERAL (
+  SELECT c.total FROM participation_node_counts c
+  WHERE c.subject_kind=subject.kind AND c.subject_id=subject.id AND c.node_id=marker AND c.scope_root=root.id
+   AND c.time_shift=t.time_shift AND c.time_bucket=t.time_bucket
+   AND (c.owner_org IS NULL OR c.owner_org=ANY(members)) AND c.total>0 OFFSET 0
+ ) held
 $$;
 
 CREATE FUNCTION public.orch_participation_objects_changed() RETURNS trigger
@@ -1806,7 +1692,7 @@ BEGIN
   RETURN NEW;
 END $_$;
 
-CREATE FUNCTION public.orch_program_build_page(wanted text, shipped jsonb, trust_mirror boolean, expected text[], cutoff timestamp with time zone, wanted_os text, wanted_arch text, wanted_status text, after_order text, after_version text, after_os text, after_arch text, take bigint, patterns text[]) RETURNS TABLE(version text, os text, arch text, version_sort text, payload jsonb)
+CREATE FUNCTION public.orch_program_build_page(wanted text, shipped jsonb, trust_mirror boolean, expected text[], cutoff timestamp with time zone, wanted_os text, wanted_arch text, wanted_status text, after_order text, after_version text, after_os text, after_arch text, take bigint) RETURNS TABLE(version text, os text, arch text, version_sort text, payload jsonb)
     LANGUAGE sql STABLE
     AS $$
     WITH stored AS (
@@ -1814,7 +1700,6 @@ CREATE FUNCTION public.orch_program_build_page(wanted text, shipped jsonb, trust
          FROM orch_program_stored_build_rows(wanted,shipped,trust_mirror,expected,cutoff) b
          WHERE wanted_status IS NULL AND (wanted_os IS NULL OR b.os=wanted_os)
            AND (wanted_arch IS NULL OR b.arch=wanted_arch)
-           AND concat_ws(' ',b.version,b.os,b.arch,b.payload->>'status') ILIKE ALL(patterns)
            AND (after_order IS NULL OR b.version_sort COLLATE "C"<=after_order COLLATE "C")
            AND (after_order IS NULL OR b.version_sort COLLATE "C"<after_order COLLATE "C"
              OR (b.version_sort=after_order AND b.version<after_version)
@@ -1828,7 +1713,6 @@ CREATE FUNCTION public.orch_program_build_page(wanted text, shipped jsonb, trust
             FROM orch_program_stored_build_rows(wanted,shipped,trust_mirror,expected,cutoff) b
             WHERE wanted_status IS NOT NULL AND b.raw_status=state AND b.payload->>'status'=wanted_status
               AND (wanted_os IS NULL OR b.os=wanted_os) AND (wanted_arch IS NULL OR b.arch=wanted_arch)
-           AND concat_ws(' ',b.version,b.os,b.arch,b.payload->>'status') ILIKE ALL(patterns)
               AND (after_order IS NULL OR b.version_sort COLLATE "C"<=after_order COLLATE "C")
               AND (after_order IS NULL OR b.version_sort COLLATE "C"<after_order COLLATE "C"
                 OR (b.version_sort=after_order AND b.version<after_version)
@@ -1841,7 +1725,6 @@ CREATE FUNCTION public.orch_program_build_page(wanted text, shipped jsonb, trust
         SELECT * FROM stored
         UNION ALL
         SELECT * FROM released r WHERE (wanted_os IS NULL OR r.os=wanted_os)
-          AND concat_ws(' ',r.version,r.os,r.arch,r.payload->>'status') ILIKE ALL(patterns)
           AND (wanted_arch IS NULL OR r.arch=wanted_arch) AND (wanted_status IS NULL OR r.payload->>'status'=wanted_status)
           AND (after_order IS NULL OR r.version_sort COLLATE "C"<after_order COLLATE "C"
             OR (r.version_sort=after_order AND r.version<after_version)

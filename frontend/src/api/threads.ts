@@ -10,11 +10,9 @@
  * that a second attempt after a lost answer makes nothing twice. A change to something with a
  * revision names the revision the person saw.
  */
-import { takeLandingThread } from '@/api/landingOpening';
 import { treeWriter } from '@/realtime/stores/tree';
 import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query';
 
-import { NetworkError } from '@/lib/requests';
 import { ApiError, api, client, done, ok, repeatable } from '@/api/client';
 import { threadGatewayQuery } from '@/api/gateways';
 import { seedPendingAgentSchedules } from '@/api/inputSchedules';
@@ -127,14 +125,10 @@ export async function fetchThreadSync(target: ThreadReadTarget, since: number | 
   const id = ref.threadId;
   if (since === null) {
     const captured = threadWriter.beginRead(ref, client.session.getState().readerVersion);
-    const opening = await readInThread(captured, async (readSignal) => {
-      const landing = takeLandingThread(client.session.getState().userId, captured.scope.reader, id);
-      if (landing !== null && captured.scope.selection === null && !captured.scope.switched && !captured.scope.ready) return landing;
-      return ok(api.GET('/threads/{id}/opening', {
-        params: { path: { id }, query: { ...threadReadSelector(captured, false) } },
-        signal: readSignal,
-      }));
-    }, signal, true);
+    const opening = await readInThread(captured, (readSignal) => ok(api.GET('/threads/{id}/opening', {
+      params: { path: { id }, query: { ...threadReadSelector(captured, false) } },
+      signal: readSignal,
+    })), signal, true);
     if (opening.sync.thread.id !== id) throw new Error('The opening belongs to a different thread');
     if (!isCompleteThread(opening.sync.thread)) throw new Error('The opening did not carry a complete thread view');
     if (!opening.sync.complete) throw new Error('The full thread opening was incomplete');
@@ -237,7 +231,6 @@ export const catchupQuery = (target: ThreadReadTarget, since: number) => {
 };
 
 export interface OutlineOptions {
-  kinds?: string;
   selection?: OutlineSelection;
   q?: string;
 }
@@ -246,30 +239,21 @@ export const outlineQuery = (target: ThreadReadTarget, options: OutlineOptions =
   const ref = threadReadTarget(target);
   const id = ref.threadId;
   const selected = options.selection ?? 'conversation';
-  const kinds = options.kinds;
   const q = options.q?.trim() ?? '';
-  const reading = threadQueryRead(ref, ['thread-outline', id, ...(selected === 'conversation' && q === '' && kinds === undefined ? [] : [selected, q, ...(kinds === undefined ? [] : [kinds])])]);
+  const reading = threadQueryRead(ref, ['thread-outline', id, ...(selected === 'conversation' && q === '' ? [] : [selected, q])]);
   return infiniteQueryOptions({
     queryKey: reading.key,
     enabled: reading.enabled,
     initialPageParam: null as number | null,
     queryFn: async ({ signal, pageParam }): Promise<ThreadOutlinePage> => {
       const captured = await reading.capture(signal, pageParam !== null);
-      let before = pageParam;
-      const seen = new Set<number>();
-      for (;;) {
       const page = await readInThread(captured, (readSignal) => ok(api.GET('/threads/{id}/outline', {
         params: { path: { id }, query: { limit: TAIL_ITEMS, ...threadReadSelector(captured),
           ...(selected === 'conversation' ? {} : { selection: selected }), ...(q === '' ? {} : { q }),
-          ...(kinds === undefined ? {} : { kinds }), ...(before === null ? {} : { before }) } }, signal: readSignal,
+          ...(pageParam === null ? {} : { before: pageParam }) } }, signal: readSignal,
       })), signal);
       const accepted = receiveThreadRead(captured, page.projection, signal);
-      if ((q !== '' || kinds !== undefined) && page.entries.length === 0 && page.next_before !== null) {
-        if (seen.has(page.next_before) || before === page.next_before) throw new NetworkError('malformed');
-        seen.add(page.next_before); before = page.next_before; continue;
-      }
       return stampThreadReceipt(page, accepted);
-      }
     },
     getNextPageParam: (page) => page.next_before ?? undefined,
     staleTime: Infinity,
@@ -287,32 +271,24 @@ export async function fetchMessageNeighbors(target: ThreadReadTarget, around: st
 }
 
 /** Historical references remain explicitly pageable, even for turns with no timeline items. */
-export const segmentsQuery = (target: ThreadReadTarget, q = '') => {
+export const segmentsQuery = (target: ThreadReadTarget) => {
   const ref = threadReadTarget(target);
   const id = ref.threadId;
-  const reading = threadQueryRead(ref, ['thread-segments', id, q]);
+  const reading = threadQueryRead(ref, ['thread-segments', id]);
   return infiniteQueryOptions({
     queryKey: reading.key,
     enabled: reading.enabled,
     initialPageParam: null as number | null,
     queryFn: async ({ signal, pageParam }): Promise<ThreadSegmentPage> => {
       const captured = await reading.capture(signal, pageParam !== null);
-      let before = pageParam;
-      const seen = new Set<number>();
-      for (;;) {
       const page = await readInThread(captured, (readSignal) => ok(api.GET('/threads/{id}/segments', {
-        params: { path: { id }, query: { limit: OLDER_ITEMS, ...(q === '' ? {} : { q }), ...threadReadSelector(captured),
-          ...(before === null ? {} : { before }) } }, signal: readSignal,
+        params: { path: { id }, query: { limit: OLDER_ITEMS, ...threadReadSelector(captured),
+          ...(pageParam === null ? {} : { before: pageParam }) } }, signal: readSignal,
       })), signal);
       const accepted = receiveThreadRead(captured, page.projection, signal);
       stampThreadRows(page, accepted);
       threadWriter.apply(ref, { segments: page.segments }, accepted);
-      if (q !== '' && page.segments.length === 0 && page.next_before !== null) {
-        if (seen.has(page.next_before) || before === page.next_before) throw new NetworkError('malformed');
-        seen.add(page.next_before); before = page.next_before; continue;
-      }
       return page;
-      }
     },
     getNextPageParam: (page) => page.next_before ?? undefined,
     staleTime: Infinity,

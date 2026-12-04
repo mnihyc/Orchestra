@@ -1159,7 +1159,7 @@ impl TurnHost for Host {
         .program(format);
         drop(conn);
         let mut page = if let Some(context) = context {
-            let page = if tools::reference(ctx, &context).await.is_ok() {
+            let page = if tools::reference(ctx, &context).is_ok() {
                 match tools::execute(&origin, "open", &json!({"reference":context})).await {
                     Ok((value, _)) => {
                         opaque_reusable = false;

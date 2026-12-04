@@ -20,8 +20,6 @@ import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { useViewInstance, useContentFocused } from '@/features/workbench/instance';
 import { useViewShown } from '@/features/workbench/viewOpening';
 import { ApiError, client } from '@/api/client';
-import { pageHtmlReads } from '@/api/htmlReads';
-import { useThreadOpeningPaint } from '@/shell/useThreadOpeningPaint';
 import { unarchiveNode } from '@/api/nodes';
 import { limitsQuery } from '@/api/threads';
 import { selectThreadContinuation } from '@/api/threadRead';
@@ -41,7 +39,6 @@ import { LocalAddresses } from '@/features/ports/LocalAddresses';
 import { BindingSummary } from '@/features/thread/BindingSummary';
 import { ThreadGatewayStatus } from '@/features/gateways/ThreadGatewayStatus';
 import { BlockedBanner } from '@/features/thread/BlockedBanner';
-import { EnvironmentStartRecovery } from '@/features/thread/EnvironmentStartRecovery';
 import { threadSwitchRecovery } from '@/features/thread/switchRecovery';
 import { ConnectionBanner } from '@/features/thread/ConnectionBanner';
 import { SourcePreparation } from '@/features/source/Preparation';
@@ -51,7 +48,6 @@ import { AudienceBanner } from '@/features/thread/AudienceBanner';
 import { ThreadNowProvider } from '@/features/thread/NowLine';
 import { AgentSwitchContext } from '@/features/thread/agentSwitch';
 import { FollowButton } from '@/features/thread/FollowButton';
-import { useFollowEnd } from '@/features/thread/followEnd';
 import { MessageNavigation, useMessageKeys, useMessageNav, type MessageNav } from '@/features/thread/messageMoves';
 import { StickyPrompt } from '@/features/thread/MessageParts';
 import { useReplyRoom } from '@/features/thread/replyRoom';
@@ -190,7 +186,7 @@ function ThreadReaders({ threadId, continuation }: { threadId: string; continuat
     if (connected && !wasConnected.current && shown) readNow();
     wasConnected.current = connected;
   }, [connected, shown, readNow]);
-  return <AddressedThreadPaint screenSettled={thread !== null || view.thread !== null || view.closed !== null || view.error !== null} />;
+  return null;
 }
 
 function ThreadKeys({ nav, main }: { nav: MessageNav; main: boolean }) {
@@ -216,20 +212,8 @@ function SchedulesWhenShown({ thread, readOnly }: { thread: Thread; readOnly: bo
   return useViewShown() ? <PendingAgentSchedules thread={thread} readOnly={readOnly} /> : null;
 }
 
-function AddressedThreadPaint({ screenSettled }: { screenSettled: boolean }) {
-  const shown = useViewShown(), focusedContent = useContentFocused();
-  useEffect(() => {
-    const startup = pageHtmlReads();
-    if (!screenSettled || !shown || !focusedContent || startup?.afterThreadContent === undefined) return;
-    let painted = 0;
-    const committed = requestAnimationFrame(() => { painted = requestAnimationFrame(() => startup.contentShown?.()); });
-    return () => { cancelAnimationFrame(committed); cancelAnimationFrame(painted); };
-  }, [screenSettled, shown, focusedContent]);
-  return null;
-}
-
-function ThreadSummaryWhenShown({ threadId, ready }: { threadId: string; ready: boolean }) {
-  return <ThreadSummaryInspector threadId={threadId} enabled={useViewShown() && ready} />;
+function ThreadSummaryWhenShown({ threadId }: { threadId: string }) {
+  return <ThreadSummaryInspector threadId={threadId} enabled={useViewShown()} />;
 }
 
 const ThreadConversation = memo(function ThreadConversation({ threadId, item, items = null, turn, onVersionSelect, prompt, focusPrompt, agent = null, onAgent, timeline, onTop, onVisible }: ThreadProps & {
@@ -266,11 +250,8 @@ const ThreadConversation = memo(function ThreadConversation({ threadId, item, it
   const [notesHost, attachNotes] = useThreadHost(rendered);
   // A read that begins again (a live frame was lost, the connection came back) leaves the box where it stands and usable, so what is being typed keeps its place and its focus: removing it made the row of controls vanish and the page jump.
   const [boxWas, setBoxWas] = useState(false);
-  const holdBox = boxWas && thread !== null && !thread.archived && reading.kept;
-  // While the conversation is read again (or reading it again failed) everything it showed stays: the lines above the box,
-  // the approvals and the summary. Acts that need the fresh read wait for it.
-  const shownReadOnly = reading.readOnly && !reading.kept;
-  const secondaryReads = useThreadOpeningPaint();
+  const holdBox = boxWas && thread !== null && !thread.archived && reading.readiness === 'loading' && reading.selection === null
+    && (reading.projection === null || reading.projection.viewed_continuation_id === reading.projection.active_continuation_id);
   const boxNow = holdBox || thread !== null && !reading.readOnly && !thread.archived;
   // Remembered from one render to the next; adjusted while rendering, as React asks for a value that follows others.
   if (boxWas !== boxNow) setBoxWas(boxNow);
@@ -297,16 +278,12 @@ const ThreadConversation = memo(function ThreadConversation({ threadId, item, it
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [picked, startPicking, view.order, reading.readOnly, instance]);
-  // Escape brings the main conversation back from a sub-agent's, where nothing else is using the key. Selecting a sub-agent's
-  // row takes the row away with the main conversation, and the focus falls back to the page: the key still belongs to this
-  // screen while it is the one in front.
-  const inFront = useContentFocused();
+  // Escape brings the main conversation back from a sub-agent's, where nothing else is using the key.
   useEffect(() => {
     if (agent === null || onAgent === undefined) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
-      const loose = event.target === document.body || event.target === document.documentElement || event.target === document;
-      if (instance !== null && !(loose && inFront) && (!(event.target instanceof Node) || instance.root.current?.contains(event.target) !== true)) return;
+      if (instance !== null && (!(event.target instanceof Node) || instance.root.current?.contains(event.target) !== true)) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (target !== null && target.closest('input, textarea, select, [role="dialog"], [role="menu"], [role="listbox"]') !== null) return;
       event.preventDefault();
@@ -314,7 +291,7 @@ const ThreadConversation = memo(function ThreadConversation({ threadId, item, it
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [agent, onAgent, instance, inFront]);
+  }, [agent, onAgent, instance]);
 
   const sending = useSending(threadId);
   // What waits: a message that the thread takes into a turn of its own is a message in the conversation; the queue holds the rest.
@@ -345,9 +322,6 @@ const ThreadConversation = memo(function ThreadConversation({ threadId, item, it
     }
   }
   const room = useReplyRoom(viewport, spacer, holding);
-  // A sub-agent's conversation in place of the main one opens at its end and follows its new steps there.
-  const [agentContent, setAgentContent] = useState<HTMLDivElement | null>(null);
-  useFollowEnd(viewport, agentContent, agent);
   useLayoutEffect(() => {
     if (sent === null || sent.count === 0) return;
     const block = sent.hold ? viewport?.querySelector<HTMLElement>('[data-sent-message]') : null;
@@ -385,19 +359,15 @@ const ThreadConversation = memo(function ThreadConversation({ threadId, item, it
   const agentStream = agentStep?.kind === 'tool_call' && agentStep.payload.tool.kind === 'subagent' ? agentStep.payload.tool.child_stream : undefined;
   const shownAgent = agent === null ? null : { id: agent, name: (agentStep?.kind === 'tool_call' && agentStep.payload.tool.kind === 'subagent' ? agentStep.payload.tool.name : null) ?? t('timeline.step.subagentUnnamed') };
   const mayDrive = holds(thread?.access, 'thread.interact');
-  const composerShown = thread !== null && !shownReadOnly && !thread.archived;
+  const composerShown = thread !== null && !reading.readOnly && !thread.archived;
   const drivingShown = composerShown && mayDrive && thread.input_access.allowed;
   // The composer carries the Stop of a running turn; where it is not drawn (a sub-agent's conversation, a selection being made) the status line does.
   const composerDrawn = agent === null && !(picking.active && !reading.readOnly) && (composerShown || holdBox);
 
-  // A thread blocked because its source could not be prepared shows that source in front, with its reason and Prepare again,
-  // in the blocked notice's place: the notice alone would repeat the reason without the act.
-  const sourceInFront = thread !== null && !shownReadOnly && thread.state === 'blocked' && thread.blocked?.reason === 'source_failed'
-    && thread.lock === null && thread.environment !== null && thread.source !== null && thread.source.state !== 'ready';
   return (
     <PersonThingProvider thing={personThing}><ThreadNowProvider threadId={threadId}><AgentSwitchContext.Provider value={onAgent ?? null}><div ref={frame} className="flex h-full min-h-0 flex-col overflow-hidden" data-screen="thread">
       {ready && <>
-        <ThreadHeader thread={thread} secondaryReads={secondaryReads} recoverySwitchVisible={threadSwitchRecovery(thread, shownReadOnly) !== undefined} onRevealItem={(id) => timeline.current?.scrollToItem(id)} notes={notesHost} agent={shownAgent} onAgent={onAgent} />
+        <ThreadHeader thread={thread} recoverySwitchVisible={threadSwitchRecovery(thread, reading.readOnly) !== undefined} onRevealItem={(id) => timeline.current?.scrollToItem(id)} notes={notesHost} agent={shownAgent} onAgent={onAgent} />
         <FindInConversation key={agent ?? 'main'} threadId={threadId} stream={agent === null ? 'main' : agentStream} enabled={agent === null || agentStream !== undefined} timeline={agent === null ? timeline : childTimeline} root={frame} />
       </>}
       <div className="relative flex min-h-16 flex-1 flex-col">
@@ -405,11 +375,11 @@ const ThreadConversation = memo(function ThreadConversation({ threadId, item, it
           <div ref={attachNotes} className="flex min-w-0 shrink-0 flex-col gap-1 px-4 pt-2 empty:hidden" data-thread-notes />
           {ready ? <LocalAddresses environmentId={thread.environment?.id ?? null} canView={thread.environment_permissions.includes('ports.view')}>
           {agent === null ? <>
-            <AudienceBanner thread={thread} enabled={secondaryReads} />
+            <AudienceBanner thread={thread} />
             <MessageNavigation.Consumer>{(nav) => nav !== null && nav.error !== null &&
               <ErrorAlert error={nav.error} action={<Button size="sm" variant="ghost" onClick={nav.retry}>{t('common.tryAgain')}</Button>} />}</MessageNavigation.Consumer>
-            <Frame><ThreadSummaryWhenShown threadId={threadId} ready={secondaryReads} /></Frame>
-            {!shownReadOnly && thread.environment !== null && thread.binding !== null && <div className="min-w-0 shrink-0 px-4 pt-1">
+            <Frame><ThreadSummaryWhenShown threadId={threadId} /></Frame>
+            {!reading.readOnly && thread.environment !== null && thread.binding !== null && <div className="min-w-0 shrink-0 px-4 pt-1">
               <ThreadGatewayStatus threadId={threadId} executionRevision={thread.execution_revision} line />
             </div>}
             {linkedTurn?.isError && <ErrorAlert error={linkedTurn.error} />}
@@ -420,13 +390,12 @@ const ThreadConversation = memo(function ThreadConversation({ threadId, item, it
               </div>
             )}
             {/* Virtual rows share the view with what stands above them; the conversation retains its minimum row. */}
-            <div className="flex min-h-16 flex-auto shrink-0 flex-col">
+            <div className="min-h-16 flex-auto shrink-0">
               {/* A local address an agent writes leads a reader of the environment's Ports door to that port. */}
               <Timeline
                 key={windowKey}
                 ref={timeline}
                 viewport={viewport}
-                fillAfterPaint={secondaryReads}
                 threadId={threadId}
                 item={item ?? promptItem ?? linkedTurn?.data?.items[0]?.id ?? null}
                 items={items}
@@ -444,7 +413,7 @@ const ThreadConversation = memo(function ThreadConversation({ threadId, item, it
             </div>
             {waiting.message !== null && <SentMessageBlock key={waiting.message.key} threadId={threadId} message={waiting.message} />}
           </> : (
-            <div ref={setAgentContent} className="mx-auto w-full max-w-(--reading-width) px-4 py-3"><SubagentConversation threadId={threadId} itemId={agent} ref={childTimeline} /></div>
+            <div className="mx-auto w-full max-w-(--reading-width) px-4 py-3"><SubagentConversation threadId={threadId} itemId={agent} ref={childTimeline} /></div>
           )}
           </LocalAddresses> : <ThreadSkeleton />}
           <div ref={attachSpacer} aria-hidden className="shrink-0" />
@@ -464,16 +433,14 @@ const ThreadConversation = memo(function ThreadConversation({ threadId, item, it
         <Frame className="pt-2 pb-0">
           {/* What says how things stand takes one row, the most urgent first; what waits for an answer keeps its own. */}
           <PassiveStrip entries={[
-            ...(!shownReadOnly && thread.state === 'blocked' && thread.blocked && !thread.lock
-              ? [{ id: 'blocked', node: sourceInFront ? <SourcePreparation key={thread.source?.job?.id} thread={thread} /> : <BlockedBanner thread={thread} onProceed={() => setProceeding(true)} /> }] : []),
-            ...(!shownReadOnly && thread.lock ? [{ id: 'lock', node: <LockBanner thread={thread} /> }] : []),
+            ...(!reading.readOnly && thread.state === 'blocked' && thread.blocked && !thread.lock
+              ? [{ id: 'blocked', node: <BlockedBanner thread={thread} onProceed={() => setProceeding(true)} /> }] : []),
+            ...(!reading.readOnly && thread.lock ? [{ id: 'lock', node: <LockBanner thread={thread} /> }] : []),
             { id: 'connection', node: <ConnectionBanner threadId={threadId} /> },
             ...(thread.goal ? [{ id: 'goal', node: <GoalLine thread={thread} /> }] : []),
             { id: 'continuation', node: <ContinuationNotice key={windowKey} threadId={threadId} view={view} onSelect={onVersionSelect} /> },
-            ...(!shownReadOnly && thread.state !== 'blocked' && !thread.lock && thread.environment?.status === 'failed'
-              ? [{ id: 'environment', node: <EnvironmentStartRecovery key={JSON.stringify([thread.id, thread.environment.id])} thread={thread} /> }] : []),
-            ...(!shownReadOnly && !sourceInFront && thread.source && thread.source.state !== 'ready'
-              ? [{ id: 'source', node: <SourcePreparation key={thread.source.job?.id} thread={thread} /> }] : []),
+            ...(!reading.readOnly && thread.source && thread.source.state !== 'ready'
+              ? [{ id: 'source', node: <SourcePreparation thread={thread} /> }] : []),
             ...(drivingShown && !picking.active ? [{ id: 'review', node: <ReviewTray threadId={threadId} /> }] : []),
           ]} />
           {composerShown && <PinnedApprovals threadId={threadId} />}
@@ -482,7 +449,7 @@ const ThreadConversation = memo(function ThreadConversation({ threadId, item, it
         </Frame>
         </div>
         <Frame className="pt-2">
-          <StatusLine threadId={threadId} withStop={!composerDrawn} blockedReasonShown={!shownReadOnly}/>
+          <StatusLine threadId={threadId} withStop={!composerDrawn} blockedReasonShown={!reading.readOnly}/>
           {agent !== null ? (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-bg-subtle px-3 py-2 text-sm text-text-muted" data-agent-readonly>
               <Lock className="shrink-0" aria-hidden />

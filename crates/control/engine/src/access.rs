@@ -21,14 +21,7 @@ pub async fn resource_policies(
     resource: Id,
 ) -> Result<orch_authz::usable::Policies, crate::EngineError> {
     let facts = orch_db::queries::resources::resource_facts(conn, &[resource]).await?;
-    resource_policies_at_home(conn, facts.first().and_then(|facts| facts.home_id)).await
-}
-
-/// Resolve the inherited settings for a resource whose home was already read.
-pub async fn resource_policies_at_home(
-    conn: &mut Conn,
-    home: Option<Id>,
-) -> Result<orch_authz::usable::Policies, crate::EngineError> {
+    let home = facts.first().and_then(|facts| facts.home_id);
     let place = home.map_or(orch_settings::Place::System, orch_settings::Place::Node);
     let shared = orch_settings::get(
         conn,

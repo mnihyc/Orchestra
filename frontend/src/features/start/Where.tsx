@@ -6,7 +6,6 @@
  * instead, and offers the act that lifts it. A directory of one of their connected machines becomes an environment when it is
  * registered. Where nothing may be made, the step says so and how to ask.
  */
-import { MachineCapacityLine } from '@/features/resources/machines/MachineCapacityLine';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { FolderPlus, Laptop, Plus } from 'lucide-react';
@@ -124,7 +123,7 @@ function DirectoryRegistration({ machines, loading = false, homeId, onRegistered
       {online.length === 0 ? <InlineAlert tone="warning">{t('start.where.allOffline')}</InlineAlert> : <>
         <ResourcePicker pickerKey="thread-directory-machine" label={t('start.where.machine')} placeholder={t('start.where.chooseMachine')} value={chosen} disabled={register.isPending}
           onValueChange={(id) => { setMachineId(id); setRoot(''); setName(''); setReady(false); register.reset(); }}
-          options={online.map((machine) => ({ value: machine.id, label: machine.name, resource: { kind: 'machine', id: machine.id, data: machine }, description: <span className="flex flex-col gap-1"><MachineCapacityLine facts={machine.facts} />{machine.owner !== null && <UserChip user={machine.owner} />}</span> }))} />
+          options={online.map((machine) => ({ value: machine.id, label: machine.name, resource: { kind: 'machine', id: machine.id, data: machine }, description: machine.owner === null ? undefined : <UserChip user={machine.owner} /> }))} />
         {machine !== undefined && <DirectoryControl key={machine.id} ref={directory} target={{ kind: 'machine', machine }} value={root}
           onChange={(value) => { setRoot(value); if (register.error !== null) register.reset(); }} onReady={setReady} disabled={register.isPending}
           error={fieldFailure ? directoryProblem(register.error) : undefined} />}
@@ -148,8 +147,7 @@ function rowOf(row: BindingEnvironment, t: TFunction, me: string | null): PlaceR
     id: row.environment.id,
     name: row.environment.name,
     room: row.room, running: row.environment.activity?.running_threads,
-    capacity: row.capacity,
-    on: row.environment.placement === 'connected' ? row.machine?.name ?? row.host?.name ?? null : row.host?.name ?? row.machine?.name ?? null,
+    on: row.host?.name ?? row.machine?.name ?? null,
     owner: row.environment.owner.id === me ? null : row.environment.owner,
     state: usable && row.environment.status !== 'running' ? t(`environments.status.${row.environment.status}`) : null,
     group: usable ? 'ready' : askable ? 'ask' : 'unavailable',
@@ -209,8 +207,7 @@ export function Where({ compact = false, place, options, value, onChange, machin
         {...(mayMake ? { newRow: { onNew: chooseNew } } : {})} fieldClassName="min-w-0 max-w-full" />
       {granted?.context === context && granted.id === value && <span role="status" className="text-sm text-text-muted">{t('startImplicit.grantedSelected')}</span>}
       {listed.length === 0 && (!mayMake || !canMakeNew) && <p className="text-sm text-text-muted">{t('start.where.noExisting')}</p>}
-      {/* With the new environment's form open, its host field says it beside the host. */}
-      {mayMake && !canMakeNew && !(fresh && onNewEnvironmentChange !== undefined) && <p role="status" className="text-sm text-text-muted">{t('start.where.noHost')}</p>}
+      {mayMake && !canMakeNew && <p role="status" className="text-sm text-text-muted">{t('start.where.noHost')}</p>}
       {!mayMake && <p className="text-sm text-text-muted">{t('start.where.mayNotMake')}</p>}
       {note !== null && <EnvironmentNoteLine note={note} standing={standing} fresh={fresh} />}
       {agentHere !== null && <AgentHereLine here={agentHere} environment={fresh ? null : selected} onChanged={() => onRefresh?.()} />}
@@ -252,6 +249,6 @@ export function WhereOptions({ place, options, onChange, machines, machinesLoadi
         </details>
       )}
       <RegisterDirectory machines={machines} loading={machinesLoading} homeId={homeId} onRegistered={(environmentId) => onChange(environmentId)} />
-      {making && <MakeEnvironmentDialog forThread home={{ id: place.id, name: place.name,kind:place.kind }} onClose={() => setMaking(false)} onMade={(environment) => onChange(environment.id)} />}
+      {making && <MakeEnvironmentDialog forThread home={{ id: place.id, name: place.name }} onClose={() => setMaking(false)} onMade={(environment) => onChange(environment.id)} />}
   </>;
 }

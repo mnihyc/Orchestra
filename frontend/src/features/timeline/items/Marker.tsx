@@ -482,7 +482,7 @@ export function MarkerLine({ item, count = 1 }: { item: MarkerItem; count?: numb
   if (item.payload.marker === 'call_recovery' && ['continue', 'retry'].includes(item.payload.data.action)) {
     return <div className="min-w-0 wrap-anywhere py-1 text-center text-sm text-text-subtle" data-recovery-event>
       <Icon className="mr-1 inline-block size-4 align-text-bottom" aria-hidden />
-      <span>{recoverySentence(item.payload.data, t, context.locale, false)}{item.payload.data.automatic && <> · <RecoveryRuleLink rule={item.payload.data.rule} /></>}</span>
+      <span>{recoverySentence(item.payload.data, t, context.locale, false)} · <RecoveryRuleLink rule={item.payload.data.rule} /></span>
       <span className="whitespace-nowrap"> · <TimeOfDay at={item.created_at} className="text-xs" /></span>
     </div>;
   }

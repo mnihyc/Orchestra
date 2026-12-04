@@ -133,7 +133,6 @@ mod tests {
             tool_environment_id: None,
             tool_environment_generation: None,
             tool_executor_version: None,
-            tool_session: None,
             port: None,
             exp: deadline.get().timestamp(),
         };

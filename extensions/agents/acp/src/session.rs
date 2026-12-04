@@ -70,8 +70,6 @@ pub struct Env {
 
 /// The pieces of a session that are given when it is made.
 pub struct Parts {
-    /// The accepted physical opening owned by this session's asynchronous producers.
-    pub opening_id: Id,
     /// What sessions share.
     pub env: Arc<Env>,
     /// The thread.
@@ -133,7 +131,6 @@ struct State {
 
 /// One conversation of an agent, with its process.
 pub struct Session {
-    opening_id: Id,
     event_gate: tokio::sync::Mutex<()>,
     event_batch: Mutex<std::collections::VecDeque<orch_agent_contract::adapter::AdapterEvent>>,
     env: Arc<Env>,
@@ -248,7 +245,6 @@ impl Session {
         );
         let initial_mode = parts.modes.as_ref().map(|modes| modes.current.clone());
         Arc::new(Self {
-            opening_id: parts.opening_id,
             event_gate: tokio::sync::Mutex::new(()),
             event_batch: Mutex::new(std::collections::VecDeque::new()),
             env: parts.env,
@@ -304,7 +300,6 @@ impl Session {
         for event in events {
             lock(&self.event_batch).push_back(
                 orch_agent_contract::adapter::AdapterEvent::Session {
-                    native_opening_id: Some(self.opening_id),
                     thread_id: self.thread_id,
                     segment_id: self.segment_id,
                     event,
@@ -317,7 +312,6 @@ impl Session {
         lock(&self.event_batch).push_back(
             orch_agent_contract::adapter::AdapterEvent::ModelRequest(Box::new(
                 orch_agent_contract::requests::ModelRequestReport {
-                    native_opening_id: Some(self.opening_id),
                     thread_id: self.thread_id,
                     segment_id: self.segment_id,
                     turn_id,
@@ -798,9 +792,7 @@ impl Session {
         self.emit(events);
         if !closing {
             self.emit([SessionEvent::SessionLost(SessionLost {
-                expected: false,
                 uncertain: false,
-                opening_id: self.opening_id,
                 reason: why,
             })]);
         }
@@ -849,9 +841,7 @@ impl Session {
             members.insert("plan".into(), json!(turn.plan));
             members.insert("native_turn_ref".into(), json!(native));
         }
-        if self.env.program.kind != crate::antigravity::KIND {
-            params["_meta"] = meta;
-        }
+        params["_meta"] = meta;
         if let Err(error) = self
             .rpc
             .call_ordered(wire::agent::SESSION_PROMPT, params, tag)
@@ -1146,8 +1136,6 @@ impl Session {
         }
         self.emit(ended.0);
         self.emit([SessionEvent::SessionLost(SessionLost {
-            expected: false,
-            opening_id: self.opening_id,
             uncertain: false,
             reason: "the program did not stop when it was asked to; it was ended".to_owned(),
         })]);

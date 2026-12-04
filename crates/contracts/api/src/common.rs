@@ -12,18 +12,6 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub use orch_types::{Hash, Id, Revision, Seq, Time};
 
-/// Captured origin of a nonsecret running configuration value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ConfigurationOrigin {
-    /// The compiled default, with no explicit file or environment override.
-    Compiled,
-    /// An explicit file member, even when it equals the compiled default.
-    File,
-    /// An environment override actually applied at startup.
-    Environment,
-}
-
 /// Browser HTTP and the existing public protocol paths.
 pub const BROWSER_BASE_PATH: &str = "/api/v1";
 /// Account-key business HTTP and origin-bound key continuations.
@@ -62,11 +50,6 @@ pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 /// Optional false metadata stays absent in older complete-row representations.
 pub(crate) const fn is_false(value: &bool) -> bool {
     !*value
-}
-
-/// A count that is nothing stays absent from a row that most often has nothing of it.
-pub(crate) const fn is_zero(value: &i64) -> bool {
-    *value == 0
 }
 /// Shipped default maximum piece; actual accepted limits are in the session reply.
 pub const UPLOAD_CHUNK_BYTES: usize = 16 * 1024 * 1024;
@@ -199,7 +182,7 @@ pub struct TicketCreateReceipt {
 
 /// One page of a list that can grow. The order is stated by each list and
 /// is stable.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "{T}Page")]
 pub struct Page<T> {
     /// The entries of this page.
@@ -340,58 +323,6 @@ pub struct PageQuery {
     /// The `next_cursor` of the page before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
-}
-
-/// A named collection, searched and read without a fixed total-result cutoff.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CollectionQuery {
-    /// Words in this collection's disclosed labels or record text; no minimum length.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub q: Option<String>,
-    /// Entries in this page; 50 when absent, any positive u32 when supplied.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "query_u32"
-    )]
-    pub limit: Option<u32>,
-    /// The opaque continuation returned by this same collection and search.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-}
-
-/// Selects one visible child directory of an otherwise complete resource read.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ChildCollectionQuery {
-    /// Which native child directory to page; omission keeps the complete resource read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub collection: Option<String>,
-    /// Words in the chosen directory's disclosed text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub q: Option<String>,
-    /// Positive entries per page; fifty by default.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "query_u32"
-    )]
-    pub limit: Option<u32>,
-    /// Continuation of the same resource, child directory and search.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-}
-impl ChildCollectionQuery {
-    /// The selected directory uses the ordinary named-page vocabulary.
-    #[must_use]
-    pub fn page(&self) -> CollectionQuery {
-        CollectionQuery {
-            q: self.q.clone(),
-            limit: self.limit,
-            cursor: self.cursor.clone(),
-        }
-    }
 }
 
 /// Flattened URL query members arrive as strings; JSON callers retain the same numeric vocabulary.
@@ -554,10 +485,6 @@ error_codes! {
     ConflictStaleRevision = 409, "conflict.stale_revision", "It was changed meanwhile";
     ConflictConcurrentChange = 409, "conflict.concurrent_change", "A concurrent change interrupted the operation";
     ConflictExists = 409, "conflict.exists", "It exists already";
-    PublicAddressBusy = 409, "public_address.busy", "Another public address change is being prepared";
-    PublicAddressUnverified = 409, "public_address.unverified", "The browser origin could not be verified";
-    PublicAddressMismatch = 409, "public_address.mismatch", "The browser origin does not prove this installation";
-    PublicAddressFrontendNotReady = 409, "public_address.frontend_not_ready", "The frontend certificate is not ready";
     ConflictIdempotencyMismatch = 409, "conflict.idempotency_mismatch", "The key was used for another request";
     ConflictConfirmationRequired = 409, "conflict.confirmation_required", "Confirm before going on";
     NodeArchived = 409, "node.archived", "It is archived";
@@ -782,23 +709,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn storage_search_and_its_page_size_round_trip_as_flat_query_fields()
+    fn flattened_pagination_accepts_url_numeric_strings_without_changing_json_numbers_or_bounds()
     -> Result<(), serde_json::Error> {
-        let query: crate::storage::StorageQuery = serde_json::from_value(json!({
-            "scope": "system", "q": "image", "limit": "501", "cursor": "after"
-        }))?;
-        assert_eq!(query.page.q.as_deref(), Some("image"));
-        assert_eq!(query.page.limit, Some(501));
-        assert_eq!(query.page.cursor.as_deref(), Some("after"));
-        let numeric = json!({"scope":"system","q":"image","limit":501,"cursor":"after"});
-        assert_eq!(serde_json::to_value(&query)?, numeric);
-        assert_eq!(
-            serde_json::from_value::<crate::storage::StorageQuery>(numeric)?,
-            query
-        );
+        let url: crate::storage::StorageQuery =
+            serde_json::from_value(json!({"scope":"system","limit":"200"}))?;
+        assert_eq!(url.page.limit, Some(MAX_LIMIT));
+        assert_eq!(url.page.limit(), MAX_LIMIT);
+        let numeric: PageQuery = serde_json::from_value(json!({"limit":200}))?;
+        assert_eq!(numeric, url.page);
+        assert_eq!(serde_json::to_value(&numeric)?, json!({"limit":200}));
         let absent: crate::storage::StorageQuery =
             serde_json::from_value(json!({"scope":"system"}))?;
-        assert_eq!(absent.page, CollectionQuery::default());
+        assert_eq!(absent.page.limit(), DEFAULT_LIMIT);
         for invalid in [
             json!("-1"),
             json!("1.5"),

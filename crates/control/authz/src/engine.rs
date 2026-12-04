@@ -298,12 +298,7 @@ impl Graph {
         }
         let sources = orch_db::queries::environment_facts::ownership_sources(conn, &ids).await?;
         let source_ids: Vec<Id> = sources.iter().map(|(_, _, id)| *id).collect();
-        let resources = match sources.as_slice() {
-            [(_, kind, _)] => {
-                crate::resources::read_kind_into(conn, self, &source_ids, kind).await?
-            }
-            _ => crate::resources::read_into(conn, self, &source_ids).await?,
-        };
+        let resources = crate::resources::read_into(conn, self, &source_ids).await?;
         self.environment_sources
             .extend(ids.into_iter().map(|id| (id, None)));
         for (environment, kind, id) in sources {
@@ -576,7 +571,7 @@ pub struct Store {
 }
 
 impl Store {
-    /// Reads the selected permission rows and their entries in one statement.
+    /// Reads the rows of `permissions` on the pages `pages`: two statements.
     /// A row that is not stored is not here, and follows. A row of a
     /// permission the catalogue does not have cannot be asked about and is
     /// left out.
@@ -594,12 +589,11 @@ impl Store {
             .map(|permission| permission.as_str().to_owned())
             .collect();
         let mut store = Self::default();
-        let (rows, entries) = access::page_rows_and_entries(conn, &keys, &words).await?;
-        for stored in &rows {
-            store.put_row(stored)?;
+        for stored in access::stored_rows(conn, &keys, &words).await? {
+            store.put_row(&stored)?;
         }
-        for entry in &entries {
-            store.put_entry(entry)?;
+        for entry in access::entries(conn, &keys, &words).await? {
+            store.put_entry(&entry)?;
         }
         crate::read_facts::remember_stored(conn, pages, permissions, &store);
         Ok(store)
@@ -778,39 +772,6 @@ pub async fn conversation_reader_grants(
     Ok(grants)
 }
 
-/// Actual owners and inherited grant identities for a resource permission and its higher levels.
-/// This is consequence metadata from the ordinary page chains, never a new admission.
-pub async fn resource_permission_grants(
-    conn: &mut Conn,
-    object: orch_access_contract::decisions::ObjectRef,
-    permission: Permission,
-    now: Time,
-) -> Result<Vec<Entry>, Error> {
-    let (graph, _, site) = crate::resources::site(conn, object).await?;
-    let mut pages = vec![site.page()];
-    pages.extend(site.chain.iter().copied().map(PageRef::defaults_of));
-    let mut permissions = vec![permission];
-    permissions.extend(permission.held_through());
-    let store = Store::load(conn, &pages, &permissions).await?;
-    let mut grants = Vec::new();
-    for row in access::owner_entries(conn, &[site.page().key()]).await? {
-        let entry = entry_of(&row)?;
-        if entry.counts(now) {
-            grants.push(entry);
-        }
-    }
-    for permission in permissions {
-        grants.extend(
-            store
-                .chain(&graph, &site, permission)
-                .holders(now)
-                .into_iter()
-                .map(|named| named.entry.clone()),
-        );
-    }
-    Ok(grants)
-}
-
 /// What was read to decide about some sites for one person.
 #[derive(Debug)]
 pub struct Frame<'p, S = Principal> {
@@ -953,19 +914,16 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
         .await
     }
 
-    pub(crate) fn load_prepared<'a>(
-        conn: &'a mut Conn,
+    async fn load_prepared(
+        conn: &mut Conn,
         principal: &'p S,
         policy: Policy,
         graph: Graph,
-        targets: (&'a [Site], &'a [PageRef], &'a [Holder]),
-        permissions: &'a [Permission],
-        participation: Option<&'a [Site]>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Self, Error>> + Send + 'a>>
-    where
-        'p: 'a,
-    {
-        // The ordinary baseline can itself load a frame. Erase its future at the shared heap boundary.
+        targets: (&[Site], &[PageRef], &[Holder]),
+        permissions: &[Permission],
+        participation: Option<&[Site]>,
+    ) -> Result<Self, Error> {
+        // The public frame facades and giver preparation share one heap boundary.
         Box::pin(Self::prepare_frame(
             conn,
             principal,
@@ -975,6 +933,7 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
             permissions,
             participation,
         ))
+        .await
     }
 
     async fn prepare_frame(
@@ -1162,7 +1121,7 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
             // off rather than subtracting Through::Admin from an already elevated answer.
             // This is one batched frame, never one query for every listed object.
             let ordinary = principal.ordinary(conn).await?;
-            let baseline = Frame::load_prepared(
+            let baseline = Box::pin(Frame::load_prepared(
                 conn,
                 &ordinary,
                 policy,
@@ -1170,7 +1129,7 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
                 (sites, extra, requested_holders),
                 permissions,
                 participation,
-            )
+            ))
             .await?;
             frame.ordinary_held = Some(
                 sites

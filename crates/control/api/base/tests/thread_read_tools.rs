@@ -97,7 +97,6 @@ async fn publish(scene: &rig::Scene, thread: Id, reference: &str, body: Json) ->
         .dispatcher()
         .issue_stored(StoredCommand {
             content_transit: false,
-            native_target: None,
             id: Some(id),
             machine: scene.rig.machine_id,
             kind: "orch.tool_result".into(),

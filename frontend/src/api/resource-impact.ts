@@ -8,7 +8,7 @@ import { DEFAULT_RESOURCE_IMPACT_POLL_MS } from '@/lib/pollingDefaults';
 const IMPACT_REFRESH_MS=DEFAULT_RESOURCE_IMPACT_POLL_MS;
 
 export const resourceImpactQuery=(target:FactTarget,query:ResourceImpactQuery={})=>queryOptions({
-  queryKey: query.operation_notice || query.skill_publication ? ['resource-impact', target, query] as const : ['resource-impact', target] as const,
+  queryKey:query.skill_publication===true?['resource-impact',target,{skill_publication:true}] as const:['resource-impact',target] as const,
   queryFn:({signal}):Promise<ResourceImpact>=>ok(api.POST('/resources/impact',{body:target,params:{query},signal})),
   refetchInterval:IMPACT_REFRESH_MS,
   gcTime:0,

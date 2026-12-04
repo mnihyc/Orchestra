@@ -1662,7 +1662,6 @@ impl SessionAuthority {
             conn,
             &link::NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine_id,
                 kind: &command.kind,
@@ -1777,7 +1776,6 @@ pub(crate) async fn seal_session(
             &mut tx,
             &link::NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine,
                 kind: command.kind.as_str(),

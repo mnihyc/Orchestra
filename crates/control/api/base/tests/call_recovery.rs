@@ -16,7 +16,7 @@ use orch_api_contract::calls::{
     ThreadCallRecoveryUpdateBody,
 };
 use orch_api_contract::common::ErrorCode;
-use orch_api_contract::settings::{NodeSettingList, NodeSettingSet, NodeSettingSetBody};
+use orch_api_contract::settings::{NodeSettingSet, NodeSettingSetBody};
 use orch_provider_contract::calls::Purpose;
 use rig::Scene;
 use serde_json::json;
@@ -117,25 +117,6 @@ async fn invalid_patterns_and_unconfigured_failover_candidates_are_refused_when_
             .problem();
         assert_eq!(refused.code, ErrorCode::RequestInvalid);
     }
-    // The topic's own wider limit was saved before the project's ceiling, which it can then only follow.
-    let child = scene
-        .rig
-        .world
-        .app
-        .call(NodeSettingSet, &[&node, &"calls.repeat_limit"])
-        .token(&scene.ada.token)
-        .body(&NodeSettingSetBody {
-            model_choice: None,
-            value: json!(10),
-            locked: None,
-            expected_revision: None,
-        })
-        .send()
-        .await
-        .ok()
-        .into_full()
-        .expect("the ordinary writer saves its own recovery limit");
-    assert_eq!(child.own.as_ref().map(|own| &own.value), Some(&json!(10)));
     let saved = scene
         .rig
         .world
@@ -159,22 +140,26 @@ async fn invalid_patterns_and_unconfigured_failover_candidates_are_refused_when_
         .expect("this ordinary control expects the complete native setting");
     assert_eq!(saved.value, Some(json!(9)));
     assert!(!saved.own.unwrap().locked);
-    let rows = scene
+    let child = scene
         .rig
         .world
         .app
-        .call(NodeSettingList, &[&node])
+        .call(NodeSettingSet, &[&node, &"calls.repeat_limit"])
         .token(&scene.ada.token)
+        .body(&NodeSettingSetBody {
+            model_choice: None,
+            value: json!(10),
+            locked: None,
+            expected_revision: None,
+        })
         .send()
         .await
-        .ok();
-    let read = rows
-        .iter()
-        .find(|row| row.key == "calls.repeat_limit")
+        .ok()
+        .into_full()
         .expect("the ordinary writer reads its deferred recovery limit");
-    assert_eq!(read.value, Some(json!(9)));
-    assert_eq!(read.own.as_ref().map(|own| &own.value), Some(&json!(10)));
-    assert!(read.locked_by.is_none());
+    assert_eq!(child.value, Some(json!(9)));
+    assert_eq!(child.own.as_ref().map(|own| &own.value), Some(&json!(10)));
+    assert!(child.locked_by.is_none());
     let tighter = scene
         .rig
         .world

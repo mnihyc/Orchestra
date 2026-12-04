@@ -13,13 +13,13 @@ import type { NameSearch } from '@/api/search';
 import { ProfileSettingsPage } from '@/features/profile/Settings';
 import { ProfilePage } from '@/features/profile/Page';
 import { CardDetails } from '@/features/profile/CardDetails';
-import type { NameHit, Shortcut, UserProfile } from '@/generated/api-types';
+import type { Favorite, NameHit, UserProfile } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { ADA } from '../doubles/chat-rows';
 import { MADE_AT, me } from '../doubles/fixtures';
 import { show } from './support';
 
-const calls = vi.hoisted(() => ({ read: vi.fn<() => Promise<UserProfile>>(), save: vi.fn<typeof ProfileApi.updateProfile>(), pins: vi.fn<typeof ProfileApi.replaceProfilePins>(), search: vi.fn<(q: string) => Promise<NameHit[]>>(), favorites: vi.fn<() => Promise<Shortcut[]>>() }));
+const calls = vi.hoisted(() => ({ read: vi.fn<() => Promise<UserProfile>>(), save: vi.fn<typeof ProfileApi.updateProfile>(), pins: vi.fn<typeof ProfileApi.replaceProfilePins>(), search: vi.fn<(q: string) => Promise<NameHit[]>>(), favorites: vi.fn<() => Promise<Favorite[]>>() }));
 vi.mock('@/api/profile', async (original) => {
   const actual = await original<typeof ProfileApi>();
   return { ...actual, profileQuery: (username: string) => ({ queryKey: actual.profileKey(username), queryFn: calls.read, retry: false }), updateProfile: calls.save, replaceProfilePins: calls.pins };

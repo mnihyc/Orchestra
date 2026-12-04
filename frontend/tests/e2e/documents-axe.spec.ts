@@ -114,18 +114,26 @@ test('the export, move, private, delete and share dialogs are accessible in both
   await expectAccessibleInBothThemes(page, '[role="alertdialog"], [role="dialog"]');
   await page.keyboard.press('Escape');
 
+  await open('Delete');
+  // The native deletion form names the exact file in its preview under the shared Delete heading.
+  const deleting = page.getByRole('dialog', { name: 'Delete', exact: true });
+  await expect(deleting.getByText('Rollout plan.md', { exact: true }).first()).toBeVisible();
+  await expect(deleting.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled();
+  await expectAccessibleInBothThemes(page, '[role="alertdialog"], [role="dialog"]');
+  await page.keyboard.press('Escape');
+
   // Share is the permission page every thing has: its dialog is named for the document.
   await page.getByRole('button', { name: 'Share' }).click();
   await expect(page.getByRole('dialog', { name: 'Access to “Rollout plan”' })).toBeVisible();
   await expectAccessibleInBothThemes(page, '[role="dialog"]');
 });
 
-test('the list of documents beside a topic, and its trash, are accessible in both themes', async ({ page }) => {
+test('the list of documents beside a topic, and its recently deleted, are accessible in both themes', async ({ page }) => {
   await signIn(page);
   await page.goto(`/topic/${ACME.fixLogin}?tab=documents`);
   await expect(page.getByRole('link', { name: 'Rollout plan' })).toBeVisible();
   await expectAccessibleInBothThemes(page);
-  await page.getByRole('button', { name: /^Trash \(\d+\+?\)$/ }).click();
+  await page.getByRole('button', { name: /^Recently deleted \(\d+\+?\)$/ }).click();
   // The joined retained-content world supplies a deleted document beside this topic.
   const deleted = page.getByRole('listitem').filter({ has: page.getByText('Investigation notes', { exact: true }) });
   await expect(deleted).toBeVisible();

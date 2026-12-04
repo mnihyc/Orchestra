@@ -8,13 +8,6 @@ use orch_db::Conn;
 use orch_db::queries::threads::ThreadRow;
 use orch_types::{Id, Json};
 
-pub(crate) struct ReviewSource {
-    pub thread: Id,
-    pub segment: Id,
-    pub serving: bool,
-    pub opening_id: Option<Id>,
-}
-
 impl Engine {
     /// Native modes the thread can choose now, with the same model and confinement gates as opening it.
     pub async fn offered_approval_modes(
@@ -128,14 +121,10 @@ impl Engine {
                         } else {
                             Requirement::AutoCheck
                         }),
-                        // Without a build host online the check cannot run: the choice leads to the hosts instead.
                         check: descriptor
                             .approval_auto
                             .as_ref()
-                            .filter(|proof| {
-                                proof.check_available
-                                    && !matches!(proof.state, State::Passed | State::NeedsHost)
-                            })
+                            .filter(|proof| proof.check_available && proof.state != State::Passed)
                             .and_then(|proof| {
                                 Some(ApprovalCheckTarget {
                                     machine_id: proof.machine_id?,
@@ -278,17 +267,12 @@ impl Engine {
     pub(crate) async fn record_review_item(
         &self,
         unit: &mut crate::unit::Unit<'_>,
-        source: ReviewSource,
+        thread: Id,
+        segment: Id,
         native_ref: &str,
         turn: Option<Id>,
         payload: &Json,
     ) -> Result<(), EngineError> {
-        let ReviewSource {
-            thread,
-            segment,
-            serving,
-            opening_id,
-        } = source;
         let Some(detail) = detail(payload) else {
             return Ok(());
         };
@@ -313,35 +297,20 @@ impl Engine {
                 .unwrap_or(false),
             usage_apart: usage.is_some(),
         };
-        let current = serving
-            && orch_db::queries::session_dependencies::model_member_matches(
-                unit.conn, segment, opening_id, turn,
-            )
-            .await?
-            && match turn {
-                Some(turn) => {
-                    orch_db::queries::thread_history::selected_turn(unit.conn, thread, turn).await?
-                }
-                None => orch_db::queries::threads::active_turn(unit.conn, thread)
-                    .await?
-                    .is_none(),
-            };
-        if current {
-            let seq = unit.stamp(thread).await?;
-            sqlx::query("UPDATE segments SET approval_reviewer=$2,seq_updated=$3 WHERE id=$1")
-                .bind(segment)
-                .bind(serde_json::to_value(reviewer)?)
-                .bind(seq)
-                .execute(&mut *unit.conn)
-                .await
-                .map_err(orch_db::DbError::from)?;
-        }
+        let seq = unit.stamp(thread).await?;
+        sqlx::query("UPDATE segments SET approval_reviewer=$2,seq_updated=$3 WHERE id=$1")
+            .bind(segment)
+            .bind(serde_json::to_value(reviewer)?)
+            .bind(seq)
+            .execute(&mut *unit.conn)
+            .await
+            .map_err(orch_db::DbError::from)?;
         let Some(usage) = usage else {
             return Ok(());
         };
         let turn = match turn {
             Some(turn) => orch_db::queries::threads::turn(&mut *unit.conn, turn).await?,
-            None => None,
+            None => orch_db::queries::threads::active_turn(&mut *unit.conn, thread).await?,
         };
         let Some(turn) = turn.filter(|turn| turn.segment_id == segment && turn.thread_id == thread)
         else {

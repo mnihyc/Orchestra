@@ -91,9 +91,8 @@ push_key_offered() {
   edge_get /api/v1/meta | jq -e '.push_public_key | type == "string" and length > 0'
 }
 push_channel_offered() {
-  # The list answers a page: its rows are under `items`.
   edge_get /api/v1/notification-channels -H "authorization: Bearer $TOKEN" |
-    jq -e '[.items[] | select(.kind == "push" and .owner == "system")] |
+    jq -e '[.[] | select(.kind == "push" and .owner == "system")] |
            length == 1 and .[0].enabled == true and .[0].route.enabled == false and .[0].route.needs == "device"'
 }
 check "the web edge offers a browser registration key" push_key_offered
@@ -111,10 +110,7 @@ fi
 grep -E '^(ok|part|FAIL)' "$SMOKE_DIR/first-start/edge.txt" | cut -c1-170 || true
 
 step "the bundled node enrolls once there is an administrator, and stays"
-bundled_host_online() {
-  [ "$(sql "SELECT count(*) FROM hosts h JOIN machines m ON m.id=h.machine_id WHERE h.bundled_with_server AND m.online AND m.status='active' AND 'node'=ANY(m.roles)")" = 1 ]
-}
-wait_for 180 "the fresh installation has its own enrolled, online host" bundled_host_online
+wait_for 180 "the node is online" bash -c "cd '$STACK' && docker compose exec -T api /opt/orchctl/orchctl doctor --only node | grep -q '^ok'"
 wait_for 60 "orchctl doctor passes on the whole stack" ready "$TAG"
 expect "the node container stays up" "running" "$(compose ps --format '{{.State}}' node)"
 

@@ -624,7 +624,6 @@ impl ServiceCommand {
             conn,
             &link::NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine_id,
                 kind: &command.kind,
@@ -1280,7 +1279,6 @@ impl Engine {
             let key = command.key.wire();
             let proposed = link::NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine,
                 kind: command.kind.as_str(),
@@ -1389,7 +1387,6 @@ pub(crate) async fn reconcile(engine: &Engine, command: Id) -> Result<(), Engine
     };
     if !evidence.matches(&link::NewCommand {
         content_transit: false,
-        native_target: None,
         id: retained.command.id,
         machine_id: retained.command.machine_id,
         kind: &retained.command.kind,

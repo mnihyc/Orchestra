@@ -479,16 +479,10 @@ function GroupView({ group: originalGroup, area, actions }: { group: Group; area
   const tabInfo = useMemo(() => group.tabs.map((tab) => {
     const definition = registered.find((view) => view.name === tab.view);
     const Icon = named.get(tab.id)?.icon ?? definition?.icon;
-    const label = named.get(tab.id);
-    const thread = label?.thread;
+    const thread = named.get(tab.id)?.thread;
     const choice = definition === undefined ? { name: tab.view, description: '' } : viewChoice(definition, t);
-    const title = captions.get(tab.id) ?? label?.title ?? choice.name;
-    return { id: tab.id, title: t('workbench.choices.tab.name', { name: title }), path: label?.path,
-      get unnamedTarget() {
-        if (tab.view !== 'page' || label?.source === 'view' || label?.path !== undefined) return null;
-        const target = contentTarget(tab);
-        return target !== null && (label === undefined || label.title === t(`everything.kinds.${target.kind}`)) ? target : null;
-      }, description: t('workbench.choices.tab.description', { description: choice.description }), help: helpFor(title),
+    const title = captions.get(tab.id) ?? named.get(tab.id)?.title ?? choice.name;
+    return { id: tab.id, title: t('workbench.choices.tab.name', { name: title }), path: named.get(tab.id)?.path, description: t('workbench.choices.tab.description', { description: choice.description }), help: helpFor(title),
       icon: thread === undefined ? Icon === undefined ? undefined : <Icon aria-hidden /> : <LiveThreadStateIcon display={thread.display} threadId={thread.id} rootId={thread.rootId} />, unsaved: unsaved.has(tab.id), closable: tab.pinned !== true,
       onSelect: () => selectContentTab(tab.id), onClose: () => useWorkbench.getState().close({ kind: 'tab', tab: tab.id }) };
   }), [group.tabs, captions, named, unsaved, helpFor, t, registered]);

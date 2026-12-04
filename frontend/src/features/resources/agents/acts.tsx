@@ -10,7 +10,7 @@ import { resourceDuplicateEntries } from '@/features/duplicate/target';
  * threads retain their conversations and waiting inputs.
  */
 import { resourceImpactQuery } from '@/api/resource-impact';
-import { ImpactCounts, StopTip } from '@/features/storage/Impact';
+import { ImpactCounts } from '@/features/storage/Impact';
 import { useResourceEnable, type EnableResource } from '@/features/storage/Enable';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { ErrorState } from '@/ui/ErrorState';
@@ -163,6 +163,7 @@ export function useAgentActs(options: { onProfile?: (agent: Agent) => void; afte
       )}
       <ConfirmDialog
         open={asked?.what === 'disable'}
+        disabled={impact.isPending||impact.isError}
         admin={adminSpec(asked?.agent, 'agent.manage')}
         onOpenChange={(next) => !next && setAsked(null)}
         title={t('agents.danger.disableTitle', { name: asked?.agent.name ?? '' })}
@@ -172,7 +173,7 @@ export function useAgentActs(options: { onProfile?: (agent: Agent) => void; afte
         error={toggle.error ?? undefined}
         onConfirm={() => asked !== null && toggle.mutate({ agent: asked.agent, disabled: true })}
       >
-        <div className="flex flex-col gap-3"><StopTip read={impact} kind="disable" /><Input label={t('resourceImpact.note')} optional value={pauseNote} onChange={(event)=>setPauseNote(event.target.value)} /></div>
+        <div className="flex flex-col gap-3">{impact.isPending?<SkeletonRows read={impact} rows={2} />:impact.isError?<ErrorState compact error={impact.error} onRetry={()=>void impact.refetch()} />:<ImpactCounts impact={impact.data} kind="disable" />}<Input label={t('resourceImpact.note')} optional value={pauseNote} onChange={(event)=>setPauseNote(event.target.value)} /></div>
       </ConfirmDialog>
       <ConfirmDialog
         open={asked?.what === 'delete'}

@@ -76,8 +76,6 @@ Tune the thresholds that depend on traffic to your installation. These are usefu
 
 Slow-statement warnings contain the SQL text with placeholders and the elapsed and threshold times, never the bound values. The counters keep counting even when `ORCH_LOG` hides the printed warnings. These alerts change neither pool sizes nor the ten-second acquire timeout ([Configure Orch](configuration.md)).
 
-When pages show live changes late, `ORCH_LOG=info,orch_realtime::timing=debug` on the API prints where the time went: for every read of a feed for its open pages, how long its announcement waited, its longest wait for a page's subscription and its longest read; and for every frame, how long the socket's writer took from taking it to sending it. The lines name feeds, connections and subscriptions by their identifiers, never their content.
-
 ## What readiness means
 
 `GET /health` and `GET /api/v1/health` return 200 `ok` only when the database answers and the worker has recorded a beat no older than **45 seconds** (three fifteen-second beats). A missing or stale worker beat, or a database failure, returns 503. A beat exactly at the limit counts as current. Readiness does not prove that every host, model or outside channel works. For component and queue detail, use `/api/v1/admin/system` in an authorized browser session, or `/openapi/v1/admin/system` with an account key whose permissions and key rules allow it.

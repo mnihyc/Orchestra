@@ -194,7 +194,7 @@ async fn root_of_context(
     if let Some(context) = context {
         if context.starts_with('/') || context.starts_with("http:") || context.starts_with("https:")
         {
-            let path = tools::own_path(ctx, conn, context).await?;
+            let path = tools::own_path(ctx, context)?;
             if !matches!(
                 path.trim_start_matches('/').split('/').next(),
                 Some(

@@ -26,35 +26,6 @@ use serde_json::json;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[tokio::test]
-async fn a_provider_with_no_enabled_pool_member_reports_no_host_and_allocates_nothing() -> TestResult
-{
-    let s = Fixture::pooled().await?;
-    let pool = s.pool.ok_or("host pool absent")?;
-    let removed = sqlx::query("UPDATE pool_members SET enabled=false WHERE pool_id=$1")
-        .bind(pool)
-        .execute(s.world.pool.pool())
-        .await?;
-    assert_eq!(removed.rows_affected(), 1);
-    let provision = ProviderProvision::of(s.engine.clone(), &s.job.row().await?);
-    let Err(Stop::Failed(reason)) = provision.schedule(&s.job).await else {
-        return Err("an empty pool must stop the provider's placement".into());
-    };
-    assert_eq!(reason.code, "no_host");
-    let mut conn = s.world.pool.acquire().await?;
-    assert!(
-        provider_rows::live_runtime(&mut conn, s.world.provider)
-            .await?
-            .is_none()
-    );
-    let choices: i64 = sqlx::query_scalar("SELECT count(*) FROM pool_choices WHERE id=$1")
-        .bind(s.job.id())
-        .fetch_one(&mut *conn)
-        .await?;
-    assert_eq!(choices, 0);
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_provider_host_pool_keeps_one_choice_and_one_unit_across_replayed_scheduling_and_current_use_checks()
 -> TestResult {
     let mut s = Fixture::pooled().await?;
@@ -624,7 +595,6 @@ impl Fixture {
                 world.clock.now(),
             )
             .await?;
-            crate::jobs::runtime_commands::capture(&mut tx, row.id, runtime).await?;
             assert!(
                 orch_db::queries::resources::hosting::adopt_machine(
                     &mut tx,
@@ -811,7 +781,6 @@ impl Fixture {
             &mut tx,
             &orch_db::queries::link::NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine,
                 kind: command.kind.as_str(),
@@ -833,7 +802,6 @@ impl Fixture {
             .ok_or("the actual placement source is absent")?;
         let serial = command.key.wire();
         let proposed = orch_db::queries::link::NewCommand {
-            native_target: command.native_target.as_ref(),
             content_transit: command.content_transit,
             id: command.id,
             machine_id: command.machine,
@@ -2220,7 +2188,6 @@ async fn a_subscription_move_startup_keeps_the_actual_move_and_rechecks_its_raw_
     let serial = command.key.wire();
     let queued = orch_db::queries::link::NewCommand {
         content_transit: false,
-        native_target: None,
         id: command.id,
         machine_id: command.machine,
         kind: command.kind.as_str(),
@@ -2340,7 +2307,6 @@ async fn owned_sign_in_return_needs_the_genuine_forward_receipt_and_cannot_reviv
         &mut tx,
         &orch_db::queries::link::NewCommand {
             content_transit: false,
-            native_target: None,
             id: issued.id,
             machine_id: issued.machine,
             kind: issued.kind.as_str(),

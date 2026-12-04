@@ -80,113 +80,10 @@ pub struct SettingRow {
     pub updated_at: DateTime<Utc>,
 }
 
-/// A setting with no row takes its default. Keep the names present at each place,
-/// and fetch a value only when a first-screen control actually requests that key.
-#[derive(Default)]
-pub(super) struct OpeningSettings {
-    places: std::collections::BTreeMap<
-        Option<Id>,
-        std::collections::BTreeMap<String, Option<SettingRow>>,
-    >,
-}
-
 /// The rows of the system and of every node in `nodes`, for the keys in
 /// `keys` or for all keys when that is none. One statement, whatever their
 /// number.
 pub async fn rows_on_chain(
-    conn: &mut Conn,
-    nodes: &[Id],
-    keys: Option<&[String]>,
-) -> Result<Vec<SettingRow>, DbError> {
-    use super::read_facts::with_opening;
-    use std::collections::BTreeSet;
-
-    let Some(keys) = keys else {
-        return stored_rows(conn, nodes, None).await;
-    };
-    let Some((places, unseen)) = with_opening(conn, |facts| {
-        let places: BTreeSet<_> = std::iter::once(None)
-            .chain(nodes.iter().copied().map(Some))
-            .collect();
-        let unseen: Vec<_> = places
-            .iter()
-            .copied()
-            .filter(|place| !facts.settings.places.contains_key(place))
-            .collect();
-        (places, unseen)
-    }) else {
-        return stored_rows(conn, nodes, Some(keys)).await;
-    };
-    if !unseen.is_empty() {
-        let names: Vec<(Option<Id>, String)> = sqlx::query_as(
-            "SELECT node_id, key FROM settings WHERE ($1 AND node_id IS NULL) OR node_id = ANY($2)",
-        )
-        .bind(unseen.contains(&None))
-        .bind(unseen.iter().copied().flatten().collect::<Vec<_>>())
-        .fetch_all(&mut *conn)
-        .await?;
-        let _ = with_opening(conn, |facts| {
-            for place in unseen {
-                facts.settings.places.entry(place).or_default();
-            }
-            for (place, key) in names {
-                facts
-                    .settings
-                    .places
-                    .entry(place)
-                    .or_default()
-                    .insert(key, None);
-            }
-        });
-    }
-    let wanted: BTreeSet<_> = keys.iter().collect();
-    let missing = with_opening(conn, |facts| {
-        let mut missing = BTreeSet::new();
-        for place in &places {
-            for &key in &wanted {
-                if facts.settings.places[place]
-                    .get(key)
-                    .is_some_and(Option::is_none)
-                {
-                    missing.insert(key.clone());
-                }
-            }
-        }
-        missing.into_iter().collect::<Vec<_>>()
-    });
-    if let Some(missing) = missing
-        && !missing.is_empty()
-    {
-        let rows = stored_rows(conn, nodes, Some(&missing)).await?;
-        let _ = with_opening(conn, |facts| {
-            for row in rows {
-                facts
-                    .settings
-                    .places
-                    .entry(row.node_id)
-                    .or_default()
-                    .insert(row.key.clone(), Some(row));
-            }
-        });
-    }
-    if let Some(rows) = with_opening(conn, |facts| {
-        let mut rows = Vec::new();
-        for place in places {
-            for &key in &wanted {
-                if let Some(Some(row)) = facts.settings.places[&place].get(key) {
-                    rows.push(row.clone());
-                }
-            }
-        }
-        rows
-    }) {
-        Ok(rows)
-    } else {
-        stored_rows(conn, nodes, Some(keys)).await
-    }
-}
-
-async fn stored_rows(
     conn: &mut Conn,
     nodes: &[Id],
     keys: Option<&[String]>,
@@ -644,15 +541,7 @@ pub async fn thread_environment(
     conn: &mut Conn,
     thread: Id,
 ) -> Result<Option<ThreadEnvironment>, DbError> {
-    use super::read_facts::with_opening;
-    if let Some(row) = with_opening(conn, |facts| {
-        facts.thread_environments.get(&thread).cloned()
-    })
-    .flatten()
-    {
-        return Ok(row);
-    }
-    let row: Option<ThreadEnvironment> = sqlx::query_as(
+    Ok(sqlx::query_as(
         "SELECT e.id AS environment_id, e.placement, t.spec AS template_spec
            FROM threads th
            JOIN environments e ON e.id = th.environment_id
@@ -660,12 +549,8 @@ pub async fn thread_environment(
           WHERE th.node_id = $1",
     )
     .bind(thread)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let _ = with_opening(conn, |facts| {
-        facts.thread_environments.insert(thread, row.clone())
-    });
-    Ok(row)
+    .fetch_optional(conn)
+    .await?)
 }
 
 /// The same native environment defaults for a page of threads.
@@ -675,13 +560,6 @@ pub async fn thread_environments(
 ) -> Result<Vec<(Id, ThreadEnvironment)>, DbError> {
     if threads.is_empty() {
         return Ok(Vec::new());
-    }
-    if let [thread] = threads {
-        return Ok(thread_environment(conn, *thread)
-            .await?
-            .map(|environment| (*thread, environment))
-            .into_iter()
-            .collect());
     }
     let rows: Vec<(Id, Id, String, Option<Json>)> = sqlx::query_as(
         "SELECT th.node_id,e.id,e.placement,t.spec FROM threads th
@@ -736,52 +614,28 @@ pub async fn thread_model_parameters(
     thread: Id,
     model: &str,
 ) -> Result<Option<Json>, DbError> {
-    use super::read_facts::with_opening;
-    if let Some(value) = with_opening(conn, |facts| {
-        facts
-            .thread_model_parameters
-            .get(&thread)?
-            .get(model)
-            .cloned()
-    })
-    .flatten()
-    {
-        return Ok(value);
-    }
-    let row: Option<(Id, String, Json, Vec<String>, Json)> = sqlx::query_as(
-        "SELECT pm.provider_id, pm.display_name, pm.parameters, pm.groups, provider_option_layers(pm.provider_id, pm.groups)
+    let row: Option<(Json, Vec<String>, Json)> = sqlx::query_as(
+        "SELECT pm.parameters, pm.groups, provider_option_layers(pm.provider_id, pm.groups)
            FROM threads th
            JOIN provider_models pm ON pm.provider_id = th.provider_id AND pm.model_name = $2
           WHERE th.node_id = $1",
     )
     .bind(thread)
     .bind(model)
-    .fetch_optional(&mut *conn)
+    .fetch_optional(conn)
     .await?;
-    let value = row
-        .map(|(provider, display, parameters, groups, layers)| {
-            let _ = with_opening(conn, |facts| {
-                facts.selected_model_name = Some((provider, model.to_owned(), display));
-            });
-            let value = orch_provider_contract::models::composed_model_parameters(
-                &parameters,
-                &groups,
-                &layers,
-                None,
-            )
-            .map_err(|error| DbError::Other(sqlx::Error::Decode(Box::new(error))))?;
-            serde_json::to_value(value)
-                .map_err(|error| DbError::Other(sqlx::Error::Decode(Box::new(error))))
-        })
-        .transpose()?;
-    let _ = with_opening(conn, |facts| {
-        facts
-            .thread_model_parameters
-            .entry(thread)
-            .or_default()
-            .insert(model.to_owned(), value.clone())
-    });
-    Ok(value)
+    row.map(|(parameters, groups, layers)| {
+        let value = orch_provider_contract::models::composed_model_parameters(
+            &parameters,
+            &groups,
+            &layers,
+            None,
+        )
+        .map_err(|error| DbError::Other(sqlx::Error::Decode(Box::new(error))))?;
+        serde_json::to_value(value)
+            .map_err(|error| DbError::Other(sqlx::Error::Decode(Box::new(error))))
+    })
+    .transpose()
 }
 
 /// Composed defaults of the selected models for a page of threads. Shared provider/model
@@ -792,13 +646,6 @@ pub async fn thread_model_parameters_many(
 ) -> Result<Vec<(Id, Json)>, DbError> {
     if requested.is_empty() {
         return Ok(Vec::new());
-    }
-    if let [(thread, model)] = requested {
-        return Ok(thread_model_parameters(conn, *thread, model)
-            .await?
-            .map(|parameters| (*thread, parameters))
-            .into_iter()
-            .collect());
     }
     let wanted = Json::Array(
         requested

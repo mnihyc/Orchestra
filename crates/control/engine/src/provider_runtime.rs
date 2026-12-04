@@ -21,6 +21,7 @@ use crate::commands::{Outcome, Outgoing};
 use crate::engine::{Engine, lock};
 use crate::environments::Awaited;
 use crate::error::EngineError;
+use crate::ids;
 use crate::jobs::provider_provision::{self, Mode};
 use crate::preflight::Blocked;
 use crate::turns::{InputAfter, TurnEnd, error_json};
@@ -429,348 +430,6 @@ impl From<DbError> for RuntimeError {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct StopRegistration {
-    owner: Id,
-    home: Id,
-    org: Id,
-    machine: Option<Id>,
-    agent: Option<Id>,
-    harness: Option<String>,
-}
-impl StopRegistration {
-    fn of(state: &State) -> Self {
-        Self {
-            owner: state.owner_id,
-            home: state.home_id,
-            org: state.org_id,
-            machine: state.machine_id,
-            agent: state.agent_id,
-            harness: state.harness_kind.clone(),
-        }
-    }
-    fn matches(&self, state: &State) -> bool {
-        *self == Self::of(state) && state.deleted_at.is_none()
-    }
-}
-pub(crate) struct SelectedProviderUnit {
-    registration: orch_db::queries::runtime_incarnations::Registration,
-    runtime: Id,
-    host: Id,
-    control: orch_db::queries::runtime_controls::Intent,
-}
-enum ProviderStopTarget {
-    Unit(Box<SelectedProviderUnit>),
-    Directory {
-        registration: StopRegistration,
-        harnesses: Vec<(Id, Id)>,
-    },
-    Empty(StopRegistration),
-}
-/// One committed Stop decision, carrying original native operands rather than a reusable grant.
-pub struct AcceptedProviderStop {
-    provider: Id,
-    interrupt: bool,
-    by: Id,
-    target: ProviderStopTarget,
-    force: bool,
-}
-
-impl Engine {
-    pub(crate) async fn prepare_provider_stop(
-        &self,
-        conn: &mut orch_db::Conn,
-        provider: Id,
-        interrupt: bool,
-        by: Id,
-    ) -> Result<AcceptedProviderStop, RuntimeError> {
-        self.prepare_provider_stop_with(conn, provider, interrupt, by, false)
-            .await
-    }
-
-    pub(crate) async fn prepare_provider_stop_with(
-        &self,
-        conn: &mut orch_db::Conn,
-        provider: Id,
-        interrupt: bool,
-        by: Id,
-        force: bool,
-    ) -> Result<AcceptedProviderStop, RuntimeError> {
-        let state = rows::lock(conn, provider)
-            .await?
-            .filter(|row| row.deleted_at.is_none())
-            .ok_or(RuntimeError::NotFound)?;
-        if force
-            && orch_db::queries::jobs::changes::provider_hold_besides_own(conn, provider)
-                .await?
-                .is_some()
-        {
-            return Err(RuntimeError::Held(Hold::of(HoldWhy::OtherWork)));
-        }
-        if !interrupt {
-            let running = rows::busy(conn, provider).await?.turns;
-            if running > 0 {
-                return Err(RuntimeError::Busy(running));
-            }
-        }
-        let registration = StopRegistration::of(&state);
-        let directory = orch_db::queries::environment_facts::of_provider(conn, provider)
-            .await?
-            .is_some_and(|facts| facts.attaches());
-        let target = if directory {
-            let harnesses:Vec<(Id,Id)>=sqlx::query_as("SELECT DISTINCT agent_id,machine_id FROM harnesses WHERE provider_id=$1 AND machine_id=$2 AND status='online' ORDER BY agent_id,machine_id")
-                .bind(provider).bind(state.machine_id).fetch_all(&mut *conn).await.map_err(DbError::from)?;
-            ProviderStopTarget::Directory {
-                registration,
-                harnesses,
-            }
-        } else if let Some(runtime) = rows::live_runtime(conn, provider).await? {
-            if !matches!(
-                runtime.state.as_str(),
-                runtime_state::RUNNING
-                    | runtime_state::CREATING
-                    | runtime_state::STOPPING
-                    | runtime_state::STOPPED
-                    | runtime_state::FAILED
-            ) {
-                return Err(RuntimeError::Unavailable(format!(
-                    "its runtime is {}",
-                    runtime.state
-                )));
-            }
-            orch_db::queries::runtime_incarnations::current(conn, runtime.id)
-                .await?
-                .ok_or(RuntimeError::NotFound)?;
-            let pending = orch_db::queries::runtime_incarnations::stop(conn, runtime.id).await?;
-            let control = if !force
-                && let Some(pending) = pending
-                && orch_db::queries::runtime_controls::owns_current_source(conn, &pending.control)
-                    .await?
-                && pending.registration.matches(conn, &pending.control).await?
-                && (pending.forced && pending.ready
-                    || crate::commands::provider_unit::reusable(
-                        conn,
-                        self.inner.clock.as_ref(),
-                        provider,
-                        &pending,
-                    )
-                    .await?)
-            {
-                pending.control
-            } else {
-                orch_db::queries::runtime_controls::accept(conn, runtime.id, orch_types::new_id())
-                    .await?
-            };
-            if force {
-                if !orch_db::queries::runtime_incarnations::prepare_forced_stop(
-                    conn,
-                    runtime.id,
-                    &control,
-                    self.inner.clock.now(),
-                )
-                .await?
-                {
-                    return Err(RuntimeError::Unavailable(
-                        "the unit changed before its forced Stop".into(),
-                    ));
-                }
-                self.retain_forced_command(conn, provider, runtime.id, None)
-                    .await?;
-            } else if !self
-                .admit_provider_unit_stop(conn, provider, runtime.id, &control, Some(by))
-                .await?
-            {
-                return Err(RuntimeError::Unavailable(
-                    "the original provider Start is not owned by this Stop".into(),
-                ));
-            }
-            let registration =
-                match orch_db::queries::runtime_incarnations::stop(conn, runtime.id).await? {
-                    Some(stop) if stop.control == control => stop.registration,
-                    None => orch_db::queries::runtime_incarnations::Registration::capture(
-                        conn, runtime.id,
-                    )
-                    .await?
-                    .ok_or(RuntimeError::NotFound)?,
-                    _ => {
-                        return Err(RuntimeError::Unavailable(
-                            "the original Stop registration changed".into(),
-                        ));
-                    }
-                };
-            ProviderStopTarget::Unit(Box::new(SelectedProviderUnit {
-                registration,
-                runtime: runtime.id,
-                host: runtime.host_id,
-                control,
-            }))
-        } else {
-            ProviderStopTarget::Empty(registration)
-        };
-        Ok(AcceptedProviderStop {
-            provider,
-            interrupt,
-            by,
-            force,
-            target,
-        })
-    }
-
-    async fn admit_provider_unit_stop(
-        &self,
-        conn: &mut orch_db::Conn,
-        provider: Id,
-        runtime: Id,
-        control: &orch_db::queries::runtime_controls::Intent,
-        by: Option<Id>,
-    ) -> Result<bool, RuntimeError> {
-        let row = env_rows::runtime(conn, runtime)
-            .await?
-            .ok_or(RuntimeError::NotFound)?;
-        if row.state == runtime_state::CREATING && control.pending().is_empty() {
-            let open = provider_jobs::open_of_provider(conn, provider).await?;
-            return Err(RuntimeError::Held(match open.first() {
-                Some(job) => hold_of(job),
-                None => Hold::of(HoldWhy::NothingMakesIt),
-            }));
-        }
-        if matches!(
-            row.state.as_str(),
-            runtime_state::STOPPED | runtime_state::FAILED
-        ) && control.pending().is_empty()
-        {
-            orch_db::queries::runtime_controls::withdraw_previous_job(
-                conn,
-                control,
-                by,
-                self.inner.clock.now(),
-            )
-            .await?;
-            return Ok(true);
-        }
-        if !orch_db::queries::runtime_incarnations::prepare_stop(
-            conn,
-            runtime,
-            control,
-            self.inner.clock.now(),
-        )
-        .await?
-        {
-            return Ok(false);
-        }
-        let stop = orch_db::queries::runtime_incarnations::stop(conn, runtime)
-            .await?
-            .ok_or_else(|| {
-                RuntimeError::Unavailable("the original pending Stop disappeared".into())
-            })?;
-        if let Some(command) = crate::commands::provider_unit::pending(
-            conn,
-            self.inner.clock.as_ref(),
-            provider,
-            &stop,
-        )
-        .await?
-        {
-            let command = serde_json::to_value(command).map_err(EngineError::from)?;
-            if !orch_db::queries::runtime_incarnations::bind_provider_command(conn, &stop, &command)
-                .await?
-            {
-                return Err(RuntimeError::Unavailable(
-                    "the original Stop changed before its producer was retained".into(),
-                ));
-            }
-        }
-        orch_db::queries::runtime_controls::withdraw_previous_job(
-            conn,
-            control,
-            by,
-            self.inner.clock.now(),
-        )
-        .await?;
-        Ok(true)
-    }
-
-    async fn check_provider_stop_directory(
-        &self,
-        provider: Id,
-        registration: &StopRegistration,
-    ) -> Result<(), RuntimeError> {
-        let mut tx = self.inner.db.begin().await?;
-        let state = rows::lock(&mut tx, provider)
-            .await?
-            .ok_or(RuntimeError::NotFound)?;
-        if !registration.matches(&state)
-            || !orch_db::queries::environment_facts::of_provider(&mut tx, provider)
-                .await?
-                .is_some_and(|facts| facts.attaches())
-        {
-            return Err(RuntimeError::Unavailable(
-                "the original provider directory registration changed".into(),
-            ));
-        }
-        tx.commit().await.map_err(DbError::from)?;
-        Ok(())
-    }
-    /// Finish only the selected native branch; a later unit or directory cannot inherit the decision.
-    pub async fn finish_accepted_provider_stop(
-        &self,
-        accepted: AcceptedProviderStop,
-    ) -> Result<(), RuntimeError> {
-        let AcceptedProviderStop {
-            provider,
-            interrupt,
-            by,
-            force,
-            target,
-        } = accepted;
-        match target {
-            ProviderStopTarget::Unit(unit) => {
-                self.stop_provider_unit_selected(
-                    provider,
-                    unit.runtime,
-                    interrupt,
-                    StopWhy::Person(by),
-                    force,
-                    Some(&unit),
-                )
-                .await
-            }
-            ProviderStopTarget::Empty(registration) => {
-                let mut tx = self.inner.db.begin().await?;
-                let state = rows::lock(&mut tx, provider)
-                    .await?
-                    .ok_or(RuntimeError::NotFound)?;
-                if !registration.matches(&state)
-                    || rows::live_runtime(&mut tx, provider).await?.is_some()
-                {
-                    return Err(RuntimeError::Unavailable(
-                        "the provider selected by the Stop acquired another native unit".into(),
-                    ));
-                }
-                tx.commit().await.map_err(DbError::from)?;
-                Ok(())
-            }
-            ProviderStopTarget::Directory {
-                registration,
-                harnesses,
-            } => {
-                self.check_provider_stop_directory(provider, &registration)
-                    .await?;
-                self.clear_provider_turns(provider, interrupt, StopWhy::Person(by))
-                    .await?;
-                self.check_provider_stop_directory(provider, &registration)
-                    .await?;
-                for (agent, machine) in harnesses {
-                    self.stop_harness_at(provider, agent, Some(machine))
-                        .await
-                        .map_err(|error| RuntimeError::Host(error.to_string()))?;
-                }
-                Ok(())
-            }
-        }
-    }
-}
-
 /// Why a unit is being stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopWhy {
@@ -932,12 +591,6 @@ impl Engine {
                     "the environment keeping this connection is unavailable".into(),
                 ));
             }
-            if orch_db::queries::runtime_incarnations::provider_withdrawn(&mut tx, provider).await?
-            {
-                return Err(RuntimeError::Unavailable(
-                    "its original runtime is being stopped".into(),
-                ));
-            }
             if scheduled
                 && rows::live_runtime(&mut tx, provider)
                     .await?
@@ -1067,13 +720,10 @@ impl Engine {
             let live = rows::live_runtime(&mut tx, provider).await?;
             if renew
                 && live.as_ref().is_none_or(|runtime| {
-                    runtime.loss_missing
-                        || !matches!(
-                            runtime.state.as_str(),
-                            runtime_state::RUNNING
-                                | runtime_state::STOPPED
-                                | runtime_state::CREATING
-                        )
+                    !matches!(
+                        runtime.state.as_str(),
+                        runtime_state::RUNNING | runtime_state::STOPPED | runtime_state::CREATING
+                    )
                 })
             {
                 return Err(RuntimeError::Unavailable(
@@ -1096,8 +746,20 @@ impl Engine {
                     }
                 }
                 Some(runtime_state::STOPPED) => {
-                    if live.as_ref().is_some_and(|runtime| runtime.loss_missing) {
-                        tracing::info!(%provider, "the next start remakes the missing unit");
+                    // A unit the host says it does not have cannot be started: it is made again, on the
+                    // same volume.
+                    let missing = match live.as_ref() {
+                        Some(runtime) => env_rows::unit_missing(&mut tx, runtime.id).await?,
+                        None => false,
+                    };
+                    if missing && renew {
+                        return Err(RuntimeError::Unavailable(
+                            "renewal needs a manager to repair or recreate the runtime: its host does not have the unit"
+                                .to_owned(),
+                        ));
+                    }
+                    if missing {
+                        tracing::info!(%provider, runtime = ?live.as_ref().map(|runtime| runtime.id), "the stopped unit is not on its host: a start makes a new one");
                         Mode::Make
                     } else if renew {
                         Mode::Renew
@@ -1168,28 +830,20 @@ impl Engine {
             }
             (turn.id, provider)
         };
-        let (state, runtime, machine_online, withdrawn) = {
-            let mut conn = self.inner.db.begin_snapshot().await?;
+        let (state, runtime, machine_online) = {
+            let mut conn = self.inner.db.acquire().await?;
             let Some(state) = rows::state(&mut conn, provider_id).await? else {
                 return Ok(Awaited::Ready);
             };
             let runtime = rows::live_runtime(&mut conn, provider_id).await?;
-            let withdrawn =
-                orch_db::queries::runtime_incarnations::provider_withdrawn(&mut conn, provider_id)
-                    .await?;
             let online = match state.machine_id {
                 Some(machine) => machine_rows::machine_place(&mut conn, machine)
                     .await?
                     .is_some_and(|place| place.online && place.status == "active"),
                 None => false,
             };
-            (state, runtime, online, withdrawn)
+            (state, runtime, online)
         };
-        if withdrawn {
-            self.fail_turn_for_provider(thread, turn, "its original runtime is being stopped")
-                .await?;
-            return Ok(Awaited::Failed);
-        }
         if (runtime.is_none() && state.machine_id.is_some())
             || state.deleted_at.is_some()
             || state.status == "disabled"
@@ -1493,19 +1147,6 @@ impl Engine {
         why: StopWhy,
         force: bool,
     ) -> Result<(), RuntimeError> {
-        if force {
-            let StopWhy::Person(by) = why else {
-                return Err(RuntimeError::Unavailable(
-                    "only a person stops a unit by force".into(),
-                ));
-            };
-            let mut tx = self.inner.db.begin().await?;
-            let accepted = self
-                .prepare_provider_stop_with(&mut tx, provider, interrupt, by, true)
-                .await?;
-            tx.commit().await.map_err(DbError::from)?;
-            return self.finish_accepted_provider_stop(accepted).await;
-        }
         let state = {
             let mut conn = self.inner.db.acquire().await?;
             rows::state(&mut conn, provider)
@@ -1554,61 +1195,53 @@ impl Engine {
         why: StopWhy,
         force: bool,
     ) -> Result<(), RuntimeError> {
-        self.stop_provider_unit_selected(provider, runtime, interrupt, why, force, None)
-            .await
-    }
-
-    async fn stop_provider_unit_selected(
-        &self,
-        provider: Id,
-        runtime: Id,
-        interrupt: bool,
-        why: StopWhy,
-        force: bool,
-        accepted: Option<&SelectedProviderUnit>,
-    ) -> Result<(), RuntimeError> {
         let mut conn = self.inner.db.acquire().await?;
         let runtime = env_rows::runtime(&mut conn, runtime)
             .await?
             .filter(|runtime| runtime.provider_id == Some(provider))
             .ok_or(RuntimeError::NotFound)?;
-        let original_source =
-            orch_db::queries::runtime_incarnations::current(&mut conn, runtime.id)
-                .await?
-                .ok_or(RuntimeError::NotFound)?;
-        if accepted.is_some_and(|accepted| {
-            accepted.runtime != runtime.id
-                || accepted.host != runtime.host_id
-                || (accepted.control.source() != original_source
-                    && !original_source
-                        .incarnation
-                        .is_some_and(|id| accepted.control.pending().contains(&id)))
-        }) {
-            return Err(RuntimeError::Unavailable(
-                "the provider native start selected by the decision changed".into(),
-            ));
-        }
-        if runtime.state == runtime_state::RETIRED && force {
-            return Err(RuntimeError::Held(Hold::of(HoldWhy::Replaced)));
-        }
         if runtime.state == runtime_state::RETIRED {
-            return Err(RuntimeError::Unavailable("the Provider unit selected by this Stop was replaced; its kept Host action is separate".into()));
+            if force {
+                // It waits to be taken away and its record has nothing left to settle: the removal that is
+                // due tells its host, and the host manager's delete does so by force.
+                return Err(RuntimeError::Held(Hold::of(HoldWhy::Replaced)));
+            }
+            let host = host_rows::host(&mut conn, runtime.host_id)
+                .await?
+                .ok_or_else(|| RuntimeError::Host("the host is gone".to_owned()))?;
+            drop(conn);
+            let command = Outgoing::new(
+                ids::derived(
+                    "node.runtime.stop.kept",
+                    &[runtime.id.as_bytes(), orch_types::new_id().as_bytes()],
+                ),
+                host.machine_id,
+                SerialKey::Runtime(runtime.id),
+                &NodeRuntimeStop {
+                    runtime_id: runtime.id,
+                    reason: None,
+                },
+            )
+            .map_err(EngineError::from)?;
+            return match tokio::time::timeout(
+                self.inner.config.hosting.stop_wait,
+                crate::commands::run(self.inner.commands.as_ref(), command),
+            )
+            .await
+            {
+                Ok(Ok(Outcome::Succeeded(_))) => Ok(()),
+                Ok(Ok(Outcome::Failed(error))) => Err(RuntimeError::Host(format!(
+                    "{}: {}",
+                    error.code, error.detail
+                ))),
+                _ => Err(RuntimeError::Host(
+                    "the host did not acknowledge the kept unit's stop".to_owned(),
+                )),
+            };
         }
         let state = rows::state(&mut conn, provider)
             .await?
             .ok_or(RuntimeError::NotFound)?;
-        if let Some(accepted) = accepted
-            && (!accepted
-                .registration
-                .matches(&mut conn, &accepted.control)
-                .await?
-                || !orch_db::queries::runtime_controls::is_current(&mut conn, &accepted.control)
-                    .await?)
-        {
-            return Err(RuntimeError::Unavailable(
-                "the original provider registration or control changed".into(),
-            ));
-        }
         let current = rows::live_runtime(&mut conn, provider).await?;
         if current.is_none_or(|current| current.id != runtime.id) {
             // A unit that an update under way made to replace the provider's: stopping it by force ends the update.
@@ -1633,15 +1266,7 @@ impl Engine {
         drop(conn);
         tracing::info!(%provider, runtime = %runtime.id, state = %runtime.state, force, "a stop of a provider's unit was asked");
         if force {
-            return self
-                .stop_by_force(
-                    provider,
-                    &runtime,
-                    interrupt,
-                    why,
-                    accepted.map(|unit| &unit.control),
-                )
-                .await;
+            return self.stop_by_force(provider, &runtime, interrupt, why).await;
         }
         match runtime.state.as_str() {
             runtime_state::STOPPED | runtime_state::FAILED => {
@@ -1650,74 +1275,12 @@ impl Engine {
                     return Ok(());
                 }
                 let mut tx = self.inner.db.begin().await?;
-                rows::lock(&mut tx, provider)
-                    .await?
-                    .ok_or(RuntimeError::NotFound)?;
-                let current = rows::live_runtime(&mut tx, provider).await?;
-                if current
-                    .as_ref()
-                    .is_none_or(|current| current.id != runtime.id)
-                    || orch_db::queries::runtime_incarnations::current(&mut tx, runtime.id).await?
-                        != Some(original_source)
-                {
-                    return Err(RuntimeError::Unavailable("the original stopped Provider unit changed before its outcome was recorded".into()));
-                }
-                let terminal = orch_db::queries::runtime_incarnations::terminal(
-                    &mut tx,
-                    runtime.id,
-                    original_source,
-                )
-                .await?;
-                if let Some(accepted) = accepted
-                    && (!accepted
-                        .registration
-                        .matches(&mut tx, &accepted.control)
-                        .await?
-                        || !orch_db::queries::runtime_controls::is_current(
-                            &mut tx,
-                            &accepted.control,
-                        )
-                        .await?)
-                {
-                    return Err(RuntimeError::Unavailable("the original accepted Provider Stop changed before its outcome was recorded".into()));
-                }
-                let original = match accepted {
-                    Some(accepted) => accepted.control.clone(),
-                    None => {
-                        orch_db::queries::runtime_controls::accept(
-                            &mut tx,
-                            runtime.id,
-                            orch_types::new_id(),
-                        )
-                        .await?
-                    }
-                };
-                let by = match why {
-                    StopWhy::Person(by) => Some(by),
-                    StopWhy::Idle => None,
-                };
-                if !self
-                    .admit_provider_unit_stop(&mut tx, provider, runtime.id, &original, by)
-                    .await?
-                {
-                    return Err(RuntimeError::Unavailable(
-                        "the original pending unit changed before Stop admission".into(),
-                    ));
-                }
-                if !original.pending().is_empty() {
-                    tx.commit().await.map_err(DbError::from)?;
-                    return self.finish_provider_stop(provider, runtime.id).await;
-                }
-                let target = if accepted.is_some() && terminal {
-                    runtime_state::STOPPED
-                } else {
-                    runtime.state.as_str()
-                };
+                rows::lock(&mut tx, provider).await?;
                 env_rows::set_runtime_state(
                     &mut tx,
                     runtime.id,
                     &[runtime.state.as_str()],
-                    target,
+                    &runtime.state,
                     Some(why.detail()),
                     self.inner.clock.now(),
                 )
@@ -1725,7 +1288,19 @@ impl Engine {
                 tx.commit().await.map_err(DbError::from)?;
                 return Ok(());
             }
-            runtime_state::RUNNING | runtime_state::CREATING | runtime_state::STOPPING => {}
+            runtime_state::RUNNING | runtime_state::STOPPING => {}
+            // A unit that work is making or starting is stopped by ending that work, which a person has to say
+            // they want.
+            runtime_state::CREATING => {
+                let open = {
+                    let mut conn = self.inner.db.acquire().await?;
+                    provider_jobs::open_of_provider(&mut conn, provider).await?
+                };
+                return Err(RuntimeError::Held(match open.first() {
+                    Some(job) => hold_of(job),
+                    None => Hold::of(HoldWhy::NothingMakesIt),
+                }));
+            }
             other => {
                 return Err(RuntimeError::Unavailable(format!("its runtime is {other}")));
             }
@@ -1733,178 +1308,19 @@ impl Engine {
         if why == StopWhy::Idle && !self.runtime_is_idle(&state, &runtime).await? {
             return Ok(());
         }
-        let control = {
-            let mut tx = self.inner.db.begin().await?;
-            let registered = rows::lock(&mut tx, provider)
-                .await?
-                .ok_or(RuntimeError::NotFound)?;
-            let observed =
-                orch_db::queries::runtime_incarnations::current(&mut tx, runtime.id).await?;
-            let same_original = observed == Some(original_source)
-                || if let Some(accepted) = accepted {
-                    orch_db::queries::runtime_controls::owns_current_source(
-                        &mut tx,
-                        &accepted.control,
-                    )
-                    .await?
-                } else {
-                    false
-                };
-            let registration_changed = if let Some(accepted) = accepted {
-                !accepted
-                    .registration
-                    .matches(&mut tx, &accepted.control)
-                    .await?
-            } else {
-                registered.owner_id != state.owner_id
-                    || registered.home_id != state.home_id
-                    || registered.org_id != state.org_id
-                    || registered.machine_id != state.machine_id
-                    || registered.agent_id != state.agent_id
-                    || registered.harness_kind != state.harness_kind
-            };
-            if registration_changed
-                || rows::live_runtime(&mut tx, provider)
-                    .await?
-                    .is_none_or(|current| current.id != runtime.id)
-                || !same_original
-            {
-                return Err(RuntimeError::Unavailable(
-                    "the original provider registration or native start changed".into(),
-                ));
-            }
-            if !interrupt {
-                let running = rows::busy(&mut tx, provider).await?.turns;
-                if running > 0 {
-                    return Err(RuntimeError::Busy(running));
-                }
-            }
-            let pending = orch_db::queries::runtime_incarnations::stop(&mut tx, runtime.id).await?;
-            let control = if let Some(accepted) = accepted {
-                if !accepted
-                    .registration
-                    .matches(&mut tx, &accepted.control)
-                    .await?
-                    || !orch_db::queries::runtime_controls::is_current(&mut tx, &accepted.control)
-                        .await?
-                {
-                    return Err(RuntimeError::Unavailable(
-                        "a newer provider control superseded the accepted Stop".into(),
-                    ));
-                }
-                accepted.control.clone()
-            } else if let Some(pending) = pending
-                && pending.source == original_source
-                && orch_db::queries::runtime_controls::is_current(&mut tx, &pending.control).await?
-                && pending
-                    .registration
-                    .matches(&mut tx, &pending.control)
-                    .await?
-                && crate::commands::provider_unit::reusable(
-                    &mut tx,
-                    self.inner.clock.as_ref(),
-                    provider,
-                    &pending,
-                )
-                .await?
-            {
-                pending.control
-            } else {
-                orch_db::queries::runtime_controls::accept(
-                    &mut tx,
-                    runtime.id,
-                    orch_types::new_id(),
-                )
-                .await?
-            };
-            let by = match why {
-                StopWhy::Person(by) => Some(by),
-                StopWhy::Idle => None,
-            };
-            if !self
-                .admit_provider_unit_stop(&mut tx, provider, runtime.id, &control, by)
-                .await?
-            {
-                return Err(RuntimeError::Unavailable(
-                    "the original creating unit could not be stopped".into(),
-                ));
-            }
-            tx.commit().await.map_err(DbError::from)?;
-            control
-        };
         self.clear_provider_turns(provider, interrupt, why).await?;
         let began = {
             let mut tx = self.inner.db.begin().await?;
-            let registered = rows::lock(&mut tx, provider)
-                .await?
-                .ok_or(RuntimeError::NotFound)?;
-            let registration_changed = if let Some(accepted) = accepted {
-                !accepted
-                    .registration
-                    .matches(&mut tx, &accepted.control)
-                    .await?
-            } else {
-                registered.owner_id != state.owner_id
-                    || registered.home_id != state.home_id
-                    || registered.org_id != state.org_id
-                    || registered.machine_id != state.machine_id
-                    || registered.agent_id != state.agent_id
-                    || registered.harness_kind != state.harness_kind
-            };
-            if registration_changed
-                || rows::live_runtime(&mut tx, provider)
-                    .await?
-                    .is_none_or(|current| current.id != runtime.id)
-                || !orch_db::queries::runtime_controls::owns_current_source(&mut tx, &control)
-                    .await?
-            {
-                return Err(RuntimeError::Unavailable(
-                    "the original provider registration or native start changed during stop preparation".into(),
-                ));
-            }
-            let changed = orch_db::queries::runtime_incarnations::begin_stop(
+            rows::lock(&mut tx, provider).await?;
+            let changed = env_rows::set_runtime_state(
                 &mut tx,
                 runtime.id,
-                &control,
+                &[runtime_state::RUNNING, runtime_state::STOPPING],
+                runtime_state::STOPPING,
+                Some(why.detail()),
                 self.inner.clock.now(),
             )
             .await?;
-            if changed {
-                let pending = orch_db::queries::runtime_incarnations::stop(&mut tx, runtime.id)
-                    .await?
-                    .ok_or_else(|| {
-                        RuntimeError::Unavailable("the original pending Stop disappeared".into())
-                    })?;
-                if let Some(command) = crate::commands::provider_unit::pending(
-                    &mut tx,
-                    self.inner.clock.as_ref(),
-                    provider,
-                    &pending,
-                )
-                .await?
-                {
-                    let command = serde_json::to_value(command).map_err(EngineError::from)?;
-                    if !orch_db::queries::runtime_incarnations::bind_provider_command(
-                        &mut tx, &pending, &command,
-                    )
-                    .await?
-                    {
-                        return Err(RuntimeError::Unavailable(
-                            "the original pending Stop changed before its command was retained"
-                                .into(),
-                        ));
-                    }
-                }
-                env_rows::set_runtime_state(
-                    &mut tx,
-                    runtime.id,
-                    &[runtime_state::STOPPING],
-                    runtime_state::STOPPING,
-                    Some(why.detail()),
-                    self.inner.clock.now(),
-                )
-                .await?;
-            }
             tx.commit().await.map_err(DbError::from)?;
             changed
         };
@@ -1932,115 +1348,30 @@ impl Engine {
             let host = host_rows::host(&mut conn, row.host_id).await?;
             (row, host)
         };
-        if row.state != runtime_state::STOPPING {
-            return Ok(());
-        }
-        if host.is_none() {
+        let Some(host) = host else {
             return Err(RuntimeError::Host("the host is gone".to_owned()));
-        }
-        let stop = {
-            let mut conn = self.inner.db.begin().await?;
-            rows::lock(&mut conn, provider).await?;
-            let stop = orch_db::queries::runtime_incarnations::stop(&mut conn, runtime)
-                .await?
-                .ok_or_else(|| {
-                    RuntimeError::Unavailable(
-                        "the provider stop has no original native source".into(),
-                    )
-                })?;
-            if !stop.ready {
-                return Ok(());
-            }
-            if !orch_db::queries::runtime_controls::owns_current_source(&mut conn, &stop.control)
-                .await?
-                || !stop.registration.matches(&mut conn, &stop.control).await?
-            {
-                return Err(RuntimeError::Unavailable(
-                    "the original provider native start or control changed".into(),
-                ));
-            }
-            let stop =
-                if stop.producer == orch_db::queries::runtime_incarnations::StopProducer::Unbound {
-                    orch_db::queries::runtime_incarnations::retry_stop(&mut conn, &stop)
-                        .await?
-                        .unwrap_or(stop)
-                } else {
-                    stop
-                };
-            conn.commit().await.map_err(DbError::from)?;
-            stop
         };
-        let mut command =
-            if stop.producer != orch_db::queries::runtime_incarnations::StopProducer::Unbound {
-                crate::commands::provider_unit::restore(provider, &stop)?
-            } else {
-                Outgoing::new(
-                    stop.id,
-                    stop.control.machine(),
-                    SerialKey::Runtime(runtime),
-                    &NodeRuntimeStop {
-                        runtime_id: runtime,
-                        reason: None,
-                    },
-                )
-                .map_err(EngineError::from)?
-            };
-        command = command.with_native_target(crate::commands::provider_unit::target(&stop));
+        let stamp = row.updated_at.timestamp_micros().to_le_bytes();
+        let command = Outgoing::new(
+            ids::derived(
+                "node.runtime.stop",
+                &[runtime.as_bytes().as_slice(), &stamp],
+            ),
+            host.machine_id,
+            SerialKey::Runtime(runtime),
+            &NodeRuntimeStop {
+                runtime_id: runtime,
+                reason: None,
+            },
+        )
+        .map_err(EngineError::from)?;
         let id = command.id;
         tracing::info!(%provider, %runtime, host = %row.host_id, command = %id, "the host is asked to stop the unit of a provider's runtime");
-        let already_finished = stop.producer
-            != orch_db::queries::runtime_incarnations::StopProducer::Unbound
-            && self
-                .inner
-                .commands
-                .status(id)
-                .await
-                .map_err(EngineError::from)?
-                .is_some_and(|info| info.stage == crate::commands::Stage::Over);
-        if already_finished {
-            let original = self
-                .inner
-                .commands
-                .retained_command(id)
-                .await
-                .map_err(EngineError::from)?
-                .ok_or_else(|| {
-                    RuntimeError::Unavailable(
-                        "the completed Stop lost its original native command".into(),
-                    )
-                })?;
-            if original.machine != command.machine
-                || original.kind != command.kind.as_str()
-                || original.key.as_deref() != command.key.wire().as_deref()
-                || original.body != command.body
-            {
-                return Err(RuntimeError::Unavailable(
-                    "the completed command does not confirm this original Stop".into(),
-                ));
-            }
-        }
-        if !already_finished {
-            if stop.producer
-                == orch_db::queries::runtime_incarnations::StopProducer::ProviderStopRefused
-            {
-                return Ok(());
-            }
-            if let Err(error) = self.inner.commands.issue(command).await {
-                if stop.producer
-                    == orch_db::queries::runtime_incarnations::StopProducer::ProviderStop
-                {
-                    let mut refused = self.inner.db.begin().await?;
-                    rows::lock(&mut refused, provider).await?;
-                    orch_db::queries::runtime_incarnations::refuse_provider_command(
-                        &mut refused,
-                        &stop,
-                    )
-                    .await?;
-                    refused.commit().await.map_err(DbError::from)?;
-                }
-                return Err(EngineError::from(error).into());
-            }
-        }
+        self.inner
+            .commands
+            .issue(command)
+            .await
+            .map_err(EngineError::from)?;
         let waited = tokio::time::timeout(
             self.inner.config.hosting.stop_wait,
             self.inner.commands.wait(id),
@@ -2049,50 +1380,6 @@ impl Engine {
         let now = self.inner.clock.now();
         let mut tx = self.inner.db.begin().await?;
         rows::lock(&mut tx, provider).await?;
-        if let Ok(Ok(Outcome::Succeeded(result))) = &waited
-            && orch_db::queries::runtime_controls::bind_stopped(
-                &mut tx,
-                &stop.control,
-                id,
-                result,
-                Some(&stop.registration),
-            )
-            .await?
-            .is_none()
-        {
-            tx.commit().await.map_err(DbError::from)?;
-            return Err(RuntimeError::Unavailable(
-                "the canonical Stop belongs to an older original; its data was kept".into(),
-            ));
-        }
-
-        let current = env_rows::runtime(&mut tx, runtime).await?;
-        if current.is_some()
-            && (!orch_db::queries::runtime_controls::owns_current_source(&mut tx, &stop.control)
-                .await?
-                || !stop.registration.matches(&mut tx, &stop.control).await?)
-        {
-            return Err(RuntimeError::Unavailable(
-                "the old stop reply does not confirm the current provider native start or control"
-                    .into(),
-            ));
-        }
-        if current
-            .as_ref()
-            .is_none_or(|current| current.state != runtime_state::STOPPING)
-        {
-            tx.commit().await.map_err(DbError::from)?;
-            return Ok(());
-        }
-        if orch_db::queries::runtime_incarnations::stop(&mut tx, runtime)
-            .await?
-            .as_ref()
-            != Some(&stop)
-        {
-            return Err(RuntimeError::Unavailable(
-                "the old reply does not confirm the current provider stop".into(),
-            ));
-        }
         // A host that has no such unit has nothing left to stop: the unit is stopped, and the host's word
         // that it has none is written down, so that the next start makes a unit and does not start one.
         let missing = matches!(
@@ -2100,16 +1387,6 @@ impl Engine {
             Ok(Ok(Outcome::Failed(error)))
                 if error.code == orch_link_contract::commands::ErrorCode::NotFound.as_str()
         );
-        let missing = missing
-            && stop.command_row(&mut tx).await?.is_some_and(|row| {
-                row.state == "failed"
-                    && row
-                        .error
-                        .as_ref()
-                        .and_then(|value| value.get("code"))
-                        .and_then(Json::as_str)
-                        == Some(orch_link_contract::commands::ErrorCode::NotFound.as_str())
-            });
         let stopped = missing || matches!(&waited, Ok(Ok(Outcome::Succeeded(_))));
         match waited {
             _ if stopped => {
@@ -2145,23 +1422,21 @@ impl Engine {
                     &mut tx,
                     runtime,
                     &[runtime_state::STOPPING],
-                    runtime_state::STOPPING,
-                    Some(&format!(
-                        "Stop unconfirmed: {}: {}",
-                        error.code, error.detail
-                    )),
+                    runtime_state::RUNNING,
+                    None,
                     now,
                 )
                 .await?;
                 tx.commit().await.map_err(DbError::from)?;
-                tracing::warn!(%provider, %runtime, host = %row.host_id, code = %error.code, reason = %error.detail, "the host refused to stop the unit of a provider's runtime; its stop is unconfirmed");
+                tracing::warn!(%provider, %runtime, host = %row.host_id, code = %error.code, reason = %error.detail, "the host refused to stop the unit of a provider's runtime; it reads as running again");
                 Err(RuntimeError::Host(format!(
                     "{}: {}",
                     error.code, error.detail
                 )))
             }
             Ok(Ok(_)) | Ok(Err(_)) | Err(_) => {
-                // The schedule rejoins this phase, rotating only a durably expired unbound command.
+                // The host has not said: the unit stands `stopping`, dated again so that the next asking is a new
+                // command and not the one that ran out, and the schedule asks again.
                 env_rows::set_runtime_state(
                     &mut tx,
                     runtime,

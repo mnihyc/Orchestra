@@ -217,7 +217,6 @@ async fn observe(
 fn session(fixture: &Fixture<'_>, check: &NativeCheck, protocol: &str) -> SessionSpec {
     let directory = fixture.workspace.display().to_string();
     SessionSpec {
-        opening_id: orch_types::new_id(),
         opening_command: None,
         settings: SessionSettings {
             output_capture_bytes: 67_108_864,

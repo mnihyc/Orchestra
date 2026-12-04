@@ -218,7 +218,6 @@ pub const WORKSPACE_SEARCH_RESULTS: &str = "400";
 pub const WORKSPACE_ARCHIVE_RESULTS: &str = "2000";
 pub const WORKSPACE_SEARCH_SLICE_SECS: &str = "20";
 pub const WORKSPACE_GIT_DIFF_BYTES: &str = "2097152";
-pub const SOURCE_CLONE_IDLE_SECS: &str = "30";
 pub const SOURCE_REPOSITORY_URL: &str = r#""https://example.invalid/team/repository.git""#;
 pub const SOURCE_BRANCH: &str = r#""release""#;
 pub const SOURCE_SECRET_NAME: &str = r#""REPOSITORY_TOKEN""#;
@@ -296,10 +295,6 @@ pub const NOTIFY_OPERATIONS: &str = r#""always""#;
 pub const MESSAGE_BODY_MAX_CHARS: &str = "30000";
 /// A longer replay window illustrates that one day is the default, not a ceiling.
 pub const API_IDEMPOTENCY_WINDOW: &str = "48";
-/// A quieter native catalogue can stay captured for ten idle minutes.
-pub const API_DISCOVERY_CACHE_IDLE_SECONDS: &str = "600";
-/// The cache target can grow without cropping a larger native catalogue.
-pub const API_DISCOVERY_CACHE_BYTES: &str = "134217728";
 pub const API_READ_REPEATS: &str = "5";
 /// Retain a larger recently closed working set without changing open tabs.
 pub const INTERFACE_KEPT_CLOSED_TABS: &str = "20";
@@ -362,6 +357,7 @@ pub const CAPABILITY_POLICY: &str = r#"{"kvm":{"decision":"ask","approver_scope"
 pub const SHARING_ALLOW_EXTERNAL: &str = "true";
 pub const SHARING_ALLOW_COPY_OUT: &str = "true";
 pub const SHARING_ALLOW_HOLDERS: &str = "true";
+pub const SHARING_ON_LINK: &str = "true";
 pub const SHARING_EXTERNAL_MAX_MINUTES: &str = "43200";
 pub const USAGE_RATES: &str =
     r#"{"gpt-6*":{"input_per_mtok":"1","cached_input_per_mtok":"0.1","output_per_mtok":"4"}}"#;
@@ -384,10 +380,6 @@ pub const RELEASE_CHECK_DAYS: &str = "0";
 pub const CLEANUP_RELEASE_KEEP_COUNT: &str = "5";
 /// A host that needs a longer cache window can retain unused tools for two weeks.
 pub const CLEANUP_UNUSED_KEEP_DAYS: &str = "14";
-/// A longer review can be chosen without changing an already accepted copy.
-pub const MOUNT_COPY_REVIEW_SECS: &str = "3600";
-pub const MOUNT_DELETE_DATA_FATE: &str = "\"purge\"";
-pub const TUNNELS_CONTROL_TIMEOUT_MS: &str = "15000";
 /// Tolerate one delayed daily backup, then show the missing second night.
 pub const BACKUP_WARN_DAYS: &str = "2";
 pub const DOCS_ENABLED: &str = "true";
@@ -431,10 +423,6 @@ pub const RETENTION_DELETE_ARCHIVED_DAYS: &str = "0";
 /// A week of idle time keeps resumable caches small while retaining the conversation.
 pub const RETENTION_AGENT_HISTORY_IDLE_DAYS: &str = "7";
 pub const RETENTION_INBOX_DAYS: &str = "30";
-/// A week to bring back what was deleted, shorter than the shipped month.
-pub const RETENTION_DELETED_KEEP_DAYS: &str = "7";
-/// Two days give a slow paired blob copy of a backup room to finish.
-pub const RETENTION_BLOB_GRACE_HOURS: &str = "48";
 pub const REDACTION_MASK_SECRETS: &str = "true";
 pub const REDACTION_PATTERNS: &str = r#"[{"name":"Internal reference","regex":"INTERNAL-[0-9]+"}]"#;
 pub const DIAGNOSTICS_RETENTION_DAYS: &str = "14";
@@ -448,11 +436,6 @@ pub const ORGS_PERSONAL_ENABLED: &str = "false";
 pub const ORGS_PERSONAL_CLOSED: &str = "true";
 pub const ORGS_PERSONAL_FLAT: &str = "true";
 pub const ORGS_CREATED_BY: &str = r#""invited""#;
-/// A longer recent list uses the same private preference store for every kind.
-pub const UI_PICKER_RECENT_COUNT: &str = "12";
-/// Yield less often without limiting the names reachable through continuations.
-pub const SEARCH_HISTORY_CANDIDATE_BATCHES: &str = "4";
-pub const SEARCH_NAME_CANDIDATE_BATCHES: &str = "8";
 pub const NAVIGATION_ORDER: &str = r#"{"by":"changed"}"#;
 pub const INVITATIONS_FORMS: &str = r#"["link","email"]"#;
 pub const INVITATIONS_DEFAULT_MINUTES: &str = "10080";
@@ -493,15 +476,6 @@ pub const STORAGE_RELAY_TRANSFERS: &str = "true";
 
 /// A place may pin new tunnel plans to its executor primary.
 pub const GATEWAYS_TUNNEL_STRATEGY: &str = r#""executor""#;
-/// A slower entrance may need a longer durable change acknowledgement.
-pub const GATEWAYS_PRIMARY_CHANGE_TIMEOUT_SECS: &str = "90";
-/// More time can accommodate a slower edge reload or several alternate origins.
-pub const PUBLIC_ADDRESS_PREPARE_TIMEOUT_SECS: &str = "120";
-/// A slower probe pace is a choice, not a fixed bound on the operation.
-pub const PUBLIC_ADDRESS_PROBE_INTERVAL_MS: &str = "500";
-
-/// A busy local daemon may need more time to prepare the updater.
-pub const SERVER_UPDATE_PREPARE_TIMEOUT_SECS: &str = "120";
 
 pub const PROVIDERS_TRANSLATION: &str = "false";
 pub const PROVIDERS_TRANSLATION_OUTPUT_TOKENS: &str = "8192";

@@ -32,6 +32,5 @@ draw real JPEGs made there; the real server has not been tried from here.
 - `Front.tsx`: one browser in front: bar, tabs, picture, people, what a page asks.
 - `Browsers.tsx`: the list, the ways of being off, the profiles' dialogs, and the one in front.
 - `OpenDialog.tsx`: "Open a browser…" and joining.
-- `View.tsx` registers the view beside a thread and supplies the Ports entry.
-- `../timeline/tools/Orch.tsx` opens the browser or display named in a recorded tool result.
+- `View.tsx`: the view's registration beside a thread, the Ports entry and the tool row's Open.
 - `store.ts`: what other screens ask of the Browser and VNC views.

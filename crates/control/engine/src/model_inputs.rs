@@ -452,7 +452,13 @@ impl Engine {
                     return Ok(());
                 }
                 let seq = unit.stamp(thread).await?;
-                settle_in(&mut unit, id, sent, seq).await?;
+                let now = unit.now();
+                let (state, at) = match sent {
+                    Sent::Taken => ("sent", Some(now)),
+                    Sent::Refused => ("failed", None),
+                    Sent::Unknown => ("uncertain", None),
+                };
+                rows::settle(&mut *unit.conn, id, state, at, seq).await?;
                 unit.finish().await?
             };
             self.commit(tx, finished).await?;
@@ -462,23 +468,6 @@ impl Engine {
             tracing::warn!(%error, %thread, record = %id, "how the sending of what a model was given ended could not be kept");
         }
     }
-}
-
-/// Says, in the unit of the thread that holds the record (its lock taken, `seq` its stamp), how the sending of the
-/// record `id` ended.
-pub(crate) async fn settle_in(
-    unit: &mut Unit<'_>,
-    id: Id,
-    sent: Sent,
-    seq: orch_types::Seq,
-) -> Result<(), EngineError> {
-    let (state, at) = match sent {
-        Sent::Taken => ("sent", Some(unit.now())),
-        Sent::Refused => ("failed", None),
-        Sent::Unknown => ("uncertain", None),
-    };
-    rows::settle(&mut *unit.conn, id, state, at, seq).await?;
-    Ok(())
 }
 
 #[cfg(test)]

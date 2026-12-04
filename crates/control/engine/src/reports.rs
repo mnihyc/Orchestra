@@ -43,16 +43,6 @@ impl Engine {
                 }
             };
             match decoded {
-                Event::NodeServerUpdate(report) => {
-                    crate::jobs::server_update::report(
-                        &mut *unit.conn,
-                        host,
-                        machine,
-                        &report,
-                        orch_types::Time::new(at),
-                    )
-                    .await?
-                }
                 Event::NodeRuntime(report) => self.on_node_runtime(unit, host, &report).await?,
                 Event::NodeNetwork(report) => self.on_node_network(unit, host, &report).await?,
                 Event::NodeFacts(facts) => {
@@ -120,62 +110,9 @@ impl Engine {
                 return Ok(());
             };
             current
-        } else if let Some(environment) = runtime.environment_id {
-            environments::lock_environment(&mut *unit.conn, environment).await?;
-            let Some(current) = environments::runtime(&mut *unit.conn, runtime.id).await? else {
-                return Ok(());
-            };
-            current
         } else {
             runtime
         };
-        let gone = matches!(report.state.as_str(), "absent" | "stopped" | "failed");
-        if !orch_db::queries::runtime_incarnations::observe(
-            &mut *unit.conn,
-            host,
-            runtime.id,
-            report.source,
-            gone,
-        )
-        .await?
-        {
-            return Ok(());
-        }
-        let pending =
-            orch_db::queries::runtime_incarnations::stop(&mut *unit.conn, runtime.id).await?;
-        let same_source = pending.as_ref().is_some_and(|stop| {
-            stop.source == report.source
-                || report
-                    .source
-                    .incarnation
-                    .is_some_and(|id| stop.control.pending().contains(&id))
-        });
-        let original_stop = if let Some(stop) = &pending
-            && same_source
-        {
-            stop.registration
-                .matches(&mut *unit.conn, &stop.control)
-                .await?
-                && orch_db::queries::runtime_controls::is_current(&mut *unit.conn, &stop.control)
-                    .await?
-        } else {
-            false
-        };
-        if gone
-            && same_source
-            && let Some(stop) = &pending
-            && (!original_stop
-                || (stop.forced && !stop.ready)
-                || !orch_db::queries::runtime_incarnations::pending_terminal(
-                    &mut *unit.conn,
-                    &stop.control,
-                )
-                .await?)
-        {
-            // The host's physical observation is retained. Publication still belongs
-            // to the matching registration after all admitted openings are accounted for.
-            return Ok(());
-        }
         let missing_changed = sqlx::query(
             "UPDATE runtimes SET loss_missing=$2 WHERE id=$1 AND loss_missing IS DISTINCT FROM $2",
         )
@@ -191,6 +128,7 @@ impl Engine {
             let now = unit.now();
             orch_db::queries::jobs::stamp_environment(unit.conn, environment, now).await?;
         }
+        let gone = matches!(report.state.as_str(), "absent" | "stopped" | "failed");
         let detail = report
             .detail
             .clone()
@@ -229,28 +167,31 @@ impl Engine {
                 report.state.as_str(),
                 "running" | "stopped" | "absent" | "failed"
             );
-        if gone
-            && runtime.state != runtime_state::STOPPED
-            && (original_stop || (stopped_while_stopping && !in_a_job && pending.is_none()))
-        {
+        if stopped_while_stopping && !in_a_job {
+            let deliberate = runtime.state_detail.as_deref().filter(|why| {
+                orch_db::queries::resources::provider_runtime::INTENTIONAL_STOP_DETAILS
+                    .contains(why)
+            });
             let moved = environments::set_runtime_state(
                 &mut *unit.conn,
                 runtime.id,
-                &[
-                    runtime_state::RUNNING,
-                    runtime_state::CREATING,
-                    runtime_state::STOPPING,
-                    runtime_state::FAILED,
-                ],
+                &[runtime_state::STOPPING],
                 runtime_state::STOPPED,
-                runtime.state_detail.as_deref().filter(|why| {
-                    orch_db::queries::resources::provider_runtime::INTENTIONAL_STOP_DETAILS
-                        .contains(why)
-                }),
+                deliberate,
                 now,
             )
             .await?;
-            if moved && let Some(provider) = runtime.provider_id {
+            if moved {
+                tracing::info!(
+                    runtime = %runtime.id, provider = ?runtime.provider_id,
+                    environment = ?runtime.environment_id, %host, reported = %report.state,
+                    "a unit that was being stopped is stopped: its host says so ({detail})"
+                );
+            }
+            if moved
+                && runtime.kind == "provider"
+                && let Some(provider) = runtime.provider_id
+            {
                 self.provider_unit_failed(
                     &mut *unit.conn,
                     provider,
@@ -261,15 +202,13 @@ impl Engine {
                 .await?;
             }
             if moved
+                && runtime.kind == "environment"
                 && let Some(environment) = runtime.environment_id
-                && environments::live_runtime(&mut *unit.conn, environment)
-                    .await?
-                    .is_some_and(|current| current.id == runtime.id)
             {
                 environments::set_status(
                     &mut *unit.conn,
                     environment,
-                    &[status::RUNNING, status::OFFLINE, status::PROVISIONING],
+                    &[status::RUNNING, status::OFFLINE],
                     status::STOPPED,
                     None,
                     now,
@@ -284,10 +223,6 @@ impl Engine {
         if runtime.state == runtime_state::STOPPED
             && runtime.state_detail.as_deref()
                 == Some(orch_db::queries::resources::provider_runtime::STOPPED_FORCED)
-            && original_stop
-            && pending
-                .as_ref()
-                .is_some_and(|stop| stop.forced && stop.ready)
             && gone
         {
             let moved = environments::set_runtime_state(
@@ -720,7 +655,6 @@ mod load_tests {
                 body["pids"] = json!(count);
             }
             DeliveredEvent {
-                native_opening_id: None,
                 seq,
                 at: observed(seconds),
                 kind: "node.load".into(),

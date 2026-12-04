@@ -185,13 +185,23 @@ struct Standing<'p> {
 
 /// Reads what is needed to say what the caller holds on `ids` and on every
 /// node above them.
-async fn reference_standing<'p>(
+async fn stand<'p>(
     conn: &mut Conn,
     principal: &'p Principal,
     ids: &[Id],
     policy: Policy,
 ) -> ApiResult<Standing<'p>> {
-    stand_with_name_sources(conn, principal, ids, policy, false, None).await
+    stand_with_participation(conn, principal, ids, policy, true).await
+}
+
+async fn stand_with_participation<'p>(
+    conn: &mut Conn,
+    principal: &'p Principal,
+    ids: &[Id],
+    policy: Policy,
+    participation: bool,
+) -> ApiResult<Standing<'p>> {
+    stand_with_name_sources(conn, principal, ids, policy, participation, None).await
 }
 
 /// The same standing producer with an additional trusted disclosure bound on protected node names.
@@ -257,23 +267,11 @@ async fn reference_frame<'p>(
         .filter_map(|node| graph.site_of(node.id))
         .collect();
     let wanted = every_permission(&sites);
-    // Ancestors supply names and permission paths. Only the addressed nodes
-    // carry a NodeAccess value with a participation flag.
-    let participating: Vec<_> = if participation {
-        ids.iter().filter_map(|id| graph.site_of(*id)).collect()
+    let frame = if participation {
+        Frame::load(conn, principal, policy, graph, &sites, &wanted).await
     } else {
-        Vec::new()
-    };
-    let frame = Frame::load_with_participation(
-        conn,
-        principal,
-        policy,
-        graph,
-        &sites,
-        &wanted,
-        &participating,
-    )
-    .await
+        Frame::load_with_participation(conn, principal, policy, graph, &sites, &wanted, &[]).await
+    }
     .map_err(ApiError::internal)?;
     Ok((frame, sites))
 }
@@ -364,7 +362,7 @@ pub(crate) async fn reference_authority(
     id: Id,
     policy: Policy,
 ) -> ApiResult<ReferenceAuthority> {
-    let (frame, sites) = reference_frame(conn, principal, &[id], policy, false).await?;
+    let (frame, sites) = reference_frame(conn, principal, &[id], policy, true).await?;
     let site = sites
         .iter()
         .find(|site| site.id == id)
@@ -555,6 +553,16 @@ async fn extras(
             .map(|facts| (facts.node_id, facts))
             .collect();
     }
+    found.defaults = match topic_sources {
+        Some(sources) => sources.defaults.clone(),
+        None => orch_settings::resolver::get_at_nodes(
+            conn,
+            &topics,
+            orch_settings_contract::registry::keys::ENV_DEFAULT_ID,
+        )
+        .await
+        .map_err(ApiError::internal)?,
+    };
     if !projects.is_empty() {
         found.topic_counts = hierarchy::topic_counts(conn, &projects)
             .await?
@@ -566,150 +574,119 @@ async fn extras(
             .collect();
     }
     if !topics.is_empty() {
-        Box::pin(topic_extras(
-            conn,
-            &topics,
-            principal,
-            now,
-            topic_sources,
-            &mut found,
-        ))
-        .await?;
+        // Retain one existing API page of metadata while preserving the complete aggregate.
+        let batch_size =
+            usize::try_from(orch_api_contract::common::MAX_LIMIT).map_err(ApiError::internal)?;
+        let mut after = None;
+        loop {
+            let rows = orch_db::queries::source::topic_threads_page(
+                conn,
+                &topics,
+                after,
+                i64::try_from(batch_size).map_err(ApiError::internal)?,
+            )
+            .await?;
+            if rows.is_empty() {
+                break;
+            }
+            let last_page = rows.len() < batch_size;
+            after = rows.last().map(|(topic, thread, _)| (*topic, *thread));
+            let ids: Vec<Id> = rows.iter().map(|(_, thread, _)| *thread).collect();
+            let visible = orch_authz::nodes::holding(
+                conn,
+                principal,
+                &ids,
+                authorization::VIEW,
+                Act::Use,
+                Policy::default(),
+            )
+            .await
+            .map_err(ApiError::internal)?
+            .into_iter()
+            .map(|node| node.id)
+            .collect::<std::collections::HashSet<_>>();
+            let ids: Vec<Id> = ids.into_iter().filter(|id| visible.contains(id)).collect();
+            let main_ids: Vec<Id> = rows
+                .iter()
+                .filter(|(_, thread, main)| *main && visible.contains(thread))
+                .map(|(_, thread, _)| *thread)
+                .collect();
+            // All aggregate fields use the same actual native View selection as
+            // work attention and display state. Unreadable threads supply no count
+            // or activity timestamp; pages remain bounded while totals are complete.
+            for facts in hierarchy::topic_facts_for_threads(conn, &main_ids).await? {
+                match found.topics.get_mut(&facts.node_id) {
+                    Some(total) => {
+                        total.thread_count += facts.thread_count;
+                        total.running += facts.running;
+                        total.waiting_approval += facts.waiting_approval;
+                        total.blocked += facts.blocked;
+                        total.last_activity_at = total.last_activity_at.max(facts.last_activity_at);
+                    }
+                    None => {
+                        found.topics.insert(facts.node_id, facts);
+                    }
+                }
+            }
+            let counts = orch_db::queries::source::topic_attention_counts(conn, &main_ids).await?;
+            for (topic, uncommitted, unpushed, failed) in counts {
+                let count = found.work_attention.entry(topic).or_default();
+                count.uncommitted += uncommitted;
+                count.unpushed += unpushed;
+                count.failed += failed;
+            }
+            let displays = orch_engine::views::thread_displays(
+                conn,
+                &ids,
+                Some(principal.user()),
+                principal.now(),
+            )
+            .await
+            .map_err(ApiError::internal)?;
+            let priority = orch_api_contract::threads::THREAD_DISPLAY_URGENCY;
+            for (topic, thread, _) in rows {
+                if let Some(display) = displays.get(&thread)
+                    && let Some(rank) = priority.iter().position(|state| *state == display.state)
+                    && found.thread_display_states.get(&topic).is_none_or(|held| {
+                        priority
+                            .iter()
+                            .position(|state| state == held)
+                            .is_none_or(|previous| rank < previous)
+                    })
+                {
+                    found.thread_display_states.insert(topic, display.state);
+                }
+            }
+            if last_page {
+                break;
+            }
+        }
+        found.environments = match topic_sources {
+            Some(sources) => {
+                crate::routes::environments::reading::topic_summaries_from_sources(
+                    conn,
+                    principal,
+                    sources,
+                    Time::new(now),
+                )
+                .await?
+            }
+            None => {
+                crate::routes::environments::reading::topic_summaries(
+                    conn,
+                    principal,
+                    &topics,
+                    Time::new(now),
+                )
+                .await?
+            }
+        };
     }
     let nodes: Vec<Id> = details.iter().map(|detail| detail.id).collect();
     for tag in hierarchy::node_tags(conn, &nodes).await? {
         found.tags.entry(tag.tagged_id).or_default().push(tag);
     }
     Ok(found)
-}
-
-/// Read the topic settings and aggregate visible threads only for the topics on this page.
-async fn topic_extras(
-    conn: &mut Conn,
-    topics: &[Id],
-    principal: &Principal,
-    now: DateTime<Utc>,
-    topic_sources: Option<&crate::routes::environments::reading::TopicSummarySources>,
-    found: &mut Extras,
-) -> ApiResult<()> {
-    found.defaults = match topic_sources {
-        Some(sources) => sources.defaults.clone(),
-        None => orch_settings::resolver::get_at_nodes(
-            conn,
-            topics,
-            orch_settings_contract::registry::keys::ENV_DEFAULT_ID,
-        )
-        .await
-        .map_err(ApiError::internal)?,
-    };
-    // Retain one existing API page of metadata while preserving the complete aggregate.
-    let batch_size =
-        usize::try_from(orch_api_contract::common::MAX_LIMIT).map_err(ApiError::internal)?;
-    let mut after = None;
-    loop {
-        let rows = orch_db::queries::source::topic_threads_page(
-            conn,
-            topics,
-            after,
-            i64::try_from(batch_size).map_err(ApiError::internal)?,
-        )
-        .await?;
-        if rows.is_empty() {
-            break;
-        }
-        let last_page = rows.len() < batch_size;
-        after = rows.last().map(|(topic, thread, _)| (*topic, *thread));
-        let ids: Vec<Id> = rows.iter().map(|(_, thread, _)| *thread).collect();
-        let visible = orch_authz::nodes::holding(
-            conn,
-            principal,
-            &ids,
-            authorization::VIEW,
-            Act::Use,
-            Policy::default(),
-        )
-        .await
-        .map_err(ApiError::internal)?
-        .into_iter()
-        .map(|node| node.id)
-        .collect::<std::collections::HashSet<_>>();
-        let ids: Vec<Id> = ids.into_iter().filter(|id| visible.contains(id)).collect();
-        let main_ids: Vec<Id> = rows
-            .iter()
-            .filter(|(_, thread, main)| *main && visible.contains(thread))
-            .map(|(_, thread, _)| *thread)
-            .collect();
-        // All aggregate fields use the same actual native View selection as
-        // work attention and display state. Unreadable threads supply no count
-        // or activity timestamp; pages remain bounded while totals are complete.
-        for facts in hierarchy::topic_facts_for_threads(conn, &main_ids).await? {
-            match found.topics.get_mut(&facts.node_id) {
-                Some(total) => {
-                    total.thread_count += facts.thread_count;
-                    total.running += facts.running;
-                    total.waiting_approval += facts.waiting_approval;
-                    total.blocked += facts.blocked;
-                    total.last_activity_at = total.last_activity_at.max(facts.last_activity_at);
-                }
-                None => {
-                    found.topics.insert(facts.node_id, facts);
-                }
-            }
-        }
-        let counts = orch_db::queries::source::topic_attention_counts(conn, &main_ids).await?;
-        for (topic, uncommitted, unpushed, failed) in counts {
-            let count = found.work_attention.entry(topic).or_default();
-            count.uncommitted += uncommitted;
-            count.unpushed += unpushed;
-            count.failed += failed;
-        }
-        let displays = orch_engine::views::thread_displays(
-            conn,
-            &ids,
-            Some(principal.user()),
-            principal.now(),
-        )
-        .await
-        .map_err(ApiError::internal)?;
-        let priority = orch_api_contract::threads::THREAD_DISPLAY_URGENCY;
-        for (topic, thread, _) in rows {
-            if let Some(display) = displays.get(&thread)
-                && let Some(rank) = priority.iter().position(|state| *state == display.state)
-                && found.thread_display_states.get(&topic).is_none_or(|held| {
-                    priority
-                        .iter()
-                        .position(|state| state == held)
-                        .is_none_or(|previous| rank < previous)
-                })
-            {
-                found.thread_display_states.insert(topic, display.state);
-            }
-        }
-        if last_page {
-            break;
-        }
-    }
-    found.environments = match topic_sources {
-        Some(sources) => {
-            crate::routes::environments::reading::topic_summaries_from_sources(
-                conn,
-                principal,
-                sources,
-                Time::new(now),
-            )
-            .await?
-        }
-        None => {
-            crate::routes::environments::reading::topic_summaries(
-                conn,
-                principal,
-                topics,
-                Time::new(now),
-            )
-            .await?
-        }
-    };
-    Ok(())
 }
 
 /// The nodes `ids` as the caller sees them, in the order asked. A node that
@@ -744,17 +721,8 @@ async fn build_with_name_sources(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    // Organization creation also projects its new node on the request worker. Keep
-    // the permission walk and the kind-specific readers out of the outer future.
-    let standing = Box::pin(stand_with_name_sources(
-        conn,
-        principal,
-        ids,
-        policy,
-        true,
-        name_sources,
-    ))
-    .await?;
+    let standing =
+        stand_with_name_sources(conn, principal, ids, policy, true, name_sources).await?;
     let wanted: Vec<Id> = ids
         .iter()
         .copied()
@@ -766,16 +734,11 @@ async fn build_with_name_sources(
         .map(|detail| (detail.id, detail))
         .collect();
     let used: Vec<&NodeDetail> = wanted.iter().filter_map(|id| details.get(id)).collect();
-    let extras = Box::pin(extras(conn, &used, principal, now, topic_sources)).await?;
-    let nodes_with_readmes: Vec<_> = used
-        .iter()
-        .filter(|detail| detail.readme_document_id.is_some())
-        .map(|detail| detail.id)
-        .collect();
+    let extras = extras(conn, &used, principal, now, topic_sources).await?;
     let readmes = Box::pin(readmes_for(
         conn,
         principal,
-        &nodes_with_readmes,
+        &wanted,
         now,
         policy,
         readme_sources,
@@ -1278,7 +1241,7 @@ pub(crate) async fn ways_with_name_sources(
     allowed: &BTreeSet<Id>,
 ) -> ApiResult<HashMap<Id, Vec<NodeRef>>> {
     let standing =
-        stand_with_name_sources(conn, principal, ids, policy, false, Some(allowed)).await?;
+        stand_with_name_sources(conn, principal, ids, policy, true, Some(allowed)).await?;
     Ok(ids
         .iter()
         .filter_map(|id| {
@@ -1302,7 +1265,7 @@ pub(crate) async fn viewable_ways(
     ids: &[Id],
     policy: Policy,
 ) -> ApiResult<HashMap<Id, Vec<NodeRef>>> {
-    let standing = reference_standing(conn, principal, ids, policy).await?;
+    let standing = stand(conn, principal, ids, policy).await?;
     Ok(viewable_paths(&standing, ids))
 }
 
@@ -1315,7 +1278,7 @@ pub(crate) async fn viewable_ways_with_name_sources(
     allowed: &BTreeSet<Id>,
 ) -> ApiResult<HashMap<Id, Vec<NodeRef>>> {
     let standing =
-        stand_with_name_sources(conn, principal, ids, policy, false, Some(allowed)).await?;
+        stand_with_name_sources(conn, principal, ids, policy, true, Some(allowed)).await?;
     Ok(viewable_paths(&standing, ids))
 }
 
@@ -1348,7 +1311,7 @@ pub async fn ways_with_admin(
     HashMap<Id, Vec<NodeRef>>,
     HashMap<Id, orch_api_contract::access::AdminAccess>,
 )> {
-    let standing = reference_standing(conn, principal, ids, policy).await?;
+    let standing = stand(conn, principal, ids, policy).await?;
     let paths = ids
         .iter()
         .filter_map(|id| {
@@ -1383,7 +1346,7 @@ pub async fn refs(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let standing = reference_standing(conn, principal, ids, policy).await?;
+    let standing = stand_with_participation(conn, principal, ids, policy, false).await?;
     Ok(ids
         .iter()
         .filter_map(|id| standing.refs.get(id).map(|node| (*id, node.clone())))
@@ -1422,7 +1385,7 @@ pub async fn qualified_refs(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let standing = reference_standing(conn, principal, ids, policy).await?;
+    let standing = stand_with_participation(conn, principal, ids, policy, false).await?;
     Ok(ids
         .iter()
         .filter_map(|id| qualified_of(&standing, *id).map(|node| (*id, node)))
