@@ -495,6 +495,12 @@ impl StreamSender {
         }
     }
 
+    /// Lets go of the file of every stream nothing has been written to lately: a session that ended holds no
+    /// descriptor, and its stream opens one again if it writes.
+    pub fn release_idle(&mut self) -> usize {
+        self.spool.release_idle(crate::spool::IDLE_BEFORE_RELEASE)
+    }
+
     /// Whether any stream has events on the wire that the system has not
     /// acknowledged.
     #[must_use]

@@ -1,0 +1,4 @@
+test -p orch-api-core --test request_cost -- --nocapture
+test -p orch-api-core --test access
+test -p orch-api-core --test settings
+test -p orch-api-core --test threads_make
