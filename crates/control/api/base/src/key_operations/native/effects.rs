@@ -671,6 +671,8 @@ where
             let identity =
                 transaction_guard::current_http_identity(&attempt, &mut tx, HttpIdentityMode::Read)
                     .await?;
+            // What this snapshot reads again from here is read once (a snapshot cannot see two answers).
+            tx.remember_attempt();
             transaction_guard::guard_user(&identity.user)?;
             let caller = identity
                 .caller
@@ -724,6 +726,7 @@ fn refresh_initial<'a>(
         let fresh =
             transaction_guard::current_http_identity(&attempt, &mut tx, HttpIdentityMode::Read)
                 .await?;
+        tx.remember_attempt();
         transaction_guard::guard_user(&fresh.user)?;
         let restored = origin
             .restore_current(&mut tx, attempt.app.clock.as_ref())
