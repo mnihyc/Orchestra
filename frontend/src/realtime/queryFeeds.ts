@@ -42,8 +42,10 @@ export function queryFeed(key: QueryKey): Source | null {
     case 'environment': return { feed: `env:${id}`, member: 'environment' };
     case 'processes': return { feed: `env:${id}:procs` };
     case 'resources': return { feed: `env:${id}:stats` };
-    case 'environment-browsers': return { feed: `env:${id}:browsers`, merge: true };
-    case 'environment-displays': return { feed: `env:${id}:displays`, merge: true };
+    // The feed's rows are the whole list's. A searched, closed or paged reading of it keeps its own shape and is asked
+    // again by its panel on each frame: a frame written there put a list without pages under the paged view.
+    case 'environment-browsers': return key.length === 2 ? { feed: `env:${id}:browsers`, merge: true } : null;
+    case 'environment-displays': return key.length === 2 ? { feed: `env:${id}:displays`, merge: true } : null;
     case 'terminals': return { feed: `env:${id}:terminals`, member: third === 'closed' || key[3] === 'closed' ? 'closed' : 'open' };
     case 'environment-ports': return { feed: `env:${id}:ports` };
     case 'workspace-git': return { feed: typeof third === 'string' ? `${through}:git` : `env:${id}:git:`, member: 'status' };
