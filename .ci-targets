@@ -1,0 +1,4 @@
+test -p orch-adapter-codex --test approvals
+test -p orch-adapter-codex --test interface
+test -p orch-adapter-codex --test mcp
+test -p orch-adapter-codex --test provider

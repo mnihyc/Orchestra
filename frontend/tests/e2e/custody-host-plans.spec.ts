@@ -77,6 +77,13 @@ async function live(page: Page, host: Host, offline: boolean) {
   return { read: () => current, send: (next: Job) => { current = next; for (const send of publish) send(); } };
 }
 
+/** A resource page's header keeps its name, state and primary act in one row; its menu waits under Details (c6b932180c). */
+async function openHostMenu(page: Page, host: Host, locale: 'en' | 'zh-CN') {
+  const header = page.locator('header').filter({ has: page.getByRole('heading', { level: 1, name: host.name, exact: true }) });
+  await header.getByRole('button', { name: caption('@common.details', locale), exact: true }).click();
+  await header.getByRole('button', { name: caption('@resources.act.menuOf', locale).replace('{{name}}', host.name), exact: true }).click();
+}
+
 function plan(host: Host, request: HostDeletePreflightBody): HostDeletePlan {
   const fate = (id: string, fallback: HostDataFate) => request.data.find((row) => row.id === id)?.fate ?? fallback;
   return { job: null, notification: { people: 2, default_on: true }, admin_grants: [], preflight_id: PLAN, expires_at: UNTIL, name: host.name, online: true,
@@ -100,7 +107,7 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const)
       }
     });
     await page.goto(`/resources/hosts/${host.id}`); await screenReady(page, locale, theme);
-    await page.getByRole('button', { name: caption('@resources.act.menuOf', locale).replace('{{name}}', host.name), exact: true }).click();
+    await openHostMenu(page, host, locale);
     await page.getByRole('menuitem', { name: caption('@resources.act.delete', locale), exact: true }).click();
     const title = caption('@hosts.remove.title', locale).replace('{{name}}', host.name);
     const dialog = page.getByRole('dialog', { name: title, exact: true });
@@ -146,7 +153,7 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const)
       await route.fulfill({ status: 200, json: loss });
     });
     await page.goto(`/resources/hosts/${host.id}`); await screenReady(page, locale, theme);
-    await page.getByRole('button', { name: caption('@resources.act.menuOf', locale).replace('{{name}}', host.name), exact: true }).click();
+    await openHostMenu(page, host, locale);
     await page.getByRole('menuitem', { name: caption('@loss.declareMenu', locale), exact: true }).click();
     const dialog = page.getByRole('dialog', { name: caption('@loss.declareTitle', locale).replace('{{name}}', host.name), exact: true });
     const input = dialog.getByRole('textbox', { name: caption('@loss.typeName', locale).replace('{{name}}', host.name), exact: true });
