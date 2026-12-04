@@ -284,25 +284,3 @@ it('keeps device receipts out of the choices and reports the last fold in Diagno
   act(() => { client.session.setState({ userId: 'program-picker-reader' }); });
   expect(screen.queryByText(i18n.t('clientFacts.device.lastPicker'))).toBeNull();
 });
-
-it.each(['template', 'provider'] as const)('names each home of a %s picker in a plain group header, with none of the lists’ acts', async (kind) => {
- const user = userEvent.setup();
- const option = (id: string, name: string, home: NodeRef) => ({ value: id, name, preview: { label: name, content: () => null, resource: { kind, id, data: { home } } } });
- show(<ResourcePickerScope screen="picker-plain" currentHomes={[beta.id]} entries={new Map<string, ResourceGroupMeta>([
-   [`${kind}:alpha`, { home: alpha, home_path: [alpha] }], [`${kind}:beta`, { home: beta, home_path: [beta] }]])}>
-  <ResourcePicker pickerKey={kind} label="Choice" value="alpha" onValueChange={vi.fn()} options={[option('alpha', 'Alpha choice', alpha), option('beta', 'Beta choice', beta)]} />
- </ResourcePickerScope>);
- await user.click(screen.getByRole('combobox', { name: 'Choice' }));
- const popup = screen.getByRole('dialog', { name: 'Choice' });
- for (const home of [alpha, beta]) {
-  const header = popup.querySelector<HTMLElement>(`[data-resource-group="home:${home.id}"]`);
-  if (header === null) throw new Error(`${home.name ?? ''} has no group header`);
-  // The header names the home (its name still leads there) and folds its group: making a pool and the home's sharing are acts of the lists.
-  expect(header).toHaveTextContent(home.name ?? '');
-  expect(within(header).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([i18n.t('resourceGroups.collapse', { name: home.name })]);
-  expect(within(header).getByRole('link', { name: home.name ?? '' })).toHaveAttribute('href', `#${home.id}`);
-  expect(header.querySelector('[data-resource-sharing]')).toBeNull();
-  expect(within(header).queryByText(i18n.t('resourceGroups.sharingPolicy'))).toBeNull();
-  expect(within(header).queryByText(i18n.t('pools.make'))).toBeNull();
- }
-});

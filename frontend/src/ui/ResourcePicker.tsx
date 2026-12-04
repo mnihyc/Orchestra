@@ -154,7 +154,7 @@ export function ResourcePickerLookup<Value extends string>({groups,query,onQuery
       else sections.push({category:option.nativeCategory,rows:[option]});
     }
     return sections.map((section,index)=>({id:`${group.id}-${index}`,label:section.category||group.label,collapsed:folded(group.id),
-    heading:<>{index===0&&<ResourceGroupHeader picking group={group} kinds={[...new Set(group.rows.flatMap((option)=>source(option)?.kind??[]))]} collapsed={folded(group.id)} onToggle={()=>toggle(group.id)}/>}{!folded(group.id)&&section.category!==''&&<div aria-hidden className="px-2 py-1 text-xs font-medium text-text-subtle">{section.category}</div>}</>,
+    heading:<>{index===0&&<ResourceGroupHeader group={group} kinds={[...new Set(group.rows.flatMap((option)=>source(option)?.kind??[]))]} collapsed={folded(group.id)} onToggle={()=>toggle(group.id)}/>}{!folded(group.id)&&section.category!==''&&<div aria-hidden className="px-2 py-1 text-xs font-medium text-text-subtle">{section.category}</div>}</>,
     options:section.rows.map(decorate),
     }));
   });

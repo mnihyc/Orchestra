@@ -125,7 +125,7 @@ describe('the speed of a thread', () => {
     expect(screen.getByText(/as this model starts/)).toBeInTheDocument();
     // Not shown beside the options: the words are their hidden accessible description, which hover or focus shows.
     screen.queryAllByText('Fast: quicker answers, counted at twice the rate here').forEach((node) => expect(node).not.toBeVisible());
-    expect(screen.queryByText('Takes effect from the next turn.')).not.toBeInTheDocument();
+    expect(screen.getByText('Takes effect from the next turn.')).toBeInTheDocument();
     const fast = screen.getByRole('radio', { name: 'Fast' });
     expect(fast).toHaveAccessibleDescription('Fast: quicker answers, counted at twice the rate here');
     await user.hover(fast);
@@ -179,7 +179,7 @@ describe('the context of a thread', () => {
     expect(screen.getByRole('radio', { name: '272K' })).toBeInTheDocument();
     expect(screen.getByText(/as this model starts/)).toBeInTheDocument();
     expect(screen.getByText('Shortened before it reaches that size.')).toBeInTheDocument();
-    expect(screen.queryByText('Takes effect in a new session.')).not.toBeInTheDocument();
+    expect(screen.getByText('Takes effect in a new session.')).toBeInTheDocument();
   });
 
   it('names higher-rate sizes compactly and explains their cost in the option tooltip', async () => {

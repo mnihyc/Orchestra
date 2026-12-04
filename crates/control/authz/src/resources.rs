@@ -150,18 +150,6 @@ pub async fn read_into(
     absorb(conn, graph, found).await
 }
 
-pub(crate) async fn read_kind_into(
-    conn: &mut Conn,
-    graph: &mut Graph,
-    ids: &[Id],
-    kind: &str,
-) -> Result<Vec<Resource>, Error> {
-    match rows::opening_resource_facts_of_kind(conn, ids, kind).await? {
-        Some(found) => absorb(conn, graph, found).await,
-        None => read_into(conn, graph, ids).await,
-    }
-}
-
 async fn absorb(
     conn: &mut Conn,
     graph: &mut Graph,
@@ -214,7 +202,7 @@ pub fn site_of(graph: &Graph, resource: &Resource) -> Option<Site> {
 /// The resource `object`, with the nodes its home lies among and its site.
 pub async fn site(conn: &mut Conn, object: ObjectRef) -> Result<(Graph, Resource, Site), Error> {
     let mut graph = Graph::default();
-    let found = read_kind_into(conn, &mut graph, &[object.id], object.kind.as_str()).await?;
+    let found = read_into(conn, &mut graph, &[object.id]).await?;
     let resource = found
         .into_iter()
         .find(|resource| resource.object() == object)
@@ -662,29 +650,18 @@ pub async fn held(
     policy: Policy,
 ) -> Result<Vec<Held>, Error> {
     let (graph, _, site) = site(conn, object).await?;
-    held_at_site(conn, principal, graph, &site, policy).await
-}
-
-/// Held permissions at the resource site whose home supplied the policy.
-pub async fn held_at_site(
-    conn: &mut Conn,
-    principal: &Principal,
-    graph: Graph,
-    site: &Site,
-    policy: Policy,
-) -> Result<Vec<Held>, Error> {
     let permissions = every_permission([site.kind]);
     let frame = Frame::load_with_participation(
         conn,
         principal,
         policy,
         graph,
-        std::slice::from_ref(site),
+        std::slice::from_ref(&site),
         &permissions,
         &[],
     )
     .await?;
-    Ok(frame.effective(site))
+    Ok(frame.effective(&site))
 }
 
 /// What the person `principal` holds on the resource `object`.

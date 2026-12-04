@@ -18,6 +18,9 @@ function outcomeReason(build: HarnessBuild, t: TFunction): string | null {
   if (check === null || check === undefined || build.status === 'checking' || build.status === 'checked') return null;
   const error = check.error?.trim();
   if (build.status === 'untested') {
+    if (check.machine === null && error?.startsWith(`no host of ${build.os} ${build.arch} outside a personal home is online to check it on`)) {
+      return t('programVersions.checkNeedsHost', { os: t(`admin.harnesses.systems.${build.os}`), arch: build.arch });
+    }
     return error === undefined || error === '' ? t('programVersions.noCheckResult') : checkErrorWords(error, t);
   }
   const failed = check.cases.find((result) => !result.passed);

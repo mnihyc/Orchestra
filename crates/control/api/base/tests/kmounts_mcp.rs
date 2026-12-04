@@ -1311,7 +1311,6 @@ async fn removing_a_shared_mcp_server_notifies_its_affected_environment_owner_on
         let impact = world
             .app
             .call(orch_api_contract::resource_facts::ResourceImpactRead, &[])
-            .query(&serde_json::json!({"operation_notice":true}))
             .token(&c.boss.token)
             .raw_body(&json!({"object":{"kind":"mcp_server","id":made.id},"model_id":null}))
             .send()

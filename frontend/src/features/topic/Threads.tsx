@@ -3,12 +3,11 @@
  * Every thread of the topic, archived ones included, as a table: its state, when something last
  * happened in it and how many approvals wait. Native pages select names and the live tree overlays facts; the provider,
  * the model, the effort and the environment of each belong to the thread and show with the thread
- * screen. Starting a thread opens the dialog of the thread part, which makes one from the defaults of the topic. On the
- * Threads tab rows are picked (a box, Shift for a range, Ctrl or ⌘ to add one) to delete them together.
+ * screen. Starting a thread opens the dialog of the thread part, which makes one from the defaults of the topic.
  */
 import { useListChoice } from '@/lib/listState';
-import { MessageSquarePlus, MessagesSquare, Trash2 } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { MessageSquarePlus, MessagesSquare } from 'lucide-react';
+import { type ReactNode, useEffect, useMemo, useRef } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useStore } from 'zustand';
 import { client } from '@/api/client';
@@ -41,8 +40,6 @@ import { RelativeTime } from '@/ui/RelativeTime';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { ThreadStateChip } from '@/ui/ThreadState';
 import { type Column, Table } from '@/ui/Table';
-import { AllBox, type PickingClick, RowBox, SelectedBar, useRowSelection } from '@/ui/RowSelection';
-import { usePlaceTrash } from '@/features/trash/usePlaceTrash';
 
 /** The threads directly in a topic, in the order they were made, from the rows of its tree. */
 export function threadsOfTopic(rows: ReadonlyMap<string, TreeNode>, topicId: string): TreeNode[] {
@@ -121,16 +118,6 @@ function TopicThreadRows({ orgId, topicId, participating, text, compact }: Topic
     });
   }, [list.data, tree.nodes, retired]);
   const error = list.error ?? tree.error;
-  const selection = useRowSelection(compact ? [] : threads, (thread) => thread.id);
-  const trash = usePlaceTrash();
-  const [trashing, setTrashing] = useState(false);
-  const trashSelected = async () => {
-    setTrashing(true);
-    try {
-      const result = await trash(selection.selected.map((thread) => ({ id: thread.id, kind: 'thread' as const, name: thread.name, parentId: topicId, archived: thread.archived, status: null, folder: false })));
-      if (result.done.length > 0) selection.clear();
-    } finally { setTrashing(false); }
-  };
   if (list.isPending) return <SkeletonRows read={list} rows={3} />;
   if (threads.length === 0) {
     if (error !== null) return <ErrorAlert error={error} />;
@@ -140,8 +127,6 @@ function TopicThreadRows({ orgId, topicId, participating, text, compact }: Topic
   }
 
   const columns: Column<TopicRow>[] = [
-    ...(compact ? [] : [{ id: 'select', grow: false, className: 'w-px', header: <AllBox checked={selection.all} onChange={selection.toggleAll} />,
-      cell: (thread: TopicRow) => <RowBox name={thread.name} checked={selection.isTicked(thread)} onChange={(on, range) => selection.toggle(thread, on, range)} /> }]),
     {
       id: 'name',
       header: t('places.topics.name'),
@@ -182,11 +167,7 @@ function TopicThreadRows({ orgId, topicId, participating, text, compact }: Topic
   return (
     <div className="flex flex-col gap-3">
       {error !== null && <ErrorAlert error={error} />}
-      {selection.selected.length > 0 && <SelectedBar count={selection.selected.length} busy={trashing} onClear={selection.clear}>
-        <Button size="sm" variant="danger-ghost" icon={<Trash2 aria-hidden />} pending={trashing} onClick={() => void trashSelected()}>{t('trash.delete')}</Button>
-      </SelectedBar>}
-      <Table key={`${participating}:${match}`} virtual boundedIdentity label={t('places.topic.threads')} columns={columns} rows={threads} rowKey={(thread) => thread.id} rowClassName={(thread) => (thread.archived || error !== null ? 'opacity-60' : undefined)}
-        {...(compact ? {} : { onRowClick: (thread: TopicRow, event: PickingClick) => { selection.click(thread, event); } })} />
+      <Table key={`${participating}:${match}`} virtual boundedIdentity label={t('places.topic.threads')} columns={columns} rows={threads} rowKey={(thread) => thread.id} rowClassName={(thread) => (thread.archived || error !== null ? 'opacity-60' : undefined)} />
       <Pagination hasMore={list.hasNextPage} loading={list.isFetchingNextPage} error={list.isFetchNextPageError ? list.error : undefined} onMore={() => void list.fetchNextPage()} />
     </div>
   );

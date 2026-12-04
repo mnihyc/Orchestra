@@ -12,18 +12,6 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub use orch_types::{Hash, Id, Revision, Seq, Time};
 
-/// Captured origin of a nonsecret running configuration value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ConfigurationOrigin {
-    /// The compiled default, with no explicit file or environment override.
-    Compiled,
-    /// An explicit file member, even when it equals the compiled default.
-    File,
-    /// An environment override actually applied at startup.
-    Environment,
-}
-
 /// Browser HTTP and the existing public protocol paths.
 pub const BROWSER_BASE_PATH: &str = "/api/v1";
 /// Account-key business HTTP and origin-bound key continuations.
@@ -62,11 +50,6 @@ pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 /// Optional false metadata stays absent in older complete-row representations.
 pub(crate) const fn is_false(value: &bool) -> bool {
     !*value
-}
-
-/// A count that is nothing stays absent from a row that most often has nothing of it.
-pub(crate) const fn is_zero(value: &i64) -> bool {
-    *value == 0
 }
 /// Shipped default maximum piece; actual accepted limits are in the session reply.
 pub const UPLOAD_CHUNK_BYTES: usize = 16 * 1024 * 1024;
@@ -199,7 +182,7 @@ pub struct TicketCreateReceipt {
 
 /// One page of a list that can grow. The order is stated by each list and
 /// is stable.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "{T}Page")]
 pub struct Page<T> {
     /// The entries of this page.

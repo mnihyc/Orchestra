@@ -58,7 +58,6 @@ use tower::ServiceExt;
 /// case holds, with its two first boundaries behind it, and the log of events held none of them.
 #[derive(Default)]
 pub struct Boundaries {
-    compare_summary_sources: bool,
     entered: std::sync::Mutex<Vec<(&'static str, &'static str, std::time::Instant)>>,
     held: std::sync::Mutex<Option<Hold>>,
 }
@@ -81,15 +80,6 @@ impl Boundaries {
     #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::default()
-    }
-
-    /// Record both decisions when a test compares a summary's source check with a rebuilt view.
-    #[must_use]
-    pub fn with_summary_comparison() -> Arc<Self> {
-        Arc::new(Self {
-            compare_summary_sources: true,
-            ..Self::default()
-        })
     }
 
     /// Runs `hold` where the followed request reaches a place that waits for a case (a read that is about to
@@ -165,16 +155,8 @@ pub async fn hold_boundary(operation: &'static str, phase: &'static str) {
     }
 }
 
-/// Whether the test recording this request asked to compare both summary source checks.
-#[must_use]
-pub fn comparing_summary_sources() -> bool {
-    FOLLOWED
-        .try_with(|log| log.compare_summary_sources)
-        .unwrap_or(false)
-}
-
 /// Writes a native boundary entered by the request that is being followed, if one is.
-pub fn note_boundary(operation: &'static str, phase: &'static str) {
+pub(crate) fn note_boundary(operation: &'static str, phase: &'static str) {
     let _ = FOLLOWED.try_with(|log| {
         log.entered
             .lock()

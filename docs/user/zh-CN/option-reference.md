@@ -142,10 +142,6 @@ heading_id.实时文件读取: live-file-reads
 | `option:OrgGroupListQuery.q` | 分页前按组名中的词搜索。 |
 | `option:OrgGroupListQuery.limit` | 每页条目数；默认 50，可设为任意正数。 |
 | `option:OrgGroupListQuery.cursor` | 继续读取相同组织、子组织范围和搜索的结果。 |
-| `option:JobRef.clone` | 当前源仓库克隆已接收的字节数、对象数及空闲时限。 |
-| `option:CloneProgress.bytes` | 本次克隆已接收的仓库传输字节数。 |
-| `option:CloneProgress.objects` | 本次克隆中 Git 已接收的对象数。 |
-| `option:CloneProgress.idle_seconds` | 本次克隆允许连续无进展的秒数。 |
 | `option:Problem.allowed_upstreams` | 仅向当前机器管理者披露的允许上游地址。空列表表示未登记地址；省略表示不披露列表。 |
 | `option:Problem.field` | 结构化拒绝事实对应的确切请求字段；机器上游拒绝会指向相应上游地址字段。 |
 | `option:Problem.reason` | machine_upstream 表示 provider.upstreams 策略拒绝，并向机器管理者提供允许地址；harness_error 保留原生启动原因。 |
@@ -285,18 +281,20 @@ heading_id.实时文件读取: live-file-reads
 | `option:MountCopyPreflightBody.source_machine_id` | 保存此挂载位置的现有机器；服务器记录该位置的确切关联、路径或自有卷。 |
 | `option:MountCopyPreflightBody.target_machine_id` | 允许的目标机器；服务器根据其当前数据存储能力选择存储位置。 |
 | `option:MountCopyPreflightBody.into` | 目标已有数据时选择替换或新位置；两种选择均保留原有数据。 |
-| `option:MountCopyPlan.preflight_id` | 用于启动传输的已保存复制计划。 |
+| `option:MountCopyPlan.preflight_id` | 当前用户保存的复制计划；确认复制及查看可见通知对象均使用此标识。 |
 | `option:MountCopyPlan.expires_at` | 计划的到期时间；实际数据来源发生变化时须提前重新查看计划。 |
 | `option:MountCopyPlan.mount` | 当前可读、即将复制的挂载。 |
 | `option:MountCopyPlan.source` | 读取数据的原始机器，仅在可读时显示。 |
 | `option:MountCopyPlan.target` | 可读的目标机器。 |
 | `option:MountCopyPlan.copy` | 共用的复制计划，包含测量结果、目标数据及其保留方式；未完成的统计显示为未知。 |
 | `option:MountCopyPlan.blockers` | 当前阻止确认的原因；查看受阻计划不会更改数据。 |
+| `option:MountCopyPlan.notification` | 共用的通知选择，以及去重后的受影响人数。 |
 | `option:MountCopyPlanReceipt.projection` | 已保存计划的受限回执，不包含现有资源内容。 |
 | `option:MountCopyPlanReceipt.mount_id` | 本次请求指定的挂载。 |
 | `option:MountCopyPlanReceipt.preflight_id` | 已保存计划的标识，不包含测量数据或私有位置详情。 |
 | `option:MountCopyPlanReceipt.expires_at` | 确认此计划的截止时间。 |
 | `option:MountCopyCreateBody.preflight_id` | 需要确认的当前计划；重复确认会返回同一个持久任务。 |
+| `option:MountCopyCreateBody.notify` | 显式通知选择；省略时使用计划中的默认值，每次操作对每位接收者只生成一条汇总通知。 |
 | `option:AdapterEvent.native_opening_id` | 输出进入队列前，从获准的 SessionSpec 取得产生报告的物理打开标识；空值仅用于未绑定的历史记录，不能控制活动会话。 |
 | `option:ModelRequestReport.native_opening_id` | 实际观察到该请求的物理打开标识；送达和重放均保留此标识，实测用量仍属于原来的逻辑轮次。 |
 | `option:Ev.native_opening_id` | 随持久会话事件保存的原始产生方；较早的报告保留其事实，但不能控制后继会话。 |
@@ -361,6 +359,7 @@ heading_id.实时文件读取: live-file-reads
 | `option:CleanupStart.confirmation_name` | 选中销毁由 Orch 管理的数据时须输入准确的挂载或计划名称；保留数据无需输入名称。 |
 | `option:CleanupStart.notify` | 对整次操作明确选择是否通知，再按接收人的偏好筛选，每人最多一条分组通知。 |
 | `option:CleanupItem.record.blocker` | 数据去向不可用的真实原因；not_permitted 表示缺少数据管理权限。仍可删除挂载定义并保留数据。 |
+| `option:MountUpdateBody.notify` | 对启用状态变更明确选择是否通知，同一请求须包含 enabled。省略或 false 均不通知；true 仅为已提交的实际变更通知当前受影响者。再次保存相同启用状态不会重复通知。 |
 | `option:NotificationOperation.kind` | mount_delete 表示一次已确认的挂载删除，清理结束时更新原有分组通知。mount_enable 和 mount_disable 表示已提交的启用状态变更，每位受影响者至多一条，操作者本人不收到通知。 |
 | `option:ServerUpdateStart.release` | 系统管理员选择的当前已验证语义版本，不接受路径、命令、网址或参数列表。 |
 | `option:ServerUpdateView.installed_version` | 当前回答读取请求的 API 版本，更新或回滚后也反映实际运行版本。 |
@@ -727,11 +726,10 @@ heading_id.实时文件读取: live-file-reads
 | `option:RawFrame.text` | 适配器声明的语义文本流、片段 JSON 指针和原生结束标记。其参数为私有数据；遮蔽会在普通诊断存储前拼接片段。 |
 | `option:RawFrame.text_complete` | 适配器确认帧中的其余文本均为完整文本。启用原生遮蔽时，连续性未知的文本将被隐藏。 |
 | `option:ResourceNotificationQuery.notify` | 仅为此次删除通知已复核的受影响人员；省略或 false 时不通知，个人渠道仍单独选择。 |
-| `option:ResourceNotificationQuery.notification_review` | 仅向已查看的接收者发送通知。预览失效或接收者发生变化时，操作仍会执行而不发送通知。 |
+| `option:ResourceNotificationQuery.notification_review` | 当前影响预览中绑定给操作者的受众；选择通知时必填，人员变化后需重新复核。 |
 | `option:ResourceStopQuery.note` | 可选的单行备注，显示给因停用提供方而等待的线程。 |
 | `option:ResourceStopQuery.notify` | 仅为此次停用提供方通知已复核的受影响人员；省略或 false 时不通知。 |
-| `option:ResourceStopQuery.notification_review` | 仅向已查看的接收者发送通知。预览失效或接收者发生变化时，操作仍会执行而不发送通知。 |
-| `option:ResourceImpactQuery.operation_notice` | 在停止或移除工作时列出可选的通知接收者。 |
+| `option:ResourceStopQuery.notification_review` | 当前影响预览中绑定给操作者的受众；选择通知时必填。 |
 | `option:ResourceImpactQuery.skill_publication` | 发布技能时，只统计当前已交付且有效选择为跟随最新版的线程上下文，同时遵循个人选择及上层锁定。固定版本即使恰好是当前最新版也不计入。省略或 false 时，按资源整体变更统计全部当前交付；此选项仅用于技能。 |
 | `option:CreateThread.workspace_edits` | 保存在启动计划中的文件编辑；打开编辑器不会创建工作区。创建时在来源准备及环境初始化完成后、智能体收到第一条输入前应用。冲突会保留两份文本并暂停启动。写入成功后消费此计划，后续轮次读取真实共享文件。 |
 | `option:WorkspaceFileEdit.path` | 相对于所选线程目录的文件路径，不可重复、为绝对路径或越过父目录。共享说明编辑器使用 AGENTS.md。 |
@@ -794,78 +792,6 @@ heading_id.实时文件读取: live-file-reads
 | `option:InterfaceDefaults.kept_closed_tabs` | 额外保留的最近关闭视图数量。打开的视图始终保留。 |
 | `option:InterfaceDefaults.progress_delay_ms` | 读取开始到显示加载图标之间的毫秒数。 |
 | `option:InterfaceDefaults.catch_up_above_items` | 安装级自动近况摘要卡片阈值。缺失时保持尚未报告，不算作零；用户保存的界面选择会覆盖此值。 |
-| `option:InterfaceDefaults.catch_up_above_items_source` | 同一近况摘要条目数的全站或内置来源。未捕获来源时保持尚未报告。 |
-| `option:ThreadBinding.session_skills` | 实际已接收会话的小型状态；未捕获判定时缺省，不包含技能内容。 |
-| `option:SessionSkillsSummary.session_revision` | 隔离详情分页的已接收会话开启标识。 |
-| `option:SessionSkillsSummary.segment_id` | 拥有此已接收会话的片段。 |
-| `option:SessionSkillsSummary.applied_at` | 实际接收并应用的时间，不是后续资源修改时间。 |
-| `option:SessionSkillsSummary.supported` | 已接收的程序是否支持技能；不支持与尚未报告不同。 |
-| `option:SessionSkillsSummary.selected` | 实际提供给此会话的技能数。 |
-| `option:SessionSkillsSummary.skipped` | 当时选择判定中跳过的候选数。 |
-| `option:SessionSkillRef.id` | 当前可读取的技能标识。 |
-| `option:SessionSkillRef.name` | 当前按权限投影的资源名称，不使用留存的私密名称兜底。 |
-| `option:SessionSkillVersion.id` | 精确的已接收版本标识，仅在当前可读取该技能时提供。 |
-| `option:SessionSkillVersion.number` | 为已接收版本捕获的版本号，不使用当前资源的最新版本。 |
-| `option:SessionSkillSource.kind` | 已记录的来源类别：位置或个人。 |
-| `option:SessionSkillSource.setting` | 当前安全的位置及来源投影；不可读取的来源保持未共享。 |
-| `option:SessionSkillDecision.kind` | 已记录的判定类别：已选或跳过。 |
-| `option:SessionSkillDecision.version` | 已接收的版本引用；当前不可读取技能时隐藏。 |
-| `option:SessionSkillDecision.reason` | 候选被跳过时捕获的类型化原因。 |
-| `option:SessionSkillEntry.skill` | 当前可读取的标识；不可读取时为空，不以私密标识或名称兜底。 |
-| `option:SessionSkillEntry.contributor` | 判定时实际核验使用权的提供者当前安全引用。 |
-| `option:SessionSkillEntry.source` | 按当前来源名称权限展示的已记录个人或位置选择。 |
-| `option:SessionSkillEntry.decision` | 实际已选或跳过的判定，不受后续编辑影响。 |
-| `option:ThreadSessionSkills.projection` | 此回答精确的所选继续版本读取范围。 |
-| `option:ThreadSessionSkills.summary` | 实际已接收会话的小型状态。 |
-| `option:ThreadSessionSkills.entries` | 仅包含已授权引用的一页；用其游标读取后续所有条目。 |
-| `option:ThreadSessionSkills.next_session_changed` | 当前仅元数据的提议是否不同于此活动会话；未报告或不适用时为空。 |
-| `option:ThreadSessionSkills.observed_at` | 此当前提议和投影的实际观察时间。 |
-| `option:ThreadSessionSkillsQuery.continuation_id` | 明确的会话读取选择；省略时跟随活动执行。 |
-| `option:ThreadSessionSkillsQuery.projection_revision` | 后续分页的读取投影隔离版本。 |
-| `option:ThreadSessionSkillsQuery.inspect_deleted` | 对留存的已删除内容使用现有当前恢复权限。 |
-| `option:ThreadSessionSkillsQuery.segment_id` | 拥有已捕获结果的精确片段。 |
-| `option:ThreadSessionSkillsQuery.session_revision` | 不可变的已接收开启标识，不自动查询最新值。 |
-| `option:ThreadSessionSkillsQuery.cursor` | 与同一不可变会话及位置关联的后续游标。 |
-| `option:ThreadSessionSkillsQuery.limit` | 请求的正数分页条目数；省略时使用普通列表默认值，不另加产品上限。 |
-| `option:SessionSkillEntryPage.items` | 此不可变分页中当前安全的判定条目。 |
-| `option:SessionSkillEntryPage.next_cursor` | 原生后续游标，仅在提供完所有判定后为空。 |
-| `option:ThreadSkill.contributor` | 原生使用权核验的提供者；公开投影另行按权限隐藏或展示安全引用。 |
-| `option:SkippedSkill.contributor` | 与已记录跳过结果关联的原生提供者。 |
-| `state:SessionSkillSource.place` | 选择来自已记录的位置行。 |
-| `state:SessionSkillSource.personal` | 选择来自发起者的个人技能。 |
-| `state:SessionSkillDecision.selected` | 该版本实际提供给已接收的会话。 |
-| `state:SessionSkillDecision.skipped` | 选择判定因已捕获原因而跳过此候选。 |
-| `state:SkillSkip.missing` | 未找到。 |
-| `state:SkillSkip.disabled` | 已关闭。 |
-| `state:SkillSkip.deleted` | 已删除。 |
-| `state:SkillSkip.no_version` | 尚无版本。 |
-| `state:SkillSkip.version_not_found` | 版本不可用。 |
-| `state:SkillSkip.not_usable` | 判定时提供者缺少当前使用权。 |
-| `state:SkillSkip.name_taken` | 另一项已选技能使用此名称；仅在可读取时展示胜出技能。 |
-| `option:SystemInfo.effective_configuration` | 实际报告进程已捕获的安全运行值。缺少数据表示尚未报告，不推定为内置默认值。 |
-| `option:EffectiveConfiguration.service` | 这些值实际应用于哪个进程，不推测其他服务的环境。 |
-| `option:EffectiveConfiguration.process_revision` | 本次启动观察的不透明标识，用于隔离读取，不显示为设置值。 |
-| `option:EffectiveConfiguration.measured_at` | 实际捕获配置的时间，不受后续文件编辑影响。 |
-| `option:EffectiveConfiguration.values` | 已授权的安全白名单分页行；当前 API 进程仅报告自身已应用的数据库期限。 |
-| `option:EffectiveConfigurationValue.public_key` | 明确安全白名单中的名称，界面使用公开标签，不展示加载器原始数据。 |
-| `option:EffectiveConfigurationValue.typed_value` | 有限期限或明确关闭的期限；缺少数据不等于无限期。 |
-| `option:EffectiveConfigurationValue.origin` | 已捕获的内置、文件或实际环境覆盖来源；未知来源保持尚未报告。 |
-| `option:EffectiveConfigurationValue.application` | 后续更改需要重启进程，还是由该使用方在运行中应用。 |
-| `option:EffectiveConfigurationValuePage.items` | 当前授权分页中的安全运行值行。 |
-| `option:EffectiveConfigurationValuePage.next_cursor` | 原生后续游标；已经包含全部报告行时为空。 |
-| `option:ConfigurationValue.kind` | 已捕获的有限期限或明确关闭的期限；缺少配置数据表示尚未报告。 |
-| `option:ConfigurationValue.milliseconds` | 精确的无符号十进制毫秒文本，保留原生范围，不经浏览器数值取整。 |
-| `state:ConfigurationValue.finite` | 已捕获的有限期限，包含精确毫秒值。 |
-| `state:ConfigurationValue.indefinite` | 启动时明确关闭了此期限。 |
-| `state:ConfigurationOrigin.compiled` | 使用内置默认值，没有明确的文件或环境覆盖。 |
-| `state:ConfigurationOrigin.file` | 文件明确提供了此成员，即使其值等于内置默认值。 |
-| `state:ConfigurationOrigin.environment` | 加载器实际应用了环境覆盖。 |
-| `state:ConfigurationApplication.restart` | 使用方在启动时建立，更改后须重启该进程。 |
-| `state:ConfigurationApplication.live` | 实际使用方在运行中应用更改。 |
-| `state:ConfigurationKey.database.acquire_timeout_ms` | 安全公开的期限键，仅提供报告进程实际应用的值。 |
-| `state:ConfigurationKey.database.request_statement_timeout_ms` | 安全公开的期限键，仅提供报告进程实际应用的值。 |
-| `state:ConfigurationKey.database.background_statement_timeout_ms` | 安全公开的期限键，仅提供报告进程实际应用的值。 |
-| `state:ConfigurationKey.database.idle_transaction_timeout_ms` | 安全公开的期限键，仅提供报告进程实际应用的值。 |
 | `option:InterfaceDefaults.read_freshness_ms` | 目录、搜索、报表与状态读取的新鲜时间，单位为毫秒。 |
 | `option:PersonalState.interface` | 当前登录者的阅读偏好。未给出的字段使用安装默认值；修改偏好会保留其他字段。显示标签页不会修改偏好。 |
 | `option:PersonalState.interface.kept_closed_tabs` | 该用户保留的已关闭视图、显示状态及重新打开记录的数量。零仅保留最近一项的重新打开位置。 |
@@ -928,11 +854,6 @@ heading_id.实时文件读取: live-file-reads
 | `option:SearchListQuery.source_details` | 仅读取此流式查询的回执游标中已记录的索引事实；不重新搜索，也不请求模型。读取时重新检查当前搜索权限和可共享名称。 |
 | `option:SearchListQuery.source_offset` | 继续读取同一查询已记录的索引来源。使用返回的下一偏移；原生序号的间隔不代表省略了来源。 |
 | `option:SearchListQuery.source_filter` | 分页前，按当前共享的范围名称或已记录的模型名称筛选索引来源。不搜索未共享的名称或标识符。 |
-| `option:MeLandingQuery.thread` | 此设备记住的线程。省略时，登录后的首页使用个人界面状态中保存的会话。 |
-| `option:MeLandingReply.shell` | 通过常规权限检查读取的个人工作台数据。 |
-| `option:MeLandingReply.thread_id` | 要打开的会话；保存的位置是其他类型的页面时为 null。 |
-| `option:MeLandingReply.thread` | 有权查看的会话首屏或该会话返回的错误；没有选定会话时略过此项。 |
-| `option:AuthSessionOpenQuery.read` | 正在打开的页面的一项原生读取，写作 /api/v1 之下的路径和查询，每项读取给出一次。POST /auth/session/open 恢复浏览器会话，先返回一行会话 JSON，再在每项读取就绪时各返回一行，内容是该读取本身的结果或拒绝原因。没有会话 Cookie 的浏览器只收到 `{"session":null}`。 |
 | `option:AuthThreadOpening.session` | 打开线程地址时，POST /auth/session/thread/{id} 恢复浏览器会话。没有会话 Cookie 时返回 null。 |
 | `option:AuthThreadOpening.opening` | 已登录读者获得的线程首屏数据。无法读取该线程时，此字段返回相应错误。 |
 | `option:ThreadOpeningGetQuery.limit` | 此次首屏读取的正数条目数，覆盖解析后的 threads.opening_items 默认值。较早条目仍可通过历史游标继续读取。 |
@@ -1107,7 +1028,6 @@ heading_id.实时文件读取: live-file-reads
 | `option:SettingParameterFormBody.provider_kind` | 所选提供方类型 api 或 subscription，用于评估声明的参数适用条件。 |
 | `option:SettingParameterFormBody.scope` | 可选的 org、project、topic 或 thread 范围；表单只包含可在该范围设置的参数。 |
 | `option:SettingParameterFormBody.harness_version` | 已知时填写所选程序报告的版本，用于评估依赖版本的参数条件。 |
-| `option:Problem.ceiling` | 设置写入被拒绝时，返回判定当时可读取的继承上限及其来源（SettingInheritance）。按操作限定的密钥只收到字段拒绝原因。 |
 | `option:ResolvedSetting.inherited` | 在省略此位置自身贡献后生效的值及其来源；读取者具有位置上下文时提供。保存的选择仍然是自身贡献。 |
 | `option:SettingInheritance.value` | 继承选项给出的值；null 表示没有任何范围提供该值。它由相同的原生合并和默认规则计算。 |
 | `option:SettingInheritance.source` | 提供继承值的位置或声明的默认来源；隐藏名称仍遵守现有隐私边界。 |

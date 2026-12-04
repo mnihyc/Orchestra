@@ -254,25 +254,3 @@ it.each(['en', 'zh-CN'] as const)('names the new resource before its other setup
   const name = await screen.findByRole('textbox', { name: i18n.t('environments.make.name') });
   expect(screen.getByRole('dialog').querySelector('input:not([type="hidden"]),textarea,[role="combobox"],select')).toBe(name);
 });
-
-for (const locale of ['en', 'zh-CN'] as const) it(`says that no host is shared and who can make it, in the field and in the refusal (${locale})`, async () => {
-  await setLocale(locale); server.withoutHosts.mockReturnValue(true);
-  // The server's answer when its creator may use no host: nothing is listed to look at.
-  server.create.mockRejectedValue(new ApiError({ type: 'orch:error:plan.blocked', code: 'plan.blocked', status: 409, title: 'The plan cannot be carried out',
-    detail: 'This plan cannot be carried out as it stands. Look at what blocks it.', request_id: 'no-host', reason: 'no_host', host_blockers: [] }, null));
-  const user = userEvent.setup();
-  show(<MakeEnvironmentDialog home={{ id: 'beta', name: 'Beta' }} onClose={server.close} />);
-  const shared = i18n.t('environments.make.noHostShared');
-  // Before anything is sent, under Host: no host is shared, hosts are their owners', and the two ways on.
-  expect(await screen.findByText(shared)).toBeVisible();
-  expect(screen.queryByText(i18n.t('environments.make.noHost'))).toBeNull();
-  await user.click(screen.getByRole('button', { name: i18n.t('environments.make.submit') }));
-  await waitFor(() => expect(server.create).toHaveBeenCalledTimes(1));
-  // The refusal says the same in the dialog, instead of asking the person to look at blockers that are not there.
-  const refusal = await screen.findByRole('alert');
-  expect(refusal).toHaveTextContent(shared);
-  expect(refusal).not.toHaveTextContent(i18n.t('errors.plan.blocked'));
-  // Said once: the refusal takes the words the field held.
-  expect(screen.getAllByText(shared)).toHaveLength(1);
-  expect(server.close).not.toHaveBeenCalled();
-});

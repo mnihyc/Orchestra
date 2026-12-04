@@ -22,10 +22,10 @@ import { ResourceHeaderExpanded } from '@/features/resources/headerContext';
 import { compactControls } from '@/ui/FilterBar';
 
 /** The scrolling column of a screen. It is as wide as reading is comfortable, and keeps a margin on a small screen. */
-export function Page({ children, className, wide = false }: { children: ReactNode; className?: string; wide?: boolean }) {
+export function Page({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <ScrollArea className="h-full">
-      <div className={cx('mx-auto flex w-full min-w-0 flex-col gap-6 p-(--page-padding)', !wide && 'max-w-(--container-page)', className)}>{children}</div>
+      <div className={cx('mx-auto flex w-full max-w-(--container-page) flex-col gap-6 p-(--page-padding)', className)}>{children}</div>
     </ScrollArea>
   );
 }
@@ -114,23 +114,17 @@ function CompactResourceHeader({ title, headingId, back, mark, privateMark, stat
   const [expanded, setExpanded] = useState(false);
   const body = useId();
   return <header className="flex min-w-0 flex-col gap-2">
-    {/* The name has the room first: its state, its acts and Details stand beside it while they fit, and move under it as
-        a row of their own when they do not, before the name is cut. A name longer than the whole row is cut at its end. */}
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-      <div className="flex min-w-0 max-w-full items-center gap-2">
-        {back}
-        {mark !== undefined && <span className="hidden shrink-0 md:inline-flex">{mark}</span>}
-        <h1 id={headingId} className="min-w-0 truncate text-lg font-semibold text-text">{title}</h1>
-        {privateMark}
-      </div>
-      <div data-header-trail className="ms-auto flex min-w-0 max-w-full items-center gap-2">
-        {state !== undefined && <span className="min-w-0 truncate text-sm text-text-muted">{state}</span>}
-        {!expanded && <div data-page-actions className={cx('flex min-w-0 items-center', compactControls)}>
-          <ResourceHeaderExpanded value={false}>{actions}</ResourceHeaderExpanded>
-        </div>}
-        <IconButton size="sm" label={t('common.details')} icon={<ChevronDown aria-hidden className={expanded ? 'rotate-180' : undefined} />}
-          aria-expanded={expanded} aria-controls={body} onClick={() => setExpanded(!expanded)} />
-      </div>
+    <div className="flex min-w-0 items-center gap-2">
+      {back}
+      {mark !== undefined && <span className="hidden shrink-0 md:inline-flex">{mark}</span>}
+      <h1 id={headingId} className="min-w-0 flex-1 truncate text-lg font-semibold text-text">{title}</h1>
+      {privateMark}
+      {state !== undefined && <span className="min-w-0 max-w-1/3 truncate text-sm text-text-muted">{state}</span>}
+      {!expanded && <div data-page-actions className={cx('flex min-w-0 max-w-1/3 items-center', compactControls)}>
+        <ResourceHeaderExpanded value={false}>{actions}</ResourceHeaderExpanded>
+      </div>}
+      <IconButton size="sm" label={t('common.details')} icon={<ChevronDown aria-hidden className={expanded ? 'rotate-180' : undefined} />}
+        aria-expanded={expanded} aria-controls={body} onClick={() => setExpanded(!expanded)} />
     </div>
     <div id={body} hidden={!expanded}>
       {expanded && <div className="flex min-w-0 flex-col items-start gap-2 text-sm text-text-muted">

@@ -162,14 +162,6 @@ words! {
         Any = "any",
         /// The strictest declared choice; the schema lists strictest last.
         Stricter = "stricter",
-        /// Objects merged member by member, each member keeping the
-        /// strictest value a scope gives it: off for a switch, the later of
-        /// the declared choices (strictest last), and field by field for an
-        /// object of such fields. In rules whose choices include `require`,
-        /// `*` stands for every member a scope does not name, and a scope
-        /// that requires members leaves out the others. Unset means no
-        /// restriction.
-        MapStricter = "map_stricter",
     }
 }
 
@@ -181,13 +173,7 @@ impl Merge {
     pub const fn honours_locks(self) -> bool {
         !matches!(
             self,
-            Self::Intersect
-                | Self::Min
-                | Self::Max
-                | Self::All
-                | Self::Any
-                | Self::Stricter
-                | Self::MapStricter
+            Self::Intersect | Self::Min | Self::Max | Self::All | Self::Any | Self::Stricter
         )
     }
 }
@@ -878,9 +864,8 @@ pub enum Writer {
     /// Whoever holds this permission on the node the value is written at.
     OnTheNode(Permission),
     /// Whoever manages the environment the thread runs in: the key is about
-    /// where in the environment the thread runs, which is the environment's to
-    /// decide. For a thread that is in no environment it is whoever manages the
-    /// thread.
+    /// where the thread runs, which is the environment's to decide. For a
+    /// thread that is in no environment it is whoever manages the thread.
     OnTheThreadsEnvironment,
     /// Whoever manages the environment whose own value it is.
     OnTheEnvironment,
@@ -993,15 +978,12 @@ impl SettingDef {
         self.scopes.contains(&scope)
     }
 
-    /// Whether the key is about where a thread runs: where in its environment
-    /// its agent starts. At thread scope such a key is the environment's to
-    /// decide. How far the agent's commands are confined is not such a key: it
-    /// is chosen with the thread's other parameters, as at the places above,
-    /// and every turn is held to the widest the environment allows (its
-    /// machine's policy and its template), which stays the environment's.
+    /// Whether the key is about where a thread runs: where its agent starts,
+    /// and how far its commands are confined. At thread scope such a key is
+    /// the environment's to decide.
     #[must_use]
     pub fn is_about_where_a_thread_runs(&self) -> bool {
-        self.key == keys::THREAD_CWD
+        self.key == keys::THREAD_CWD || self.key == keys::SANDBOX_MODE
     }
 
     /// Who may write the key at `scope`; nothing where it cannot be set
@@ -1565,9 +1547,8 @@ const fn optional(name: &'static str, schema: Schema) -> Member {
     }
 }
 
-/// What a place's policy says of one runtime: environments may be made under it, must be (with the others it
-/// requires), or may not be; strictest last, as a place below may only make it stricter.
-const RUNTIME_RULE: Schema = choice(&["allow", "require", "forbid"]);
+/// What a place's policy says of one runtime: environments may be made under it, may not, or must be.
+const RUNTIME_RULE: Schema = choice(&["allow", "forbid", "require"]);
 const BOOL: Schema = Schema::Bool;
 const TEXT: Schema = Schema::Text {
     max_chars: None,
@@ -2320,7 +2301,7 @@ registry! {
         "Effort", "The reasoning effort asked of the model, one of those the model lists.";
     AGENT_PARAMS = "agent.params", Agent, Parameter, ORG_TO_THREAD, Map, EMPTY_MAP, map(&ANY),
         "Agent parameters", "Values for the parameters that the agent's adapter declares, by parameter.";
-    AGENT_FEATURES = "agent.features", Agent, Policy, SYSTEM_TO_TOPIC, MapStricter, EMPTY_MAP, map(&BOOL),
+    AGENT_FEATURES = "agent.features", Agent, Policy, SYSTEM_TO_TOPIC, Map, EMPTY_MAP, map(&BOOL),
         "Agent features", "Which optional features of agents are switched on, by feature.";
     AGENT_INSTRUCTIONS = "agent.instructions", Agent, Parameter, ORG_TO_THREAD, Append, value("\"\""), INSTRUCTIONS,
         "Instructions", "Standing instructions given to the agent with every session; each scope adds its own under those above it.";
@@ -2428,7 +2409,7 @@ registry! {
         "Host", "A host or host pool for a newly made environment; unset chooses Most room. An existing environment keeps its admitted host.";
     ENV_RUNTIME = "env.runtime", Environment, Parameter, UNIT_ENV_SCOPES, Replace, UNSET, TEXT,
         "Runtime", "The container runtime an environment is made under, among those its host offers; unset, its template's own.";
-    ENVIRONMENTS_RUNTIMES = "environments.runtimes", Environment, Policy, SYSTEM_TO_TOPIC, MapStricter, EMPTY_MAP, map(&RUNTIME_RULE),
+    ENVIRONMENTS_RUNTIMES = "environments.runtimes", Environment, Policy, SYSTEM_TO_TOPIC, Map, EMPTY_MAP, map(&RUNTIME_RULE),
         "Runtimes", "Which runtimes environments here may be made under, by runtime name: allow, forbid or require; the name * stands for every runtime not named.";
     ENV_STORAGE = "env.storage", Environment, Parameter, UNIT_ENV_SCOPES, Map, EMPTY_MAP, STORAGE,
         "Storage", "Named machine storages for new workspace, home and connector state data; existing data keeps its recorded location.";
@@ -2473,7 +2454,7 @@ registry! {
         "Orch tools", "Which of Orch's own tools an agent is offered.";
     ORCH_TOOLS_CALLS_PER_MINUTE = "orch_tools.calls_per_minute", Agent, Policy, SYSTEM_TO_TOPIC, Min, value("120"), int(1, Unit::Count),
         "Tool calls a minute", "How many calls of Orch's tools one thread's agent may make in a minute.";
-    ORCH_TOOLS_OWNER_READS = "orch_tools.owner_reads", Agent, Policy, SYSTEM_TO_THREAD, All, value("false"), BOOL,
+    ORCH_TOOLS_OWNER_READS = "orch_tools.owner_reads", Agent, Policy, SYSTEM_TO_THREAD, Replace, value("false"), BOOL,
         "Personal read tools", "Let this thread use its owner's current read access, including when shared. The audience banner shows who can see or act and warns that personal reads are visible there. Sharing earlier personally read results requires informed confirmation.";
     ORCH_TOOLS_READ_BYTES = "orch_tools.read_bytes", Agent, Parameter, SYSTEM_TO_THREAD, Replace, value("20000"), int(1, Unit::Bytes),
         "Shared read bytes", "Default UTF-8 bytes in a shared read or tool answer; explicit positive byte windows can differ.";
@@ -2569,8 +2550,6 @@ registry! {
         "File search slice", "Seconds of work in one file-search page; continuation resumes the remaining search.";
     WORKSPACE_GIT_DIFF_BYTES = "workspace.git_diff_bytes", Workspace, Parameter, ORG_TO_TOPIC_ENV, Replace, value("2097152"), int(1, Unit::Bytes),
         "Diff bytes", "Default bytes in one diff read; continuation retains the rest of the selected diff.";
-    SOURCE_CLONE_IDLE_SECS = "source.clone_idle_secs", Workspace, Policy, SYSTEM, Replace, value("30"), int(1, Unit::Seconds),
-        "Clone idle time", "Seconds without repository transfer progress before a clone stops and can be retried.";
     SOURCE_REPOSITORY_URL = "source.repository_url", Workspace, Parameter, ORG_TO_TOPIC, Replace, NULL, Schema::Nullable { of: &REPOSITORY_ADDRESS },
         "Repository", "The repository prepared only when the thread's directory is missing; an existing directory keeps its own files.";
     SOURCE_BRANCH = "source.branch", Workspace, Parameter, ORG_TO_TOPIC, Replace, NULL, Schema::Nullable { of: &GIT_BRANCH },
@@ -2593,7 +2572,7 @@ registry! {
         "Agents' choices", "Which delivery choices an agent may use for one announcement instead of the configured delivery. Waking is chosen separately for each send.";
     TERMINAL_ENABLED = "terminal.enabled", Shells, Policy, SYSTEM_TO_TOPIC, All, TRUE, BOOL,
         "Shells", "Whether interactive shells may be opened.";
-    TERMINAL_RECORD = "terminal.record", Shells, Policy, SYSTEM_TO_TOPIC, Any, TRUE, BOOL,
+    TERMINAL_RECORD = "terminal.record", Shells, Policy, SYSTEM_TO_TOPIC, Replace, TRUE, BOOL,
         "Keep the last output", "Whether the last of what a shell printed is kept in its environment's history when the shell closes.";
     TERMINAL_DETACHED_MINUTES = "terminal.detached_minutes", Shells, Policy, SYSTEM_TO_TOPIC, Min, value("480"), int(1, Unit::Minutes),
         "Detached time", "For how many minutes a shell keeps running with nobody attached before it is closed.";
@@ -2725,7 +2704,7 @@ registry! {
         "Operation notices", "Whether Notify starts ticked in an operation: when work is blocked, always, or never. The person confirms the choice; recipients keep their own notification choices.";
     BROADCAST_RATE_PER_HOUR = "broadcast.rate_per_hour", Collaboration, Policy, SYSTEM_TO_TOPIC, Min, value("12"), int(0, Unit::Count),
         "Announcements an hour", "How many announcements one thread's agent may send in a rolling hour; default 12, 0 allows none. Thread messages have a separate limit.";
-    BROADCAST_THREAD_MESSAGES_PER_HOUR = "broadcast.thread_messages_per_hour", Collaboration, Policy, SYSTEM_TO_TOPIC, Min, value("60"), int(0, Unit::Count),
+    BROADCAST_THREAD_MESSAGES_PER_HOUR = "broadcast.thread_messages_per_hour", Collaboration, Policy, SYSTEM_TO_TOPIC, Replace, value("60"), int(0, Unit::Count),
         "Thread messages an hour", "How many messages to individual threads one sending thread's agent may send in a rolling hour; default 60, 0 allows none. Announcements have a separate limit.";
     CAPABILITY_RECREATE_GRACE_SECS = "capability.recreate_grace_secs", Confinement, Parameter, SYSTEM_TO_TOPIC_ENV, Replace, value("120"), int(0, Unit::Seconds),
         "Recreate grace", "How many seconds running turns may finish before a recreate interrupts them; 0 interrupts them immediately.";
@@ -2800,7 +2779,7 @@ registry! {
         "Summary read repeats", "Unpaid source rereads and prompt rebuilds before the first model call. A changing read or rebuild loop uses this limit; 0 makes no repeat. A source change after a model call never creates a paid retry.";
     SUMMARY_READ_BATCH_SIZE = "summary.read_batch_size", Automation, Parameter, SYSTEM, Replace, value("100"), int_between(1, 4_294_967_295, Unit::Count),
         "Summary read batch", "Distinct source targets read in one search-summary window; larger selections continue in further windows.";
-    CAPABILITY_POLICY = "capability.policy", Confinement, Policy, SYSTEM_TO_TOPIC, MapStricter, FROM_SEEDS, map(&CAPABILITY_DECISION),
+    CAPABILITY_POLICY = "capability.policy", Confinement, Policy, SYSTEM_TO_TOPIC, Map, FROM_SEEDS, map(&CAPABILITY_DECISION),
         "Capability policy", "For each capability, whether a request for it is allowed, asked about or denied, and who decides.";
     SHARING_ALLOW_EXTERNAL = "sharing.allow_external", Collaboration, Policy, SYSTEM_TO_PROJECT, All, TRUE, BOOL,
         "Owners share outside", "Whether the owners of a thing here may themselves name somebody from outside its root org on its page.";
@@ -2810,6 +2789,8 @@ registry! {
         "Outside entries end", "The longest an entry that names somebody from outside may last after it is written or renewed.";
     SHARING_ALLOW_HOLDERS = "sharing.allow_holders", Collaboration, Policy, SYSTEM_TO_TOPIC, All, TRUE, BOOL,
         "Holders share", "Whether somebody who holds a thing here without owning it or managing its page may share it, at most at their own level: name others on its page, give a role in a place, share it with agents. When off, sharing is with a thing's owners and whoever manages its page.";
+    SHARING_ON_LINK = "sharing.on_link", Collaboration, Policy, SYSTEM_TO_THREAD, Replace, TRUE, BOOL,
+        "Share viewing on send", "The default viewing-share choice for links sent here. A person can switch this off for themselves.";
     USAGE_RATES = "usage.rates", Limits, Policy, SYSTEM_ORG, Map, EMPTY_MAP, map(&RATE),
         "Rate card", "What models cost in credits, by a pattern of their routing names.";
     USAGE_CATALOGUE = "usage.catalogue", Limits, Policy, SYSTEM_ORG, Replace, TRUE, BOOL,
@@ -2942,10 +2923,6 @@ registry! {
         "Agent history kept", "Remove a thread's agent history after this many days without a turn; 0 never does.";
     RETENTION_INBOX_DAYS = "retention.inbox_days", Retention, Policy, SYSTEM, Replace, value("90"), int(1, Unit::Days),
         "Inbox kept", "For how many days a notification stays in a person's Inbox, read or not, before it is removed.";
-    RETENTION_DELETED_KEEP_DAYS = "retention.deleted_keep_days", Retention, Policy, SYSTEM, Replace, value("30"), int(0, Unit::Days),
-        "Deleted items kept", "For how many days what was deleted can be brought back before it is removed for good; 0 removes it at the next purge.";
-    RETENTION_BLOB_GRACE_HOURS = "retention.blob_grace_hours", Retention, Policy, SYSTEM, Replace, value("24"), int(0, Unit::Hours),
-        "Unreferenced files kept", "For how many hours stored file content that nothing names any more is kept before it is removed; a blob copy of a backup must be complete within this time of its dump.";
     REDACTION_MASK_SECRETS = "redaction.mask_secrets", Redaction, Policy, SYSTEM_TO_TOPIC, Any, TRUE, BOOL,
         "Mask secrets", "Whether the values of the secrets a thread was given are masked in stored text.";
     REDACTION_PATTERNS = "redaction.patterns", Redaction, Policy, SYSTEM_TO_TOPIC, Union, EMPTY_LIST, list(&REDACTION_PATTERN),
@@ -3220,7 +3197,7 @@ mod tests {
         );
         let messages = get(keys::BROADCAST_THREAD_MESSAGES_PER_HOUR).unwrap();
         assert_eq!(messages.default_value(), Some(json!(60)));
-        assert!(matches!(messages.merge, Merge::Min));
+        assert!(matches!(messages.merge, Merge::Replace));
         for scope in [Scope::System, Scope::Org, Scope::Project, Scope::Topic] {
             assert!(messages.set_at(scope));
         }
@@ -4345,37 +4322,29 @@ mod tests {
 
     #[test]
     fn where_a_thread_runs_is_written_by_whoever_manages_its_environment() {
-        let def = get(keys::THREAD_CWD).unwrap();
+        for key in [keys::THREAD_CWD, keys::SANDBOX_MODE] {
+            let def = get(key).unwrap();
+            assert_eq!(
+                def.written_by(Scope::Thread),
+                Some(Writer::OnTheThreadsEnvironment),
+                "{key}"
+            );
+            assert_eq!(
+                Writer::OnTheThreadsEnvironment.permission(),
+                Some(Permission::EnvironmentManage)
+            );
+        }
+        let sandbox = get(keys::SANDBOX_MODE).unwrap();
         assert_eq!(
-            def.written_by(Scope::Thread),
-            Some(Writer::OnTheThreadsEnvironment)
-        );
-        assert_eq!(
-            Writer::OnTheThreadsEnvironment.permission(),
-            Some(Permission::EnvironmentManage)
+            sandbox.written_by(Scope::Topic),
+            Some(Writer::OnTheNode(Permission::TopicManage))
         );
         let about_it: Vec<_> = all()
             .iter()
             .filter(|def| def.is_about_where_a_thread_runs())
             .map(|def| def.key)
             .collect();
-        assert_eq!(about_it, ["thread.cwd"]);
-    }
-
-    #[test]
-    fn a_threads_tool_access_is_chosen_by_whoever_manages_it_as_at_the_places_above() {
-        // The thread's manager may choose Open where the environment allows it, as the manager of its topic
-        // already could for every thread of the topic; the widest the environment allows stays the machine
-        // policy's and the template's, and every turn is held to it.
-        let sandbox = get(keys::SANDBOX_MODE).unwrap();
-        assert_eq!(
-            sandbox.written_by(Scope::Thread),
-            Some(Writer::OnTheNode(Permission::ThreadManage))
-        );
-        assert_eq!(
-            sandbox.written_by(Scope::Topic),
-            Some(Writer::OnTheNode(Permission::TopicManage))
-        );
+        assert_eq!(about_it, ["thread.cwd", "sandbox.mode"]);
     }
 
     #[test]
@@ -4533,22 +4502,5 @@ mod tests {
                 .map(Vec::len),
             Some(all().len())
         );
-    }
-
-    #[test]
-    fn deleted_items_and_unreferenced_files_keep_their_former_file_defaults_as_system_settings() {
-        use serde_json::json;
-        for (key, shipped) in [
-            ("retention.deleted_keep_days", 30),
-            ("retention.blob_grace_hours", 24),
-        ] {
-            let definition = get(key).unwrap_or_else(|| panic!("{key} is a system setting"));
-            assert_eq!(definition.scopes, SYSTEM, "{key}");
-            assert_eq!(definition.group, Group::Retention, "{key}");
-            assert_eq!(definition.default_value(), Some(json!(shipped)), "{key}");
-            assert!(validate(key, &json!(0)).is_ok(), "{key}");
-            assert!(validate(key, &json!(shipped * 10)).is_ok(), "{key}");
-            assert!(validate(key, &json!(-1)).is_err(), "{key}");
-        }
     }
 }

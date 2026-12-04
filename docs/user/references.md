@@ -115,4 +115,4 @@ An agent's **Where you are** message gives its own conversation path. It can
 read earlier turns, search that path, or download the whole conversation for
 its own tools, including turns from before its context was shortened.
 
-See [Send a link or reference](link-sharing.md) for how access works when the recipient opens it.
+For the viewing choice offered when sending a copied reference, see [Copy links and share viewing when sending](link-sharing.md).

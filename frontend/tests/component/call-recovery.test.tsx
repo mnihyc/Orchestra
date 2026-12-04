@@ -161,18 +161,6 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(sentence).toContain(i18n.t('calls.actions.continue'));
   });
 
-  it(`names the person whose own Continue or Retry it was, without a rule or an attempt count (${locale})`, async () => {
-    await setLocale(locale);
-    const by = { id: 'ada', kind: 'human' as const, username: 'ada', display_name: 'Ada', avatar: { text: 'A', color: 1 } };
-    const cause = recoveryCause('harness_error', i18n.t);
-    for (const action of ['continue', 'retry'] as const) {
-      const sentence = markerSentence({ marker: 'call_recovery', data: { action, rule: 'other', kind: 'harness_error', attempt: 1, total: 1, automatic: false, by, input_id: 'input' } }, i18n.t, { locale });
-      expect(sentence).toBe(i18n.t(action === 'continue' ? 'calls.history.continueBy' : 'calls.history.retryBy', { name: 'Ada', cause }));
-      expect(sentence).not.toContain(i18n.t('calls.ruleNamed', { rule: 'other' }));
-      expect(sentence).not.toContain(i18n.t(`calls.history.${action}`, { cause }));
-    }
-  });
-
   it(`prevents a viewer from retrying and offers distinct actions to a driver (${locale})`, async () => {
     await setLocale(locale);
     const action = vi.fn();

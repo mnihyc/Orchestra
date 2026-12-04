@@ -136,10 +136,6 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:OrgGroupListQuery.q` | Words of the group name, searched before paging. |
 | `option:OrgGroupListQuery.limit` | Entries in one page; 50 by default, any positive value. |
 | `option:OrgGroupListQuery.cursor` | Continue the same org, descendant choice and search. |
-| `option:JobRef.clone` | Received bytes and objects for the current source clone and its idle allowance. |
-| `option:CloneProgress.bytes` | Repository transfer bytes received by this attempt. |
-| `option:CloneProgress.objects` | Objects Git has received during this attempt. |
-| `option:CloneProgress.idle_seconds` | Seconds without progress that stop this attempt. |
 | `option:Problem.allowed_upstreams` | Allowed upstream addresses disclosed by the machine-policy refusal only to a current machine manager; an empty list means none, while omission withholds the list. |
 | `option:Problem.field` | The exact request field associated with structured refusal facts; a machine-upstream refusal points to its upstream URL field. |
 | `option:Problem.reason` | A machine_upstream refusal reports the provider.upstreams policy and, for a machine manager, its allowed addresses; a harness_error retains its native startup cause. |
@@ -279,18 +275,20 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:MountCopyPreflightBody.source_machine_id` | The existing machine holding this mount location; the server retains its exact membership, path or owned volume. |
 | `option:MountCopyPreflightBody.target_machine_id` | The allowed destination machine; the server chooses native storage from its current data-making declaration. |
 | `option:MountCopyPreflightBody.into` | Replace or New location when the destination already holds data; either choice keeps the displaced data. |
-| `option:MountCopyPlan.preflight_id` | The saved copy plan used to start the transfer. |
+| `option:MountCopyPlan.preflight_id` | This person’s saved copy review, required for acceptance and scoped recipient inspection. |
 | `option:MountCopyPlan.expires_at` | When this review expires; a changed native source requires a fresh review sooner. |
 | `option:MountCopyPlan.mount` | The current readable mount being copied. |
 | `option:MountCopyPlan.source` | The original readable machine from which data is copied. |
 | `option:MountCopyPlan.target` | The readable destination machine. |
 | `option:MountCopyPlan.copy` | The shared measured copy plan, including destination data and its preservation; unfinished counts remain unknown. |
 | `option:MountCopyPlan.blockers` | Current reasons that stop acceptance; reviewing a blocked copy mutates no data. |
+| `option:MountCopyPlan.notification` | The common explicit Notify choice and unique affected-person count. |
 | `option:MountCopyPlanReceipt.projection` | A restricted acknowledgement of the saved review, without existing resource content. |
 | `option:MountCopyPlanReceipt.mount_id` | The exact mount named by this request. |
 | `option:MountCopyPlanReceipt.preflight_id` | The saved review identity, without its measured or private location details. |
 | `option:MountCopyPlanReceipt.expires_at` | The deadline to accept this review. |
 | `option:MountCopyCreateBody.preflight_id` | The exact current review to accept; repeating its acceptance joins the durable job. |
+| `option:MountCopyCreateBody.notify` | The explicit notification choice; omission follows the reviewed default and recipients are grouped once per operation. |
 | `option:AdapterEvent.native_opening_id` | The producer's physical opening, captured from its admitted SessionSpec before output waits; null is reserved for unscoped history and cannot control a live session. |
 | `option:ModelRequestReport.native_opening_id` | The physical opening that observed a request; delivery and replay preserve it, and measured usage remains attached to its original logical turn. |
 | `option:Ev.native_opening_id` | The original producer carried beside a durable session event; earlier reports retain their facts without controlling a replacement. |
@@ -355,6 +353,7 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:CleanupStart.confirmation_name` | The exact mount or plan name when selected owned data is destroyed; keeping data never asks for a typed name. |
 | `option:CleanupStart.notify` | An explicit notification choice for the whole operation, narrowed by each recipient's preferences and grouped once per person. |
 | `option:CleanupItem.record.blocker` | The actual reason a physical fate is unavailable, including not_permitted when data-management authority is absent; deleting the definition and keeping data remain possible. |
+| `option:MountUpdateBody.notify` | An explicit choice for an enabled change, requiring enabled in the same request. Omission and false are silent; true notifies the current affected people once for the committed change. Saving the same enabled value again sends no notice. |
 | `option:NotificationOperation.kind` | mount_delete identifies one accepted mount deletion and updates its existing grouped notice as cleanup ends. mount_enable and mount_disable identify a committed availability change, with one notice per affected person and no notice to the actor. |
 | `option:ServerUpdateStart.release` | The exact currently offered semantic release selected by a system administrator; no path, command, URL or argument list is accepted. |
 | `option:ServerUpdateView.installed_version` | The release of the API answering this read, including after an update or rollback. |
@@ -721,11 +720,10 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:RawFrame.text` | Adapter-declared semantic text streams, fragment JSON pointers and native end markers. Their operands are private; masking joins fragments before ordinary diagnostic storage. |
 | `option:RawFrame.text_complete` | The adapter certifies that all other frame text is complete. Unclassified continuity is hidden while native masking is enabled. |
 | `option:ResourceNotificationQuery.notify` | Notify the reviewed affected people once for this deletion. Absent or false leaves notification off; personal routes remain a separate choice. |
-| `option:ResourceNotificationQuery.notification_review` | The notice applies only to the reviewed audience. If the review expires or that audience changes, the operation proceeds silently. |
+| `option:ResourceNotificationQuery.notification_review` | The caller-bound audience from the current impact review, required when Notify is selected. A changed audience requires a fresh review. |
 | `option:ResourceStopQuery.note` | An optional one-line note for threads waiting on the disabled provider. |
 | `option:ResourceStopQuery.notify` | Notify the reviewed affected people once for this provider stop. Absent or false leaves notification off. |
-| `option:ResourceStopQuery.notification_review` | The notice applies only to the reviewed audience. If the review expires or that audience changes, the operation proceeds silently. |
-| `option:ResourceImpactQuery.operation_notice` | Include the optional notice recipients for a stop or removal. |
+| `option:ResourceStopQuery.notification_review` | The caller-bound audience from the current impact review, required when Notify is selected. |
 | `option:ResourceImpactQuery.skill_publication` | For a skill publication, count current delivered thread contexts whose effective choice follows Latest, including personal choices and inherited locks. Pins are excluded even when pinned to the current Latest. Absent or false counts all current deliveries for a resource-wide change. Valid only for skills. |
 | `option:CreateThread.workspace_edits` | File edits saved in the thread's start plan. Opening the editor creates no workspace. Creation applies these after source and environment initialization, before the first agent input; a conflict retains both texts and holds the start. Applied edits are consumed and future turns read the real shared files. |
 | `option:WorkspaceFileEdit.path` | A distinct file path relative to the selected thread directory, with no absolute path or parent traversal. The shared instructions editor uses AGENTS.md. |
@@ -788,78 +786,6 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:InterfaceDefaults.kept_closed_tabs` | Additional recently closed views to retain. Open views are always retained. |
 | `option:InterfaceDefaults.progress_delay_ms` | Milliseconds before a read shows its spinner. |
 | `option:InterfaceDefaults.catch_up_above_items` | Effective installation threshold for the automatic catch-up card. A missing fact stays Not reported; it is not zero. The reader’s saved Interface choice overrides it. |
-| `option:InterfaceDefaults.catch_up_above_items_source` | Captured system/default provenance for the same catch-up count. An absent source remains unreported. |
-| `option:ThreadBinding.session_skills` | Small actual accepted-session state, absent when no decision was captured. It never contains skill material. |
-| `option:SessionSkillsSummary.session_revision` | Immutable accepted opening identity fencing the detail pages. |
-| `option:SessionSkillsSummary.segment_id` | The segment that owns the accepted session. |
-| `option:SessionSkillsSummary.applied_at` | Actual accepted application time, not a later resource edit. |
-| `option:SessionSkillsSummary.supported` | Whether the accepted program takes skills; false is distinct from unreported. |
-| `option:SessionSkillsSummary.selected` | Count actually given to this session. |
-| `option:SessionSkillsSummary.skipped` | Candidates omitted at that recorded selection decision. |
-| `option:SessionSkillRef.id` | Currently readable skill identity. |
-| `option:SessionSkillRef.name` | Current safely projected resource name, never a retained private fallback. |
-| `option:SessionSkillVersion.id` | Exact accepted version identity, only when its skill is currently readable. |
-| `option:SessionSkillVersion.number` | Number captured for the accepted version, never the current resource latest. |
-| `option:SessionSkillSource.kind` | Recorded source category: place or personal. |
-| `option:SessionSkillSource.setting` | Current safe place/source projection; an unreadable source remains Not shared. |
-| `option:SessionSkillDecision.kind` | Recorded decision category: selected or skipped. |
-| `option:SessionSkillDecision.version` | Accepted version reference, withheld when the skill cannot currently be read. |
-| `option:SessionSkillDecision.reason` | Typed reason captured when the candidate was skipped. |
-| `option:SessionSkillEntry.skill` | Current readable identity, or null without a private identifier/name fallback. |
-| `option:SessionSkillEntry.contributor` | Safe current person reference for the actual giver checked at decision time. |
-| `option:SessionSkillEntry.source` | Recorded personal/place choice under current source-name authority. |
-| `option:SessionSkillEntry.decision` | Actual selected or skipped decision, independent of later edits. |
-| `option:ThreadSessionSkills.projection` | The exact selected continuation read scope for this answer. |
-| `option:ThreadSessionSkills.summary` | Small actual accepted-session state. |
-| `option:ThreadSessionSkills.entries` | One authorized reference-only page; use its cursor for all later entries. |
-| `option:ThreadSessionSkills.next_session_changed` | Current metadata-only proposal differs from this active session; null for unreported or inapplicable comparisons. |
-| `option:ThreadSessionSkills.observed_at` | Actual observation time for this current proposal and projection. |
-| `option:ThreadSessionSkillsQuery.continuation_id` | Explicit thread read selection; omitted follows active execution. |
-| `option:ThreadSessionSkillsQuery.projection_revision` | Read projection fence for continued pages. |
-| `option:ThreadSessionSkillsQuery.inspect_deleted` | Uses the existing current restoration authority for retained deleted content. |
-| `option:ThreadSessionSkillsQuery.segment_id` | The exact segment owning the captured outcome. |
-| `option:ThreadSessionSkillsQuery.session_revision` | Immutable accepted opening, not an automatic latest lookup. |
-| `option:ThreadSessionSkillsQuery.cursor` | Continuation tied to the same immutable session and position. |
-| `option:ThreadSessionSkillsQuery.limit` | Positive requested page count; ordinary list default when omitted, with no extra product ceiling. |
-| `option:SessionSkillEntryPage.items` | Current safe decision entries on this immutable page. |
-| `option:SessionSkillEntryPage.next_cursor` | Native continuation or null only after all decisions have been served. |
-| `option:ThreadSkill.contributor` | Native contributor checked for Use; the public projection separately masks its safe reference. |
-| `option:SkippedSkill.contributor` | Native contributor associated with the recorded omission. |
-| `state:SessionSkillSource.place` | The choice came from a recorded place row. |
-| `state:SessionSkillSource.personal` | The choice came from the starter’s personal skills. |
-| `state:SessionSkillDecision.selected` | This version was actually given to the accepted session. |
-| `state:SessionSkillDecision.skipped` | The selection decision omitted this candidate for its captured reason. |
-| `state:SkillSkip.missing` | Not found. |
-| `state:SkillSkip.disabled` | Off. |
-| `state:SkillSkip.deleted` | Deleted. |
-| `state:SkillSkip.no_version` | No version. |
-| `state:SkillSkip.version_not_found` | Version unavailable. |
-| `state:SkillSkip.not_usable` | Contributor lacks current Use at the decision. |
-| `state:SkillSkip.name_taken` | Another selected skill uses this name; a winner is named only when readable. |
-| `option:SystemInfo.effective_configuration` | Optional captured safe running values for the actual reporting process. Missing data is unreported, never assumed compiled defaults. |
-| `option:EffectiveConfiguration.service` | The process whose values were applied; another service’s environment is never inferred. |
-| `option:EffectiveConfiguration.process_revision` | Opaque identity of this startup observation, used as a reader fence and not displayed as a setting. |
-| `option:EffectiveConfiguration.measured_at` | Actual configuration capture time, independent of a later file edit. |
-| `option:EffectiveConfiguration.values` | Complete authorized page of allowlisted safe rows; the current API process reports only its applied database deadlines. |
-| `option:EffectiveConfigurationValue.public_key` | Name from the explicit safe allowlist, rendered with a public label rather than raw loader data. |
-| `option:EffectiveConfigurationValue.typed_value` | Finite deadline or an explicitly disabled deadline; absence is not an indefinite deadline. |
-| `option:EffectiveConfigurationValue.origin` | Captured compiled, file or applied environment origin; unknown provenance remains unreported. |
-| `option:EffectiveConfigurationValue.application` | Whether a later change needs process restart or is applied live by that consumer. |
-| `option:EffectiveConfigurationValuePage.items` | Safe running rows on this authorized page. |
-| `option:EffectiveConfigurationValuePage.next_cursor` | Native continuation, or null when every reported safe row is included. |
-| `option:ConfigurationValue.kind` | A captured finite deadline or explicitly indefinite deadline; missing configuration is unreported. |
-| `option:ConfigurationValue.milliseconds` | Exact unsigned decimal millisecond text, preserving the native range without browser-number rounding. |
-| `state:ConfigurationValue.finite` | A finite captured deadline with its exact millisecond value. |
-| `state:ConfigurationValue.indefinite` | This deadline was explicitly disabled at startup. |
-| `state:ConfigurationOrigin.compiled` | The compiled default was used, with no explicit file/environment override. |
-| `state:ConfigurationOrigin.file` | The file explicitly supplied this member, even if equal to its compiled default. |
-| `state:ConfigurationOrigin.environment` | The loader actually applied an environment override. |
-| `state:ConfigurationApplication.restart` | The consumer is constructed at startup; changes require restarting that process. |
-| `state:ConfigurationApplication.live` | The actual consumer applies changes while running. |
-| `state:ConfigurationKey.database.acquire_timeout_ms` | Safe public deadline key; only the reporting process’s actual applied value is served. |
-| `state:ConfigurationKey.database.request_statement_timeout_ms` | Safe public deadline key; only the reporting process’s actual applied value is served. |
-| `state:ConfigurationKey.database.background_statement_timeout_ms` | Safe public deadline key; only the reporting process’s actual applied value is served. |
-| `state:ConfigurationKey.database.idle_transaction_timeout_ms` | Safe public deadline key; only the reporting process’s actual applied value is served. |
 | `option:InterfaceDefaults.read_freshness_ms` | Freshness windows for directory, lookup, report and status reads, in milliseconds. |
 | `option:PersonalState.interface` | The signed-in person’s reading choices. Omitted fields use the installation defaults; changing a preference preserves the other fields. Showing a tab changes none of them. |
 | `option:PersonalState.interface.kept_closed_tabs` | This person’s retained closed views, presentation and Reopen-history count. Zero keeps only the last Reopen locator. |
@@ -922,11 +848,6 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:SearchListQuery.source_details` | Read only the serving facts captured for this streamed query's receipt cursor. It starts neither another search nor a model request; current search access and safe names are checked again. |
 | `option:SearchListQuery.source_offset` | Continue within the same query's captured serving sources. Use the returned next offset; a native sequence gap is not an omitted source. |
 | `option:SearchListQuery.source_filter` | Filter captured serving sources by their currently shared place or captured model name before paging. Withheld names and identifiers are not searched. |
-| `option:MeLandingQuery.thread` | The thread remembered on this device. Without it the signed-in landing uses the conversation in the person's saved interface state. |
-| `option:MeLandingReply.shell` | The person's shell from the usual authorized bootstrap read. |
-| `option:MeLandingReply.thread_id` | The conversation selected for opening, or null when the saved place is another kind of page. |
-| `option:MeLandingReply.thread` | The conversation's authorized first screen, its native refusal, or an omitted section when no conversation was selected. |
-| `option:AuthSessionOpenQuery.read` | One native read of the page being opened, as its path and query below /api/v1, given once for each read. POST /auth/session/open restores the browser session and answers a line of JSON for the session, then one for each read as it is ready, with the read's own answer or its own refusal. A browser without a session cookie receives only `{"session":null}`. |
 | `option:AuthThreadOpening.session` | A thread address restores the browser session with POST /auth/session/thread/{id}. A browser without a session cookie receives null. |
 | `option:AuthThreadOpening.opening` | The signed-in reader's native thread opening, or its individual problem if that thread is unavailable. |
 | `option:ThreadOpeningGetQuery.limit` | Positive item count for this opening, overriding the resolved threads.opening_items default. Older items remain available through history cursors. |
@@ -1101,7 +1022,6 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:SettingParameterFormBody.provider_kind` | The selected provider kind, api or subscription, used to evaluate declared parameter conditions. |
 | `option:SettingParameterFormBody.scope` | Optional org, project, topic or thread scope; the form includes only parameters writable at that scope. |
 | `option:SettingParameterFormBody.harness_version` | The selected program’s reported version when known, used for version-dependent parameter conditions. |
-| `option:Problem.ceiling` | On a refused setting write, the readable inherited maximum and its source at the time of the decision (SettingInheritance). Operation-scoped keys receive only the field refusal. |
 | `option:ResolvedSetting.inherited` | The effective value and its source with this place’s contribution omitted; supplied when the reader has the place context. The own contribution remains the stored choice. |
 | `option:SettingInheritance.value` | The value the inherited choice gives; null means no scope supplies one. It is computed by the same native merge and default rules. |
 | `option:SettingInheritance.source` | The place or declared default supplying the inherited value; concealed names retain their ordinary privacy boundary. |

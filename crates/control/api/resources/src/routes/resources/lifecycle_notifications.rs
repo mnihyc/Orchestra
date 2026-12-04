@@ -109,26 +109,6 @@ pub async fn retain(ctx: &Ctx, user: Id, id: Id, review: &Review) -> ApiResult<(
     Ok(())
 }
 
-/// A rejected audience or a failed delivery leaves the authorized resource change usable.
-pub(super) async fn optional<T>(
-    conn: &mut Conn,
-    run: impl AsyncFnOnce(&mut Conn) -> ApiResult<T>,
-) -> ApiResult<Option<T>> {
-    use sqlx::Connection;
-    let mut savepoint = conn.begin().await.map_err(orch_db::DbError::from)?;
-    match run(&mut savepoint).await {
-        Ok(value) => {
-            savepoint.commit().await.map_err(orch_db::DbError::from)?;
-            Ok(Some(value))
-        }
-        Err(error) => {
-            savepoint.rollback().await.map_err(orch_db::DbError::from)?;
-            tracing::warn!(code = ?error.code(), "Skipped an optional operation notice");
-            Ok(None)
-        }
-    }
-}
-
 /// Accept the current cohort only after ordinary resource management admission in this action.
 pub async fn accept(
     ctx: &Ctx,
@@ -141,85 +121,58 @@ pub async fn accept(
 ) -> ApiResult<NotificationOperation> {
     let notify = query.notify.unwrap_or(false);
     let audience = if notify {
-        optional(conn, async |conn| {
-            let audience = audience(conn, principal, object, ctx.app.clock.time()).await?;
-            let Some(id) = query.notification_review else {
-                return Err(ApiError::invalid(
-                    "notification_review",
-                    "review the affected people before notifying them",
-                ));
-            };
-            let record = jobs::changes::lock_plan(conn, id)
-                .await?
-                .filter(|row| {
-                    row.created_by == principal.user()
-                        && row.kind == "resource_stop"
-                        && row.expires_at > ctx.now
-                })
-                .ok_or_else(|| {
-                    ApiError::new(
-                        ErrorCode::PreflightExpired,
-                        "Review the affected people again",
-                    )
-                })?;
-            let review: Review = serde_json::from_value(record.plan).map_err(ApiError::internal)?;
-            if review.object != object || review.model_id.is_some() || review.audience != audience {
-                return Err(ApiError::new(
-                    ErrorCode::ConflictStaleRevision,
-                    "The affected people changed; review them again",
-                ));
-            }
-            let governor = subject(conn, object).await?;
-            orch_api_base::routes::notifications::operations::record_choice(
-                ctx,
-                conn,
-                principal,
-                object,
-                governor,
-                kind,
-                audience.len(),
-            )
-            .await?;
-            jobs::forks::forget_preflight(conn, id).await?;
-            Ok(audience)
-        })
-        .await?
+        audience(conn, principal, object, ctx.app.clock.time()).await?
     } else {
-        None
+        Vec::new()
     };
+    if notify {
+        let Some(id) = query.notification_review else {
+            return Err(ApiError::invalid(
+                "notification_review",
+                "review the affected people before notifying them",
+            ));
+        };
+        let record = jobs::changes::lock_plan(conn, id)
+            .await?
+            .filter(|row| {
+                row.created_by == principal.user()
+                    && row.kind == "resource_stop"
+                    && row.expires_at > ctx.now
+            })
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::PreflightExpired,
+                    "Review the affected people again",
+                )
+            })?;
+        let review: Review = serde_json::from_value(record.plan).map_err(ApiError::internal)?;
+        if review.object != object || review.model_id.is_some() || review.audience != audience {
+            return Err(ApiError::new(
+                ErrorCode::ConflictStaleRevision,
+                "The affected people changed; review them again",
+            ));
+        }
+        let governor = subject(conn, object).await?;
+        orch_api_base::routes::notifications::operations::record_choice(
+            ctx,
+            conn,
+            principal,
+            object,
+            governor,
+            kind,
+            audience.len(),
+        )
+        .await?;
+        jobs::forks::forget_preflight(conn, id).await?;
+    }
     Ok(NotificationOperation {
         actor: principal.user(),
         id: new_id(),
         kind: kind.into(),
         name: name.into(),
-        notify: audience.is_some(),
+        notify,
         path: String::new(),
         subject: Some((object.kind.as_str().into(), object.id)),
-        recipients: audience.unwrap_or_default(),
+        recipients: audience,
     })
-}
-
-pub(super) async fn deliver(
-    ctx: &Ctx,
-    conn: &mut Conn,
-    jobs: &[Id],
-    operation: &NotificationOperation,
-    state: &str,
-) -> ApiResult<()> {
-    let attached = optional(conn, async |conn| {
-        orch_engine::notifications::attach_operation(conn, jobs, operation, ctx.now)
-            .await
-            .map_err(ApiError::engine)
-    })
-    .await?;
-    if attached.is_none() {
-        return Ok(());
-    }
-    optional(conn, async |conn| {
-        orch_engine::notifications::notify_operation(conn, operation, state, ctx.now)
-            .await
-            .map_err(ApiError::engine)
-    })
-    .await?;
-    Ok(())
 }

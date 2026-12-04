@@ -122,8 +122,6 @@ use orch_notifier_contract::descriptor::Owner;
 
 use orch_notifier_contract::descriptor::Target;
 
-use orch_notifier_contract::outbound;
-
 use orch_notifier_contract::templates::Form;
 
 use orch_notifier_contract::templates::TemplateOverride;
@@ -230,26 +228,12 @@ pub(super) fn save_fault(descriptor: Option<&NotifierDescriptor>, fault: SaveFau
     }
 }
 
-/// The refusal of a save that was refused for good, at the declared field the notifier says it is about. An
-/// address that may not be reached is refused here, before the far side is asked, and says so in plain words:
-/// its reason names a setting, which a public problem withholds.
-pub(super) fn refused(descriptor: &NotifierDescriptor, error: &DeliverError) -> ApiError {
-    let field = error
-        .field
-        .as_deref()
-        .and_then(|name| descriptor.fields.iter().find(|field| field.name == name));
-    let path = match field {
-        Some(field) if field.kind.is_secret() => format!("secrets.{}", field.name),
-        Some(field) => format!("config.{}", field.name),
-        None => "config".to_owned(),
-    };
-    let message = if error.code == outbound::NOT_ALLOWED {
-        "is a private address, which only the system's own channels reach unless a system administrator allows it"
-            .to_owned()
-    } else {
-        format!("the far side refuses it: {}", error.message)
-    };
-    ApiError::invalid(&path, &message)
+/// The refusal of a save that the far side refused for good.
+pub(super) fn refused(error: &DeliverError) -> ApiError {
+    ApiError::invalid(
+        "config",
+        &format!("the far side refuses it: {}", error.message),
+    )
 }
 
 /// A name of a channel or a destination, as it is kept: one to the most
@@ -815,7 +799,7 @@ async fn make(
     .await
     .map_err(|fault| save_fault(Some(&descriptor), fault))?;
     let last_error = match &checked.saved {
-        Saved::Refused(error) => return Err(refused(&descriptor, error)),
+        Saved::Refused(error) => return Err(refused(error)),
         Saved::KeptWithError(error) => Some(error.message.clone()),
         Saved::Kept(_) => None,
     };
@@ -1182,7 +1166,7 @@ pub(super) async fn recheck(again: Recheck<'_>) -> ApiResult<Rechecked> {
     .await
     .map_err(|fault| save_fault(Some(&descriptor), fault))?;
     let unreached = match &checked.saved {
-        Saved::Refused(error) => return Err(refused(&descriptor, error)),
+        Saved::Refused(error) => return Err(refused(error)),
         Saved::KeptWithError(error) => Some(error.message.clone()),
         Saved::Kept(_) => None,
     };

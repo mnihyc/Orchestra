@@ -324,20 +324,6 @@ it('keeps a removed host named until the person chooses another host', () => {
   expect(screen.getByText(JSON.stringify({ host_id: hostTarget('h2') }))).toBeVisible();
 });
 
-for (const locale of ['en', 'zh-CN'] as const) it(`says before the act that Default host cannot work where the person may use no host (${locale})`, async () => {
-  await setLocale(locale);
-  function Draft({ hosts }: { hosts: ReturnType<typeof host>[] }) {
-    const [value, onChange] = useState<NewPlacement>({});
-    return <NewEnvironmentForm place={place} hosts={hosts} value={value} onChange={onChange} />;
-  }
-  // The bundled host is its installer's: listed to an administrator's reader as unusable, it is no default for them.
-  const view = show(<Draft hosts={[host('h1', 'orch-node', { usable: false })]} />);
-  expect(screen.getByRole('combobox', { name: i18n.t('start.where.host') })).toHaveDisplayValue(i18n.t('start.where.hostDefault'));
-  expect(await screen.findByText(i18n.t('start.where.hostDefaultNone'))).toBeVisible();
-  view.rerender(<Draft hosts={[host('h1', 'orch-node', { usable: false }), host('h2', 'Mine', { automatic: true })]} />);
-  expect(screen.queryByText(i18n.t('start.where.hostDefaultNone'))).not.toBeInTheDocument();
-});
-
 it('chooses a host pool beyond the first native page in the same Host field and keeps it while changing templates', async () => {
   const pool=(id:string,name:string):Pool=>({ id,name,address:'',description:'',kind:'host',target:{type:'pool',kind:'host',id},enabled:true,policy:{type:'ordered'},lend_members:false,
     revision:1,owner:null,home:null,settings:[],grouping:{home:null,home_path:[],origin_machine:null,availability:[]},access:{permissions:['pool.view','pool.use'],administers:false,through:[]} });

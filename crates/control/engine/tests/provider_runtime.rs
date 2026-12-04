@@ -2223,53 +2223,6 @@ async fn a_unit_the_host_cannot_make_is_undone_and_the_volume_it_made_is_removed
 }
 
 #[tokio::test]
-async fn a_new_unit_its_host_reports_down_as_it_starts_fails_its_job_with_the_hosts_words_and_no_older_unit()
- {
-    const SAID: &str = "The recorded host connector is no longer running.";
-    let world = World::new().await;
-    serve(&world);
-    let host = ScriptedHost::on(&world, "host-1", 16_384).await;
-    let _template = provider_template(&world).await;
-    let provider = managed_subscription(&world, "First start").await;
-    // The unit is made and started, and its host finds it down before the answer to its Start is read, as a
-    // host whose unit's connector cannot run under the unit's account does.
-    host.added.machine.handler.hold_result(K::NodeRuntimeStart);
-    let job = queue(&world, provider, Mode::Make).await;
-    host.wait_for(K::NodeRuntimeStart, 1).await;
-    let runtime = host.started().unwrap();
-    host.tell(runtime, "failed", Some(SAID)).await;
-    eventually("the host's report to be taken", || async {
-        runtime_state(&world, runtime).await == "failed"
-    })
-    .await;
-    host.added.machine.handler.release_kind(K::NodeRuntimeStart);
-    let (state, _, error) = wait_over(&world, job).await;
-    assert_eq!(state, "failed");
-    let error = error.unwrap();
-    let message = error["message"].as_str().unwrap();
-    assert!(
-        message.contains(SAID),
-        "the job says what its host said: {error}"
-    );
-    assert!(
-        !message.contains("original") && !message.contains("was kept"),
-        "nothing older was there to change or keep: {error}"
-    );
-    let detail: Option<String> =
-        sqlx::query_scalar("SELECT status_detail FROM providers WHERE id = $1")
-            .bind(provider)
-            .fetch_one(world.pool.pool())
-            .await
-            .unwrap();
-    assert!(
-        detail
-            .as_deref()
-            .is_some_and(|detail| detail.contains(SAID)),
-        "and so does the provider: {detail:?}"
-    );
-}
-
-#[tokio::test]
 async fn a_runtime_is_stopped_by_a_person_with_its_volume_kept_and_started_again_by_a_job_of_four_phases()
  {
     let world = World::new().await;

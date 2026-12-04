@@ -10,7 +10,6 @@ import { ApiError, client } from '@/api/client';
 import type * as AccessApi from '@/api/access';
 import type { StartOptions } from '@/api/start';
 import { NewThreadDialog } from '@/features/start/BindingDialog';
-import { HostCapacityLine } from '@/features/start/PlaceCapacity';
 import { QuickStart } from '@/features/start/QuickStart';
 import type { LastSetup } from '@/features/start/lastSetup';
 import { NO_PICKS } from '@/features/start/choices';
@@ -754,19 +753,4 @@ it.each(['en', 'zh-CN'] as const)('keeps an inherited approval replacement inspe
   expect(screen.getByText(i18n.t('start.approvalFacts.notDeclared'))).toBeVisible();
   expect(screen.getByRole('menuitemradio', { name: /^Agent a1/ })).toBeDisabled();
   expect(state.start).not.toHaveBeenCalled();
-});
-
-it.each(['en', 'zh-CN'] as const)('offers a host by the free space of the storage its environments use, not by its own data volume (%s)', async (locale) => {
-  await setLocale(locale);
-  try {
-    const place = host('node', 'orch-node', { capacity: { cpu_millis: 10_000, memory_mb: 36_929, disk_gb: 1081 }, used: { cpu_percent: 40, memory_mb: 30_851, disk_gb: 592 },
-      room: { cpu_free_millis: 700, memory_free_bytes: 16_000_000_000, observed_at: '2026-11-21T20:50:00Z' },
-      storages: [{ name: 'default', default: true, capacity_gb: 249, free_gb: 31, private_views: true }] });
-    const view = renderWithProviders(<HostCapacityLine host={place} />);
-    expect(view.container).toHaveTextContent(i18n.t('resourceFacts.diskFree', { free: '31', total: '249' }));
-    expect(view.container).not.toHaveTextContent(i18n.t('resourceFacts.diskFree', { free: '489', total: '1,081' }));
-    view.unmount();
-    const unknown = renderWithProviders(<HostCapacityLine host={{ ...place, storages: [] }} />);
-    expect(unknown.container).not.toHaveTextContent(/1,081|1081/u);
-  } finally { await setLocale('en'); }
 });

@@ -3,7 +3,6 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { Activity, useRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useRowFit } from '@/features/thread/rowFit';
-import { HEADER_FOLDS } from '@/features/thread/Header';
 
 const observers: (() => void)[] = [];
 let width: PropertyDescriptor | undefined;
@@ -122,11 +121,4 @@ it('fits the first Agents control without a pane resize and moves focus to More 
   await waitFor(() => expect(find).toHaveAttribute('hidden'));
   expect(screen.getByRole('button', { name: 'agents' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'More' })).toHaveFocus();
-});
-
-it('keeps the agents of a thread in its header row longest, and lets the other acts leave first, as the row narrows', () => {
-  const widths: Record<(typeof HEADER_FOLDS)[number], number> = { agents: 90, 'messages-nav': 60, messages: 32, changes: 80, find: 30, view: 90, help: 28 };
-  render(<Row room={160} items={Object.fromEntries(HEADER_FOLDS.map((id) => [id, widths[id]]))} />);
-  const standing = HEADER_FOLDS.filter((id) => screen.getByTestId('row').querySelector(`[data-fold="${id}"]`)?.hasAttribute('hidden') === false);
-  expect(standing).toEqual(['agents']);
 });

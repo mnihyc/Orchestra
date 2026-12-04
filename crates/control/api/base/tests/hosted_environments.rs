@@ -2461,21 +2461,9 @@ async fn running_native_work_defers_the_reported_idle_deadline_until_the_work_en
 #[tokio::test]
 async fn a_removal_uses_the_previewed_recovery_window_and_refuses_a_changed_policy_before_effects()
 {
-    let world = World::new().await;
-    orch_db::queries::settings::put(
-        &mut *world.conn().await,
-        None,
-        "retention.deleted_keep_days",
-        &orch_db::queries::settings::Stored {
-            value: &serde_json::json!(1),
-            locked: false,
-            by: None,
-            at: world.now(),
-        },
-        None,
-    )
-    .await
-    .unwrap();
+    let mut config = orch_config::ServerConfig::default();
+    config.retention.soft_delete_days = 1;
+    let world = World::with(config).await;
     let t = team(&world).await;
     sqlx::query("DELETE FROM settings WHERE key='env.removed_keep_days'")
         .execute(&world.db.pool)

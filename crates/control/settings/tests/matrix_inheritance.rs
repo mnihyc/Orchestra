@@ -319,11 +319,6 @@ fn expected(def: &SettingDef, layers: &[Layer]) -> Option<Json> {
                 .max_by_key(|(_, rank)| *rank)
                 .map_or(Json::Null, |(value, _)| value.clone())
         }
-        Merge::MapStricter => {
-            panic!(
-                "the matrix draws no key that keeps each member's strictest value; the contract's narrowing cases do"
-            )
-        }
     };
     Some(value).filter(|value| !value.is_null())
 }

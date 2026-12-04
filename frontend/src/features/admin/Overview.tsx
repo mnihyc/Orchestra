@@ -16,7 +16,6 @@ import { systemQuery } from '@/api/admin';
 import { BannerEditor } from '@/features/admin/BannerEditor';
 import { MessagesSection } from '@/features/admin-messages/Sent';
 import { OverviewCharts } from '@/features/admin/Charts';
-import { ConfigurationFacts } from '@/features/admin/ConfigurationFacts';
 import { Installation } from '@/features/admin/Installation';
 import { SPANS } from '@/features/admin/search';
 import type { SectionProps } from '@/features/admin/sections';
@@ -72,7 +71,6 @@ function State({ system }: { system: SystemInfo }) {
         <span>
           {t('admin.overview.started')} <RelativeTime at={system.started_at} />
         </span>
-        <ConfigurationFacts observation={system.effective_configuration} />
       </p>
 
       <Section id="admin-parts" title={t('admin.overview.partsTitle')} lead={t('admin.overview.partsLead')}>

@@ -140,10 +140,9 @@ export function deleteEnvironment(id: string, confirm: string): Promise<void> {
   return done(api.DELETE('/environments/{id}', { params: { path: { id }, query: { confirm } } }));
 }
 
-/** Makes an environment from a template on a host; it is being made, by a job, when the answer comes. The caller has that
- * answer as soon as the server accepts it: Add environment closes on it and opens the environment being made. */
+/** Makes an environment from a template on a host; it is being made, by a job, when the answer comes. */
 export function createEnvironment(body: NewEnvironment, key: string): Promise<Environment> {
-  return ok(api.POST('/environments', { body, ...repeatable(key, { answerFirst: true }) }));
+  return ok(api.POST('/environments', { body, ...repeatable(key) }));
 }
 
 /** Starts a stopped environment that Orch made; the job that does it is the answer. */

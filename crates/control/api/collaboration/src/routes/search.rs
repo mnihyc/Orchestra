@@ -295,16 +295,16 @@ pub(crate) async fn names_in(
                 &answer.items.iter().map(|row| row.id).collect::<Vec<_>>(),
             )
             .await?;
-        let mut references = Vec::new();
         for row in &answer.items {
-            references.extend(row.path.iter());
+            for node in &row.path {
+                reading.reference(conn, node).await?;
+            }
             if let Some(marker) = &row.admin_access
                 && let orch_api_contract::nodes::NodeOrSystem::Node(node) = &marker.place
             {
-                references.push(node);
+                reading.reference(conn, node).await?;
             }
         }
-        reading.references(conn, &references).await?;
     }
     Ok(answer)
 }

@@ -14,8 +14,7 @@ import { TooltipProvider } from '@/ui/Tooltip';
 import { detailMachine } from './resource-detail-fixtures';
 import { GRACE } from '../doubles/chat-rows';
 
-const calls = vi.hoisted(() => ({ read: vi.fn<() => Promise<MachinePrograms>>(), write: vi.fn<(id: string, body: MachineProgramsCommand) => Promise<MachinePrograms>>(), probe: vi.fn<(id: string) => Promise<Machine>>() }));
-vi.mock('@/api/resources', async (loadOriginal) => ({ ...await loadOriginal<object>(), probeMachine: calls.probe }));
+const calls = vi.hoisted(() => ({ read: vi.fn<() => Promise<MachinePrograms>>(), write: vi.fn<(id: string, body: MachineProgramsCommand) => Promise<MachinePrograms>>() }));
 vi.mock('@/api/machinePrograms', () => ({ machineProgramsKey: (id: string) => ['machine-programs', id], machineProgramsQuery: (id: string) => ({ queryKey: ['machine-programs', id], queryFn: calls.read }), changeMachinePrograms: calls.write }));
 vi.mock('@/features/resources/harnesses', async (loadOriginal) => ({ ...await loadOriginal<object>(), useHarnessTitle: () => (kind: string) => kind === 'codex' ? 'Codex' : kind === 'claude-code' ? 'Claude Code' : 'Other agent' }));
 vi.mock('@/features/help/open', async (loadOriginal) => ({ ...await loadOriginal<object>(), useHelpOpener: () => vi.fn() }));
@@ -37,8 +36,6 @@ function draw(initial: Machine) {
   function Host() { const row = useQuery({ queryKey: machineKey(initial.id), initialData: initial, enabled: false }); return <MachineProgramsTab machine={row.data} />; }
   return { cache, ...render(<QueryClientProvider client={cache}><TooltipProvider><Toaster><Host /></Toaster></TooltipProvider></QueryClientProvider>) };
 }
-/** The list row a program's path is shown in. */
-function rowOf(path: HTMLElement): HTMLElement { const row = path.closest('li'); if (row === null) throw new Error('no row'); return row; }
 beforeEach(() => { vi.clearAllMocks(); calls.read.mockResolvedValue(snapshot()); calls.write.mockResolvedValue(snapshot()); });
 afterEach(async () => { cleanup(); await setLocale('en'); });
 
@@ -152,51 +149,20 @@ it('keeps a different canonical path distinct when the acknowledged discovery re
 it('keeps local harness policy exact even when the separate registry is delegated', async () => {
   const user = userEvent.setup();
   draw(machine({ harnesses: [], discovered_harnesses: [program], searched_harness_kinds: ['codex'], policy: { 'agent.harnesses': [{ kind: 'claude-code', path: '/opt/claude' }], 'policy.delegated': ['agent.programs'] } }));
-  const row = rowOf(await screen.findByText('…/agent bins/codex'));
-  await user.click(within(row).getByRole('button', { name: 'Use' }));
-  const exact = `${command} set agent.harnesses '[{"kind":"claude-code","path":"/opt/claude"},{"kind":"codex","path":"/opt/agent bins/codex"}]'`;
-  expect(within(row).getByText((_text, element) => element?.tagName === 'CODE' && element.textContent === exact)).toBeVisible();
-  const refresh = screen.getAllByRole('button', { name: 'Refresh programs' }).find((button) => !row.contains(button));
-  await user.click(refresh!);
+  await screen.findByText('…/agent bins/codex');
+  expect(screen.queryByRole('button', { name: 'Use' })).not.toBeInTheDocument();
+  const exact = `${command} set agent.harnesses '[{"kind":"claude-code","path":"/opt/claude"}]'`;
+  expect(screen.getByText((_text, element) => element?.tagName === 'CODE' && element.textContent === exact)).toBeVisible();
+  const refresh = screen.getByRole('button', { name: 'Refresh programs' }); await user.click(refresh);
   await waitFor(() => expect(calls.write).toHaveBeenCalledExactlyOnceWith('machine', { action: 'reload' }));
 });
 
-it('offers only the local commands when a local harness value vetoes wildcard handover', async () => {
-  const user = userEvent.setup();
+it('keeps Use and Remove absent when a local harness value vetoes wildcard handover', async () => {
   draw(machine({ harnesses: [program], discovered_harnesses: [{ ...program, kind: 'claude-code', path: '/other/claude' }], searched_harness_kinds: ['codex', 'claude-code'],
     policy: { ...confirmedPolicy, 'policy.delegated': ['*'], 'policy.local': { 'agent.harnesses': confirmedPolicy['agent.harnesses'] } } }));
   await screen.findByText('Confirmed', { exact: true });
-  const confirmed = rowOf(screen.getByText('…/agent bins/codex'));
-  await user.click(within(confirmed).getByRole('button', { name: 'Remove' }));
-  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-  expect(within(confirmed).getByText((_text, element) => element?.tagName === 'CODE' && element.textContent === `${command} set agent.harnesses '[]'`)).toBeVisible();
-  const found = rowOf(screen.getByText('Claude Code', { exact: true }));
-  await user.click(within(found).getByRole('button', { name: 'Use' }));
-  const accept = `${command} set agent.harnesses '[{"kind":"codex","path":"/opt/agent bins/codex"},{"kind":"claude-code","path":"/other/claude"}]'`;
-  expect(within(found).getByText((_text, element) => element?.tagName === 'CODE' && element.textContent === accept)).toBeVisible();
-  expect(calls.write).not.toHaveBeenCalled();
-});
-
-it('offers Use on a found program of a machine added with the defaults, with the exact command that accepts it and Refresh', async () => {
-  const kept = { 'agent.harnesses': [], 'policy.delegated': [] };
-  const claude = { kind: 'claude-code', path: '/usr/local/bin/claude', version: '2.1.322', daemon: false };
-  const initial = machine({ harnesses: [], discovered_harnesses: [claude, program], searched_harness_kinds: ['claude-code', 'codex'], policy: kept });
-  const accepted = machine({ harnesses: [program], discovered_harnesses: [claude], searched_harness_kinds: ['claude-code', 'codex'],
-    policy: { ...kept, 'agent.harnesses': [{ kind: program.kind, path: program.path }] } });
-  calls.probe.mockResolvedValue(accepted);
-  const user = userEvent.setup(); const view = draw(initial);
-  const row = rowOf(await screen.findByText('…/agent bins/codex'));
-  expect(screen.queryByText((_text, element) => element?.tagName === 'CODE' && element.textContent === `${command} set agent.harnesses '[]'`)).not.toBeInTheDocument();
-  const use = within(row).getByRole('button', { name: 'Use' });
-  await user.click(use);
-  expect(use).toHaveAttribute('aria-expanded', 'true');
-  const exact = `${command} set agent.harnesses '${JSON.stringify([{ kind: program.kind, path: program.path }])}'`;
-  expect(within(row).getByText((_text, element) => element?.tagName === 'CODE' && element.textContent === exact)).toBeVisible();
-  await user.click(within(row).getByRole('button', { name: 'Refresh programs' }));
-  await waitFor(() => expect(calls.probe).toHaveBeenCalledExactlyOnceWith('machine'));
-  expect(await screen.findByText('Confirmed', { exact: true })).toBeVisible();
-  expect(view.cache.getQueryData(machineKey('machine'))).toEqual(accepted);
-  expect(screen.queryByText((_text, element) => element?.tagName === 'CODE' && element.textContent === exact)).not.toBeInTheDocument();
+  for (const name of ['Use', 'Remove']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Refresh programs' })).toBeEnabled();
   expect(calls.write).not.toHaveBeenCalled();
 });
 
@@ -208,7 +174,7 @@ it('does not offer native mutation for a machine without an applicable role', as
   expect(calls.write).not.toHaveBeenCalled();
 });
 
-it('shows the exact local command after a current native refusal', async () => {
+it('shows the actual local policy command after a current native refusal', async () => {
   calls.write.mockRejectedValue(new ApiError({ type: 'orch:error:policy.not_delegated', code: 'policy.not_delegated', status: 403,
     title: 'Kept on this machine', detail: 'The setting is kept locally.', request_id: 'native-program-policy' }, null));
   const user = userEvent.setup();
@@ -217,10 +183,9 @@ it('shows the exact local command after a current native refusal', async () => {
   await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
   await screen.findByText('Agent programs are kept in this machine’s local policy.');
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-  const row = rowOf(screen.getByText('…/agent bins/codex'));
-  const exact = `${command} set agent.harnesses '[]'`;
-  expect(within(row).getByText((_text, element) => element?.tagName === 'CODE' && element.textContent === exact)).toBeVisible();
-  expect(within(row).getByRole('button', { name: 'Remove' })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
+  const exact = `${command} set agent.harnesses '${JSON.stringify(confirmedPolicy['agent.harnesses'])}'`;
+  expect(screen.getByText((_text, element) => element?.tagName === 'CODE' && element.textContent === exact)).toBeVisible();
   expect(calls.write).toHaveBeenCalledExactlyOnceWith('machine', { action: 'remove_harness', kind: program.kind, path: program.path });
   expect(calls.read).toHaveBeenCalledTimes(1);
 });

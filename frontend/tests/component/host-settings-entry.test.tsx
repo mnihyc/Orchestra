@@ -121,25 +121,3 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
   expect(joined).toEqual({ kind: 'host', value: fresh }); expect(view.cache.getQueryData(hostKey(fresh.id))).toEqual(fresh);
   expect(calls.read).toHaveBeenCalledTimes(1); expect(repair).not.toHaveBeenCalled(); expect(refetch).not.toHaveBeenCalled();
 });
-
-for (const locale of ['en', 'zh-CN'] as const) {
-  it(`says first that an online host has loaded no driver, with the way to allow one (${locale})`, async () => {
-    await setLocale(locale);
-    calls.read.mockResolvedValue({ ...detailHost, drivers: [] });
-    const user = userEvent.setup(); draw(<Scene />);
-    expect(await screen.findByText(i18n.t('hosts.drivers.noneLoaded'))).toBeVisible();
-    await user.click(screen.getByRole('button', { name: i18n.t('machinePrograms.openPolicy') }));
-    expect(screen.getByRole('tab', { name: i18n.t('hosts.tabs.settings') })).toHaveAttribute('aria-selected', 'true');
-    expect(calls.read).toHaveBeenCalledTimes(1);
-  });
-}
-
-it('says nothing of drivers on a host that loaded one or whose machine is away', async () => {
-  for (const host of [detailHost, { ...detailHost, drivers: [], machine: { ...detailHost.machine, online: false } }]) {
-    calls.read.mockResolvedValue(host);
-    draw(<Scene />);
-    expect(await screen.findByRole('heading', { name: host.name, level: 1 })).toBeVisible();
-    expect(screen.queryByText(i18n.t('hosts.drivers.noneLoaded'))).not.toBeInTheDocument();
-    cleanup();
-  }
-});

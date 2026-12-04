@@ -12,7 +12,7 @@
 import { Hint } from '@/features/help/Hint';
 import { useContentFocused, useViewInstance } from '@/features/workbench/instance';
 import { useMutation, useQueries } from '@tanstack/react-query';
-import { ArrowRightLeft, Bot, Box, ChevronRight, Ellipsis, GitFork, History, LoaderCircle, MessageSquareDashed, MessagesSquare, Search, SquareTerminal } from 'lucide-react';
+import { ArrowRightLeft, Box, ChevronRight, Ellipsis, GitFork, History, LoaderCircle, MessageSquareDashed, MessagesSquare, Search, SquareTerminal } from 'lucide-react';
 import { Suspense, useContext, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useStopRequest } from '@/features/composer/stopState';
@@ -216,9 +216,8 @@ export function StateFact({ thread, compact = false }: { thread: Thread; compact
   </span>;
 }
 
-/** What may leave the row, in the order it stays: the last leaves first. The agents stay longest: watching them is what the row is most often for. */
-export const HEADER_FOLDS = ['agents', 'messages-nav', 'messages', 'changes', 'find', 'view', 'help'] as const;
-const FOLDABLE = HEADER_FOLDS;
+/** What may leave the row, in the order it stays: the last leaves first. */
+const FOLDABLE = ['messages-nav', 'messages', 'agents', 'changes', 'find', 'view', 'help'] as const;
 
 /** The sub-agent shown in place of the main conversation: its step, its name and the way back. */
 export interface ShownAgent {
@@ -277,10 +276,9 @@ function OpenThreadMenu({ thread, nav, entries }: {
   return <DropdownEntries entries={entries(nodeEntries, automatic, nav === undefined ? current : nav)} />;
 }
 
-export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, recoverySwitchVisible = false, notes = null, nav, agent = null, onAgent }: {
+export function ThreadHeader({ thread, onRevealItem, recoverySwitchVisible = false, notes = null, nav, agent = null, onAgent }: {
   thread: Thread;
   onRevealItem?: ((itemId: string) => void) | undefined;
-  secondaryReads?: boolean;
   recoverySwitchVisible?: boolean;
   notes?: HTMLElement | null;
   /** The people's messages and the moves between them; none while a sub-agent's conversation is shown. */
@@ -355,7 +353,7 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
   const mayDrive = holds(thread.access, 'thread.interact') && !thread.archived;
   const wake = readOnly ? null : (background.closed ? null : background.roster?.wake) ?? thread.background ?? null;
   const goal = thread.goal ?? null;
-  const agentList = useAgentCatalog(thread.id, wake?.tasks, secondaryReads || agentsOpen);
+  const agentList = useAgentCatalog(thread.id, wake?.tasks);
   const agents = agentList.entries;
   const hasAgents = agentList.count === null || agentList.count > 0 || agents.length > 0;
   const mayEnd = mayDrive && !readOnly && !background.closed;
@@ -405,11 +403,7 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
       { id: 'next-message', label: t('thread.messages.next'), shortcut: 'Mod+Alt+ArrowDown', disabled: moves.canNext ? false : t('thread.messages.noLater'), onSelect: () => { moves.next(); } },
       { id: 'messages', label: t('thread.messages.title'), onSelect: () => setMessagesOpen(true) },
     ];
-    // The agents, when they had to leave the row, come first in the menu with their count, as they stood in the row.
-    const agentsEntry: MenuEntry[] = hasAgents && agentsFolded ? [{ id: 'agents', label: agentList.count === null ? t('thread.agents.title') : t('thread.agents.count', { count: agentList.count }),
-      icon: <Bot aria-hidden />, onSelect: () => setAgentsOpen(true) }] : [];
     return [
-      ...agentsEntry,
       // Everything the head once held beside the title, in the order it stood.
       ...headerActions,
       ...(mayManage && thread.side_of === null && !thread.archived ? [{ id: 'move-topic', label: t('threadMove.menu'), disabled: readOnly ? t('messageVersions.activeActions') : thread.lock !== null ? t('threadMove.jobMustEnd') : false, onSelect: () => setMovingTopic(true) } as MenuEntry] : []),
@@ -430,7 +424,7 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
           { type: 'radio', id: 'reading-mode', label: t('thread.viewModes.label'), value: preferences.detail, options: detailChoices(t),
             onValueChange: (value) => { const choice = detailChoices(t).find((entry) => entry.value === value); if (choice !== undefined) preferences.setDetail(choice.value); } },
           ...moveEntries,
-          ...(hasAgents && !agentsFolded ? [{ id: 'agents', label: t('thread.agents.title'), onSelect: () => setAgentsOpen(true) } as MenuEntry] : []),
+          ...(hasAgents ? [{ id: 'agents', label: t('thread.agents.title'), onSelect: () => setAgentsOpen(true) } as MenuEntry] : []),
           runningEntry,
           changesEntry,
           ...((thread.sides?.open ?? 0) > 0 ? [{ id: 'side-threads', label: t('side.chip.text', { count: thread.sides?.open ?? 0 }), onSelect: () => setSidesOpen(true) } as MenuEntry] : []),

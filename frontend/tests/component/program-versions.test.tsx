@@ -173,38 +173,6 @@ it.each(['en', 'zh-CN'] as const)('identifies and refreshes the selected executa
   expect(screen.getByText('bin/orch-connector')).toBeVisible();
 });
 
-it.each(['en', 'zh-CN'] as const)('checks an installed program that no catalogue build matches on its own machine and shows the result in its row in %s', async (locale) => {
-  await setLocale(locale);
-  const at = '2026-11-21T19:00:00Z';
-  const codexAt = '/usr/local/bin/codex';
-  const fakeAt = '/usr/local/bin/orch-connector';
-  const own = (path: string, check: unknown, canCheck = true) => ({ machine_id: detailMachine.id, path, can_check: canCheck, check });
-  const rows = (codex: unknown, fake: unknown) => [
-    { kind: 'codex', version: '0.167.2', build: null, installed: own(codexAt, codex) },
-    { kind: 'fake', version: 'unknown', build: null, installed: own(fakeAt, fake) },
-    { kind: 'dsh', version: '0.2.1', build: null, installed: own('/usr/local/bin/dsh', null, false) },
-  ] as RunningHarnessBuild[];
-  state.running = rows(null, null);
-  state.refreshMachine.mockReset().mockImplementation((_machine, body) => {
-    if (body.action === 'check_harness' && body.kind === 'codex') state.running = rows({ kind: 'codex', path: codexAt, sha256: 'e'.repeat(64), builtin: false, at, status: 'failed', version: '0.167.2', missing: ['turn/steer'], off: [], error: null }, null);
-    if (body.action === 'check_harness' && body.kind === 'fake') state.running = rows({ kind: 'codex', path: codexAt, sha256: 'e'.repeat(64), builtin: false, at, status: 'failed', version: '0.167.2', missing: ['turn/steer'], off: [], error: null }, { kind: 'fake', path: fakeAt, sha256: null, builtin: true, at, status: 'checked', version: null, missing: [], off: [], error: null });
-    return Promise.resolve({ can_manage: true, entries: [], capabilities: [], approvals: [], config_file: null, machine_view: detailMachine });
-  });
-  show(<EnvironmentPrograms id="lab" machineId={detailMachine.id} />);
-  const region = await screen.findByRole('region', { name: i18n.t('programVersions.running') });
-  const row = (kind: string) => { const found = region.querySelector<HTMLElement>(`[data-program="${kind}"]`); if (found === null) throw new Error(kind); return found; };
-  await within(region).findAllByRole('button', { name: i18n.t('admin.harnesses.check') });
-  expect(region).not.toHaveTextContent(i18n.t('programVersions.unknownCheck'));
-  expect(within(row('dsh')).queryByRole('button', { name: i18n.t('admin.harnesses.check') })).not.toBeInTheDocument();
-  await userEvent.click(within(row('codex')).getByRole('button', { name: i18n.t('admin.harnesses.check') }));
-  expect(state.refreshMachine).toHaveBeenCalledExactlyOnceWith(detailMachine.id, { action: 'check_harness', kind: 'codex', path: codexAt });
-  expect(await within(row('codex')).findByText(i18n.t('admin.harnesses.status.failed'))).toBeVisible();
-  expect(within(row('codex')).getByText(i18n.t('admin.harnesses.missing', { names: 'turn/steer' }))).toBeVisible();
-  await userEvent.click(within(row('fake')).getByRole('button', { name: i18n.t('admin.harnesses.check') }));
-  expect(await within(row('fake')).findByText(i18n.t('admin.harnesses.status.checked'))).toBeVisible();
-  expect(within(row('fake')).getByText(i18n.t('programVersions.builtIntoConnector'))).toBeVisible();
-});
-
 it('fetches a typed version before allowing it into the policy and preserves a vendor refusal', async () => {
   const user = userEvent.setup();
   const write = vi.fn();

@@ -148,17 +148,15 @@ it('browses thirteen usable rows, follows an empty native page, deduplicates and
   expect(choices().getByRole('option', { name: current.name })).toHaveAttribute('aria-disabled', 'true');
   await user.tab(); expect(screen.getByRole('button', { name: i18n.t('resourceGroups.collapse', { name: home.name }) })).toHaveFocus();
   await user.tab(); expect(screen.getByRole('link', { name: home.name })).toHaveFocus();
-  // A picker's group header holds no act of the lists (Make pool, Sharing policy): the next stop is the list's More.
-  expect(screen.queryByRole('button', { name: i18n.t('pools.makeFrom', { name: home.name }) })).toBeNull();
-  expect(screen.queryByRole('button', { name: i18n.t('resourceGroups.sharingOf', { name: home.name }) })).toBeNull();
+  await user.tab(); expect(screen.getByRole('button', { name: i18n.t('pools.makeFrom', { name: home.name }) })).toHaveFocus();
+  await user.tab(); expect(screen.getByRole('button', { name: i18n.t('resourceGroups.sharingOf', { name: home.name }) })).toHaveFocus();
   await user.tab(); expect(screen.getByRole('button', { name: i18n.t('ui.pagination.more') })).toHaveFocus();
   await user.keyboard('{Enter}'); await waitFor(() => expect(reads()).toHaveLength(2));
   await waitFor(() => expect(field()).toHaveFocus()); expect(choices().getAllByRole('option')).toHaveLength(14);
   await user.tab(); expect(screen.getByRole('button', { name: i18n.t('resourceGroups.collapse', { name: home.name }) })).toHaveFocus();
   await user.tab(); expect(screen.getByRole('link', { name: home.name })).toHaveFocus();
-  // A picker's group header holds no act of the lists (Make pool, Sharing policy): the next stop is the list's More.
-  expect(screen.queryByRole('button', { name: i18n.t('pools.makeFrom', { name: home.name }) })).toBeNull();
-  expect(screen.queryByRole('button', { name: i18n.t('resourceGroups.sharingOf', { name: home.name }) })).toBeNull();
+  await user.tab(); expect(screen.getByRole('button', { name: i18n.t('pools.makeFrom', { name: home.name }) })).toHaveFocus();
+  await user.tab(); expect(screen.getByRole('button', { name: i18n.t('resourceGroups.sharingOf', { name: home.name }) })).toHaveFocus();
   await user.tab(); expect(screen.getByRole('button', { name: i18n.t('ui.pagination.more') })).toHaveFocus();
   await user.keyboard('{Enter}'); await waitFor(() => expect(choices().getAllByRole('option')).toHaveLength(15));
   expect(screen.queryByRole('button', { name: i18n.t('ui.pagination.more') })).not.toBeInTheDocument();

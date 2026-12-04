@@ -1038,31 +1038,6 @@ BEGIN
 END;
 $$;
 
--- The commands a job's plan names: the id of each `…_command` it holds and every member of each `…_commands`
--- journal (an object's keys, an array's elements). Their index finds the jobs that own a command without reading
--- every job's plan; each lookup still applies its own condition to the jobs it finds. Its cost tells the planner
--- that computing it for every row is dearer than reading the index.
-CREATE FUNCTION public.job_command_references(plan jsonb) RETURNS text[]
-    LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE COST 1000
-    AS $$
-  SELECT COALESCE(array_agg(DISTINCT found.reference), '{}')
-    FROM jsonb_each(CASE WHEN jsonb_typeof(plan) = 'object' THEN plan ELSE '{}' END) entry,
-         LATERAL (
-           SELECT entry.value ->> 'id'
-            WHERE right(entry.key, 8) = '_command' AND jsonb_typeof(entry.value) = 'object'
-           UNION ALL
-           SELECT jsonb_object_keys(entry.value)
-            WHERE right(entry.key, 9) = '_commands' AND jsonb_typeof(entry.value) = 'object'
-           UNION ALL
-           SELECT jsonb_array_elements_text(entry.value)
-            WHERE right(entry.key, 9) = '_commands' AND jsonb_typeof(entry.value) = 'array'
-           UNION ALL
-           SELECT entry.value #>> '{}'
-            WHERE right(entry.key, 9) = '_commands' AND jsonb_typeof(entry.value) = 'string'
-         ) found(reference)
-   WHERE found.reference IS NOT NULL
-$$;
-
 CREATE FUNCTION public.job_views_notify() RETURNS trigger
     LANGUAGE plpgsql
     AS $$

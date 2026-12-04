@@ -46,22 +46,6 @@ const CPU_MILLIS_PER_CPU: i64 = 1_000;
 /// The word of the source a template names when it names none of the three.
 const SOURCE_NONE: &str = "image";
 
-/// How a host comes to have a driver, said wherever one is missing: a driver its policy allows is loaded when
-/// its node starts, so allowing one takes a restart of the node.
-pub const DRIVER_LOADING: &str = "a host loads a driver its policy allows when its node starts";
-
-/// Whether a host whose drivers report `drivers` (by name) makes a template of `kind` with `driver`: the
-/// driver is loaded there and offers that kind, or names no kinds at all.
-#[must_use]
-pub fn driver_makes(drivers: &Json, driver: &str, kind: &str) -> bool {
-    drivers.get(driver).is_some_and(|descriptor| {
-        descriptor
-            .get("spec_schemas")
-            .and_then(Json::as_object)
-            .is_none_or(|pools| pools.contains_key(kind))
-    })
-}
-
 /// What an environment declares it needs: the least it is of use with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Needs {
@@ -953,10 +937,9 @@ async fn host_places_inner(
             |policy| {
                 let capabilities=orch_driver_contract::capabilities::CapabilityState {base:wanted.capabilities.clone(),..Default::default()};
                 let template=wanted.template.id.to_string();
-                // A host without the template's driver cannot make it at all, which its Driver reason below says;
-                // a policy refusal is only what the policy of a driver that is there refuses.
                 host.drivers.get(&wanted.template.driver)
-                    .and_then(|descriptor| policy_descriptor(&wanted.template.driver, descriptor).map_or_else(|| Some("the host has not reported a complete driver descriptor".into()), |descriptor| policy.drivers.check(&descriptor,&wanted.template.spec,Some(&template),&capabilities).err()))
+                    .and_then(|descriptor| policy_descriptor(&wanted.template.driver, descriptor))
+                    .map_or_else(|| Some("the host has not reported a complete driver descriptor".into()), |descriptor| policy.drivers.check(&descriptor,&wanted.template.spec,Some(&template),&capabilities).err())
                     .or_else(||serde_json::from_value(wanted.limits.clone()).ok().and_then(|limits|policy.bounded_resources(limits).err()))
             });
         if policy_refusal.is_some() {
@@ -967,7 +950,10 @@ async fn host_places_inner(
             reasons.push(HostReason::Unschedulable);
         }
         let driver = &wanted.template.driver;
-        let makes = driver_makes(&host.drivers, driver, &wanted.template.kind);
+        let makes = host.drivers.get(driver).is_some_and(|descriptor| {
+            let pools = descriptor.get("spec_schemas").and_then(Json::as_object);
+            pools.is_none_or(|pools| pools.contains_key(&wanted.template.kind))
+        });
         let classes = descriptor_lists(&host, driver, "runtime_classes").unwrap_or_default();
         let class_missing = wanted
             .runtime_class

@@ -171,9 +171,6 @@ pub enum JobWorkPolicyKey {
     /// Native count execution allowance.
     #[serde(rename = "jobs.measurement_timeout_secs")]
     MeasurementTimeout,
-    /// Time without progress on a repository clone.
-    #[serde(rename = "source.clone_idle_secs")]
-    CloneIdle,
     /// Native file work execution allowance.
     #[serde(rename = "jobs.io_timeout_secs")]
     IoTimeout,

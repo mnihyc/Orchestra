@@ -949,9 +949,6 @@ mod purpose_tests {
             ("gpt-4o-mini-transcribe", Some(Transcription)),
             ("gpt-4o-mini-tts", Some(SpeechGeneration)),
             ("gpt-image-1", Some(ImageGeneration)),
-            ("models/gemini-4-neon", Some(Generation)),
-            ("gemini-4-hydrogen", Some(Generation)),
-            ("gemini-3-pro-image", Some(ImageGeneration)),
             ("gateway/claude-haiku-5.5", Some(Generation)),
             ("embedding-team/private-alias", None),
         ] {

@@ -729,7 +729,7 @@ pub(crate) async fn show_inventory_prepared(
     let activity = crate::routes::resources::view::environment_activity(conn, &ids).await?;
     let display_settings = &prepared.display_settings;
     let maximum_keep_days =
-        i64::try_from(orch_settings::retention::deleted_keep_days(conn).await?).unwrap_or(i64::MAX);
+        i64::try_from(ctx.app.config.retention.soft_delete_days).unwrap_or(i64::MAX);
     let lifetimes: HashMap<_, _> = orch_db::queries::environments::temporary::among(conn, &ids)
         .await?
         .into_iter()
@@ -1349,7 +1349,6 @@ orch_api_base::__api_bind_58797c68d7!();
 fn job_ref(job: &job_rows::JobRow) -> JobRef {
     let (progress, _) = orch_engine::jobs::runner::read_progress(job);
     JobRef {
-        clone: None,
         id: job.id,
         kind: job.kind.clone(),
         state: match job.state.as_str() {

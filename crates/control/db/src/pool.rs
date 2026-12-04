@@ -22,24 +22,21 @@ use tracing::instrument::WithSubscriber as _;
 /// One connection, alone or inside a transaction.
 pub type Conn = sqlx::PgConnection;
 
+/// How long a caller waits for a free connection before the request
+/// fails: long enough to ride out a burst, short enough that a stuck
+/// database shows as errors and not as hanging requests.
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The default warning boundary for a statement or a successful pool acquisition: one second.
 const SLOW_DEFAULT: Duration = Duration::from_secs(1);
 
 /// What the database refuses to let a connection of a pool do, so that no session can
-/// hold rows, a pooled connection or the vacuum horizon for long, and how many statements
-/// each connection keeps prepared.
+/// hold rows, a pooled connection or the vacuum horizon for long.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// How long acquiring a pool connection, including opening it, may take.
-    pub acquire_timeout: Duration,
     /// How long a session may sit inside a transaction doing nothing before PostgreSQL ends it.
     pub idle_in_transaction: Duration,
     /// How long one statement may run before PostgreSQL cancels it; none for no bound.
     pub statement: Option<Duration>,
-    /// How many statements a connection keeps prepared, the least recently used given up first. A
-    /// statement that is not kept costs a round trip to prepare it again, and PostgreSQL parses
-    /// and plans it again, each time it runs.
-    pub prepared_statements: usize,
 }
 
 impl Limits {
@@ -48,59 +45,16 @@ impl Limits {
     /// builds and loaded machines. Statements are cancelled after 15 s, fifteen times the
     /// one-second statement budget and longer than the 10 s pool acquisition timeout,
     /// so a statement blocked on a lock fails instead of retaining a connection indefinitely.
-    pub const REQUESTS: Self = Self::milliseconds(
-        orch_config::server::DATABASE_ACQUIRE_TIMEOUT_MS,
-        orch_config::server::DATABASE_REQUEST_STATEMENT_TIMEOUT_MS,
-        orch_config::server::DATABASE_IDLE_TRANSACTION_TIMEOUT_MS,
-        orch_config::server::DATABASE_PREPARED_STATEMENTS,
-    );
+    pub const REQUESTS: Self = Self {
+        idle_in_transaction: Duration::from_secs(10),
+        statement: Some(Duration::from_secs(15)),
+    };
     /// A background service's (the worker): the same 10 s for a transaction left idle, and no statement bound,
     /// for the rare long statement of a purge, a rollup or a migration of data that it runs.
-    pub const BACKGROUND: Self = Self::milliseconds(
-        orch_config::server::DATABASE_ACQUIRE_TIMEOUT_MS,
-        orch_config::server::DATABASE_BACKGROUND_STATEMENT_TIMEOUT_MS,
-        orch_config::server::DATABASE_IDLE_TRANSACTION_TIMEOUT_MS,
-        orch_config::server::DATABASE_PREPARED_STATEMENTS,
-    );
-
-    /// Request limits from the configuration already loaded before opening the database.
-    #[must_use]
-    pub fn requests(config: &orch_config::server::Database) -> Self {
-        Self::configured(config, config.request_statement_timeout_ms)
-    }
-
-    /// Worker and maintenance limits from that process's startup configuration.
-    #[must_use]
-    pub fn background(config: &orch_config::server::Database) -> Self {
-        Self::configured(config, config.background_statement_timeout_ms)
-    }
-
-    fn configured(config: &orch_config::server::Database, statement_ms: u64) -> Self {
-        Self::milliseconds(
-            config.acquire_timeout_ms,
-            statement_ms,
-            config.idle_transaction_timeout_ms,
-            config.prepared_statements,
-        )
-    }
-
-    const fn milliseconds(
-        acquire_ms: u64,
-        statement_ms: u64,
-        idle_ms: u64,
-        prepared_statements: usize,
-    ) -> Self {
-        Self {
-            acquire_timeout: Duration::from_millis(acquire_ms),
-            idle_in_transaction: Duration::from_millis(idle_ms),
-            statement: if statement_ms == 0 {
-                None
-            } else {
-                Some(Duration::from_millis(statement_ms))
-            },
-            prepared_statements,
-        }
-    }
+    pub const BACKGROUND: Self = Self {
+        idle_in_transaction: Duration::from_secs(10),
+        statement: None,
+    };
 
     /// The settings a connection of the pool starts with: these limits, and no JIT compilation.
     /// PostgreSQL compiles a statement with LLVM once the planner's estimate passes
@@ -115,18 +69,15 @@ impl Limits {
             "idle_in_transaction_session_timeout",
             millis(self.idle_in_transaction),
         )];
-        settings.push((
-            "statement_timeout",
-            millis(self.statement.unwrap_or_default()),
-        ));
+        if let Some(statement) = self.statement {
+            settings.push(("statement_timeout", millis(statement)));
+        }
         settings.push(("jit", "off".to_owned()));
         settings
     }
 
     fn apply(self, options: PgConnectOptions) -> PgConnectOptions {
-        options
-            .options(self.settings())
-            .statement_cache_capacity(self.prepared_statements)
+        options.options(self.settings())
     }
 }
 
@@ -171,7 +122,7 @@ pub async fn reading_facts<'a, T, F: Future<Output = T>>(
         return read(tx).await;
     }
     let connection = std::ptr::from_ref::<Conn>(tx).addr();
-    let read_only = tx.read_only();
+    let read_only = matches!(&tx.inner, Transaction::Pooled(inner) if inner.read_only);
     let work = READ_FACTS_UNCHANGED.scope(Cell::new(true), read(tx));
     crate::queries::read_facts::sharing(connection, read_only, work).await
 }
@@ -308,12 +259,6 @@ pub fn guard_reports() -> (u64, u64) {
 
 fn route_now() -> Option<&'static str> {
     SERVING.try_with(|serving| serving.route).ok()
-}
-
-/// The work this task serves ([`serving`]), if any: what a measurement of a statement attributes it to.
-#[must_use]
-pub fn serving_route() -> Option<&'static str> {
-    route_now()
 }
 
 /// Reports a pooled acquisition made while this task holds a transaction of the pool: the second
@@ -480,12 +425,6 @@ impl Tx {
         };
         crate::queries::transaction_guard::begin_scope(&mut tx).await?;
         Ok(tx)
-    }
-
-    /// Whether PostgreSQL enforces a read-only snapshot on this transaction.
-    #[must_use]
-    pub fn read_only(&self) -> bool {
-        matches!(&self.inner, Transaction::Pooled(inner) if inner.read_only)
     }
 
     /// Whether this entry point began a repeatable snapshot before any dependency was read.
@@ -746,7 +685,7 @@ impl Db {
         );
         let pool = PgPoolOptions::new()
             .max_connections(connections)
-            .acquire_timeout(limits.acquire_timeout)
+            .acquire_timeout(ACQUIRE_TIMEOUT)
             .acquire_slow_level(log::LevelFilter::Warn)
             .acquire_slow_threshold(slow_acquire)
             .connect_with(options)
@@ -808,12 +747,6 @@ impl Db {
             pool,
             configured_limits: None,
         }
-    }
-
-    /// Limits applied when this pool was opened; an externally supplied pool is unreported.
-    #[must_use]
-    pub fn configured_limits(&self) -> Option<Limits> {
-        self.configured_limits
     }
 
     /// The pool, for the few things that need it as such (a listener).
@@ -1053,7 +986,7 @@ mod tests {
     fn every_pool_starts_its_connections_without_jit_and_within_its_limits() {
         for (limits, statement) in [
             (Limits::REQUESTS, Some("15000")),
-            (Limits::BACKGROUND, Some("0")),
+            (Limits::BACKGROUND, None),
         ] {
             let settings = limits.settings();
             let value = |name: &str| {
@@ -1075,80 +1008,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_pool_applies_the_configured_deadlines_and_reports_only_known_limits() {
-        let test = TestDb::fresh().await;
-        let limits = Limits {
-            acquire_timeout: Duration::from_millis(31_000),
-            idle_in_transaction: Duration::from_millis(9_876),
-            statement: Some(Duration::from_millis(23_456)),
-            ..Limits::REQUESTS
-        };
-        let db = Db::connect_with_limits(&test.url, 1, SLOW_DEFAULT, SLOW_DEFAULT, limits)
-            .await
-            .unwrap();
-        assert_eq!(
-            db.pool.options().get_acquire_timeout(),
-            limits.acquire_timeout
-        );
-        for (name, expected) in [
-            ("statement_timeout", 23_456_i64),
-            ("idle_in_transaction_session_timeout", 9_876),
-        ] {
-            let applied: i64 =
-                sqlx::query_scalar("SELECT setting::bigint FROM pg_settings WHERE name=$1")
-                    .bind(name)
-                    .fetch_one(db.pool())
-                    .await
-                    .unwrap();
-            assert_eq!(applied, expected);
-        }
-        assert_eq!(db.configured_limits(), Some(limits));
-        assert_eq!(Db::from_pool(test.pool.clone()).configured_limits(), None);
-    }
-
-    #[test]
-    fn each_service_profile_uses_its_loaded_deadlines_instead_of_another_profiles_defaults() {
-        let config = orch_config::server::Database {
-            acquire_timeout_ms: 70_000,
-            request_statement_timeout_ms: 0,
-            background_statement_timeout_ms: 90_000,
-            idle_transaction_timeout_ms: 0,
-            prepared_statements: 64,
-            ..Default::default()
-        };
-        let request = Limits::requests(&config);
-        let background = Limits::background(&config);
-        assert_eq!(request.acquire_timeout, Duration::from_secs(70));
-        assert_eq!(request.prepared_statements, 64);
-        assert_eq!(background.prepared_statements, 64);
-        assert_eq!(background.acquire_timeout, request.acquire_timeout);
-        assert_eq!(request.idle_in_transaction, Duration::ZERO);
-        assert_eq!(request.statement, None);
-        assert_eq!(background.statement, Some(Duration::from_secs(90)));
-        assert_eq!(Limits::requests(&Default::default()), Limits::REQUESTS);
-        assert_eq!(Limits::background(&Default::default()), Limits::BACKGROUND);
-    }
-
-    #[test]
-    fn an_explicitly_unbounded_pool_clears_the_databases_own_statement_default() {
-        let limits = Limits {
-            idle_in_transaction: Duration::ZERO,
-            ..Limits::BACKGROUND
-        };
-        let settings = limits.settings();
-        assert!(
-            settings
-                .iter()
-                .any(|(key, value)| *key == "statement_timeout" && value == "0")
-        );
-        assert!(
-            settings
-                .iter()
-                .any(|(key, value)| *key == "idle_in_transaction_session_timeout" && value == "0")
-        );
-    }
-
-    #[tokio::test]
     async fn a_connection_of_a_pool_runs_without_jit() {
         let test = TestDb::fresh().await;
         let db =
@@ -1160,39 +1019,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(jit, "off");
-    }
-
-    /// A turn's start alone runs a few hundred distinct statements. A connection that kept only the last hundred
-    /// would parse and plan most of them again on every turn, each a round trip more and the planner's work again.
-    #[tokio::test]
-    async fn a_connection_keeps_every_statement_of_a_busy_path_prepared() {
-        let test = TestDb::fresh().await;
-        let db =
-            Db::connect_with_limits(&test.url, 1, SLOW_DEFAULT, SLOW_DEFAULT, Limits::REQUESTS)
-                .await
-                .unwrap();
-        let distinct = 300_i64;
-        for round in 0..2_i64 {
-            let mut conn = db.acquire().await.unwrap();
-            for statement in 0..distinct {
-                let sql = format!("SELECT {statement}::bigint + $1");
-                let _: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-                    .bind(round)
-                    .fetch_one(&mut *conn)
-                    .await
-                    .unwrap();
-            }
-        }
-        let mut conn = db.acquire().await.unwrap();
-        let prepared: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM pg_prepared_statements WHERE NOT from_sql")
-                .fetch_one(&mut *conn)
-                .await
-                .unwrap();
-        assert!(
-            prepared > distinct,
-            "the connection keeps {prepared} statements prepared after running {distinct} distinct ones twice"
-        );
     }
 
     #[tokio::test]

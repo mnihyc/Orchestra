@@ -170,10 +170,6 @@ pub struct ApprovalOption {
     /// For scope `thread`: the matcher the adapter verifies on later requests, shown before it is chosen; `null`
     /// otherwise. An option of scope `thread` without one offers nothing for the thread.
     pub rule: Option<ApprovalMatcher>,
-    /// Whether the agent reads the words a person gives with this answer: a refusal that tells it what to do
-    /// instead. An answer that does not take them offers no place for them.
-    #[serde(default, skip_serializing_if = "crate::common::is_false")]
-    pub note: bool,
 }
 
 /// An answer allowed for one thread: later requests that offer the same matcher, while the thread keeps its

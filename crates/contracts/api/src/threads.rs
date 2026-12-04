@@ -463,9 +463,6 @@ impl BuiltinThreadProgram {
 /// thread holds no access of its own; whoever acts on it uses what they themselves hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadBinding {
-    /// Actual accepted-session skill state, absent when no outcome was captured.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_skills: Option<crate::skills::SessionSkillsSummary>,
     /// The active admitted failover, kept apart from the person's configured choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_route: Option<Box<ThreadCallRoute>>,
@@ -2180,7 +2177,7 @@ pub struct MarkerHarnessChanged {
     pub reported_at: Time,
 }
 
-/// One compact record of a retry or continuation: a rule's, or a person's own from the recovery's controls.
+/// One compact record of an automatic retry or continuation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MarkerCallRecovery {
     /// Retry, continue or failover.
@@ -2194,11 +2191,8 @@ pub struct MarkerCallRecovery {
     /// The recorded step's attempt limit; absent in older history and steps without a limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<u32>,
-    /// This line was caused by a configured rule; false for a person's own Continue or Retry.
+    /// This line was caused by a configured rule.
     pub automatic: bool,
-    /// The person who pressed Continue or Retry, where the line is theirs rather than a rule's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub by: Option<UserRef>,
     /// The input whose author still answers for the work.
     pub input_id: Id,
     /// The configured destination's routing name, present for a failover.

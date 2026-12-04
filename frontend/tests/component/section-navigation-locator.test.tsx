@@ -132,15 +132,3 @@ it.each(['responsive', 'sidebar', 'nested'] as const)('keeps long section lists 
   if (presentation === 'sidebar') expect(nav).toHaveClass('overflow-y-auto');
   else expect(nav.querySelector('ul')).toHaveClass('overflow-x-auto');
 });
-
-it('opens a section list that shows every name without asking any style of it', () => {
-  const items = Array.from({ length: 4 }, (_, index) => ({ id: `section-${index}`, label: `Section ${index}`, link: <a href={`#section-${index}`} /> }));
-  const styles = vi.spyOn(window, 'getComputedStyle');
-  show(<SectionNav label="Settings groups" current="section-3" items={items} />);
-  // Only what opening asked: finding elements by role below reads their styles too.
-  const asked = styles.mock.calls.map(([element]) => element);
-  styles.mockRestore();
-  const nav = screen.getByRole('navigation', { name: 'Settings groups' });
-  expect(within(nav).getByRole('link', { name: 'Section 3' })).toHaveAttribute('aria-current', 'page');
-  expect(asked.filter((element) => nav.contains(element))).toHaveLength(0);
-});

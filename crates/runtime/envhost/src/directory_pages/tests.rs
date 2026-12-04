@@ -448,7 +448,6 @@ fn page_outcome(value: &Result<Page>) -> &'static str {
             HostError::ExecNotOffered(_) => "ExecNotOffered",
             HostError::McpImportDisabled => "McpImportDisabled",
             HostError::McpAddDisabled => "McpAddDisabled",
-            HostError::CloneStalled(_) => "CloneStalled",
             HostError::Timeout(_) => "Timeout",
             HostError::Busy(_) => "Busy",
             HostError::Content(_) => "Content",

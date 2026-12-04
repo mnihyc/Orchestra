@@ -41,8 +41,7 @@ import { formatNumber } from '@/lib/format';
 import { DAY_MS, formatDateTime, useNow } from '@/lib/time';
 import { Page, PageHeader, PlaceMark, Section } from '@/shell/Page';
 import { Badge } from '@/ui/Badge';
-import { Button } from '@/ui/Button';
-import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
+import { ErrorState } from '@/ui/ErrorState';
 import { InlineAlert } from '@/ui/InlineAlert';
 import { RelativeTime } from '@/ui/RelativeTime';
 import { Skeleton, SkeletonGroup, SkeletonRows, type SkeletonReads } from '@/ui/Skeleton';
@@ -176,8 +175,7 @@ export function Machine({ machineId, tab, onTab }: MachineProps) {
   const acts = useMachineActs();
 
   if (query.isPending) return <Skeletons read={query} />;
-  // A refresh that failed keeps the machine on screen with one line and Try again; only a first read that failed has nothing to show.
-  if (query.data === undefined) return <ErrorState className="h-full" error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} />;
+  if (query.isError) return <ErrorState className="h-full" error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} />;
   const machine = query.data;
   const { edit, primary, menu } = acts.page(machine);
   const registration = tab === 'programs' || tab === 'sessions' ? tab : 'registered';
@@ -187,7 +185,6 @@ export function Machine({ machineId, tab, onTab }: MachineProps) {
   const sectionHref = (section: string) => `/resources/machines/${encodeURIComponent(machine.id)}?tab=${section}`;
 
   const notices = <>
-    {query.isError && <ErrorAlert error={query.error} action={<Button size="sm" pending={query.isRefetching} onClick={() => void query.refetch()}>{t('common.tryAgain')}</Button>} />}
     <UpdateNotice update={machine.software_update} action={primary?.id === 'update-now' ? primary : null} />
     <MachineSandboxReadiness key={machine.id} values={machine.environment_sandboxes} />
   </>;

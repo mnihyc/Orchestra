@@ -1,5 +1,5 @@
 /** The complete tree grid as a reader uses it: remembered columns, server sorting, keyboard branches and minimal paths. */
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -180,39 +180,7 @@ describe('the complete hierarchy', () => {
     expect(screen.queryByText('This screen could not be shown')).not.toBeInTheDocument();
   });
 
-  it.each([[1440, 420], [400, 360]])('fits its %i px screen with only %i px available to the table', async (screenWidth, paneWidth) => {
-    vi.stubGlobal('innerWidth', screenWidth);
-    type Notify = (entries: Partial<ResizeObserverEntry>[]) => void;
-    const observations = new Map<Notify, Set<Element>>();
-    vi.stubGlobal('ResizeObserver', class {
-      private elements = new Set<Element>();
-      constructor(private notify: Notify) {}
-      observe(element: Element) { this.elements.add(element); observations.set(this.notify, this.elements); }
-      unobserve(element: Element) { this.elements.delete(element); }
-      disconnect() { this.elements.clear(); observations.delete(this.notify); }
-    });
-    const resize = (target: HTMLElement, width: number) => act(() => {
-      const subscribers = [...observations].filter(([, elements]) => elements.has(target));
-      expect(subscribers.length).toBeGreaterThan(0);
-      for (const [notify] of subscribers) notify([{ target, contentRect: new DOMRect(0, 0, width, 600) }]);
-    });
-    try {
-      adminMode = true;
-      show(<EverythingBrowser />);
-      const table = await screen.findByRole('treegrid');
-      await screen.findByRole('link', { name: 'Acme' });
-      const viewport = table.closest<HTMLElement>('[data-scroll-allow="table"]')!;
-      resize(viewport, paneWidth);
-      expect(table).toHaveAttribute('data-table-layout', 'compact');
-      expect(table.querySelector('[data-column="owner"]')).toBeInTheDocument();
-      expect(table.querySelector('[data-column="last_activity"]')).toBeInTheDocument();
-      expect(table.querySelector('[data-column="admin_access"]')).not.toBeInTheDocument();
-      resize(viewport, 1200);
-      expect(table).toHaveAttribute('data-table-layout', 'wide');
-    } finally { vi.unstubAllGlobals(); }
-  });
-
-  it('keeps Created available while the admin session state stays outside the table', async () => {
+  it('offers Created and keeps the remembered admin column only while the session switch is on', async () => {
     const user = userEvent.setup();
     const view = show(<EverythingBrowser />);
     await screen.findByRole('link', { name: 'Acme' });
@@ -225,7 +193,7 @@ describe('the complete hierarchy', () => {
     expect(screen.getByRole('columnheader', { name: 'Created' })).toBeVisible();
     adminMode = true;
     view.rerender(<EverythingBrowser />);
-    expect(screen.queryByRole('columnheader', { name: 'As admin' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('columnheader', { name: 'As admin' })).toBeVisible();
     adminMode = false;
     view.rerender(<EverythingBrowser />);
     expect(screen.queryByRole('columnheader', { name: 'As admin' })).not.toBeInTheDocument();

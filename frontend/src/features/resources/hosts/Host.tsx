@@ -40,7 +40,7 @@ import { ReadOnlySettingsNotice } from '@/features/settings/ReadOnlyNotice';
 import { SettingsEditor } from '@/features/settings/Editor';
 import { SettingChanges } from '@/ui/SettingChanges';
 import { HostKept } from '@/features/trace/HostKept';
-import { declaredShare, freeCpuWords, hostFreeCpuMillis, placementStorage, usedShare } from '@/features/resources/hosts/words';
+import { declaredShare, freeCpuWords, hostFreeCpuMillis, usedShare } from '@/features/resources/hosts/words';
 import { ResourceAccess } from '@/features/resources/ResourceAccess';
 import { useResourceHeading } from '@/features/resources/trail';
 import type { Host, HostDriver, HostStorage, UnitKind, WhenFull } from '@/generated/api-types';
@@ -199,24 +199,14 @@ export function Drivers({ host }: { host: Host }) {
   );
 }
 
-/** A host that is online and has loaded no driver makes nothing: said first, with the way to allow one. Newly allowed drivers
- * are loaded when the node starts, so the words say to restart it. */
-function NoDriver({ host, onPolicy }: { host: Host; onPolicy?: () => void }) {
-  const { t } = useTranslation();
-  if (host.drivers.length > 0 || !host.machine.online || !holds(host.access, 'host.view')) return null;
-  return <StateLine compact tone="warning" role="status" message={t('hosts.drivers.noneLoaded')}
-    action={onPolicy === undefined ? undefined : <Button size="sm" onClick={onPolicy}>{t('machinePrograms.openPolicy')}</Button>} />;
-}
-
-function Overview({ host, onPolicy }: { host: Host; onPolicy?: () => void }) {
+function Overview({ host }: { host: Host }) {
   const { t } = useTranslation();
   const words = useAmountWords();
   const {locale}=useFormatContext();
   const usage=host.usage;
-  const storage=placementStorage(host.storages);
+  const storage=host.storages.find((row)=>row.default) ?? (host.storages.length===1?host.storages[0]:undefined);
   return (
     <div className="flex flex-col gap-6">
-      <NoDriver host={host} onPolicy={onPolicy} />
       <Section id="host-about" title={t('hosts.overview.about')}>
         <Facts compact
           label={t('hosts.overview.about')}
@@ -401,8 +391,7 @@ export function HostScreen({ hostId, tab, onTab }: HostScreenProps) {
   const acts = useHostActs({ onSettings: () => onTab('settings'), afterDelete: () => void navigate({ to: '/resources/hosts' }) });
 
   if (query.isPending) return <Skeletons read={query} />;
-  // A refresh that failed keeps the host on screen with one line and Try again; only a first read that failed has nothing to show.
-  if (query.data === undefined) return query.error instanceof ApiError && query.error.code.startsWith('ports.')
+  if (query.isError) return query.error instanceof ApiError && query.error.code.startsWith('ports.')
     ? <div className="p-6"><PortFault error={query.error} onRefresh={() => void query.refetch()} /></div>
     : <ErrorState className="h-full" error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} />;
   const host = query.data;
@@ -412,7 +401,7 @@ export function HostScreen({ hostId, tab, onTab }: HostScreenProps) {
   const settings = tab === 'policy' || tab === 'ports' ? tab : 'settings';
 
   const tabs = [
-    { value: 'overview' as const, label: t('hosts.tabs.overview'), panel: <Overview host={host} onPolicy={manage ? () => onTab('policy') : undefined} /> },
+    { value: 'overview' as const, label: t('hosts.tabs.overview'), panel: <Overview host={host} /> },
     ...(manage
       ? [
           { value: 'runtimes' as const, label: t('hosts.tabs.runtimes'), count: host.running.environment + host.running.provider, panel: <HostRuntimes host={host} /> },
@@ -438,7 +427,6 @@ export function HostScreen({ hostId, tab, onTab }: HostScreenProps) {
   const shown = tabs.some((candidate) => candidate.value === grouped) ? grouped : 'overview';
 
   const notices = <>
-    {query.isError && <ErrorAlert error={query.error} action={<Button size="sm" pending={query.isRefetching} onClick={() => void query.refetch()}>{t('common.tryAgain')}</Button>} />}
     <UpdateNotice update={host.software_update} action={primary?.id === 'update-now' ? primary : null} />
   </>;
   return (

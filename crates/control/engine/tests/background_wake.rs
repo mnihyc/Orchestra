@@ -728,8 +728,7 @@ async fn human_input_without_a_background_hold_preserves_the_existing_ordinary_q
 }
 
 #[tokio::test]
-async fn a_stopped_turns_task_never_starts_a_turn_by_itself_and_its_result_arrives_with_the_next_input_a_person_lets_run()
- {
+async fn stop_holds_its_future_completion_until_human_input_without_resuming_the_ordinary_queue() {
     use orch_link_contract::background::{BackgroundTaskState, BackgroundTasks};
     let world = World::new().await;
     let thread = world.thread("Stop completion hold").await;
@@ -763,54 +762,27 @@ async fn a_stopped_turns_task_never_starts_a_turn_by_itself_and_its_result_arriv
             }),
         )
         .await;
-    let held_completion = || async {
-        sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE thread_id=$1 AND state='pending' AND state_detail='background_stopped')")
+    common::eventually("the stopped turn's completion to be held", || async {
+        sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE thread_id=$1 AND state_detail='background_stopped')")
             .bind(thread).fetch_one(world.pool.pool()).await.unwrap()
-    };
-    common::eventually("the stopped turn's completion to be held", held_completion).await;
+    }).await;
     assert_eq!(world.turn_starts(thread).len(), 1);
-    // A message a person sends while the Stop holds the queue starts nothing either: the finished task does not
-    // take the turn it was stopped from (no paid work that nobody asked for), and waits, shown as finished.
     world
         .engine()
         .submit_input(&caller, thread, queued("I am back"))
         .await
         .unwrap();
-    world.engine().wake(thread);
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    assert_eq!(
-        world.turn_starts(thread).len(),
-        1,
-        "a stopped turn's task never starts a turn by itself"
-    );
-    assert!(held_completion().await);
+    let next = world.turn_start(thread, 1).await;
+    assert!(next.text.starts_with("Background task \"Build\" finished"));
     let held: bool = sqlx::query_scalar("SELECT queue_held FROM thread_inputs WHERE id=$1")
         .bind(waiting.input.id)
         .fetch_one(world.pool.pool())
         .await
         .unwrap();
-    assert!(held, "the ordinary queue stays held by the Stop");
-    // Resumed, the queue runs the person's messages, and the finished task's result arrives with the first of them.
-    let sync = world.sync(thread).await;
-    world
-        .engine()
-        .resume_queue(&caller, thread, sync.thread.queue.revision)
-        .await
-        .unwrap();
-    let next = world.turn_start(thread, 1).await;
-    assert!(next.text.contains("Already queued"), "{}", next.text);
     assert!(
-        next.text.contains("Background task \"Build\" finished"),
-        "{}",
-        next.text
+        held,
+        "a new input releases completion holds but does not resume the ordinary queue"
     );
-    // The result counts as given once the program takes the turn that carries it.
-    world.say(thread, common::turn_began(next.turn_id)).await;
-    common::eventually(
-        "the result to be delivered with the person's message",
-        || async { !held_completion().await },
-    )
-    .await;
 }
 
 #[tokio::test]

@@ -1,4 +1,4 @@
-//! Standalone data copies use the shared mount planner and durable jobs.
+//! Standalone data copies use the shared mount planner, durable jobs and reviewed audience.
 use super::*;
 use crate::{
     key_operations::{
@@ -14,9 +14,12 @@ use orch_api_contract::{
 };
 use orch_authz::{Caller, CapturedOperation};
 use orch_db::queries::jobs;
-use orch_engine::mount_copies::{
-    self,
-    location::{Review, operation, preparation::Preparation},
+use orch_engine::{
+    mount_copies::{
+        self,
+        location::{Review, operation, preparation::Preparation},
+    },
+    notifications,
 };
 use orch_types::new_id;
 use serde::{Deserialize, Serialize};
@@ -54,7 +57,9 @@ struct Stored {
     body: api::MountCopyPreflightBody,
     plan: api::MountCopyPlan,
     decisions: mount_copies::MountDecisions,
+    audience: Vec<notifications::OperationRecipient>,
     job: Option<Id>,
+    accepted_notify: Option<bool>,
 }
 
 fn mapped(error: orch_engine::operation_scope::continuing::Error) -> ApiError {
@@ -258,6 +263,10 @@ impl effects::Initial for Preview {
             let mut tx = ctx.app.db.begin_snapshot().await?;
             let current =
                 native::http_origin::current(ctx, &mut tx, &preparation.retained()).await?;
+            let principal =
+                Principal::load(&mut tx, current.caller().clone(), ctx.app.clock.time())
+                    .await
+                    .map_err(ApiError::internal)?;
             if !review.current(&mut tx).await.map_err(ApiError::engine)? {
                 return Err(stale());
             }
@@ -271,6 +280,16 @@ impl effects::Initial for Preview {
                 &[input.body.source_machine_id, input.body.target_machine_id],
             )
             .await?;
+            let audience = confirm::audience(&mut tx, &principal, input.mount).await?;
+            let default_on = notifications::operation_default(
+                &mut tx,
+                mount
+                    .home_id
+                    .map_or(orch_settings::Place::System, orch_settings::Place::Node),
+                false,
+            )
+            .await
+            .map_err(ApiError::engine)?;
             let seconds = orch_settings::get::<i64>(
                 &mut tx,
                 mount
@@ -306,6 +325,11 @@ impl effects::Initial for Preview {
                     .ok_or_else(ApiError::not_found)?,
                 copy: decided.fated.first().and_then(|row| row.copy.clone()),
                 blockers: decided.blockers,
+                notification: orch_api_contract::loss::OperationNotificationPlan {
+                    preview_id: Some(input.id),
+                    people: audience.len() as i64,
+                    default_on,
+                },
             };
             native::http_origin::check(ctx, &current)?;
             tx.commit().await.map_err(DbError::from)?;
@@ -314,7 +338,9 @@ impl effects::Initial for Preview {
                 body: input.body,
                 plan,
                 decisions: decided.decisions,
+                audience,
                 job: None,
+                accepted_notify: None,
             })
         })
     }
@@ -342,6 +368,16 @@ impl effects::Apply for Preview {
                     expires_at: value.plan.expires_at.get(),
                     created_at: ctx.now,
                 },
+            )
+            .await?;
+            orch_db::queries::notifications::operations::preview(
+                conn,
+                value.plan.preflight_id,
+                &value
+                    .audience
+                    .iter()
+                    .map(|person| person.user)
+                    .collect::<Vec<_>>(),
             )
             .await?;
             deadline.check()?;

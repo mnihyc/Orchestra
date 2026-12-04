@@ -348,29 +348,21 @@ impl native::Selected for Opening {
                 Some(caps::prepare_reached_for_thread(ctx, conn, &principal, id, None).await?);
             let prepared_caps = reached.as_ref().ok_or_else(ApiError::not_found)?;
             let mut cap_sources = Vec::new();
-            let mut caps_complete = true;
             for home in prepared_caps.homes() {
-                match home {
-                    Home::Node(node) => cap_sources.push(targets::node(conn, node).await?),
-                    Home::Provider { provider, .. } => match targets::page_object(
-                        conn,
-                        ObjectRef {
-                            kind: ObjectKind::Provider,
-                            id: provider,
-                        },
-                    )
-                    .await
-                    {
-                        Ok(target) => cap_sources.push(target),
-                        // A cap kept by a deleted provider leaves the limits pane unavailable;
-                        // the thread still opens.
-                        Err(error) if matches!(error.problem.status, 404 | 410) => {
-                            caps_complete = false;
-                        }
-                        Err(error) => return Err(error),
-                    },
-                    Home::System => cap_sources.push(targets::system()),
-                }
+                cap_sources.push(match home {
+                    Home::Node(node) => targets::node(conn, node).await?,
+                    Home::Provider { provider, .. } => {
+                        targets::page_object(
+                            conn,
+                            ObjectRef {
+                                kind: ObjectKind::Provider,
+                                id: provider,
+                            },
+                        )
+                        .await?
+                    }
+                    Home::System => targets::system(),
+                });
             }
             cap_sources.extend(
                 crate::routes::access::operations::group_targets(
@@ -384,9 +376,7 @@ impl native::Selected for Opening {
                 )
                 .await?,
             );
-            if caps_complete
-                && permitted(ctx, &base, caller, Source::OpeningControls, &cap_sources)?
-            {
+            if permitted(ctx, &base, caller, Source::OpeningControls, &cap_sources)? {
                 controls.extend(cap_sources);
             } else {
                 // A limits pane is complete or unavailable; a key does not silently remove a cap.

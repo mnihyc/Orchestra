@@ -451,6 +451,7 @@ async fn a_reviewed_copy_is_one_durable_job_even_when_confirmation_is_repeated()
     let plan = review_copy(&world, &people, mount, source, target).await;
     let body = MountCopyCreateBody {
         preflight_id: plan.preflight_id,
+        notify: Some(false),
     };
     let mut accepted = Vec::new();
     for _ in 0..2 {
@@ -474,7 +475,7 @@ async fn a_reviewed_copy_is_one_durable_job_even_when_confirmation_is_repeated()
     assert_eq!(row.created_by, Some(people.boss.id()));
     assert_eq!(row.plan["mount_id"], json!(mount));
     assert_eq!(row.plan["target_machine_id"], json!(target));
-    assert!(row.plan.get("notification_operation").is_none());
+    assert_eq!(row.plan["notification_operation"], json!(plan.preflight_id));
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE kind='mount_copy'")
         .fetch_one(&world.db.pool)
         .await
@@ -524,6 +525,7 @@ async fn copy_confirmation_needs_its_own_mount_and_both_machine_grants() {
                 .token(&token)
                 .body(&MountCopyCreateBody {
                     preflight_id: plan.preflight_id,
+                    notify: Some(false),
                 })
                 .send_bytes()
                 .await;
@@ -561,6 +563,7 @@ async fn recreating_a_reviewed_location_invalidates_confirmation_before_any_copy
         .token(&people.boss.token)
         .body(&MountCopyCreateBody {
             preflight_id: plan.preflight_id,
+            notify: Some(false),
         })
         .send_bytes()
         .await;
@@ -588,6 +591,7 @@ async fn a_copy_uses_the_same_current_mount_for_ordinary_job_progress_and_cancel
             .token(&people.boss.token)
             .body(&MountCopyCreateBody {
                 preflight_id: plan.preflight_id,
+                notify: Some(false),
             })
             .send()
             .await

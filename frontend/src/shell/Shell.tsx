@@ -192,15 +192,7 @@ const ShellFrame = memo(function ShellFrame({ userId, leavingAdmin, ready }: { u
   useEffect(() => {
     if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
     const away = new AbortController();
-    // The conversation can paint while its optional summary is still loading.
-    const startup = pageHtmlReads();
-    const address = window.location.href;
-    const pageShown = () => whenContentShown(userId, readerVersion, away.signal);
-    const content = startup?.afterThreadContent?.then(() => {
-      if (startup === pageHtmlReads() && address === window.location.href) return true;
-      return pageShown();
-    }) ?? pageShown();
-    void content.then((shown) => {
+    void whenContentShown(userId, readerVersion, away.signal).then((shown) => {
       if (shown && !away.signal.aborted) return navigator.serviceWorker.register('/sw.js');
     }).catch(() => undefined);
     return () => away.abort();

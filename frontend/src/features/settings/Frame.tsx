@@ -18,7 +18,7 @@ export function SettingsFrame({ title, mark, lead, label, current, items, adminA
   const parent = useContext(PageSectionContext);
   const namedByParent = parent !== null && parent.title === title;
   const context = { title, id: namedByParent ? parent.id : headingId, lead };
-  return <Page wide={current === 'defaults' || current === 'everything'}>
+  return <Page>
     <PageHeader title={title} headingId={headingId} titleInContext={namedByParent} mark={mark} lead={lead} adminAccess={adminAccess} private={privatePage} opening={opening} />
     <div data-settings-frame className="@container">
       <div className="flex min-w-0 flex-col items-stretch gap-6 @min-[600px]:flex-row @min-[600px]:items-start">

@@ -12,7 +12,7 @@ import { treeNode } from './tree-node.ts';
 import type {
   Access,
   ActivityEntry,
-  Shortcut,
+  Favorite,
   Invitation,
   Member,
   NotificationException,
@@ -174,8 +174,6 @@ export class Places {
   roles = new Map<string, Map<string, RoleOf>>();
   invitations = new Map<string, InviteRecord[]>();
   favorites = new Map<string, string[]>();
-  /** The shortcuts kept in places, by place: what each points to and who put it there. */
-  shortcuts = new Map<string, { id: string; kind: string; target: string; by: string }[]>();
   subscriptions = new Map<string, 'all' | 'important' | 'off'>();
   /** Permissions a test took away from somebody, by username: what a stale page would still believe they hold. */
   denied = new Map<string, Set<string>>();
@@ -324,14 +322,9 @@ export class Places {
     return username === undefined ? undefined : this.world.people.get(username);
   }
 
-  /**
-   * A frame of the live connection: none is the places' own, but one that follows a tree says who reads it there, by an
-   * org's feed or by the hierarchy feed the left bar follows its places through, so that a change is sent to its reader
-   * as they may see it.
-   */
+  /** A frame of the live connection: none is the places' own, but one that follows the tree of an org says who reads it there. */
   frame(subscriber: Subscriber, person: Person | undefined, frame: Record<string, unknown>): boolean {
-    const follows = typeof frame.feed === 'string' && (frame.feed.startsWith('org:') || this.world.isHierarchy(frame.feed));
-    if (frame.op === 'sub' && follows && person !== undefined) this.readers.set(subscriber, person.me.username);
+    if (frame.op === 'sub' && typeof frame.feed === 'string' && frame.feed.startsWith('org:') && person !== undefined) this.readers.set(subscriber, person.me.username);
     return false;
   }
 
@@ -690,58 +683,6 @@ export class Places {
       return { status: 200, body: { ...userRef(selected.me), address: `@${selected.me.username}` } };
     }
     if (route === 'GET /me/favorites') return { status: 200, body: this.favoriteList(person) };
-    if ((found = /^GET \/nodes\/([^/]+)\/shortcuts$/.exec(route))) {
-      const place = found[1] ?? '';
-      this.node(person, place);
-      return { status: 200, body: { items: this.shortcutList(person, place), next_cursor: null } };
-    }
-    if ((found = /^POST \/nodes\/([^/]+)\/shortcuts$/.exec(route))) {
-      const place = found[1] ?? '';
-      this.node(person, place);
-      const kind = asText(body.kind);
-      const target = asText(body.id);
-      const kept = this.shortcuts.get(place) ?? [];
-      const held = kept.find((one) => one.kind === kind && one.target === target);
-      const made = held ?? { id: randomUUID(), kind, target, by: person.me.username };
-      if (held === undefined) {
-        this.shortcuts.set(place, [...kept, made]);
-        this.countShortcuts(place);
-      }
-      return { status: 201, body: this.shortcutList(person, place).find((one) => one.id === made.id) };
-    }
-    if ((found = /^POST \/shortcuts\/([^/]+)\/move$/.exec(route))) {
-      const id = found[1] ?? '';
-      const from = [...this.shortcuts.entries()].find(([, kept]) => kept.some((one) => one.id === id));
-      if (from === undefined) throw new Refusal(404, 'not_found', 'no such shortcut');
-      const [place, kept] = from;
-      const moving = kept.find((one) => one.id === id);
-      const to = body.node_id === null ? null : asText(body.node_id);
-      this.shortcuts.set(place, kept.filter((one) => one.id !== id));
-      this.countShortcuts(place);
-      if (moving === undefined) throw new Refusal(404, 'not_found', 'no such shortcut');
-      if (to === null) {
-        const key = `${moving.kind}:${moving.target}`;
-        this.favorites.set(person.me.username, [...(this.favorites.get(person.me.username) ?? []).filter((one) => one !== key), key]);
-        return { status: 200, body: this.favoriteList(person).find((one) => one.target.id === moving.target) };
-      }
-      this.node(person, to);
-      this.shortcuts.set(to, [...(this.shortcuts.get(to) ?? []).filter((one) => one.target !== moving.target), moving]);
-      this.countShortcuts(to);
-      return { status: 200, body: this.shortcutList(person, to).find((one) => one.id === id) };
-    }
-    if ((found = /^DELETE \/shortcuts\/([^/]+)$/.exec(route))) {
-      const id = found[1] ?? '';
-      if (id.startsWith('star:')) {
-        const key = id.slice('star:'.length);
-        this.favorites.set(person.me.username, (this.favorites.get(person.me.username) ?? []).filter((one) => one !== key));
-        return { status: 204 };
-      }
-      const from = [...this.shortcuts.entries()].find(([, kept]) => kept.some((one) => one.id === id));
-      if (from === undefined) throw new Refusal(404, 'not_found', 'no such shortcut');
-      this.shortcuts.set(from[0], from[1].filter((one) => one.id !== id));
-      this.countShortcuts(from[0]);
-      return { status: 204 };
-    }
     if (route === 'GET /shared') return { status: 200, body: { items: [], partial: false, next_cursor: null } };
     if (route === 'POST /orgs') {
       // Who may make a team org is the system's `orgs.created_by`, held to here as the server does; an
@@ -939,46 +880,13 @@ export class Places {
     return {items,next_cursor:rows.length>limit && last!==undefined?Buffer.from(prefix+last.node.id).toString('base64url'):null};
   }
 
-  favoriteList(person: Person): Shortcut[] {
-    return (this.favorites.get(person.me.username) ?? []).flatMap((key, index): Shortcut[] => {
-      const kind = key.slice(0, key.indexOf(':'));
+  favoriteList(person: Person): Favorite[] {
+    return (this.favorites.get(person.me.username) ?? []).flatMap((key, index): Favorite[] => {
       const id = key.slice(key.indexOf(':') + 1);
-      if (kind === 'document') {
-        const doc = this.world.documents.docs.get(id);
-        return [{ ...this.shortcutTo(person, kind, id), id: `star:${key}`, node_id: null, position: String(index + 1), org_id: doc === undefined ? null : this.rootOf(doc.nodeId) }];
-      }
       const row = this.row(id);
       if (row === undefined || row.deleted || key !== `${row.kind}:${row.id}`) return [];
-      return [{ ...this.shortcutTo(person, row.kind, id), id: `star:${key}`, node_id: null, position: String(index + 1), org_id: this.rootOf(id) }];
+      return [{ node: this.ref(row), path: this.pathTo(id).slice(0, -1).map((entry) => this.ref(entry)), position: String(index + 1), view: null }];
     });
-  }
-
-  /** A shortcut's target as `person` may see it now: a place or a thread of the tree; anything else opens to nobody here. */
-  private shortcutTo(person: Person, kind: string, id: string): Omit<Shortcut, 'id' | 'node_id' | 'position' | 'org_id'> {
-    const target = { kind: kind as Shortcut['target']['kind'], id };
-    if (kind === 'document') {
-      const doc = this.world.documents.docs.get(id);
-      if (doc === undefined || doc.deleted) return { target, state: 'deleted', item: null, view: null };
-      if (!this.world.documents.readable(person).includes(doc)) return { target, state: 'unavailable', item: null, view: null };
-      const path = this.pathTo(doc.nodeId).map((entry) => this.ref(entry));
-      return { target, state: 'open', item: { name: doc.title, path, org_id: path[0]?.id ?? null, archived: false, color: null }, view: null };
-    }
-    const row = this.row(id);
-    if (row === undefined || row.deleted) return { target, state: 'deleted', item: null, view: null };
-    if (!this.visibleTo(person, row)) return { target, state: 'unavailable', item: null, view: null };
-    const path = this.pathTo(id).slice(0, -1).map((entry) => this.ref(entry));
-    return { target, state: 'open', item: { name: row.name, path, org_id: path[0]?.id ?? id, archived: row.archived, color: row.color }, view: null };
-  }
-
-  /** The shortcuts kept in a place, as `person` sees them. */
-  private shortcutList(person: Person, place: string): Shortcut[] {
-    return (this.shortcuts.get(place) ?? []).map((one, index) => ({ ...this.shortcutTo(person, one.kind, one.target), id: one.id, node_id: place, position: String(index + 1), org_id: null }));
-  }
-
-  /** Says on the tree's feed how many shortcuts a place keeps now. */
-  private countShortcuts(place: string): void {
-    const row = this.row(place);
-    if (row !== undefined) this.change(this.rootOf(place) ?? '', [{ id: place, shortcuts: (this.shortcuts.get(place) ?? []).length }]);
   }
 
   childList(person: Person, id: string, query: URLSearchParams) {

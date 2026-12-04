@@ -173,14 +173,14 @@ pub fn mount(registry: &mut Registry) {
     archive_plan::mount(registry);
     registry
         .on_with_operation(OrgList, org_reading::list, org_list)
-        .on_snapshot_read_with_operation(OrgBySlugGet, org_reading::address, org_by_slug)
+        .on_with_operation(OrgBySlugGet, org_reading::address, org_by_slug)
         .on_with_operation(NodeGet, node_get_operation, node_get)
-        .on_snapshot_read_with_operation(
+        .on_with_operation(
             orch_api_contract::nodes::OrgOverviewGet,
             overview::prepare,
             overview::get,
         )
-        .on_snapshot_read_with_operation(
+        .on_with_operation(
             orch_api_contract::nodes::NodeOverviewGet,
             overview::node_prepare,
             overview::node_get,

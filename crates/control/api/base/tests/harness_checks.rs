@@ -335,25 +335,8 @@ async fn only_the_owner_can_request_a_check_on_their_personal_build_host() {
     }
 }
 
-/// Asks for the check of the build installed on `machine`, as the Check beside an unavailable Auto does, and waits
-/// for its end.
-async fn check_installed(world: &World, by: &Who, machine: Id, sha256: &str) -> HarnessBuild {
-    world
-        .app
-        .call(AdminHarnessCheck, &[&"codex", &VERSION])
-        .token(&by.token)
-        .query(&orch_api_contract::admin::HarnessCheckQuery {
-            machine_id: Some(machine),
-            sha256: Some(sha256.to_owned()),
-        })
-        .send()
-        .await
-        .ok();
-    checked(world, by).await
-}
-
 #[tokio::test]
-async fn a_connected_machines_program_is_checked_on_a_build_host_of_the_system() {
+async fn a_connected_machine_without_a_check_runner_explains_where_its_program_can_be_checked() {
     let world = World::new().await;
     let people = cast(&world).await;
     let build = channel_build();
@@ -369,35 +352,35 @@ async fn a_connected_machines_program_is_checked_on_a_build_host_of_the_system()
     .unwrap();
     sqlx::query("UPDATE machines SET online=true, roles=ARRAY['agent','environment','provider'] WHERE id=$1")
         .bind(machine).execute(&mut *world.conn().await).await.unwrap();
-    // The machine a person connected has no runner of its own; with no build host online the check says what it
-    // waits for.
-    let waiting = check_installed(&world, &people.root, machine, &build.sha256).await;
-    assert_eq!(waiting.status, HarnessBuildStatus::Untested);
-    let explanation = waiting.check.unwrap().error.unwrap();
+    let _other = system_host(&world).await;
+    world
+        .app
+        .call(AdminHarnessCheck, &[&"codex", &VERSION])
+        .token(&people.root.token)
+        .query(&orch_api_contract::admin::HarnessCheckQuery {
+            machine_id: Some(machine),
+            sha256: Some(build.sha256),
+        })
+        .send()
+        .await
+        .ok();
+    let result = checked(&world, &people.root).await;
+    assert_eq!(result.status, HarnessBuildStatus::Untested);
+    let check = result.check.unwrap();
+    assert!(check.machine.is_none());
+    assert!(check.cases.is_empty());
+    let explanation = check.error.unwrap();
     assert!(
-        explanation.contains("no host of linux x86_64"),
+        explanation.contains("no isolated check runner"),
         "{explanation}"
     );
-    // A build host of the system runs the same bytes, and what it finds is what the installation is proven by.
-    let host = system_host(&world).await;
-    let node = node_answering(&world, host, &[]);
-    let result = check_installed(&world, &people.root, machine, &build.sha256).await;
-    assert!(
-        node.await
-            .unwrap()
-            .iter()
-            .any(|command| command == "node.tool.conformance")
-    );
-    assert_eq!(result.status, HarnessBuildStatus::Checked);
-    assert_eq!(result.check.unwrap().machine.as_deref(), Some("check-host"));
-    let on_connected: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM commands WHERE machine_id=$1 AND kind LIKE 'node.tool.%')",
-    )
-    .bind(machine)
-    .fetch_one(&mut *world.conn().await)
-    .await
-    .unwrap();
-    assert!(!on_connected);
+    assert!(explanation.contains("managed environment"), "{explanation}");
+    let issued: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM commands WHERE kind LIKE 'node.tool.%')")
+            .fetch_one(&mut *world.conn().await)
+            .await
+            .unwrap();
+    assert!(!issued);
 }
 
 #[tokio::test]

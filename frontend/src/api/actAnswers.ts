@@ -10,7 +10,6 @@ import { isPeopleProjection } from '@/api/peopleChanges';
 import { documentSummaryOptionsKey, resourceSummaryKey } from '@/api/summaries';
 import { outsideKey, routesKey } from '@/api/away';
 import { searchedPageChanges } from '@/api/collectionChanges';
-import { machineGatewayChoice } from '@/api/gateways';
 
 const KINDS: Readonly<Record<string, string>> = {
   nodes: 'node', orgs: 'node', projects: 'node', topics: 'node', threads: 'thread',
@@ -85,10 +84,6 @@ function nativeAnswerChanges(act: Act, p: PathParam, dependencies: readonly Chan
     && record(act.answer) && act.answer.id === parts[1] && act.answer.state === 'closed'
     && typeof act.answer.revision === 'number') {
     return [{ row: { kind: 'port_opening', id: parts[1], value: { state: 'closed', revision: act.answer.revision }, partial: true } }];
-  }
-  if (act.method === 'PUT' && parts[0] === 'machines' && parts[2] === 'gateway' && parts.length === 3 && parts[1] !== undefined) {
-    const saved = machineGatewayChoice(parts[1], act.answer);
-    if (saved !== null) return [saved];
   }
   if (act.method === 'PUT' && parts[0] === 'documents' && parts[2] === 'links' && parts.length === 3 && record(act.answer)) {
     return [{ value: { key: ['document-links', parts[1], 'tabs'], data: act.answer } }];

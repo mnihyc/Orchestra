@@ -85,8 +85,6 @@ use orch_api_contract::admin::HarnessBuildSource;
 
 use orch_api_contract::admin::{HarnessBuildStatus, HarnessCheckQuery};
 
-use orch_api_contract::machine_programs::{InstalledProgram, InstalledProgramCheck};
-
 use orch_api_contract::admin::HarnessBuildUsage;
 
 use orch_api_contract::admin::HarnessChecksumsImportBody;
@@ -617,7 +615,6 @@ fn program_tools(
         .filter(|tool| tool.name != "orch-connector")
         .map(|tool| RunningHarnessBuild {
             check_machine_id: None,
-            installed: None,
             kind: tool.name.clone(),
             harness: None,
             version: tool.version.clone(),
@@ -703,7 +700,6 @@ fn report_with_tools(
             harness: None,
             version,
             build: None,
-            installed: None,
         })
 }
 
@@ -749,9 +745,6 @@ async fn held_builds(
         .collect())
 }
 
-/// What a machine reports as the version of a program it could not ask for one.
-const UNKNOWN_VERSION: &str = "unknown";
-
 async fn environment_builds(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<RunningHarnessBuild>> {
     let mut conn = ctx.app.db.acquire().await?;
     let principal = crate::middleware::authorization::principal(&ctx, &mut conn).await?;
@@ -776,23 +769,6 @@ async fn environment_builds(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<RunningHa
             orch_db::queries::environments::routes::machine_program_facts(&mut conn, &[machine.id])
                 .await?;
         if let Some((_, facts)) = facts.first() {
-            // A program no catalogue build is matched to is checked on its own machine: what that check found holds
-            // while the program is the bytes it checked.
-            let checks: Vec<InstalledProgramCheck> = facts
-                .get("program_checks")
-                .cloned()
-                .and_then(|checks| serde_json::from_value(checks).ok())
-                .unwrap_or_default();
-            let can_check = resources::check_machine(
-                &mut conn,
-                &principal,
-                machine.id,
-                orch_access_contract::permissions::Permission::MachineManage,
-                Policy::default(),
-            )
-            .await
-            .map_err(ApiError::internal)?
-            .is_allowed();
             for program in crate::routes::environments::confirmed_machine_programs(facts) {
                 let digest = orch_engine::hosting::selected_program_digest(
                     facts,
@@ -808,27 +784,12 @@ async fn environment_builds(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<RunningHa
                                 && Some(b.sha256.as_str()) == digest
                         })
                         .cloned();
-                    let installed = build.is_none().then(|| InstalledProgram {
-                        machine_id: machine.id,
-                        check: checks
-                            .iter()
-                            .find(|check| {
-                                check.kind == program.kind
-                                    && check.path == program.path
-                                    && (check.builtin
-                                        || check.sha256.is_some() && check.sha256 == program.sha256)
-                            })
-                            .cloned(),
-                        path: program.path.clone(),
-                        can_check,
-                    });
                     held.push(RunningHarnessBuild {
                         check_machine_id: build.as_ref().map(|_| machine.id),
                         kind: program.kind,
                         version: program.version,
                         harness: None,
                         build,
-                        installed,
                     });
                 }
             }
@@ -837,28 +798,18 @@ async fn environment_builds(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<RunningHa
     let used: Vec<(String,String)> = sqlx::query_as("SELECT DISTINCT a.harness_kind,h.harness_version FROM threads t JOIN environments e ON e.id=t.environment_id JOIN agents a ON a.id=t.agent_id JOIN harnesses h ON h.provider_id=t.provider_id AND h.agent_id=t.agent_id AND h.machine_id=e.machine_id WHERE e.id=$1 AND h.harness_version IS NOT NULL")
         .bind(id).fetch_all(&mut *conn).await.map_err(DbError::from)?;
     reported.extend(used);
-    for (kind, version) in reported {
-        // A machine reports a program it could not ask for its version as unknown; the version a thread's report
-        // gives names that same program, so its one row keeps the machine's facts and its own check.
-        if let Some(row) = held
-            .iter_mut()
-            .find(|row| row.kind == kind && row.version == UNKNOWN_VERSION && row.build.is_none())
-        {
-            seen.insert((kind, version.clone()));
-            row.version = version;
-            continue;
-        }
-        if seen.insert((kind.clone(), version.clone())) {
-            held.push(RunningHarnessBuild {
+    held.extend(
+        reported
+            .into_iter()
+            .filter(|program| seen.insert(program.clone()))
+            .map(|(kind, version)| RunningHarnessBuild {
                 check_machine_id: None,
                 kind,
                 harness: None,
                 version,
                 build: None,
-                installed: None,
-            });
-        }
-    }
+            }),
+    );
     name_running_programs(&mut conn, &mut held).await?;
     Ok(held)
 }
@@ -1454,20 +1405,15 @@ pub(super) async fn queue_check(ctx: Ctx, query: HarnessCheckQuery) -> ApiResult
     }
     let host_machine = match (&query.machine_id, &query.sha256) {
         (Some(machine), Some(digest)) => {
-            // A unit's program is checked on the host that holds it and a host's on itself. A machine a person
-            // connected has no runner of its own: the same bytes, by their checksum, are checked on a build host of
-            // the system, and the result is what that installation is proven by.
-            let (os, arch, host): (String, String, Option<orch_types::Id>) = sqlx::query_as(
-                "SELECT m.platform_os,m.platform_arch,
-                        coalesce(h.machine_id,(SELECT own.machine_id FROM hosts own WHERE own.machine_id=m.id LIMIT 1))
-                   FROM machines m LEFT JOIN runtimes r ON r.id=m.runtime_id LEFT JOIN hosts h ON h.id=r.host_id
-                  WHERE m.id=$1"
+            let (os, arch, host): (String, String, orch_types::Id) = sqlx::query_as(
+                "SELECT m.platform_os,m.platform_arch,coalesce(h.machine_id,m.id) FROM machines m
+                 LEFT JOIN runtimes r ON r.id=m.runtime_id LEFT JOIN hosts h ON h.id=r.host_id WHERE m.id=$1"
             ).bind(machine).fetch_optional(&mut *tx).await.map_err(DbError::from)?.ok_or_else(ApiError::not_found)?;
             kept.retain(|(_, build)| {
                 let (_, _, system, processor) = identity(build);
                 &build.sha256 == digest && system == os && processor == arch
             });
-            host
+            Some(host)
         }
         (None, None) => None,
         _ => return Err(ApiError::not_found()),
@@ -1724,7 +1670,6 @@ pub mod tests {
                 harness: None,
                 version: "1.0.0".into(),
                 build: None,
-                installed: None,
             })
             .collect();
         name_running_programs(&mut conn, &mut programs)

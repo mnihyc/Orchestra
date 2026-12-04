@@ -18,6 +18,8 @@ use crate::middleware::requests::ApiResult;
 
 use crate::registry::Ctx;
 
+use orch_types::Time;
+
 use crate::registry::Registry;
 
 use crate::routes::access::page::same;
@@ -864,14 +866,25 @@ async fn update(
             } else {
                 &stored.display_name
             };
-
+            let people = if query.notify.unwrap_or(false) {
+                let raw = orch_engine::resource_facts::target_dependents(
+                    &mut tx,
+                    &target,
+                    Time::new(ctx.now),
+                )
+                .await
+                .map_err(ApiError::internal)?;
+                super::notices::model_audience(&mut tx, &principal, id, &raw).await?
+            } else {
+                Vec::new()
+            };
             stopping = Some(
                 ctx.app
                     .engine
                     .stop_resource_in(
                         &mut tx,
                         orch_engine::resource_pause::ResourceStop {
-                            target: target.clone(),
+                            target,
                             name,
                             by: principal.user(),
                             note,
@@ -894,7 +907,7 @@ async fn update(
                         notify: query.notify.unwrap_or(false),
                         deleted: false,
                     },
-                    &target,
+                    people,
                 )
                 .await?;
             }
@@ -995,14 +1008,22 @@ async fn delete(
     } else {
         &stored.display_name
     };
-
+    let people = if query.notify.unwrap_or(false) {
+        let raw =
+            orch_engine::resource_facts::target_dependents(&mut tx, &target, Time::new(ctx.now))
+                .await
+                .map_err(ApiError::internal)?;
+        super::notices::model_audience(&mut tx, &principal, id, &raw).await?
+    } else {
+        Vec::new()
+    };
     let (job, finished) = ctx
         .app
         .engine
         .stop_resource_in(
             &mut tx,
             orch_engine::resource_pause::ResourceStop {
-                target: target.clone(),
+                target,
                 name,
                 by: principal.user(),
                 note: None,
@@ -1023,7 +1044,7 @@ async fn delete(
             notify: query.notify.unwrap_or(false),
             deleted: true,
         },
-        &target,
+        people,
     )
     .await?;
     queries::delete_model(&mut tx, id, model_id).await?;

@@ -74,9 +74,6 @@ pub enum HostError {
     /// The machine's owner lets no tool server be written from Orch for it.
     #[error("this machine lets no tool server be added from Orch")]
     McpAddDisabled,
-    /// The source stopped transferring data during the configured interval.
-    #[error("The repository made no progress for {0} s. Retry the clone.")]
-    CloneStalled(u64),
     /// It took longer than it may.
     #[error("{0}")]
     Timeout(String),
@@ -142,7 +139,6 @@ impl HostError {
             Self::ExecNotOffered(_) => ErrorCode::PolicyExecNotOffered,
             Self::McpImportDisabled => ErrorCode::PolicyMcpImportDisabled,
             Self::McpAddDisabled => ErrorCode::PolicyMcpAddDisabled,
-            Self::CloneStalled(_) => ErrorCode::CloneStalled,
             Self::Timeout(_) => ErrorCode::Timeout,
             Self::Busy(_) => ErrorCode::Busy,
             Self::Content(_) | Self::Io { .. } | Self::Internal(_) => ErrorCode::Internal,
@@ -156,7 +152,6 @@ impl HostError {
             self,
             Self::Changed(_)
                 | Self::RestoreRecoveryRequired(_)
-                | Self::CloneStalled(_)
                 | Self::Timeout(_)
                 | Self::Busy(_)
                 | Self::Content(_)

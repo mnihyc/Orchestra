@@ -242,19 +242,42 @@ async fn window_rows(
             .map(|row| row.id)
             .collect::<Vec<_>>()
     };
-    let names = access::tree_names(conn, &principal, &graph, &checked)
-        .await
-        .map_err(ApiError::internal)?;
+    let readable = access::holding(
+        conn,
+        &principal,
+        &checked,
+        PermissionName::OfNode(NodePermission::View),
+        Act::Use,
+        Policy::default(),
+    )
+    .await
+    .map_err(ApiError::internal)?;
+    let inspected = access::holding(
+        conn,
+        &principal,
+        &checked,
+        PermissionName::Exact(Permission::AccessManage),
+        Act::Use,
+        Policy::default(),
+    )
+    .await
+    .map_err(ApiError::internal)?;
+    let readable_ids = readable.iter().map(|row| row.id).collect::<BTreeSet<_>>();
+    let inspected_ids = inspected.iter().map(|row| row.id).collect::<BTreeSet<_>>();
+    let names = readable
+        .into_iter()
+        .chain(inspected)
+        .map(|row| (row.id, row.name))
+        .collect::<HashMap<_, _>>();
     let mut selected = Vec::new();
     let mut selected_targets = Vec::new();
     for row in rows {
-        let Some((_, readable)) = names.get(&row.id) else {
-            continue;
-        };
         let admitted = match access {
-            WindowAccess::All => true,
-            WindowAccess::View => *readable,
-            WindowAccess::Inspection => !readable,
+            WindowAccess::All => names.contains_key(&row.id),
+            WindowAccess::View => readable_ids.contains(&row.id),
+            WindowAccess::Inspection => {
+                !readable_ids.contains(&row.id) && inspected_ids.contains(&row.id)
+            }
         };
         if row.deleted || !admitted {
             continue;
@@ -267,7 +290,7 @@ async fn window_rows(
                 .get(row.id)
                 .into_iter()
                 .flat_map(|node| node.path.iter())
-                .filter_map(|id| names.get(id).map(|(name, _)| name.as_str()))
+                .filter_map(|id| names.get(id).map(String::as_str))
                 .collect::<Vec<_>>()
                 .join(" / ");
             if !path.to_lowercase().contains(needle) {
@@ -300,12 +323,24 @@ async fn require_path_target(ctx: &Ctx, conn: &mut Conn, caller: &Caller, id: Id
     let primary = scope::collection(Source::Results, vec![target]);
     let plan = native::bind_known(ctx, &sources::TREE, &[primary])?;
     let principal = native::preparation_principal(ctx, conn, caller, &plan).await?;
-    if access::tree_names(conn, &principal, &graph, &[id])
+    for permission in [
+        PermissionName::OfNode(NodePermission::View),
+        PermissionName::Exact(Permission::AccessManage),
+    ] {
+        if !access::holding(
+            conn,
+            &principal,
+            &[id],
+            permission,
+            Act::Use,
+            Policy::default(),
+        )
         .await
         .map_err(ApiError::internal)?
-        .contains_key(&id)
-    {
-        return Ok(());
+        .is_empty()
+        {
+            return Ok(());
+        }
     }
     Err(ApiError::not_found())
 }
@@ -848,7 +883,6 @@ pub(super) async fn org_tree_in(
                 } else {
                     0
                 },
-                shortcuts: row.shortcuts,
                 archived: each.archived,
                 restricted: each.restricted,
                 deleted: false,
@@ -1028,7 +1062,6 @@ fn gone(row: &hierarchy::TreeRow, kind: NodeKind) -> TreeNode {
         custom_color: None,
         docs: 0,
         docs_seq: 0,
-        shortcuts: 0,
         archived: false,
         restricted: false,
         deleted: true,

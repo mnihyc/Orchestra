@@ -6,8 +6,6 @@
 )]
 
 mod common;
-#[path = "provider_role/gemini.rs"]
-mod gemini;
 #[path = "provider_role/native_capability.rs"]
 mod native_capability;
 #[path = "provider_role/service.rs"]

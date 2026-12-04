@@ -33,7 +33,7 @@ import { EditMount } from './Edit';
 import { Locations } from './Locations';
 import { MountWhere } from './Where';
 import { CopyMountData } from './Copy';
-import { ApplicationTip } from '@/features/storage/Impact';
+import { ApplicationPreview, useApplicationImpact } from '@/features/storage/Impact';
 
 function Uses({ id }: { id: string }) {
   const { t } = useTranslation();
@@ -59,18 +59,15 @@ export function MountScreen({ id, tab, onTab }: { id: string; tab?: MountTab; on
   const navigate = useNavigate();
   const cleanup = useResourceCleanup();
   const query = useQuery(mountQuery(id));
-  // The name of a mount this page has just deleted: its tab keeps it until the person closes the deletion.
-  const [deletedName, setDeletedName] = useState<string | null>(null);
-  const back = useResourceHeading('mounts', Box, query.data?.name ?? deletedName ?? t('common.loading'), query.data?.id);
+  const application=useApplicationImpact({object:{kind:'mount',id},model_id:null},query.data!==undefined);
+  const back = useResourceHeading('mounts', Box, query.data?.name ?? t('common.loading'), query.data?.id);
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [copying, setCopying] = useState(false);
   const accepted = useRef(false);
   const [localTab, setLocalTab] = useState<MountTab>('overview');
-  // The deletion stays one dialog, first in both layouts below, from its plan to its result: the mount disappears from
-  // this page as soon as the deletion is accepted, and the page behind then shows nothing rather than "does not exist".
-  const deletion = removing && <Cleanup intent="delete-mount" admin={query.data === undefined ? undefined : adminSpec(query.data, 'mount.manage')} request={{ scope: 'me', resource: { kind: 'mount', id }, items: [] }} onAccepted={() => { accepted.current = true; setDeletedName(query.data?.name ?? ''); }} onClose={() => { setRemoving(false); if (accepted.current) void navigate({ to: '/resources/mounts' }); }} />;
-  if (query.data === undefined) return <>{deletion}{deletedName !== null ? null : query.error === null ? <SkeletonRows read={query} rows={6} /> : <ErrorState error={query.error} onRetry={() => void query.refetch()} />}</>;
+  const deletion = removing && <Cleanup intent="delete-mount" admin={query.data === undefined ? undefined : adminSpec(query.data, 'mount.manage')} request={{ scope: 'me', resource: { kind: 'mount', id }, items: [] }} onAccepted={() => { accepted.current = true; }} onClose={() => { setRemoving(false); if (accepted.current) void navigate({ to: '/resources/mounts' }); }} />;
+  if (query.data === undefined) return <>{deletion}{query.error === null ? <SkeletonRows read={query} rows={6} /> : <ErrorState error={query.error} onRetry={() => void query.refetch()} />}</>;
   const mount = query.data;
   const manage = holds(mount.access, 'mount.manage');
   const target = { kind: 'mount' as const, id, name: mount.name };
@@ -80,7 +77,7 @@ export function MountScreen({ id, tab, onTab }: { id: string; tab?: MountTab; on
   const menu = [...homeMoveEntries(t, 'mount', mount), ...resourceDuplicateEntries(t, 'mount', mount), ...entriesOf([copy], [copyLinkAct(t, { kind: 'mount', id }), shareAct(t, target, mount.access)], [managedAct({ id: 'delete', label: t('resourceDetails.remove'), icon: <Trash2 aria-hidden />, danger: true, run: () => setRemoving(true) }, manage, t('resources.act.manageRequired'))], [cleanup.act({ kind: 'mount', id }, manage)])];
   const overview = <><Section id="mount-about" title={t('resourceDetails.overview')}><Facts compact label={t('resourceDetails.overview')} rows={[
       { name: t('resources.home.label'), value: mount.home?.name ?? t('resourceDetails.system') },
-      { name: t('resourceDetails.mount.target'), value: <div className="flex min-w-0 flex-col gap-1"><code>{mount.target}</code><ApplicationTip target={{object:{kind:'mount',id},model_id:null}}/></div> },
+      { name: t('resourceDetails.mount.target'), value: <div className="flex min-w-0 flex-col gap-1"><code>{mount.target}</code><ApplicationPreview read={application.read}/></div> },
       { name: t('resourceDetails.mount.mode'), value: t(mount.read_only ? 'resourceDetails.mount.readOnly' : 'resourceDetails.mount.shared') },
       { name: t('resourceDetails.enabled'), value: t(mount.enabled ? 'resourceDetails.on' : 'resourceDetails.off') },
       { name: t('resourceDetails.mount.defaultFate'), value: choiceCopy(t, `mountFate.${mount.default_fate}`).name },
@@ -88,7 +85,7 @@ export function MountScreen({ id, tab, onTab }: { id: string; tab?: MountTab; on
     ]} /></Section>
     <p className="max-w-prose text-text-muted">{t('resourceDetails.mount.locationExplanation')}</p>
     <ResourceDetails><Facts rows={[{ name: t('resourceDetails.address'), value: mount.address }]} /></ResourceDetails></>;
-  return <>{deletion}<Page><PageHeader compactResource facts={[t(mount.enabled ? 'resourceDetails.on' : 'resourceDetails.off')]} adminAccess={mount.access.admin_access} ownership={mount} opening={{ kind: 'mount', id: mount.id }} back={back} title={mount.name} lead={mount.description} mark={<PlaceMark><Box aria-hidden /></PlaceMark>}
+  return <Page><PageHeader compactResource facts={[t(mount.enabled ? 'resourceDetails.on' : 'resourceDetails.off')]} adminAccess={mount.access.admin_access} ownership={mount} opening={{ kind: 'mount', id: mount.id }} back={back} title={mount.name} lead={mount.description} mark={<PlaceMark><Box aria-hidden /></PlaceMark>}
     actions={<HeadingActs admin={adminSpec(mount, 'mount.manage')} name={mount.name} primary={null} edit={shown === 'settings' ? null : edit} menu={menu} />} />
     <Tabs label={t('resourceDetails.layout.tabs')} value={shown} onValueChange={onTab ?? setLocalTab} panelClassName="pt-4" tabs={[
       { value: 'overview', label: t('resourceDetails.overview'), panel: overview },
@@ -103,5 +100,6 @@ export function MountScreen({ id, tab, onTab }: { id: string; tab?: MountTab; on
     {editing && <EditMount mount={mount} onClose={() => setEditing(false)} />}
     {copying && <CopyMountData mount={mount} onClose={() => setCopying(false)} />}
     {cleanup.dialogs}
-  </Page></>;
+    {deletion}
+  </Page>;
 }

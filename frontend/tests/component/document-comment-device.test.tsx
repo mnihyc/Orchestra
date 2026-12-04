@@ -37,29 +37,6 @@ function OpenPageChoice() {
   return <output aria-label="Mounted page filters">{choice}</output>;
 }
 
-it.each(['en','zh-CN'] as const)('inherits the catch-up default and clears a personal threshold without changing other choices in %s', async(locale) => {
-  await setLocale(locale);
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const metadata = meta();
-  cache.setQueryData(['meta'], { ...metadata, interface_defaults: { ...metadata.interface_defaults, catch_up_above_items: 80 } });
-  cache.setQueryData(meStateKey, { interface: { otherChoice: 'kept' } });
-  const view = show(<InterfaceSettings />, cache);
-  try {
-    const label = locale === 'en' ? 'Unread items before catch-up' : '自动显示近况摘要前的未读条目数';
-    const field = await screen.findByRole('spinbutton', { name: label });
-    expect(field).toHaveValue(80); expect(field).toHaveAttribute('readonly');
-    await userEvent.click(screen.getByRole('radio', { name: i18n.t('settings.compact.here') }));
-    await userEvent.clear(field); await userEvent.type(field, '250');
-    const section = screen.getByRole('heading', { name: i18n.t('settings.interface.reading.title') }).closest('section')!;
-    await userEvent.click(within(section).getByRole('button', { name: i18n.t('common.save') }));
-    await waitFor(() => expect(writes).toHaveBeenLastCalledWith('interface', expect.objectContaining({ otherChoice: 'kept', catch_up_above_items: 250 })));
-    await userEvent.click(screen.getByRole('radio', { name: i18n.t('settings.compact.asSystem') }));
-    await userEvent.click(within(section).getByRole('button', { name: i18n.t('common.save') }));
-    await waitFor(() => expect(writes).toHaveBeenLastCalledWith('interface', { otherChoice: 'kept', kept_closed_tabs: 10, progress_delay_ms: 200 }));
-    expect(field).toHaveValue(80); expect(field).toHaveAttribute('readonly');
-  } finally { view.unmount(); cache.clear(); }
-});
-
 function ObservedChoice({ explicit, offered = ['overview', 'threads'] }: { explicit?: string; offered?: readonly string[] }) {
   const [value, , observation] = useRememberedView('topic', 'tab', explicit, 'overview', offered);
   const name = (value: unknown) => value === 'overview' ? 'Overview' : value === 'threads' ? 'Threads' : offered.includes(String(value)) ? 'Restored view' : undefined;
@@ -271,17 +248,12 @@ it.each(['en','zh-CN'] as const)('saves an automatic catch-up choice with the ot
   cache.setQueryData(['meta'],meta());cache.setQueryData(meStateKey,{interface:{otherChoice:'kept'}});
   const shown=show(<InterfaceSettings/>,cache);
   try{
-    const threshold=await screen.findByLabelText(i18n.t('settings.interface.reading.catchUp'));
+    const threshold=await screen.findByLabelText(i18n.t('settings.interface.reading.catchup'));
     expect(threshold).toHaveValue(20);
-    await userEvent.click(screen.getByRole('radio', {name:i18n.t('settings.compact.here')}));
-    await userEvent.clear(threshold);
+    await userEvent.clear(threshold);await userEvent.type(threshold,'3');
     const section=screen.getByRole('heading',{name:i18n.t('settings.interface.reading.title')}).closest('section');
     if(section===null)throw new Error('The existing reading section owns this choice');
-    const reading = within(section);
-    const save = { name: i18n.t('common.save') };
-    expect(reading.getByRole('button', save)).toHaveAttribute('aria-disabled', 'true');
-    await userEvent.type(threshold, '3');
-    await userEvent.click(reading.getByRole('button', save));
+    await userEvent.click(within(section).getByRole('button',{name:i18n.t('common.save')}));
     await waitFor(()=>expect(writes).toHaveBeenCalledExactlyOnceWith('interface',{otherChoice:'kept',kept_closed_tabs:10,progress_delay_ms:200,catch_up_above_items:3}));
     act(()=>{cache.setQueryData(['meta'],{...meta(),interface_defaults:{...meta().interface_defaults,catch_up_above_items:40}});});
     expect(threshold).toHaveValue(3);

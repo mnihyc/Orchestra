@@ -358,7 +358,7 @@ pub struct DocumentTreeOperationBody {
     pub client_id: String,
     /// Earlier version only for RestoreVersion.
     pub version: Option<i32>,
-    /// Full or protected current deletion confirmation: required for MoveOut, optional for Delete.
+    /// Full or protected current deletion confirmation, for Delete or MoveOut.
     pub deletion_plan: Option<DocumentTreeDeletion>,
 }
 

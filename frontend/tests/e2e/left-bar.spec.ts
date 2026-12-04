@@ -341,11 +341,10 @@ test('a document made beside a place arrives in the tree, and one deleted from i
   await changeTree([{ id: ACME.upgradeDeps }]);
   await expect(doc(page, 'Upgrade steps')).toBeVisible();
 
-  // Delete asks nothing: the document goes to the trash of its place, and one line says so with Undo.
-  await (await rowMenu(page, 'Idle-stop notes', doc)).getByRole('menuitem', { name: 'Delete', exact: true }).click();
-  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await (await rowMenu(page, 'Idle-stop notes', doc)).getByRole('menuitem', { name: 'Delete…' }).click();
+  const confirm = page.getByRole('alertdialog', { name: 'Delete “Idle-stop notes”?' });
+  await confirm.getByRole('button', { name: 'Delete Idle-stop notes' }).click();
   await expect(doc(page, 'Idle-stop notes')).toHaveCount(0);
-  await expect(page.getByRole('region', { name: /^Notifications/ }).getByText('Moved “Idle-stop notes” to Trash')).toBeVisible();
   // The reader stays where they were.
   await expect(page).toHaveURL(HOME);
   await page.getByRole('region', { name: /^Notifications/ }).getByRole('button', { name: 'Undo' }).click();
@@ -385,7 +384,7 @@ test('the tree is walked by keyboard alone with documents in it: into a place, o
   const menu = page.getByRole('menu', { name: 'Actions for Login findings', exact: true });
   await expect(menu.getByRole('menuitem', { name: 'Rename…' })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Move to…' })).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: 'Delete', exact: true })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Delete…' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(doc(page, 'Login findings')).toBeFocused();
 

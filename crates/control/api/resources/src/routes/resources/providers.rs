@@ -636,57 +636,6 @@ async fn check_runtime_home(conn: &mut Conn, provider: Id, config: &Json) -> Api
     Ok(())
 }
 
-/// A new provider whose runtime is placed on one host is refused when that host has not loaded the driver its
-/// template needs, with the reason its first Start would otherwise meet. Only a new provider that names its host
-/// or its template is checked; a change of an existing one is not refused here, so that moving it or changing
-/// anything else never waits for a host to load a driver.
-async fn check_runtime_driver(conn: &mut Conn, provider: Id, config: &Json) -> ApiResult<()> {
-    let (named_host, named_template) = (
-        config.get(keys::RUNTIME_HOST_ID),
-        config.get(keys::RUNTIME_TEMPLATE_ID),
-    );
-    if named_host.is_none() && named_template.is_none() {
-        return Ok(());
-    }
-    let place = orch_settings::Place::Provider(provider);
-    let target: Option<orch_provider_contract::pools::Target> = match named_host {
-        Some(value) => Some(serde_json::from_value(value.clone()).map_err(ApiError::internal)?),
-        None => orch_settings::get(conn, place, keys::RUNTIME_HOST_ID)
-            .await
-            .map_err(ApiError::internal)?,
-    };
-    let Some(host) = target.and_then(|target| target.single_host()) else {
-        return Ok(());
-    };
-    let template: Option<Id> = match named_template {
-        Some(value) => Some(serde_json::from_value(value.clone()).map_err(ApiError::internal)?),
-        None => orch_settings::get(conn, place, keys::RUNTIME_TEMPLATE_ID)
-            .await
-            .map_err(ApiError::internal)?,
-    };
-    let (Some(host), Some(template)) = (
-        orch_db::queries::resources::hosting::host(conn, host).await?,
-        match template {
-            Some(id) => orch_db::queries::resources::hosting::template(conn, id).await?,
-            None => None,
-        },
-    ) else {
-        return Ok(());
-    };
-    if orch_engine::places::driver_makes(&host.drivers, &template.driver, &template.kind) {
-        return Ok(());
-    }
-    Err(invalid(
-        &format!("runtime_config.{}", keys::RUNTIME_HOST_ID),
-        &format!(
-            "{} has not loaded the {} driver this template needs; {}",
-            host.name,
-            template.driver,
-            orch_engine::places::DRIVER_LOADING
-        ),
-    ))
-}
-
 pub(crate) async fn home_policies(conn: &mut Conn, home: Id) -> ApiResult<HomePolicies> {
     let place = Place::Node(home);
     let made: Option<Vec<String>> = setting(conn, place, keys::RESOURCES_CREATED_BY_MEMBERS)
@@ -2762,7 +2711,6 @@ async fn create_inner(
     let by = principal.user();
     check_runtime_commands_owner(&mut tx, &principal, id, &json!({}), &runtime_config).await?;
     check_runtime_home(&mut tx, id, &runtime_config).await?;
-    check_runtime_driver(&mut tx, id, &runtime_config).await?;
     if let Some(key) = &api_key {
         put_provider_secret(&mut tx, id, API_KEY, key, by, ctx.now).await?;
     }
@@ -3506,8 +3454,12 @@ async fn delete(
     )
     .await
     .map_err(ApiError::internal)?;
-    super::lifecycle_notifications::deliver(&ctx, &mut tx, &[stop.id], &operation, "running")
-        .await?;
+    orch_engine::notifications::attach_operation(&mut tx, &[stop.id], &operation, ctx.now)
+        .await
+        .map_err(ApiError::engine)?;
+    orch_engine::notifications::notify_operation(&mut tx, &operation, "running", ctx.now)
+        .await
+        .map_err(ApiError::engine)?;
     // The admitted stop retires its runtime after the turns stop; the reaper then erases
     // its state volume and the sign-in kept there without waiting on a missing machine.
     let who = actor_name(&ctx)?;
@@ -3617,8 +3569,12 @@ async fn switch(
             )
             .await
             .map_err(ApiError::internal)?;
-            super::lifecycle_notifications::deliver(ctx, &mut tx, &[job.id], &operation, "running")
-                .await?;
+            orch_engine::notifications::attach_operation(&mut tx, &[job.id], &operation, ctx.now)
+                .await
+                .map_err(ApiError::engine)?;
+            orch_engine::notifications::notify_operation(&mut tx, &operation, "running", ctx.now)
+                .await
+                .map_err(ApiError::engine)?;
             stopping = Some((job.id, finished));
         } else {
             if orch_engine::resource_facts::activity::stopping(&mut tx, &target)
@@ -4711,7 +4667,6 @@ async fn create_subscription(
     let who = actor_name(&ctx)?;
     check_runtime_commands_owner(&mut tx, &principal, id, &json!({}), &runtime_config).await?;
     check_runtime_home(&mut tx, id, &runtime_config).await?;
-    check_runtime_driver(&mut tx, id, &runtime_config).await?;
     record(
         &ctx,
         &mut tx,

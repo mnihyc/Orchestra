@@ -23,7 +23,6 @@ import type { AuthEmailCodeSendBody, AuthLoginBody, HumanCheckAct, Meta } from '
 import { useAppearance } from '@/lib/appearance';
 import { useForm } from '@/lib/forms';
 import { formatTimeOfDay } from '@/lib/time';
-import { loadShellFrame } from '@/shell/shellFrame';
 import { Button } from '@/ui/Button';
 import { ErrorAlert } from '@/ui/ErrorState';
 import { InlineAlert } from '@/ui/InlineAlert';
@@ -124,8 +123,6 @@ export function Login({ onward, callbackError }: LoginProps) {
       } finally {
         setTaking(false);
       }
-      // Only the public frame code is needed before the sign-in answer names the reader.
-      void loadShellFrame().catch(() => undefined);
       enter.mutate(
         { body: { ...proofs, ...more }, token },
         {

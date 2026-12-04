@@ -510,14 +510,6 @@ async fn an_opening_reads_each_path_resource_and_thread_once_and_a_writer_still_
             assert_eq!(again, nodes);
             assert_eq!(calls, 0);
             let missing = orch_types::new_id();
-            let (typed, work) = Statements::queries(resources::opening_resource_facts_of_kind(
-                conn, &[environment, provider, missing], "environment",
-            )).await;
-            let typed = typed.unwrap().unwrap();
-            assert_eq!(typed.len(), 1);
-            assert_eq!((typed[0].kind.as_str(), typed[0].id), ("environment", environment));
-            assert_eq!(work.totals.statements, 1);
-            assert!(work.statements.keys().all(|sql| !sql.contains("FROM providers x")));
             let (facts, resource_work) =
                 Statements::queries(resources::resource_facts(conn, &[provider, environment, missing])).await;
             assert_eq!(resource_work.totals.statements, 1);
@@ -527,20 +519,6 @@ async fn an_opening_reads_each_path_resource_and_thread_once_and_a_writer_still_
             );
             let facts = facts.unwrap();
             assert!(facts.iter().any(|row| row.id == environment));
-            assert!(facts.iter().any(|row| row.id == provider && row.kind == "provider"),
-                "an absent environment at the provider ID cannot hide that provider");
-            let (typed_again, calls) = Statements::measure(resources::opening_resource_facts_of_kind(
-                conn, &[environment, missing], "environment",
-            )).await;
-            assert_eq!(typed_again.unwrap().unwrap(), typed);
-            assert_eq!(calls, 0);
-            let (providers, calls) = Statements::measure(resources::opening_resource_facts_of_kind(
-                conn, &[provider, environment, missing], "provider",
-            )).await;
-            let providers = providers.unwrap().unwrap();
-            assert_eq!(providers.len(), 1);
-            assert_eq!(providers[0].id, provider);
-            assert_eq!(calls, 0, "the complete lookup already read the provider table");
             let (again, calls) =
                 Statements::measure(resources::resource_facts(conn, &[environment, provider]))
                     .await;
@@ -586,16 +564,6 @@ async fn an_opening_reads_each_path_resource_and_thread_once_and_a_writer_still_
                 }
                 transaction_guard::lock_action(conn).await.unwrap();
                 if use_resource {
-                    assert!(
-                        resources::opening_resource_facts_of_kind(
-                            conn,
-                            &[environment],
-                            "environment"
-                        )
-                        .await
-                        .unwrap()
-                        .is_none()
-                    );
                     resources::resource_facts(conn, &[environment])
                         .await
                         .unwrap();

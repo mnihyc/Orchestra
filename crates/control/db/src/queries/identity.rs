@@ -1073,28 +1073,6 @@ pub async fn session_inventory_selected(
         .bind(user).bind(ids).bind(now).fetch_all(conn).await?)
 }
 
-/// Ends exactly the live session that owns this cookie. PostgreSQL rechecks the predicate
-/// after a concurrent session writer; only the transaction that ended it records a sign-out.
-pub async fn revoke_cookie_session(
-    conn: &mut Conn,
-    refresh_hash: &[u8],
-    now: DateTime<Utc>,
-) -> Result<Option<(Id, Id)>, DbError> {
-    let ended: Option<(Id, Id)> = sqlx::query_as(
-        "UPDATE sessions SET revoked_at=$2
-          WHERE refresh_hash=$1 AND revoked_at IS NULL AND expires_at>$2 RETURNING id,user_id",
-    )
-    .bind(refresh_hash)
-    .bind(now)
-    .fetch_optional(&mut *conn)
-    .await?;
-    if let Some((session, user)) = ended {
-        drop_session_tokens(conn, session).await?;
-        crate::sequences::notify_identity(conn, user).await?;
-    }
-    Ok(ended)
-}
-
 /// Ends the session `session` of `user`, and drops its access tokens. The
 /// answer says whether there was a live session to end.
 pub async fn revoke_session(
@@ -1111,19 +1089,14 @@ pub async fn revoke_session(
     .bind(now)
     .execute(&mut *conn)
     .await?;
-    drop_session_tokens(conn, session).await?;
+    sqlx::query("DELETE FROM access_tokens WHERE session_id = $1")
+        .bind(session)
+        .execute(&mut *conn)
+        .await?;
     if done.rows_affected() == 1 {
         crate::sequences::notify_identity(conn, user).await?;
     }
     Ok(done.rows_affected() == 1)
-}
-
-async fn drop_session_tokens(conn: &mut Conn, session: Id) -> Result<(), DbError> {
-    sqlx::query("DELETE FROM access_tokens WHERE session_id = $1")
-        .bind(session)
-        .execute(conn)
-        .await?;
-    Ok(())
 }
 
 /// Actual subjects of the existing bulk-revocation operation. Expired but

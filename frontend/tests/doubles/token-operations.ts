@@ -6672,14 +6672,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
     "variants": []
   },
   {
-    "operation_id": "AuthSessionOpen",
-    "method": "POST",
-    "path": "/auth/session/open",
-    "title": "Restores the cookie session and answers the page's first native reads with it, as lines of JSON: the session first (null without a cookie), then each read as it is ready, by its position in the query.",
-    "delegation": "authentication_protocol",
-    "variants": []
-  },
-  {
     "operation_id": "AuthSessionRestore",
     "method": "POST",
     "path": "/auth/session",
@@ -7583,6 +7575,51 @@ export const TOKEN_OPERATIONS: Operation[] = [
               "value": "message_name_groups"
             },
             "usage": "required"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "operation_id": "ChatDuplicatePreview",
+    "method": "POST",
+    "path": "/chats/{id}/duplicate/preview",
+    "title": "Counts the original contributors eligible for the existing optional explicit notice.",
+    "delegation": "business",
+    "variants": [
+      {
+        "legacy_tokens": true,
+        "operation": "ChatDuplicatePreview",
+        "name": "",
+        "selector": "",
+        "facets": [
+          {
+            "action": "read",
+            "resources": [
+              "chat"
+            ],
+            "target": {
+              "kind": "typed_path",
+              "value": {
+                "parameter": "id",
+                "kind": "chat"
+              }
+            },
+            "usage": "required"
+          },
+          {
+            "action": "read",
+            "resources": [
+              "chat"
+            ],
+            "target": {
+              "kind": "typed_path",
+              "value": {
+                "parameter": "id",
+                "kind": "chat"
+              }
+            },
+            "usage": "response_content"
           }
         ]
       }
@@ -28177,7 +28214,7 @@ export const TOKEN_OPERATIONS: Operation[] = [
     "operation_id": "MeFavoriteList",
     "method": "GET",
     "path": "/me/favorites",
-    "title": "Lists the caller's own shortcuts (what they starred), in order: places and threads, documents and chats.",
+    "title": "Lists the caller's favorites, in order.",
     "delegation": "business",
     "variants": [
       {
@@ -28627,14 +28664,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
         ]
       }
     ]
-  },
-  {
-    "operation_id": "MeLandingGet",
-    "method": "GET",
-    "path": "/me/landing",
-    "title": "Continues a browser sign-in with the shell and its remembered thread's authorized first screen.",
-    "delegation": "authentication_protocol",
-    "variants": []
   },
   {
     "operation_id": "MeLimitsGet",
@@ -36230,76 +36259,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
               "value": "setting_threads"
             },
             "usage": "response_content"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "NodeShortcutCreate",
-    "method": "POST",
-    "path": "/nodes/{id}/shortcuts",
-    "title": "Keeps a shortcut to a thing the caller may open in a place where they may add documents; the one kept there already answers.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "NodeShortcutCreate",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "write",
-            "resources": [
-              "org",
-              "project",
-              "topic"
-            ],
-            "target": {
-              "kind": "permission_object"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "org",
-              "project",
-              "topic"
-            ],
-            "target": {
-              "kind": "permission_object"
-            },
-            "usage": "response_content"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "NodeShortcutList",
-    "method": "GET",
-    "path": "/nodes/{id}/shortcuts",
-    "title": "Lists the shortcuts kept in a place, in order, each with its target as the caller may see it now.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "NodeShortcutList",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "read",
-            "resources": [
-              "org",
-              "project",
-              "topic"
-            ],
-            "target": {
-              "kind": "permission_object"
-            },
-            "usage": "required"
           }
         ]
       }
@@ -47822,60 +47781,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
     ]
   },
   {
-    "operation_id": "ShortcutDelete",
-    "method": "DELETE",
-    "path": "/shortcuts/{id}",
-    "title": "Removes a shortcut; its target is not touched.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "ShortcutDelete",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "write",
-            "resources": [
-              "account"
-            ],
-            "target": {
-              "kind": "current_account"
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "ShortcutMove",
-    "method": "POST",
-    "path": "/shortcuts/{id}/move",
-    "title": "Moves a shortcut to another place, or into the caller's own list; its target is not touched.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "ShortcutMove",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "write",
-            "resources": [
-              "account"
-            ],
-            "target": {
-              "kind": "current_account"
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
     "operation_id": "SkillCreate",
     "method": "POST",
     "path": "/skills",
@@ -54935,51 +54840,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
       {
         "legacy_tokens": true,
         "operation": "ThreadSegmentList.inspect_deleted",
-        "name": "inspect_deleted",
-        "selector": "inspect_deleted is true; apply the stored thread restoration rule",
-        "facets": [
-          {
-            "action": "manage",
-            "resources": [
-              "thread"
-            ],
-            "target": {
-              "kind": "permission_object"
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "ThreadSessionSkillsGet",
-    "method": "GET",
-    "path": "/threads/{id}/session-skills",
-    "title": "Actual accepted session skills under current thread and nested resource/source authority.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "ThreadSessionSkillsGet.read",
-        "name": "read",
-        "selector": "inspect_deleted is not true",
-        "facets": [
-          {
-            "action": "read",
-            "resources": [
-              "thread"
-            ],
-            "target": {
-              "kind": "permission_object"
-            },
-            "usage": "required"
-          }
-        ]
-      },
-      {
-        "legacy_tokens": true,
-        "operation": "ThreadSessionSkillsGet.inspect_deleted",
         "name": "inspect_deleted",
         "selector": "inspect_deleted is true; apply the stored thread restoration rule",
         "facets": [

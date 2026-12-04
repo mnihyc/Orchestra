@@ -95,9 +95,7 @@ async function painted(canvas: Locator) {
 }
 
 function tick(locale: string, bucket: 'day' | 'hour', stamp: number): string {
-  // An hour that starts a day is named by its day, as the chart names it.
-  const time = bucket === 'hour' && stamp % 86_400_000 !== 0;
-  return new Intl.DateTimeFormat(locale, { ...(time ? { hour: 'numeric', minute: '2-digit' } as const : { month: 'short', day: 'numeric' } as const), timeZone: 'UTC' }).format(new Date(stamp));
+  return new Intl.DateTimeFormat(locale, { ...(bucket === 'hour' ? { hour: 'numeric', minute: '2-digit' } as const : { month: 'short', day: 'numeric' } as const), timeZone: 'UTC' }).format(new Date(stamp));
 }
 
 function reading(locale: string, bucket: 'day' | 'hour', stamp: string): string {

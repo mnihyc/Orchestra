@@ -4,8 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 
 import { humanize, phrase, readDescriptor, versionPin } from '@/features/resources/agents/descriptor';
-import { declaredShare, hostNotes, placementStorage, usedShare } from '@/features/resources/hosts/words';
-import { host as placeHost } from './start-fixtures';
+import { declaredShare, usedShare } from '@/features/resources/hosts/words';
 import { allowedRoots, formatRate, machineLinkWords, readMachineFacts, registrableHarnesses } from '@/features/resources/machines/facts';
 import { i18n, setLocale } from '@/i18n';
 import { commandFor, guessOs } from '@/features/resources/machines/Enrollment';
@@ -318,23 +317,6 @@ describe('the figures of a host', () => {
     expect(declaredShare(1, 0)).toBeNull();
     expect(usedShare({ capacity_gb: 800, free_gb: 540 })).toBeCloseTo(32.5);
     expect(usedShare({ capacity_gb: 0, free_gb: 0 })).toBeNull();
-  });
-
-  it('place an environment by the storage its volumes go to, never by the node\'s own data volume', () => {
-    const storage = { name: 'default', default: true, capacity_gb: 249, free_gb: 31, private_views: true };
-    expect(placementStorage([{ ...storage, name: 'archive', default: false, capacity_gb: 4000 }, storage])).toEqual(storage);
-    expect(placementStorage([{ ...storage, default: false }])).toEqual({ ...storage, default: false });
-    expect(placementStorage([{ ...storage, default: false }, { ...storage, name: 'other', default: false }])).toBeUndefined();
-    const none: (typeof storage)[] = [];
-    expect(placementStorage(none)).toBeUndefined();
-  });
-
-  it.each(['en', 'zh-CN'] as const)('say a missing driver in the same plain words in both host pickers (%s)', async (locale) => {
-    await setLocale(locale);
-    try {
-      const place = placeHost('process', 'Process host', { usable: false, reasons: ['driver'] });
-      expect(hostNotes(place, i18n.t).off).toBe(i18n.t('resourceChoices.driver'));
-    } finally { await setLocale('en'); }
   });
 });
 

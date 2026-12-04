@@ -12,7 +12,7 @@ import { useTimelinePreferences } from '@/features/timeline/preferences';
 import type { Item, Thread } from '@/generated/api-types';
 import { holds } from '@/lib/permissions';
 import { useSocketStatus } from '@/realtime/live';
-import { threadKeepsContent, threadReadOnly, threadRowFrame, useThreadPart } from '@/realtime/stores/thread';
+import { threadReadOnly, threadRowFrame, useThreadPart } from '@/realtime/stores/thread';
 
 type ApprovalItem = Extract<Item, { kind: 'approval' }>;
 
@@ -22,10 +22,8 @@ export function PinnedApprovals({ threadId }: { threadId: string }) {
     const item = view.items.get(id);
     return item?.kind === 'approval' && item.status === 'pending' ? [item] : [];
   }), [view.order, view.items]);
-  // A waiting decision stays shown while the conversation is read again; it is answered once the fresh read is in.
-  const kept = threadKeepsContent(view);
-  if (items.length === 0 || threadReadOnly(view) && !kept || view.closed !== null || view.thread === null || view.thread.archived) return null;
-  return <WaitingDecisions thread={view.thread} threadId={threadId} items={items} fresh={view.error === null && !kept} />;
+  if (items.length === 0 || threadReadOnly(view) || view.closed !== null || view.thread === null || view.thread.archived) return null;
+  return <WaitingDecisions thread={view.thread} threadId={threadId} items={items} fresh={view.error === null} />;
 }
 
 function WaitingDecisions({ thread, threadId, items, fresh }: { thread: Thread; threadId: string; items: ApprovalItem[]; fresh: boolean }) {

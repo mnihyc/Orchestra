@@ -518,23 +518,9 @@ pub enum JobState {
     Lost,
 }
 
-/// Source clone figures for readers with file-view access to the thread's environment.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct CloneProgress {
-    /// Repository bytes received.
-    pub bytes: i64,
-    /// Git objects received.
-    pub objects: i64,
-    /// How long this attempt may go without progress.
-    pub idle_seconds: u64,
-}
-
 /// A job, in the few words that a thing it holds locked carries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct JobRef {
-    /// Present while the source clone runs or when it stalls.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clone: Option<CloneProgress>,
     /// The job's identifier.
     pub id: Id,
     /// What it does, as a word such as `thread_fork`.
@@ -597,10 +583,6 @@ pub struct TreeNode {
     /// The native document-directory membership stamp, independent of this node's name or activity.
     #[serde(default)]
     pub docs_seq: Seq,
-    /// Shortcuts kept in it; whoever sees the node sees them, each opening only for whoever may open its target. Left
-    /// out where it keeps none.
-    #[serde(default, skip_serializing_if = "crate::common::is_zero")]
-    pub shortcuts: i64,
 }
 
 /// Attention inside a hierarchy branch, computed for this reader at the page's cut.

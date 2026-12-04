@@ -100,7 +100,6 @@ pub async fn held_by(conn: &mut Conn, thread: Id) -> Result<Option<Id>, EngineEr
 pub fn job_ref(row: &JobRow) -> JobRef {
     let (progress, _) = read_progress(row);
     JobRef {
-        clone: None,
         id: row.id,
         kind: row.kind.clone(),
         state: match row.state.as_str() {
