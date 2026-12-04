@@ -166,7 +166,7 @@ async fn start(
         &ctx,
         &mut tx,
         by,
-        AuditAction::ServerUpdateRequested,
+        orch_db::audit::action!(AuditAction::ServerUpdateRequested),
         Some(row.id),
         "Server release update requested",
         json!({"job":row.id,"host":host,"machine":machine,"release":body.release}),

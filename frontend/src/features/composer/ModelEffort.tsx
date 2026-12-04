@@ -58,6 +58,8 @@ export interface ModelEffortProps {
   compact?: boolean;
   /** A watch-only row never changes a parameter, even when another permission could edit it. */
   readOnly?: boolean;
+  /** Only the effort's control: where the narrow row holds it in its "More options" list, the same control with its own list. */
+  only?: 'effort';
 }
 
 /** An unset model stays empty; a missing display name never turns a routing key into a title. */
@@ -94,7 +96,7 @@ export function leftBehind(dropped: Dropped, next: ModelOption, locale: string, 
 }
 
 /** The model, effort, speed and access program of a thread, as controls of its own. */
-function ThreadRunsChips({ thread, open, onOpenChange, readOnly }: Pick<ModelEffortProps, 'thread' | 'open' | 'onOpenChange'> & { readOnly: boolean }) {
+function ThreadRunsChips({ thread, open, onOpenChange, readOnly, only }: Pick<ModelEffortProps, 'thread' | 'open' | 'onOpenChange' | 'only'> & { readOnly: boolean }) {
   const { t } = useTranslation();
   const locale = useAppearance((state) => state.locale);
   const [local, setLocal] = useState<ControlName | null>(null);
@@ -154,7 +156,15 @@ function ThreadRunsChips({ thread, open, onOpenChange, readOnly }: Pick<ModelEff
   const readsInControl = current === 'model' || current === 'effort' && (efforts.length > 0 || unread)
     || current === 'speed' && speed !== undefined || current === 'access' && access !== undefined;
   const stateWritable = (state: SpeedOrAccess) => mayChange && !readOnly && state.writable && state.providerFixed !== true && runs.ready && !runs.choosing && !change.isPending;
-  const chips = (
+  const effortChip = ((efforts.length > 0 && model !== undefined) || unread) && <ChoiceChip what={t('composer.effort.title')} value={effort === null ? '' : effortDisplayName(effort, t)} control="effort" disabled={readOnly || unread}
+        reason={readReason} open={current === 'effort'} onOpenChange={show('effort')}
+        groups={model === undefined ? [] : effortGroups(model, effort, t, !effortWritable)} below={blocked}
+        above={!mayChange ? <p className="px-2 text-sm text-text-muted">{t('composer.model.readOnly', { who: thread.owner.display_name })}</p> : undefined}
+        onChoose={(row) => {
+          if (!effortWritable || model === undefined) return;
+          change.mutate({ model: model.model_name, effort: row.id, option: model, effortOnly: true });
+        }} />;
+  const everything = (
     <>
       <ProviderModelChip what={t('composer.model.chip')} name={name} disabled={!bound || readOnly} reason={readReason}
         open={current === 'model'} onOpenChange={show('model')}
@@ -179,19 +189,12 @@ function ThreadRunsChips({ thread, open, onOpenChange, readOnly }: Pick<ModelEff
           change.mutate({ model: option.model_name, effort: effortAfterSwitch(effort, option), option });
         }} />
       {route !== null && route !== undefined && <CallRouteFragment route={route} />}
-      {((efforts.length > 0 && model !== undefined) || unread) && <ChoiceChip what={t('composer.effort.title')} value={effort === null ? '' : effortDisplayName(effort, t)} control="effort" disabled={readOnly || unread}
-        reason={readReason} open={current === 'effort'} onOpenChange={show('effort')}
-        groups={model === undefined ? [] : effortGroups(model, effort, t, !effortWritable)} below={blocked}
-        above={!mayChange ? <p className="px-2 text-sm text-text-muted">{t('composer.model.readOnly', { who: thread.owner.display_name })}</p> : undefined}
-        onChoose={(row) => {
-          if (!effortWritable || model === undefined) return;
-          change.mutate({ model: model.model_name, effort: row.id, option: model, effortOnly: true });
-        }} />}
-      {speed !== undefined && <ModelParameterChoice state={speed}
+      {effortChip}
+      {speed !== undefined && <ModelParameterChoice state={speed} chooser={runs.chooser(speed.key)} rate={model?.parameters.rate ?? null}
         writable={stateWritable(speed)} reason={stateWritable(speed) ? undefined : lockedWords(speed, readOnly ? t('composer.row.readOnly') : null, mayChange ? null : t('composer.model.readOnly', { who: thread.owner.display_name }), t)}
         open={current === 'speed'} onOpenChange={show('speed')} onChoose={(value) => runs.choose(speed, value)}
         below={<ReadFeedback reads={runs.reads} pending={runs.pending} />} />}
-      {access !== undefined && <ModelParameterChoice state={access} showSubject
+      {access !== undefined && <ModelParameterChoice state={access} chooser={runs.chooser(access.key)} showSubject
         writable={stateWritable(access)} reason={stateWritable(access) ? undefined : lockedWords(access, readOnly ? t('composer.row.readOnly') : null, mayChange ? null : t('composer.model.readOnly', { who: thread.owner.display_name }), t)}
         open={current === 'access'} onOpenChange={show('access')} onChoose={(value) => runs.choose(access, value)}
         below={<ReadFeedback reads={runs.reads} pending={runs.pending} />} />}
@@ -199,6 +202,7 @@ function ThreadRunsChips({ thread, open, onOpenChange, readOnly }: Pick<ModelEff
       {offAccess !== undefined && model !== undefined && <WithheldChip thread={thread} settings={runs.settings} open={current === 'access'} onOpenChange={show('access')} entry={offAccess} what={t('composer.model.access.title')} control="access" rows={programRows(model.parameters, t('composer.model.access.none'), t)} />}
     </>
   );
+  const chips = only === 'effort' ? effortChip : everything;
   return (
     <>
       {access !== undefined || offAccess !== undefined
@@ -313,6 +317,6 @@ function ControlledModelEffort({ choice, open: controlledOpen, onOpenChange }: C
 /** The controls of a thread's model, or of a model chosen on its own entries; persistence and native reads stay with the caller. */
 export function ModelEffort(props: ModelEffortProps | ControlledModelEffortProps) {
   if ('choice' in props) return <ControlledModelEffort {...props} />;
-  return <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1" data-model-controls><ThreadRunsChips thread={props.thread} readOnly={props.readOnly === true}
+  return <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1" data-model-controls><ThreadRunsChips thread={props.thread} readOnly={props.readOnly === true} {...(props.only === undefined ? {} : { only: props.only })}
     {...(props.open === undefined ? {} : { open: props.open })} {...(props.onOpenChange === undefined ? {} : { onOpenChange: props.onOpenChange })} /></span>;
 }

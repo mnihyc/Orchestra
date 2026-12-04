@@ -323,6 +323,20 @@ async fn creation_failed(conn: &mut Conn, error: CreateError) -> ApiResult<ApiEr
         CreateError::Runtime(why) => invalid("config", &why),
         CreateError::DataSources(why) => invalid("data_sources", &why),
         CreateError::NoPlace(why) => blocked(conn, &why).await?,
+        // An outsider's environment would be its home org's first owner's: the refusal names them, so that the person
+        // making it is not told that they themselves may use no host.
+        CreateError::NoPlaceForOwner { owner, name, none } => {
+            let refused = blocked(conn, &none).await?;
+            let refused = if none.blockers.is_empty() {
+                refused.with("reason", "owner_no_host")
+            } else {
+                refused
+            };
+            refused.with(
+                "owner",
+                serde_json::json!({ "id": owner, "display_name": name }),
+            )
+        }
         CreateError::NoHome => ApiError::not_found(),
         CreateError::OperationScope => ApiError::new(
             ErrorCode::AuthzDenied,
