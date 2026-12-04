@@ -2138,6 +2138,7 @@ pub async fn end_moved_group(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query("UPDATE permission_entries SET removed_at=$3,removed_by=$2,revision=revision+1 WHERE object_kind='chat' AND object_id=$1 AND removed_at IS NULL")
         .bind(id).bind(by).bind(at).execute(&mut *conn).await?;
     let done = sqlx::query("DELETE FROM chats WHERE id=$1 AND kind='group'")
