@@ -1251,6 +1251,11 @@ pub struct CreateThread {
     /// `thread.cwd`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// The thread's own settings chosen with it, by key (for example `sandbox.mode`): written in the same
+    /// transaction as the thread, after the check that writing each afterwards would ask of the creator.
+    /// `model`, `effort`, `params` and `cwd` have members of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<BTreeMap<String, Json>>,
     /// What to say to the agent at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_input: Option<FirstInput>,
