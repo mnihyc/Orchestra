@@ -21,7 +21,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     expect(within(work).getByText(i18n.t('backgroundWake.cannotEnd'))).toBeVisible();
     expect(within(work).getByText(i18n.t('backgroundWake.willWake'))).toBeVisible();
     expect(within(work).getByText(i18n.t('backgroundWake.overlapBilling'))).toBeVisible();
-    await userEvent.click(within(work).getByRole('button', { name: i18n.t('backgroundWake.settingOn') }));
+    await userEvent.click(within(work).getByRole('button', { name: i18n.t('backgroundWake.willWake') }));
     expect(setting).toHaveBeenCalledOnce();
     await userEvent.click(within(work).getByRole('button', { name: i18n.t('backgroundWake.endNamed', { name: task.label }) }));
     expect(end).toHaveBeenCalledExactlyOnceWith(task);
@@ -40,7 +40,7 @@ it.each(['running', 'completed', 'failed', 'stopped', 'lost'] as const)('shows t
 it('shows effective and pending values without offering management or End to a viewer', () => {
   show(<BackgroundWorkLine status={backgroundWake({ setting: false, effective: true, refresh_deferred: true, held_completions: 2 })} canManage={false} mayEnd={false} onSetting={vi.fn()} onEnd={vi.fn()} />);
   expect(screen.getByText(i18n.t('backgroundWake.nextInput'))).toBeVisible();
-  expect(screen.getByText(i18n.t('backgroundWake.settingOn'))).toBeVisible();
+  expect(screen.getByText(i18n.t('backgroundWake.settingOff'))).toBeVisible();
   expect(screen.getByText(i18n.t('backgroundWake.pendingOff'))).toBeVisible();
   expect(screen.getByText(i18n.t('backgroundWake.held', { count: 2 }))).toBeVisible();
   expect(screen.queryByRole('button')).not.toBeInTheDocument();

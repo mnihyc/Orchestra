@@ -41,6 +41,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await prepareLayoutRoute(page, row);
     let paid = 0;
     page.on('request', (sent) => { if (sent.method() === 'POST' && new URL(sent.url()).pathname.startsWith('/api/v1/summaries/') && new URL(sent.url()).pathname.endsWith('/refresh')) paid += 1; });
+    // A chat offers its catch-up while it holds messages its reader has not read: somebody writes in the thread's chat.
+    await chats('/say', { node: 'Main thread', as: 'dora', text: 'The redirect drops the session cookie again.' });
     await page.goto(row.url); await openLayoutRoute(page, row);
     const thread = page.locator('[data-summary-target="thread"]').first();
     const chat = page.locator('[data-summary-target="chat"]').first();
@@ -49,16 +51,17 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     if (width === 1440) await expect(chat).toBeVisible();
     // EN: Background thread -> distinguish Summary and Catch up -> open each subject's details -> Ask from each into an unsent draft.
     // 中文：后台会话 -> 区分摘要与补看 -> 分别打开对应详情 -> 分别就该内容提问，只填入草稿而不发送。
-    for (const [kind, box, details, askName, state] of [
-      ['thread', thread, t('summaryBox.details'), t('summaryBox.ask'), t('summaryBox.state.no_summarizer')],
-      ['chat', chat, t('summaryBox.catchUpActions.details'), t('summaryBox.catchUpActions.ask'), t('summaryBox.subjectState', { subject: t('summaryBox.catchUp'), state: t('summaryBox.state.no_summarizer') })],
+    for (const [kind, box, details, askName] of [
+      ['thread', thread, t('summaryBox.details'), t('summaryBox.ask')],
+      ['chat', chat, t('summaryBox.catchUpActions.details'), t('summaryBox.catchUpActions.ask')],
     ] as const) {
       // Ask takes the side view; reveal the next source through its ordinary view chooser.
       if (kind === 'chat') await showView(page, t('views.chat.title'));
       await expect(box).toBeVisible();
-      await expect(box.getByText(state, { exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: details, exact: true })).toHaveCount(1);
       await box.getByRole('button', { name: details, exact: true }).click();
+      // Why a subject has no summary is said in its details, beside the base rates.
+      await expect(page.getByText(t('summaryBox.state.no_summarizer'), { exact: true })).toBeVisible();
       await expect(page.getByText(t('summaryBox.baseRates'), { exact: true })).toBeVisible();
       await page.keyboard.press('Escape');
       await info.attach(`${kind} has its own compact subject`, { body: await page.screenshot(), contentType: 'image/png' });
@@ -273,9 +276,12 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     for (const reason of ['no_model', 'cap_reached'] as const) {
       await request.post(`${DOUBLE}/__double/summaries/set`, { data: { ...target, state: 'no_summarizer', text: null, manual_problem: reason } });
       await page.reload();
-      await expect(box.getByText(t(reason === 'cap_reached' ? 'summaryBox.manualCap' : 'summaryBox.manualModel'), { exact: true })).toBeVisible();
+      // Why the person's own refresh is not offered is said in the summary's details.
+      await box.getByRole('button', { name: t('summaryBox.details'), exact: true }).click();
+      await expect(page.getByText(t(reason === 'cap_reached' ? 'summaryBox.manualCap' : 'summaryBox.manualModel'), { exact: true })).toBeVisible();
+      await info.attach(`manual refresh ${reason}`, { body: await page.screenshot(), contentType: 'image/png' });
+      await page.keyboard.press('Escape');
       await expect(box.getByRole('button', { name: t('summaryBox.refresh'), exact: true })).toHaveCount(0);
-      await info.attach(`manual refresh ${reason}`, { body: await box.screenshot(), contentType: 'image/png' });
     }
   });
 }
@@ -437,6 +443,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const t = await language(page, request, locale, theme);
     const seeded = await chats('/seed');
     if (typeof seeded.chat !== 'string') throw new Error('The ordinary chat fixture is required');
+    // A chat offers its catch-up while it holds messages its reader has not read: Ada wrote the seeded chat's last one.
+    await chats('/say', { chat: seeded.chat, as: 'dora', text: 'One more look at the redirect, please.' });
     const targets = [
       { kind: 'thread', id: ACME.mainThread, path: `/thread/${ACME.mainThread}` },
       { kind: 'topic', id: ACME.fixLogin, path: `/topic/${ACME.fixLogin}` },

@@ -203,5 +203,20 @@ describe('a sub-agent row', () => {
     expect(title).toHaveClass('line-clamp-2');
     expect(document.querySelector('[data-approval-asker]')).toHaveTextContent(i18n.t('approvals.askedBySubagent', { agent: 'Explore · Find the three largest source files' }));
   });
+
+  it('says "Main agent" on a card the main agent asks where the thread has sub-agents, and how long the request has waited', () => {
+    const asked = 'npm test';
+    const approval = harnessApproval('approval-2', { threadId: THREAD, itemId: 'mainask', title: `Run ${asked}`, requester: userRef(me(1, 'ada', 'Ada')),
+      request: { request_kind: 'command', options: ALLOW_DENY, detail: { command: asked, cwd: '/workspace/web', reason: 'Run the tests' } } });
+    const pending = approvalItem('mainask', 'approval-2', { turn: 'turn-1' });
+    if (pending.kind !== 'approval') throw new Error('The fixture is an approval');
+    act(() => threadWriter.apply(THREAD, { items: [
+      started('call-2', 'sub:two', 2, { name: 'Find the three largest source files' }),
+      numbered({ ...pending, payload: { ...pending.payload, approval } }, 4),
+    ] }));
+    show(<TimelineContextValue.Provider value={context}><ItemRow id="mainask" /></TimelineContextValue.Provider>);
+    expect(document.querySelector('[data-approval-asker]')).toHaveTextContent(i18n.t('approvals.askedByMain'));
+    expect(screen.getByText(/^Requested .+ ago$/)).toBeVisible();
+  });
 });
 
