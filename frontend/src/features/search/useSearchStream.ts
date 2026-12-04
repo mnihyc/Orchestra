@@ -121,7 +121,8 @@ export function useSearchStream(filters: SearchFilters, enabled: boolean, immedi
   // start a new authorized stream even if an interrupted stream left cached payloads behind.
   // Returning to a cached selection also needs a fresh view-owned order. Focus and reconnect
   // keep the current stream; selection changes, explicit submits and mounts start one.
-  const source = useQuery({queryKey, queryFn: ({signal}) => collect(signal), enabled, refetchOnMount: 'always',
+  // The view owns its order, so a selection read a moment ago (a filter just cleared) is read again: the lookup freshness would leave the view waiting on a stream nobody starts.
+  const source = useQuery({queryKey, queryFn: ({signal}) => collect(signal), enabled, ...READ_NOW, refetchOnMount: 'always',
     refetchOnWindowFocus: false, refetchOnReconnect: false, retry: false});
   useEffect(() => {if (!enabled) request.current?.abort();}, [enabled]);
   useEffect(() => () => request.current?.abort(), []);
