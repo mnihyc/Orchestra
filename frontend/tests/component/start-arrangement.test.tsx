@@ -49,6 +49,19 @@ describe('the ways an agent can be placed', () => {
     expect(screen.getByRole('radio', { name: 'Forward model calls' })).toBeChecked();
   });
 
+  it('mark with a warning only the ways that let the sign-in out of the provider, never the one that runs on this machine', () => {
+    const { container } = draw([arrangement('together', 1), arrangement('credential_shared', 2), arrangement('handed_over', 3), arrangement('separated', 4)]);
+    expect(screen.getAllByRole('radio')).toHaveLength(4);
+    expect(screen.getAllByRole('radio')[0]).toBeChecked();
+    expect(container.querySelectorAll('svg.text-warning')).toHaveLength(2);
+  });
+
+  it('carry no warning at all when nothing leaves the provider', () => {
+    const { container } = draw([arrangement('together', 1), arrangement('separated', 2), arrangement('key_separated', 3)]);
+    expect(screen.getAllByRole('radio')).toHaveLength(3);
+    expect(container.querySelectorAll('svg.text-warning')).toHaveLength(0);
+  });
+
   it('tell the dialog which is ticked when another row is chosen', async () => {
     const chosen = vi.fn();
     draw(undefined, chosen);
