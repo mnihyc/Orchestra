@@ -165,7 +165,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
     await user.click(screen.getByRole('option', { name: i18n.t('start.where.newRow') }));
     expect(screen.getByRole('combobox', { name: i18n.t('start.where.title') })).toHaveDisplayValue(i18n.t('start.where.newName'));
     const hostMenu = screen.getByRole('combobox', { name: i18n.t('start.where.host') });
-    expect(hostMenu).toHaveDisplayValue(i18n.t('start.where.hostDefault'));
+    expect(hostMenu).toHaveDisplayValue(i18n.t('choiceCatalog.placement.automatic.name'));
     await user.click(hostMenu);
     await user.click(screen.getByRole('option', { name: 'Quiet host' }));
     expect(screen.getByLabelText('Creation choices')).toHaveTextContent(JSON.stringify({ host_id: hostTarget('h2') }));
@@ -324,7 +324,7 @@ it('keeps a removed host named until the person chooses another host', () => {
   expect(screen.getByText(JSON.stringify({ host_id: hostTarget('h2') }))).toBeVisible();
 });
 
-for (const locale of ['en', 'zh-CN'] as const) it(`says before the act that Default host cannot work where the person may use no host (${locale})`, async () => {
+for (const locale of ['en', 'zh-CN'] as const) it(`says before the act that the automatic host cannot work where the person may use no host (${locale})`, async () => {
   await setLocale(locale);
   function Draft({ hosts }: { hosts: ReturnType<typeof host>[] }) {
     const [value, onChange] = useState<NewPlacement>({});
@@ -332,7 +332,7 @@ for (const locale of ['en', 'zh-CN'] as const) it(`says before the act that Defa
   }
   // The bundled host is its installer's: listed to an administrator's reader as unusable, it is no default for them.
   const view = show(<Draft hosts={[host('h1', 'orch-node', { usable: false })]} />);
-  expect(screen.getByRole('combobox', { name: i18n.t('start.where.host') })).toHaveDisplayValue(i18n.t('start.where.hostDefault'));
+  expect(screen.getByRole('combobox', { name: i18n.t('start.where.host') })).toHaveDisplayValue(i18n.t('choiceCatalog.placement.automatic.name'));
   expect(await screen.findByText(i18n.t('start.where.hostDefaultNone'))).toBeVisible();
   view.rerender(<Draft hosts={[host('h1', 'orch-node', { usable: false }), host('h2', 'Mine', { automatic: true })]} />);
   expect(screen.queryByText(i18n.t('start.where.hostDefaultNone'))).not.toBeInTheDocument();
