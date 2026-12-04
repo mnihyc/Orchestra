@@ -7,21 +7,22 @@ export function openTurnReview(threadId: string, turnId: string): void {
   const state = useWorkbench.getState();
   state.choose('review');
   const layout = useWorkbench.getState().layout;
-  const target = { thread: threadId, scope: 'turn', turn: turnId };
+  // The panel opens at this turn and goes on following the thread in front: the turn names the thread it was chosen on, and
+  // is left alone where another thread is in front.
+  const target = { scope: 'turn', turn: turnId, turnOf: threadId };
   const panel = allTabs(layout).find((tab) => tab.view === 'changes' && findTab(layout, tab.id)?.area === 'main');
   if (panel === undefined) { revealView('changes', target); return; }
   useWorkbench.getState().change((current) => mapGroups(setTabTarget(current, panel.id, target), (group) => ({ ...group,
-    tabs: group.tabs.map((tab) => tab.id === panel.id ? { ...tab, scope: { mode: 'fixed' as const, target: { kind: 'thread' as const, id: threadId } } } : tab),
+    tabs: group.tabs.map((tab) => tab.id === panel.id ? { ...tab, scope: { mode: 'follow' as const } } : tab),
   })));
   revealTab(panel.id);
 }
 
-/** The header and shortcut reuse a Changes panel already bound to this thread. */
+/** The header and shortcut open the Changes panel at the thread in front, and at the turn where one is named. */
 export function openThreadChanges(threadId: string, turnId?: string): void {
   const layout = useWorkbench.getState().layout;
-  const panel = allTabs(layout).find((tab) => tab.view === 'changes' && (tab.of?.thread === threadId
-    || tab.scope?.mode === 'fixed' && tab.scope.target.kind === 'thread' && tab.scope.target.id === threadId));
-  const target = { thread: threadId, scope: turnId === undefined ? 'thread' : 'turn', ...(turnId === undefined ? {} : { turn: turnId }) };
+  const panel = allTabs(layout).find((tab) => tab.view === 'changes');
+  const target = { scope: turnId === undefined ? 'thread' : 'turn', ...(turnId === undefined ? {} : { turn: turnId, turnOf: threadId }) };
   if (panel === undefined) { revealView('changes', target); return; }
   useWorkbench.getState().change((current) => setTabTarget(current, panel.id, target));
   revealTab(panel.id);
