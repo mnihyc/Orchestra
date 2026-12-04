@@ -1,0 +1,15 @@
+web typecheck
+web lint
+web test
+web-e2e tests/e2e/thread-top.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/composer-layout.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/walk-thread-layout.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/gateway-pairing.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-older-short.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/agents-names.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/ffix-start.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/approvals.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-controls.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/floating-layers.spec.ts --retries=0 --reporter=line
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line

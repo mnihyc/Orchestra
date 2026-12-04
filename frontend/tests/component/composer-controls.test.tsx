@@ -32,11 +32,11 @@ it('offers initial setup when an imported thread has no local binding', async ()
   expect(change).not.toHaveBeenCalled();
 });
 
-it('reads +, agent, model and effort, approval mode, context and Send in that order, with the sandbox inside the approval picker', () => {
+it('reads +, agent, model and effort, approval mode, the narrow row More options, context and Send in that order, with the sandbox inside the approval picker', () => {
   show(<ComposerControls thread={thread} attachment={<button>Add to message</button>} delivery={<button>Send</button>} />);
   const controls = within(screen.getByRole('group', { name: 'Message controls' }));
   expect(controls.getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual([
-    'Add to message', 'Agent: Scripted agent', 'Model and effort', 'Approval mode', 'Context breakdown', 'Send',
+    'Add to message', 'Agent: Scripted agent', 'Model and effort', 'Approval mode', 'More options', 'Context breakdown', 'Send',
   ]);
   const agent = controls.getByRole('button', { name: 'Agent: Scripted agent' });
   expect(agent).toHaveTextContent('Scripted agent');
@@ -107,4 +107,26 @@ it.each(['en', 'zh-CN'] as const)('keeps read-only context without inventing bin
   expect(within(line).getByRole('button', { name: 'Context breakdown' })).toBeVisible();
   expect([...line.querySelectorAll<HTMLElement>('[data-readonly-chip]')].map((chip) => chip.dataset.readonlyChip)).toEqual(['context']);
   expect(change).not.toHaveBeenCalled();
+});
+
+it('holds the environment, the agent, Plan and the help in the "More options" list, each with its own control, and keeps a thread without an agent unfolded', async () => {
+  const environment = { id: 'env', name: 'Lab workspace', status: 'running' } as unknown as Thread['environment'];
+  const bound = { ...thread, environment, directory: 'repo' };
+  const view = show(<ComposerControls thread={bound} attachment={<button>Add to message</button>} delivery={<button>Send</button>} plan={<button>Plan</button>} />);
+  // In the row, the folded controls carry the narrow-container hide, the button carries its show.
+  for (const control of ['where', 'agent', 'plan']) expect(view.container.querySelector(`[data-composer-control="${control}"]`)).toHaveClass('@max-sm/composer:hidden');
+  const more = screen.getByRole('button', { name: 'More options' });
+  await userEvent.click(more);
+  const list = await screen.findByRole('dialog', { name: 'More options' });
+  const entries = Array.from(list.querySelectorAll('[data-more-options] > *')).map((row) => row.textContent);
+  expect(entries[0]).toContain('Environment');
+  expect(within(list).getByRole('button', { name: 'Works in Lab workspace · repo. Change' })).toBeVisible();
+  expect(entries[1]).toContain('Agent');
+  expect(within(list).getByRole('button', { name: 'Agent: Scripted agent' })).toBeVisible();
+  expect(within(list).getByRole('button', { name: 'Plan' })).toBeVisible();
+  // An unbound thread has an act waiting for the person in the row: nothing folds, and there is no list.
+  view.unmount();
+  const unbound = show(<ComposerControls thread={{ ...bound, binding: null }} attachment={null} plan={<button>Plan</button>} />);
+  expect(screen.queryByRole('button', { name: 'More options' })).toBeNull();
+  expect(unbound.container.querySelector('[data-composer-control="plan"]')).not.toHaveClass('@max-sm/composer:hidden');
 });

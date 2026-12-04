@@ -6,7 +6,7 @@ import { ACME, changeTree, expectAccessible, scenario, signIn } from './support.
 interface DefaultWrite { value: unknown; expected_revision?: number }
 type DefaultWindow = typeof window & { __providerDefaultWrites: DefaultWrite[] };
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 /** A fixture operation has no external work; a missing local answer must end inside the normal test budget. */
 const CONTROL_TIMEOUT_MS = 10_000;
 async function appearance(locale: 'en' | 'zh-CN') {
