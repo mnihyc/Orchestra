@@ -6,7 +6,10 @@ import { RUNS_ON } from '../doubles/fixtures';
 import { scenario, signIn } from './support';
 
 async function askDelete(page: Page, words: typeof english | typeof chinese, name: string) {
-  await page.getByRole('button', { name: words.resources.act.menuOf.replace('{{name}}', name), exact: true }).click();
+  // A resource page's header keeps its name, state and primary act in one row; its menu waits under Details (c6b932180c).
+  const header = page.locator('header').filter({ has: page.getByRole('heading', { level: 1, name, exact: true }) });
+  await header.getByRole('button', { name: words.common.details, exact: true }).click();
+  await header.getByRole('button', { name: words.resources.act.menuOf.replace('{{name}}', name), exact: true }).click();
   await page.getByRole('menuitem', { name: words.trace.removeEntry, exact: true }).click();
   return page.getByRole('dialog', { name: words.trace.removeTitle.replace('{{name}}', name), exact: true });
 }

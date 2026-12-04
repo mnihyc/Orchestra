@@ -1,0 +1,1 @@
+test -p orch-api-core --test kadmin_tokens --test kfix_account --test kfix_provider_facts_view --test kguard_content --test kmounts_import --test links_scale --test machine_list_scopes --test machine_role_scopes --test mcp_duplicates --test model_entries --test native_resource_family_scopes --test node_presentation_feed
