@@ -60,12 +60,12 @@ impl ModelsSource for Endpoints {
         let models = list(&self.forwarder, &self.provider)
             .await
             .map_err(super::adapter::command_error)?;
-        Ok(ModelsReport::listed(&models))
+        Ok(ModelsReport::listed_owned(models))
     }
 }
 
 /// Catalogue mappings fill missing declarations, preserving actual supplied support and its source.
-fn enrich_with_catalogue(
+pub fn enrich_with_catalogue(
     suggestion: &mut ModelSuggestion,
     protocol: &str,
     projected: orch_provider_contract::capabilities::EndpointProjection,
