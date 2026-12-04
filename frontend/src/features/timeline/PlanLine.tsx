@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useFormatContext } from '@/lib/appearance';
 import { formatNumber } from '@/lib/format';
+import { planBefore, turnTasks } from '@/features/timeline/planTasks';
 import { runningTurn, threadReadOnly, useThreadPart } from '@/realtime/stores/thread';
 
 export function PlanLine({ threadId, onJump }: { threadId: string; onJump: (itemId: string) => void }) {
@@ -23,8 +24,9 @@ export function PlanLine({ threadId, onJump }: { threadId: string; onJump: (item
     }
     return undefined;
   });
+  const before = useThreadPart(threadId, (view) => plan === undefined ? null : planBefore(view, plan));
   if (plan === undefined) return null;
-  const steps = plan.payload.steps;
+  const steps = turnTasks(plan.payload.steps, before);
   if (steps.length === 0) return null;
   const underway = steps.findIndex((step) => step.status === 'in_progress');
   const index = underway === -1 ? steps.findIndex((step) => step.status === 'pending') : underway;
