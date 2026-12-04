@@ -1,0 +1,5 @@
+web typecheck
+web lint
+web test
+web-e2e tests/e2e/retry-files.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/builtin-retry.spec.ts --retries=0 --reporter=line
