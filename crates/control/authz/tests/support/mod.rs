@@ -597,6 +597,18 @@ pub struct Statements;
 
 thread_local! {
     static COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TEXTS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Collects the text of the statement an sqlx event tells of.
+struct StatementText(String);
+
+impl tracing::field::Visit for StatementText {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "db.statement" {
+            self.0 = format!("{value:?}");
+        }
+    }
 }
 
 impl Statements {
@@ -608,6 +620,11 @@ impl Statements {
             let _ = tracing::subscriber::set_global_default(Statements);
         });
         COUNT.with(std::cell::Cell::get)
+    }
+
+    /// The first words of the statements run on this thread since the count was `since`.
+    pub fn texts_since(since: usize) -> Vec<String> {
+        TEXTS.with(|texts| texts.borrow().iter().skip(since).cloned().collect())
     }
 }
 
@@ -627,6 +644,10 @@ impl tracing::Subscriber for Statements {
     fn event(&self, event: &tracing::Event<'_>) {
         if event.metadata().target() == "sqlx::query" {
             COUNT.with(|count| count.set(count.get() + 1));
+            let mut text = StatementText(String::new());
+            event.record(&mut text);
+            let words: String = text.0.split_whitespace().take(40).collect::<Vec<_>>().join(" ");
+            TEXTS.with(|texts| texts.borrow_mut().push(words));
         }
     }
 

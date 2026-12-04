@@ -7,7 +7,7 @@ import english from '../../src/i18n/en.json' with { type: 'json' };
 import { id } from '../doubles/fixtures.ts';
 import { ACME, changeTree, PEOPLE, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** A request only the fake API has, which steers what the export screens meet. */
 async function steer(path: string, body: unknown = {}): Promise<unknown> {

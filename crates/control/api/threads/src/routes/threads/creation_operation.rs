@@ -263,7 +263,11 @@ pub(super) async fn materialize(
             body.prepare_source,
             worktree.is_some(),
             source.repository_url.is_some(),
-            env.status == "running",
+            orch_engine::jobs::source::directory_there(
+                &env.status,
+                &env.placement,
+                body.directory.as_deref().unwrap_or_default(),
+            ),
         );
     orch_engine::operation_scope::creator_files::bind(
         conn,
@@ -396,6 +400,7 @@ pub(super) async fn materialize(
         worktree,
         titled_by_automation: name.is_none(),
         settings,
+        own_settings: super::make::own_settings_of(body)?,
         page: super::make::page_of(body.access.as_ref())?,
     };
     let hashes = body
