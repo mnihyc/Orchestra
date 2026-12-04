@@ -125,7 +125,7 @@ function seed(): Seeded {
   return { nodes, threads, open, places };
 }
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** Writes a document of one paragraph beside a node, as the system would hold it. */
 async function makeDocument(node: string, title: string): Promise<void> {

@@ -23,6 +23,7 @@ import { AccessRequest } from '@/features/access/AccessRequest';
 import { providerNamesCollide, providerPickerLabels } from '@/features/resources/providers/labels';
 import { useKnownPlaces } from '@/features/navigation/placeLabels';
 import { ResourceCreationActions } from '@/features/resources/ResourceCreation';
+import { NoHostLine } from '@/features/resources/hosts/NoHostLine';
 import type { PlaceRef } from '@/features/navigation/places';
 import type { Project, Topic } from '@/generated/api-types';
 import { holds } from '@/lib/permissions';
@@ -36,7 +37,7 @@ import type { StartOptions } from '@/api/start';
 import { RequestDefault } from './RequestDefault';
 import { agentWhy, arrangementWhy, providerWhy, unusableEnvironmentWords } from './words';
 import { ProgramReport } from './ProgramReport';
-import { StartAgentChoice, StartModelChoice } from './ModelChoice';
+import { type AgentNotice, agentNoticeWords, StartAgentChoice, StartModelChoice } from './ModelChoice';
 
 /** A place whose defaults decide what the threads made in the place run on, and whether the person may write them there. */
 export interface Scope {
@@ -94,7 +95,7 @@ export function MissingDefault({ place, node, options, resolved, picks, onPick, 
   const { t } = useTranslation();
   const [asking, setAsking] = useState(false);
   // The line that says where a choice of model changed the agent.
-  const [agentNotice, setAgentNotice] = useState<string | null>(null);
+  const [agentNotice, setAgentNotice] = useState<AgentNotice>(null);
   const choice = firstChoice(resolved.missing);
   const providerRefs = resolved.providers.map((row) => row.entry.provider);
   const needProviderContext = choice !== null && (choice.kind === 'provider' || picks.provider !== null) && providerNamesCollide(providerRefs);
@@ -201,23 +202,23 @@ export function MissingDefault({ place, node, options, resolved, picks, onPick, 
                 onPick={(patch, notice) => { setAgentNotice(notice); onPick(patch); }} />
             )}
             {chosenProvider !== null && resolved.agents.some((row) => row.startable) && (choice.kind === 'agent' || picks.agent !== null) && (
-              <StartAgentChoice options={options} resolved={resolved} names={providerNames} onPick={(agent) => { setAgentNotice(null); onPick({ agent, arrangement: null }); }} />
+              <StartAgentChoice options={options} resolved={resolved} names={providerNames} onPick={(patch, notice) => { setAgentNotice(notice); onPick(patch); }} />
             )}
           </div>
           {missingProviderContext && !providers.isError && <p className="text-sm text-text-muted">{t('startFlow.providerLocationsLoading')}</p>}
-          {agentNotice !== null && <p role="status" className="text-sm text-text-muted" data-agent-notice>{agentNotice}</p>}
+          {agentNoticeWords(agentNotice, resolved, t) !== null && <p role="status" className="text-sm text-text-muted" data-agent-notice>{agentNoticeWords(agentNotice, resolved, t)}</p>}
         </div>
       )}
 
       {(resolved.providers.every((row) => !row.choosable) || resolved.agents.every((row) => !row.startable)) && <ResourceCreationActions onReadChoices={onChange} />}
-      {first?.kind === 'environment' && (
+      {first?.kind === 'environment' && (!options.can_create.allowed && options.can_create.missing.length === 0 ? <NoHostLine kind="environment" hosts={options.hosts} quiet /> : (
         <details>
           <summary className="cursor-default rounded-md select-none hover:text-text-muted">{t('start.where.mayNotMake')}</summary>
           <div className="mt-2">
             <AccessRequest missing={options.can_create.missing} objectId={options.can_create.missing[0]?.object.id ?? place.id} fixed />
           </div>
         </details>
-      )}
+      ))}
 
       <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
         {keepRow}

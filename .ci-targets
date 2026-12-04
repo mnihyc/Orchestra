@@ -1,0 +1,1 @@
+test -p orch-notifier-email -p orch-provider-builtins -p orch-api -p orch-api-documents -p orch-api-threads
