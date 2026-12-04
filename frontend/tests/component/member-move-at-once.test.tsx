@@ -13,6 +13,7 @@ import { ACME, acmeTree } from '../doubles/fixtures';
 import { show } from './support';
 
 vi.mock('@/api/directory', async (original) => ({ ...await original<object>(), previewMemberMove: vi.fn(), moveMember: vi.fn() }));
+vi.mock('@/realtime/live', async (load) => ({ ...await load<object>(), useTreeBelow: () => ({ loaded: true, complete: true, error: null }) }));
 
 const org = { id: ACME.org, org_id: ACME.org, kind: 'org', name: 'Acme' } as unknown as Org;
 const grace = { user: { id: 'grace', display_name: 'Grace Hopper' }, domain: { id: ACME.org, name: 'Acme' }, role: 'member' } as unknown as Member;

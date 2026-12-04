@@ -8,6 +8,7 @@ import { settingsKey } from '@/api/settings';
 import { setThreadSetting, threadKeys } from '@/api/threads';
 import { reportedMode, type ModeKind } from '@/features/composer/nativeModes';
 import { useRunsWith } from '@/features/composer/runsWith';
+import { fittedWords } from '@/features/composer/SandboxShortfall';
 import { approvalUnavailableWords } from '@/features/composer/approvalAvailability';
 import { AutoApprovalCheckAction, AutoCheckHostLead } from '@/features/composer/AutoApprovalCheck';
 import { DisabledBuildFeatures } from '@/features/resources/agents/ProgramBuild';
@@ -52,7 +53,9 @@ function NativeModePicker({ thread, readOnly = false, kind, sandbox }: { thread:
   const settingKey = kind === 'approval' ? 'approval.mode' : 'sandbox.mode';
   const setting = runs.settings?.find((entry) => entry.key === settingKey);
   const compactModes = runs.parameters?.composer;
-  const raw = kind === 'approval' ? runs.parameters?.approval_mode : setting === undefined ? compactModes?.sandbox_mode : setting.value;
+  // Nobody set the tool access and its default cannot be enforced here: the level in use is the one the server fitted.
+  const fitted = kind === 'sandbox' ? compactModes?.sandbox_fitted ?? null : null;
+  const raw = kind === 'approval' ? runs.parameters?.approval_mode : fitted?.fitted ?? (setting === undefined ? compactModes?.sandbox_mode : setting.value);
   const mode = typeof raw === 'string' ? raw : undefined;
   const title = t(kind === 'approval' ? 'composer.mode.title' : 'composer.confinement.title');
   const copy = (value: string) => offeredChoice(t, kind === 'approval' ? 'approvalMode' : 'sandboxLevel', value)
@@ -69,7 +72,7 @@ function NativeModePicker({ thread, readOnly = false, kind, sandbox }: { thread:
   const requirementWords = (requirement: ApprovalChoiceRequirement | null) => {
     if (requirement === null || requirement === 'auto_check') return undefined;
     const words = { native_reviewer: 'composer.approvalRequirements.reviewer', reviewer_use: 'composer.approvalRequirements.reviewerUse',
-      policy_allowance: 'composer.approvalRequirements.policy', isolated_environment: 'composer.approvalRequirements.isolation', agent_build: 'composer.approvalRequirements.build' } as const;
+      policy_allowance: 'composer.approvalRequirements.policy', agent_build: 'composer.approvalRequirements.build' } as const;
     return t(words[requirement]);
   };
   const locked = setting?.locked_by;
@@ -108,11 +111,12 @@ function NativeModePicker({ thread, readOnly = false, kind, sandbox }: { thread:
     : setting?.not_applicable_reason ?? (locked !== undefined && locked !== null ? t('composer.mode.locked', { place: locked.node?.name ?? t('composer.mode.placeAbove') })
       : setting !== undefined && !setting.writable ? t(kind === 'approval' ? 'composer.mode.readOnly' : 'composer.confinement.readOnly', { who: thread.owner.display_name }) : null);
   const blocked = reason ?? (choose.isPending ? t('composer.mode.saving') : (runs.failed !== null && runs.failed !== undefined) ? t('composer.mode.unavailable') : t('composer.mode.checking'));
+  const fittedWhy = fitted === null ? undefined : fittedWords(t, fitted, thread.environment?.name);
   const unbound = thread.binding === null;
   const label = t(kind === 'approval' ? 'composer.mode.label' : 'composer.confinement.label', { mode: words });
   return <span className="inline-flex min-w-0 max-w-full items-center gap-1" data-native-mode={kind}>
     <Popover label={title} open={open} onOpenChange={setOpen} side="top" trigger={
-      <Button size="sm" variant="ghost" bounded disabled={unbound} reason={unbound ? t('composer.row.unbound') : reason ?? undefined} aria-label={label}
+      <Button size="sm" variant="ghost" bounded disabled={unbound} reason={unbound ? t('composer.row.unbound') : reason ?? fittedWhy} aria-label={label}
         className={cx('min-w-0 max-w-full', compact ? 'gap-1 px-1 text-xs' : 'gap-2 px-2 text-sm')}>
         <span className="min-w-0 truncate">{words}</span>{inherited && <span className="min-w-0 truncate text-xs text-text-subtle" data-mode-default>{t(kind === 'approval' ? 'composer.mode.placeDefault' : 'composer.confinement.placeDefault')}</span>}
         <ChevronDown className={cx('size-4 shrink-0', compact && 'hidden')} aria-hidden />
