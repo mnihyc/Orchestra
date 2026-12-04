@@ -72,6 +72,7 @@ vi.mock('@/api/workspace', async (load) => {
   return { ...actual,
     gitStatusQuery: (...args: Parameters<typeof Workspace.gitStatusQuery>) => ({ ...actual.gitStatusQuery(...args), queryFn: calls.read }),
     changesQuery: (...args: Parameters<typeof Workspace.changesQuery>) => ({ ...actual.changesQuery(...args), queryFn: calls.read }),
+    changesAccountQuery: (...args: Parameters<typeof Workspace.changesAccountQuery>) => ({ ...actual.changesAccountQuery(...args), queryFn: calls.read }),
   };
 });
 vi.mock('@/api/terminals', async (load) => {

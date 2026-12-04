@@ -1,0 +1,4 @@
+test -p orch-api-core --test threads_settings
+test -p orch-api-core --test threads_drive
+test -p orch-settings --lib
+test -p orch-api-core --lib -- request_memo
