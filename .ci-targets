@@ -1,0 +1,4 @@
+test -p orch-engine --test runtime_choice
+test -p orch-testkit --test driver_boundary
+test -p orch-worker-core --test outbox
+test -p orch-adapter-fake --test harness
