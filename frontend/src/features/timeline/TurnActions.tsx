@@ -4,14 +4,19 @@
  * conversation is read from a stored record) carries the same toolbar under its work. Both share the existing
  * input, fork, side and context flows, and both say when the turn ended and what it used.
  */
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { linkTo, referenceTo } from '@/lib/links';
 import { ContextMenu } from '@/ui/ContextMenu';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Copy, Ellipsis, GitFork, Link, ListChecks, MessageSquareDashed, ScrollText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
+import { jobQuery, isOver } from '@/api/forks';
+import { planRestore, restoreFiles } from '@/api/source';
 import { retryTurn, sendInput } from '@/api/threads';
+import { RestoreDialog } from '@/features/source/Restore';
+import { confirmable, restoreTurnActionState } from '@/features/source/words';
+import { useTurnChanges } from '@/features/timeline/TurnFiles';
 import { openChange } from '@/features/change/target';
 import { openGiven } from '@/features/inspector/givenFocus';
 import { sideAvailable, sideRefusal } from '@/features/side-threads/availability';
@@ -89,17 +94,42 @@ export function useTurnActs(turn: Turn, scope: TurnScope): TurnActs {
   const reason = context.readOnly === true ? t('messageVersions.activeActions') : thread?.archived === true ? t('thread.archived.lineAnonymous') : !context.canInteract ? t('composer.row.readOnly')
     : !context.live ? t('approvals.waitForLine') : !stopped && !last ? t('thread.turnActions.retryMiddle')
     : stopped && thread?.blocked?.detail === 'call_recovery' ? t('thread.turnActions.retryHandled') : !stopped && (turn.state !== 'completed' || original === undefined || original.length === 0) ? t('thread.turnActions.noInput') : null;
+  // A turn that changed files says what becomes of them: the retry keeps them, or puts them back first through the turn's recording.
+  const queryClient = useQueryClient();
+  const changes = useTurnChanges(context.threadId, turn.id);
+  const changed = changes.files.length > 0 ? changes.files.length : changes.reported;
+  const mayRestore = changed > 0 && !restoreTurnActionState(thread, turn, true, context.readOnly === true, t).review && turn.before_snapshot_id !== null && thread?.environment !== null && thread?.environment !== undefined;
+  const [reviewing, setReviewing] = useState(false);
+  /** Puts the turn's files back by its recording, as the restore of the turn does: false where the plan needs a person to read it (the restore opens). */
+  const restoreFirst = async (): Promise<boolean> => {
+    const environmentId = thread?.environment?.id;
+    if (environmentId === undefined || turn.before_snapshot_id === null) return false;
+    const plan = await planRestore(environmentId, turn.before_snapshot_id, {});
+    if (!confirmable(plan)) { setReviewing(true); return false; }
+    let job = await restoreFiles(environmentId, plan.preflight_id, newActKey());
+    while (!isOver(job.state)) {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      job = await queryClient.query({ ...jobQuery(job.id), staleTime: 0 });
+    }
+    if (job.state !== 'succeeded') throw new Error(t('thread.turnActions.restoreFailed'));
+    return true;
+  };
   const retry = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (how: { restore: boolean }) => {
       // Re-select admitted input at the press; this is an ordinary repeated input, never a native command replay.
       const held = threadViewOf(read);
       const content = turnPasteSource(held.inputs, held.items, turn.input_id, inputItemId);
+      if (!stopped && ([...held.turns.values()].some((one) => one.ordinal > turn.ordinal) || content === undefined || content.length === 0)) throw new Error(t('thread.turnActions.noInput'));
+      if (how.restore && !await restoreFirst()) return null;
       if (stopped) return retryTurn(read, turn.id, newActKey());
-      if ([...held.turns.values()].some((one) => one.ordinal > turn.ordinal) || content === undefined || content.length === 0) throw new Error(t('thread.turnActions.noInput'));
-      return sendInput(read, { content: [...content], delivery: 'queue', clientId: newActKey() });
+      return sendInput(read, { content: [...(content ?? [])], delivery: 'queue', clientId: newActKey() });
     },
-    onSuccess: (reply) => threadWriter.apply(read, { inputs: [reply.input] }),
+    onSuccess: (reply) => { if (reply !== null) threadWriter.apply(read, { inputs: [reply.input] }); },
   });
+  const retryChoices = [
+    { id: 'retry-keep', label: t('timeline.footer.retryKeep'), onSelect: () => retry.mutate({ restore: false }) },
+    ...(mayRestore ? [{ id: 'retry-restore', label: t('timeline.footer.retryRestore', { count: changed }), onSelect: () => retry.mutate({ restore: true }) }] : []),
+  ];
   const forkReason = context.readOnly === true ? t('messageVersions.activeActions') : threadCapabilities(thread)?.fork !== true || (thread?.side_of !== null && thread?.side_of !== undefined)
     ? t('thread.turnActions.forkUnavailable') : thread?.archived === true ? t('thread.archived.lineAnonymous') : null;
   const sideReason = sideRefusal(thread, t, thread?.sides?.acting === true);
@@ -112,8 +142,11 @@ export function useTurnActs(turn: Turn, scope: TurnScope): TurnActs {
   const copyEntry: MenuEntry = { id: 'copy-turn', label: t('thread.turnActions.copy'), icon: <Copy aria-hidden />, disabled: items.length === 0 ? t('thread.turnActions.noItems') : false,
     onSelect: () => void copyText(selectionMarkdown(items), t('thread.turnActions.copied')) };
   const copy = () => { void copyText(selectionMarkdown(items), t('thread.turnActions.copied')); };
+  const retryOff = reason ?? (retry.isPending ? t('common.loading') : false);
   const quickEntries: MenuEntry[] = interactive ? [
-      { id: 'retry', action: 'retryTurn', label: t('timeline.footer.retry'), disabled: reason ?? (retry.isPending ? t('common.loading') : false), onSelect: () => retry.mutate() },
+      changed > 0
+        ? { type: 'sub', id: 'retry', action: 'retryTurn', label: t('timeline.footer.retry'), entries: retryChoices.map((choice) => ({ ...choice, disabled: retryOff })) }
+        : { id: 'retry', action: 'retryTurn', label: t('timeline.footer.retry'), disabled: retryOff, onSelect: () => retry.mutate({ restore: false }) },
       { id: 'fork-now', label: t('timeline.selection.forkNow'), icon: <GitFork aria-hidden />, disabled: forkReason ?? (fork.pending ? t('change.forkNow.making') : false), onSelect: () => fork.start(turn.ordinal) },
   ] : [];
   const entries: MenuEntry[] = [
@@ -136,12 +169,15 @@ export function useTurnActs(turn: Turn, scope: TurnScope): TurnActs {
     interactive,
     copy: <IconButton size="sm" icon={<Copy aria-hidden />} label={t('thread.turnActions.copy')} reason={t(items.length === 0 ? 'thread.turnActions.noItems' : 'thread.turnActions.copyAbout')} blocked={items.length === 0}
       onClick={() => void copyText(selectionMarkdown(items), t('thread.turnActions.copied'))} />,
-    retry: <IconButton size="sm" action="retryTurn" label={t('timeline.footer.retry')} blocked={reason !== null} reason={reason === null ? undefined : `${t('timeline.footer.retry')} · ${reason}`} pending={retry.isPending} onClick={() => retry.mutate()} />,
+    retry: changed > 0 && reason === null
+      ? <Menu label={t('timeline.footer.retry')} align="end" entries={retryChoices} trigger={<IconButton size="sm" action="retryTurn" label={t('timeline.footer.retry')} pending={retry.isPending} />} />
+      : <IconButton size="sm" action="retryTurn" label={t('timeline.footer.retry')} blocked={reason !== null} reason={reason === null ? undefined : `${t('timeline.footer.retry')} · ${reason}`} pending={retry.isPending} onClick={() => retry.mutate({ restore: false })} />,
     fork: thread !== null && threadCapabilities(thread)?.fork === true ? <ImmediateForkAction turn={turn} blocked={forkReason} fork={fork} />
       : <IconButton size="sm" icon={<GitFork aria-hidden />} label={t('timeline.selection.forkNow')} blocked reason={`${t('timeline.selection.forkNow')} · ${forkReason ?? t('thread.turnActions.forkUnavailable')}`} />,
     entries: interactive ? entries : entries.filter((entry) => 'id' in entry && (entry.id === 'copy' || entry.id === 'copy-link' || entry.id === 'copy-reference')),
     extra: [copyEntry, ...quickEntries, ...contextEntry],
-    after: <>{fork.confirmation}{interactive && retry.error !== null && <ErrorAlert error={retry.error} />}</>,
+    after: <>{fork.confirmation}{interactive && retry.error !== null && <ErrorAlert error={retry.error} />}
+      {reviewing && thread !== null && <RestoreDialog thread={thread} snapshotId={turn.before_snapshot_id} onClose={() => setReviewing(false)} />}</>,
   };
 }
 
