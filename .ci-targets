@@ -1,0 +1,1 @@
+test -p orch-api-core --test thread_opening_scopes --test threads_make --test topic_count_privacy --test typed_thread_operations --test usage_native_scopes --test workspace_files --test workspace_source_scopes
