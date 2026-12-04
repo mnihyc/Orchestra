@@ -40,7 +40,7 @@ This guide is also the help inside the application. Each page belongs to the scr
 - [Read notices and send announcements](notices-and-announcements.md): Inbox, recipients, delivery and history.
 - [Read an administrator message](administrator-messages.md): sender, time and contents of a message from your Inbox
 - [Messages from admins](messages-from-admins.md)
-- [Send a link or reference](link-sharing.md)
+- [Copy links and share viewing when sending](link-sharing.md)
 - [Give agents versioned skills](use-skills.md): import, review, publish and enable versions.
 - [Import and switch on MCP servers](mcp-import-and-use.md)
 - [Personal read tools](personal-read-tools.md): help in any thread, and whether it may read with your access

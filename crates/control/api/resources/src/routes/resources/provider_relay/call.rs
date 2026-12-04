@@ -115,7 +115,13 @@ pub(super) async fn run(
     let id = new_id();
     exchange.command = Some(id);
     let mut headers: BTreeMap<String, String> = BTreeMap::new();
-    for name in orch_model_contract::protocol::relay_request_headers() {
+    for name in [
+        "accept",
+        "content-type",
+        "anthropic-version",
+        "anthropic-beta",
+        "openai-beta",
+    ] {
         if let Some(value) = ctx.headers.get(name) {
             headers.insert(
                 name.to_owned(),

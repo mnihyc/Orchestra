@@ -112,12 +112,10 @@ pub struct Inner {
     pub(crate) manage_plans: Mutex<Plans>,
     /// When the usage caps of a thread's running turn were last looked at (a hint that thins the looks out).
     pub(crate) cap_checks: Mutex<HashMap<Id, DateTime<Utc>>>,
-    /// The threads whose caps a look waits to make when the window of the last look ends: a report came inside it.
-    pub(crate) cap_looks_due: Mutex<HashSet<Id>>,
     /// The caps, and the person for one counted per person, whose running turns are being stopped.
     pub(crate) cap_stops: Mutex<HashSet<(Id, Option<Id>)>>,
     /// When room in a cap may have been made and the threads that wait for it were not yet looked at.
-    pub(crate) room_made: Mutex<Option<Instant>>,
+    pub(crate) room_made: Mutex<Option<DateTime<Utc>>>,
     /// Whether the threads that wait for room are being looked at now.
     pub(crate) releasing: AtomicBool,
     /// The cap that a thread was last found to wait for: what a pass that releases waiting threads reads
@@ -137,8 +135,6 @@ pub struct Inner {
     pub(crate) preparation_reads: Mutex<HashMap<Id, (Id, tokio_util::sync::CancellationToken)>>,
     /// At most one end publication per thread; seals of later turns remain independent.
     pub(crate) end_publications: Mutex<HashSet<Id>>,
-    /// The manifests of recordings before a turn found already to cover their directory.
-    pub(crate) verified_manifests: Mutex<crate::source::VerifiedManifests>,
     /// Current browser profiles, counts and the API's volatile transport.
     pub(crate) browser_memory: Arc<crate::browsers::Memory>,
     /// Display sealing and transient-list hooks supplied by the API.
@@ -223,7 +219,6 @@ impl Engine {
                 call_rate: Mutex::new(CallRate::default()),
                 manage_plans: Mutex::new(Plans::new(plans_kept)),
                 cap_checks: Mutex::new(HashMap::new()),
-                cap_looks_due: Mutex::new(HashSet::new()),
                 cap_stops: Mutex::new(HashSet::new()),
                 room_made: Mutex::new(None),
                 releasing: AtomicBool::new(false),
@@ -237,7 +232,6 @@ impl Engine {
                 start_waits: Mutex::new(HashMap::new()),
                 preparation_reads: Mutex::new(HashMap::new()),
                 end_publications: Mutex::new(HashSet::new()),
-                verified_manifests: Mutex::new(crate::source::VerifiedManifests::default()),
                 browser_memory: Arc::new(crate::browsers::Memory::default()),
                 display_memory: Arc::new(crate::displays::Memory::default()),
                 background: crate::background::Memory::default(),
@@ -529,10 +523,6 @@ impl Engine {
         // A person's Stop comes before everything else the sweep looks at, and is handed to a task of its
         // thread that the sweep does not wait for.
         self.recovery_step("keep_stops", self.keep_stops()).await;
-        if recheck {
-            self.recovery_step("keep_pool_uses", self.keep_pool_uses())
-                .await;
-        }
         self.recovery_step(
             "keep_decision_settlements",
             self.keep_decision_settlements(),
@@ -632,14 +622,20 @@ impl Engine {
             self.reconcile_source_requests(),
         )
         .await;
+        // The threads that wait for room in a usage cap are looked at together, the one whose oldest input is
+        // oldest first, so that a cap behaves as a queue: when room is made, the first of them it fits starts.
+        let queue = if recheck || self.take_room_made() {
+            self.threads_waiting_for_room().await?
+        } else {
+            Vec::new()
+        };
         due.sort_unstable();
         due.dedup();
+        due.retain(|thread| !queue.contains(thread));
         for thread in due {
             self.dispatch(thread);
         }
-        // The threads that wait for room in a usage cap are looked at together, the one whose oldest input is
-        // oldest first, so that a cap behaves as a queue: when room is made, the first of them it fits starts.
-        if !self.inner.releasing.load(Ordering::SeqCst) && (self.take_room_made() || recheck) {
+        if !queue.is_empty() {
             let engine = self.clone();
             tokio::spawn(async move {
                 engine
@@ -768,14 +764,8 @@ impl Engine {
                     }
                     if let Some(episode) = retry.as_mut() {
                         let (pause, report) = episode.failed();
-                        // Only the database's own failure waits for its recovery; anything else is said
-                        // in its own words, so that a refusal is never taken for an outage.
                         if let Some(failures) = report {
-                            if error.is_database() {
-                                tracing::warn!(%thread,failures,%error,"thread work is waiting for database recovery");
-                            } else {
-                                tracing::warn!(%thread,failures,%error,"thread work failed and is tried again");
-                            }
+                            tracing::warn!(%thread,failures,"thread work is waiting for database recovery");
                         }
                         // Reconciliation returned and released its transaction before this wait.
                         if !crate::database_retry::wait(pause, &engine.inner.stopped).await {

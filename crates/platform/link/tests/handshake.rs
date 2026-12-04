@@ -246,7 +246,6 @@ async fn an_old_gateway_gets_no_auxiliary_authentication() {
     identity.purpose = orch_link_contract::gateways::SessionPurpose::Tunnel;
     for protocol in [
         orch_link_contract::version::ProtocolRange { min: 1, max: 1 },
-        orch_link_contract::version::ProtocolRange { min: 2, max: 2 },
         orch_link_contract::version::ProtocolRange::SUPPORTED,
     ] {
         let (machine, mut old_gateway) = f.pair(None, HOST, HOST);
@@ -274,7 +273,7 @@ async fn an_old_gateway_gets_no_auxiliary_authentication() {
         } else {
             assert!(matches!(
                 result,
-                Err(HandshakeError::ProtocolUnsupported { min, max }) if min == protocol.min && max == protocol.max
+                Err(HandshakeError::ProtocolUnsupported { min: 1, max: 1 })
             ));
         }
         assert_eq!(

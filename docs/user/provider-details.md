@@ -8,13 +8,7 @@ summary: Choose where a provider's details come from, read them with their sourc
 
 # Choose and read provider details
 
-Choose **Google Gemini** in Add provider and enter a Gemini Developer API key. Discover models to see the names available to that key. The native Interactions endpoint uses the key header and supports stateless text, function calls and Google Search. The second endpoint is available to clients that speak OpenAI Chat Completions.
-
-For a **Google Antigravity subscription**, install Google’s official `agy` on the machine that owns the workspace and register that executable in an Antigravity agent profile. Once the connector has probed it, choose that profile under **Subscription** in Add provider and choose **Sign in with Google**. Open the Google page and paste its one-time authorization code into Orch. The CLI keeps its Google sign-in in this provider’s isolated home. Discover models and select one of the returned IDs for a thread on that machine. A Gemini API key is a separate API provider. Google documents this personal CLI flow in its [ACP guide](https://antigravity.google/docs/ide/extensions/acp/).
-
 A provider has separate choices for its credential, its model access, its details, its models and its container. A source can report windows, a remaining balance, spending and resets for a key, as well as for a sign-in of an agent program. The card says **Details from <source>** and shows only what that source and the keeper of the credential know. Its money is in the provider's own unit. **Orch counted** is the separate ledger of tokens and price tables.
-
-A delegated capability's helper link has a collapsed **Subscription** entry. Open it to read the selected sign-in's current reported windows, reset times and observation age. This reads cached facts under your own provider access; it starts no program or paid request. Unreadable facts stay hidden and unreported use stays unknown. These account-wide observations do not turn a helper result into an API price or a per-job percentage.
 
 ## Choose a source
 

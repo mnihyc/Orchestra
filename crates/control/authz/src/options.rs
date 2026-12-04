@@ -36,9 +36,6 @@ pub fn unlimited(permission: Permission) -> Options {
         Permission::ProviderUse | Permission::ProviderRelay => {
             Options::ProviderUse(ProviderUse::default())
         }
-        Permission::PoolUse => {
-            Options::PoolUse(Box::new(orch_access_contract::pools::PoolUse::unlimited()))
-        }
         Permission::HostUse => Options::HostUse(HostUse::default()),
         Permission::TemplateUse => Options::TemplateUse(TemplateUse::default()),
         Permission::FilesView | Permission::FilesManage => Options::Files(FileAccess {
@@ -71,9 +68,6 @@ pub fn either(one: &Options, other: &Options) -> Options {
     match (one, other) {
         (Options::ProviderUse(one), Options::ProviderUse(other)) => {
             Options::ProviderUse(one.or(other))
-        }
-        (Options::PoolUse(one), Options::PoolUse(other)) => {
-            Options::PoolUse(Box::new(one.or(other)))
         }
         (Options::HostUse(one), Options::HostUse(other)) => Options::HostUse(one.or(other)),
         (Options::TemplateUse(one), Options::TemplateUse(other)) => {

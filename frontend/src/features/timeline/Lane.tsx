@@ -5,7 +5,7 @@ import { ConversationRow } from '@/features/timeline/ConversationRow';
 import { buildRows, isStep } from '@/features/timeline/rows';
 import { timelineUi } from '@/features/timeline/state';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
-import { EMPTY_VIEW, useThreadView } from '@/realtime/stores/thread';
+import { useThreadView } from '@/realtime/stores/thread';
 import { EmptyState } from '@/ui/EmptyState';
 import { SkeletonRows } from '@/ui/Skeleton';
 
@@ -36,11 +36,9 @@ export function ConversationLane({ kind, identity, label, activityLabel, context
   const compact = useMemo(() => ({ ...context, compact: true, conversation: context.conversation ?? {
     order: ids, turns: view.turns, hasOlder: view.hasOlder, hasNewer: view.hasNewer,
   } }), [context, ids, view.turns, view.hasOlder, view.hasNewer]);
-  const rows = useMemo(() => buildRows({ ...view, ...compact.conversation,
-    ...(kind === 'subagent' ? { retainedInputs: EMPTY_VIEW.retainedInputs, retainedCursors: EMPTY_VIEW.retainedCursors, inputs: EMPTY_VIEW.inputs } : {}),
-    order: ids, turns: new Map(compact.conversation.turns), openedSeq: null, openedReadSeq: null }, {
+  const rows = useMemo(() => buildRows({ ...view, ...compact.conversation, order: ids, turns: new Map(compact.conversation.turns), openedSeq: null, openedReadSeq: null }, {
     detail: context.detail, hideHistory: context.hideHistory ?? false, meId: context.meId, ...(context.revealed === undefined ? {} : { revealed: context.revealed }),
-  }).filter((row) => row.kind !== 'divider'), [view, compact.conversation, kind, ids, context.detail, context.hideHistory, context.meId, context.revealed]);
+  }).filter((row) => row.kind !== 'divider'), [view, compact.conversation, ids, context.detail, context.hideHistory, context.meId, context.revealed]);
   useEffect(() => {
     if (target === undefined || target === null || target.controller.signal.aborted || brought.current === target) return;
     const destination = rows.find((row) => row.kind === 'item' && row.id === target.id || (row.kind === 'work' || row.kind === 'markers' || row.kind === 'start') && row.ids.includes(target.id));

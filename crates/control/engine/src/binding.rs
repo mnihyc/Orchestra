@@ -986,7 +986,7 @@ pub enum CreateThreadError {
     AgentStartFailed(Option<String>),
     /// The model is not one the provider offers, or not one the place allows.
     #[error("the model {0:?} is not available here")]
-    ModelNotAllowed(String, crate::models::NotAllowed),
+    ModelNotAllowed(String),
     /// The effort is not one the model lists.
     #[error("the model does not take the effort {0:?}")]
     EffortNotListed(String),
@@ -1062,12 +1062,6 @@ async fn creation_name<'a>(
     Ok(name)
 }
 
-enum ThreadCreator<'a> {
-    Ordinary,
-    Staged(&'a mut crate::operation_scope::creators::Prefix),
-    Program(orch_access_contract::permissions::UsagePurpose),
-}
-
 impl Engine {
     /// Learns installed, locally allowed harnesses after facts arrive, without a thread or model call.
     pub async fn discover_descriptors(&self, machine: Id) -> Result<(), EngineError> {
@@ -1075,15 +1069,7 @@ impl Engine {
     }
 
     /// Repeats a failed discovery only after fresh facts, which can announce a repaired installation.
-    pub fn discover_descriptors_after_facts(
-        &self,
-        machine: Id,
-        retry: bool,
-    ) -> futures::future::BoxFuture<'_, Result<(), EngineError>> {
-        Box::pin(self.discover_reported_descriptors(machine, retry))
-    }
-
-    async fn discover_reported_descriptors(
+    pub async fn discover_descriptors_after_facts(
         &self,
         machine: Id,
         retry: bool,
@@ -1238,37 +1224,37 @@ impl Engine {
         new: NewThread,
         birth: Birth,
     ) -> Result<CreatedThread, CreateThreadError> {
-        self.create_thread_as(caller, new, birth, None).await
+        // The default creator and its callers must not retain this entire creation
+        // pipeline by value through every delegating async frame.
+        Box::pin(self.create_thread_as(caller, new, birth, None)).await
     }
 
     /// As [`Engine::create_thread_with`], under an identifier chosen beforehand: a fork names the thread it
     /// is making in its plan before the thread exists, so that whatever restarts it finds the same thread.
-    pub fn create_thread_as<'a>(
-        &'a self,
-        caller: &'a Caller,
+    pub async fn create_thread_as(
+        &self,
+        caller: &Caller,
         new: NewThread,
         birth: Birth,
         id: Option<Id>,
-    ) -> impl std::future::Future<Output = Result<CreatedThread, CreateThreadError>> + Send + 'a
-    {
+    ) -> Result<CreatedThread, CreateThreadError> {
         self.create_thread_taking(caller, new, birth, id, None)
+            .await
     }
 
     /// As [`Engine::create_thread_as`], for a thread that takes in a session that exists already
     /// (`adopted`, the harness's own name for it): its first segment holds the session, and the first
     /// turn opens it as one that was adopted.
-    #[inline(never)]
-    pub fn create_thread_taking<'a>(
-        &'a self,
-        caller: &'a Caller,
+    pub async fn create_thread_taking(
+        &self,
+        caller: &Caller,
         new: NewThread,
         birth: Birth,
         id: Option<Id>,
-        adopted: Option<&'a str>,
-    ) -> impl std::future::Future<Output = Result<CreatedThread, CreateThreadError>> + Send + 'a
-    {
-        // All forwarding entry points retain the same heap-owned creation operation.
-        Box::pin(self.create_thread_from(None, caller, new, birth, id, adopted))
+        adopted: Option<&str>,
+    ) -> Result<CreatedThread, CreateThreadError> {
+        self.create_thread_from(None, caller, new, birth, id, adopted)
+            .await
     }
 
     /// As [`Engine::create_thread_taking`], in the transaction of the API's action guard: `principal` was
@@ -1301,43 +1287,8 @@ impl Engine {
     ) -> Result<CreatedThread, CreateThreadError> {
         let name = creation_name(tx, new).await?;
         let principal = Principal::load(tx, caller.clone(), Time::new(now)).await?;
-        self.create_in(
-            tx,
-            &principal,
-            new,
-            name,
-            birth,
-            Some(id),
-            None,
-            now,
-            ThreadCreator::Ordinary,
-        )
-        .await
-    }
-
-    /// An execution producer supplies its real current admission and the exact private helper.
-    /// It cannot choose another identity, placement, owner, first input, gift or source job.
-    pub(crate) async fn create_program_thread_in_transaction(
-        &self,
-        conn: &mut orch_db::Conn,
-        parent: &crate::tools::capability_service::delegation::ParentLink,
-    ) -> Result<CreatedThread, CreateThreadError> {
-        let (principal, new, birth, purpose) = parent
-            .birth(conn, self.inner.clock.as_ref(), self.inner.access.as_ref())
-            .await?;
-        let name = creation_name(conn, &new).await?;
-        self.create_in(
-            conn,
-            &principal,
-            &new,
-            name,
-            &birth,
-            Some(parent.helper()),
-            None,
-            self.inner.clock.now(),
-            ThreadCreator::Program(purpose),
-        )
-        .await
+        self.create_in(tx, &principal, new, name, birth, Some(id), None, now, None)
+            .await
     }
 
     /// The same native creator and actual held principal, retaining a real adopted session.
@@ -1360,7 +1311,7 @@ impl Engine {
             Some(id),
             Some(adopted),
             principal.now().get(),
-            ThreadCreator::Ordinary,
+            None,
         )
         .await
     }
@@ -1424,7 +1375,7 @@ impl Engine {
                 Some(id),
                 adopted,
                 now,
-                ThreadCreator::Staged(&mut prefix),
+                Some(&mut prefix),
             )
             .await?;
         Ok((created, prefix.finish()?))
@@ -1474,15 +1425,7 @@ impl Engine {
             }
             match self
                 .create_in(
-                    &mut tx,
-                    &principal,
-                    &new,
-                    name,
-                    &birth,
-                    id,
-                    adopted,
-                    now,
-                    ThreadCreator::Ordinary,
+                    &mut tx, &principal, &new, name, &birth, id, adopted, now, None,
                 )
                 .await
             {
@@ -1522,30 +1465,7 @@ impl Engine {
         clippy::too_many_arguments,
         reason = "a thread is made from who makes it, what it is made of, how it is born and the identifier it is born under"
     )]
-    #[inline(never)]
-    fn create_in<'a>(
-        &'a self,
-        tx: &'a mut orch_db::Conn,
-        principal: &'a Principal,
-        new: &'a NewThread,
-        name: &'a str,
-        birth: &'a Birth,
-        id: Option<Id>,
-        adopted: Option<&'a str>,
-        now: DateTime<Utc>,
-        creator: ThreadCreator<'a>,
-    ) -> impl std::future::Future<Output = Result<CreatedThread, CreateThreadError>> + Send + 'a
-    {
-        // A caller keeps one pointer while the thread's resource checks, grants and
-        // first input are written under the same transaction.
-        Box::pin(self.write_thread(tx, principal, new, name, birth, id, adopted, now, creator))
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the inputs of the same thread creation transaction"
-    )]
-    async fn write_thread(
+    async fn create_in(
         &self,
         tx: &mut orch_db::Conn,
         principal: &Principal,
@@ -1555,27 +1475,25 @@ impl Engine {
         id: Option<Id>,
         adopted: Option<&str>,
         now: DateTime<Utc>,
-        creator: ThreadCreator<'_>,
+        creator: Option<&mut crate::operation_scope::creators::Prefix>,
     ) -> Result<CreatedThread, CreateThreadError> {
         let conn: &mut orch_db::Conn = &mut *tx;
         let person = principal.user();
-        if !matches!(creator, ThreadCreator::Program(_)) {
-            let decision = nodes::check(
-                &mut *conn,
-                principal,
-                new.topic,
-                Permission::TopicStartThreads,
-                Act::Use,
-                orch_authz::Policy::default(),
-            )
-            .await
-            .map_err(|error| match error {
-                orch_authz::Error::NotFound(_) => CreateThreadError::NoSuchTopic,
-                other => other.into(),
-            })?;
-            if let Decision::Refused(refusal) = decision {
-                return Err(CreateThreadError::Denied(Box::new(refusal)));
-            }
+        let decision = nodes::check(
+            &mut *conn,
+            principal,
+            new.topic,
+            Permission::TopicStartThreads,
+            Act::Use,
+            orch_authz::Policy::default(),
+        )
+        .await
+        .map_err(|error| match error {
+            orch_authz::Error::NotFound(_) => CreateThreadError::NoSuchTopic,
+            other => other.into(),
+        })?;
+        if let Decision::Refused(refusal) = decision {
+            return Err(CreateThreadError::Denied(Box::new(refusal)));
         }
         if threads::node_name(&mut *conn, new.topic).await?.is_none() {
             return Err(CreateThreadError::NoSuchTopic);
@@ -1635,11 +1553,7 @@ impl Engine {
             .provider_use(
                 &mut *conn,
                 &ProviderUse {
-                    pool: None,
-                    purpose: match &creator {
-                        ThreadCreator::Program(purpose) => *purpose,
-                        _ => orch_access_contract::permissions::UsagePurpose::Turn,
-                    },
+                    purpose: orch_access_contract::permissions::UsagePurpose::Turn,
                     person,
                     node: new.topic,
                     provider: provider.id,
@@ -1702,13 +1616,8 @@ impl Engine {
         if let Some(model) = asked_model.as_deref() {
             let row = resources::model(&mut *conn, provider.id, model).await?;
             crate::models::check_allowed(row.as_ref(), settings.models_allowed.as_deref(), model)
-                .map_err(|why| CreateThreadError::ModelNotAllowed(model.to_owned(), why))?;
-            let row = row.ok_or_else(|| {
-                CreateThreadError::ModelNotAllowed(
-                    model.to_owned(),
-                    crate::models::NotAllowed::NotEnabled,
-                )
-            })?;
+                .map_err(|_| CreateThreadError::ModelNotAllowed(model.to_owned()))?;
+            let row = row.ok_or_else(|| CreateThreadError::ModelNotAllowed(model.to_owned()))?;
             if let Some(effort) = asked_effort.as_deref() {
                 let parameters = model_parameters(&row)?;
                 if !parameters.efforts().iter().any(|listed| listed == effort) {
@@ -1935,7 +1844,7 @@ impl Engine {
             .map_err(|error| CreateThreadError::Setting(error.to_string()))?;
         }
         if let Some(change) = &birth.page {
-            let outcome = orch_authz::pages::change(
+            orch_authz::pages::change(
                 &mut *unit.conn,
                 principal,
                 orch_authz::pages::Target::Live(thread),
@@ -1945,16 +1854,11 @@ impl Engine {
             )
             .await
             .map_err(|error| CreateThreadError::Page(error.to_string()))?;
-            if matches!(creator, ThreadCreator::Program(_)) && !outcome.skipped.is_empty() {
-                return Err(CreateThreadError::Page(
-                    "A locked access rule prevents a Private execution helper here.".into(),
-                ));
-            }
         }
         // All preceding creation work is a rollbackable database prefix. The actual
         // Thread now exists, so its self contribution and new Environment sources can
         // pass the exact original operation before any birth/source/input effect.
-        let staged = if let ThreadCreator::Staged(creator) = creator {
+        let staged = if let Some(creator) = creator {
             Some(creator.complete(unit.conn, new, birth, thread).await?)
         } else {
             None
@@ -2831,7 +2735,7 @@ pub enum RebindError {
     AgentStartFailed(Option<String>),
     /// The model is not one the provider offers, or not one the place allows.
     #[error("the model {0:?} is not available here")]
-    ModelNotAllowed(String, crate::models::NotAllowed),
+    ModelNotAllowed(String),
     /// The effort is not one the model lists.
     #[error("the model does not take the effort {0:?}")]
     EffortNotListed(String),
@@ -2875,10 +2779,8 @@ async fn check_model_choice(
     };
     let row = resources::model(conn, provider.id, model).await?;
     crate::models::check_allowed(row.as_ref(), settings.models_allowed.as_deref(), model)
-        .map_err(|why| RebindError::ModelNotAllowed(model.to_owned(), why))?;
-    let row = row.ok_or_else(|| {
-        RebindError::ModelNotAllowed(model.to_owned(), crate::models::NotAllowed::NotEnabled)
-    })?;
+        .map_err(|_| RebindError::ModelNotAllowed(model.to_owned()))?;
+    let row = row.ok_or_else(|| RebindError::ModelNotAllowed(model.to_owned()))?;
     if let Some(effort) = effort {
         let parameters = model_parameters(&row)?;
         if !parameters.efforts().iter().any(|listed| listed == effort) {
@@ -3264,7 +3166,6 @@ impl Engine {
                     .provider_use(
                         &mut *conn,
                         &ProviderUse {
-                            pool: None,
                             purpose: orch_access_contract::permissions::UsagePurpose::Turn,
                             person: thread.owner_id,
                             node: thread_id,
@@ -3660,7 +3561,6 @@ pub async fn select_rebind_with_access(
         .provider_use(
             &mut *conn,
             &ProviderUse {
-                pool: None,
                 purpose: orch_access_contract::permissions::UsagePurpose::Turn,
                 person,
                 node: thread_id,

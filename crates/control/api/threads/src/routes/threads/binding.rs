@@ -360,7 +360,12 @@ async fn rebind_failed(conn: &mut Conn, thread: Id, error: RebindError) -> ApiEr
             "the agent profile has not reported what its harness is",
         )
         .with("reason", HARNESS_UNREPORTED),
-        RebindError::ModelNotAllowed(model, why) => super::model_refusal(&model, why),
+        RebindError::ModelNotAllowed(model) => ApiError::new(
+            ErrorCode::ModelNotAllowed,
+            format!("the model {model} is not available here"),
+        )
+        .with("reason", "model")
+        .with("model", model),
         RebindError::EffortNotListed(effort) => ApiError::new(
             ErrorCode::ModelNotAllowed,
             format!("the model does not take the effort {effort}"),
@@ -596,18 +601,12 @@ fn model_options(
     settings: &Resolved,
     entries: Option<&[&orch_access_contract::permissions::ProviderUse]>,
 ) -> ApiResult<Vec<ModelOption>> {
-    let mut options = model_options_for(
+    model_options_for(
         rows,
         settings,
         entries,
         orch_access_contract::permissions::ProviderUsePurpose::Work,
-    )?;
-    options.retain(|model| {
-        model.purpose.as_ref().is_none_or(|purpose| {
-            purpose.supports_purpose(orch_provider_contract::models::ModelPurpose::Generation)
-        })
-    });
-    Ok(options)
+    )
 }
 
 fn model_options_for(
@@ -1529,16 +1528,6 @@ async fn environments_from(
         .filter_map(|row| row.machine_id)
         .collect();
     let machines = machine_refs(app, conn, &machine_ids).await?;
-    let readable_ids: Vec<_> = machine_ids
-        .into_iter()
-        .filter(|id| projection.is_none_or(|p| p.machines.contains(id)))
-        .collect();
-    let capacity = orch_api_base::routes::environments::places::machine_capacities(
-        conn,
-        principal,
-        &readable_ids,
-    )
-    .await?;
     let mut topic_ids: Vec<Id> = uses.iter().flat_map(|each| each.topics.clone()).collect();
     topic_ids.sort_unstable();
     topic_ids.dedup();
@@ -1573,16 +1562,10 @@ async fn environments_from(
         } else {
             2
         };
-        let machine = row
-            .machine_id
-            .filter(|_| row.placement == "connected")
-            .filter(|id| projection.is_none_or(|p| p.machines.contains(id)))
-            .and_then(|id| machines.get(&id).cloned());
         listed.push((
             group,
             BindingEnvironment {
                 room: None,
-                capacity: machine.as_ref().and_then(|m| capacity.get(&m.id)).cloned(),
                 owner: Some(environment.owner.clone()),
                 grouping: {
                     let mut metadata = grouped
@@ -1616,7 +1599,13 @@ async fn environments_from(
                         name: name.clone(),
                         address: host_addresses.get(host).cloned().unwrap_or_default(),
                     }),
-                machine,
+                machine: row
+                    .machine_id
+                    .filter(|_| row.placement == "connected")
+                    .filter(|machine| {
+                        projection.is_none_or(|projection| projection.machines.contains(machine))
+                    })
+                    .and_then(|machine| machines.get(&machine).cloned()),
                 threads: used_here.map_or(0, |used| used.threads),
                 usable: reason.is_none(),
                 reason: reason.map(str::to_owned),

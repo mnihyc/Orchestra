@@ -135,8 +135,7 @@ pub(crate) fn refused(error: WriteError) -> ApiError {
             Err(error) => error,
         },
         // The system has no place above it and is no thread.
-        other @ (WriteError::Ceiling { .. }
-        | WriteError::SideThread
+        other @ (WriteError::SideThread
         | WriteError::Locked { .. }
         | WriteError::Unreadable { .. }) => ApiError::internal(other),
     }

@@ -316,20 +316,3 @@ describe('an explicitly requested item', () => {
     expect(rows.find((row) => row.kind === 'work')).toMatchObject({ ids: ['check'] });
   });
 });
-
-describe('a turn that background work woke', () => {
-  const wake = marker('woken', { marker: 'background_wake', data: { admitted: true, input_id: 'wake-input', causes: [] } } as unknown as MarkerPayload, { turn: 't1' });
-  const instruction = userMessage('instruction', 'Background task "Sleep 25 seconds" finished (exit unknown). Its output is in the item 01a2186b-d579-7524-a861-86c2121a3e8e.',
-    { author: ADA, turn: 't1', source: 'system', inputId: 'wake-input' });
-  const answer = agentMessage('answer', 'The task finished.', { turn: 't1', phase: 'final' });
-
-  it('says it was woken by its marker and keeps the instruction to the agent to Diagnostics', () => {
-    expect(ids(buildRows(viewOf([wake, instruction, answer]), options()))).not.toContain('instruction');
-    expect(ids(buildRows(viewOf([wake, instruction, answer]), options({ detail: 'diagnostics' })))).toContain('instruction');
-  });
-
-  it('keeps a system message that no wake tells of', () => {
-    const other = userMessage('other', 'The environment was restarted while this turn ran.', { author: ADA, turn: 't1', source: 'system', inputId: 'other-input' });
-    expect(ids(buildRows(viewOf([wake, other, answer]), options()))).toContain('other');
-  });
-});

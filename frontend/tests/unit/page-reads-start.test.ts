@@ -1,8 +1,8 @@
 /** A tab opened for an address starts the read of its page at that moment, and the screen that comes later takes it over. */
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
-import { openContent, selectContentTab } from '@/features/workbench/contentNavigation';
-import { forgetPageBody, installPageReadStarters, pageCanReadBeforeShell, pageReadShown, pageTookReads, startPageReads } from '@/features/workbench/pageReads';
+import { openContent } from '@/features/workbench/contentNavigation';
+import { forgetPageBody, installPageReadStarters, pageReadShown, pageTookReads, startPageReads } from '@/features/workbench/pageReads';
 import { ReadScheduler } from '@/api/readScheduler';
 import { useWorkbench } from '@/features/workbench/store';
 import { findTab, makeTab } from '@/features/workbench/layout';
@@ -50,21 +50,6 @@ it('starts the read of a thread when its tab is opened, once for each tab, and l
   // A page that reads no thread starts nothing.
   openContent('/inbox');
   expect(started).toHaveLength(2);
-});
-
-it.each(['tab', 'link'] as const)('starts a restored thread on the first %s selection and keeps its mounted switches request-free', (by) => {
-  const started: string[] = [];
-  const href = `/thread/${THREAD}`;
-  const id = useWorkbench.getState().openTab('page', { href }, 'new');
-  const inbox = useWorkbench.getState().openTab('page', { href: '/inbox' }, 'new');
-  installPageReadStarters({ thread: (_thread, tab) => { started.push(tab); return () => undefined; } });
-  const select = () => { if (by === 'tab') selectContentTab(id); else openContent(href); };
-  select();
-  expect(started).toEqual([id]);
-  pageTookReads(findTab(useWorkbench.getState().layout, id)!.tab);
-  selectContentTab(inbox);
-  select();
-  expect(started).toEqual([id]);
 });
 
 it('starts an addressed topic and its independent parts before any screen body mounts', () => {
@@ -123,9 +108,4 @@ it('keeps admitted dependent reads owned and visibility-aware after the page bod
   expect(shown).toEqual([false, false, true, true]);
   forgetPageBody(tab.id);
   expect(stopped).toEqual(['thread', 'parts']);
-});
-
-it('lets the native Storage answer arrive before the Management shell', () => {
-  expect(pageCanReadBeforeShell(makeTab('page', { href: '/admin/storage' }))).toBe(true);
-  expect(pageCanReadBeforeShell(makeTab('page', { href: '/admin/users' }))).toBe(false);
 });

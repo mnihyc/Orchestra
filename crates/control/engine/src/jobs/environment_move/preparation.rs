@@ -318,7 +318,6 @@ impl CommandEvidence {
         }
         let actual = Outgoing {
             content_transit: false,
-            native_target: None,
             authority: None,
             input_facts: None,
             session_offer: None,
@@ -351,7 +350,6 @@ impl CommandEvidence {
         }
         let actual = Outgoing {
             content_transit: false,
-            native_target: None,
             authority: None,
             input_facts: None,
             session_offer: None,

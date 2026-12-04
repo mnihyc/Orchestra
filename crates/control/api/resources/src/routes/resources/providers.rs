@@ -219,7 +219,6 @@ const RUNTIME_KEYS: &[&str] = &[
     "runtime.idle_stop_minutes",
     "runtime.update",
     "runtime.renew_days",
-    keys::PROVIDERS_EXPIRY_NOTICE_DAYS,
     "providers.facts_idle_minutes",
     "providers.facts_active_minutes",
     "providers.facts_recent_minutes",
@@ -575,11 +574,8 @@ async fn check_runtime_home(conn: &mut Conn, provider: Id, config: &Json) -> Api
         current
     } else if let Some(host) = config
         .get(keys::RUNTIME_HOST_ID)
-        .cloned()
-        .map(serde_json::from_value::<orch_provider_contract::pools::Target>)
-        .transpose()
-        .map_err(ApiError::internal)?
-        .and_then(|target| target.single_host())
+        .and_then(Json::as_str)
+        .and_then(|id| id.parse::<Id>().ok())
     {
         let host = orch_db::queries::resources::hosting::host(conn, host)
             .await?
@@ -634,57 +630,6 @@ async fn check_runtime_home(conn: &mut Conn, provider: Id, config: &Json) -> Api
         ));
     }
     Ok(())
-}
-
-/// A new provider whose runtime is placed on one host is refused when that host has not loaded the driver its
-/// template needs, with the reason its first Start would otherwise meet. Only a new provider that names its host
-/// or its template is checked; a change of an existing one is not refused here, so that moving it or changing
-/// anything else never waits for a host to load a driver.
-async fn check_runtime_driver(conn: &mut Conn, provider: Id, config: &Json) -> ApiResult<()> {
-    let (named_host, named_template) = (
-        config.get(keys::RUNTIME_HOST_ID),
-        config.get(keys::RUNTIME_TEMPLATE_ID),
-    );
-    if named_host.is_none() && named_template.is_none() {
-        return Ok(());
-    }
-    let place = orch_settings::Place::Provider(provider);
-    let target: Option<orch_provider_contract::pools::Target> = match named_host {
-        Some(value) => Some(serde_json::from_value(value.clone()).map_err(ApiError::internal)?),
-        None => orch_settings::get(conn, place, keys::RUNTIME_HOST_ID)
-            .await
-            .map_err(ApiError::internal)?,
-    };
-    let Some(host) = target.and_then(|target| target.single_host()) else {
-        return Ok(());
-    };
-    let template: Option<Id> = match named_template {
-        Some(value) => Some(serde_json::from_value(value.clone()).map_err(ApiError::internal)?),
-        None => orch_settings::get(conn, place, keys::RUNTIME_TEMPLATE_ID)
-            .await
-            .map_err(ApiError::internal)?,
-    };
-    let (Some(host), Some(template)) = (
-        orch_db::queries::resources::hosting::host(conn, host).await?,
-        match template {
-            Some(id) => orch_db::queries::resources::hosting::template(conn, id).await?,
-            None => None,
-        },
-    ) else {
-        return Ok(());
-    };
-    if orch_engine::places::driver_makes(&host.drivers, &template.driver, &template.kind) {
-        return Ok(());
-    }
-    Err(invalid(
-        &format!("runtime_config.{}", keys::RUNTIME_HOST_ID),
-        &format!(
-            "{} has not loaded the {} driver this template needs; {}",
-            host.name,
-            template.driver,
-            orch_engine::places::DRIVER_LOADING
-        ),
-    ))
 }
 
 pub(crate) async fn home_policies(conn: &mut Conn, home: Id) -> ApiResult<HomePolicies> {
@@ -2674,13 +2619,8 @@ async fn create_inner(
     if let Some(machine) = key_machine_id {
         check_key_machine(&mut tx, &principal, machine, &endpoints).await?;
     }
-    let (runtime_machine_id, connection_environment) = check_runtime_location(
-        &mut tx,
-        &principal,
-        runtime_location,
-        api::ProviderKind::Api,
-    )
-    .await?;
+    let (runtime_machine_id, connection_environment) =
+        check_runtime_location(&mut tx, &principal, runtime_location, "provider").await?;
     if key_machine_id.is_none()
         && let Some(machine) = runtime_machine_id
     {
@@ -2762,7 +2702,6 @@ async fn create_inner(
     let by = principal.user();
     check_runtime_commands_owner(&mut tx, &principal, id, &json!({}), &runtime_config).await?;
     check_runtime_home(&mut tx, id, &runtime_config).await?;
-    check_runtime_driver(&mut tx, id, &runtime_config).await?;
     if let Some(key) = &api_key {
         put_provider_secret(&mut tx, id, API_KEY, key, by, ctx.now).await?;
     }
@@ -2958,18 +2897,18 @@ async fn check_runtime_machine(
     conn: &mut Conn,
     principal: &Principal,
     id: Id,
-    kind: api::ProviderKind,
+    role: &str,
 ) -> ApiResult<MachineRow> {
     let row = orch_db::queries::resources::machine(conn, id)
         .await?
         .filter(|row| row.deleted_at.is_none() && row.is_active())
         .ok_or_else(ApiError::not_found)?;
     super::machines::require_machine(conn, principal, id, Permission::MachineUse).await?;
-    check_runtime_services(&row, kind)?;
+    check_runtime_services(&row, role)?;
     Ok(row)
 }
 
-fn check_runtime_services(row: &MachineRow, kind: api::ProviderKind) -> ApiResult<()> {
+fn check_runtime_services(row: &MachineRow, role: &str) -> ApiResult<()> {
     crate::backplane::require_facts(&row.facts)?;
     if row
         .facts
@@ -2984,16 +2923,10 @@ fn check_runtime_services(row: &MachineRow, kind: api::ProviderKind) -> ApiResul
             "this machine has not declared a directory runtime service",
         ));
     }
-    if !plays(row, "provider") {
+    if !plays(row, role) {
         return Err(invalid(
             "runtime_location",
-            "enable the Provider role on this machine to run a provider connection",
-        ));
-    }
-    if kind == api::ProviderKind::Subscription && !plays(row, "agent") {
-        return Err(invalid(
-            "runtime_location",
-            "enable the Agent role on this machine to run a subscription harness",
+            &format!("this machine has not enabled its {role} role"),
         ));
     }
     Ok(())
@@ -3004,12 +2937,12 @@ async fn check_runtime_location(
     conn: &mut Conn,
     principal: &Principal,
     location: Option<api::ProviderConnectionLocation>,
-    kind: api::ProviderKind,
+    role: &str,
 ) -> ApiResult<(Option<Id>, Option<Id>)> {
     match location {
         None | Some(api::ProviderConnectionLocation::Container) => Ok((None, None)),
         Some(api::ProviderConnectionLocation::Machine { machine_id }) => {
-            check_runtime_machine(conn, principal, machine_id, kind).await?;
+            check_runtime_machine(conn, principal, machine_id, role).await?;
             Ok((Some(machine_id), None))
         }
         Some(api::ProviderConnectionLocation::Environment { environment_id }) => {
@@ -3047,7 +2980,7 @@ async fn check_runtime_location(
                         "the selected environment's connector is offline",
                     )
                 })?;
-            check_runtime_services(&row, kind)?;
+            check_runtime_services(&row, role)?;
             Ok((Some(machine), Some(environment_id)))
         }
     }
@@ -3506,8 +3439,12 @@ async fn delete(
     )
     .await
     .map_err(ApiError::internal)?;
-    super::lifecycle_notifications::deliver(&ctx, &mut tx, &[stop.id], &operation, "running")
-        .await?;
+    orch_engine::notifications::attach_operation(&mut tx, &[stop.id], &operation, ctx.now)
+        .await
+        .map_err(ApiError::engine)?;
+    orch_engine::notifications::notify_operation(&mut tx, &operation, "running", ctx.now)
+        .await
+        .map_err(ApiError::engine)?;
     // The admitted stop retires its runtime after the turns stop; the reaper then erases
     // its state volume and the sign-in kept there without waiting on a missing machine.
     let who = actor_name(&ctx)?;
@@ -3617,8 +3554,12 @@ async fn switch(
             )
             .await
             .map_err(ApiError::internal)?;
-            super::lifecycle_notifications::deliver(ctx, &mut tx, &[job.id], &operation, "running")
-                .await?;
+            orch_engine::notifications::attach_operation(&mut tx, &[job.id], &operation, ctx.now)
+                .await
+                .map_err(ApiError::engine)?;
+            orch_engine::notifications::notify_operation(&mut tx, &operation, "running", ctx.now)
+                .await
+                .map_err(ApiError::engine)?;
             stopping = Some((job.id, finished));
         } else {
             if orch_engine::resource_facts::activity::stopping(&mut tx, &target)
@@ -4261,134 +4202,14 @@ async fn harness_restart(ctx: Ctx, (): (), (): ()) -> ApiResult<Provider> {
     show(&ctx, &mut conn, &principal, id).await
 }
 
-/// Captured observations stay with the requesting user and the current native configuration.
-async fn harness_session_scope(
-    ctx: &Ctx,
-    conn: &mut Conn,
-    provider: Id,
-    agent: Id,
-) -> ApiResult<String> {
-    let epoch = orch_db::queries::provider_facts::credential_epoch(conn, provider, None)
-        .await?
-        .ok_or_else(ApiError::not_found)?;
-    let profile = queries::agents(conn, &[agent])
-        .await?
-        .pop()
-        .ok_or_else(ApiError::not_found)?;
-    let written = serde_json::to_vec(&(
-        ctx.user()?.id(),
-        provider,
-        agent,
-        epoch,
-        &profile.harness_kind,
-        profile.machine_id,
-        &profile.profile,
-        profile.disabled,
-    ))
-    .map_err(ApiError::internal)?;
-    Ok(orch_types::Hash::of(&written).to_string())
-}
-
-async fn harness_sessions(
-    ctx: Ctx,
-    query: api::NativeSessionListQuery,
-    (): (),
-) -> ApiResult<api::NativeSessionPage> {
-    orch_api_base::collection::limit(&query.collection())?;
+/// The conversations a harness already holds, where its adapter can say; the thread that adopted
+/// one is told with it.
+async fn harness_sessions(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<api::NativeSession>> {
     let id = ctx.id("id")?;
-    let mut conn = ctx.app.db.acquire().await?;
-    let agent = harness_of(&ctx, &mut conn, id).await?;
-    let scope = harness_session_scope(&ctx, &mut conn, id, agent).await?;
-    let idle = setting::<u64>(
-        &mut conn,
-        Place::System,
-        keys::API_DISCOVERY_CACHE_IDLE_SECONDS,
-    )
-    .await
-    .map_err(ApiError::internal)?
-    .ok_or_else(|| ApiError::internal("the discovery expiry setting has no value"))?;
-    let budget = setting::<u64>(&mut conn, Place::System, keys::API_DISCOVERY_CACHE_BYTES)
-        .await
-        .map_err(ApiError::internal)?
-        .ok_or_else(|| ApiError::internal("the discovery cache setting has no value"))?;
-    drop(conn);
-    let idle = (idle > 0).then_some(std::time::Duration::from_secs(idle));
-    let captured = if let Some(source) = query.source {
-        ctx.app
-            .cache
-            .native_sessions()
-            .get(source, &scope, idle, std::time::Instant::now())
-            .ok_or_else(|| {
-                ApiError::invalid(
-                    "source",
-                    "the captured source expired or changed; read a fresh first page",
-                )
-            })?
-    } else {
-        if query.cursor.is_some() {
-            return Err(ApiError::invalid(
-                "source",
-                "continue the source returned by the first page",
-            ));
-        }
-        let sessions = discover_harness_sessions(&ctx, id, agent).await?;
-        ctx.app
-            .cache
-            .native_sessions()
-            .remember(
-                &scope,
-                sessions,
-                usize::try_from(budget).unwrap_or(usize::MAX),
-                idle,
-                std::time::Instant::now(),
-            )
-            .map_err(ApiError::internal)?
+    let agent = {
+        let mut conn = ctx.app.db.acquire().await?;
+        harness_of(&ctx, &mut conn, id).await?
     };
-    let page = orch_api_base::collection::snapshot(
-        &query.collection(),
-        &format!("native-sessions:{}", captured.id),
-        captured.rows.iter().collect(),
-        |row: &&api::NativeSession| {
-            (
-                row.updated_at
-                    .map_or(i64::MAX, |at| at.unix_millis().saturating_neg()),
-                row.native_session_ref.clone(),
-            )
-        },
-        |row| {
-            format!(
-                "{} {}",
-                row.title.as_deref().unwrap_or(""),
-                row.cwd.as_deref().unwrap_or("")
-            )
-        },
-        false,
-    )?;
-    let mut sessions: Vec<api::NativeSession> = page.items.into_iter().cloned().collect();
-    let references: Vec<String> = sessions
-        .iter()
-        .map(|row| row.native_session_ref.clone())
-        .collect();
-    let mut conn = ctx.app.db.acquire().await?;
-    let adopted: HashMap<String, Id> = thread_rows::adopting_threads(&mut conn, &references)
-        .await?
-        .into_iter()
-        .collect();
-    for row in &mut sessions {
-        row.adopted_thread_id = adopted.get(&row.native_session_ref).copied();
-    }
-    Ok(api::NativeSessionPage {
-        items: sessions,
-        next_cursor: page.next_cursor,
-        source: captured.id,
-    })
-}
-
-async fn discover_harness_sessions(
-    ctx: &Ctx,
-    id: Id,
-    agent: Id,
-) -> ApiResult<Vec<api::NativeSession>> {
     let found = ctx
         .app
         .engine
@@ -4423,7 +4244,7 @@ async fn discover_harness_sessions(
             ));
         }
     };
-    let sessions: Vec<api::NativeSession> = listed
+    let mut sessions: Vec<api::NativeSession> = listed
         .into_iter()
         .map(|each| {
             serde_json::from_value(each).map_err(|error| {
@@ -4431,6 +4252,18 @@ async fn discover_harness_sessions(
             })
         })
         .collect::<ApiResult<_>>()?;
+    let references: Vec<String> = sessions
+        .iter()
+        .map(|each| each.native_session_ref.clone())
+        .collect();
+    let mut conn = ctx.app.db.acquire().await?;
+    let adopted: HashMap<String, Id> = thread_rows::adopting_threads(&mut conn, &references)
+        .await?
+        .into_iter()
+        .collect();
+    for each in &mut sessions {
+        each.adopted_thread_id = adopted.get(&each.native_session_ref).copied();
+    }
     Ok(sessions)
 }
 
@@ -4508,13 +4341,8 @@ async fn create_subscription(
     }
     // A registered native profile declares its own keeper; that fact never chooses its runtime.
     let key_machine_id = key_machine_id.or(profile.machine_id);
-    let (runtime_machine_id, connection_environment) = check_runtime_location(
-        &mut tx,
-        &principal,
-        runtime_location,
-        api::ProviderKind::Subscription,
-    )
-    .await?;
+    let (runtime_machine_id, connection_environment) =
+        check_runtime_location(&mut tx, &principal, runtime_location, "agent").await?;
     if let Some(machine) = runtime_machine_id {
         let runtime = orch_db::queries::resources::machine(&mut tx, machine)
             .await?
@@ -4536,12 +4364,6 @@ async fn create_subscription(
                 .await?;
         }
         crate::backplane::require_facts(&keeper.facts)?;
-        if !plays(&keeper, "provider") {
-            return Err(invalid(
-                "keeper_machine_id",
-                "enable the Provider role on this machine to keep a subscription sign-in",
-            ));
-        }
         if !plays(&keeper, "agent") || !machine_reports(&keeper.facts, &profile.harness_kind) {
             return Err(invalid(
                 "keeper_machine_id",
@@ -4711,7 +4533,6 @@ async fn create_subscription(
     let who = actor_name(&ctx)?;
     check_runtime_commands_owner(&mut tx, &principal, id, &json!({}), &runtime_config).await?;
     check_runtime_home(&mut tx, id, &runtime_config).await?;
-    check_runtime_driver(&mut tx, id, &runtime_config).await?;
     record(
         &ctx,
         &mut tx,

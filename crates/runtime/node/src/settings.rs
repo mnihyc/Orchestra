@@ -64,8 +64,7 @@ pub struct NodeSettings {
     pub host: orch_config::server::NodeHost,
     /// Driver-owned connection values captured when drivers are opened.
     pub driver_configurations: std::collections::BTreeMap<String, orch_types::Json>,
-    /// What the system is called, which is the value of `orch.system`: the name the system answered the node's
-    /// enrollment with, or the configured one while the node is not enrolled ([`NodeSettings::follow_enrollment`]).
+    /// What the system is called, which is the value of `orch.system` until the node is given another.
     pub system_name: String,
     /// Host-port ceilings supplied by the effective machine policy.
     pub ports: orch_config::server::Ports,
@@ -117,24 +116,6 @@ impl NodeSettings {
         }
     }
 
-    /// Takes the system's name from the answer to this node's enrollment, in place of the configured one. The
-    /// system names a host's volumes and units with its own name, and an installer writes no `[system]` table:
-    /// a node that labelled them with the shipped name would make volumes its own runtimes then refuse. A node
-    /// that is not enrolled keeps the configured name.
-    pub fn follow_enrollment(
-        &mut self,
-    ) -> Result<(), orch_connector_core::enrollment::EnrollError> {
-        use orch_connector_core::enrollment::DataDir;
-        if !DataDir::enrolled_at(&self.data_dir) {
-            return Ok(());
-        }
-        let system = DataDir::inspect(&self.data_dir)?.record()?.system;
-        if !system.name.trim().is_empty() {
-            self.system_name = system.name;
-        }
-        Ok(())
-    }
-
     /// The configured ceiling. Running roles read their live PolicyStore.
     #[must_use]
     pub fn ports_now(&self) -> orch_config::server::Ports {
@@ -147,19 +128,6 @@ impl NodeSettings {
         let mut settings = Self::from_config(&ServerConfig::default());
         settings.data_dir = data_dir.to_owned();
         settings
-    }
-
-    /// The units directory beside the data directory (`/var/lib/orch-node-units` for `/var/lib/orch-node`): what
-    /// the units of the host driver's local accounts must reach, each unit's own directory and the default
-    /// storage's volumes, so that the data directory stays the node's alone.
-    #[must_use]
-    pub fn units_dir(&self) -> PathBuf {
-        match self.data_dir.file_name() {
-            Some(name) => self
-                .data_dir
-                .with_file_name(format!("{}-units", name.to_string_lossy())),
-            None => self.data_dir.join("units"),
-        }
     }
 
     /// The tool cache.

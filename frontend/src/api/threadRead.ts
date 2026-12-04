@@ -73,7 +73,7 @@ export function receiveThreadRead(captured: ThreadReadCapture, projection: Threa
 }
 
 export function stampThreadRows<Rows extends ThreadRows>(rows: Rows, captured: ThreadReadCapture): Rows {
-  for (const row of [...(rows.items ?? []), ...(rows.turns ?? []), ...(rows.inputs ?? []), ...(rows.segments ?? []), ...(rows.retained_inputs ?? []), ...(rows.retained_inputs_next ?? [])]) stampThreadReceipt(row, captured);
+  for (const row of [...(rows.items ?? []), ...(rows.turns ?? []), ...(rows.inputs ?? []), ...(rows.segments ?? [])]) stampThreadReceipt(row, captured);
   if (rows.thread !== undefined && rows.thread !== null) stampThreadReceipt(rows.thread, captured);
   const summaries = new Map((rows.prompt_summaries ?? []).map((summary) => [summary.input_id, summary]));
   for (const item of rows.items ?? []) if (item.kind === 'user_message' && item.payload.input_id !== null) {

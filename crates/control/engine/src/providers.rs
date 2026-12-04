@@ -2387,10 +2387,6 @@ impl Engine {
                 self.inner.config.sweep_batch,
             )
             .await?;
-            keeper::reconcile_keeper_sessions(&mut conn, self.inner.clock.now(), |machine| {
-                self.inner.commands.machine_connected(machine)
-            })
-            .await?;
             let restored = orch_db::queries::provider_connections::synchronize_presence(
                 &mut conn,
                 self.inner.clock.now(),

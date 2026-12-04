@@ -10,10 +10,8 @@
 
 pub mod authority;
 mod host_probe;
-pub mod host_unit;
 mod http_origin;
 mod input_facts;
-pub mod provider_unit;
 mod receipts;
 pub use http_origin::HttpCommand;
 pub use input_facts::{InputCommandFacts, retain_input_facts};
@@ -24,9 +22,8 @@ pub(crate) mod workspace;
 pub use authority::{CommandAuthority, TerminalCloseAuthority};
 pub use host_probe::HostPortsProbe;
 pub use machine_controls::{
-    HostPolicyAuthority, MachineDirectoryAuthority, MachineGatewayAuthority,
-    MachinePolicyAuthority, MachineProbeAuthority, MachineProgramsAuthority, MachineRolesAuthority,
-    role_change_refusal,
+    HostPolicyAuthority, MachineDirectoryAuthority, MachinePolicyAuthority, MachineProbeAuthority,
+    MachineProgramsAuthority, MachineRolesAuthority, role_change_refusal,
 };
 pub use machine_controls::{
     PolicyFailure, PolicyPreparation, driver_configuration_faults, policy_key_about,
@@ -86,9 +83,6 @@ pub type BeforeCommand<'a> =
 /// A command to send to a machine.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Outgoing {
-    /// A factual physical operand captured before deferred work; never permission evidence.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub native_target: Option<orch_link_contract::commands::NativeTarget>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_offer: Option<Box<crate::tools::catalogue::AcceptedOrchTools>>,
     /// Private observations retained with first durable admission, never sent to a machine.
@@ -152,7 +146,6 @@ impl Outgoing {
         body: &B,
     ) -> Result<Self, CommandsError> {
         Ok(Self {
-            native_target: None,
             id,
             machine,
             key,
@@ -171,16 +164,6 @@ impl Outgoing {
     #[must_use]
     pub fn for_transfer(mut self) -> Self {
         self.content_transit = true;
-        self
-    }
-
-    /// Keeps the physical operand already captured by a producer, rather than resolving it later.
-    #[must_use]
-    pub fn with_native_target(
-        mut self,
-        target: orch_link_contract::commands::NativeTarget,
-    ) -> Self {
-        self.native_target = Some(target);
         self
     }
 
@@ -229,7 +212,6 @@ pub(crate) async fn session_close(
     thread: Id,
     segment: Option<Id>,
 ) -> Result<Outgoing, crate::error::EngineError> {
-    let target = orch_db::queries::session_dependencies::target(conn, thread, segment).await?;
     if requires_fence(conn, thread).await? {
         let segment = segment.ok_or_else(|| {
             crate::error::EngineError::unreadable(
@@ -255,7 +237,6 @@ pub(crate) async fn session_close(
                 segment_id: segment,
             },
         )
-        .map(|command| command.with_native_target(target))
         .map_err(Into::into);
     }
     Outgoing::new(
@@ -264,7 +245,6 @@ pub(crate) async fn session_close(
         SerialKey::Thread(thread),
         &orch_link_contract::commands::SessionClose { thread_id: thread },
     )
-    .map(|command| command.with_native_target(target))
     .map_err(Into::into)
 }
 
@@ -375,12 +355,6 @@ pub struct RetainedCommand {
 /// The commands the engine sends and waits for.
 #[async_trait]
 pub trait Commands: Send + Sync {
-    /// Whether the dispatcher can reach this machine on its primary session now.
-    /// Ports without a separate routing table use the stored presence checked by their caller.
-    fn machine_connected(&self, _machine: Id) -> bool {
-        true
-    }
-
     /// Private physical provenance of a retained credential-return command, never a grant.
     async fn retained_return_source(
         &self,

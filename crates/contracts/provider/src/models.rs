@@ -65,24 +65,6 @@ pub fn composed_model_with_purpose(
     ))
 }
 
-/// Purpose used at admission, from the same declaration and interfaces shown in the picker.
-pub fn stored_model_purpose(
-    model_name: &str,
-    parameters: &orch_types::Json,
-    layers: &orch_types::Json,
-) -> Result<ModelPurposeInfo, serde_json::Error> {
-    let model = ModelParameters::deserialize(parameters)?;
-    let endpoints = layers
-        .get("endpoints")
-        .and_then(orch_types::Json::as_object);
-    Ok(model.purpose_info(
-        model_name,
-        endpoints
-            .into_iter()
-            .flat_map(|map| map.keys().map(String::as_str)),
-    ))
-}
-
 fn read_layers(
     parameters: &orch_types::Json,
     layers: &orch_types::Json,
@@ -949,9 +931,6 @@ mod purpose_tests {
             ("gpt-4o-mini-transcribe", Some(Transcription)),
             ("gpt-4o-mini-tts", Some(SpeechGeneration)),
             ("gpt-image-1", Some(ImageGeneration)),
-            ("models/gemini-4-neon", Some(Generation)),
-            ("gemini-4-hydrogen", Some(Generation)),
-            ("gemini-3-pro-image", Some(ImageGeneration)),
             ("gateway/claude-haiku-5.5", Some(Generation)),
             ("embedding-team/private-alias", None),
         ] {

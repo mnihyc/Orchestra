@@ -1,6 +1,6 @@
 ---
 title: 资源与移动
-screens: /resources/pools, /resources/pools/$id, /resources, /resources/agents/$id, /resources/machines/$id, /resources/providers/$id, /resources/environments/$id, /thread/$threadId
+screens: /resources, /resources/agents/$id, /resources/machines/$id, /resources/providers/$id, /resources/environments/$id, /thread/$threadId
 keywords: 环境, 提供方, 主目录, 浏览器, 显示, 端口, 文件, 终端, 文件夹, 分叉, 移动, 连接机器, 安装, 服务, 前台, 数据目录, 移除, 多个连接器
 heading_id.删除环境: delete-an-environment
 heading_id.提供方和模型: providers-and-models
@@ -20,7 +20,6 @@ heading_id.模板和更新: templates-and-updates
 heading_id.分叉和移动方案: fork-and-move-plans
 heading_id.按角色登记: enroll-by-role
 summary: 修改工作的运行位置前，了解环境、提供方、配置和机器。
-heading_id.资源池: pools
 ---
 
 # 资源与移动
@@ -119,14 +118,3 @@ MCP 预设在打开它们的环境里运行。在电脑上的智能体程序自�
 每个资源都有所有者和所属位置，与包含它的位置一起显示。它在它的权限页给予访问权限的地方被使用，不只是在它创建的地方。删除或移动它需要**管理**，不会借用恰好使用它的某个会话里另一个人的权限。给予访问权限之前请阅读[共享](workflows.md#share-a-thing-or-a-place)，关于它的工作的限额见[设置与消耗](settings-and-usage.md#limits)。
 
 你能阅读的资源会让管理它的操作保持可见。没有**管理**时，操作保持禁用，并写明这个要求。打开或复制它的链接仍然可用。取决于状态的操作，以及删除之前的审阅，保持它们通常的检查。
-
-
-<a id="pools"></a>
-
-## 资源池
-
-资源池是可以作为一个模型、提供方、环境或主机来选择的已配置资源组。可从现有分组创建资源池并选择规则。禁用的草稿仍可查看和编辑。启用与借出成员分别由用户明确选择。
-
-仅有资源池使用权限不会获得成员使用权限。借出成员还需要成员的“通过资源池”同意，以及同意者当前的共享权限。模型、服务、推理强度、运行方式和位置必须由一条完整授权覆盖。继承中的私有设置和锁定同样适用于借出。除非成员侧条目允许显示名称，否则隐藏成员仍保持隐藏。
-
-实际选择处会显示成员、规则和跳过原因。资源池不会自动移动线程的环境，也不会另建重试机制。失败后的行为由调用恢复决定；已接纳但结果不确定的请求保留原成员和回执。

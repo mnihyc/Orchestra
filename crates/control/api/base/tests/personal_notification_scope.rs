@@ -304,7 +304,7 @@ async fn personal_reads_require_the_current_account_and_keep_device_secrets_hidd
             "push list must use its existing safe metadata projection"
         );
     }
-    let rows = reply.ok().items;
+    let rows = reply.ok();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, own_device.0);
     assert_eq!(rows[0].endpoint_hash.len(), 64);
@@ -321,8 +321,7 @@ async fn personal_reads_require_the_current_account_and_keep_device_secrets_hidd
             .token(&owner.token)
             .send()
             .await
-            .ok()
-            .items,
+            .ok(),
         rows
     );
     assert_eq!(
@@ -332,8 +331,7 @@ async fn personal_reads_require_the_current_account_and_keep_device_secrets_hidd
             .token(&legacy.secret)
             .send()
             .await
-            .ok()
-            .items,
+            .ok(),
         rows
     );
     for refused in [&wrong_account.secret, &wrong_action.secret] {
@@ -888,10 +886,8 @@ async fn freshness_case(case: FreshCase, narrow: bool) {
                 assert_eq!(shown.quiet_hours.unwrap().start_minute, 60);
             }
             FreshCase::Devices => {
-                let shown: orch_api_contract::common::Page<
-                    orch_api_contract::notifications::PushDevice,
-                > = serde_json::from_slice(&bytes).unwrap();
-                let shown = shown.items;
+                let shown: Vec<orch_api_contract::notifications::PushDevice> =
+                    serde_json::from_slice(&bytes).unwrap();
                 assert_eq!(shown.len(), 1);
                 assert_eq!(shown[0].id, device.0);
             }

@@ -85,8 +85,6 @@ pub enum SettingMerge {
     Any,
     /// The strictest declared choice; the schema lists strictest last.
     Stricter,
-    /// Maps merged member by member, each member keeping its strictest value.
-    MapStricter,
 }
 
 /// A setting as the registry defines it.
@@ -206,8 +204,6 @@ pub enum SettingScope {
     ProviderOwn,
     /// One host's own maintenance value.
     HostOwn,
-    /// A pool's own routing default.
-    PoolOwn,
 }
 
 /// Where a value comes from.
@@ -640,18 +636,10 @@ pub struct ThreadComposer {
     pub owner_reads: bool,
     /// Whether the effective approval choice comes from outside this thread.
     pub approval_default: bool,
-    /// The stored Auto mode cannot currently run on the selected binding.
-    #[serde(default)]
-    pub auto_unavailable: bool,
     /// The effective native sandbox choice, or none when it is not reported.
     pub sandbox_mode: Option<String>,
     /// Whether the effective sandbox choice comes from outside this thread.
     pub sandbox_default: bool,
-    /// The comparison a turn is admitted by, where the effective sandbox choice cannot be enforced for this
-    /// thread's agent where it runs: what the line beside the tool access control says before a turn is sent.
-    /// Absent while it can be, and while the environment has not reported its tools.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sandbox_shortfall: Option<crate::environment::SandboxReadiness>,
 }
 
 /// Why a declared native approval choice is currently withheld.
@@ -664,7 +652,6 @@ pub enum ApprovalChoiceReason {
     RequiredIsolationUnavailable,
     NotSupportedByBuild,
     AutoNotProven,
-    AutoCheckNeedsHost,
     AutoCheckFailed,
     AutoCheckUnavailable,
 }
@@ -685,8 +672,6 @@ pub enum ApprovalChoiceRequirement {
 pub struct ApprovalCheckTarget {
     pub kind: String,
     pub version: String,
-    pub machine_id: Id,
-    pub sha256: String,
 }
 
 /// One mode the actual program declares, including a declared choice currently withheld.
@@ -744,38 +729,6 @@ pub struct ThreadParameters {
     pub port_tools: Option<crate::ports::ThreadPortTools>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orch_tools: Option<OrchToolsSummary>,
-    /// What the thread runs with that is gone: a deleted provider, agent profile, machine or environment, or a
-    /// model its provider no longer lists. The thread opens with its whole history; the composer says so in one
-    /// line with the choice of another.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub gone: Vec<ThreadGone>,
-}
-
-/// One thing a thread runs with that is gone, named as it was last known.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ThreadGone {
-    /// What it was.
-    pub kind: ThreadGoneKind,
-    /// Its identity; for a model, its provider's.
-    pub id: Id,
-    /// Its name; for a model, its routing name.
-    pub name: String,
-}
-
-/// What kind of thing a thread lost.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ThreadGoneKind {
-    /// Its provider was deleted.
-    Provider,
-    /// Its provider no longer lists its model.
-    Model,
-    /// Its agent profile was deleted.
-    Agent,
-    /// The machine its agent profile is installed on was deleted or revoked.
-    Machine,
-    /// Its environment was deleted or removed.
-    Environment,
 }
 
 /// The accepted native session catalogue, independent of subsequently requested settings.

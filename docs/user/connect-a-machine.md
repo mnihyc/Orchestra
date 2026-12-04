@@ -24,33 +24,16 @@ Open **Resources → Machines → Add**, then choose its roles.
 
 These three roles share one connector. **Node** is separate: it makes managed environments on a Linux host, and it is its own program, `orch-node`. To have both on one computer, add it as a host and as a machine. The connector refuses the **Node** role.
 
-Choose the home where you may add it. It defaults to your own organization, and the machine starts private to you: being in the same organization does not give another member access. Connecting a machine does not share all its folders.
-
-On a fresh Linux connector, **Made by Orch** creates workspace and home directories in the connector’s private data storage. **Existing directory** offers the roots the machine owner has explicitly shared. Named storage or shared roots keep their configured locations.
-
-Linux directory environments work with the machine's ordinary policy. On macOS and Windows, go to **Machine → Policy → Native system review** to confirm the running connector build. Replacing the executable requires a fresh review. Revocation closes directory attachments and keeps their data. A registered agent program can run independently. On a reviewed Windows connector, shared-directory file operations and an existing loopback VNC server are available. Native process trees, terminals, mounts and listener forwarding have separate platform requirements. On macOS executors report the shell, installed program and sandbox modes they can actually use.
-
-The host installed with the server is marked **Server host** in the host list and overview.
-Its containers may share the server's kernel. Giving Host Use or handing over its ownership
-requires the server-host warning. `orchctl doctor --config <file> --only node` reports whether
-non-administrator accounts hold Host Use, including through higher permissions; an accepted
-sharing choice does not make the node's health check fail.
+Choose the home where you may add it. It defaults to your own organization, and the machine starts private to you: being in the same organization does not give another member access. Connecting a machine does not share all its folders. Environments that use a folder of the machine are available on Linux. A macOS or Windows connector can still connect for its other roles.
 
 ## Choose a gateway
 
 The forms **Add machine** and **Add host** offer **Gateway**: **Automatic**, or one of the labels that are advertised. The command passes your choice to the installer.
 
 - **Automatic** measures from the machine being installed and picks the lowest measured round trip. It measures again when the primary connection reconnects, and also while connected, and it moves when a gateway is strictly better. It waits for the active channels on the primary and on the target attachment to end first. The browser does not measure the route of the machine.
-A selected gateway stays selected when it is unavailable or removed from the
-catalogue. On a connected machine or Host overview, managers can use **Change gateway**
-in the **Connector** card, choose **Automatic** or an advertised gateway and **Save**.
-The enrolled identity stays the same; no new token or installer run is needed.
-The native answer is saved before reconnecting. The local console remains available,
-and a later local choice supersedes an older remote completion.
-Re-enrollment without a gateway flag retains the saved choice. The card shows the reported
-primary and selection. Automatic also shows the gateway measurements and when
-they were taken; **Not measured** is not a zero-latency result. **Refresh** reads
-the latest report with its original measurement time.
+- A gateway you selected stays selected, also when it is unavailable or removed from the catalogue, and a selected primary never moves on its own. To replace it, change the choice in the local console of the machine or in the installer. Enrolling again without a gateway flag keeps the saved choice. Removing a selected gateway does not turn the machine to **Automatic**.
+
+The **Connector** card of the machine or of the host overview shows the primary gateway reported and how it was selected. With **Automatic** it also shows the measurements of each gateway and when they were taken. **Not measured** is not a result of zero latency. **Refresh** reads the latest report with its original time of measurement.
 
 ## Gateway catalogue
 
@@ -86,7 +69,7 @@ A connector runs as **your account**, without sudo and without administrator rig
 - **Foreground** adds `--no-service` (`-NoService` on Windows). The complete command of the dialog installs the program without a service and starts it in the terminal, and Ctrl+C stops it. If you run the installer by hand, run the command the installer prints at its end, which ends in `run`. Stop any existing service first. Choosing **Foreground** does not remove one.
 - **Another instance, named.** Several connectors can run side by side. Fill **Another instance, named** for a separate identity, data directory and service. The command adds `--data-dir` (`-DataDir` on Windows). Use the same path on the later commands for that instance, for example `service stop` or `service uninstall`, and leave it out for an installation made without it. The instances share the program file, so the others use an update after they restart. A node can run beside a connector, but it cannot be multiplied this way.
 
-A node runs as **root**, one per machine: the program is `/usr/local/bin/orch-node`, the configuration `/etc/orch/orch.toml` and the data `/var/lib/orch-node`, which stays the node's alone. What a host-process unit works in, its own directory and the volumes of the default storage, is in `/var/lib/orch-node-units` beside it, each part private to its unit's account. **System service** uses `orch-node.service`. **Foreground** adds `--no-service` and starts the node in the terminal, as root, with `/usr/local/bin/orch-node --config /etc/orch/orch.toml run`; Ctrl+C stops it. The complete command of the dialog includes that start. Stop an existing service first. To serve other organizations, share the host through **Access**. Do not install a second node.
+A node runs as **root**, one per machine: the program is `/usr/local/bin/orch-node`, the configuration `/etc/orch/orch.toml` and the data `/var/lib/orch-node`. **System service** uses `orch-node.service`. **Foreground** adds `--no-service` and starts the node in the terminal, as root, with `/usr/local/bin/orch-node --config /etc/orch/orch.toml run`; Ctrl+C stops it. The complete command of the dialog includes that start. Stop an existing service first. To serve other organizations, share the host through **Access**. Do not install a second node.
 
 ### Behind a proxy
 
@@ -137,7 +120,7 @@ The **Installation** section of the page of the machine has its real paths and s
 
 To remove a **connector** completely, revoke it in Orch before you uninstall its service with `orch-connector service uninstall` (with the same `--data-dir` for an instance that has a name). That stops and removes the service and keeps the data and the identity. Look at its data before you delete it. Keep the work folders and the other instances, including nested `instances/` directories. Remove the shared program only after the last connector is gone.
 
-To remove a **node**, first remove its environments and volumes, then the host, in Orch. Then, as root, run `systemctl disable --now orch-node.service`, remove `/etc/systemd/system/orch-node.service` and run `systemctl daemon-reload`. Look at the program, the data and the units directory of this node, and remove them; `orch-node uninstall --purge` does this with a plan first. Keep `/etc/orch/orch.toml` if another Orch program uses it. An installation that runs in the foreground has no service to remove. Removing only a service keeps the enrollment and the stored data, and it does not remove any work. See [updates](updates.md) for automatic updates and the local command to update.
+To remove a **node**, first remove its environments and volumes, then the host, in Orch. Then, as root, run `systemctl disable --now orch-node.service`, remove `/etc/systemd/system/orch-node.service` and run `systemctl daemon-reload`. Look at the program and the data of this node, and remove them. Keep `/etc/orch/orch.toml` if another Orch program uses it. An installation that runs in the foreground has no service to remove. Removing only a service keeps the enrollment and the stored data, and it does not remove any work. See [updates](updates.md) for automatic updates and the local command to update.
 
 To use a program already signed in on this computer, choose **Use an installed
 sign-in** in Add machine before generating the command. The existing role

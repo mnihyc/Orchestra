@@ -152,22 +152,6 @@ it('draws thought as one step of the group, and a thought without text as its la
   expect(labelOnly).not.toHaveAttribute('aria-expanded');
 });
 
-it('draws a thought whose words the program kept back as its label alone, without a note under every one', async () => {
-  const person = userMessage('person', 'Think', { turn: 'kept', author: userRef(me(1, 'ada', 'Ada')) });
-  const kept = { ...reasoning('thought-kept', '', { turn: 'kept', hidden: true, at: at(1) }), updated_at: at(4) };
-  const brief = reasoning('thought-brief', '', { turn: 'kept', hidden: true, at: at(5) });
-  const id = hold([person, kept, brief, agentMessage('answer', 'Done.', { turn: 'kept', phase: 'final' })],
-    [turn('kept', { ordinal: 1, state: 'completed', inputId: 'input', startedAt: at(0), completedAt: at(9) })]);
-  const view = show(<Timeline threadId={id} item={null} empty={null} />);
-  const line = await waitFor(() => { const found = view.container.querySelector<HTMLElement>('[data-fold="kept"]'); if (found === null) throw new Error('waiting'); return found; });
-  await userEvent.click(line);
-  const timed = view.container.querySelector<HTMLElement>('[data-item="thought-kept"]');
-  const short = view.container.querySelector<HTMLElement>('[data-item="thought-brief"]');
-  expect(timed).toHaveTextContent(i18n.t('timeline.reasoning.thought', { duration: '3s' }));
-  expect(short).toHaveTextContent(new RegExp(`^${i18n.t('timeline.reasoning.thoughtBriefly')}$`));
-  expect(view.container).not.toHaveTextContent(i18n.t('timeline.reasoning.hidden'));
-});
-
 it('opens the group of a running turn as a bounded preview, keeps the reply and a waiting question under it, and folds it to its line when the turn ends', async () => {
   const running = turn('live', { ordinal: 1, state: 'running', inputId: 'input', startedAt: at(0) });
   const source = snapshot();
@@ -183,7 +167,7 @@ it('opens the group of a running turn as a bounded preview, keeps the reply and 
   const view = show(<Timeline threadId={id} item={null} empty={null} />);
   const line = await waitFor(() => { const found = view.container.querySelector<HTMLElement>('[data-fold="live"]'); if (found === null) throw new Error('waiting'); return found; });
   expect(line).toHaveAttribute('aria-expanded', 'true');
-  expect(line).toHaveTextContent(i18n.t('timeline.group.steps'));
+  expect(line).toHaveTextContent(i18n.t('timeline.group.working'));
   const group = view.container.querySelector<HTMLElement>('[data-work]');
   const box = document.getElementById(line.getAttribute('aria-controls') ?? '');
   if (group === null || box === null) throw new Error('The running group has its preview');

@@ -209,14 +209,9 @@ async fn render_selected(
     let chosen_host = match value.query.host_id {
         Some(id) => Some(id),
         None if value.query.host_auto => None,
-        None => setting::<orch_provider_contract::pools::Target>(
-            conn,
-            Place::Node(id),
-            keys::ENV_HOST_ID,
-        )
-        .await
-        .map_err(ApiError::internal)?
-        .and_then(|target| target.single_host()),
+        None => setting::<Id>(conn, Place::Node(id), keys::ENV_HOST_ID)
+            .await
+            .map_err(ApiError::internal)?,
     };
     if environment.is_some_and(|row| row.id.is_nil())
         && value.can_create.allowed

@@ -25,13 +25,7 @@ pub(crate) mod environments;
 /// What a session that its harness no longer has is told.
 pub const SESSION_GONE: &str = "the harness no longer has the session";
 
-async fn lost(
-    hosting: &Hosting,
-    session: &HostedSession,
-    expected: bool,
-    reason: &str,
-    uncertain: bool,
-) {
+async fn lost(hosting: &Hosting, session: &HostedSession, reason: &str, uncertain: bool) {
     let stream = Stream::Session {
         thread_id: session.thread_id,
         segment_id: session.segment_id,
@@ -42,22 +36,13 @@ async fn lost(
             reason: reason.into(),
         }),
         _ => Event::SessionLost(SessionLost {
-            expected,
-            opening_id: session.opening_id,
             reason: reason.into(),
             uncertain,
         }),
     };
-    match hosting
-        .services()
-        .publisher
-        .publish_from(Some(session.opening_id), stream, event)
-        .await
-    {
+    match hosting.services().publisher.publish(stream, event).await {
         Err(error) => tracing::warn!(%error, "a lost session could not be reported"),
-        Ok(()) if !uncertain => hosting
-            .ledger()
-            .session_closed_if(session.thread_id, session.opening_id),
+        Ok(()) if !uncertain => hosting.ledger().session_closed(session.thread_id),
         Ok(()) => {}
     }
 }
@@ -72,13 +57,7 @@ pub async fn reconcile(hosting: &Arc<Hosting>) {
                 for session in &hosted.sessions {
                     match process.recover_recorded_turn(session).await {
                         Ok(true) if session.running_turn.is_none() => {
-                            lost(
-                                hosting,
-                                session,
-                                true,
-                                "the connector restarted; the next turn opens this conversation again",
-                                false,
-                            ).await;
+                            hosting.ledger().session_closed(session.thread_id)
                         }
                         // A recovered terminal event is still traversing the bounded event sink.
                         // Retain its exact source until a later open/close replaces it; replay is idempotent.
@@ -86,11 +65,11 @@ pub async fn reconcile(hosting: &Arc<Hosting>) {
                         Err(error)
                             if matches!(error.code.as_str(), "not_found" | "session_not_found") =>
                         {
-                            lost(hosting, session, false, SESSION_GONE, false).await
+                            lost(hosting, session, SESSION_GONE, false).await
                         }
                         result => {
                             let detail=match result {Err(error)=>format!("Native history may remain, but recovery of the exact admitted turn is unavailable: {}",error.detail),_=>"Native history remains, but the exact admitted turn has no confirmed terminal outcome and cannot be reattached. Its input was not retried.".to_owned()};
-                            lost(hosting, session, false, &detail, true).await;
+                            lost(hosting, session, &detail, true).await;
                         }
                     }
                 }
@@ -98,7 +77,7 @@ pub async fn reconcile(hosting: &Arc<Hosting>) {
             Err(error) => {
                 let detail = format!("the harness process could not be started again: {error}");
                 for session in &hosted.sessions {
-                    lost(hosting, session, false, &detail, true).await;
+                    lost(hosting, session, &detail, true).await;
                 }
                 let report = orch_agent_contract::facts::HarnessStatus {
                     home: None,

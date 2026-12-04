@@ -72,33 +72,9 @@ async fn a_program_without_an_auto_check_keeps_the_mode_dim_in_the_chip_and_its_
 #[tokio::test]
 async fn an_unchecked_or_failed_build_has_the_same_exact_auto_reason_in_the_chip_and_setting() {
     use orch_api_contract::settings::NodeSettingList;
-    // A machine a person connected has no runner of its own: its check runs on a build host of the system, and
-    // without one online Auto names that instead of a check that cannot run.
-    for (has_node, build_host, failed, reason) in [
-        (true, false, false, "auto_not_proven"),
-        (false, false, false, "auto_check_needs_host"),
-        (false, true, false, "auto_not_proven"),
-        (false, false, true, "auto_check_failed"),
-    ] {
+    for (failed, reason) in [(false, "auto_not_proven"), (true, "auto_check_failed")] {
         let s = Scene::new().await;
         let thread = s.thread().await.base.id;
-        if build_host {
-            let mut conn = s.rig.world.conn().await;
-            let host = orch_db::queries::resources::access_fixtures::insert_resource(
-                &mut conn,
-                "host",
-                None,
-                None,
-                "check-host",
-            )
-            .await
-            .unwrap();
-            sqlx::query("UPDATE machines SET online=true WHERE id=(SELECT machine_id FROM hosts WHERE id=$1)")
-                .bind(host)
-                .execute(&mut *conn)
-                .await
-                .unwrap();
-        }
         let mut descriptor = rig::descriptor();
         descriptor["kind"] = json!("codex");
         descriptor["approval_modes"] = json!(["on_request", "auto"]);
@@ -129,12 +105,6 @@ async fn an_unchecked_or_failed_build_has_the_same_exact_auto_reason_in_the_chip
             .execute(s.rig.db.pool())
             .await
             .unwrap();
-        sqlx::query("UPDATE machines SET placement='connected',roles=array_remove(roles,'node') || $3::text[],facts=facts || $2 WHERE id=$1")
-            .bind(s.rig.machine_id)
-            .bind(json!({"policy":{"agent.harnesses":[{"kind":"codex","path":"/selected/codex"}]},
-                "harnesses":[{"kind":"codex","path":"/selected/codex","version":"1.0.0","sha256":"c".repeat(64)}]}))
-            .bind(if has_node {vec!["node"]} else {vec![]})
-            .execute(s.rig.db.pool()).await.unwrap();
         let check = failed.then(|| {
             json!({"at":s.rig.world.now(),"machine":"test machine","missing":[],
             "off":["approval_modes.auto"],"error":null,"stage":"complete","cases":[{
@@ -169,12 +139,7 @@ async fn an_unchecked_or_failed_build_has_the_same_exact_auto_reason_in_the_chip
         assert_eq!(automatic["reason"], reason);
         assert_eq!(
             automatic["check"],
-            if reason == "auto_check_needs_host" {
-                serde_json::Value::Null
-            } else {
-                json!({"kind":"codex","version":"1.0.0","machine_id":s.rig.machine_id,"sha256":"c".repeat(64)})
-            },
-            "{reason}"
+            json!({"kind":"codex","version":"1.0.0"})
         );
         assert!(
             !parameters["approval_modes"]
@@ -509,15 +474,6 @@ async fn the_parameters_show_eight_subagents_and_one_layer_by_default_and_the_sm
             Some("harness_control_unavailable")
         );
     }
-    // These choices already exist when the project and topic adopt tighter ceilings.
-    s.rig
-        .world
-        .set_at(Target::Node(id), "agents.subagents_at_once", json!(64))
-        .await;
-    s.rig
-        .world
-        .set_at(Target::Node(id), "agents.subagent_depth", json!(5))
-        .await;
     s.rig
         .world
         .set_at(
@@ -536,11 +492,19 @@ async fn the_parameters_show_eight_subagents_and_one_layer_by_default_and_the_sm
         .await;
     s.rig
         .world
+        .set_at(Target::Node(id), "agents.subagents_at_once", json!(64))
+        .await;
+    s.rig
+        .world
         .set_at(
             Target::Node(s.tree.project.base.id),
             "agents.subagent_depth",
             json!(3),
         )
+        .await;
+    s.rig
+        .world
+        .set_at(Target::Node(id), "agents.subagent_depth", json!(5))
         .await;
     let read = s
         .rig

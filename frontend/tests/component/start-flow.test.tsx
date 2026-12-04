@@ -10,7 +10,6 @@ import { ApiError, client } from '@/api/client';
 import type * as AccessApi from '@/api/access';
 import type { StartOptions } from '@/api/start';
 import { NewThreadDialog } from '@/features/start/BindingDialog';
-import { HostCapacityLine } from '@/features/start/PlaceCapacity';
 import { QuickStart } from '@/features/start/QuickStart';
 import type { LastSetup } from '@/features/start/lastSetup';
 import { NO_PICKS } from '@/features/start/choices';
@@ -679,9 +678,6 @@ it.each(['en', 'zh-CN'] as const)('chooses the host of a new environment from a 
   show(<NewThreadDialog parent={parent} open onClose={() => undefined} />);
   expect(await screen.findByRole('combobox', { name: i18n.t('start.where.title') })).toHaveDisplayValue(i18n.t('start.where.newName'));
   const menu = screen.getByRole('combobox', { name: i18n.t('start.where.host') });
-  const environmentName = screen.getByRole('textbox', { name: i18n.t('start.where.environmentName') + ' ' + i18n.t('ui.field.optional') });
-  expect(environmentName.compareDocumentPosition(menu) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-  await user.type(environmentName, 'Analysis workspace');
   // Left alone it inherits the configured host; Most room is an explicit scheduler choice.
   expect(menu).toHaveDisplayValue(i18n.t('start.where.hostDefault'));
   await user.click(menu);
@@ -696,7 +692,7 @@ it.each(['en', 'zh-CN'] as const)('chooses the host of a new environment from a 
   await user.click(screen.getByRole('option', { name: 'Roomy host' }));
   await user.click(screen.getByRole('button', { name: i18n.t('start.create') }));
   await waitFor(() => expect(state.start).toHaveBeenCalledOnce());
-  expect(submittedPlan()).toMatchObject({ resolved: { fresh: true, newEnvironment: { name: 'Analysis workspace', host_id: { type: 'single', resource: { kind: 'host', id: 'roomy' } } } } });
+  expect(submittedPlan()).toMatchObject({ resolved: { fresh: true, newEnvironment: { host_id: 'roomy' } } });
 });
 
 it.each(['en', 'zh-CN'] as const)('keeps model selection available when only effort is locked in %s', async (locale) => {
@@ -754,19 +750,4 @@ it.each(['en', 'zh-CN'] as const)('keeps an inherited approval replacement inspe
   expect(screen.getByText(i18n.t('start.approvalFacts.notDeclared'))).toBeVisible();
   expect(screen.getByRole('menuitemradio', { name: /^Agent a1/ })).toBeDisabled();
   expect(state.start).not.toHaveBeenCalled();
-});
-
-it.each(['en', 'zh-CN'] as const)('offers a host by the free space of the storage its environments use, not by its own data volume (%s)', async (locale) => {
-  await setLocale(locale);
-  try {
-    const place = host('node', 'orch-node', { capacity: { cpu_millis: 10_000, memory_mb: 36_929, disk_gb: 1081 }, used: { cpu_percent: 40, memory_mb: 30_851, disk_gb: 592 },
-      room: { cpu_free_millis: 700, memory_free_bytes: 16_000_000_000, observed_at: '2026-11-21T20:50:00Z' },
-      storages: [{ name: 'default', default: true, capacity_gb: 249, free_gb: 31, private_views: true }] });
-    const view = renderWithProviders(<HostCapacityLine host={place} />);
-    expect(view.container).toHaveTextContent(i18n.t('resourceFacts.diskFree', { free: '31', total: '249' }));
-    expect(view.container).not.toHaveTextContent(i18n.t('resourceFacts.diskFree', { free: '489', total: '1,081' }));
-    view.unmount();
-    const unknown = renderWithProviders(<HostCapacityLine host={{ ...place, storages: [] }} />);
-    expect(unknown.container).not.toHaveTextContent(/1,081|1081/u);
-  } finally { await setLocale('en'); }
 });

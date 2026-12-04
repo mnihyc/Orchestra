@@ -230,16 +230,6 @@ class DeploymentFilesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no deploy/FILE_SETS"):
                 file_sets_contract(root, TAG)
 
-    def test_the_release_checks_only_files_inside_its_deployment_bundle(self):
-        with tempfile.TemporaryDirectory() as name:
-            root = Path(name)
-            self.tree(root)
-            (root / "other").write_text("outside the deployment")
-            for member in ("../other", "config/orch.toml"):
-                (root / "deploy/FILE_SETS").write_text(FILE_SETS.replace("compose.yml", member))
-                with self.subTest(member=member), self.assertRaisesRegex(ValueError, "main set"):
-                    file_sets_contract(root, TAG)
-
     def test_a_release_that_changes_the_main_set_raises_the_generation_and_one_that_does_not_keeps_it(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
@@ -287,12 +277,9 @@ class DeploymentFilesTests(unittest.TestCase):
             for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "files"],
                          ["tag", "v0.1.4"]):
                 subprocess.run(["git", "-C", str(root), *args], check=True)
-            packed = (FILE_SETS + self.rows("v0.1.4", 1)).encode()
-            (root / "deploy/FILE_SETS").write_text(FILE_SETS.replace("generation 1", "generation 2"))
-            self.assertEqual(record_file_sets(root, "v0.1.4", "v0.1.4"), 4)
+            self.assertEqual(record_file_sets(root, "v0.1.4", "v0.1.4"), 3)
             table = read_file_sets((root / "deploy/FILE_SETS").read_text())
-            self.assertEqual({row[3] for row in table["rows"]}, {"compose.yml", "nginx.conf", "update.sh", "FILE_SETS"})
-            self.assertIn(("v0.1.4", 1, sha(packed), "FILE_SETS"), table["rows"])
+            self.assertEqual({row[3] for row in table["rows"]}, {"compose.yml", "nginx.conf", "update.sh"})
             self.assertNotIn("orch.toml", (root / "deploy/FILE_SETS").read_text())
             with self.assertRaisesRegex(ValueError, "already"):
                 record_file_sets(root, "v0.1.4", "v0.1.4")

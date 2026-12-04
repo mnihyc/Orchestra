@@ -11,13 +11,8 @@ summary: Check which environment changes apply live and which need a restart or 
 This page shows which changes to an environment apply while it runs, which need a restart or a recreation, and how to restart one tool server or the whole environment.
 
 Environment Manage controls where work runs and the environment's settings.
-A change reaches running work at its own point, and **Show uses** beside it lists
-the threads and environments it reaches and when: a tool server's or a skill's
-change at the thread's next turn or session; a limit or a mount live where the
-driver can apply it, otherwise it waits with its reason and **Recreate now**; a
-template's change through the environment's Update. Switching a tool server off
-refuses its calls at once, and the line beside the switch says how many threads
-that is.
+Read **Takes effect** beside a change: it follows the driver's actual live
+abilities and this host's readiness.
 
 ## Change limits or mounts live
 

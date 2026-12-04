@@ -9,7 +9,7 @@ You need:
 - **A reviewed snapshot** of the source on its own branch, with the release notes committed as `.github/release-notes/<tag>.md` (see the [release notes template](../../.github/release-notes/README.md)).
 - **An unused version tag.** A tag is immutable: a new source commit needs a new version, never a moved tag. Tags whose CI failed and whose release was never published stay as they are.
 - **The migrations sealed** in `migrations/RELEASED`, so that a later change to a released migration is refused ([migration policy](../../migrations/README.md)).
-- **Rights to run workflows** on the repository. The workflows use the automatic `GITHUB_TOKEN` and need no personal token or model credential. The repository's Actions settings must permit the permissions the jobs declare: CI reads repository contents, the release CI job may dispatch a missing check, the harness canary also writes issues, the image jobs write packages, and the publish job writes release assets and the shared image index.
+- **Rights to run workflows** on the repository. The workflows use the automatic `GITHUB_TOKEN` and need no personal token or model credential. The repository's Actions settings must permit the permissions the jobs declare: CI reads repository contents, the harness canary also writes issues, the image jobs write packages, and the publish job writes release assets and the shared image index.
 - **For environment images:** the `release-images` environment configured with required reviewers. Naming an environment in a workflow does not create its approval rules.
 
 ## 1. Seal the schema
@@ -56,7 +56,7 @@ The catalogue declares Linux x86-64 and ARM64, macOS Intel and Apple Silicon, an
 1. After the rehearsal and the other acceptance results all name the same snapshot, create a new tag at that exact SHA and push it through your reviewed publication process.
 2. The tag starts release packaging. The release uses the newest full branch-push or manually dispatched CI run for the tagged commit. If that commit has no such run, the release starts one on the tag. Packaging can finish while CI runs, but publication waits for the most recent CI run for that commit, and the publisher checks CI and the remote tag again before it changes release assets. Failed or cancelled CI stops publication. If CI does not finish within five hours, the wait fails: run Release again after exact CI is green.
 
-A rerun can finish a draft left by an interrupted upload, after checking every existing asset. A matching published release is left alone, and current CI is checked again before repairing **Latest**. The newest stable release is marked **Latest**; older releases and prereleases do not displace it. A version with a pre-release part (`v1.2.3-rc.1`), or whose notes give its status as `**Status:** Pre-release.`, is published as a prerelease. Published files and image tags are never replaced.
+A rerun can finish a draft left by an interrupted upload, after checking every existing asset. A matching published release is left alone, and current CI is checked again before repairing **Latest**. The newest stable release is marked **Latest**; older releases and prereleases do not displace it. Published files and image tags are never replaced.
 
 ## Reuse earlier builds
 

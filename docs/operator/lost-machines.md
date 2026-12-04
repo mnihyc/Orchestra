@@ -12,8 +12,6 @@ Orch does not back up execution hosts. The database holds conversations, metadat
 - the agent programs' own sessions, and the layers of private mounts;
 - installed files and provider credentials that existed only there.
 
-With [File relay](file-relay.md) on, take snapshots of files that must survive loss of a machine. Review the available and missing counts before re-creating the environment.
-
 Keep host backups separately, together with the database, the blob store and the installation's secrets ([Back up and restore](backup-and-restore.md)).
 
 ## 1. Before you declare the host lost

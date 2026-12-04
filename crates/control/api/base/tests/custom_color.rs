@@ -115,8 +115,6 @@ async fn a_colour_of_its_own_is_shown_everywhere_and_one_of_the_twelve_replaces_
             kinds: Some("project".to_owned()),
             org_id: Some(org),
             limit: None,
-            picker: None,
-            cursor: None,
         })
         .send()
         .await

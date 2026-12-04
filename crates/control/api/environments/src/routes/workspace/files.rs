@@ -1300,14 +1300,6 @@ async fn fetch(
                     serde_json::from_value(result).map_err(ApiError::internal)?;
                 if !relayed {
                     let mut conn = ctx.app.db.acquire().await?;
-                    if !store
-                        .exists(&result.hash)
-                        .await
-                        .map_err(ApiError::internal)?
-                    {
-                        orch_db::queries::link::forget_result(&mut conn, id).await?;
-                        continue;
-                    }
                     record_fetched(&ctx, &mut conn, env.id, &key, &result).await?;
                 }
                 return door::finish_read(

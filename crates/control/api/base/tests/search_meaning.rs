@@ -2472,7 +2472,6 @@ async fn queued_meaning_retains_its_canonical_source_and_current_key_without_rev
         &mut tx,
         &orch_db::queries::link::NewCommand {
             content_transit: false,
-            native_target: None,
             id,
             machine_id: retained.machine,
             kind: &retained.kind,

@@ -203,12 +203,11 @@ async fn queue_files(
         world.clock.now(),
         &principal,
         &Request {
-            identity: None,
             owner: world.ada,
             name: Some("With initial files"),
             home: world.topic,
             template: Some(template),
-            host: Some(Some(orch_provider_contract::pools::Target::host(host.id))),
+            host: Some(Some(host.id)),
             config: &json!({}),
         },
     )

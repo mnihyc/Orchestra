@@ -11,7 +11,7 @@
 //! `retention.inbox_days`, read or not; those go in a transaction of their own
 //! that holds up nobody's action, a bounded number at each run.
 //! `soft_delete_purge` hard-deletes what was soft-deleted longer ago
-//! than `retention.deleted_keep_days`, and what something still refers to is
+//! than `[retention] soft_delete_days`, and what something still refers to is
 //! left: an org, a provider or an environment goes only once nothing of it is
 //! left, which the references of the schema decide and the engine's reaper
 //! brings about by removing what is on hosts first.
@@ -108,7 +108,10 @@ pub async fn expired(
     let modern_before = Duration::try_hours(window)
         .and_then(|span| now.checked_sub_signed(span))
         .unwrap_or(DateTime::<Utc>::MIN_UTC);
-    let idempotency_keys = idempotency::purge(&mut tx, modern_before).await?;
+    let legacy_before = now
+        .checked_sub_signed(ttl_of_keys(config))
+        .unwrap_or(DateTime::<Utc>::MIN_UTC);
+    let idempotency_keys = idempotency::purge(&mut tx, modern_before.min(legacy_before)).await?;
     let link_codes = routes::drop_expired_codes(&mut tx, now).await?;
     tx.commit().await.map_err(DbError::from)?;
     let (deliveries, inbox) = deliveries_and_inbox(db, now).await?;
@@ -144,12 +147,23 @@ async fn deliveries_and_inbox(db: &Db, now: DateTime<Utc>) -> Result<(u64, u64),
     Ok((deliveries, inbox))
 }
 
+/// How long an answer is kept for repeating a request.
+fn ttl_of_keys(config: &ServerConfig) -> Duration {
+    spans::hours(config.api.idempotency_ttl_hours)
+}
+
+/// The moment before which a row that was soft-deleted is due to be purged.
+#[must_use]
+pub fn soft_delete_cutoff(now: DateTime<Utc>, config: &ServerConfig) -> DateTime<Utc> {
+    now - spans::days(config.retention.soft_delete_days)
+}
+
 /// Hard-deletes the rows soft-deleted longer ago than the days they are kept,
 /// under the lock of the job. None where another run holds the lock.
 pub async fn soft_deleted(
     db: &Db,
     clock: &dyn Clock,
-    _config: &ServerConfig,
+    config: &ServerConfig,
 ) -> Result<Option<Vec<SoftDeletePurged>>, DbError> {
     let Some(mut tx) =
         orch_db::queries::transaction_guard::scope(true, schedule::take(db, Job::SoftDeletePurge))
@@ -158,13 +172,7 @@ pub async fn soft_deleted(
         return Ok(None);
     };
     let now = clock.now();
-    let days = orch_settings::retention::deleted_keep_days(&mut tx).await?;
-    let purged = upkeep::purge_soft_deleted(
-        &mut tx,
-        orch_settings::retention::deleted_before(now, days),
-        now,
-    )
-    .await?;
+    let purged = upkeep::purge_soft_deleted(&mut tx, soft_delete_cutoff(now, config), now).await?;
     tx.commit().await.map_err(DbError::from)?;
     Ok(Some(purged))
 }
@@ -176,14 +184,17 @@ mod tests {
 
     #[test]
     fn a_row_is_due_after_the_days_it_is_kept_and_not_a_moment_before() {
+        let mut config = ServerConfig::default();
         let now = Utc.with_ymd_and_hms(2026, 10, 11, 12, 0, 0).unwrap();
         assert_eq!(
-            orch_settings::retention::deleted_before(now, 30),
+            soft_delete_cutoff(now, &config),
             Utc.with_ymd_and_hms(2026, 9, 11, 12, 0, 0).unwrap()
         );
+        config.retention.soft_delete_days = 7;
         assert_eq!(
-            orch_settings::retention::deleted_before(now, 7),
+            soft_delete_cutoff(now, &config),
             Utc.with_ymd_and_hms(2026, 10, 4, 12, 0, 0).unwrap()
         );
+        assert_eq!(ttl_of_keys(&config), Duration::hours(24));
     }
 }

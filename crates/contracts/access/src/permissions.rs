@@ -43,8 +43,6 @@ words! {
         Mount = "mount",
         /// A skill: a directory of instructions, scripts and assets that agents are given.
         Skill = "skill",
-        /// A configured group chosen as one resource.
-        Pool = "pool",
     }
 }
 
@@ -62,7 +60,6 @@ impl ResourceKind {
             Self::McpServer => Area::Mcp,
             Self::Mount => Area::Mount,
             Self::Skill => Area::Skill,
-            Self::Pool => Area::Pool,
         }
     }
 
@@ -81,10 +78,7 @@ impl ResourceKind {
     /// it belongs to.
     #[must_use]
     pub const fn can_be_the_systems(self) -> bool {
-        !matches!(
-            self,
-            Self::Provider | Self::Environment | Self::Skill | Self::Pool
-        )
+        !matches!(self, Self::Provider | Self::Environment | Self::Skill)
     }
 }
 
@@ -123,8 +117,6 @@ words! {
         Mount = "mount",
         /// A skill.
         Skill = "skill",
-        /// A configured group chosen as one resource.
-        Pool = "pool",
     }
 }
 
@@ -159,7 +151,6 @@ impl ObjectKind {
             Self::McpServer => Some(ResourceKind::McpServer),
             Self::Mount => Some(ResourceKind::Mount),
             Self::Skill => Some(ResourceKind::Skill),
-            Self::Pool => Some(ResourceKind::Pool),
             _ => None,
         }
     }
@@ -183,7 +174,7 @@ impl ObjectKind {
     pub const fn made_in(self, place: PlaceKind) -> bool {
         match (place, self) {
             (PlaceKind::System | PlaceKind::Org, _) => true,
-            (PlaceKind::Project, Self::Topic | Self::Skill | Self::Pool)
+            (PlaceKind::Project, Self::Topic | Self::Skill)
             | (
                 PlaceKind::Project | PlaceKind::Topic,
                 Self::Thread | Self::Document | Self::DocumentContainer | Self::Environment,
@@ -216,7 +207,6 @@ impl From<ResourceKind> for ObjectKind {
             ResourceKind::McpServer => Self::McpServer,
             ResourceKind::Mount => Self::Mount,
             ResourceKind::Skill => Self::Skill,
-            ResourceKind::Pool => Self::Pool,
         }
     }
 }
@@ -278,8 +268,6 @@ words! {
         Mount = "mount",
         /// A skill.
         Skill = "skill",
-        /// A configured group chosen as one resource.
-        Pool = "pool",
     }
 }
 
@@ -325,7 +313,6 @@ impl Area {
             Self::Mcp => "MCP server",
             Self::Mount => "Mount",
             Self::Skill => "Skill",
-            Self::Pool => "Pool",
         }
     }
 }
@@ -515,7 +502,6 @@ const TEMPLATE: &[ObjectKind] = &[ObjectKind::Template];
 const MCP_SERVER: &[ObjectKind] = &[ObjectKind::McpServer];
 const MOUNT: &[ObjectKind] = &[ObjectKind::Mount];
 const SKILL: &[ObjectKind] = &[ObjectKind::Skill];
-const POOL: &[ObjectKind] = &[ObjectKind::Pool];
 
 /// Whom a new installation names in a row: for a managed environment, and
 /// for a person's machine. `None` is nobody, which leaves the row to the
@@ -759,12 +745,6 @@ permissions! {
         "Use Mount", "Attach the mount to an environment, or to the environments made for a scope.";
     MountManage = "mount.manage", Mount, Manage, MOUNT, NOBODY,
         "Manage Mount", "Change, enable, disable and delete the mount, and say where its data may be.";
-    PoolView = "pool.view", Pool, View, POOL, NOBODY,
-        "View Pool", "See the pool and the members whose names you may read.";
-    PoolUse = "pool.use", Pool, Use, POOL, NOBODY,
-        "Use Pool", "Choose the pool; each member still needs direct Use or both lending consents.";
-    PoolManage = "pool.manage", Pool, Manage, POOL, NOBODY,
-        "Manage Pool", "Edit the pool, its policy and members without gaining access to its members.";
     SkillView = "skill.view", Skill, View, SKILL, NOBODY,
         "View Skill", "See the skill in lists, with its versions, their files and where each came from.";
     SkillUse = "skill.use", Skill, Use, SKILL, NOBODY,
@@ -1014,7 +994,6 @@ impl Permission {
                 | Self::HostUse
                 | Self::MachineUse
                 | Self::TemplateUse
-                | Self::PoolUse
                 | Self::FilesView
                 | Self::FilesManage
                 | Self::PortsView
@@ -1027,7 +1006,6 @@ impl Permission {
     pub fn options_schema(self) -> Option<Json> {
         let schema = match self {
             Self::ProviderUse | Self::ProviderRelay => schemars::schema_for!(ProviderUse),
-            Self::PoolUse => schemars::schema_for!(crate::pools::PoolUse),
             Self::HostUse | Self::MachineUse => schemars::schema_for!(HostUse),
             Self::TemplateUse => schemars::schema_for!(TemplateUse),
             Self::FilesView | Self::FilesManage | Self::PortsView => {
@@ -1347,9 +1325,6 @@ impl Choice {
             (Self::FullView, ObjectKind::Mount) => &[P::MountView],
             (Self::FullInteract, ObjectKind::Mount) => &[P::MountUse],
             (Self::FullManage, ObjectKind::Mount) => &[P::MountManage],
-            (Self::FullView, ObjectKind::Pool) => &[P::PoolView],
-            (Self::FullInteract, ObjectKind::Pool) => &[P::PoolUse],
-            (Self::FullManage, ObjectKind::Pool) => &[P::PoolManage],
             (Self::FullView, ObjectKind::Skill) => &[P::SkillView],
             (Self::FullInteract, ObjectKind::Skill) => &[P::SkillUse],
             (Self::FullManage, ObjectKind::Skill) => &[P::SkillManage],
@@ -1746,15 +1721,15 @@ pub struct ResourceLimits {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostUse {
-    /// How many environment or provider registrations created through this entry may
-    /// retain a place on the host at one time; left out, as many as the host has room for.
+    /// How many environments created through this entry may exist on the
+    /// host at one time; left out, as many as the host has room for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_environments: Option<u32>,
     /// The host's storages their volumes may be created on; left out, all of
     /// them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storages: Option<Vec<String>>,
-    /// The most one environment or provider unit created through this entry may be given on
+    /// The most one environment created through this entry may be given on
     /// this host, whatever its template allows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources_max: Option<ResourceLimits>,
@@ -1793,8 +1768,6 @@ pub enum Options {
     None,
     /// Of the use of a provider.
     ProviderUse(ProviderUse),
-    /// One complete typed entry of a pool.
-    PoolUse(Box<crate::pools::PoolUse>),
     /// Of the use of a host.
     HostUse(HostUse),
     /// Of the use of a template.
@@ -1816,40 +1789,6 @@ impl Options {
             Json::Object(members) => members,
             _ => return Err(vec![fault("", "must be an object")]),
         };
-        if permission == Permission::PoolUse {
-            let mut value = crate::pools::PoolUse::default();
-            let mut faults = Vec::new();
-            for (name, content) in members {
-                let permission = match name.as_str() {
-                    "provider" => Permission::ProviderUse,
-                    "host" => Permission::HostUse,
-                    "template" => Permission::TemplateUse,
-                    _ => {
-                        faults.push(fault(name, "is no option of this permission"));
-                        continue;
-                    }
-                };
-                match Self::parse(permission, content) {
-                    Ok(Self::ProviderUse(options)) => value.provider = options,
-                    Ok(Self::HostUse(options)) => value.host = options,
-                    Ok(Self::TemplateUse(options)) => value.template = options,
-                    Ok(_) => faults.push(fault(name, "has no typed resource allowance")),
-                    Err(inner) => faults.extend(inner.into_iter().map(|mut error| {
-                        error.path = if error.path.is_empty() {
-                            name.clone()
-                        } else {
-                            format!("{name}.{}", error.path)
-                        };
-                        error
-                    })),
-                }
-            }
-            return if faults.is_empty() {
-                Ok(Self::PoolUse(Box::new(value)))
-            } else {
-                Err(faults)
-            };
-        }
         let mut reader = Reader {
             members,
             faults: Vec::new(),
@@ -1897,7 +1836,6 @@ impl Options {
         let written = match self {
             Self::None => return Json::Object(serde_json::Map::new()),
             Self::ProviderUse(options) => serde_json::to_value(options),
-            Self::PoolUse(options) => serde_json::to_value(options),
             Self::HostUse(options) => serde_json::to_value(options),
             Self::TemplateUse(options) => serde_json::to_value(options),
             Self::Files(options) => serde_json::to_value(options),
@@ -3422,7 +3360,6 @@ mod tests {
         assert_eq!(options.r#where, None);
         assert!(options.allows_where(&Whereabouts::default()));
         assert!(options.allows_where(&Whereabouts {
-            pools: Vec::new(),
             environment: Some(new_id()),
             host: Some(new_id()),
             machine: Some(new_id()),
@@ -3463,7 +3400,6 @@ mod tests {
     fn where_names_an_environment_a_host_covering_its_environments_and_narrows_only() {
         let (environment, host, machine) = (new_id(), new_id(), new_id());
         let on_host = Whereabouts {
-            pools: Vec::new(),
             environment: Some(new_id()),
             host: Some(host),
             machine: Some(machine),
@@ -3484,7 +3420,6 @@ mod tests {
             "an environment made on the host afterwards is covered"
         );
         assert!(!covering.allows_where(&Whereabouts {
-            pools: Vec::new(),
             environment: Some(new_id()),
             host: Some(new_id()),
             machine: Some(new_id()),
@@ -3748,33 +3683,6 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<Catalogue>(written).unwrap(),
             catalogue
-        );
-    }
-}
-
-#[cfg(test)]
-mod pool_option_tests {
-    use super::*;
-    use serde_json::json;
-    #[test]
-    fn a_pool_use_entry_retains_complete_provider_and_host_limits() {
-        let parsed = Options::parse(
-            Permission::PoolUse,
-            &json!({"provider":{"purposes":["ask"],"models":["small"],"efforts":["low"]},"host":{"max_environments":2}}),
-        );
-        let Ok(Options::PoolUse(options)) = parsed else {
-            panic!("the typed pool entry was refused")
-        };
-        assert!(options.provider.allows_purpose(ProviderUsePurpose::Ask));
-        assert!(!options.provider.allows_purpose(ProviderUsePurpose::Work));
-        assert_eq!(options.provider.models, Some(vec!["small".into()]));
-        assert_eq!(options.host.max_environments, Some(2));
-        assert!(
-            Options::parse(
-                Permission::PoolUse,
-                &json!({"provider":{"future_authority":true}})
-            )
-            .is_err()
         );
     }
 }

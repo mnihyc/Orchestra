@@ -3,21 +3,15 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { i18n } from '@/i18n';
 
 import { ContextChoice } from '@/features/composer/ContextChoice';
 import { type ContextState, type SpeedOrAccess, statesOf } from '@/features/composer/modelState';
 import { AccessChoice, SpeedChoice } from '@/features/composer/SpeedAndAccess';
 import { GroupsField, GroupStrip } from '@/features/resources/providers/Groups';
-import type { ModelParameters, ProviderModel, ProviderRef, ThreadParameters, PoolCreateBody, PoolReceipt } from '@/generated/api-types';
+import type { ModelParameters, ProviderModel, ProviderRef, ThreadParameters } from '@/generated/api-types';
 
 import { show } from './support';
 import { MODEL_ESTIMATE } from '../doubles/fixtures';
-
-const poolCalls = vi.hoisted(() => ({ create: vi.fn<(body: PoolCreateBody, key: string) => Promise<PoolReceipt>>(), update: vi.fn() }));
-vi.mock('@/api/pools', () => ({ createPool: poolCalls.create, updatePool: poolCalls.update, poolsKey: ['pools'], readPoolAfterWrite: vi.fn(() => Promise.resolve()) }));
-vi.mock('@/features/resources/HomePicker', () => ({ HomePicker: ({ value, onChange }: { value: string; onChange: (value: string) => void }) =>
-  <input aria-label="Pool home" value={value} onChange={(event) => onChange(event.target.value)} /> }));
 
 const PROVIDER = { address: 'acme.ada', harness_kind: 'codex', id: 'p1', kind: 'subscription', name: 'Team Pro', placement: 'managed', status: 'ready' } as ProviderRef;
 
@@ -125,7 +119,7 @@ describe('the speed of a thread', () => {
     expect(screen.getByText(/as this model starts/)).toBeInTheDocument();
     // Not shown beside the options: the words are their hidden accessible description, which hover or focus shows.
     screen.queryAllByText('Fast: quicker answers, counted at twice the rate here').forEach((node) => expect(node).not.toBeVisible());
-    expect(screen.queryByText('Takes effect from the next turn.')).not.toBeInTheDocument();
+    expect(screen.getByText('Takes effect from the next turn.')).toBeInTheDocument();
     const fast = screen.getByRole('radio', { name: 'Fast' });
     expect(fast).toHaveAccessibleDescription('Fast: quicker answers, counted at twice the rate here');
     await user.hover(fast);
@@ -179,7 +173,7 @@ describe('the context of a thread', () => {
     expect(screen.getByRole('radio', { name: '272K' })).toBeInTheDocument();
     expect(screen.getByText(/as this model starts/)).toBeInTheDocument();
     expect(screen.getByText('Shortened before it reaches that size.')).toBeInTheDocument();
-    expect(screen.queryByText('Takes effect in a new session.')).not.toBeInTheDocument();
+    expect(screen.getByText('Takes effect in a new session.')).toBeInTheDocument();
   });
 
   it('names higher-rate sizes compactly and explains their cost in the option tooltip', async () => {
@@ -232,29 +226,4 @@ describe('the context of a thread', () => {
     expect(screen.queryByLabelText('Another size, in tokens')).not.toBeInTheDocument();
     expect(screen.getByText('Web decides this for its threads, so it cannot be changed here.')).toBeInTheDocument();
   });
-});
-
-
-it('makes a live model-group pool only after its policy and enabled state are chosen', async () => {
-  poolCalls.create.mockReset();
-  poolCalls.create.mockResolvedValue({ projection: 'receipt', id: 'pool-1', revision: 1 });
-  show(<GroupStrip provider={PROVIDER} models={[model('a', ['small'])]} manage />);
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: i18n.t('pools.makeFrom', { name: 'small' }) }));
-  const dialog = screen.getByRole('dialog', { name: i18n.t('pools.new') });
-  expect(poolCalls.create).not.toHaveBeenCalled();
-  const name = within(dialog).getByRole('textbox', { name: i18n.t('pools.name') });
-  await user.clear(name); await user.type(name, 'Cheap models');
-  await user.type(within(dialog).getByRole('textbox', { name: 'Pool home' }), 'home-root');
-  await user.click(within(dialog).getByRole('combobox', { name: i18n.t('pools.policy.label') }));
-  await user.click(screen.getByRole('option', { name: i18n.t('pools.policy.ordered') }));
-  const enabled = within(dialog).getByRole('checkbox', { name: i18n.t('pools.enabled') });
-  expect(enabled).not.toBeChecked(); await user.click(enabled);
-  await user.click(within(dialog).getByRole('button', { name: i18n.t('pools.create') }));
-  expect(poolCalls.create).toHaveBeenCalledOnce();
-  const sent = poolCalls.create.mock.calls[0]?.[0];
-  expect(sent?.home_id).toBe('home-root');
-  expect(sent?.name).toBe('Cheap models');
-  expect(sent?.definition).toMatchObject({ kind: 'model', enabled: true, policy: { type: 'ordered' } });
-  expect(sent?.definition.members[0]?.rule).toEqual({ type: 'provider_models', provider_id: PROVIDER.id, group: 'small' });
 });

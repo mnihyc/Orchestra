@@ -55,7 +55,6 @@ pub mod journal;
 pub mod machine;
 pub mod outward;
 pub mod ports;
-pub mod program_work;
 pub mod reconnect;
 pub mod session;
 pub mod spool;
@@ -65,5 +64,3 @@ pub mod test_observers;
 pub mod tunnels;
 pub mod upstream;
 pub mod websocket;
-
-pub mod native_fences;

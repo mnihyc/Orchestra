@@ -14,12 +14,7 @@ summary: Orch 显示的每个错误的含义，以及下一步该做什么。
 
 | 参考标识 | 含义 |
 | --- | --- |
-| `error:clone_stalled` | 仓库传输超过空闲时限仍无进展。会话显示远端名称并提供重试。 |
 | `error:turn_lost` | Orch 无法重新连接到已受理的轮次。结束时间为 Orch 确认失联的时间，程序最终结果未知。请先检查工作，再选择重试或继续。 |
-| `error:public_address.busy` | 另一个公共地址更改仍在准备，当前地址继续生效。 |
-| `error:public_address.unverified` | 无法验证此浏览器来源地址，当前地址继续生效。 |
-| `error:public_address.mismatch` | 此浏览器来源地址未能证明其提供的是此安装。 |
-| `error:public_address.frontend_not_ready` | 前端尚未载入准备好的证书，当前地址继续生效。 |
 | `error:request.too_early` | HTTP 425：写入或会改变状态的登录跳转在 TLS 提前数据阶段到达，执行前即被拒绝，没有产生更改。安全握手完成后可重试；安全读取仍然可用。 |
 | `error:request.invalid` | 请求中有内容不符合要求。请检查填写的内容后重试。 |
 | `error:request.value_refused` | 请求中有一个值无法保存。请检查填写的内容后重试。 |

@@ -146,26 +146,3 @@ it.each(['en', 'zh-CN'] as const)('names the exact local program policy and its 
       .toBe(i18n.getFixedT(locale)('ui.error.harnessBuildPolicy', { key }));
   }
 });
-
-it.each(['en', 'zh-CN'] as const)('explains why a thread cannot use an embedding-only model in %s', async (locale) => {
-  await setLocale(locale);
-  const t = i18n.getFixedT(locale);
-  for (const [code, status] of [['model.not_allowed', 409], ['authz.denied', 403]] as const) {
-    const error = new ApiError({
-      type: `orch:error:${code}`, code, status,
-      title: 'Model unavailable', detail: diagnostic, request_id: 'controlled', reason: 'generation_unsupported',
-    }, null);
-    expect(errorText(error, t, { locale }).message).toBe(t('errors.ask.generation_unsupported'));
-  }
-});
-
-it.each([
-  ['en', 'Pool access changed. The task stopped.'],
-  ['zh-CN', '资源池访问权限已变化，任务已停止。'],
-] as const)('explains a stopped pool task without private resource or giver names in %s', async (locale, expected) => {
-  await setLocale(locale);
-  const result = errorText({ code: 'pool_access_changed', message: 'Private pool and lender diagnostics', retryable: false }, i18n.getFixedT(locale), { locale });
-  expect(result.message).toBe(expected);
-  expect(result.message).not.toContain('Private');
-  expect(result.retryable).toBe(false);
-});

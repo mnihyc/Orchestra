@@ -45,10 +45,10 @@ impl AccountFacts {
         if let Some(facts) = crate::read_facts::account(conn, user, native_reach, now) {
             return Ok(facts);
         }
-        let facts = access::account_memberships(conn, user)
+        let facts = access::principal(conn, user)
             .await?
             .ok_or(Error::NoSuchUser(user))?;
-        let memberships = Memberships::from_rows(facts.memberships.0);
+        let memberships = Memberships::load(conn, user).await?;
         let sets =
             kept::holder_sets(conn, user, now, facts.is_system_admin && native_reach).await?;
         let member_of = memberships.member_of();
@@ -85,9 +85,6 @@ pub(crate) trait FrameSubject: Clone + Send + Sync {
     fn permits(&self, permission: Permission) -> bool;
     fn reaches(&self, path: Option<&[Id]>) -> bool;
     fn subtree(&self) -> Option<Id>;
-    fn system_defaults(&self) -> bool {
-        false
-    }
     fn ordinary<'a>(
         &'a self,
         conn: &'a mut Conn,
@@ -121,9 +118,6 @@ pub(crate) trait FrameSubject: Clone + Send + Sync {
 }
 
 impl FrameSubject for Principal {
-    fn system_defaults(&self) -> bool {
-        crate::system_administration::system_defaults(self)
-    }
     fn user(&self) -> Id {
         Principal::user(self)
     }

@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type * as Threads from '@/api/threads';
 import type * as Source from '@/api/source';
-import type * as ImmediateFork from '@/features/thread/ImmediateFork';
 import { captureThreadRead } from '@/api/threadRead';
 import { NOT_PICKING, TimelineContextValue, type TimelineContext } from '@/features/timeline/context';
 import { AgentMessage } from '@/features/timeline/items/AgentMessage';
@@ -21,10 +20,7 @@ import { show } from './support';
 
 const wire = vi.hoisted(() => ({ copy: vi.fn(), fork: vi.fn(), reveal: vi.fn(), retry: vi.fn<typeof Threads.retryTurn>(), send: vi.fn<typeof Threads.sendInput>(), checkpoint: vi.fn<(id: string) => Promise<Snapshot>>() }));
 vi.mock('@/ui/clipboard', async (original) => ({ ...await original<object>(), copyText: wire.copy }));
-vi.mock('@/features/thread/ImmediateFork', async (original) => ({
-  ...await original<typeof ImmediateFork>(),
-  useImmediateFork: () => ({ pending: false, start: wire.fork, confirmation: null }),
-}));
+vi.mock('@/features/thread/ImmediateFork', () => ({ useImmediateFork: () => ({ pending: false, start: wire.fork, confirmation: null }) }));
 vi.mock('@/features/workbench/openView', async (original) => ({ ...await original<object>(), revealView: wire.reveal }));
 vi.mock('@/api/threads', async (original) => ({ ...await original<typeof Threads>(), retryTurn: wire.retry, sendInput: wire.send }));
 vi.mock('@/api/source', async (original) => ({ ...await original<typeof Source>(), snapshotQuery: (id: string) => ({ queryKey: ['checkpoint', id], queryFn: () => wire.checkpoint(id) }) }));

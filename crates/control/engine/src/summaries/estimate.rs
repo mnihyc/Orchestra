@@ -43,7 +43,6 @@ pub(crate) async fn handoff_estimate(
     else {
         return Ok(none);
     };
-    let offering = config.offering().map_err(EngineError::unreadable)?;
     // The output a request asks for is whatever the function that builds the request says: the visible answer's
     // allowance and, for a model that reasons, the room it is left for its reasoning.
     let reasoning = orch_summarizer_model::Reasoning {
@@ -61,8 +60,8 @@ pub(crate) async fn handoff_estimate(
     let budget = input_budget(
         conn,
         thread,
-        offering.provider,
-        &offering.offering,
+        config.provider_id,
+        &config.model_name,
         output_tokens,
     )
     .await?;
@@ -72,7 +71,7 @@ pub(crate) async fn handoff_estimate(
     let bytes = wanted.min(i64::try_from(budget.bytes).unwrap_or(i64::MAX));
     let input_tokens =
         (bytes / crate::fork_history::CARRY_BYTES_PER_TOKEN + FRAME_TOKENS).min(budget.tokens);
-    let own = crate::caps::own_rate(conn, offering.provider, &offering.offering).await?;
+    let own = crate::caps::own_rate(conn, config.provider_id, &config.model_name).await?;
     let book = crate::rates::RateBook::load(conn, thread).await?;
     let tokens = orch_db::usage::ledger::Tokens {
         input: input_tokens,
@@ -86,7 +85,7 @@ pub(crate) async fn handoff_estimate(
         .price(
             conn,
             own.as_ref(),
-            &offering.offering,
+            &config.model_name,
             &tokens,
             Some(input_tokens),
             None,

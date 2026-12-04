@@ -149,16 +149,18 @@ pub async fn live(conn: &mut Conn, thread: Id) -> Result<Option<GoalRow>, DbErro
 
 /// The goal a thread shows: the one under way, else the latest ended goal unless it was cleared.
 pub async fn current(conn: &mut Conn, thread: Id) -> Result<Option<GoalRow>, DbError> {
-    if super::read_facts::with_opening(conn, |facts| {
-        facts
-            .details
-            .as_ref()
-            .is_some_and(|row| row.node_id == thread && !row.has_goals)
-    }) == Some(true)
-    {
-        return Ok(None);
+    if let Some(goal) = live(conn, thread).await? {
+        return Ok(Some(goal));
     }
-    Ok(current_of(conn, &[thread]).await?.pop())
+    let sql = format!(
+        "{GOAL_SELECT} WHERE thread_id = $1 AND status IN ('met','stopped','cleared')
+          ORDER BY set_at DESC, id DESC LIMIT 1"
+    );
+    let goal: Option<GoalRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(thread)
+        .fetch_optional(conn)
+        .await?;
+    Ok(goal.filter(|goal| goal.status != status::CLEARED))
 }
 
 /// The goals of the threads `threads`, as each thread shows them, in one read. Each requested thread probes its live

@@ -72,7 +72,6 @@ async fn command(world: &World, machine: Id, state: &str) -> Id {
         &mut conn,
         &NewCommand {
             content_transit: false,
-            native_target: None,
             id,
             machine_id: machine,
             kind: "machine.probe",

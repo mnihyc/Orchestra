@@ -9,54 +9,36 @@ use crate::operations::{FacetSpec as Facet, OperationSpec as Op, TargetResolver 
 use crate::routes::Access::Rule;
 use orch_access_contract::key_scope::{KeyAction, KeyIdentityKind, KeyTargetKind};
 use orch_access_contract::permissions::ObjectKind;
-use orch_provider_contract::capabilities::{BackendRef, OfferingRef};
 use orch_types::{Id, Json, Seq, Time};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The existing credential-keeper dialogue command.
-pub const API_ROUTE: &str = "provider.generate";
-/// A tool-free program returning the same dialogue answers and read requests.
-pub const PROGRAM_ROUTE: &str = "ask.delegation";
-
-/// An exact Ask policy entry. Route, offering and placement participate in its identity.
+/// A selected API model; subscription-only providers cannot serve Ask.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AskModelIdentity {
-    pub backend: BackendRef,
+    pub provider_id: Id,
+    pub model: String,
 }
 
 /// A conversation's model identity and its optional current parameter choices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AskModel {
-    /// Exact backend accepted by the organization, including its offering and placement.
-    pub backend: BackendRef,
+    /// The provider whose runtime keeps its credential.
+    pub provider_id: Id,
+    /// The enabled routing name.
+    pub model: String,
     /// Choices within the provider's effective constraints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<Json>,
 }
 
-impl AskModelIdentity {
-    /// A model served by the credential keeper's dialogue interface.
-    pub fn api(provider: Id, model: String) -> Self {
-        Self {
-            backend: BackendRef {
-                route: API_ROUTE.into(),
-                offering: Some(OfferingRef {
-                    provider,
-                    offering: model,
-                }),
-                ..Default::default()
-            },
-        }
-    }
-}
-
 impl From<AskModelIdentity> for AskModel {
     fn from(identity: AskModelIdentity) -> Self {
         Self {
-            backend: identity.backend,
+            provider_id: identity.provider_id,
+            model: identity.model,
             params: None,
         }
     }
@@ -626,13 +608,9 @@ mod tests {
         let clear: AskMessageBody = serde_json::from_value(clear).unwrap();
         assert_eq!(clear.model, Some(None));
         let mut choice = body;
-        let account = Id::from_u128(1);
-        choice["model"] = serde_json::json!({
-            "backend": {"route":"provider.generate","offering":{"provider":account,"offering":"selected"}}
-        });
+        choice["model"] = serde_json::json!({"provider_id":Id::nil(),"model":"selected"});
         let choice: AskMessageBody = serde_json::from_value(choice).unwrap();
-        let selected = AskModelIdentity::api(account, "selected".into());
-        assert_eq!(choice.model, Some(Some(selected.into())));
+        assert_eq!(choice.model.unwrap().unwrap().model, "selected");
         assert!(serde_json::to_value(kept).unwrap().get("model").is_none());
         assert!(serde_json::to_value(clear).unwrap()["model"].is_null());
     }

@@ -706,7 +706,6 @@ async fn covered_running(
             .collect(),
     )
     .await?;
-    let mut reservations = HashSet::new();
     Ok(turns
         .into_iter()
         .filter(|turn| {
@@ -717,7 +716,6 @@ async fn covered_running(
                     groups_in(&groups, turn.provider_id, &turn.model),
                 )
                 && covers_tier(cap, tier_of_running(turn).as_deref())
-                && (!is_running(cap) || reservations.insert(turn.reservation))
         })
         .collect())
 }
@@ -1254,7 +1252,6 @@ impl Engine {
         let mut governed = ask.clone();
         if let Some(work) = &work {
             governed.thread = work.node;
-            governed.person = work.person;
             governed.path = threads::node_path(unit.conn, work.node).await?;
         }
         let ask = &governed;
@@ -1279,11 +1276,7 @@ impl Engine {
         rows::lock_for_counting(&mut *unit.conn, &running).await?;
         let mut standings: Vec<Standing> = Vec::new();
         for each in &limited {
-            let mut status = standing(&mut *unit.conn, &each.cap, ask.person, now).await?;
-            if let Some(turn) = work.as_ref().and_then(|work| work.ask_turn) {
-                allow_existing_reservation(unit.conn, &mut status, ask.person, turn, now).await?;
-            }
-            standings.push(status);
+            standings.push(standing(&mut *unit.conn, &each.cap, ask.person, now).await?);
         }
         self.note_standings(unit, &standings).await?;
 
@@ -1735,8 +1728,17 @@ async fn own_room_with(
         }
         let person = person_for(&each.cap, work.person);
         let mut status = standing(conn, &each.cap, person, now).await?;
-        if let OwnRoom::Turn(Some(current)) = reservation {
-            allow_existing_reservation(conn, &mut status, person, current, now).await?;
+        if is_running(&each.cap)
+            && let OwnRoom::Turn(Some(current)) = reservation
+        {
+            let active = rows::running(conn, &each.cap, person, now).await?;
+            if covered_running(conn, &each.cap, active)
+                .await?
+                .iter()
+                .any(|turn| turn.turn_id == current)
+            {
+                status.used = status.used.floor_sub(Micros::whole(1));
+            }
         }
         let may_finish = matches!(reservation, OwnRoom::Turn(Some(_)))
             && !is_running(&each.cap)
@@ -1745,26 +1747,6 @@ async fn own_room_with(
         standings.push(status);
     }
     Ok((has_room, standings))
-}
-
-async fn allow_existing_reservation(
-    conn: &mut Conn,
-    status: &mut Standing,
-    person: Option<Id>,
-    current: Id,
-    now: DateTime<Utc>,
-) -> Result<(), EngineError> {
-    if is_running(&status.cap) {
-        let active = rows::running(conn, &status.cap, person_for(&status.cap, person), now).await?;
-        if covered_running(conn, &status.cap, active)
-            .await?
-            .iter()
-            .any(|turn| turn.reservation == current)
-        {
-            status.used = status.used.floor_sub(Micros::whole(1));
-        }
-    }
-    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -2110,15 +2092,10 @@ async fn ask_of_turn(
                 path: threads::node_path(conn, root).await?,
                 provider: binding.provider_id,
                 model: turn.model.clone(),
-                tier: match &binding.transport {
-                    orch_db::queries::ask::DialogueTransport::Api { protocol, .. } => {
-                        orch_model_contract::parameters::requested_tier_for_caps(
-                            protocol,
-                            &turn.params,
-                        )
-                    }
-                    orch_db::queries::ask::DialogueTransport::Program(_) => None,
-                },
+                tier: orch_model_contract::parameters::requested_tier_for_caps(
+                    &binding.protocol,
+                    &turn.params,
+                ),
                 harness_kind: None,
                 person,
                 metering: None,
@@ -2143,7 +2120,6 @@ async fn ask_of_turn(
     let harness_kind = agent.map(|agent| agent.harness_kind);
     let work = orch_db::queries::capability_work::for_turn(conn, turn.id).await?;
     let place = work.as_ref().map_or(turn.thread_id, |work| work.node);
-    let person = work.as_ref().map_or(person, |work| work.person);
     let path = threads::node_path(conn, place).await?;
     Ok(Some((
         Ask {
@@ -2216,55 +2192,17 @@ impl Engine {
 
     async fn look_at_caps(&self, unit: &mut Unit<'_>, thread: Id) -> Result<(), EngineError> {
         let now = unit.now();
-        let remaining = {
+        {
             let mut checked = lock(&self.inner.cap_checks);
             let wait = Duration::from_std(self.inner.config.cap_check)
                 .unwrap_or_else(|_| Duration::zero());
             forget_stale_checks(&mut checked, now, wait);
-            if let Some(last) = checked.get(&thread) {
-                Some(*last + wait - now)
-            } else {
-                checked.insert(thread, now);
-                None
+            if checked.contains_key(&thread) {
+                return Ok(());
             }
-        };
-        match remaining {
-            None => self.look_at_caps_now(unit, thread).await,
-            Some(remaining) => {
-                self.look_at_caps_later(thread, remaining);
-                Ok(())
-            }
+            checked.insert(thread, now);
         }
-    }
-
-    /// A report that comes while the window of a look is open is not looked at then, but it is looked at when the
-    /// window ends, once for however many reports came: a turn that reports and then runs on without a report must
-    /// still be stopped at its cap, and the next report may be minutes away.
-    fn look_at_caps_later(&self, thread: Id, remaining: Duration) {
-        if !lock(&self.inner.cap_looks_due).insert(thread) {
-            return;
-        }
-        let engine = self.clone();
-        tokio::spawn(async move {
-            let wait =
-                remaining.to_std().unwrap_or_default() + engine.inner.config.post_commit_grace;
-            tokio::time::sleep(wait).await;
-            if let Err(error) = engine.look_at_caps_in_a_turn_of_its_own(thread).await {
-                tracing::warn!(%error, %thread, "the caps of a thread could not be looked at when their window ended");
-            }
-            lock(&engine.inner.cap_looks_due).remove(&thread);
-        });
-    }
-
-    /// The look at the caps of a thread's running turn, in a transaction of its own, which restarts the window.
-    async fn look_at_caps_in_a_turn_of_its_own(&self, thread: Id) -> Result<(), EngineError> {
-        let mut tx = self.inner.db.begin().await?;
-        let mut unit = Unit::new(&mut tx, self.inner.clock.now());
-        lock(&self.inner.cap_checks).insert(thread, unit.now());
-        self.look_at_caps_now(&mut unit, thread).await?;
-        let finished = unit.finish().await?;
-        self.commit(tx, finished).await?;
-        Ok(())
+        self.look_at_caps_now(unit, thread).await
     }
 
     /// Forgets when a thread's caps were last looked at, once its turn ended: the next turn's are looked at
@@ -2336,9 +2274,8 @@ impl Engine {
     }
 
     /// Ends every running turn a cap that is reached covers (for a cap counted per person, the person's),
-    /// except those it was let past.
-    ///
-    /// It says what it found: the cap gone or off, with room, or without room (and its turns stopped).
+    /// except those it was let past, and says what it found: the cap gone or off, with room, or without room
+    /// (and its turns stopped).
     async fn stop_covered_if_reached(
         &self,
         cap: Id,
@@ -2448,6 +2385,12 @@ impl Engine {
 // ---------------------------------------------------------------- waiting threads
 
 impl Engine {
+    /// The threads that wait for room in a cap, the one with the oldest input first.
+    pub(crate) async fn threads_waiting_for_room(&self) -> Result<Vec<Id>, EngineError> {
+        let mut conn = self.inner.db.acquire().await?;
+        Ok(rows::blocked_for_room(&mut conn, self.inner.config.sweep_batch).await?)
+    }
+
     /// Looks at the threads that wait for room in a cap, one after the other, the one whose oldest input is
     /// oldest first, so that a cap behaves as a queue: when room is made, the first of those it fits starts.
     /// A pass under way is not started again.
@@ -2467,42 +2410,28 @@ impl Engine {
     }
 
     async fn release_in_order(&self) -> Result<usize, EngineError> {
-        let mut after = None;
-        let batch = self.inner.config.sweep_batch;
+        let waiting = self.threads_waiting_for_room().await?;
         let mut started = 0;
         // The caps that a thread of this pass was found to wait for. Room may be made while the pass is
         // under way, and a thread behind one of those caps must not overtake the thread in front of it: it
         // is left for the next pass, which begins with the thread that has waited longest.
         let mut full: HashSet<Id> = HashSet::new();
-        loop {
-            let waiting = {
-                let mut conn = self.db().acquire().await?;
-                rows::blocked_for_room_page(&mut conn, after.as_ref(), batch).await?
-            };
-            let last_page =
-                waiting.is_empty() || i64::try_from(waiting.len()).unwrap_or(i64::MAX) < batch;
-            for waiter in waiting {
-                let thread = waiter.thread;
-                after = Some(waiter);
-                if self.is_stopped() {
-                    return Ok(started);
-                }
-                if !full.is_empty() && self.is_behind(thread, &full).await? {
-                    continue;
-                }
-                lock(&self.inner.cap_waits).remove(&thread);
-                match self.preflight(thread).await? {
-                    crate::preflight::Outcome::Started(_) => started += 1,
-                    crate::preflight::Outcome::Blocked(_) => {
-                        if let Some(cap) = lock(&self.inner.cap_waits).remove(&thread) {
-                            full.insert(cap);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if last_page {
+        for thread in waiting {
+            if self.is_stopped() {
                 break;
+            }
+            if !full.is_empty() && self.is_behind(thread, &full).await? {
+                continue;
+            }
+            lock(&self.inner.cap_waits).remove(&thread);
+            match self.preflight(thread).await? {
+                crate::preflight::Outcome::Started(_) => started += 1,
+                crate::preflight::Outcome::Blocked(_) => {
+                    if let Some(cap) = lock(&self.inner.cap_waits).remove(&thread) {
+                        full.insert(cap);
+                    }
+                }
+                _ => {}
             }
         }
         Ok(started)
@@ -2564,15 +2493,17 @@ impl Engine {
     /// Says that room may have been made in a cap: a turn ended, a cap was raised or removed, a period turned.
     /// The supervisor looks at the threads that wait.
     pub fn room_may_have_been_made(&self) {
-        let _ = lock(&self.inner.room_made).get_or_insert_with(tokio::time::Instant::now);
+        *lock(&self.inner.room_made) = Some(self.inner.clock.now());
         self.inner.signal.notify_one();
     }
 
     /// Whether room was said to have been made a moment ago and has not been looked at yet.
     pub(crate) fn take_room_made(&self) -> bool {
         let mut made = lock(&self.inner.room_made);
+        let wait = Duration::from_std(self.inner.config.post_commit_grace)
+            .unwrap_or_else(|_| Duration::zero());
         match *made {
-            Some(at) if at.elapsed() >= self.inner.config.post_commit_grace => {
+            Some(at) if self.inner.clock.now() - at >= wait => {
                 *made = None;
                 true
             }

@@ -320,14 +320,6 @@ const CASES: &[Case] = &[
         ),
     },
     Case {
-        name: "an input waits until its model can generate replies again",
-        reason: "model_not_allowed",
-        cause: Cause::Sql(
-            r#"UPDATE provider_models SET parameters = parameters || '{"purposes":["embedding"]}'::jsonb"#,
-            r#"UPDATE provider_models SET parameters = parameters || '{"purposes":["generation"]}'::jsonb"#,
-        ),
-    },
-    Case {
         name: "the model does not list the effort",
         reason: "model_not_allowed",
         cause: Cause::UnlistedEffort,

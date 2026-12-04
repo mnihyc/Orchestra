@@ -203,7 +203,7 @@ function HarnessCard({ approval, live, onSettled }: { approval: HarnessApproval;
           onProceed={() => decision.decide(planDecision(true), t('plan.proceed'))}
           onKeepPlanning={(words) => decision.decide(planDecision(false, words), t('plan.keepPlanning'))} />
       ) : (
-        <OptionButtons target={request.request_kind === 'command' ? request.detail.command : approval.title} options={request.options} disabled={!may || busy} reason={reason} pressed={decision.pressed} onChoose={(option, note) => decision.decide(decisionOfOption(option, note), option.label)} />
+        <OptionButtons target={request.request_kind === 'command' ? request.detail.command : approval.title} options={request.options} disabled={!may || busy} reason={reason} pressed={decision.pressed} onChoose={(option) => decision.decide(decisionOfOption(option), option.label)} />
       )}
       {!approval.can_decide && <p className="text-sm text-text-muted">{t('approvals.cannotAnswer')}</p>}
       {approval.can_decide && !live && <p className="text-sm text-text-muted">{t('approvals.waitForLine')}</p>}

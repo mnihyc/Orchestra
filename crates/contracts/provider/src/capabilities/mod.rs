@@ -12,8 +12,7 @@ mod resolve;
 
 pub use catalogue::{catalogue, protocol_interfaces};
 pub use execute::{
-    CallSource, CapabilityCall, CapabilityError, CapabilityExecutor, CapabilityItem,
-    CapabilityResult, Executors,
+    CallSource, CapabilityCall, CapabilityExecutor, CapabilityItem, CapabilityResult, Executors,
 };
 pub use model::*;
 pub use projection::{

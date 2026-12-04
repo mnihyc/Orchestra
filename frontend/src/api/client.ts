@@ -15,13 +15,12 @@
 import createClient, { type Client } from 'openapi-fetch';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
-import type { AuthResult, DatabaseWait, ErrorCode, MissingAccess, NodeRef, paths, Problem, SignInProof, UploadSessionPutReply } from '@/generated/api-types';
+import type { AuthResult, DatabaseWait, ErrorCode, MissingAccess, NodeRef, paths, Problem, SignInProof } from '@/generated/api-types';
 import { NetworkError, sendUntilSilent, sendFilePiece } from '@/lib/requests';
 import { openingId } from '@/lib/opening';
 import { apiErrorSentence, fieldErrorSentence } from '@/i18n/errors';
 import { createServerClock, serverClock, type ServerClock } from '@/lib/serverClock';
 import { pageHtmlReads, type HtmlReads } from '@/api/htmlReads';
-import { askedRead } from '@/api/openingPlan';
 
 /** Where every request of the API lives. */
 export const BASE_PATH = '/api/v1';
@@ -29,8 +28,6 @@ export const BASE_PATH = '/api/v1';
 const CSRF_HEADER = 'X-Orch-Csrf';
 const REQUEST_ID_HEADER = 'X-Request-Id';
 const IDEMPOTENCY_HEADER = 'Idempotency-Key';
-/** The page's own mark of a write whose caller goes on with its answer, before the views the act reads again: never sent. */
-const ANSWER_FIRST_HEADER = 'X-Orch-Answer-First';
 
 /** Cookie-only discovery, renewal and sign-out keep the same CSRF transport. */
 const COOKIE_REQUESTS = [`${BASE_PATH}/auth/session`, `${BASE_PATH}/auth/refresh`, `${BASE_PATH}/auth/logout`];
@@ -249,11 +246,9 @@ export async function done(answer: Promise<Answer>): Promise<void> {
   if (!response.ok) throw toError(error, response);
 }
 
-/** The header that makes a creating request safe to repeat: `key` is made once, when the person acts.
- * `answerFirst`: a dialog closes on the answer and shows what was made at once; what else the act changed (the lists it
- * reads again, which can take seconds on a busy server) follows it instead of holding the dialog open. */
-export function repeatable(key: string, { answerFirst = false }: { answerFirst?: boolean } = {}): { headers: Record<string, string> } {
-  return { headers: { [IDEMPOTENCY_HEADER]: key, ...(answerFirst ? { [ANSWER_FIRST_HEADER]: '1' } : {}) } };
+/** The header that makes a creating request safe to repeat: `key` is made once, when the person acts. */
+export function repeatable(key: string): { headers: Record<string, string> } {
+  return { headers: { [IDEMPOTENCY_HEADER]: key } };
 }
 
 // ---------------------------------------------------------------- the session
@@ -345,15 +340,11 @@ export interface ApiClientOptions {
   clock?: ServerClock;
   /** Initial replies belonging only to this document; independent clients keep their own transports. */
   startupReads?: HtmlReads;
-  /** Hears every read asked, as its path and query below the base, so that the document's opening can be kept. */
-  askedRead?: (read: string) => void;
 }
 
 export interface ApiClient {
   /** The typed requests of the API. Wrap a call in `ok` or `done`. */
   api: Client<paths>;
-  /** Reports when the browser has sent the body; the returned receipt confirms storage. */
-  putFilePiece: (id: string, offset: number, bytes: Blob, signal: AbortSignal, sent?: (started: number) => void) => Promise<UploadSessionPutReply>;
   /** Who is signed in. Read it with `useStore`, or `getState()` outside a component. */
   session: StoreApi<SessionState>;
   /** The access token, for the socket's first frame. Nothing may store it. */
@@ -385,10 +376,10 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   const baseUrl = options.baseUrl ?? `${origin}${BASE_PATH}`;
   const basePath = new URL(baseUrl, origin || 'http://localhost').pathname;
   const cookieRequests = COOKIE_REQUESTS.map((path) => path.replace(BASE_PATH, basePath));
-  const send = options.fetch ?? ((request: Request, moved?: () => void, sent?: (started: number) => void) =>
+  const send = options.fetch ?? ((request: Request, moved?: () => void) =>
     request.method === 'PUT' && new URL(request.url).pathname.startsWith(`${basePath}/uploads/sessions/`)
       && typeof XMLHttpRequest !== 'undefined' && moved !== undefined
-      ? sendFilePiece(request, moved, sent) : fetch(request));
+      ? sendFilePiece(request, moved) : fetch(request));
 
   let token: string | null = null;
   const clock = options.clock ?? createServerClock();
@@ -408,13 +399,6 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     try { localStorage.setItem(sessionMarker, present ? '1' : '0'); } catch { /* Keep the fact in this page only. */ }
   }
   const session = createStore<SessionState>(() => ({ status: 'unknown', userId: null, accessEndsAt: null, readerVersion: 0, sessionEnded: false, renewal: null, sessionEnd: null }));
-
-  if (options.startupReads !== undefined) {
-    const opening = options.startupReads;
-    session.subscribe((next, before) => {
-      if (before.status === 'signed_in' && before.readerVersion !== next.readerVersion) opening.cancel();
-    });
-  }
 
   const emit = (event: SessionEvent) => {
     for (const listener of listeners) listener(event);
@@ -473,9 +457,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   }
 
   function isCookieRequest(request: Request): boolean {
-    const path = new URL(request.url).pathname;
-    const threadSession = `${basePath}/auth/session/thread/`;
-    return cookieRequests.includes(path) || path.startsWith(threadSession) && /^[^/]+$/.test(path.slice(threadSession.length));
+    return cookieRequests.includes(new URL(request.url).pathname);
   }
 
   function carry(request: Request, bearer: string | null): Request {
@@ -485,13 +467,13 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     return new Request(request, { headers });
   }
 
-  async function dispatch(request: Request, sent?: (started: number) => void): Promise<Response> {
+  async function dispatch(request: Request): Promise<Response> {
     const timing: { sentAt: number; receivedAt?: number } = { sentAt: Date.now() };
     const startup = options.startupReads;
-    const transport = async (carried: Request, moved?: () => void) => {
-      const claimed = startup?.take(carried);
-      const reply = claimed === null || claimed === undefined ? null : await claimed;
-      if (reply === null) return send(carried, moved, sent);
+    const transport = startup === undefined ? send : async (carried: Request) => {
+      const claimed = startup.take(carried);
+      const reply = claimed === null ? null : await claimed;
+      if (reply === null) return send(carried);
       timing.sentAt = reply.sentAt; timing.receivedAt = reply.receivedAt;
       return reply.response;
     };
@@ -531,35 +513,25 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     );
   }
 
-  async function transport(request: Request, bodySent?: (started: number) => void): Promise<Response> {
+  async function transport(request: Request): Promise<Response> {
     const readerVersion = session.getState().readerVersion ?? 0;
     const headers = new Headers(request.headers);
-    const answerFirst = headers.get(ANSWER_FIRST_HEADER) === '1';
-    headers.delete(ANSWER_FIRST_HEADER);
     if (!headers.has('x-orch-opening')) headers.set('x-orch-opening', openingId());
     if (request.method === 'GET' && typeof location !== 'undefined') {
       headers.set('x-orch-view', `${location.pathname}${location.search}`);
       if (new URL(request.url).pathname === `${basePath}/me/bootstrap`) headers.set('x-orch-timezone', Intl.DateTimeFormat().resolvedOptions().timeZone);
     }
     request = new Request(request, { headers });
-    if (request.method === 'GET') {
-      const url = new URL(request.url);
-      if (url.pathname.startsWith(`${basePath}/`)) options.askedRead?.(url.pathname.slice(basePath.length) + url.search);
-    }
     // Clone before fetch consumes the body. Upload streams are never buffered for cache updates.
     const input: Promise<unknown> = WRITES.has(request.method) && request.headers.get('content-type')?.includes('json') === true
       ? request.clone().json().catch((): undefined => undefined)
       : Promise.resolve(undefined);
-    const response = await authorized(request, bodySent);
-    if (response.ok && WRITES.has(request.method) && !isCookieRequest(request)) {
-      const told = tellAct(request, response, input, readerVersion);
-      // Its listeners report their own faults; an answer-first write's caller does not wait for them.
-      if (answerFirst) void told; else await told;
-    }
+    const response = await authorized(request);
+    if (response.ok && WRITES.has(request.method) && !isCookieRequest(request)) await tellAct(request, response, input, readerVersion);
     return response;
   }
 
-  async function authorized(request: Request, bodySent?: (started: number) => void): Promise<Response> {
+  async function authorized(request: Request): Promise<Response> {
     if (isCookieRequest(request)) return dispatch(carry(request, null));
     const readerVersion = session.getState().readerVersion ?? 0;
     const generation = sessionGeneration;
@@ -573,7 +545,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
 
     const used = token;
     const again = used === null ? null : request.clone();
-    const response = await dispatch(carry(request, used), bodySent);
+    const response = await dispatch(carry(request, used));
     if (again === null || response.status !== 401 && response.status !== 403) return response;
     const problem = await authProblemOf(response), code = problem?.code;
     if (readerVersion !== (session.getState().readerVersion ?? 0) || generation !== sessionGeneration) return response;
@@ -590,10 +562,10 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     // each of them is sent again exactly once.
     const signedIn = token !== used ? token !== null : await renew().catch(() => false);
     if (!signedIn || token === null || readerVersion !== (session.getState().readerVersion ?? 0) || generation !== sessionGeneration) return response;
-    return dispatch(carry(again, token), bodySent);
+    return dispatch(carry(again, token));
   }
 
-  const api = createClient<paths>({ baseUrl, fetch: (request) => transport(request), credentials: 'same-origin' });
+  const api = createClient<paths>({ baseUrl, fetch: transport, credentials: 'same-origin' });
 
   async function renewOnce(discover = false): Promise<boolean> {
     const reader = session.getState().readerVersion;
@@ -655,11 +627,6 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
 
   return {
     api,
-    putFilePiece: (id, offset, bytes, signal, sent) => ok(api.PUT('/uploads/sessions/{upload_id}', {
-      params: { path: { upload_id: id }, query: { offset } },
-      body: '', bodySerializer: () => bytes, headers: { 'Content-Type': 'application/octet-stream' }, signal,
-      fetch: (request) => transport(request, sent),
-    })),
     session,
     accessToken: () => token,
     adopt,
@@ -678,7 +645,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
 }
 
 /** The client of the application. */
-export const client = createApiClient({ clock: serverClock, startupReads: pageHtmlReads(), askedRead });
+export const client = createApiClient({ clock: serverClock, startupReads: pageHtmlReads() });
 
 /** The typed requests of the API, on the application's client. */
 export const api = client.api;

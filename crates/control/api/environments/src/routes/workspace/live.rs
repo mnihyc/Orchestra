@@ -64,7 +64,6 @@ pub async fn issue(ctx: &Ctx, mut command: Outgoing) -> Result<crate::dispatch::
             .link
             .dispatcher()
             .issue_stored(crate::dispatch::StoredCommand {
-                native_target: command.native_target,
                 id: Some(command.id),
                 machine: command.machine,
                 kind: command.kind.as_str().to_owned(),
@@ -113,7 +112,6 @@ pub async fn issue(ctx: &Ctx, mut command: Outgoing) -> Result<crate::dispatch::
             .dispatcher()
             .issue_stored_before(
                 crate::dispatch::StoredCommand {
-                    native_target: command.native_target,
                     id: Some(command.id),
                     machine: command.machine,
                     kind: command.kind.as_str().to_owned(),
@@ -219,44 +217,26 @@ pub(crate) fn command_failure(error: RunError) -> Failure {
 }
 orch_api_base::__api_bind_30aad6c07a!();
 
-/// Finds a shared attempt for this file version. A completed fetch can be reused while its
-/// answer still names available content. Concurrent readers can also join a pending attempt.
+/// How many identifiers are tried for one thing that is asked of a machine, one for each time the
+/// machine failed it: after more failures than this the next ask has an identifier of no pattern,
+/// which no earlier failure covers.
+const ASKED_IDS: u32 = 16;
+
+/// The identifier a thing is asked of a machine under: the first of `make(0)`, `make(1)`, and so on
+/// whose command has not ended badly. People who ask at the same time share one command, and a
+/// command that failed is not waited for again by those who ask after it: they ask anew.
 pub async fn id_to_ask(
     dispatcher: &crate::dispatch::Dispatcher,
     make: impl Fn(u32) -> Id,
 ) -> ApiResult<Id> {
-    let usable =
-        async |attempt| {
-            let row = dispatcher
-                .status(make(attempt))
-                .await
-                .map_err(ApiError::internal)?;
-            Ok::<_, ApiError>(row.is_none_or(|row| {
-                !row.is_over() || (row.state == SUCCEEDED && row.result.is_some())
-            }))
-        };
-    if usable(0).await? {
-        return Ok(make(0));
-    }
-    // Attempts occupy successive slots. Locate the end of the spent prefix in logarithmic
-    // reads so repeatedly opening one unchanged file after eviction stays inexpensive.
-    let (mut spent, mut next) = (0u32, 1u32);
-    while !usable(next).await? {
-        if next == u32::MAX {
-            return Ok(orch_types::new_id());
-        }
-        spent = next;
-        next = next.saturating_mul(2);
-    }
-    while next - spent > 1 {
-        let mid = spent + (next - spent) / 2;
-        if usable(mid).await? {
-            next = mid;
-        } else {
-            spent = mid;
+    for attempt in 0..ASKED_IDS {
+        let id = make(attempt);
+        match dispatcher.status(id).await.map_err(ApiError::internal)? {
+            Some(row) if row.is_over() && row.state != SUCCEEDED => {}
+            _ => return Ok(id),
         }
     }
-    Ok(make(next))
+    Ok(orch_types::new_id())
 }
 
 /// The word a command's row keeps once the machine answered it.

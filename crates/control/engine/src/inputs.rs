@@ -198,13 +198,6 @@ impl Made<'_> {
         trigger: InputTrigger::Person,
     };
 
-    /// An admitted execution artifact retains its actor without claiming a new person's gesture.
-    pub(crate) const PROGRAM: Made<'static> = Made {
-        source: "user",
-        goal: None,
-        trigger: InputTrigger::Automatic,
-    };
-
     /// A managed occurrence retains its author without claiming a fresh person's gesture.
     pub(crate) const AGENT_SCHEDULE: Made<'static> = Made {
         source: "user",
@@ -628,48 +621,6 @@ pub(crate) fn saved_authority(raw: Option<&Json>) -> Result<Option<InputAuthorit
     authority::saved(raw)
 }
 
-/// Rebind an Ask input's own accepted credential with its still-current HTTP identity.
-pub(crate) async fn ask_message_boundary(
-    conn: &mut orch_db::Conn,
-    input: &InputRow,
-    raw: &Caller,
-    clock: &dyn Clock,
-) -> Result<Option<Caller>, EngineError> {
-    let Some(authority) = saved_authority(input.submission_authority.as_ref())? else {
-        return Ok(None);
-    };
-    let Some(restored) = authority.restore_current(conn, raw.user(), clock).await? else {
-        return Ok(None);
-    };
-    let [origin] = restored.origins.as_slice() else {
-        return Ok(None);
-    };
-    if origin
-        .operation
-        .as_deref()
-        .is_some_and(|name| name != "AskMessageCreate")
-    {
-        return Ok(None);
-    }
-    Ok(raw.intersect_restrictions(&origin.caller).ok())
-}
-
-/// Current ordinary settings plus the choices owned by this exact accepted input.
-pub(crate) async fn settings_for(
-    conn: &mut orch_db::Conn,
-    input: &InputRow,
-    settings: &crate::resolved::Resolved,
-) -> Result<crate::resolved::Resolved, EngineError> {
-    let mut actual = crate::background_wake::settings_for(conn, input, settings).await?;
-    if let Some(parent) = saved_authority(input.submission_authority.as_ref())?
-        .as_ref()
-        .and_then(InputAuthority::capability_parent)
-    {
-        parent.apply_input_options(conn, input, &mut actual).await?;
-    }
-    Ok(actual)
-}
-
 pub(crate) fn narrowed_input_authority(
     raw: Option<&Json>,
     caller: &Caller,
@@ -686,10 +637,7 @@ pub(crate) async fn input_authority_callers(
     authority: &InputAuthority,
     clock: &dyn Clock,
 ) -> Result<Option<InputCallers>, EngineError> {
-    crate::summaries::with_program_source_checks(|| {
-        authority_work::for_input(unit, thread, input, actor, authority, clock)
-    })
-    .await
+    authority_work::for_input(unit, thread, input, actor, authority, clock).await
 }
 
 pub(crate) async fn input_authority_for_request(
@@ -701,10 +649,7 @@ pub(crate) async fn input_authority_for_request(
     authority: &InputAuthority,
     clock: &dyn Clock,
 ) -> Result<Option<InputCallers>, EngineError> {
-    crate::summaries::with_program_source_checks(|| {
-        authority_work::for_request(unit, thread, request, selection, actor, authority, clock)
-    })
-    .await
+    authority_work::for_request(unit, thread, request, selection, actor, authority, clock).await
 }
 
 /// Scope preparation only for preflight's ordinary current-person assessment. Execution callers
@@ -717,10 +662,7 @@ pub(crate) async fn input_preparation_callers(
     authority: &InputAuthority,
     clock: &dyn Clock,
 ) -> Result<Option<Vec<Caller>>, EngineError> {
-    crate::summaries::with_program_source_checks(|| {
-        authority_work::for_preflight(unit, thread, input, actor, authority, clock)
-    })
-    .await
+    authority_work::for_preflight(unit, thread, input, actor, authority, clock).await
 }
 
 /// The recorded execution actor; an explicit approver never replaces the author's original provenance.
@@ -778,27 +720,6 @@ pub(crate) async fn check_sender_for_turn(
     turn: Option<&TurnRow>,
     access: &dyn crate::access::ResourceAccess,
 ) -> Result<(), InputError> {
-    check_sender_for_purpose(
-        unit,
-        caller,
-        thread,
-        need_provider,
-        turn,
-        access,
-        orch_access_contract::permissions::UsagePurpose::Turn,
-    )
-    .await
-}
-
-pub(crate) async fn check_sender_for_purpose(
-    unit: &mut Unit<'_>,
-    caller: &Caller,
-    thread: &ThreadRow,
-    need_provider: bool,
-    turn: Option<&TurnRow>,
-    access: &dyn crate::access::ResourceAccess,
-    purpose: orch_access_contract::permissions::UsagePurpose,
-) -> Result<(), InputError> {
     let now = Time::new(unit.now());
     let principal = Principal::load(&mut *unit.conn, caller.clone(), now).await?;
     let decision = nodes::check(
@@ -828,72 +749,38 @@ pub(crate) async fn check_sender_for_purpose(
         refused = true;
         missing = refusal.missing;
     }
-    let (provider, runs_in) = if let Some(turn) = turn {
+    let provider = if let Some(turn) = turn {
         let segment = threads::segment(&mut *unit.conn, turn.segment_id)
             .await?
             .filter(|segment| segment.thread_id == thread.node_id)
             .ok_or_else(|| EngineError::unreadable("the running turn's provider is unavailable"))?;
-        (
-            Some(segment.provider_id),
-            Some(RunsIn::Environment(segment.environment_id)),
-        )
+        Some(segment.provider_id)
     } else {
-        (thread.provider_id, RunsIn::of(thread.environment_id))
+        thread.provider_id
     };
     if need_provider && let Some(provider) = provider {
+        // The resource supplier asks about the person, model and effort. Preserve
+        // this caller's token narrowing before crossing that person-only boundary.
+        if !caller.permits(Permission::ProviderUse) {
+            return Err(InputError::Denied(Box::new(Refusal::of(
+                Permission::ProviderUse,
+                ObjectRef {
+                    kind: ObjectKind::Provider,
+                    id: provider,
+                },
+                Vec::new(),
+            ))));
+        }
         let settings = if turn.is_none() {
             Some(crate::resolved::load(&mut *unit.conn, thread.node_id).await?)
         } else {
             None
         };
-        let model = turn.map(|turn| turn.model.as_str()).or_else(|| {
-            settings
-                .as_ref()
-                .and_then(|settings| settings.model.as_deref())
-        });
-        let pool = if let Some(turn) = turn {
-            crate::calls::admitted_turn_pool(unit.conn, thread, turn, provider, caller).await?
-        } else {
-            crate::calls::current_recovery_pool(unit.conn, thread, provider, model, caller).await?
-        };
-        // Preserve the actual current caller before crossing the resource port. Pool Use reaches
-        // only this retained intent and never turns into general member permission.
-        if !(caller.permits(Permission::ProviderUse)
-            || pool.is_some() && caller.permits(Permission::PoolUse))
-        {
-            let (required, object) = pool
-                .as_ref()
-                .and_then(|pool| pool.selection().path.first())
-                .map_or(
-                    (
-                        Permission::ProviderUse,
-                        ObjectRef {
-                            kind: ObjectKind::Provider,
-                            id: provider,
-                        },
-                    ),
-                    |root| {
-                        (
-                            Permission::PoolUse,
-                            ObjectRef {
-                                kind: ObjectKind::Pool,
-                                id: root.pool_id,
-                            },
-                        )
-                    },
-                );
-            return Err(InputError::Denied(Box::new(Refusal::of(
-                required,
-                object,
-                Vec::new(),
-            ))));
-        }
         let answer = access
             .provider_use(
                 &mut *unit.conn,
                 &ProviderUse {
-                    pool: pool.as_ref(),
-                    purpose,
+                    purpose: orch_access_contract::permissions::UsagePurpose::Turn,
                     person: caller.user(),
                     node: thread.node_id,
                     provider,
@@ -910,7 +797,7 @@ pub(crate) async fn check_sender_for_purpose(
                         },
                         |turn| turn.effort.as_deref(),
                     ),
-                    runs_in,
+                    runs_in: RunsIn::of(thread.environment_id),
                 },
             )
             .await
@@ -964,15 +851,9 @@ impl Engine {
             thread.queue_held || crate::locks::held_by(conn, thread.node_id).await?.is_some();
         let turn = steered_input_turn(active.as_ref(), queue_locked, delivery, plan);
         let mut unit = Unit::new(conn, self.inner.clock.now());
-        self.check_author_for_turn(
-            &mut unit,
-            caller,
-            thread,
-            turn,
-            orch_access_contract::permissions::UsagePurpose::Turn,
-        )
-        .await
-        .map(|_| ())
+        self.check_author_for_turn(&mut unit, caller, thread, turn)
+            .await
+            .map(|_| ())
     }
 
     pub(crate) async fn check_content(
@@ -1036,14 +917,7 @@ impl Engine {
         caller: &Caller,
         thread: &ThreadRow,
     ) -> Result<Serving, InputError> {
-        self.check_author_for_turn(
-            unit,
-            caller,
-            thread,
-            None,
-            orch_access_contract::permissions::UsagePurpose::Turn,
-        )
-        .await
+        self.check_author_for_turn(unit, caller, thread, None).await
     }
 
     async fn check_author_for_turn(
@@ -1052,18 +926,10 @@ impl Engine {
         caller: &Caller,
         thread: &ThreadRow,
         turn: Option<&TurnRow>,
-        purpose: orch_access_contract::permissions::UsagePurpose,
     ) -> Result<Serving, InputError> {
-        let refusal = match check_sender_for_purpose(
-            unit,
-            caller,
-            thread,
-            true,
-            turn,
-            self.inner.access.as_ref(),
-            purpose,
-        )
-        .await
+        let refusal = match self
+            .check_sender_for_turn(unit, caller, thread, true, turn)
+            .await
         {
             Ok(()) => return Ok(Serving::Own),
             Err(InputError::Denied(refusal)) => refusal,
@@ -1099,13 +965,7 @@ impl Engine {
         let mut result = Serving::Own;
         for caller in callers.callers() {
             if let Serving::WithoutModel { held } = self
-                .check_author_for_turn(
-                    unit,
-                    caller,
-                    thread,
-                    turn,
-                    orch_access_contract::permissions::UsagePurpose::Turn,
-                )
+                .check_author_for_turn(unit, caller, thread, turn)
                 .await?
             {
                 result = Serving::WithoutModel {
@@ -1829,20 +1689,10 @@ impl Engine {
         let thread_id = thread.node_id;
         // Boxed: a message is taken deep in a request's stack. A steer uses
         // the running turn's recorded provider, model and effort.
-        let purpose = match execution {
-            InputExecution::Origins(origins) => {
-                origins
-                    .captured()
-                    .provider_purpose(unit.conn, thread_id)
-                    .await?
-            }
-            InputExecution::Direct(_) => orch_access_contract::permissions::UsagePurpose::Turn,
-        };
         let mut serving = Serving::Own;
         for caller in execution.callers() {
             if let Serving::WithoutModel { held } =
-                Box::pin(self.check_author_for_turn(unit, caller, thread, steered_turn, purpose))
-                    .await?
+                Box::pin(self.check_author_for_turn(unit, caller, thread, steered_turn)).await?
             {
                 serving = Serving::WithoutModel {
                     held: held || matches!(serving, Serving::WithoutModel { held: true }),
@@ -1852,41 +1702,15 @@ impl Engine {
         if request.plan && !Box::pin(self.agent_plans(unit, thread)).await? {
             return Err(InputError::PlanUnsupported);
         }
-        let frozen_images = match execution {
-            InputExecution::Origins(callers)
-                if request
-                    .content
-                    .iter()
-                    .any(|part| matches!(part, ContentPart::Image { .. })) =>
-            {
-                match callers.captured().capability_parent() {
-                    Some(parent) => {
-                        parent
-                            .accepts_frozen_images(
-                                self,
-                                unit.conn,
-                                thread_id,
-                                callers.user(),
-                                &request.content,
-                            )
-                            .await?
-                    }
-                    None => false,
-                }
-            }
-            _ => false,
-        };
         let mut verified = None;
         for caller in execution.callers() {
-            if !frozen_images {
-                self.check_content_from(
-                    unit,
-                    caller,
-                    &request.content,
-                    operands.map(|prepared| prepared.blobs.as_slice()),
-                )
-                .await?;
-            }
+            self.check_content_from(
+                unit,
+                caller,
+                &request.content,
+                operands.map(|prepared| prepared.blobs.as_slice()),
+            )
+            .await?;
             if let Some(selection) = selection {
                 verified = Some(
                     crate::native_actions::validate_selected(
@@ -1945,10 +1769,8 @@ impl Engine {
             .prepare_pastes(unit.conn, thread, &crate::paste::incoming(&request.content))
             .await?
             .content;
-        if !frozen_images {
-            self.prepare_attachment_names(unit.conn, thread_id, &mut prepared)
-                .await?;
-        }
+        self.prepare_attachment_names(unit.conn, thread_id, &mut prepared)
+            .await?;
         Ok(PreparedInputWork {
             serving,
             verified,
@@ -2051,6 +1873,9 @@ impl Engine {
         }
         if operands.and_then(|prepared| prepared.replayed).is_some() {
             return Err(orch_db::DbError::Retry.into());
+        }
+        if made.trigger == InputTrigger::Person {
+            self.release_background_wakes(unit, thread_id).await?;
         }
         let thread = threads::thread(unit.conn, thread_id)
             .await?
@@ -2155,11 +1980,6 @@ impl Engine {
                 EngineError::unreadable("an input that was not there could not be made").into(),
             );
         };
-        if let InputExecution::Origins(callers) = &execution
-            && let Some(parent) = callers.captured().capability_parent()
-        {
-            parent.bind_input(unit.conn, &row).await?;
-        }
         if let Some((goal, facts)) = made.goal {
             orch_db::queries::goals::tie_input(&mut *unit.conn, row.id, goal, facts).await?;
         }

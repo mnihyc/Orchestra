@@ -100,8 +100,6 @@ bundle() {
 files_of "$WORK/v0.1.3" 'api' 17
 rows v0.1.3 1 "$WORK/v0.1.3" > "$WORK/published.v0.1.3"
 printf 'file v0.1.3 1 %s update.sh\n' "$(sha256sum "$STACK/update.sh" | cut -d' ' -f1)" >> "$WORK/published.v0.1.3"
-{ printf 'format 1\ngeneration 1\nminimum 1\nset main %s\n' "$MAIN"; cat "$WORK/published.v0.1.3"; } > "$WORK/v0.1.3/FILE_SETS"
-printf 'file v0.1.3 1 %s FILE_SETS\n' "$(sha256sum "$WORK/v0.1.3/FILE_SETS" | cut -d' ' -f1)" >> "$WORK/published.v0.1.3"
 # The next release's updater is this one with a line more.
 NEW_UPDATER="$WORK/new-update.sh"
 { cat "$STACK/update.sh"; printf '# the updater of the next release\n'; } > "$NEW_UPDATER"; chmod 755 "$NEW_UPDATER"
@@ -111,9 +109,7 @@ printf '# a new installer\n' > "$WORK/v0.1.4/install/install-node.sh"
 bundle gen2 v0.1.4 2 1 "$WORK/v0.1.4" "$WORK/published.v0.1.3"
 bundle gen2min2 v0.1.4 2 2 "$WORK/v0.1.4" "$WORK/published.v0.1.3"
 G2="$BUNDLES/gen2/orch-deploy-v0.1.4.tar.gz"; G2MIN2="$BUNDLES/gen2min2/orch-deploy-v0.1.4.tar.gz"
-tar -xOzf "$G2" deploy/FILE_SETS > "$WORK/v0.1.4/FILE_SETS"
 { cat "$WORK/published.v0.1.3"; rows v0.1.4 2 "$WORK/v0.1.4"; } > "$WORK/published.v0.1.4"
-printf 'file v0.1.4 2 %s FILE_SETS\n' "$(sha256sum "$WORK/v0.1.4/FILE_SETS" | cut -d' ' -f1)" >> "$WORK/published.v0.1.4"
 # v0.1.5 routes one more, and asks for generation 3.
 files_of "$WORK/v0.1.5" 'api openapi ws' 17; cp "$NEW_UPDATER" "$WORK/v0.1.5/update.sh"
 bundle gen3 v0.1.5 3 3 "$WORK/v0.1.5" "$WORK/published.v0.1.4"
@@ -137,18 +133,17 @@ ENV_BEFORE="$(sha256sum "$STACK/.env" "$STACK/config/orch.toml" | sha256sum)"
 OUT="$(in_updater "plan v0.1.4 1 '$G2'; echo \"replace: \${FILES_REPLACE[*]} gen: \$FILES_GEN_AFTER update.sh: \$UPDATE_SH\"")" && CODE=0 || CODE=$?
 expect "the plan is made: exit 0" 0 "$CODE"
 check "it says which files it will replace and from which release" has "files: replacing nginx.conf (release v0.1.4's, generation 2)"
-check "the files that did not change are not listed; the others follow one by one" has 'replace: nginx.conf FILE_SETS README.md install/install-node.sh gen: 2 update.sh: replace'
+check "the files that did not change are not listed; the others follow one by one" has 'replace: nginx.conf README.md install/install-node.sh gen: 2 update.sh: replace'
 check "the updater is to be replaced when the update has finished" has 'files: update.sh is replaced when the update has finished'
 check "the plan wrote nothing" same "$STACK/nginx.conf" "$WORK/v0.1.3/nginx.conf"
 OUT="$(in_updater "plan v0.1.4 1 '$G2'; begin one; apply_files; echo applied")" || true
 check "the files were applied" has 'applied'
 check "nginx.conf is the release's" same "$STACK/nginx.conf" "$WORK/v0.1.4/nginx.conf"
-check "the installed file table is the one in the release bundle" same "$STACK/FILE_SETS" "$WORK/v0.1.4/FILE_SETS"
 check "README.md is the release's" same "$STACK/README.md" "$WORK/v0.1.4/README.md"
 check "a file the release adds is there" same "$STACK/install/install-node.sh" "$WORK/v0.1.4/install/install-node.sh"
 check "compose.yml, which did not change, was not written" same "$STACK/compose.yml" "$WORK/v0.1.3/compose.yml"
 check "the earlier nginx.conf was saved where a rollback finds it" same "$STACK/runtime/update/files/one/old/nginx.conf" "$WORK/v0.1.3/nginx.conf"
-check "the journal lists the files before and after" grep -q '^files=nginx.conf FILE_SETS README.md install/install-node.sh$' "$STACK/runtime/update/journal"
+check "the journal lists the files before and after" grep -q '^files=nginx.conf README.md install/install-node.sh$' "$STACK/runtime/update/journal"
 check "the updater is not replaced before the end" same "$STACK/update.sh" "$WORK/update.sh.installed"
 expect "the operator's files are untouched" "$ENV_BEFORE" "$(sha256sum "$STACK/.env" "$STACK/config/orch.toml" | sha256sum)"
 OUT="$(in_updater 'journal_load; files_finish; echo finished')" || true
@@ -166,7 +161,7 @@ EDITED="$(sha256sum < "$STACK/nginx.conf")"
 OUT="$(in_updater "plan v0.1.4 1 '$G2'; echo \"replace: \${FILES_REPLACE[*]:-nothing} gen: \$FILES_GEN_AFTER\"")" && CODE=0 || CODE=$?
 expect "the plan is made: exit 0" 0 "$CODE"
 check "one line says what was kept and where the shipped file is" has 'files: kept nginx.conf (edited here: nginx.conf); the shipped one is nginx.conf.new'
-check "the set is not replaced; the other files still follow" has 'replace: FILE_SETS README.md install/install-node.sh gen: 1'
+check "the set is not replaced; the other files still follow" has 'replace: README.md install/install-node.sh gen: 1'
 expect "the edited file is as it was" "$EDITED" "$(sha256sum < "$STACK/nginx.conf")"
 check "the shipped nginx.conf is nginx.conf.new" same "$STACK/nginx.conf.new" "$WORK/v0.1.4/nginx.conf"
 OUT="$(in_updater 'files_status')"
@@ -291,7 +286,6 @@ install_set "$WORK/v0.1.3"
 in_updater "plan v0.1.4 1 '$G2'; begin up2; apply_files; journal_load; files_finish" > /dev/null || true
 OUT="$(in_updater "TAG=v0.1.4; plan_files_rollback; begin_back rb2; apply_files; journal_load; files_finish; echo \"gen: \$FILES_GEN_AFTER\"")" || true
 check "nginx.conf is the earlier release's" same "$STACK/nginx.conf" "$WORK/v0.1.3/nginx.conf"
-check "the earlier file table is restored" same "$STACK/FILE_SETS" "$WORK/v0.1.3/FILE_SETS"
 check "README.md is the earlier release's" same "$STACK/README.md" "$WORK/v0.1.3/README.md"
 check "the generation is the one before" grep -q '^files_generation=1$' "$STACK/runtime/update/files.state"
 OUT="$(in_updater "TAG=v0.1.3; plan_files_rollback; begin_back fw1; apply_files; journal_load; files_finish")" || true

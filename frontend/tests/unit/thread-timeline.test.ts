@@ -449,17 +449,3 @@ it.each(['normal','verbose','diagnostics'] as const)('shows one ending even if a
   expect(rows.filter((row) => row.kind === 'footer' && row.turnId === ended.id)).toHaveLength(1);
   expect(rows.some((row) => row.kind === 'item' && row.id === anchor.id)).toBe(false);
 });
-
-it('keeps cancelled messages at their original conversation positions across a live update and a reload', () => {
-  const base = viewOf([agentMessage('one', 'Earlier answer'), agentMessage('two', 'Later answer')]);
-  const kept = { id: 'cancelled', continuation_id: A, author: ADA, parts: [{ type: 'text' as const, text: 'My queued words' }],
-    submitted_at: at(1), outcome: { cause: 'access_changed' as const, at: at(4), by: null },
-    after_item: 'one', seq_created: 8, seq_updated: 12 };
-  const earlier = { ...kept, id: 'first', after_item: null };
-  const rows = { retained_inputs: [kept, earlier, { ...kept, id: 'second', seq_created: 10 }] };
-  const live = applyRows(applyRows(base, rows), { retained_inputs: [{ ...kept, seq_updated: 9, after_item: null }] });
-  expect(buildRows(live, options()).map(row => row.key)).toEqual(['retained:first', 'one', 'retained:cancelled', 'retained:second', 'two']);
-  expect(live.items.size).toBe(2);
-  expect(live.segments).toEqual([]);
-  expect(buildRows(viewFromRows(live, {}, false), options())).toEqual([]);
-});

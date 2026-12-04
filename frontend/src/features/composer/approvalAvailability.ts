@@ -9,7 +9,6 @@ const WORDS: Readonly<Record<string, TranslationKey | undefined>> = {
   required_isolation_unavailable: 'composer.approvalUnavailable.isolation',
   not_supported_by_build: 'composer.approvalUnavailable.build',
   auto_not_proven: 'composer.approvalUnavailable.autoNotProven',
-  auto_check_needs_host: 'composer.approvalUnavailable.autoNeedsHost',
   auto_check_failed: 'composer.approvalUnavailable.autoCheckFailed',
   auto_check_unavailable: 'composer.approvalUnavailable.autoCheckUnavailable',
 };

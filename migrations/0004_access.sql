@@ -266,7 +266,7 @@ CREATE TABLE permission_entries (
     CONSTRAINT permission_entries_holder_kind_check CHECK ((holder_kind = ANY (ARRAY['role'::text, 'group'::text, 'user'::text, 'node'::text, 'agents'::text, 'members'::text, 'everyone'::text]))),
     CONSTRAINT permission_entries_holder_role_check CHECK ((holder_role = ANY (ARRAY['viewer'::text, 'interactor'::text, 'developer'::text, 'admin'::text]))),
     CONSTRAINT permission_entries_note_check CHECK ((char_length(note) <= 500)),
-    CONSTRAINT permission_entries_object_kind_check CHECK ((object_kind = ANY (ARRAY['system'::text, 'node'::text, 'provider'::text, 'agent'::text, 'environment'::text, 'host'::text, 'machine'::text, 'template'::text, 'mcp_server'::text, 'mount'::text, 'skill'::text, 'pool'::text, 'document'::text, 'document_container'::text, 'chat'::text]))),
+    CONSTRAINT permission_entries_object_kind_check CHECK ((object_kind = ANY (ARRAY['system'::text, 'node'::text, 'provider'::text, 'agent'::text, 'environment'::text, 'host'::text, 'machine'::text, 'template'::text, 'mcp_server'::text, 'mount'::text, 'skill'::text, 'document'::text, 'document_container'::text, 'chat'::text]))),
     CONSTRAINT permission_entries_page_check CHECK ((page = ANY (ARRAY['live'::text, 'defaults'::text]))),
     CONSTRAINT permission_entries_profile_check CHECK ((profile = ANY (ARRAY['any'::text, 'managed'::text, 'connected'::text]))),
     CONSTRAINT permission_entries_source_check CHECK ((source = ANY (ARRAY['page'::text, 'creation'::text, 'request'::text, 'seed'::text]))),
@@ -286,12 +286,8 @@ CREATE INDEX permission_entries_holder_idx ON permission_entries USING btree (ho
     INCLUDE (object_kind, object_id, holder_role, expires_at) WHERE (removed_at IS NULL);
 
 CREATE INDEX permission_entries_named_view_holder_idx ON permission_entries (holder_kind,holder_id) INCLUDE (expires_at)
-    WHERE (holder_id IS NOT NULL OR holder_kind='everyone') AND removed_at IS NULL AND profile='any' AND object_kind IN ('system','node')
+    WHERE removed_at IS NULL AND profile='any' AND object_kind IN ('system','node')
       AND source<>'creation' AND permission<>'access.own' AND permission NOT LIKE 'thread.%';
-
-CREATE INDEX permission_entries_local_role_view_idx ON permission_entries (object_id)
-    WHERE object_kind='node' AND profile='any' AND removed_at IS NULL AND source<>'creation'
-      AND holder_kind='role' AND holder_id IS NULL;
 
 CREATE INDEX permission_entries_creation_holder_idx ON permission_entries (holder_id) INCLUDE (expires_at)
     WHERE removed_at IS NULL AND profile='any' AND object_kind IN ('system','node')
@@ -325,15 +321,12 @@ CREATE TABLE permission_rows (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     revision bigint DEFAULT 1 NOT NULL,
     CONSTRAINT permission_rows_check CHECK (((page = 'defaults'::text) OR ((profile = 'any'::text) AND (NOT locked)))),
-    CONSTRAINT permission_rows_object_kind_check CHECK ((object_kind = ANY (ARRAY['system'::text, 'node'::text, 'provider'::text, 'agent'::text, 'environment'::text, 'host'::text, 'machine'::text, 'template'::text, 'mcp_server'::text, 'mount'::text, 'skill'::text, 'pool'::text, 'document'::text, 'document_container'::text]))),
+    CONSTRAINT permission_rows_object_kind_check CHECK ((object_kind = ANY (ARRAY['system'::text, 'node'::text, 'provider'::text, 'agent'::text, 'environment'::text, 'host'::text, 'machine'::text, 'template'::text, 'mcp_server'::text, 'mount'::text, 'skill'::text, 'document'::text, 'document_container'::text]))),
     CONSTRAINT permission_rows_page_check CHECK ((page = ANY (ARRAY['live'::text, 'defaults'::text]))),
     CONSTRAINT permission_rows_profile_check CHECK ((profile = ANY (ARRAY['any'::text, 'managed'::text, 'connected'::text]))),
     CONSTRAINT permission_rows_pkey PRIMARY KEY (object_kind, object_id, page, profile, permission),
     CONSTRAINT permission_rows_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id)
 );
-
-CREATE INDEX permission_rows_local_role_view_idx ON permission_rows (object_id)
-    WHERE object_kind='node' AND profile='any' AND NOT inherit;
 
 CREATE INDEX permission_rows_node_scope_idx ON permission_rows (object_kind)
     WHERE profile='any' AND object_kind IN ('system','node');

@@ -45,17 +45,6 @@ pub struct MachineUpdateFailed {
     pub detail: String,
 }
 
-/// A durable report from the exact bundled node that owns this update job.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct NodeServerUpdate {
-    /// The exact native command whose prepared helper supplied this observation.
-    pub command_id: Id,
-    /// The admitted job, independent of a connector or API process lifetime.
-    pub job_id: Id,
-    /// The existing updater's safe factual phase and outcome.
-    pub observation: orch_api_contract::admin::ServerUpdateObservation,
-}
-
 // ---------------------------------------------------------------- catalogue
 
 /// Whether an event is kept until the system has taken it in.
@@ -191,7 +180,7 @@ event_kinds! {
     /// A new list of an environment's whole tree.
     EnvManifest = "env.manifest", Durable, [Env];
     /// How far a job is.
-    JobProgress = "job.progress", Durable, [Env, Node, Machine];
+    JobProgress = "job.progress", Durable, [Env, Node];
     /// A known browser changed its state or tab count.
     BrowserState = "browser.state", Durable, [Env];
     /// A known display changed its lifecycle state.
@@ -204,8 +193,6 @@ event_kinds! {
     NodeNetwork = "node.network", Durable, [Node];
     /// What a host has and can make.
     NodeFacts = "node.facts", Durable, [Node];
-    /// Progress of the one release updater on the bundled server node.
-    NodeServerUpdate = "node.server.update", Durable, [Node];
     /// The owned kept-image inventory at one node-local epoch, including archived files.
     NodeKeptImages = "node.kept-images", Durable, [Node];
     /// What a host uses.
@@ -372,7 +359,6 @@ payloads! {
         NodeNetwork(NodeNetwork) = "node.network";
         /// What a host has and can make.
         NodeFacts(NodeFacts) = "node.facts";
-        NodeServerUpdate(NodeServerUpdate) = "node.server.update";
         /// Owned images and the epoch of the complete inventory.
         NodeKeptImages(NodeKeptImages) = "node.kept-images";
         /// What a host uses.
@@ -395,17 +381,6 @@ pub struct ProviderGenerationDelta {
     pub text: String,
 }
 
-/// One native observation and the environment attachment that was sampled.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct EnvironmentSample {
-    /// Attachment generation at the start of measurement.
-    pub generation: i64,
-    /// The earlier counter observation when both readings belong to this attachment.
-    pub cpu_interval_started_at: Option<Time>,
-    /// Measured resource use at the originating environment.
-    pub sample: foreign::ResourceSample,
-}
-
 payloads! {
     /// A measurement that is worthless when it is late: its kind with
     /// its body.
@@ -413,7 +388,7 @@ payloads! {
         /// Authoritative output storage health, independent of its durable event queue.
         SpoolStatus(orch_api_contract::resources::SpoolStatus) = "spool.status";
         /// What an environment used at one moment.
-        StatsSample(EnvironmentSample) = "stats.sample";
+        StatsSample(foreign::ResourceSample) = "stats.sample";
         /// The processes of an environment at one moment.
         ProcsSnapshot(ProcsSnapshot) = "procs.snapshot";
         /// Current scoped bindings, never a retained command result.
@@ -445,7 +420,6 @@ impl Ev {
         event: &Event,
     ) -> Result<Self, serde_json::Error> {
         Ok(Self {
-            native_opening_id: None,
             stream: stream.to_string(),
             seq,
             at,
@@ -484,8 +458,6 @@ impl Eph {
 /// The body of `session.opened`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionOpened {
-    /// The physical opening that produced this report.
-    pub opening_id: Id,
     /// The harness's own name for the conversation.
     #[schemars(extend("x-native-reference" = true))]
     pub native_session_ref: String,
@@ -513,10 +485,6 @@ pub struct SessionTitle {
 /// The body of `session.lost`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionLost {
-    /// A planned idle retirement keeps the conversation without recording an error.
-    pub expected: bool,
-    /// The physical opening that produced this report.
-    pub opening_id: Id,
     /// The native outcome is unavailable, rather than confirmed lost. Preserve admitted work without retry.
     pub uncertain: bool,
     /// Why.
@@ -1403,8 +1371,6 @@ pub struct NodeStorage {
 pub struct NodeRuntime {
     /// The runtime.
     pub runtime_id: Id,
-    /// Immutable producing native identity, captured before inspection or other native waits.
-    pub source: crate::native_target::RuntimeSource,
     /// The state its driver finds the unit in.
     pub state: String,
     /// What there is to say about it; `null` when nothing.
@@ -1531,9 +1497,6 @@ pub struct NodeFacts {
 /// The body of `node.load`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct NodeLoad {
-    /// Process count in this reported host scope; missing is unknown.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pids: Option<i64>,
     /// How busy its processors are: 100 is one processor fully used.
     pub cpu_percent: f64,
     /// Its memory in use, in mebibytes.
@@ -1671,12 +1634,12 @@ mod tests {
     fn what_a_session_does_reads_and_writes_as_the_catalogue_has_it() {
         event(
             "session.opened",
-            json!({ "opening_id":A,"native_session_ref": "sess_1", "resumed": false }),
+            json!({ "native_session_ref": "sess_1", "resumed": false }),
         );
         event("session.title", json!({ "title": "Fix the login" }));
         event(
             "session.lost",
-            json!({ "uncertain":false, "expected":false,"opening_id":A,"reason": "the harness was restarted" }),
+            json!({ "uncertain":false, "reason": "the harness was restarted" }),
         );
         event(
             "turn.started",
@@ -1895,7 +1858,7 @@ mod tests {
     fn what_hosts_report_reads_and_writes_as_the_catalogue_has_it() {
         event(
             "node.runtime",
-            json!({ "runtime_id": A, "source": {"incarnation": B}, "state": "running", "detail": null }),
+            json!({ "runtime_id": A, "state": "running", "detail": null }),
         );
         event(
             "node.facts",
@@ -1926,9 +1889,9 @@ mod tests {
         for (kind, body) in [
             (
                 "stats.sample",
-                json!({"generation":3,"cpu_interval_started_at":"2026-10-08T17:04:04.000Z","sample":{ "at": "2026-10-08T17:04:05.000Z", "cpu_percent": 12.5,"cpu_limit_millis":null,
+                json!({ "at": "2026-10-08T17:04:05.000Z", "cpu_percent": 12.5,"cpu_limit_millis":null,
                     "memory_bytes":4096,"memory_limit_bytes":null,"disk_used_bytes":null,"disk_limit_bytes":null,
-                    "net_rx_bps":0,"net_tx_bps":0,"pids": 41 }}),
+                    "net_rx_bps":0,"net_tx_bps":0,"pids": 41 }),
             ),
             (
                 "procs.snapshot",
@@ -2019,11 +1982,6 @@ mod tests {
     }
 
     #[test]
-    fn standalone_machine_file_work_can_report_its_job_without_a_host_or_an_attached_environment() {
-        assert!(EventKind::JobProgress.travels_on(&Stream::Machine));
-    }
-
-    #[test]
     fn each_kind_travels_on_the_streams_of_what_it_reports_about() {
         let session = Stream::Session {
             thread_id: id(A),
@@ -2036,7 +1994,7 @@ mod tests {
         assert!(!EventKind::ItemDelta.travels_on(&environment));
         assert!(EventKind::JobProgress.travels_on(&environment));
         assert!(EventKind::JobProgress.travels_on(&Stream::Node));
-        assert!(EventKind::JobProgress.travels_on(&Stream::Machine));
+        assert!(!EventKind::JobProgress.travels_on(&Stream::Machine));
         assert!(EventKind::ProviderFound.travels_on(&Stream::Machine));
         assert!(EventKind::PtyExited.travels_on(&environment));
     }

@@ -317,8 +317,6 @@ fn endpoint_offers_remain_disabled_and_compatible_accounts_do_not_inherit_each_o
         "gemini-2.5-flash-image",
     );
     assert_eq!(google.endpoints["images"].interface, "openai-images");
-    assert!(google.offerings.contains_key("gemini-3-pro-image"));
-    assert!(!google.offerings.contains_key("gemini-3-pro-image-preview"));
     assert!(
         google
             .offerings

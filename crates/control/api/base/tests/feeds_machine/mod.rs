@@ -90,7 +90,7 @@ impl Machine {
             loop {
                 let notice = tokio::select! { () = reports_stop.cancelled() => break, notice = notices.recv() => notice };
                 match notice {
-                    Some(Notice::Report { eph, .. }) => {
+                    Some(Notice::Report(eph)) => {
                         orch_api_core::realtime::ephemeral::forward_report(
                             &reports_app.db,
                             &Report {

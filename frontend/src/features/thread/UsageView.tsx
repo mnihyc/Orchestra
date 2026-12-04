@@ -11,7 +11,7 @@ import { LedgerFigures } from '@/features/resources/providers/Ledger';
 import { Limits } from '@/features/usage/Limits';
 import { ThreadComposition } from '@/features/usage/context/ThreadComposition';
 import { meteringOf } from '@/features/usage/ThreadUsage';
-import { useProviderHealth } from '@/features/usage/ProviderHealth';
+import { useProviderHealth } from '@/features/usage/PerformancePlaces';
 import { PlanPanel } from '@/features/resources/providers/PlanPanel';
 import { privateProvider } from '@/features/resources/providers/plan';
 import type { ViewProps } from '@/features/workbench/views';

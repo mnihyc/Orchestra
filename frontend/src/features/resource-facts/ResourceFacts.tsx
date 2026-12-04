@@ -1,6 +1,6 @@
 /** Quiet resource hints and lazy cards, shared by chooser rows, named chips and status items. */
 import { cloneElement, isValidElement, type ReactNode } from 'react';
-import { Box, Bot, Cpu, GraduationCap, Layers3, Plug, PlugZap, Server } from 'lucide-react';
+import { Box, Bot, Cpu, GraduationCap, Plug, PlugZap, Server } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { client } from '@/api/client';
@@ -18,7 +18,7 @@ import { formatBytes } from '@/lib/format';
 import { MEMORY_BYTES_PER_MB, type ModelFacts, type ResourceSubject, environmentHint, resourceHint, resourceName } from './facts';
 import ResourceCard from './ResourceCard';
 
-const GLYPHS = { provider: PlugZap, model: Cpu, host: Server, environment: Box, mount: Box, mcp_server: Plug, template: Cpu, agent: Bot, skill: GraduationCap, pool: Layers3 };
+const GLYPHS = { provider: PlugZap, model: Cpu, host: Server, environment: Box, mount: Box, mcp_server: Plug, template: Cpu, agent: Bot, skill: GraduationCap };
 const chipClasses = 'resource-chip inline-flex min-w-0 max-w-full gap-1 rounded-md border bg-surface px-1.5 py-0.5 text-sm';
 
 /** An admitted result can name its model without disclosing or inventing a provider account. */
@@ -65,7 +65,6 @@ function previewResource(subject: ResourceSubject): CardPreview['resource'] {
     case 'mount': return {kind:subject.kind,id:subject.mount.id,data:subject.mount};
     case 'mcp_server': return {kind:subject.kind,id:subject.server.id,data:subject.server};
     case 'template': return {kind:subject.kind,id:subject.template.id,data:subject.template};
-    case 'pool': return {kind:subject.kind,id:subject.pool.id,data:subject.pool};
     case 'skill': return {kind:subject.kind,id:subject.skill.id,data:subject.skill};
     case 'model': return undefined;
   }

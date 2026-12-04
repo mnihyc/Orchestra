@@ -58,8 +58,6 @@ pub enum CommandAuthority {
     ForkPreparation(Box<crate::fork_plan::command::Authority>),
     /// The actual first-Make owner and exact native sign-in keeper startup.
     ProviderCreator(Box<crate::jobs::provider_provision::CreatorCommand>),
-    /// The exact provider placement, conjunctive with its existing native command source.
-    ProviderPlacement(Box<crate::jobs::provider_provision::PlacementCommand>),
     /// The same native measurement job/phase and its retained domain source.
     Measurement(Box<crate::jobs::measurement::preparation::CommandEvidence>),
     /// The actual raw HTTP identity, conjunctive with its native command/source evidence.
@@ -104,8 +102,6 @@ pub enum CommandAuthority {
     MachinePrograms(Box<super::MachineProgramsAuthority>),
     /// Original delegated role selection.
     MachineRoles(Box<super::MachineRolesAuthority>),
-    /// Original primary gateway selection.
-    MachineGateway(Box<super::MachineGatewayAuthority>),
     /// Original key-by-key policy choice.
     MachinePolicy(Box<super::MachinePolicyAuthority>),
     /// Actual Host operation retained on its native policy synchronization.
@@ -220,13 +216,6 @@ impl Serialize for CommandAuthority {
                 value.serialize_field("authority", authority)?;
                 value.end()
             }
-            Self::ProviderPlacement(authority) => {
-                let mut value = serializer.serialize_struct("CommandAuthority", 3)?;
-                value.serialize_field("version", &1_u8)?;
-                value.serialize_field("kind", "provider_placement")?;
-                value.serialize_field("authority", authority)?;
-                value.end()
-            }
             Self::Http(authority) => {
                 let mut value = serializer.serialize_struct("CommandAuthority", 3)?;
                 value.serialize_field("version", &1_u8)?;
@@ -322,13 +311,6 @@ impl Serialize for CommandAuthority {
                 let mut value = serializer.serialize_struct("CommandAuthority", 3)?;
                 value.serialize_field("version", &1_u8)?;
                 value.serialize_field("kind", "machine_roles")?;
-                value.serialize_field("authority", authority)?;
-                value.end()
-            }
-            Self::MachineGateway(authority) => {
-                let mut value = serializer.serialize_struct("CommandAuthority", 3)?;
-                value.serialize_field("version", &1_u8)?;
-                value.serialize_field("kind", "machine_gateway")?;
                 value.serialize_field("authority", authority)?;
                 value.end()
             }
@@ -548,9 +530,6 @@ impl<'de> Deserialize<'de> for CommandAuthority {
                 "provider_creator" => serde_json::from_value(value.authority)
                     .map(|authority| Self::ProviderCreator(Box::new(authority)))
                     .map_err(D::Error::custom),
-                "provider_placement" => serde_json::from_value(value.authority)
-                    .map(|authority| Self::ProviderPlacement(Box::new(authority)))
-                    .map_err(D::Error::custom),
                 "continuation" => serde_json::from_value(value.authority)
                     .map(|authority| Self::Continuation(Box::new(authority)))
                     .map_err(D::Error::custom),
@@ -586,9 +565,6 @@ impl<'de> Deserialize<'de> for CommandAuthority {
                     .map_err(D::Error::custom),
                 "machine_roles" => serde_json::from_value(value.authority)
                     .map(|value| Self::MachineRoles(Box::new(value)))
-                    .map_err(D::Error::custom),
-                "machine_gateway" => serde_json::from_value(value.authority)
-                    .map(|value| Self::MachineGateway(Box::new(value)))
                     .map_err(D::Error::custom),
                 "machine_policy" => serde_json::from_value(value.authority)
                     .map(|value| Self::MachinePolicy(Box::new(value)))
@@ -685,7 +661,6 @@ impl CommandAuthority {
             Self::RebindPreparation(authority) => authority.lock_source(conn).await,
             Self::ForkPreparation(authority) => authority.lock_source(conn).await,
             Self::ProviderCreator(authority) => authority.lock_source(conn).await,
-            Self::ProviderPlacement(authority) => Box::pin(authority.lock_source(conn)).await,
             Self::Measurement(authority) => Box::pin(authority.lock_source(conn)).await,
             Self::Http(authority) => Box::pin(authority.lock_source(conn)).await,
             Self::HostPortsProbe(authority) => authority.lock_source(conn).await,
@@ -700,7 +675,6 @@ impl CommandAuthority {
             Self::MachineProbe(authority) => authority.lock_source(conn).await,
             Self::MachinePrograms(authority) => authority.lock_source(conn).await,
             Self::MachineRoles(authority) => authority.lock_source(conn).await,
-            Self::MachineGateway(authority) => authority.lock_source(conn).await,
             Self::MachinePolicy(authority) => authority.lock_source(conn).await,
             Self::HostPolicy(authority) => authority.lock_source(conn).await,
             Self::CapabilityRecreation(authority) => authority.lock_source(conn).await,
@@ -807,7 +781,6 @@ impl CommandAuthority {
                 | Self::ForkNative(_)
                 | Self::RebindPreparation(_)
                 | Self::ProviderCreator(_)
-                | Self::ProviderPlacement(_)
                 | Self::ForkPreparation(_)
                 | Self::Measurement(_)
                 | Self::Http(_)
@@ -817,7 +790,6 @@ impl CommandAuthority {
                 | Self::MachineProbe(_)
                 | Self::MachinePrograms(_)
                 | Self::MachineRoles(_)
-                | Self::MachineGateway(_)
                 | Self::MachinePolicy(_)
                 | Self::HostPolicy(_)
                 | Self::ComponentUpdate(_)
@@ -914,9 +886,6 @@ impl CommandAuthority {
             Self::ProviderCreator(authority) => {
                 Box::pin(authority.current_issue_callers(conn, command, clock, access)).await
             }
-            Self::ProviderPlacement(authority) => {
-                Box::pin(authority.current_issue_callers(conn, command, clock, access)).await
-            }
             Self::Http(authority) => {
                 Box::pin(authority.current_issue_callers(conn, command, clock, access)).await
             }
@@ -938,9 +907,6 @@ impl CommandAuthority {
                 authority.current_issue_callers(conn, command, clock).await
             }
             Self::MachineRoles(authority) => {
-                authority.current_issue_callers(conn, command, clock).await
-            }
-            Self::MachineGateway(authority) => {
                 authority.current_issue_callers(conn, command, clock).await
             }
             Self::MachinePolicy(authority) => {
@@ -1092,9 +1058,6 @@ impl CommandAuthority {
         if let Self::ProviderCreator(authority) = self {
             return Box::pin(authority.current_callers(conn, command, clock, access)).await;
         }
-        if let Self::ProviderPlacement(authority) = self {
-            return Box::pin(authority.current_callers(conn, command, clock, access)).await;
-        }
         if let Self::Continuation(authority) = self {
             return authority
                 .current_callers(conn, command, clock, access)
@@ -1141,9 +1104,6 @@ impl CommandAuthority {
             return value.current_callers(conn, command, clock).await;
         }
         if let Self::MachineRoles(value) = self {
-            return value.current_callers(conn, command, clock).await;
-        }
-        if let Self::MachineGateway(value) = self {
             return value.current_callers(conn, command, clock).await;
         }
         if let Self::MachinePolicy(value) = self {
@@ -1197,7 +1157,6 @@ impl CommandAuthority {
             | Self::ForkNative(_)
             | Self::RebindPreparation(_)
             | Self::ProviderCreator(_)
-            | Self::ProviderPlacement(_)
             | Self::ForkPreparation(_)
             | Self::Measurement(_)
             | Self::Http(_)
@@ -1221,7 +1180,6 @@ impl CommandAuthority {
             | Self::MachineProbe(_)
             | Self::MachinePrograms(_)
             | Self::MachineRoles(_)
-            | Self::MachineGateway(_)
             | Self::MachinePolicy(_)
             | Self::HostPolicy(_)
             | Self::ComponentUpdate(_)
@@ -1317,10 +1275,6 @@ impl CommandAuthority {
     /// Retain the exact delegated role request.
     pub fn machine_roles(value: super::MachineRolesAuthority) -> Self {
         Self::MachineRoles(Box::new(value))
-    }
-    /// Retain the exact primary gateway request.
-    pub fn machine_gateway(value: super::MachineGatewayAuthority) -> Self {
-        Self::MachineGateway(Box::new(value))
     }
     /// Retain the exact key-by-key Machine request.
     pub fn machine_policy(value: super::MachinePolicyAuthority) -> Self {
@@ -1487,7 +1441,6 @@ impl CommandAuthority {
                 let serial = command.key.wire();
                 let proposed = orch_db::queries::link::NewCommand {
                     content_transit: command.content_transit,
-                    native_target: None,
                     id: command.id,
                     machine_id: command.machine,
                     kind: command.kind.as_str(),
@@ -1543,7 +1496,6 @@ impl CommandAuthority {
             Self::RebindPreparation(authority) => authority.command_kind(),
             Self::ForkPreparation(authority) => authority.command_kind(),
             Self::ProviderCreator(authority) => authority.command_kind(),
-            Self::ProviderPlacement(authority) => authority.command_kind(),
             Self::Measurement(authority) => authority.command_kind(),
             Self::Http(authority) => authority.command_kind(),
             Self::SideHistory(authority) => authority.command_kind(),
@@ -1560,7 +1512,6 @@ impl CommandAuthority {
             Self::MachineProbe(_) => "machine.probe",
             Self::MachinePrograms(_) => "machine.programs",
             Self::MachineRoles(_) => "machine.roles.set",
-            Self::MachineGateway(_) => "machine.gateway.set",
             Self::MachinePolicy(_) | Self::HostPolicy(_) => "machine.policy.set",
             Self::ComponentUpdate(_) => "machine.update.now",
             Self::TemplateImport(_) => "node.template.import",
@@ -1619,7 +1570,6 @@ impl CommandAuthority {
             | Self::ForkNative(_)
             | Self::RebindPreparation(_)
             | Self::ProviderCreator(_)
-            | Self::ProviderPlacement(_)
             | Self::ForkPreparation(_)
             | Self::Measurement(_)
             | Self::Http(_)
@@ -1643,7 +1593,6 @@ impl CommandAuthority {
             | Self::MachineProbe(_)
             | Self::MachinePrograms(_)
             | Self::MachineRoles(_)
-            | Self::MachineGateway(_)
             | Self::MachinePolicy(_)
             | Self::HostPolicy(_)
             | Self::ComponentUpdate(_)

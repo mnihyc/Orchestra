@@ -6,6 +6,8 @@
 //! the node in the path; storing a read position checks it again inside the
 //! transaction that writes that position.
 
+use super::one;
+
 use super::read_failed;
 
 use super::read_operation;
@@ -107,6 +109,8 @@ use orch_db::queries::threads as rows;
 
 use orch_engine::views::Around;
 
+use orch_engine::views::ThreadFrame;
+
 use orch_engine::views::search_text;
 
 use orch_types::Time;
@@ -153,30 +157,28 @@ pub(super) async fn sync_in(
         THREAD_SYNC_DEFAULT_LIMIT,
         THREAD_SYNC_MAX_LIMIT,
     )?;
-    let principal = crate::middleware::authorization::principal(ctx, tx).await?;
-    sync_window_in(ctx, tx, &principal, query, limit).await
+    sync_window_in(ctx, tx, query, limit).await
 }
 
 /// An opening chooses its configured window; cursor reads keep their own request defaults.
 pub(super) async fn sync_window_in(
     ctx: &Ctx,
     tx: &mut orch_db::Conn,
-    principal: &orch_authz::Principal,
     query: ThreadSyncGetQuery,
     limit: u32,
 ) -> ApiResult<ThreadSync> {
     let thread = ctx.id("id")?;
-    let view = super::one_for(ctx, tx, principal, thread).await?;
+    let view = one(ctx, tx, thread).await?;
     #[cfg(any(test, feature = "test-support"))]
     crate::realtime::history_read_tests::pause(crate::realtime::history_read_tests::Cut::HttpHead)
         .await;
-    let mut reply = ctx
+    let data = ctx
         .app
         .engine
-        .sync_with_thread_in(
+        .sync_view_in(
             tx,
-            view,
-            principal.user(),
+            thread,
+            Some(ctx.user()?.id()),
             query.since,
             limit,
             ThreadReadSelector {
@@ -187,9 +189,25 @@ pub(super) async fn sync_window_in(
         )
         .await
         .map_err(read_failed)?;
+    let mut reply = data.assemble(ThreadFrame {
+        background: view.background,
+        goal: view.goal,
+        base: view.base,
+        binding: view.binding,
+        side_of: view.side_of,
+        sides: view.sides,
+        memory: view.memory,
+        lock: view.lock,
+        blocked: view.blocked,
+        environment_permissions: view.environment_permissions,
+        directory_threads: view.directory_threads,
+        input_access: view.input_access,
+        can: view.can,
+    });
     if reply.complete
         && let Some(projection) = &reply.projection
     {
+        let principal = crate::middleware::authorization::principal(ctx, tx).await?;
         let mut ids = orch_engine::continuations::projection::item_inputs(&reply.items);
         let changed = orch_engine::continuations::projection::changed_ids(
             tx,
@@ -216,7 +234,7 @@ pub(super) async fn sync_window_in(
             let metadata = match orch_engine::continuations::projection::metadata(
                 &ctx.app.engine,
                 tx,
-                principal,
+                &principal,
                 thread,
                 projection.viewed_continuation_id,
                 ids,
@@ -236,9 +254,10 @@ pub(super) async fn sync_window_in(
             orch_api_contract::threads::ItemPayload::Approval(_)
         )
     }) {
+        let principal = crate::middleware::authorization::principal(ctx, tx).await?;
         super::approval_items::project(
             tx,
-            principal,
+            &principal,
             thread,
             &mut reply.items,
             ctx.now,
@@ -754,7 +773,6 @@ fn outline_line(
             ),
         ),
         "agent_message" => (OutlineKind::AgentMessage, said("text")),
-        "error" => (OutlineKind::Error, said("message")),
         "tool_call"
             if row
                 .payload
@@ -836,103 +854,12 @@ pub(super) async fn outline_in(
     conn: &mut orch_db::Conn,
     query: ThreadOutlineGetQuery,
 ) -> ApiResult<ThreadOutlinePage> {
-    if matches!(
-        query.selection,
-        Some(OutlineSelection::Messages | OutlineSelection::Agents)
-    ) || query.q.as_deref().is_none_or(|q| q.trim().is_empty()) && query.kinds.is_none()
-    {
-        return outline_page(ctx, conn, query).await;
-    }
-    let words = orch_db::queries::search::Query::parse(query.q.as_deref().unwrap_or(""));
-    let kinds = query
-        .kinds
-        .as_deref()
-        .map(|text| {
-            text.split(',')
-                .filter(|kind| !kind.trim().is_empty())
-                .map(|kind| {
-                    serde_json::from_value::<OutlineKind>(serde_json::Value::String(
-                        kind.trim().to_owned(),
-                    ))
-                    .map_err(|_| ApiError::invalid("kinds", "contains an unknown outline kind"))
-                })
-                .collect::<ApiResult<Vec<_>>>()
-        })
-        .transpose()?;
-    let wanted = usize::try_from(super::read_history::positive_limit(
+    let thread = ctx.id("id")?;
+    let limit = i64::from(limit_of(
         query.limit,
         THREAD_SYNC_DEFAULT_LIMIT,
-    )?)
-    .map_err(ApiError::internal)?;
-    let mut scan = query.clone();
-    scan.q = None; // Conversation words are matched on the projected titles below.
-    scan.limit = Some(
-        query
-            .limit
-            .unwrap_or(THREAD_SYNC_DEFAULT_LIMIT)
-            .max(THREAD_SYNC_DEFAULT_LIMIT),
-    );
-    let mut batches = super::read_history::search_batches(conn).await?;
-    let mut result = Vec::new();
-    loop {
-        let mut page = outline_page(ctx, conn, scan.clone()).await?;
-        let matching = page
-            .entries
-            .iter()
-            .filter(|entry| {
-                kinds
-                    .as_ref()
-                    .is_none_or(|kinds| kinds.contains(&entry.kind))
-                    && words.matches(&format!(
-                        "{} {} {}",
-                        entry.title,
-                        entry.goal_condition.as_deref().unwrap_or(""),
-                        entry
-                            .turn_ordinal
-                            .map(|n| n.to_string())
-                            .unwrap_or_default()
-                    ))
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        result.extend(matching.into_iter().rev());
-        let mut points = std::collections::BTreeSet::new();
-        let mut extra = false;
-        result.retain(|entry| {
-            if !points.contains(&entry.seq) && points.len() == wanted {
-                extra = true;
-                return false;
-            }
-            points.insert(entry.seq);
-            true
-        });
-        if extra {
-            page.next_before = result.last().map(|entry| entry.seq);
-        }
-        batches = batches.saturating_sub(1);
-        if extra
-            || points.len() == wanted
-            || page.next_before.is_none()
-            || batches == 0
-            || query.around.is_some()
-            || query.turn.is_some()
-        {
-            result.sort_by_key(|entry| entry.seq);
-            page.entries = result;
-            return Ok(page);
-        }
-        scan.before = page.next_before;
-        scan.projection_revision = page.projection.as_ref().map(|p| p.projection_revision);
-    }
-}
-
-async fn outline_page(
-    ctx: &Ctx,
-    conn: &mut orch_db::Conn,
-    query: ThreadOutlineGetQuery,
-) -> ApiResult<ThreadOutlinePage> {
-    let thread = ctx.id("id")?;
-    let limit = super::read_history::positive_limit(query.limit, THREAD_SYNC_DEFAULT_LIMIT)?;
+        THREAD_SYNC_MAX_LIMIT,
+    )?);
     let anchors = usize::from(query.before.is_some())
         + usize::from(query.around.is_some())
         + usize::from(query.turn.is_some());

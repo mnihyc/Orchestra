@@ -684,7 +684,8 @@ fn no_capacity(why: &str) -> CommandError {
 }
 
 #[tokio::test]
-async fn a_host_that_cannot_make_a_unit_keeps_its_capacity_refusal_in_the_error_and_job_log() {
+async fn a_host_that_is_full_warns_by_default_and_a_unit_it_cannot_make_says_what_it_had_declared()
+{
     let world = World::new().await;
     serve(&world);
     // 1 100 MiB, and an environment declares 1 024: one fits, a second finds the host full.
@@ -694,7 +695,7 @@ async fn a_host_that_cannot_make_a_unit_keeps_its_capacity_refusal_in_the_error_
     let before = host.kinds().len();
     host.refuse(K::NodeRuntimeCreate, no_capacity("out of memory"));
     let made = make(&world, template, "Second").await;
-    let (state, progress, error) = wait_over(&world, made.job.id).await;
+    let (state, _, error) = wait_over(&world, made.job.id).await;
     assert_eq!(state, "failed");
     let error = error.unwrap();
     assert_eq!(error["phase"], "create");
@@ -702,18 +703,6 @@ async fn a_host_that_cannot_make_a_unit_keeps_its_capacity_refusal_in_the_error_
     assert_eq!(
         error["message"],
         "host-1 could not start it: out of memory. It had declared 76 MiB free, and this environment needs 1024 MiB"
-    );
-    let log = progress["log"]
-        .as_str()
-        .expect("the failed setup has a readable log");
-    let reason = format!(
-        "create · no_capacity: {}",
-        error["message"].as_str().unwrap()
-    );
-    assert_eq!(
-        log.lines().filter(|line| *line == reason).count(),
-        1,
-        "the same native refusal is visible once in the log after cleanup"
     );
     assert!(
         host.kinds().len() > before,
@@ -1315,12 +1304,11 @@ async fn native_hosted_creation_prepares_without_writes_and_checks_its_actual_fi
             world.clock.now(),
             &principal,
             &Request {
-                identity: None,
                 owner: world.ada,
                 name: Some("Prepared creation"),
                 home: world.root,
                 template: Some(template),
-                host: Some(Some(orch_provider_contract::pools::Target::host(host.id))),
+                host: Some(Some(host.id)),
                 config: &config,
             },
         )
@@ -1367,188 +1355,4 @@ async fn native_hosted_creation_prepares_without_writes_and_checks_its_actual_fi
         tx.rollback().await.unwrap();
     }
     assert_eq!(checks.load(Ordering::SeqCst), 2);
-}
-
-#[tokio::test]
-async fn one_native_request_can_create_distinct_environment_slots_and_repreparing_a_slot_keeps_one_pool_choice()
- {
-    use orch_authz::{Caller, Principal};
-    use orch_engine::environments;
-    use orch_provider_contract::pools::{Kind, Target};
-    use serde_json::json;
-    let world = common::World::new().await;
-    hosting::serve(&world);
-    let host = hosting::ScriptedHost::on(&world, "Multiple creation slots", 32768).await;
-    let template = hosting::template(&world).await;
-    let mut tx = world.pool.begin().await.unwrap();
-    let pool = orch_db::queries::resources::access_fixtures::insert_resource(
-        &mut tx,
-        "pool",
-        Some(world.ada),
-        Some(world.root),
-        "Creation slots",
-    )
-    .await
-    .unwrap();
-    orch_authz::ownership::start_resource(
-        &mut tx,
-        orch_access_contract::decisions::ObjectRef {
-            kind: orch_access_contract::permissions::ObjectKind::Pool,
-            id: pool,
-        },
-        world.ada,
-        orch_authz::ownership::NewAccess::OnlyMe,
-        world.clock.time(),
-    )
-    .await
-    .unwrap();
-    sqlx::query("UPDATE pools SET kind='host',definition=$2 WHERE id=$1").bind(pool).bind(json!({"kind":"host","enabled":true,"policy":{"type":"round_robin"},"lend_members":false,"members":[],"config":{}})).execute(&mut *tx).await.unwrap();
-    sqlx::query(
-        "INSERT INTO pool_members(pool_id,id,position,rule,enabled) VALUES($1,$2,0,$3,true)",
-    )
-    .bind(pool)
-    .bind(orch_types::new_id())
-    .bind(json!({"type":"single","resource":{"kind":"host","id":host.id}}))
-    .execute(&mut *tx)
-    .await
-    .unwrap();
-    let actor = Principal::load(&mut tx, Caller::session(world.ada), world.clock.time())
-        .await
-        .unwrap();
-    let input = orch_types::new_id();
-    let config = json!({});
-    let mut made = Vec::new();
-    for name in ["First creation slot", "Second creation slot"] {
-        let request = environments::Request {
-            identity: Some(input),
-            owner: world.ada,
-            name: Some(name),
-            home: world.root,
-            template: Some(template),
-            host: Some(Some(Target::Pool {
-                kind: Kind::Host,
-                id: pool,
-            })),
-            config: &config,
-        };
-        let _first = environments::prepare_creation(&mut tx, world.clock.now(), &actor, &request)
-            .await
-            .unwrap();
-        let prepared = environments::prepare_creation(&mut tx, world.clock.now(), &actor, &request)
-            .await
-            .unwrap();
-        made.push(
-            environments::apply_creation(&mut tx, world.clock.now(), &prepared, || Ok(()))
-                .await
-                .unwrap()
-                .id,
-        );
-    }
-    assert_ne!(made[0], made[1]);
-    let choices:i64=sqlx::query_scalar("SELECT count(*) FROM pool_choices WHERE source->>'kind'='environment_creation' AND source->>'node'=$1::uuid::text")
-        .bind(world.root).fetch_one(&mut *tx).await.unwrap();
-    assert_eq!(
-        choices, 2,
-        "each accepted slot owns one choice across repeated preparation"
-    );
-    tx.commit().await.unwrap();
-    world.shutdown().await;
-}
-
-#[tokio::test]
-async fn a_multiline_host_refusal_is_kept_once_in_the_failed_setup_log() {
-    let world = World::new().await;
-    serve(&world);
-    let host = ScriptedHost::on(&world, "host", 16_384).await;
-    let template = template(&world).await;
-    host.refuse(
-        K::NodeImageEnsure,
-        CommandError::new(
-            ErrorCode::Unsupported,
-            "The image could not be prepared.\nThe registry refused this image.",
-        ),
-    );
-    let made = make(&world, template, "Main").await;
-    let (state, progress, error) = wait_over(&world, made.job.id).await;
-    assert_eq!(state, "failed");
-    let error = error.unwrap();
-    let summary = format!(
-        "{} · {}: {}",
-        error["phase"].as_str().unwrap(),
-        error["code"].as_str().unwrap(),
-        error["message"].as_str().unwrap()
-    );
-    assert!(summary.contains('\n'));
-    let log = progress["log"]
-        .as_str()
-        .expect("the refused setup has a log");
-    assert_eq!(
-        log.matches(summary.as_str()).count(),
-        1,
-        "cleanup keeps the complete public reason without duplicating its lines"
-    );
-}
-
-/// A system administrator's request in administrator mode reaches a host that is another person's alone (the
-/// bundled host is its installer's); the job that makes the environment there goes on with the same mode, so the
-/// host its request admitted is the host it is made on. Made as a thread's new environment is made: by the request's
-/// own session, with no creator kept on the job.
-#[tokio::test]
-async fn an_environment_an_administrator_makes_in_admin_mode_on_another_persons_host_is_made_there()
-{
-    use orch_authz::{Caller, Principal};
-    use orch_engine::environments::{self, Request};
-    use orch_types::Time;
-    let world = World::new().await;
-    serve(&world);
-    // The host is its owner's alone: Host Use has no default holder.
-    let host = ScriptedHost::on(&world, "installer-host", 16_384).await;
-    let template = template(&world).await;
-    let admin = world.person("bea").await;
-    world
-        .exec(&format!(
-            "UPDATE users SET is_system_admin = true WHERE id = '{admin}'"
-        ))
-        .await;
-    let origin = orch_db::audit::Origin {
-        as_admin: Some(admin),
-        ..Default::default()
-    };
-    let made = orch_db::audit::scope_origin(origin, async {
-        let mut tx = world.pool.begin().await.unwrap();
-        let now = chrono::Utc::now();
-        let principal = Principal::load(
-            &mut tx,
-            Caller::session(admin).with_admin_mode(true),
-            Time::new(now),
-        )
-        .await
-        .unwrap();
-        let made = environments::create(
-            &mut tx,
-            now,
-            &principal,
-            &Request {
-                identity: None,
-                owner: admin,
-                name: Some("Main"),
-                home: world.topic,
-                template: Some(template),
-                host: None,
-                config: &serde_json::json!({}),
-            },
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        made
-    })
-    .await;
-    world.engine().kick();
-    let runtime = hosting::runtime_started_for_job(&world, &host, made.job.id).await;
-    let _unit = enroll(&world, runtime).await;
-    let (state, _, error) = wait_over(&world, made.job.id).await;
-    assert_eq!(state, "succeeded", "{error:?}");
-    let (status, detail) = status(&world, made.id).await;
-    assert_eq!((status.as_str(), detail), ("running", None));
 }

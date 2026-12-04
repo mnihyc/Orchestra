@@ -342,12 +342,6 @@ tagged! {
         AuthQuery(AuthQuery) = "auth_query",
         /// The system's answer to it.
         AuthReply(AuthReply) = "auth_reply",
-        /// Current authorization of one verified session tool Open or Resume.
-        ToolSessionQuery(crate::tool_sessions::ToolSessionQuery) = "tool_session_query",
-        ToolSessionReply(crate::tool_sessions::ToolSessionReply) = "tool_session_reply",
-        /// Monotone current session membership and liveness facts.
-        ToolSessionUpdate(crate::tool_sessions::ToolSessionUpdate) = "tool_session_update",
-        ToolSessionControl(crate::tool_sessions::ToolSessionControl) = "tool_session_control",
         /// A gateway's word that a machine has a session.
         MachineUp(MachineUp) = "machine_up",
         /// A gateway's word that a session ended.
@@ -419,7 +413,6 @@ impl BackplaneFrame {
         match self {
             Self::GwHello(_)
             | Self::AuthQuery(_)
-            | Self::ToolSessionQuery(_)
             | Self::MachineUp(_)
             | Self::MachineDown(_)
             | Self::Up(_)
@@ -430,9 +423,6 @@ impl BackplaneFrame {
             | Self::PortConnectionsReply(_) => matches!(side, BackplaneSide::Gateway),
             Self::ApiHello(_)
             | Self::AuthReply(_)
-            | Self::ToolSessionReply(_)
-            | Self::ToolSessionUpdate(_)
-            | Self::ToolSessionControl(_)
             | Self::Down(_)
             | Self::Kick(_)
             | Self::TunOpen(_)
@@ -487,10 +477,6 @@ tagged! {
     /// A text frame of the system that is for a machine, and that a
     /// gateway therefore passes down.
     DownFrame {
-        /// The original source machine's committed physical scope withdrawal.
-        ToolSessionUpdate(crate::tool_sessions::ToolSessionUpdate) = "tool_session_update",
-        /// Current API control availability for local session tools.
-        ToolSessionControl(crate::tool_sessions::ToolSessionControl) = "tool_session_control",
         /// Authenticated installation metadata refresh for a primary.
         Gateways(crate::gateways::GatewayAdvertisement) = "gateways",
         /// Frozen carrier metadata.
@@ -561,8 +547,6 @@ impl From<DownFrame> for Frame {
     fn from(frame: DownFrame) -> Self {
         match frame {
             DownFrame::Gateways(body) => Self::Gateways(body),
-            DownFrame::ToolSessionUpdate(body) => Self::ToolSessionUpdate(body),
-            DownFrame::ToolSessionControl(body) => Self::ToolSessionControl(body),
             DownFrame::TunnelRouteAnswer(body) => Self::TunnelRouteAnswer(body),
             DownFrame::TunnelAttach(body) => Self::TunnelAttach(body),
             DownFrame::TunnelPrepareAnswer(body) => Self::TunnelPrepareAnswer(body),
@@ -745,14 +729,13 @@ mod tests {
         round_trip(json!({
             "t": "down", "machine_id": MACHINE,
             "frame": { "t": "cmd", "id": OTHER, "k": "machine.probe", "key": "machine",
-                       "deadline": "2026-10-08T17:04:35.000Z", "authority_until": null, "b": {} }
+                       "deadline": "2026-10-08T17:04:35.000Z", "b": {} }
         }));
     }
 
     #[test]
     fn only_frames_for_the_system_are_passed_up() {
         let event: Frame = Ev {
-            native_opening_id: None,
             stream: "machine".into(),
             seq: 5,
             at: "2026-10-08T17:04:05.000Z".parse().unwrap(),

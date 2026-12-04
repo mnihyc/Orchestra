@@ -70,19 +70,6 @@ function drawn(startAtEnd = true) {
   return screen.getByRole('log', { name: 'Conversation' });
 }
 
-it('keeps the body of a measured row as the list redraws and replaces it when the row renderer changes', () => {
-  machine();
-  const row = vi.fn((index: number) => <p>Row {index}</p>);
-  const props = { count: 20, keyOf: (index: number) => String(index), estimate: () => 50, label: 'Conversation', startAtEnd: false };
-  const list = render(<VirtualList {...props} render={row} />);
-  expect(screen.getByText('Row 0')).toBeVisible();
-  row.mockClear();
-  list.rerender(<VirtualList {...props} render={row} className="min-h-0" />);
-  expect(row).not.toHaveBeenCalled();
-  list.rerender(<VirtualList {...props} render={(index) => <p>Updated {index}</p>} />);
-  expect(screen.getByText('Updated 0')).toBeVisible();
-});
-
 it('keeps the first row in view when the list resizes before a scroll event', () => {
   const layout = machine();
   const log = drawn(false);
@@ -146,73 +133,6 @@ it('follows measured growth in the containing view and lets its reader stop the 
     expect(viewport).not.toHaveAttribute('aria-busy');
     slow.grow(300); slow.frame(500); expect(slow.distanceFromEnd()).toBe(300);
     expect(log.scrollTop).toBe(0);
-  } finally { view.unmount(); viewport.remove(); }
-});
-
-it('says it is at its end again when the rows under a view held still come to end in it, without a scroll event', () => {
-  const viewport = document.createElement('div'); document.body.appendChild(viewport);
-  machine(viewport, 50);
-  const ends: boolean[] = [];
-  // The same callbacks across renders, as the conversation gives them: nothing but the rows changes.
-  const onAtEnd = (at: boolean) => { ends.push(at); };
-  const keyOf = (index: number) => `row-${index}`;
-  const estimate = () => 50;
-  const row = (index: number) => <p>Row {index}</p>;
-  // A sent message is held at the top of the view: the list does not follow, and its rows go on below the view.
-  const list = (count: number) => <VirtualList viewport={viewport} count={count} keyOf={keyOf} estimate={estimate}
-    render={row} label="Held conversation" follow={false} startAtEnd={false} onAtEnd={onAtEnd} />;
-  const view = render(list(40), { container: viewport });
-  try {
-    expect(ends.at(-1)).toBe(false);
-    // What stood below comes to end inside the view (the rows are fewer or measured shorter), and nobody scrolls.
-    view.rerender(list(10));
-    expect(ends.at(-1)).toBe(true);
-  } finally { view.unmount(); viewport.remove(); }
-});
-
-it('puts a reader who followed the end back at it when the page moves the view and its scroll comes back at the top unsaid', async () => {
-  const viewport = document.createElement('div'); document.body.appendChild(viewport);
-  const layout = machine(viewport, 50);
-  const list = () => <VirtualList viewport={viewport} count={60} keyOf={(index) => `row-${index}`} estimate={() => 50}
-    render={(index) => <p>Row {index}</p>} label="Moved conversation" />;
-  const view = render(list(), { container: viewport });
-  try {
-    for (let frame = 0; frame < 12; frame += 1) act(() => { layout.frame(500); });
-    expect(layout.distanceFromEnd()).toBe(0);
-    // The layout of a desk holds the view elsewhere than a phone's: the element leaves the document and comes back with its
-    // scroll at the top, which no scroll event says, in a taller window, and the page draws again.
-    await act(async () => {
-      viewport.scrollTop = 0;
-      layout.resize(WINDOW_PX + 120);
-      view.rerender(list());
-      await Promise.resolve();
-    });
-    for (let frame = 0; frame < 12; frame += 1) act(() => { layout.frame(500); });
-    expect(layout.distanceFromEnd()).toBe(0);
-    // A reader who goes to the top is heard, and stays there.
-    await act(async () => {
-      viewport.scrollTop = 0;
-      viewport.dispatchEvent(new Event('scroll'));
-      layout.resize(WINDOW_PX);
-      view.rerender(list());
-      await Promise.resolve();
-    });
-    for (let frame = 0; frame < 12; frame += 1) act(() => { layout.frame(500); });
-    expect(viewport.scrollTop).toBe(0);
-  } finally { view.unmount(); viewport.remove(); }
-});
-
-it('mounts the latest rows before the browser reports the initial scroll of a shared viewport', () => {
-  const viewport = document.createElement('div');
-  document.body.appendChild(viewport);
-  machine(viewport, 20);
-  const row = vi.fn((index: number) => <p>Row {index}</p>);
-  const view = render(<VirtualList viewport={viewport} count={100} keyOf={String}
-    estimate={() => 20} render={row} label="History" />, { container: viewport });
-  try {
-    // The viewport is 600 px tall and each row is 20 px. The oldest row is far beyond the buffer.
-    expect(screen.getByText('Row 99')).toBeVisible();
-    expect(row).not.toHaveBeenCalledWith(0);
   } finally { view.unmount(); viewport.remove(); }
 });
 

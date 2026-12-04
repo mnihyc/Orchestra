@@ -81,15 +81,6 @@ fn protocol_data() -> &'static serde_json::Value {
     })
 }
 
-/// The request headers a public model relay may copy across the provider boundary.
-pub fn relay_request_headers() -> impl Iterator<Item = &'static str> {
-    protocol_data()["relay_request_headers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(serde_json::Value::as_str)
-}
-
 /// The wire format serving a declared public relay path.
 #[must_use]
 pub fn relay_protocol(path: &str) -> Option<&'static str> {
@@ -742,23 +733,6 @@ mod tests {
         fn parse_models(&self, _: &[u8]) -> Vec<ModelSuggestion> {
             vec![]
         }
-    }
-
-    #[test]
-    fn public_model_calls_forward_only_the_declared_interface_headers() {
-        let headers: std::collections::BTreeSet<_> = relay_request_headers().collect();
-        assert_eq!(
-            headers,
-            [
-                "accept",
-                "content-type",
-                "anthropic-version",
-                "anthropic-beta",
-                "openai-beta"
-            ]
-            .into_iter()
-            .collect()
-        );
     }
 
     #[test]

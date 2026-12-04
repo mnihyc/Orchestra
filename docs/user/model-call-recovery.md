@@ -30,19 +30,12 @@ The default rules, which you can edit:
 
 ## Choose candidates
 
-Add **Fail over** to a rule and choose a provider, model or matching pool in the same field and, when needed, an agent profile.
-The choices use the same usage and load cards as other model choices.
-Only a candidate in the rule can run. Orch does not choose an unlisted provider.
-The person whose work is being recovered must still be allowed to use the candidate when it runs.
-An unavailable or disallowed candidate is skipped with a reason.
+To switch to another provider or model, add **Fail over** to a rule. Choose a provider, a model and, when needed, an agent profile. The choices show the same usage and load cards as other model choices.
 
-A pool chooses an exact untried member through its own policy, then retains that choice across replay and restart. A provider pool keeps the original request's model or service requirement. A pool never chooses a destination outside its live membership. Its attempt budget and the caller's repeat guard both apply; exhaustion waits for a person.
-
-Enabling a model or provider pool also reviews its ordinary **next member before effects** default. Call recovery owns this step: it needs a definite terminal native receipt with no visible effects. Authored recovery rules take precedence, including an empty rules list. An unacknowledged start stays with its original native command until reconciled. Merely inspecting a pool starts no trial or paid request. **Try again now** on the pool releases only that pool's suppression and keeps shared failure evidence.
-
-**Parameters** is an object of the model or agent's supported options. It cannot grant access or
-enable a feature that the place forbids. A candidate for embeddings must keep the same model and
-embedding dimensions. Changing either produces incomparable vectors, so that candidate is skipped.
+- Only a candidate listed in the rule can run. Orch never picks a provider that the rule does not name.
+- The person whose work is being recovered must still be allowed to use the candidate when it runs. A candidate that is unavailable or not allowed is skipped, and the thread says why.
+- **Parameters** takes the options that the model or the agent program supports. It cannot grant access or turn on something the place forbids.
+- A candidate for embeddings must keep the same model and the same vector size. Otherwise its vectors cannot be compared with the old ones, and the candidate is skipped.
 
 A model change on the same provider and agent profile keeps the session where the agent program supports it. A different provider or profile uses the normal switch plan and carries the history you chose. A switch that is blocked needs attention.
 

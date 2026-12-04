@@ -2,7 +2,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { AskModelsReply, ProviderModel, ResolvedSetting, SettingDef } from '../../src/generated/api-types';
 import { RUNS_ON } from '../doubles/fixtures';
-import { apiAskModel, askConversation, askModels, askSnapshot } from '../unit/ask-fixtures';
+import { askConversation, askModels, askSnapshot } from '../unit/ask-fixtures';
 import { planProvider } from '../unit/provider-plan-fixtures';
 import { fixture, language, openAsk } from './ask-support';
 import { ACME, scenario, supplyDefaults } from './support';
@@ -16,7 +16,7 @@ function choices(): AskModelsReply {
   if (first === undefined) throw new Error('The configured fixture needs a native entry');
   if (first.provider === null || first.model === null) throw new Error('The configured fixture needs native provider and model details');
   return { ...reply, models: [first, { ...first, is_default: false,
-    selection: apiAskModel(first.provider.id, 'ask-second'),
+    selection: { provider_id: first.provider.id, model: 'ask-second' },
     request_option_schema: schema,
     model: { ...first.model, model_name: 'ask-second', display_name: 'Second API model',
       parameters: { efforts: ['low', 'high'], default_effort: 'low' }, option_constraints: { 'openai-responses': schema } },
@@ -33,12 +33,6 @@ async function modelMetadata(page: Page, reply: AskModelsReply) {
   const provider = planProvider({ id: RUNS_ON.openAiKey, name: 'Team API', kind: 'api', protocols: ['openai-responses'] });
   await page.route((url) => url.pathname === `/api/v1/providers/${provider.id}`, (route) => route.fulfill({ json: provider }));
   await page.route((url) => url.pathname === `/api/v1/providers/${provider.id}/models`, (route) => route.fulfill({ json: providerModels(reply) }));
-  await page.route((url) => url.pathname === `/api/v1/providers/${provider.id}/capability-backends`, (route) => {
-    const query = new URL(route.request().url()).searchParams;
-    const rows = reply.models.filter((row) => row.selection.backend.offering?.offering === query.get('offering'));
-    return route.fulfill({ json: { items: rows.map((row) => ({ backend: row.selection.backend, eligible: row.allowed,
-      offering_name: row.model?.display_name, reason: row.unavailable_reason, route_text: { en: 'API', 'zh-CN': 'API' } })), next_cursor: null } });
-  });
   return provider;
 }
 
@@ -94,7 +88,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await page.keyboard.press('Escape');
     await box.fill('Read this organization using my selected parameters'); await box.press('Enter');
     await expect.poll(() => server.sends.length).toBe(1);
-    expect(server.sends[0]?.model).toEqual({ ...apiAskModel(RUNS_ON.openAiKey, 'ask-second'), params: { effort: 'high', temperature: 0.5 } });
+    expect(server.sends[0]?.model).toEqual({ provider_id: RUNS_ON.openAiKey, model: 'ask-second', params: { effort: 'high', temperature: 0.5 } });
   });
 
   for (const writable of [false, true]) test(`Ask blocks an empty configured list with the native writable hint ${writable} (${locale}/${theme})`, async ({ page, request }, info) => {
@@ -160,7 +154,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const title = locale === 'en' ? 'Ask models' : '问一问模型列表';
     const def: SettingDef = { key: 'ask.models', title, description: title, class: 'policy', group: 'automation', scopes: ['system', 'org'],
       merge: 'intersect', default: null, example: null, text_key: null, keywords: [], schema: { type: 'array', uniqueItems: true,
-        items: { type: 'object', required: ['backend'], additionalProperties: false, properties: { backend: { type: 'object' } } } } };
+        items: { type: 'object', required: ['provider_id', 'model'], additionalProperties: false, properties: { provider_id: { type: 'string' }, model: { type: 'string' } } } } };
     let current: ResolvedSetting = { key: 'ask.models', value: initial, own: system ? { value: initial, revision: 1, locked: false } : null,
       writable: true, source: { scope: 'system', node: null }, locked_by: null, parts: [] };
     const path = system ? '/api/v1/admin/settings' : `/api/v1/nodes/${ACME.org}/settings`;
@@ -202,10 +196,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       const up = row.getByRole('button', { name: t('modelList.moveUp', { model: secondName }), exact: true });
       await up.click(); await up.press('Control+Enter');
       await expect.poll(() => writes.length).toBe(1); expect(writes[0]).toEqual([initial[1], initial[0]]);
-      expect(catalogues).toEqual([]);
+      expect(catalogues).not.toEqual([]);
     } else {
       await expect(row.getByText(t('ask.modelsFromAbove'), { exact: true })).toBeVisible();
-      await expect(list.getByRole('combobox')).toHaveCount(0);
+      await expect(row.getByRole('button', { name: firstName, exact: true })).toBeDisabled();
       await expect(row.getByRole('button', { name: t('modelList.add'), exact: true })).toHaveCount(0);
       await expect(row.getByRole('button', { name: t('modelList.moveUp', { model: secondName }), exact: true })).toHaveCount(0);
       await row.getByRole('button', { name: t('modelList.remove', { model: firstName }), exact: true }).click();

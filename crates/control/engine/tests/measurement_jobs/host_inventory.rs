@@ -286,7 +286,6 @@ async fn inventory_prefix_durable_issue_keeps_exact_command_raw_key_and_an_obser
     let body = json!({});
     let wire = link::NewCommand {
         content_transit: false,
-        native_target: None,
         id,
         machine_id: host.machine,
         kind: "node.resources.list",
@@ -315,7 +314,6 @@ async fn inventory_prefix_durable_issue_keeps_exact_command_raw_key_and_an_obser
     let mut tx = world.pool.begin().await.unwrap();
     let wire = link::NewCommand {
         content_transit: false,
-        native_target: None,
         id,
         machine_id: host.machine,
         kind: "node.resources.list",

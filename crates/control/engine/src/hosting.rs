@@ -453,7 +453,7 @@ pub(crate) async fn build_limits_on(
     let runtime: Option<orch_types::Id> = match machine {
         Some(machine) => sqlx::query_scalar(
             "SELECT id FROM runtimes WHERE machine_id=$1 AND successor_of IS NULL
-             AND state NOT IN ('retired','removed') ORDER BY id LIMIT 1",
+                AND state NOT IN ('retired','removed') ORDER BY id LIMIT 1",
         )
         .bind(machine)
         .fetch_optional(&mut *conn)
@@ -461,28 +461,18 @@ pub(crate) async fn build_limits_on(
         .map_err(orch_db::DbError::from)?,
         None => None,
     };
-    let frozen = match runtime {
+    let tools: Vec<ToolBuild> = match runtime {
         Some(runtime) => orch_db::queries::jobs::changes::tools_among(conn, &[runtime])
             .await?
             .into_iter()
-            .next(),
-        None => None,
+            .find_map(|(_, tools)| tools)
+            .and_then(|tools| serde_json::from_value(tools).ok())
+            .unwrap_or_default(),
+        None => Vec::new(),
     };
-    let connected_without_node = frozen.is_none()
-        && platform.as_ref().is_some_and(|machine| {
-            machine.placement == "connected" && !machine.roles.iter().any(|role| role == "node")
-        });
-    let checker = frozen
-        .as_ref()
-        .map(|(_, host_machine, _)| *host_machine)
-        .or(machine);
-    let tools: Vec<ToolBuild> = frozen
-        .and_then(|(_, _, tools)| tools)
-        .and_then(|tools| serde_json::from_value(tools).ok())
-        .unwrap_or_default();
     let hashes: Vec<_> = tools
         .iter()
-        .filter(|tool| tool.name == kind && tool.version == version)
+        .filter(|tool| tool.version == version)
         .map(|tool| tool.sha256.as_str())
         .collect();
     let kept: Vec<(String, orch_types::Json)> =
@@ -528,103 +518,9 @@ pub(crate) async fn build_limits_on(
         .filter(|case| case.feature.as_deref() == Some(AUTO_FEATURE))
         .map(|case| case.name.as_str())
         .collect();
-    // With a binding, a matching version number alone cannot certify the bytes used by the next turn.
-    let selected = if hashes.is_empty() {
-        platform
-            .as_ref()
-            .and_then(|machine| selected_program_digest(&machine.facts, &kind, &version))
-    } else {
-        hashes
-            .first()
-            .copied()
-            .filter(|sha| hashes.iter().all(|other| other == sha))
-    };
-    let mut exact = Vec::new();
-    if machine.is_none() {
-        exact.clone_from(&kept);
-    } else if let Some(sha) = selected {
-        // The same platform build can also have an older channel row. Use the catalogue's current source.
-        if let Some(row) = kept
-            .iter()
-            .filter(|(_, build)| build["sha256"].as_str() == Some(sha))
-            .max_by_key(|(_, build)| match build["source"].as_str() {
-                Some("admin" | "mirror") => 2,
-                Some("release") => 1,
-                _ => 0,
-            })
-        {
-            exact.push(row.clone());
-        }
-    }
-    apply_auto_proof(&mut descriptor, &exact, &auto_cases);
-    // A machine a person connected has no runner of its own: the same bytes are checked on a build host of the
-    // system. Only when no such host is online can the check run nowhere, and Auto says that instead.
-    let no_check_host = match platform.as_ref() {
-        Some(machine)
-            if connected_without_node
-                && selected.is_some()
-                && !exact.is_empty()
-                && descriptor
-                    .pointer("/approval_auto/state")
-                    .and_then(orch_types::Json::as_str)
-                    == Some("not_proven") =>
-        {
-            !orch_db::queries::resources::hosting::check_host_online(
-                conn,
-                &machine.platform_os,
-                &machine.platform_arch,
-            )
-            .await?
-        }
-        _ => false,
-    };
-    if let (Some(proof), Some(machine), Some(sha256)) =
-        (descriptor.get_mut("approval_auto"), checker, selected)
-        && !exact.is_empty()
-    {
-        if no_check_host {
-            proof["state"] =
-                serde_json::json!(orch_agent_contract::descriptor::AutoApprovalState::NeedsHost);
-        }
-        proof["machine_id"] = serde_json::json!(machine);
-        proof["sha256"] = serde_json::json!(sha256);
-    }
-    let off = apply_failed_checks(
-        &mut descriptor,
-        if selected.is_some() { &exact } else { &kept },
-    );
+    apply_auto_proof(&mut descriptor, &kept, &auto_cases);
+    let off = apply_failed_checks(&mut descriptor, &kept);
     Ok((descriptor, off))
-}
-
-/// The selected connector executable's digest when one confirmed observation matches this version.
-#[must_use]
-pub fn selected_program_digest<'a>(
-    facts: &'a orch_types::Json,
-    kind: &str,
-    version: &str,
-) -> Option<&'a str> {
-    let selected = facts["policy"]["agent.harnesses"]
-        .as_array()?
-        .iter()
-        .find(|row| row["kind"].as_str() == Some(kind))?["path"]
-        .as_str()?;
-    let mut observed = facts["harnesses"].as_array()?.iter().filter(|row| {
-        row["kind"].as_str() == Some(kind)
-            && row["version"].as_str() == Some(version)
-            && row["path"].as_str().is_some_and(|path| {
-                path == selected
-                    || std::path::Path::new(path)
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        == Some(selected)
-            })
-    });
-    let row = observed.next()?;
-    observed
-        .next()
-        .is_none()
-        .then(|| row["sha256"].as_str())
-        .flatten()
 }
 
 /// Keeps the original declaration while recomputing the result, so a successful recheck restores Auto.
@@ -679,8 +575,6 @@ fn apply_auto_proof(
         declared,
         state,
         check_available: declared && !cases.is_empty() && !kept.is_empty(),
-        machine_id: None,
-        sha256: None,
     };
     if let Some(modes) = descriptor
         .get_mut("approval_modes")
@@ -796,13 +690,6 @@ const CLAIMED_BY_PRESENCE: [&str; 1] = ["native_input_prefix"];
 fn switch_off(descriptor: &mut orch_types::Json, off: &[String]) {
     // A mode a failed case stood for is no mode of the build.
     for capability in off {
-        if let Some(mode) = capability.strip_prefix("side_thread_modes.")
-            && let Some(modes) = descriptor
-                .get_mut("side_thread_modes")
-                .and_then(orch_types::Json::as_array_mut)
-        {
-            modes.retain(|each| each.as_str() != Some(mode));
-        }
         if let Some(mode) = capability.strip_prefix("approval_modes.")
             && let Some(modes) = descriptor
                 .get_mut("approval_modes")
@@ -855,16 +742,6 @@ fn switch_off(descriptor: &mut orch_types::Json, off: &[String]) {
 
 #[cfg(test)]
 mod build_limit_tests {
-    #[test]
-    fn a_failed_tool_free_trial_withholds_only_its_unproved_reading_mode() {
-        let mut descriptor = serde_json::json!({"side_thread_modes":["no_tools","read_only"],"capabilities":{"steer":true}});
-        super::switch_off(&mut descriptor, &["side_thread_modes.no_tools".into()]);
-        assert_eq!(
-            descriptor["side_thread_modes"],
-            serde_json::json!(["read_only"])
-        );
-        assert_eq!(descriptor["capabilities"]["steer"], true);
-    }
     #[test]
     fn an_unavailable_child_stream_removes_child_controls_and_keeps_other_features() {
         let mut descriptor = serde_json::json!({"capabilities":{"subagents":true,"subagent_limits":["at_once","depth"],"steer":true,"approvals":["command"]}});
