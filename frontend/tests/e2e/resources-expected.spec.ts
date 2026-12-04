@@ -9,7 +9,7 @@ import { RUNS_ON } from '../doubles/fixtures.ts';
 import { bodySent, PEOPLE, scenario, signIn } from './support.ts';
 import { signInForManagement } from './admin-mode-support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** What the fake API's resource part does that no real system can: a machine that runs the command it was given. */
 async function resourceControl(path: string, body: unknown = {}): Promise<unknown> {
@@ -57,6 +57,8 @@ const KINDS = [
 const pathOf = (page: Page) => page.getByRole('navigation', { name: 'Where this is' });
 const kindsOf = (page: Page) => page.getByRole('navigation', { name: 'Kinds of resources' });
 const mainOf = (page: Page) => page.getByRole('main', { name: 'Main area', exact: true });
+/** A resource's one-row header shows its name, its state and its primary act; Edit and the menu are under its Details. */
+const headerDetails = (page: Page) => mainOf(page).locator('header').first().getByRole('button', { name: 'Details', exact: true });
 const currentResource = (page: Page, name: string) => page.getByRole('tablist', { name: 'Main area', exact: true }).getByRole('tab', { name, exact: true });
 const providerEndpoints = (page: Page) => page.getByRole('heading', { name: 'Endpoints', level: 2, exact: true }).locator('xpath=ancestor::section[1]');
 
@@ -146,7 +148,7 @@ test('a row has its act at its end, and the same menu by the menu button, the ri
 
   // The act most used shows when the row is pointed at, and is named by what it does and to what.
   const open_ = row.getByRole('button', { name: 'Open Claude Code' });
-  // Primary row actions stay visible at every width; menus contain the remaining actions once.
+  // Primary row actions stay visible at every width; menus name every act once, the visible one too.
   await expect(open_).toHaveCSS('opacity', '1');
   await row.hover();
   await expect(open_).toHaveCSS('opacity', '1');
@@ -157,7 +159,7 @@ test('a row has its act at its end, and the same menu by the menu button, the ri
   await expect(menu).toBeVisible();
   const byButton = await entriesOf(menu);
   // Profiles retain no stored content to clean up, and binding changes precede their field editors.
-  expect(byButton).toEqual(['Move…', 'Duplicate', 'Duplicate to…', 'Disable…', 'Switch its threads…', 'Edit…', 'Rename…', 'Share…', 'Copy link', 'Delete…']);
+  expect(byButton).toEqual(['Move…', 'Duplicate', 'Duplicate to…', 'Open', 'Disable…', 'Switch its threads…', 'Edit…', 'Rename…', 'Share…', 'Copy link', 'Delete…']);
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
 
@@ -204,7 +206,8 @@ test('a narrow resource row keeps its primary action and menu within the table',
   expect((end?.x ?? 0) + (end?.width ?? 0), 'the menu is inside the table').toBeLessThanOrEqual((table?.x ?? 0) + (table?.width ?? 0));
   await menu.click();
   const actions = page.getByRole('menu', { name: /^Actions for Claude Code(?: · .+)?$/ });
-  await expect(actions.getByRole('menuitem', { name: 'Open', exact: true })).toHaveCount(0);
+  // The menu names every act once, the one beside it too.
+  await expect(actions.getByRole('menuitem', { name: 'Open', exact: true })).toHaveCount(1);
   await expect(actions.getByRole('menuitem', { name: 'Rename…', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await row.getByRole('button', { name: 'Open Claude Code' }).click();
@@ -297,12 +300,13 @@ test('an environment that Orch made is started from its row, and the row says it
   await expect(row.getByRole('button', { name: 'Stop Sandbox' })).toBeVisible();
   // A directory on a person's machine has no unit to start, and its row says nothing of the kind.
   await rowOf(page, 'Environments', 'Workspace').getByRole('button', { name: /^Actions for Workspace(?: · .+)?$/ }).click();
-  expect(await entriesOf(page.getByRole('menu', { name: /^Actions for Workspace(?: · .+)?$/ }))).toEqual(['Move…', 'Duplicate', 'Duplicate to…', 'Disable…', 'Edit…', 'Rename…', 'Move to another machine…', 'Share…', 'Copy link', 'Delete…', 'Clean up…']);
+  expect(await entriesOf(page.getByRole('menu', { name: /^Actions for Workspace(?: · .+)?$/ }))).toEqual(['Move…', 'Duplicate', 'Duplicate to…', 'Open', 'Disable…', 'Edit…', 'Rename…', 'Move to another machine…', 'Share…', 'Copy link', 'Delete…', 'Clean up…']);
 });
 
 test('a template is edited: its name, its description and whether it is on change; its driver is shown, read only, with why', async ({ page }) => {
   await open(page, '/resources/templates');
   await rowOf(page, 'Templates', 'Node 22 dev').getByRole('link', { name: 'Node 22 dev', exact: true }).click();
+  await headerDetails(page).click();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit Node 22 dev' });
 
@@ -323,8 +327,8 @@ test('a template is edited: its name, its description and whether it is on chang
 
   // It is off now, and the page offers the opposite act at once.
   await page.getByRole('button', { name: /^Actions for Node 22 and pnpm(?: · .+)?$/ }).click();
-  // Enable is the primary page action, so the secondary menu no longer repeats it.
-  await expect(page.getByRole('menuitem', { name: 'Enable', exact: true })).toHaveCount(0);
+  // Enable is the primary page action; the menu names it once beside the other acts.
+  await expect(page.getByRole('menuitem', { name: 'Enable', exact: true })).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Enable', exact: true })).toBeVisible();
 });
@@ -335,7 +339,7 @@ test('an environment is edited: its name and its two switches change, where it r
   const dialog = page.getByRole('dialog', { name: 'Edit Workspace' });
   await expect(dialog.getByRole('textbox', { name: 'Runs' })).toHaveAttribute('readonly', '');
   await expect(dialog.getByText(/Where it runs is chosen when it is made/)).toBeVisible();
-  await expect(dialog.getByRole('button', { name: /^Take away / })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /^Remove / })).toBeVisible();
   await expect(dialog.getByText('Moving it to another place is not offered here yet.')).toHaveCount(0);
 
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Main workspace');
@@ -694,6 +698,7 @@ test('standalone resource hints stay available and template fields share one gui
     await page.goto('/resources/machines');
     await page.getByRole('button', { name: 'Add machine' }).click();
     await expect(page.getByRole('dialog', { name: 'Add machine' })).toBeVisible();
+    await page.getByRole('dialog', { name: 'Add machine' }).getByRole('button', { name: 'Options' }).click();
     await has('machine-delegate');
     await page.keyboard.press('Escape');
   });
