@@ -112,7 +112,7 @@ it('recognizes the root entrance as its existing full page adapter', () => {
 it('opens the header’s selected turn in turn scope and keeps the whole-thread act available', () => {
   const panel = state().openTab('changes', { thread: 'thread-a', scope: 'thread' });
   openThreadChanges('thread-a', 'turn-two');
-  expect(allTabs(state().layout).find((tab) => tab.id === panel)?.of).toEqual({ thread: 'thread-a', scope: 'turn', turn: 'turn-two' });
+  expect(allTabs(state().layout).find((tab) => tab.id === panel)?.of).toEqual({ scope: 'turn', turn: 'turn-two', turnOf: 'thread-a' });
   openThreadChanges('thread-a');
-  expect(allTabs(state().layout).find((tab) => tab.id === panel)?.of).toEqual({ thread: 'thread-a', scope: 'thread' });
+  expect(allTabs(state().layout).find((tab) => tab.id === panel)?.of).toEqual({ scope: 'thread' });
 });
