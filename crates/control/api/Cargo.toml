@@ -2125,6 +2125,10 @@ name = "threads_read"
 path = "base/tests/threads_read.rs"
 
 [[test]]
+name = "request_cost"
+path = "base/tests/request_cost.rs"
+
+[[test]]
 name = "threads_settings"
 path = "base/tests/threads_settings.rs"
 
