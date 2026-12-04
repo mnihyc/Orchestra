@@ -8,6 +8,7 @@ import { useFormatContext } from '@/lib/appearance';
 import { formatDateTime, formatSpan } from '@/lib/time';
 import { FactDisclosure } from '@/ui/FactDisclosure';
 import { RelativeTime } from '@/ui/RelativeTime';
+import { Tooltip } from '@/ui/Tooltip';
 
 function currentWait(thread: Thread, turn: Turn | null) {
   const receipt = turn?.start_wait;
@@ -15,12 +16,12 @@ function currentWait(thread: Thread, turn: Turn | null) {
     && receipt?.closed_at === null ? receipt : null;
 }
 
-export function startWaitWords(thread: Thread, turn: Turn | null, t: TFunction, format: ReturnType<typeof useFormatContext>): string | null {
+export function startWaitWords(thread: Thread, turn: Turn | null, t: TFunction): string | null {
   const current = currentWait(thread, turn);
   const stage = current?.stage ?? null;
   const deadline = current?.deadline ?? null;
   if (stage === null || deadline === null) return null;
-  return `${t(stage === 'acceptance' ? 'startWaitFacts.acceptance' : stage === 'start' ? 'startWaitFacts.start' : 'startWaitFacts.events')} ${formatDateTime(deadline, format)}`;
+  return t(stage === 'acceptance' ? 'startWaitFacts.acceptance' : stage === 'start' ? 'startWaitFacts.start' : 'startWaitFacts.events');
 }
 
 export function StartWaitFacts({ thread, turn, fallback }: { thread: Thread; turn: Turn | null; fallback: ReactNode }) {
@@ -35,7 +36,7 @@ export function StartWaitFacts({ thread, turn, fallback }: { thread: Thread; tur
     : scope === 'thread' ? { scope, node: { id: thread.id, kind: 'thread', name: thread.name, redacted: false } } : null;
   const key = current?.stage === 'start' ? 'threads.start_confirmation_seconds' : current?.stage === 'events' ? 'threads.start_event_grace_seconds' : 'threads.start_acceptance_seconds';
   return <span data-start-wait={current?.stage ?? 'unreported'}>
-    <FactDisclosure fragment={stage === null || deadline === null ? fallback : <>{t(stage === 'acceptance' ? 'startWaitFacts.acceptance' : stage === 'start' ? 'startWaitFacts.start' : 'startWaitFacts.events')} <RelativeTime at={deadline} /></>}
+    <FactDisclosure fragment={stage === null || deadline === null ? fallback : <Tooltip content={t('startWaitFacts.givesUp', { time: formatDateTime(deadline, format) })}><span>{t(stage === 'acceptance' ? 'startWaitFacts.acceptance' : stage === 'start' ? 'startWaitFacts.start' : 'startWaitFacts.events')}</span></Tooltip>}
       groups={[{ key: 'start-wait', kind: 'recorded_outcome', facts: [
         { key: 'began', label: t('startWaitFacts.began'), value: current === null ? undefined : <RelativeTime at={current.began_at} /> },
         { key: 'deadline', label: t('startWaitFacts.deadline'), value: current === null ? undefined : current.deadline === null ? t('startWaitFacts.beyondCalendar') : <RelativeTime at={current.deadline} /> },
