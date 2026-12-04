@@ -1,0 +1,2 @@
+test -p orch-api-core --test request_cost -- --nocapture
+test -p orch-api-core --test threads_make -- the_settings_its_creator taken_as_a_setting
