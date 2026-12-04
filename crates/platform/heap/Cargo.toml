@@ -1,0 +1,19 @@
+[package]
+name = "orch-heap"
+description = "Gives memory a long-running program has freed back to the operating system."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+tracing.workspace = true
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true
