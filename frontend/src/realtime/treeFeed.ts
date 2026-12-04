@@ -28,7 +28,7 @@ function failure(code:string):ApiError {
 
 const cursorBoundary=(cursor:string|null|undefined):string|null=>{if(!cursor)return null;const parts=cursor.split('|');if(parts.length===5)parts[2]='current';return parts.join('|');};
 
-export function createHierarchyFeeds(socket:Pick<RealtimeSocket,'subscribe'>&Partial<Pick<RealtimeSocket,'status'>>, changed?:(org:string,rows:TreeReply['nodes'])=>void) {
+export function createHierarchyFeeds(socket:Pick<RealtimeSocket,'subscribe'>&Partial<Pick<RealtimeSocket,'status'>>, changed?:(org:string,rows:TreeReply['nodes'],parent:string)=>void) {
   const branches=new Map<string,Branch>(),sources=new Map<string,Source>(),contexts=new Map<string,{selection:TreeSelection;signal:unknown}>();
   let nextWindow=1;
   const key=(org:string,parent:string)=>JSON.stringify([org,parent]);
@@ -41,7 +41,7 @@ export function createHierarchyFeeds(socket:Pick<RealtimeSocket,'subscribe'>&Par
     const rows=new Map(pages.flatMap((page)=>page.nodes.map((row)=>[row.id,row] as const)));
     const hidden=new Map(pages.flatMap((page)=>[...page.hidden,...page.ancestorHidden??[]].map((row)=>[row.id,row] as const)));
     const ancestors=new Map(pages.flatMap((page)=>(page.ancestors??[]).map((row)=>[row.id,row] as const)));
-    changed?.(branch.org,[...ancestors.values(),...rows.values()]);
+    changed?.(branch.org,[...ancestors.values(),...rows.values()],branch.parent);
     treeWriter.branch(branch.org,branch.parent,[...rows.values()],pages.reduce((seq,page)=>Math.max(seq,page.seq),0),[...hidden.values()],[...ancestors.values()],pages.at(-1)?.next_cursor??null,pages.flatMap((page)=>page.ordering?[page.ordering]:[]));
     const partError=[...branch.pages.values()].find((page)=>page.error!==null)?.error;
     treeWriter.branchState(branch.org,branch.parent,branch.controller!==null,branch.error??partError??null,branch.controller!==null&&branch.next===true);
@@ -115,7 +115,12 @@ export function createHierarchyFeeds(socket:Pick<RealtimeSocket,'subscribe'>&Par
     } catch(error) {
       if(!current(branch,generation)||controller.signal.aborted)return;
       branch.error=error;
-      if(error instanceof ApiError&&(error.is('authz.denied')||error.is('not_found'))){branch.pages.clear();treeWriter.releaseBranch(branch.org,branch.parent);syncSource(branch.org);}
+      if(error instanceof ApiError&&(error.is('authz.denied')||error.is('not_found'))){
+        branch.pages.clear();treeWriter.releaseBranch(branch.org,branch.parent);syncSource(branch.org);
+        // A place whose contents are not found is gone (deleted, by anyone): it leaves the tree rather than standing there
+        // with Try again under it. A restore's newer row brings it back.
+        if(error.is('not_found')&&branch.parent!==branch.org)treeWriter.drop(branch.parent);
+      }
     } finally {
       if(current(branch,generation)&&branch.controller===controller){branch.controller=null;publish(branch);}
     }

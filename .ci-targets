@@ -1,0 +1,1 @@
+test -p orch-api-core --test accounts --test admin_native_scopes --test agent_list_scopes --test announcements --test ask --test binding_set --test chat_creation_scopes --test chat_mutation_scopes --test chat_reference_numbers --test chats_resource_visibility --test copy_out_ask --test delete_plan
