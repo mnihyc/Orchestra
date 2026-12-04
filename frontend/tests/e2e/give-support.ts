@@ -3,7 +3,7 @@ import { expect, type Browser, type BrowserContext, type Page } from '@playwrigh
 
 import { ACME, PEOPLE, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** Somebody of no org of the team's tree: named from outside, where the person naming may. */
 export const ZOE = { login: 'zoe', password: 'beyond the wall', name: 'Zoe Outsider' } as const;
@@ -28,7 +28,7 @@ export const line = (page: Page, name: string) => dialog(page).getByRole('group'
 
 /** Opens a browser of its own for a second person, signed in and at a path. */
 export async function second(browser: Browser, baseURL: string | undefined, path: string, person: { login: string; password: string }): Promise<{ page: Page; context: BrowserContext }> {
-  const context = await browser.newContext({ baseURL: baseURL ?? 'http://127.0.0.1:41872', locale: 'en-US', timezoneId: 'UTC' });
+  const context = await browser.newContext({ baseURL: baseURL ?? 'http://127.0.0.1:31872', locale: 'en-US', timezoneId: 'UTC' });
   const page = await context.newPage();
   await signIn(page, person);
   await page.goto(path);
