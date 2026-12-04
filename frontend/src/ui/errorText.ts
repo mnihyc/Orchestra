@@ -8,7 +8,7 @@ import { apiErrorSentence, hasErrorSentence } from '@/i18n/errors';
 import { useAppearance } from '@/lib/appearance';
 import { NetworkError, networkFailureDetails } from '@/lib/requests';
 import { formatSpan, formatTimeOfDay } from '@/lib/time';
-import { formatBytes, formatNumber } from '@/lib/format';
+import { formatNumber } from '@/lib/format';
 import nativeAliases from '@/i18n/error-aliases.json';
 
 export interface ErrorText {
@@ -37,52 +37,12 @@ function sentence(code: string, t: TFunction, locale: string): string | null {
   return hasErrorSentence(key,locale) ? t(key as TranslationKey) : null;
 }
 
-/** The sentence of a reason an answer names by a word (`reason`), with the work (`work`) and the step (`step`) it names; `null` when the catalogue has no sentence for the word. */
-function reasonSentence(error: ApiError, t: TFunction, locale: string): string | null {
-  const { reason, work, step } = error.problem;
-  if (reason === 'machine_upstream' && error.problem.policy === 'provider.upstreams') {
-    const entries = error.problem.allowed_upstreams;
-    if (Array.isArray(entries)) {
-      const addresses = entries.filter((entry):entry is string => typeof entry === 'string');
-      return t('providerCreation.upstreamsListed', { policy:'provider.upstreams', addresses:addresses.length===0?t('providerCreation.upstreamsNone'):addresses.join(', ') });
-    }
-    return t('providerCreation.upstreamsKept', { policy:'provider.upstreams' });
-  }
-  if (reason === 'harness_error' && typeof error.problem.policy === 'string'
-    && ['agent.programs', 'tools.fetch', 'agent.harnesses'].includes(error.problem.policy)) {
-    return t('ui.error.harnessBuildPolicy', { key: error.problem.policy });
-  }
-  if (typeof reason !== 'string' || !hasErrorSentence(`errors.reason.${reason}`, locale)) return null;
-  const doing = typeof work === 'string' && hasErrorSentence(`errors.reasonWork.${work}`, locale) ? t(`errors.reasonWork.${work}` as TranslationKey) : '';
-  const phases = work === 'remove' ? 'providers.runtime.removalPhase' : 'providers.runtime.phase';
-  const where = typeof step !== 'string' ? '' : hasErrorSentence(`${phases}.${step}`, locale) ? t(`${phases}.${step}` as TranslationKey) : step;
-  return t(`errors.reason.${reason}` as TranslationKey, { work: doing, step: where });
-}
-
-/** The API names the refusal and the catalogue gives its sentence in the reader's language. */
+/** What a refused Ask says: the API names the reason it refused for, and the catalogue gives its sentence in the reader's language. */
 function refusalSentence(error: ApiError, t: TFunction, locale: string): string | null {
   const reason = error.problem.reason;
-  if (error.code === 'model.not_allowed' && reason === 'generation_unsupported') return t('errors.ask.generation_unsupported');
   if (error.status !== 403 || typeof reason !== 'string') return null;
   const key = `errors.ask.${reason}`;
   return hasErrorSentence(key, locale) ? t(key as TranslationKey) : null;
-}
-
-/** Captured upstream rules use the same failure line, with the actual amount rather than a UI default. */
-function upstreamSentence(details: unknown, t: TFunction, context: {locale:string;timeZone?:string|undefined}): string | null {
-  if (typeof details !== 'object' || details === null || !('upstream' in details)) return null;
-  const fact = details.upstream;
-  if (typeof fact !== 'object' || fact === null || !('rule' in fact)) return null;
-  if (fact.rule === 'whole-reply-size' && 'bytes' in fact && typeof fact.bytes === 'number' && Number.isFinite(fact.bytes) && fact.bytes > 0) return t('ui.error.upstreamSize', {size:formatBytes(fact.bytes,context.locale)});
-  if (!('seconds' in fact) || typeof fact.seconds !== 'number' || !Number.isFinite(fact.seconds) || fact.seconds <= 0) return null;
-  const time = formatSpan(fact.seconds * 1000,context);
-  switch (fact.rule) {
-    case 'response-header': return t('ui.error.upstreamHeader',{time});
-    case 'whole-reply': return t('ui.error.upstreamWhole',{time});
-    case 'silence': return t('ui.error.upstreamSilence',{time});
-    case 'connection': return t('ui.error.upstreamConnection',{time});
-    default: return null;
-  }
 }
 
 /** Puts an error into words. `t` is the catalogue; the time of a "try again at" is said in `context`. */
@@ -99,12 +59,10 @@ export function errorText(
     const at = error.retryAt === null ? null : formatTimeOfDay(error.retryAt, context);
     const wait = databaseWaitOf(error);
     const databaseMessages = { acquire: 'databaseWait.messages.acquire', statement: 'databaseWait.messages.statement', idle_transaction: 'databaseWait.messages.idleTransaction' } as const;
-    const message = (wait === null ? null : t(databaseMessages[wait.phase])) ?? upstreamSentence(error.problem,t,context) ?? refusalSentence(error, t, context.locale) ?? (invitationIssuerAuthorityLost(error) ? t('auth.invite.issuerAuthorityLost')
+    const message = (wait === null ? null : t(databaseMessages[wait.phase])) ?? refusalSentence(error, t, context.locale) ?? (invitationIssuerAuthorityLost(error) ? t('auth.invite.issuerAuthorityLost')
       : error.code === 'rate_limited' && at !== null ? t('errorsAt.rate_limited', { time: at }) : apiErrorSentence(error.code, error.status, t, context.locale));
-    const reason = reasonSentence(error, t, context.locale);
     return {
       message,
-      ...(reason === null ? {} : { diagnostic: reason }),
       code: error.code,
       requestId: error.requestId === '' ? null : error.requestId,
       status: error.status,
@@ -134,8 +92,6 @@ export function errorText(
       message: t('ui.error.subscriptionCapacity'), code: error.code, requestId: null, status: null, retryable: true,
     };
     const nativeDetails = 'details' in error && typeof error.details === 'object' && error.details !== null ? error.details : null;
-    const upstream = upstreamSentence(nativeDetails,t,context);
-    if (upstream !== null) return {message:upstream,code:error.code,requestId:null,status:null,retryable:error.code==='timeout'};
     const reason = 'reason' in error && typeof error.reason === 'string' ? error.reason
       : nativeDetails !== null && 'reason' in nativeDetails && typeof nativeDetails.reason === 'string' ? nativeDetails.reason : null;
     if (error.code === 'model_unavailable' && reason === 'credit_program') {

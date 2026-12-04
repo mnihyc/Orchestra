@@ -41,7 +41,7 @@ pub const STDERR_TAIL_LINES: usize = 12;
 /// A missing newline cannot grow a diagnostic forever; keep the latest 64 KiB of the reason.
 pub const STDERR_TAIL_BYTES: usize = 64 * 1024;
 /// Drain diagnostics in ordinary 8 KiB I/O chunks without buffering an entire native line.
-pub(crate) const STDERR_READ_BYTES: usize = 8 * 1024;
+const STDERR_READ_BYTES: usize = 8 * 1024;
 
 /// The file of the home in which a sign-in is kept.
 pub const AUTH_FILE: &str = "auth.json";

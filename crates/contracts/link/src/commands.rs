@@ -27,8 +27,6 @@ pub use crate::browser::{
     BrowserAdopt, BrowserAdoptResult, BrowserClose, BrowserOpen, BrowserOpenResult,
     BrowserProfileCommand, BrowserProfileResult, ScreenLook, ScreenLookResult,
 };
-pub use crate::native_target::{NativeTarget, SessionTarget};
-
 use crate::events::{EnvironmentFacts, NodeCapacity, NodeStorage};
 use crate::foreign;
 use crate::policy::LocalPolicy;
@@ -347,17 +345,7 @@ pub fn resolve_reference_values<E>(
 
 /// A command, as it is sent to a machine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[schemars(extend("required" = ["id", "k", "deadline", "authority_until", "b"]))]
 pub struct Cmd {
-    /// The original factual member set, never a grant or a later session lookup.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub native_members: Option<Vec<crate::tool_sessions::ToolSessionMember>>,
-    /// The revision frozen with those original native facts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub native_revision: Option<i64>,
-    /// The physical operand captured at acceptance; absent only for acts without a native target.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub native_target: Option<crate::native_target::NativeTarget>,
     /// The command's identifier: the same every time it is sent.
     pub id: Id,
     /// Its kind.
@@ -369,19 +357,9 @@ pub struct Cmd {
     /// The latest arrival time. Once accepted, admission and serial-key queue time are credited
     /// to execution, including after a connector restart.
     pub deadline: Time,
-    /// The original credential/operation bound. Queue time never extends it; null is
-    /// explicitly unbounded and grants no permission. The server supplies this fact.
-    #[serde(deserialize_with = "explicit_authority_until")]
-    pub authority_until: Option<Time>,
     /// Its body, as its kind defines it.
     #[serde(rename = "b")]
     pub body: Json,
-}
-
-fn explicit_authority_until<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Time>, D::Error> {
-    Option::<Time>::deserialize(deserializer)
 }
 
 /// A live replacement of a retained session's forwarder ticket is never a durable command.
@@ -636,8 +614,6 @@ error_codes! {
     OfflinePeer = "offline_peer";
     /// It took longer than it may.
     Timeout = "timeout";
-    /// The repository transfer made no progress during its idle allowance.
-    CloneStalled = "clone_stalled";
     /// The machine itself failed.
     Internal = "internal";
 }
@@ -976,38 +952,6 @@ pub use crate::browser_window::{DisplayOpen, DisplayOpenResult};
 pub use crate::display::{DisplayAdopt, DisplayAdoptResult, DisplayClose};
 pub use orch_api_contract::machine_programs::MachineProgramsCommand;
 
-/// The server's native program operation; browser input never supplies decision attribution.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MachineProgramsRequest {
-    /// The original requested program act.
-    pub request: MachineProgramsCommand,
-    /// The recorded manager for ConfirmHarness; every other act carries none.
-    pub confirmation: Option<orch_agent_programs::confirmation::Confirmation>,
-    /// The system's deadline for a program to print its interface, in seconds: CheckHarness carries it, every other
-    /// act none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub interface_timeout_secs: Option<u32>,
-}
-
-impl MachineProgramsRequest {
-    /// Confirmation attribution accompanies only an actual program confirmation, and a deadline exactly a check.
-    #[must_use]
-    pub fn coherent(&self) -> bool {
-        if self.interface_timeout_secs.is_some()
-            != matches!(&self.request, MachineProgramsCommand::CheckHarness { .. })
-        {
-            return false;
-        }
-        match &self.request {
-            MachineProgramsCommand::ConfirmHarness { .. } => self
-                .confirmation
-                .is_some_and(|decision| !decision.by.is_nil()),
-            _ => self.confirmation.is_none(),
-        }
-    }
-}
-
 commands! {
     /// Reads what a machine is and has.
     MachineProbe = "machine.probe": ANY, Machine, 30, None, MachineProbe => MachineFacts;
@@ -1016,16 +960,12 @@ commands! {
     /// Installs the recommended verified build after the server has fenced and drained hosted turns.
     /// Local update.auto is checked again on receipt and immediately before installation.
     MachineUpdateNow = "machine.update.now": ANY, Machine, 30, None, MachineUpdateNow => MachineUpdateNowResult;
-    /// Runs or observes only this installation's release updater on its bundled node.
-    NodeServerUpdate = "node.server.update": NODE, Machine, 60, None, NodeServerUpdate => orch_api_contract::admin::ServerUpdateObservation;
     /// Changes keys of a machine's local policy that its owner handed over.
     MachinePolicySet = "machine.policy.set": CONNECTED, Machine, 30, None, MachinePolicySet => MachinePolicySetResult;
     /// Changes or probes locally supervised programs, within the existing provider startup budget.
-    MachinePrograms = "machine.programs": ANY, Machine, 120, None, MachineProgramsRequest => MachineFacts;
+    MachinePrograms = "machine.programs": ANY, Machine, 120, None, MachineProgramsCommand => MachineFacts;
     /// Saves delegated connector roles, then reconnects through the native supervisor.
     MachineRolesSet = "machine.roles.set": ANY, Machine, 30, None, MachineRolesSet => MachineRolesSetResult;
-    /// Saves a primary choice within the same advertised installation, then reconnects after its durable reply.
-    MachineGatewaySet = "machine.gateway.set": ANY, Machine, 30, None, MachineGatewaySet => MachineGatewaySetResult;
     /// Runs one named command after a managed unit starts, keeping its result for this run.
     /// Its hour-long maximum plus thirty seconds allows bounded drain and durable result storage.
     UnitAfterUp = "unit.after_up": AFTER_UP_HOST, Runtime, 3630, None, UnitAfterUp => UnitAfterUpResult;
@@ -1130,8 +1070,6 @@ commands! {
     /// Generates one tool-capable dialogue step. Five minutes matches the stream idle
     /// boundary; the host bounds the whole conversation independently.
     ProviderGenerate = "provider.generate": PROVIDER, None, 300, Download, ProviderGenerate => ProviderGenerateResult;
-    /// Streams one source-bound public model call through the same local forwarder.
-    ProviderRelay = "provider.relay": PROVIDER, None, 600, None, ProviderRelay => LeaseCloseResult;
     /// One explicitly admitted extension-declared service request, with no model or credential in its body.
     ProviderService = "provider.service": PROVIDER, Provider, 300, Upload, ProviderService => ProviderServiceResult;
     /// Turns texts into vectors on the system's own behalf, to search by meaning. A batch on a processor of a few
@@ -1175,26 +1113,12 @@ commands! {
     FsStat = "fs.stat": ENVIRONMENT, None, 15, None, FsStat => foreign::FileStat;
     /// Uploads a file's content, unless the system holds it already.
     FsFetch = "fs.fetch": ENVIRONMENT, None, 600, Upload, FsFetch => FsFetchResult;
-    /// Describes a transit file without storing its content.
-    FsRelayDescribe = "fs.relay.describe": ENVIRONMENT, None, 21600, None, FsRelayDescribe => FsFetchResult;
-    /// Sends a selected range through the memory relay, granting no stored-blob access.
-    FsRelaySend = "fs.relay.send": ENVIRONMENT, None, 21600, None, FsRelaySend => Empty;
-    FsRelayArchiveRead = "fs.relay.archive-read": ENVIRONMENT, None, 21600, None, FsRelayArchiveRead => FsArchiveReadResult;
-    /// Receives into a native temporary file while other environment work continues.
-    FsRelayReceive = "fs.relay.receive": ENVIRONMENT, None, 21600, None, FsRelayReceive => FsRelayProgress;
-    /// Prepares an upload beside its final destination without blocking other environment work.
-    FsRelayVerify = "fs.relay.verify": ENVIRONMENT, None, 21600, None, FsRelayVerify => FsRelayVerified;
-    FsRelayPrepare = "fs.relay.prepare": ENVIRONMENT, None, 21600, None, FsRelayPrepare => Empty;
-    /// Commits a completely received file after checking the destination's current version.
-    FsRelayCommit = "fs.relay.commit": ENVIRONMENT, Environment, 600, None, FsRelayCommit => foreign::FileStat;
-    /// Removes only the temporary file owned by a cancelled upload.
-    FsRelayAbort = "fs.relay.abort": ENVIRONMENT, None, 600, None, FsRelayAbort => Empty;
     /// Writes a file from stored content.
     FsWrite = "fs.write": ENVIRONMENT, Environment, 600, Download, FsWrite => foreign::FileStat;
     /// Makes a directory.
     FsMkdir = "fs.mkdir": ENVIRONMENT, Environment, 60, None, FsMkdir => foreign::FileStat;
     /// Renames or moves a file or a directory.
-    FsRename = "fs.rename": ENVIRONMENT, Environment, 60, None, FsRename => foreign::FileRenameResult;
+    FsRename = "fs.rename": ENVIRONMENT, Environment, 60, None, FsRename => foreign::FileStat;
     /// Removes a file or a directory.
     FsRemove = "fs.remove": ENVIRONMENT, Environment, 60, None, FsRemove => Empty;
     /// Copies a file, or a directory with what is in it.
@@ -1276,12 +1200,10 @@ commands! {
     WatchSet = "watch.set": ENVIRONMENT, None, 15, None, WatchSet => Empty;
     /// Makes a unit for a runtime.
     NodeRuntimeCreate = "node.runtime.create": NODE, Runtime, 600, None, NodeRuntimeCreate => NodeRuntimeCreateResult;
-    /// Admits one source-owned isolated program over an actual provider placement.
-    NodeProgramAdmit = "node.program.admit": NODE, Runtime, 120, None, NodeProgramAdmit => Empty;
     /// Starts a runtime's unit.
-    NodeRuntimeStart = "node.runtime.start": NODE, Runtime, 120, None, NodeRuntimeStart => NodeRuntimeStartResult;
+    NodeRuntimeStart = "node.runtime.start": NODE, Runtime, 120, None, NodeRuntimeStart => Empty;
     /// Stops a runtime's unit.
-    NodeRuntimeStop = "node.runtime.stop": NODE, Runtime, 120, None, NodeRuntimeStop => NodeRuntimeStopResult;
+    NodeRuntimeStop = "node.runtime.stop": NODE, Runtime, 120, None, NodeRuntimeStop => Empty;
     /// Removes a runtime's unit.
     NodeRuntimeRemove = "node.runtime.remove": NODE, Runtime, 120, None, NodeRuntimeRemove => Empty;
     /// Installs a runtime's network policy and retains its requested restriction before acknowledging.
@@ -1327,15 +1249,15 @@ commands! {
     /// Restores a carried owned volume before the target unit is created or started.
     NodeRuntimeVolumeImport = "node.runtime.volume.import": NODE, Runtime, 21600, Download, NodeRuntimeVolumeImport => Empty;
     /// Checks whole owned-volume carry support on the target before a plan can be confirmed.
-    NodeVolumeCarryCheck = "node.volume.carry-check": DATA_MAKER, None, 25, None, NodeVolumeCarryCheck => NodeVolumeCarryCheckResult;
+    NodeVolumeCarryCheck = "node.volume.carry-check": NODE, None, 25, None, NodeVolumeCarryCheck => NodeVolumeCarryCheckResult;
     /// Counts a mount's data where it is, before a copy of it is planned.
-    NodeMountMeasure = "node.mount.measure": DATA_MAKER, None, 3600, None, NodeMountMeasure => orch_driver_contract::volumes::VolumeMeasure;
+    NodeMountMeasure = "node.mount.measure": NODE, None, 3600, None, NodeMountMeasure => orch_driver_contract::volumes::VolumeMeasure;
     /// Fingerprints a mount's data in place without following links or changing it.
     NodeMountFingerprint = "node.mount.fingerprint": NODE, None, 3600, None, NodeMountFingerprint => NodeMountFingerprintResult;
     /// Archives a mount's data where it is, as checked parts in the content store, for a copy to another host.
-    NodeMountExport = "node.mount.export": DATA_MAKER, Volume, 21600, Upload, NodeMountExport => VolumeArchive;
+    NodeMountExport = "node.mount.export": NODE, Volume, 21600, Upload, NodeMountExport => VolumeArchive;
     /// Unpacks a copy of a mount's data into a volume made for that mount, which no unit uses.
-    NodeMountImport = "node.mount.import": DATA_MAKER, Volume, 21600, Download, NodeMountImport => Empty;
+    NodeMountImport = "node.mount.import": NODE, Volume, 21600, Download, NodeMountImport => Empty;
     /// Makes what a unit's file system comes from available on a host.
     NodeImageEnsure = "node.image.ensure": NODE, Image, 3600, Download, NodeImageEnsure => NodeImageEnsureResult;
     /// Proposes a template's spec from something a person already has.
@@ -1389,7 +1311,6 @@ impl CommandKind {
                 | Self::FsRestorePlan
                 | Self::WorkspaceObserve
                 | Self::ProcList
-                | Self::NodeRuntimeStop
                 | Self::NodeResourcesList
         )
     }
@@ -1404,59 +1325,12 @@ impl Cmd {
         body: &B,
     ) -> Result<Self, serde_json::Error> {
         Ok(Self {
-            authority_until: None,
-            native_target: None,
-            native_members: None,
-            native_revision: None,
             id,
             kind: B::KIND.as_str().to_owned(),
             key: key.wire(),
             deadline,
             body: serde_json::to_value(body)?,
         })
-    }
-
-    /// Copies only the accepted command's factual session operands to its wire header.
-    pub fn set_session_facts(&mut self, facts: &Json) -> Result<(), serde_json::Error> {
-        #[derive(Deserialize)]
-        struct Nonce {
-            nonce: Id,
-        }
-        if let Some(target) = facts.get("native_target") {
-            self.native_target = Some(serde_json::from_value(target.clone())?);
-        }
-        if !matches!(
-            crate::native_target::session_action(&self.kind, &self.body),
-            Some(
-                crate::native_target::SessionAction::Open
-                    | crate::native_target::SessionAction::Model
-                    | crate::native_target::SessionAction::Mcp
-            )
-        ) {
-            self.native_members = None;
-            self.native_revision = None;
-            return Ok(());
-        }
-        self.native_revision = facts
-            .get("revision")
-            .map(|value| serde_json::from_value(value.clone()))
-            .transpose()?;
-        self.native_members = facts
-            .get("members")
-            .map(|value| {
-                let members: BTreeMap<String, Nonce> = serde_json::from_value(value.clone())?;
-                Ok::<_, serde_json::Error>(
-                    members
-                        .into_iter()
-                        .map(|(member, value)| crate::tool_sessions::ToolSessionMember {
-                            member,
-                            nonce: value.nonce,
-                        })
-                        .collect(),
-                )
-            })
-            .transpose()?;
-        Ok(())
     }
 
     /// The command, when its kind is one of the catalogue and its body
@@ -1550,18 +1424,6 @@ pub struct MachineUpdateNowResult {
     pub detail: String,
 }
 
-/// A release selection, never a native path, executable, argument list or download URL.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct NodeServerUpdate {
-    /// Positive preparation allowance from the accepted system setting, not a cap on the detached release job.
-    pub timeout_secs: u64,
-    /// The same durable job identity across API and node restarts.
-    pub job_id: orch_types::Id,
-    /// The exact validated semantic release selected at admission.
-    pub release: String,
-}
-
 /// The body of `machine.policy.set`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MachinePolicySet {
@@ -1584,19 +1446,6 @@ pub struct MachineRolesSetResult {
     pub roles: Vec<String>,
     /// False for an idempotent request for the currently active roles.
     pub reconnecting: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MachineGatewaySet {
-    pub choice: crate::gateways::GatewayChoice,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MachineGatewaySetResult {
-    pub choice: crate::gateways::GatewayChoice,
-    pub changed: bool,
 }
 
 /// The result of `machine.policy.set`.
@@ -1704,12 +1553,6 @@ pub struct AgentPtyOpenResult {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentRuntime {
-    /// Exact listed build for a missing program, fetched only under this machine's current local policy.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub build: Option<NodeToolEnsure>,
-    /// Keep this environment-hosted connection's own home in its persistent home volume.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub environment_home: bool,
     /// Declared runtime resources, enforced where its actual process controls support them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<orch_driver_contract::runtime::Resources>,
@@ -1755,9 +1598,6 @@ pub struct AgentStart {
 /// The result of `agent.start`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentStartResult {
-    /// Home evidence from the process that actually started, also returned when reusing it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home: Option<orch_driver_contract::runtime::HarnessHome>,
     /// The requested process was already running unchanged; after-start commands are not repeated.
     #[serde(default)]
     pub reused: bool,
@@ -2042,8 +1882,9 @@ pub struct SessionOpenSkill {
 /// A tool server of the environment that the session is given.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionOpenMcp {
-    /// Stable Orch membership, separate from the name a harness sees.
-    pub server_id: Id,
+    /// Stable Orch membership, separate from the name a harness sees; absent on older commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<Id>,
     /// The name the server is offered under.
     pub name: String,
     /// The ticket that opens the tunnels to it.
@@ -2053,9 +1894,6 @@ pub struct SessionOpenMcp {
 /// The body of `session.open`: everything a session is set up with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionOpen {
-    /// The actual owned isolated work; its ticket stays with the trusted adapter.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub program_work: Option<crate::program_work::Session>,
     /// Bytes retained for one native text output; resolved from the thread setting.
     pub output_capture_bytes: u64,
     /// Current admitted model metadata and unchanged core capability resolutions.
@@ -2618,8 +2456,6 @@ pub struct ProviderResetConsumeResult {
 /// The body of `provider.discover_models`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProviderDiscoverModels {
-    /// Resolved whole-response bytes for the complete normalized model catalogue.
-    pub max_report_bytes: u64,
     /// The provider.
     pub provider_id: Id,
     /// Where its models are listed from; absent, its default source, as before sources were chosen.
@@ -2648,16 +2484,9 @@ pub struct ProviderStartUpstream {
     pub options: Json,
 }
 
-/// Captured model-service HTTP policy, shared by native and public callers.
-pub use orch_provider_contract::models::UpstreamPolicy;
-
 /// The body of `provider.start`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ProviderStart {
-    /// Resolved operational deadlines and whole-reply size for this native start.
-    pub upstream_policy: UpstreamPolicy,
-    /// Captured output fallback for translated requests; pairing policy is checked by the issuer.
-    pub translation_output_tokens: i64,
     /// The provider.
     pub provider_id: Id,
     /// The protocols it serves.
@@ -2673,41 +2502,6 @@ pub struct ProviderStart {
     /// key is presented as each endpoint's options say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presenter: Option<orch_provider_contract::SourceSpec>,
-}
-
-/// A public call's native metadata; its request contents travel only through the memory rendezvous.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ProviderRelay {
-    /// Current provider configuration and native-only credential references for this one call.
-    pub start: ProviderStart,
-    /// The exact admitted model scope of this one call, using its call identity as lease identity.
-    pub lease: LeaseOpen,
-    /// One command-bound rendezvous, first for the request, then the response.
-    pub relay_id: Id,
-    /// The format's allowed path below the SDK base.
-    pub path: String,
-    /// Only the admitted model-interface headers; no Orch credential.
-    pub headers: BTreeMap<String, String>,
-    /// The normalized request's exact byte count.
-    pub request_bytes: i64,
-    /// The normalized request's digest, checked before any upstream effect.
-    pub request_hash: Hash,
-    /// The same captured public request setting bounds the native outgoing request.
-    pub max_request_bytes: u64,
-    /// Resolved silence allowance for this transfer.
-    pub idle_secs: u64,
-    /// Resolved transient retry delay.
-    pub retry_ms: u64,
-}
-
-/// The response head preceding a public model body's bytes in its memory stream.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ProviderRelayHead {
-    /// The model service's actual HTTP status.
-    pub status: u16,
-    /// Header octets preserve repeated fields and non-UTF-8 values.
-    pub headers: Vec<(String, Vec<u8>)>,
 }
 
 /// The body of `provider.stop`.
@@ -3882,188 +3676,12 @@ pub struct FsFetch {
 pub struct FsFetchResult {
     /// Native geometry of the resolved bytes; retained content never loses this lower bound.
     pub minimum_reach: crate::policy::FileReach,
-    /// The verified content version, whether described at its source or uploaded.
+    /// The hash of the file's content, which the system now holds.
     pub hash: Hash,
     /// Its size in bytes.
     pub size: i64,
     /// When it was last changed, in nanoseconds since 1970.
     pub mtime_ns: i64,
-}
-
-/// A file whose content stays at its source until an explicit ranged reading.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct FsRelayDescribe {
-    /// The current reader’s admitted native path bounds.
-    pub access: FsAccess,
-    /// The environment that owns the file.
-    pub environment_id: Id,
-    /// A readable attached mount, or the workspace.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mount: Option<String>,
-    /// Its path within that root.
-    pub path: String,
-}
-
-/// A version-checked range of a file, sent through its command's memory rendezvous.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct FsRelaySend {
-    /// The current reader’s admitted native path bounds.
-    pub access: FsAccess,
-    /// The environment that owns the file.
-    pub environment_id: Id,
-    /// A readable attached mount, or the workspace.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mount: Option<String>,
-    /// Its path within that root.
-    pub path: String,
-    /// The content version the person opened.
-    pub hash: Hash,
-    /// The first byte within that file.
-    pub offset: i64,
-    /// The bytes this response will carry.
-    pub len: i64,
-    /// The command-bound memory rendezvous.
-    pub relay_id: Id,
-    /// The resolved time allowed without progress.
-    pub idle_secs: u64,
-    /// The resolved pause between transient transport failures.
-    pub retry_ms: u64,
-}
-
-/// An archive entry decoded within its preview bound and sent through memory, never blob storage.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct FsRelayArchiveRead {
-    /// The current reader’s admitted native path bounds.
-    pub access: FsAccess,
-    /// The environment holding the archive.
-    pub environment_id: Id,
-    /// The archive's workspace-relative path.
-    pub path: String,
-    /// The file entry to open, without unpacking it into the workspace.
-    pub entry: String,
-    /// The command-bound memory rendezvous.
-    pub relay_id: Id,
-    /// The resolved progress allowance.
-    pub idle_secs: u64,
-    /// The resolved pause between transient transport failures.
-    pub retry_ms: u64,
-    /// The caller's preview source bound; the native preview bound also applies.
-    pub max_bytes: i64,
-}
-
-/// A resumable upload into the destination machine's own temporary file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct FsRelayReceive {
-    /// The environment that owns the destination.
-    pub environment_id: Id,
-    /// The initial destination, beside which the temporary file is kept.
-    pub path: String,
-    /// The person's upload session, stable across reconnections.
-    pub session_id: Id,
-    /// This command's memory rendezvous, renewed for a resumed receive.
-    pub relay_id: Id,
-    /// The complete file size; it does not need server blob storage.
-    pub size: i64,
-    /// The durable prefix requested by this piece; never beyond the full size.
-    pub end: i64,
-    /// The resolved time allowed without progress.
-    pub idle_secs: u64,
-    /// The resolved pause between transient transport failures.
-    pub retry_ms: u64,
-    /// When the upload session and its native temporary file expire.
-    pub expires_at: Time,
-    /// The session's captured idle interval, renewed at its actual acknowledged progress.
-    pub retention_secs: u64,
-}
-
-/// The native destination's actual durable prefix, without claiming a completed content hash.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FsRelayProgress {
-    /// Bytes actually flushed at the destination, including a prefix whose response was lost.
-    pub received: i64,
-    /// The idle expiry actually retained at the destination.
-    pub expires_at: Time,
-}
-
-/// Checks a completely received native upload independently of its short browser piece requests.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct FsRelayVerify {
-    /// The environment holding the private temporary file.
-    pub environment_id: Id,
-    /// The destination named when receiving began.
-    pub receive_path: String,
-    /// The upload's native identity.
-    pub session_id: Id,
-    /// The upload's captured idle retention, renewed after its actual verification completes.
-    pub retention_secs: u64,
-}
-
-/// The destination's verified content and the idle lease it actually retained for publication.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FsRelayVerified {
-    pub file: FsFetchResult,
-    pub expires_at: Time,
-}
-
-/// Prepares a received upload beside its final destination before taking the environment serial key.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct FsRelayPrepare {
-    /// The environment that owns the upload.
-    pub environment_id: Id,
-    /// The original destination of the receive command.
-    pub receive_path: String,
-    /// Its chosen final destination.
-    pub path: String,
-    /// The upload session to prepare.
-    pub session_id: Id,
-    /// The actual durable file job and its captured I/O allowance, where this is job work.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub work: Option<WorkReport>,
-}
-
-/// Publishes an upload only after its content and the target's current version are checked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct FsRelayCommit {
-    /// The environment that owns the upload.
-    pub environment_id: Id,
-    /// The original destination of the receive command.
-    pub receive_path: String,
-    /// The chosen final path, including a person's Keep both choice.
-    pub path: String,
-    /// The upload session whose temporary file is committed.
-    pub session_id: Id,
-    /// The hash the destination computed after receiving the complete file.
-    pub hash: Hash,
-    /// Its complete size.
-    pub size: i64,
-    /// Permission bits, or the existing destination's mode.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<u32>,
-    /// What must still be at the final destination.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_hash: Option<ExpectedHash>,
-    /// The actual durable file job and its captured I/O allowance, where this is job work.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub work: Option<WorkReport>,
-}
-
-/// Removes the hidden temporary file of one cancelled upload.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct FsRelayAbort {
-    /// The environment that owns it.
-    pub environment_id: Id,
-    /// The original destination of the receive command.
-    pub receive_path: String,
-    /// Its upload session.
-    pub session_id: Id,
 }
 
 /// What has to be at a path for a write to go ahead.
@@ -4672,18 +4290,6 @@ pub struct NodeRuntimeCreate(pub foreign::RuntimeSpec);
 pub struct NodeRuntimeCreateResult {
     /// The driver's own reference for what it made.
     pub unit: foreign::UnitRef,
-    /// The original native unit/start this creation observed, retained through later preparation.
-    pub source: crate::native_target::RuntimeSource,
-}
-
-/// Admit a private capability program without creating a unit or lending environment access.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct NodeProgramAdmit {
-    /// The work identity used by its native serial key.
-    pub runtime_id: Id,
-    /// Immutable physical facts supplied by the real controller producer.
-    pub work: crate::program_work::Admission,
 }
 
 /// The body of `node.runtime.start`.
@@ -4691,45 +4297,6 @@ pub struct NodeProgramAdmit {
 pub struct NodeRuntimeStart {
     /// The runtime.
     pub runtime_id: Id,
-}
-
-/// The actual original native start or unchanged running reuse confirmed by this command.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct NodeRuntimeStartResult {
-    /// Captured under the runtime's native effect lock; untracked never means absent.
-    pub source: crate::native_target::RuntimeSource,
-    /// Whether this exact physical unit was already running without a new start.
-    pub reused: bool,
-}
-
-/// Factual completion of an original native Stop, independent of its caller's permission.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
-pub enum NodeRuntimeStopResult {
-    /// This actual physical source is stopped (including an already stopped original).
-    Stopped {
-        source: crate::native_target::RuntimeSource,
-    },
-    /// These exact owned originals or admitted openings are known absent or closed.
-    /// This never means that an unknown current source was absent.
-    Absent { originals: Vec<Id> },
-}
-impl NodeRuntimeStopResult {
-    #[must_use]
-    pub fn coherent(&self) -> bool {
-        match self {
-            Self::Stopped { source } => source.incarnation.is_some_and(|id| !id.is_nil()),
-            Self::Absent { originals } => {
-                originals.iter().all(|id| !id.is_nil())
-                    && originals
-                        .iter()
-                        .collect::<std::collections::BTreeSet<_>>()
-                        .len()
-                        == originals.len()
-            }
-        }
-    }
 }
 
 /// The body of `node.network.apply`, supplied by the system to the registered host node.
@@ -5755,37 +5322,6 @@ mod tests {
         text.parse().unwrap()
     }
 
-    #[test]
-    fn a_native_command_retains_its_explicit_original_authority_deadline_separate_from_its_work_budget()
-     {
-        let mut command = Cmd::new(
-            id(COMMAND),
-            &SerialKey::Thread(id(THREAD)),
-            time("2026-10-08T17:09:05.000Z"),
-            &SessionClose {
-                thread_id: id(THREAD),
-            },
-        )
-        .unwrap();
-        let unbounded = serde_json::to_value(&command).unwrap();
-        assert!(unbounded.get("authority_until").is_some_and(Json::is_null));
-        assert_eq!(
-            serde_json::from_value::<Cmd>(unbounded.clone()).unwrap(),
-            command
-        );
-        let mut missing = unbounded;
-        missing.as_object_mut().unwrap().remove("authority_until");
-        assert!(
-            serde_json::from_value::<Cmd>(missing).is_err(),
-            "an omitted old form is not an unbounded authority fact"
-        );
-        command.authority_until = Some(time("2026-10-08T17:04:35.000Z"));
-        let saved = serde_json::to_value(&command).unwrap();
-        assert_eq!(saved["authority_until"], "2026-10-08T17:04:35.000Z");
-        assert_eq!(saved["deadline"], "2026-10-08T17:09:05.000Z");
-        assert_eq!(serde_json::from_value::<Cmd>(saved).unwrap(), command);
-    }
-
     /// Reads `example` as a `T`, writes it again and expects the same JSON.
     fn round_trip<T: Serialize + DeserializeOwned>(example: Json) -> T {
         let read: T = serde_json::from_value(example.clone()).unwrap();
@@ -5852,41 +5388,6 @@ mod tests {
         assert_eq!(FsFetch::KIND.key(), KeyKind::None);
     }
 
-    #[test]
-    fn file_relay_staging_and_reading_leave_other_environment_work_free_and_only_commit_takes_the_key()
-     {
-        assert_eq!(FsRelayDescribe::KIND.key(), KeyKind::None);
-        assert_eq!(FsRelaySend::KIND.key(), KeyKind::None);
-        assert_eq!(FsRelayReceive::KIND.key(), KeyKind::None);
-        assert_eq!(FsRelayAbort::KIND.key(), KeyKind::None);
-        assert_eq!(FsRelayPrepare::KIND.key(), KeyKind::None);
-        assert_eq!(FsRelayCommit::KIND.key(), KeyKind::Environment);
-        for kind in [
-            FsRelaySend::KIND,
-            FsRelayReceive::KIND,
-            FsRelayArchiveRead::KIND,
-        ] {
-            assert_eq!(
-                kind.transfer(),
-                Transfer::None,
-                "relay commands grant no access to the stored blob endpoint"
-            );
-        }
-        let staged: FsRelayReceive = round_trip(json!({
-            "environment_id": ENVIRONMENT_ID, "path": "output/file.txt", "session_id": THREAD,
-            "relay_id": SEGMENT, "size": 19, "end": 7, "idle_secs": 120, "retry_ms": 250, "retention_secs": 86400,
-            "expires_at": "2026-11-18T01:00:00.000Z"
-        }));
-        assert_eq!((staged.size, staged.end), (19, 7));
-        assert_eq!(FsRelayVerify::KIND.key(), KeyKind::None);
-        let committed: FsRelayCommit = round_trip(json!({
-            "environment_id": ENVIRONMENT_ID, "receive_path": "output/file.txt", "path": "output/file-2.txt",
-            "session_id": THREAD, "hash": Hash::of(b"received"), "size": 8,
-            "expected_hash": "none"
-        }));
-        assert_eq!(committed.expected_hash, Some(ExpectedHash::Absent));
-    }
-
     fn session_open_example() -> Json {
         json!({
             "agent_id": AGENT_ID, "thread_id": THREAD, "segment_id": SEGMENT,
@@ -5910,7 +5411,7 @@ mod tests {
                           "ticket": { "$ticket": { "kind": "llm" } } },
             "exec": { "executor": "orch-exec", "tool_set": "claude-code", "environment_id": ENVIRONMENT_ID,
                       "generation": 3, "ticket": { "$ticket": { "kind": "mcp" } } },
-            "mcp": [ { "server_id": SECRET, "name": "tmux", "ticket": { "$ticket": { "kind": "mcp" } } } ],
+            "mcp": [ { "name": "tmux", "ticket": { "$ticket": { "kind": "mcp" } } } ],
             "orch_tools": ["list_shared", "read_shared", "search_shared", "download_shared", "edit_document",
                            "send_message", "announce", "request_capability"],
             "output_capture_bytes":67108864, "raw_events": true, "raw_after": 42
@@ -5921,7 +5422,7 @@ mod tests {
     fn a_command_frame_reads_and_writes_as_the_protocol_has_it() {
         let cmd: Cmd = round_trip(json!({
             "id": COMMAND, "k": "turn.interrupt", "key": THREAD,
-            "deadline": "2026-10-08T17:04:35.000Z", "authority_until": null, "b": { "thread_id": THREAD, "turn_id": TURN }
+            "deadline": "2026-10-08T17:04:35.000Z", "b": { "thread_id": THREAD, "turn_id": TURN }
         }));
         assert_eq!(
             cmd.command().unwrap(),
@@ -5932,18 +5433,6 @@ mod tests {
         );
         round_trip::<CmdAck>(json!({ "id": COMMAND, "key_phase": "queued" }));
         round_trip::<CmdCancel>(json!({ "id": COMMAND }));
-    }
-
-    #[test]
-    fn a_native_session_tool_requires_its_registered_identity_alongside_its_name() {
-        let mut body = json!({"name":"files","ticket":"synthetic-session-ticket"});
-        assert!(serde_json::from_value::<SessionOpenMcp>(body.clone()).is_err());
-        body["server_id"] = json!(SECRET);
-        let member: SessionOpenMcp = serde_json::from_value(body).unwrap();
-        assert_eq!(
-            serde_json::to_value(member).unwrap()["server_id"],
-            json!(SECRET)
-        );
     }
 
     #[test]
@@ -5976,7 +5465,7 @@ mod tests {
     #[test]
     fn a_kind_nobody_knows_still_leaves_a_frame_that_can_be_answered() {
         let cmd: Cmd = serde_json::from_value(json!({
-            "id": COMMAND, "k": "fs.teleport", "key": null, "deadline": "2026-10-08T17:04:35.000Z", "authority_until": null, "b": {}
+            "id": COMMAND, "k": "fs.teleport", "key": null, "deadline": "2026-10-08T17:04:35.000Z", "b": {}
         }))
         .unwrap();
         assert_eq!(cmd.id, id(COMMAND));
@@ -6049,7 +5538,6 @@ mod tests {
     #[test]
     fn a_stored_command_holds_references_and_the_sent_one_holds_none() {
         let mut body = json!({
-            "upstream_policy":{"head_secs":600,"idle_secs":300,"whole_bytes":16777216},"translation_output_tokens": 4096,
             "provider_id": PROVIDER_ID, "protocols": ["openai-responses"],
             "upstreams": [ { "protocol": "openai-responses", "base_url": "https://api.example.com/v1", "options": {} } ],
             "credential": { "$secret": SECRET },
@@ -6098,9 +5586,8 @@ mod tests {
                 "c2VhbGVk".into()
             ))
         );
-        let models: ProviderDiscoverModels = round_trip(
-            json!({ "max_report_bytes": UpstreamPolicy::default().whole_bytes, "provider_id": PROVIDER_ID, "models": { "by": "none" } }),
-        );
+        let models: ProviderDiscoverModels =
+            round_trip(json!({ "provider_id": PROVIDER_ID, "models": { "by": "none" } }));
         assert_eq!(
             models.models.map(|spec| spec.by),
             Some(orch_provider_contract::SourceBy::None)
@@ -6114,7 +5601,6 @@ mod tests {
             Some("acme-plan")
         );
         let start: ProviderStart = round_trip(json!({
-            "upstream_policy":{"head_secs":600,"idle_secs":300,"whole_bytes":16777216},"translation_output_tokens": 4096,
             "provider_id": PROVIDER_ID, "protocols": [], "upstreams": [], "credential": null, "secrets": {},
             "presenter": { "by": "program", "name": "acme-token" }
         }));
@@ -6273,7 +5759,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             serde_json::to_value(&cmd).unwrap(),
-            json!({ "id": COMMAND, "k": "fs.stat", "key": null, "deadline": "2026-10-08T17:04:20.000Z", "authority_until": null,
+            json!({ "id": COMMAND, "k": "fs.stat", "key": null, "deadline": "2026-10-08T17:04:20.000Z",
                     "b": { "access": {"view":"roots","manage":"roots"}, "environment_id": ENVIRONMENT_ID, "path": "README.md" } })
         );
     }
@@ -6494,48 +5980,6 @@ mod tests {
                 .serves(&[Role::Agent], false)
         );
         assert!(CommandKind::MachineProbe.addressee().serves(&[], false));
-    }
-
-    #[test]
-    fn a_directory_machine_can_measure_its_mount_data_without_a_node_role() {
-        for connected in [false, true] {
-            for role in [Role::Environment, Role::Node] {
-                assert!(
-                    CommandKind::NodeMountMeasure
-                        .addressee()
-                        .serves(&[role], connected)
-                );
-            }
-            for roles in [&[][..], &[Role::Agent][..], &[Role::Provider][..]] {
-                assert!(
-                    !CommandKind::NodeMountMeasure
-                        .addressee()
-                        .serves(roles, connected)
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_directory_data_maker_can_carry_mount_data_without_gaining_node_runtime_control() {
-        for kind in [
-            CommandKind::NodeVolumeCarryCheck,
-            CommandKind::NodeMountExport,
-            CommandKind::NodeMountImport,
-        ] {
-            assert!(kind.addressee().serves(&[Role::Environment], true));
-            assert!(kind.addressee().serves(&[Role::Node], false));
-            assert!(
-                !kind
-                    .addressee()
-                    .serves(&[Role::Agent, Role::Provider], true)
-            );
-        }
-        assert!(
-            !CommandKind::NodeRuntimeStart
-                .addressee()
-                .serves(&[Role::Environment], true)
-        );
     }
 
     #[test]

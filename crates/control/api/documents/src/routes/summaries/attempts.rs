@@ -4,13 +4,6 @@ use orch_api_contract::summary_facts::{
     SummaryAttemptFacts, SummaryAttemptOutcome, SummaryDiscardReason,
 };
 
-#[derive(Default)]
-pub(super) struct Read {
-    pub attempt: Option<SummaryAttemptFacts>,
-    pub inputs: Vec<KeyResolvedTarget>,
-    pub provider: Option<KeyResolvedTarget>,
-}
-
 pub(super) async fn read(
     conn: &mut Conn,
     principal: &Principal,
@@ -18,29 +11,29 @@ pub(super) async fn read(
     plan: &Prepared,
     wanted: Option<SummaryChatRange>,
     request: Option<&rows::Request>,
-    slots: &[usize; 3],
-) -> ApiResult<Read> {
+    inputs_slot: usize,
+) -> ApiResult<(Option<SummaryAttemptFacts>, Vec<KeyResolvedTarget>)> {
     let Some(request) = request.filter(|row| matches!(row.state.as_str(), "failed" | "discarded"))
     else {
-        return Ok(Read::default());
+        return Ok((None, Vec::new()));
     };
     let (Some(recorded), Some(prepared)) = (&request.attempt_facts, &request.prepared) else {
-        return Ok(Read::default());
+        return Ok((None, Vec::new()));
     };
     let Some(refs) = prepared.get("refs") else {
-        return Ok(Read::default());
+        return Ok((None, Vec::new()));
     };
     let refs: Vec<SummaryTarget> =
         serde_json::from_value(refs.clone()).map_err(ApiError::internal)?;
     if refs.is_empty()
         || !cache_read::same_range(conn, principal, target, wanted, prepared.get("source")).await?
     {
-        return Ok(Read::default());
+        return Ok((None, Vec::new()));
     }
     let Some(checked) =
-        cache_read::guard_refs(conn, principal, target, plan, &refs, slots[1], false).await?
+        cache_read::guard_refs(conn, principal, target, plan, &refs, inputs_slot, false).await?
     else {
-        return Ok(Read::default());
+        return Ok((None, Vec::new()));
     };
     let reason = request
         .problem
@@ -85,25 +78,8 @@ pub(super) async fn read(
     value["usage_owner"] = serde_json::to_value(person).map_err(ApiError::internal)?;
     let mut attempt: SummaryAttemptFacts =
         serde_json::from_value(value).map_err(ApiError::internal)?;
-    let mut provider = None;
     if let Some(producer) = &mut attempt.producer {
         producer.provider = None;
-        if principal.caller().grant().is_some() {
-            let id = recorded
-                .get("provider_id")
-                .cloned()
-                .map(serde_json::from_value::<Id>)
-                .transpose()
-                .map_err(ApiError::internal)?;
-            if let Some(id) = id {
-                provider = readable_provider_fact(conn, principal, plan, id, slots[2]).await?;
-            }
-            project_model_names(principal, provider.as_ref(), producer);
-        }
     }
-    Ok(Read {
-        attempt: Some(attempt),
-        inputs: checked.inputs,
-        provider,
-    })
+    Ok((Some(attempt), checked.inputs))
 }

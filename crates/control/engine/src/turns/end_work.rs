@@ -83,7 +83,6 @@ fn failure_class(error: &EngineError) -> (&'static str, Option<String>) {
     use orch_db::DbError;
     match error {
         EngineError::Capability(_) => ("capability", None),
-        EngineError::CapabilityPacketUnavailable(_) => ("capability_packet_unavailable", None),
         EngineError::CapabilityPaused(_) => ("capability_paused", None),
         EngineError::AskContextTooLong(_) => ("ask_context_too_long", None),
         EngineError::AskTurnTooLong(_) => ("ask_turn_too_long", None),
@@ -263,15 +262,8 @@ impl Engine {
             turn_state::RUNNING
         }
         .to_owned();
-        crate::notifications::turn_ended(
-            &mut unit,
-            &thread,
-            &before,
-            &end,
-            work.watching_author,
-            self.inner.live.as_ref(),
-        )
-        .await?;
+        crate::notifications::turn_ended(&mut unit, &thread, &before, &end, work.watching_author)
+            .await?;
         let context = if work.native_completed {
             self.prepare_context_at_end(unit.conn, id).await?
         } else {

@@ -13,7 +13,6 @@ import { ResourcePicker } from '@/ui/ResourcePicker';
 import { IconButton } from '@/ui/IconButton';
 import { Button } from '@/ui/Button';
 import { ErrorAlert } from '@/ui/ErrorState';
-import { entryReadProblem } from './indexWords';
 
 export const normalizedPath = (path: string): string => path.replaceAll('\\', '/');
 export const absolutePath = (path: string): boolean => path.startsWith('/') || /^[a-z]:\//i.test(path);
@@ -92,7 +91,7 @@ export function PathBar({ door, environment, path, disabled = false, navigate, o
         onOpenChange={setShown} disabled={disabled} loading={completion.isFetching && shown}
         onQueryChange={(value) => { request.current?.abort(); setBusy(false); setText(normalizedPath(value)); setContinuation({ selection: '', cursor: '' }); }}
         onConfirmQuery={confirm}
-        groups={[{ id: 'children', label: '', options: rows.map((entry) => ({ value: entry.path, label: entry.name, text: entry.name, disabled: entryReadProblem(t, entry.type) ?? false,
+        groups={[{ id: 'children', label: '', options: rows.map((entry) => ({ value: entry.path, label: entry.name, text: entry.name,
           icon: entry.type === 'dir' ? <Folder aria-hidden /> : <File aria-hidden /> })) }]}
         onSelect={(option) => { const row = rows.find((row) => row.path === option.value); if (row?.type === 'dir') navigate(option.value); else if (row !== undefined) openFile(option.value); }}
         trailing={<IconButton size="sm" label={t('files.paths.open')} icon={<ArrowRight aria-hidden />} pending={busy} disabled={disabled} onClick={confirm} />}

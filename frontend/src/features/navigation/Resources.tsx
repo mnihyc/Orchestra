@@ -102,7 +102,7 @@ function useBranch(kind: ResourceKind, open: ReadonlySet<ResourceKind>, reader: 
 }
 
 function useKindLists(open: ReadonlySet<ResourceKind>, reader: string | null, q: string): Record<ResourceKind, KindList> {
-  return { pools: useBranch('pools', open, reader, q), providers: useBranch('providers', open, reader, q), agents: useBranch('agents', open, reader, q),
+  return { providers: useBranch('providers', open, reader, q), agents: useBranch('agents', open, reader, q),
     machines: useBranch('machines', open, reader, q), environments: useBranch('environments', open, reader, q),
     templates: useBranch('templates', open, reader, q), hosts: useBranch('hosts', open, reader, q),
     mcp: useBranch('mcp', open, reader, q), mounts: useBranch('mounts', open, reader, q), skills: useBranch('skills', open, reader, q) };

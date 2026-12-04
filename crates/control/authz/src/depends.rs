@@ -72,7 +72,7 @@ fn lets_run(
     groups: &[String],
     effort: Option<&str>,
 ) -> bool {
-    if !permission.has_provider_options() {
+    if permission != Permission::ProviderUse {
         return true;
     }
     let Ok(read) = options::read(permission, entry) else {
@@ -366,7 +366,7 @@ fn can_give(
     {
         return false;
     }
-    if !permission.has_provider_options() {
+    if permission != Permission::ProviderUse {
         return true;
     }
     let Ok(Ok(grant)) = usable::access(frame, resource, site, None, false) else {

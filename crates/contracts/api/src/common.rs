@@ -12,18 +12,6 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub use orch_types::{Hash, Id, Revision, Seq, Time};
 
-/// Captured origin of a nonsecret running configuration value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ConfigurationOrigin {
-    /// The compiled default, with no explicit file or environment override.
-    Compiled,
-    /// An explicit file member, even when it equals the compiled default.
-    File,
-    /// An environment override actually applied at startup.
-    Environment,
-}
-
 /// Browser HTTP and the existing public protocol paths.
 pub const BROWSER_BASE_PATH: &str = "/api/v1";
 /// Account-key business HTTP and origin-bound key continuations.
@@ -36,12 +24,6 @@ pub const REQUEST_ID_HEADER: &str = "x-request-id";
 pub const CSRF_HEADER: &str = "x-orch-csrf";
 /// The header by which a creating request is made safe to repeat.
 pub const IDEMPOTENCY_HEADER: &str = "idempotency-key";
-/// The header that carries the token of a human check, on the requests that a person without a session makes and
-/// the system asks a check of.
-pub const HUMAN_CHECK_HEADER: &str = "x-human-check";
-/// What a page puts in [`HUMAN_CHECK_HEADER`] in place of a token when the service's widget could not be loaded in its
-/// browser. It is a claim and nothing more: the server looks for itself before it lets the request pass.
-pub const HUMAN_CHECK_UNLOADED: &str = "unloaded";
 /// The cookie that holds a browser's session.
 pub const SESSION_COOKIE: &str = "orch_session";
 /// The cookie by which a browser its person signed in from is known.
@@ -62,11 +44,6 @@ pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 /// Optional false metadata stays absent in older complete-row representations.
 pub(crate) const fn is_false(value: &bool) -> bool {
     !*value
-}
-
-/// A count that is nothing stays absent from a row that most often has nothing of it.
-pub(crate) const fn is_zero(value: &i64) -> bool {
-    *value == 0
 }
 /// Shipped default maximum piece; actual accepted limits are in the session reply.
 pub const UPLOAD_CHUNK_BYTES: usize = 16 * 1024 * 1024;
@@ -199,7 +176,7 @@ pub struct TicketCreateReceipt {
 
 /// One page of a list that can grow. The order is stated by each list and
 /// is stable.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "{T}Page")]
 pub struct Page<T> {
     /// The entries of this page.
@@ -342,58 +319,6 @@ pub struct PageQuery {
     pub cursor: Option<String>,
 }
 
-/// A named collection, searched and read without a fixed total-result cutoff.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CollectionQuery {
-    /// Words in this collection's disclosed labels or record text; no minimum length.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub q: Option<String>,
-    /// Entries in this page; 50 when absent, any positive u32 when supplied.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "query_u32"
-    )]
-    pub limit: Option<u32>,
-    /// The opaque continuation returned by this same collection and search.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-}
-
-/// Selects one visible child directory of an otherwise complete resource read.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ChildCollectionQuery {
-    /// Which native child directory to page; omission keeps the complete resource read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub collection: Option<String>,
-    /// Words in the chosen directory's disclosed text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub q: Option<String>,
-    /// Positive entries per page; fifty by default.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "query_u32"
-    )]
-    pub limit: Option<u32>,
-    /// Continuation of the same resource, child directory and search.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-}
-impl ChildCollectionQuery {
-    /// The selected directory uses the ordinary named-page vocabulary.
-    #[must_use]
-    pub fn page(&self) -> CollectionQuery {
-        CollectionQuery {
-            q: self.q.clone(),
-            limit: self.limit,
-            cursor: self.cursor.clone(),
-        }
-    }
-}
-
 /// Flattened URL query members arrive as strings; JSON callers retain the same numeric vocabulary.
 pub(crate) fn query_u32<'de, D: Deserializer<'de>>(
     deserializer: D,
@@ -516,7 +441,6 @@ error_codes! {
     SharingExternalForbidden = 403, "sharing.external_forbidden", "Somebody from outside may not be named here";
     ProviderSubscriptionNotAllowed = 403, "provider.subscription_not_allowed", "Subscriptions of this harness are not allowed here";
     ProviderNotAllowed = 403, "provider.not_allowed", "The provider is not allowed here";
-    ProviderRelayUnavailable = 403, "provider.relay_unavailable", "Provider Relay is unavailable";
     ProviderSubscriptionNotShared = 403, "provider.subscription_not_shared", "A subscription of this harness stays with its owner";
     WorkspaceRemoteWriteDisabled = 403, "workspace.remote_write_disabled", "Files are not written from here";
     FileReachDenied = 403, "files.reach_denied", "Outside allowed file reach";
@@ -554,10 +478,6 @@ error_codes! {
     ConflictStaleRevision = 409, "conflict.stale_revision", "It was changed meanwhile";
     ConflictConcurrentChange = 409, "conflict.concurrent_change", "A concurrent change interrupted the operation";
     ConflictExists = 409, "conflict.exists", "It exists already";
-    PublicAddressBusy = 409, "public_address.busy", "Another public address change is being prepared";
-    PublicAddressUnverified = 409, "public_address.unverified", "The browser origin could not be verified";
-    PublicAddressMismatch = 409, "public_address.mismatch", "The browser origin does not prove this installation";
-    PublicAddressFrontendNotReady = 409, "public_address.frontend_not_ready", "The frontend certificate is not ready";
     ConflictIdempotencyMismatch = 409, "conflict.idempotency_mismatch", "The key was used for another request";
     ConflictConfirmationRequired = 409, "conflict.confirmation_required", "Confirm before going on";
     NodeArchived = 409, "node.archived", "It is archived";
@@ -620,11 +540,6 @@ error_codes! {
     WorkspaceSourceFailed = 422, "workspace.source_failed", "The source could not be prepared";
     GitFailed = 422, "git.failed", "Git refused the requested operation";
     AuthLocked = 423, "auth.locked", "Too many wrong tries";
-    HumanCheckRequired = 403, "human_check.required", "A human check is needed";
-    HumanCheckFailed = 403, "human_check.failed", "The human check was not passed";
-    HumanCheckExpired = 403, "human_check.expired", "The human check has run out or was used";
-    HumanCheckUnavailable = 503, "human_check.unavailable", "The human check cannot be reached";
-    HumanCheckEdgeBlocked = 409, "human_check.edge_blocked", "The web edge does not let pages reach the service";
     RateLimited = 429, "rate_limited", "Too many requests";
     Internal = 500, "internal", "Something went wrong";
     SourceOffline = 503, "source.offline", "The machine is offline";
@@ -782,23 +697,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn storage_search_and_its_page_size_round_trip_as_flat_query_fields()
+    fn flattened_pagination_accepts_url_numeric_strings_without_changing_json_numbers_or_bounds()
     -> Result<(), serde_json::Error> {
-        let query: crate::storage::StorageQuery = serde_json::from_value(json!({
-            "scope": "system", "q": "image", "limit": "501", "cursor": "after"
-        }))?;
-        assert_eq!(query.page.q.as_deref(), Some("image"));
-        assert_eq!(query.page.limit, Some(501));
-        assert_eq!(query.page.cursor.as_deref(), Some("after"));
-        let numeric = json!({"scope":"system","q":"image","limit":501,"cursor":"after"});
-        assert_eq!(serde_json::to_value(&query)?, numeric);
-        assert_eq!(
-            serde_json::from_value::<crate::storage::StorageQuery>(numeric)?,
-            query
-        );
+        let url: crate::storage::StorageQuery =
+            serde_json::from_value(json!({"scope":"system","limit":"200"}))?;
+        assert_eq!(url.page.limit, Some(MAX_LIMIT));
+        assert_eq!(url.page.limit(), MAX_LIMIT);
+        let numeric: PageQuery = serde_json::from_value(json!({"limit":200}))?;
+        assert_eq!(numeric, url.page);
+        assert_eq!(serde_json::to_value(&numeric)?, json!({"limit":200}));
         let absent: crate::storage::StorageQuery =
             serde_json::from_value(json!({"scope":"system"}))?;
-        assert_eq!(absent.page, CollectionQuery::default());
+        assert_eq!(absent.page.limit(), DEFAULT_LIMIT);
         for invalid in [
             json!("-1"),
             json!("1.5"),

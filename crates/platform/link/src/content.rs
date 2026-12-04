@@ -75,47 +75,10 @@ pub enum ContentError {
     Local(String),
 }
 
-/// One request to a command-bound memory relay, separate from hash-addressed stored content.
-#[derive(Clone)]
-pub enum RelayRequest {
-    /// The destination reports the prefix it has durably written.
-    Stand { received: i64 },
-    /// The destination asks for its next piece.
-    Pull { offset: i64, len: i64 },
-    /// The source offers a piece for a browser response.
-    Push { offset: i64, bytes: Bytes },
-}
-
-/// The bounded answer to a memory relay request.
-pub enum RelayReply {
-    /// A prefix acknowledged by the destination.
-    Progress(i64),
-    /// A piece for the destination to write.
-    Piece(Bytes),
-    /// No piece was available during this poll.
-    Idle,
-    /// The source completed the transfer.
-    End,
-}
-
 /// The requests of content transfer as a machine makes them. Every one names
 /// the command it is made for.
 #[async_trait]
 pub trait BlobEndpoint: Send + Sync {
-    /// Moves a piece through memory, without granting access to any stored blob.
-    /// Endpoints used only as stored-content stand-ins need not implement a memory transport.
-    async fn relay(
-        &self,
-        _command: Id,
-        _relay: Id,
-        _request: RelayRequest,
-        _within: Duration,
-    ) -> Result<RelayReply, PutRefusal> {
-        Err(PutRefusal::Refused(
-            "this endpoint does not carry memory relays".into(),
-        ))
-    }
-
     /// Accepted policy and durable ranges; a new upload has empty coverage. Metadata has a finite timeout.
     async fn status(&self, command: Id, hash: &Hash) -> Result<TransferStatus, PutRefusal>;
 
@@ -483,36 +446,6 @@ impl Transfers {
         }
         self.window.round_trip(started.elapsed().as_secs_f64());
         Ok(status)
-    }
-
-    /// Records a completed piece for adaptive sizing and the shared link measurements.
-    pub fn note(&self, rate: &mut Option<i64>, bytes: i64, started: Instant, up: bool) {
-        let seconds = started.elapsed().as_secs_f64().max(0.001);
-        // A piece's rate is bytes over the time it took; an average of the
-        // last few steers the next piece.
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_precision_loss,
-            reason = "a rate in bytes a second is far below the range of either type"
-        )]
-        let measured = (bytes as f64 / seconds) as i64;
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_precision_loss,
-            reason = "as above"
-        )]
-        let blended = match *rate {
-            Some(before) => (before as f64 + 0.5 * (measured as f64 - before as f64)) as i64,
-            None => measured,
-        };
-        *rate = Some(blended);
-        let now = Instant::now();
-        let usize_bytes = usize::try_from(bytes).unwrap_or(usize::MAX);
-        if up {
-            self.meter.observe_sent(usize_bytes, now);
-        } else {
-            self.meter.observe_received(usize_bytes, now);
-        }
     }
 
     /// Fetches a window of ranges; completed suffixes stay charged until contiguous writes finish.

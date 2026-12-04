@@ -4,368 +4,26 @@ import type { SettingDef } from './api-types';
 
 export const SETTINGS_REGISTRY: readonly SettingDef[] = [
   {
-    "key": "pools.member_priority",
-    "title": "Member priority",
-    "description": "The default priority tier of a pool member; lower tiers are tried first.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 0,
-    "example": 0,
-    "text_key": "day100.builtin.pools.member_priority",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.member_weight",
-    "title": "Member weight",
-    "description": "The default positive decimal weight of a pool member; equal weights give equal shares.",
-    "group": "automation",
-    "schema": {
-      "type": "string",
-      "pattern": "^[0-9]+(\\.[0-9]+)?$"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": "1",
-    "example": "1",
-    "text_key": "day100.builtin.pools.member_weight",
-    "keywords": []
-  },
-  {
-    "key": "pools.max_depth",
-    "title": "Pool depth",
-    "description": "Admitted nested pool depth, counting the outer pool as one; zero disables pool choices without hiding their definitions.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 3,
-    "example": 3,
-    "text_key": "day100.builtin.pools.max_depth",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.read_batch_size",
-    "title": "Pool read batch",
-    "description": "Member and candidate rows read together; larger pools continue in further pages.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 100,
-    "example": 100,
-    "text_key": "day100.builtin.pools.read_batch_size",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.load_ceiling_percent",
-    "title": "Pool load ceiling",
-    "description": "Measured ratio ceiling for Least loaded; zero is off and this never changes native host capacity policy.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "percent"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 90,
-    "example": 90,
-    "text_key": "day100.builtin.pools.load_ceiling_percent",
-    "keywords": [],
-    "display": {
-      "unit": "percent",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.load_ceiling_count",
-    "title": "Pool count ceiling",
-    "description": "Observed thread or process count ceiling for Least loaded; zero is off, with no invented percentage denominator.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 0,
-    "example": 0,
-    "text_key": "day100.builtin.pools.load_ceiling_count",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.cooldown_minutes",
-    "title": "Pool cooldown",
-    "description": "Minutes of suppression after qualifying native evidence; zero adds no timed suppression and never overrides a vendor wait.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "minutes"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 60,
-    "example": 60,
-    "text_key": "day100.builtin.pools.cooldown_minutes",
-    "keywords": [],
-    "display": {
-      "unit": "minutes",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.failures_before_cooldown",
-    "title": "Failures before cooldown",
-    "description": "Qualifying failures within the failure window that begin suppression; local permission and policy refusals never count.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 1,
-    "example": 1,
-    "text_key": "day100.builtin.pools.failures_before_cooldown",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.failure_window_secs",
-    "title": "Pool failure window",
-    "description": "Seconds grouping qualifying native failures for this pool's threshold.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 300,
-    "example": 300,
-    "text_key": "day100.builtin.pools.failure_window_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.recovery_trials",
-    "title": "Pool recovery trials",
-    "description": "Concurrent fenced native trials allowed against one failure scope; a page visit never starts a trial.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 1,
-    "example": 1,
-    "text_key": "day100.builtin.pools.recovery_trials",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.attempts",
-    "title": "Pool attempts",
-    "description": "Automatic additional member attempts under call recovery; unset tries each eligible leaf once, zero permits none, and the caller's stricter guard still applies.",
-    "group": "automation",
-    "schema": {
-      "anyOf": [
-        {
-          "type": "integer",
-          "minimum": 0
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": null,
-    "example": null,
-    "text_key": "day100.builtin.pools.attempts",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.choice_detail_days",
-    "title": "Pool choice details",
-    "description": "Days retaining detailed choice/skip facts; zero keeps them forever, and essential native receipts and active health facts remain.",
-    "group": "retention",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "days"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 30,
-    "example": 30,
-    "text_key": "day100.builtin.pools.choice_detail_days",
-    "keywords": [],
-    "display": {
-      "unit": "days",
-      "zero": null
-    }
-  },
-  {
     "key": "ask.models",
     "title": "Ask models",
-    "description": "Allowed dialogue backends and offerings for Ask. Child scopes narrow the list in parent order. The first usable entry is the default. An unset or empty list blocks Ask.",
+    "description": "Allowed API model identities for Ask. Child scopes only narrow the list; parent order is retained. The first usable identity is the default. Unset everywhere or empty blocks Ask.",
     "group": "automation",
     "schema": {
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
-          "backend": {
-            "type": "object",
-            "properties": {
-              "route": {
-                "type": "string"
-              },
-              "offering": {
-                "type": "object",
-                "properties": {
-                  "provider": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "offering": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "provider",
-                  "offering"
-                ],
-                "additionalProperties": false
-              },
-              "config": {}
-            },
-            "required": [
-              "route",
-              "offering"
-            ],
-            "additionalProperties": true
+          "provider_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "model": {
+            "type": "string"
           }
         },
         "required": [
-          "backend"
+          "provider_id",
+          "model"
         ],
         "additionalProperties": false
       }
@@ -379,13 +37,8 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "default": null,
     "example": [
       {
-        "backend": {
-          "route": "provider.generate",
-          "offering": {
-            "provider": "019a0000-0000-7000-8000-000000000001",
-            "offering": "small"
-          }
-        }
+        "provider_id": "019a0000-0000-7000-8000-000000000001",
+        "model": "small"
       }
     ],
     "text_key": "day100.builtin.ask.models",
@@ -1068,7 +721,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "map_stricter",
+    "merge": "map",
     "default": {},
     "example": {
       "optional.tools": false
@@ -1264,31 +917,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "display": {
       "unit": "hours",
       "zero": "off"
-    }
-  },
-  {
-    "key": "agents.harness_fetch_timeout_secs",
-    "title": "Program download timeout",
-    "description": "Additional seconds for downloading and verifying a named agent build before it starts. Defaults to 30 minutes, matching host tool preparation; installed programs keep the ordinary start allowance.",
-    "group": "agent",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org"
-    ],
-    "merge": "replace",
-    "default": 1800,
-    "example": 3600,
-    "text_key": "day100.builtin.agents.harness_fetch_timeout_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
     }
   },
   {
@@ -2411,74 +2039,11 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
   {
     "key": "env.host_id",
     "title": "Host",
-    "description": "A host or host pool for a newly made environment; unset chooses Most room. An existing environment keeps its admitted host.",
+    "description": "The host that a managed environment is made on; unset, the one with the most room.",
     "group": "environment",
     "schema": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "single"
-              ]
-            },
-            "resource": {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "host"
-                  ]
-                },
-                "id": {
-                  "type": "string",
-                  "format": "uuid"
-                }
-              },
-              "required": [
-                "kind",
-                "id"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "type",
-            "resource"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "pool"
-              ]
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "host"
-              ]
-            },
-            "id": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "required": [
-            "type",
-            "kind",
-            "id"
-          ],
-          "additionalProperties": false
-        }
-      ]
+      "type": "string",
+      "format": "uuid"
     },
     "class": "parameter",
     "scopes": [
@@ -2490,13 +2055,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     ],
     "merge": "replace",
     "default": null,
-    "example": {
-      "type": "single",
-      "resource": {
-        "kind": "host",
-        "id": "019a0000-0000-7000-8000-000000000002"
-      }
-    },
+    "example": "019a0000-0000-7000-8000-000000000002",
     "text_key": "day100.builtin.env.host_id",
     "keywords": []
   },
@@ -2533,8 +2092,8 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
         "type": "string",
         "enum": [
           "allow",
-          "require",
-          "forbid"
+          "forbid",
+          "require"
         ]
       }
     },
@@ -2545,7 +2104,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "map_stricter",
+    "merge": "map",
     "default": {},
     "example": {
       "*": "forbid",
@@ -3015,102 +2574,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "keywords": []
   },
   {
-    "key": "gateways.primary_change_timeout_secs",
-    "title": "Gateway change wait",
-    "description": "How long to wait for a saved primary choice and its durable native reply, including reconnecting to the selected entrance.",
-    "group": "confinement",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 30,
-    "example": 90,
-    "text_key": "day100.builtin.gateways.primary_change_timeout_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "server.update_prepare_timeout_secs",
-    "title": "Server update preparation",
-    "description": "Time for the bundled node to prepare its fixed host updater; the detached release transaction keeps its own readiness and recovery allowances.",
-    "group": "switching",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 60,
-    "example": 120,
-    "text_key": "day100.builtin.server.update_prepare_timeout_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "public_address.prepare_timeout_secs",
-    "title": "Address preparation wait",
-    "description": "Time for the managed frontend to load its certificate generation and every candidate browser origin to prove this installation; failure leaves the current addresses in force.",
-    "group": "confinement",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 60,
-    "example": 120,
-    "text_key": "day100.builtin.public_address.prepare_timeout_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "public_address.probe_interval_ms",
-    "title": "Address probe interval",
-    "description": "Pause between fresh browser-facing probes while the frontend adopts a certificate generation.",
-    "group": "confinement",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "milliseconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 250,
-    "example": 500,
-    "text_key": "day100.builtin.public_address.probe_interval_ms",
-    "keywords": [],
-    "display": {
-      "unit": "milliseconds",
-      "zero": null
-    }
-  },
-  {
     "key": "network.allowed_hosts",
     "title": "Allowed hosts",
     "description": "Exact other host names a restricted unit may reach; lists intersect and an empty list allows only Orch's own transport.",
@@ -3367,7 +2830,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "topic",
       "thread"
     ],
-    "merge": "all",
+    "merge": "replace",
     "default": false,
     "example": false,
     "text_key": "day100.builtin.orch_tools.owner_reads",
@@ -5015,30 +4478,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     }
   },
   {
-    "key": "source.clone_idle_secs",
-    "title": "Clone idle time",
-    "description": "Seconds without repository transfer progress before a clone stops and can be retried.",
-    "group": "workspace",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 30,
-    "example": 30,
-    "text_key": "day100.builtin.source.clone_idle_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
     "key": "source.repository_url",
     "title": "Repository",
     "description": "The repository prepared only when the thread's directory is missing; an existing directory keeps its own files.",
@@ -5339,7 +4778,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "any",
+    "merge": "replace",
     "default": true,
     "example": true,
     "text_key": "day100.builtin.terminal.record",
@@ -5952,63 +5391,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "keywords": []
   },
   {
-    "key": "delegation.background_headroom_percent",
-    "title": "Background plan reserve",
-    "description": "Wait before automatic subscription summaries when a current applicable window has this percentage or less remaining. Zero disables the reserve.",
-    "group": "provider_runtimes",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 100,
-      "x-unit": "percent"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "topic",
-      "provider"
-    ],
-    "merge": "replace",
-    "default": 0,
-    "example": 20,
-    "text_key": "day100.builtin.delegation.background_headroom_percent",
-    "keywords": [],
-    "display": {
-      "unit": "percent",
-      "zero": null
-    }
-  },
-  {
-    "key": "delegation.session_idle_secs",
-    "title": "Context idle time",
-    "description": "Close a delegated program's private conversation after this many idle seconds, keeping its helper history and the provider's separate runtime policy. Zero closes it as soon as its work finishes. Active or later independent work is left alone.",
-    "group": "provider_runtimes",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "topic",
-      "provider"
-    ],
-    "merge": "replace",
-    "default": 300,
-    "example": 60,
-    "text_key": "day100.builtin.delegation.session_idle_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
     "key": "runtime.idle_stop_minutes",
     "title": "Idle stop",
     "description": "Keep a managed provider's runtime running with 0, the shipped default. A positive number stops it after that many idle minutes without a session or a lease. Scheduled reads leave it stopped until a turn, sign-in, Start, Refresh or renewal starts it again.",
@@ -6062,74 +5444,11 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
   {
     "key": "runtime.host_id",
     "title": "Host",
-    "description": "A host or host pool for a newly made provider runtime; unset chooses Most room. Existing volumes stay on their admitted host.",
+    "description": "The host that a managed provider's runtime is made on; unset, the one with the most room.",
     "group": "provider_runtimes",
     "schema": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "single"
-              ]
-            },
-            "resource": {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "host"
-                  ]
-                },
-                "id": {
-                  "type": "string",
-                  "format": "uuid"
-                }
-              },
-              "required": [
-                "kind",
-                "id"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "type",
-            "resource"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "pool"
-              ]
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "host"
-              ]
-            },
-            "id": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "required": [
-            "type",
-            "kind",
-            "id"
-          ],
-          "additionalProperties": false
-        }
-      ]
+      "type": "string",
+      "format": "uuid"
     },
     "class": "parameter",
     "scopes": [
@@ -6141,13 +5460,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     ],
     "merge": "replace",
     "default": null,
-    "example": {
-      "type": "single",
-      "resource": {
-        "kind": "host",
-        "id": "019a0000-0000-7000-8000-000000000002"
-      }
-    },
+    "example": "019a0000-0000-7000-8000-000000000002",
     "text_key": "day100.builtin.runtime.host_id",
     "keywords": []
   },
@@ -6489,34 +5802,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "keywords": []
   },
   {
-    "key": "runtime.retry_after_secs",
-    "title": "Runtime retry delay",
-    "description": "Seconds after failed creation before a model call may try again; Start may retry immediately. Zero removes the automatic retry delay.",
-    "group": "provider_runtimes",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "topic",
-      "provider"
-    ],
-    "merge": "replace",
-    "default": 300,
-    "example": 420,
-    "text_key": "day100.builtin.runtime.retry_after_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
     "key": "runtime.renew_days",
     "title": "Renewal",
     "description": "Renew a sign-in when fewer than this many days remain, or this many days after its last renewal when its expiry is unknown; 0 switches renewal off.",
@@ -6755,221 +6040,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "keywords": []
   },
   {
-    "key": "providers.upstream_head_secs",
-    "title": "Upstream header deadline",
-    "description": "Seconds to wait for model response headers or a whole unstreamed reply. Defaults to 600 seconds.",
-    "group": "providers",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org"
-    ],
-    "merge": "replace",
-    "default": 600,
-    "example": 900,
-    "text_key": "day100.builtin.providers.upstream_head_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "providers.upstream_idle_secs",
-    "title": "Upstream silence",
-    "description": "Seconds without a model response fragment before the stream is cut. Defaults to 300 seconds.",
-    "group": "providers",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org"
-    ],
-    "merge": "replace",
-    "default": 300,
-    "example": 420,
-    "text_key": "day100.builtin.providers.upstream_idle_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "providers.upstream_whole_bytes",
-    "title": "Whole model reply size",
-    "description": "Bytes retained for a whole model response, discovery page or owned generation result. Defaults to 16 MiB and can be raised.",
-    "group": "providers",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "bytes"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org"
-    ],
-    "merge": "replace",
-    "default": 16777216,
-    "example": 33554432,
-    "text_key": "day100.builtin.providers.upstream_whole_bytes",
-    "keywords": [],
-    "display": {
-      "unit": "bytes",
-      "zero": null
-    }
-  },
-  {
-    "key": "providers.relay_concurrency",
-    "title": "Public model calls in flight",
-    "description": "Concurrent public model memory exchanges; later calls queue before their request body is buffered.",
-    "group": "providers",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 32,
-    "example": 16,
-    "text_key": "day100.builtin.providers.relay_concurrency",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "providers.relay_request_bytes",
-    "title": "Public model request size",
-    "description": "Bytes buffered for one public model request. The default is 16 MiB and can be raised.",
-    "group": "providers",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "bytes"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 16777216,
-    "example": 33554432,
-    "text_key": "day100.builtin.providers.relay_request_bytes",
-    "keywords": [],
-    "display": {
-      "unit": "bytes",
-      "zero": null
-    }
-  },
-  {
-    "key": "providers.relay_idle_secs",
-    "title": "Public model relay silence",
-    "description": "Seconds a model response fragment may wait for its reader before the memory exchange stops.",
-    "group": "providers",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 300,
-    "example": 600,
-    "text_key": "day100.builtin.providers.relay_idle_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "providers.relay_retry_ms",
-    "title": "Public model relay retry",
-    "description": "Milliseconds before retrying a transient native memory-exchange request within its captured silence allowance.",
-    "group": "providers",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "milliseconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 250,
-    "example": 500,
-    "text_key": "day100.builtin.providers.relay_retry_ms",
-    "keywords": [],
-    "display": {
-      "unit": "milliseconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "providers.translation",
-    "title": "Model translation",
-    "description": "Allow a chosen model pairing to translate between Responses and Messages. Direct interfaces are unchanged.",
-    "group": "providers",
-    "schema": {
-      "type": "boolean"
-    },
-    "class": "policy",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "topic"
-    ],
-    "merge": "all",
-    "default": true,
-    "example": false,
-    "text_key": "day100.builtin.providers.translation",
-    "keywords": []
-  },
-  {
-    "key": "providers.translation_output_tokens",
-    "title": "Translated output default",
-    "description": "Output tokens for a translated call when neither its request nor its offering reports an output allowance.",
-    "group": "providers",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org"
-    ],
-    "merge": "replace",
-    "default": 4096,
-    "example": 8192,
-    "text_key": "day100.builtin.providers.translation_output_tokens",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
     "key": "providers.allow_http_upstreams",
     "title": "Upstreams without TLS",
     "description": "Whether an API endpoint may be reached without TLS, as for a model server on a private network.",
@@ -7025,10 +6095,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "class": "parameter",
     "scopes": [
       "system",
-      "org",
-      "project",
-      "topic",
-      "provider"
+      "org"
     ],
     "merge": "replace",
     "default": 14,
@@ -7106,8 +6173,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
           "template",
           "mcp_server",
           "mount",
-          "skill",
-          "pool"
+          "skill"
         ]
       },
       "uniqueItems": true
@@ -7124,8 +6190,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "template",
       "mcp_server",
       "mount",
-      "skill",
-      "pool"
+      "skill"
     ],
     "example": [
       "provider",
@@ -7303,7 +6368,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "min",
+    "merge": "replace",
     "default": 60,
     "example": 60,
     "text_key": "day100.builtin.broadcast.thread_messages_per_hour",
@@ -7925,30 +6990,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "default": 300,
     "example": 300,
     "text_key": "day100.builtin.credential.refresh_margin_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "credential.refresh_min_interval_secs",
-    "title": "Credential renewal interval",
-    "description": "Minimum seconds between automatic renewals of a shared credential. Harness requests are served as soon as the current issue finishes; 0 imposes no interval.",
-    "group": "confinement",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 30,
-    "example": 30,
-    "text_key": "day100.builtin.credential.refresh_min_interval_secs",
     "keywords": [],
     "display": {
       "unit": "seconds",
@@ -8650,7 +7691,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "map_stricter",
+    "merge": "map",
     "default": null,
     "example": {
       "kvm": {
@@ -8751,6 +7792,28 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "default": true,
     "example": true,
     "text_key": "day100.builtin.sharing.allow_holders",
+    "keywords": []
+  },
+  {
+    "key": "sharing.on_link",
+    "title": "Share viewing on send",
+    "description": "The default viewing-share choice for links sent here. A person can switch this off for themselves.",
+    "group": "collaboration",
+    "schema": {
+      "type": "boolean"
+    },
+    "class": "policy",
+    "scopes": [
+      "system",
+      "org",
+      "project",
+      "topic",
+      "thread"
+    ],
+    "merge": "replace",
+    "default": true,
+    "example": true,
+    "text_key": "day100.builtin.sharing.on_link",
     "keywords": []
   },
   {
@@ -10637,54 +9700,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     }
   },
   {
-    "key": "retention.deleted_keep_days",
-    "title": "Deleted items kept",
-    "description": "For how many days what was deleted can be brought back before it is removed for good; 0 removes it at the next purge.",
-    "group": "retention",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "days"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 30,
-    "example": 7,
-    "text_key": "day100.builtin.retention.deleted_keep_days",
-    "keywords": [],
-    "display": {
-      "unit": "days",
-      "zero": null
-    }
-  },
-  {
-    "key": "retention.blob_grace_hours",
-    "title": "Unreferenced files kept",
-    "description": "For how many hours stored file content that nothing names any more is kept before it is removed; a blob copy of a backup must be complete within this time of its dump.",
-    "group": "retention",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "hours"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 24,
-    "example": 48,
-    "text_key": "day100.builtin.retention.blob_grace_hours",
-    "keywords": [],
-    "display": {
-      "unit": "hours",
-      "zero": null
-    }
-  },
-  {
     "key": "redaction.mask_secrets",
     "title": "Mask secrets",
     "description": "Whether the values of the secrets a thread was given are masked in stored text.",
@@ -10991,75 +10006,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "keywords": []
   },
   {
-    "key": "search.history_candidate_batches",
-    "title": "History search work per page",
-    "description": "Native projected history batches checked before yielding a continuation. This bounds one read, never which matching records can be found.",
-    "group": "chat_documents",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 4,
-    "example": 4,
-    "text_key": "day100.builtin.search.history_candidate_batches",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "search.name_candidate_batches",
-    "title": "Name search work per page",
-    "description": "Candidate batches checked before a names page yields a continuation. This bounds one read, never the names that can be found. A narrow reader can continue beyond hidden matches.",
-    "group": "chat_documents",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 4,
-    "example": 8,
-    "text_key": "day100.builtin.search.name_candidate_batches",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "ui.picker_recent_count",
-    "title": "Recent picker choices",
-    "description": "Choices remembered per kind for each person, newest first across screens and devices. Zero switches remembering off. Other choices remain searchable.",
-    "group": "collaboration",
-    "schema": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 5,
-    "example": 12,
-    "text_key": "day100.builtin.ui.picker_recent_count",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
     "key": "navigation.order",
     "title": "Order of the tree",
     "description": "The order in which the org's tree is shown to whoever follows the org's own: as somebody arranged it, the newest first, the most recently changed first, or by name. An owner or admin of the org saves it from the order they see.",
@@ -11300,54 +10246,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "display": {
       "unit": "hours",
       "zero": null
-    }
-  },
-  {
-    "key": "api.discovery_cache_idle_seconds",
-    "title": "Expire unused discovery catalogues",
-    "description": "Idle seconds before a captured native-session catalogue expires; active paging renews it. Zero switches idle expiry off.",
-    "group": "system",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 300,
-    "example": 600,
-    "text_key": "day100.builtin.api.discovery_cache_idle_seconds",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": "off"
-    }
-  },
-  {
-    "key": "api.discovery_cache_bytes",
-    "title": "Discovery cache target",
-    "description": "Bytes retained for native-session search and paging. Older unused catalogues leave first; one larger catalogue is kept whole on its own. Zero switches budget eviction off.",
-    "group": "system",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "bytes"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 67108864,
-    "example": 134217728,
-    "text_key": "day100.builtin.api.discovery_cache_bytes",
-    "keywords": [],
-    "display": {
-      "unit": "bytes",
-      "zero": "off"
     }
   },
   {
@@ -11726,78 +10624,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     }
   },
   {
-    "key": "mount.copy_review_secs",
-    "title": "Copy review time",
-    "description": "How long a mount data copy review remains available before acceptance. Defaults to 15 minutes; existing accepted jobs keep their original review.",
-    "group": "switching",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org"
-    ],
-    "merge": "replace",
-    "default": 900,
-    "example": 3600,
-    "text_key": "day100.builtin.mount.copy_review_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "mount.delete_data_fate",
-    "title": "Mount data on deletion",
-    "description": "The selected fate of owned mount data in Delete: Keep, or Purge now where permitted. Erasing data still requires the mount's name.",
-    "group": "retention",
-    "schema": {
-      "type": "string",
-      "enum": [
-        "keep",
-        "purge"
-      ]
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org"
-    ],
-    "merge": "replace",
-    "default": "keep",
-    "example": "purge",
-    "text_key": "day100.builtin.mount.delete_data_fate",
-    "keywords": []
-  },
-  {
-    "key": "tunnels.control_timeout_ms",
-    "title": "Tool admission wait",
-    "description": "Time for the API to confirm a tool channel's current session before Open or Resume. A slow control connection may use a larger positive value.",
-    "group": "system",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "milliseconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 5000,
-    "example": 15000,
-    "text_key": "day100.builtin.tunnels.control_timeout_ms",
-    "keywords": [],
-    "display": {
-      "unit": "milliseconds",
-      "zero": null
-    }
-  },
-  {
     "key": "backup.warn_days",
     "title": "Database backup warning",
     "description": "Warn when the last successful database-only backup is older than this many days. A failed attempt does not make it newer.",
@@ -11912,333 +10738,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "example": "required",
     "text_key": "day100.builtin.auth.second_step",
     "keywords": []
-  },
-  {
-    "key": "human_check.provider",
-    "title": "Human check",
-    "description": "Which service asks a person to prove they are not a program: none, hCaptcha, or Google Cloud Fraud Defense (reCAPTCHA). While none is chosen no page loads anything from outside and nothing is sent.",
-    "group": "signing_in",
-    "schema": {
-      "type": "string",
-      "enum": [
-        "off",
-        "hcaptcha",
-        "recaptcha"
-      ]
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": "off",
-    "example": "hcaptcha",
-    "text_key": "day100.builtin.human_check.provider",
-    "keywords": []
-  },
-  {
-    "key": "human_check.site_key",
-    "title": "Site key",
-    "description": "The public key of the service's widget, which the sign-in and registration pages show.",
-    "group": "signing_in",
-    "schema": {
-      "type": "string",
-      "maxLength": 200
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": "",
-    "example": "10000000-ffff-ffff-ffff-000000000001",
-    "text_key": "day100.builtin.human_check.site_key",
-    "keywords": []
-  },
-  {
-    "key": "human_check.project_id",
-    "title": "Google Cloud project",
-    "description": "The identifier of the Google Cloud project that holds the reCAPTCHA key. Only CreateAssessment uses it.",
-    "group": "signing_in",
-    "schema": {
-      "type": "string",
-      "maxLength": 200
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": "",
-    "example": "orch-sign-in",
-    "text_key": "day100.builtin.human_check.project_id",
-    "keywords": []
-  },
-  {
-    "key": "human_check.verification",
-    "title": "How reCAPTCHA is asked",
-    "description": "SiteVerify takes the site key and secret key that Google's console shows, and is what a key made today still gets. CreateAssessment takes a Google Cloud project and an API key restricted to the reCAPTCHA API, and is the way Google recommends. hCaptcha has one way.",
-    "group": "signing_in",
-    "schema": {
-      "type": "string",
-      "enum": [
-        "siteverify",
-        "assessments"
-      ]
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": "siteverify",
-    "example": "assessments",
-    "text_key": "day100.builtin.human_check.verification",
-    "keywords": []
-  },
-  {
-    "key": "human_check.mode",
-    "title": "Widget",
-    "description": "How hCaptcha shows itself: a checkbox, or unseen, asking only when it doubts. Google Cloud Fraud Defense (reCAPTCHA) always runs unseen, whatever is set here.",
-    "group": "signing_in",
-    "schema": {
-      "type": "string",
-      "enum": [
-        "checkbox",
-        "invisible"
-      ]
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": "checkbox",
-    "example": "invisible",
-    "text_key": "day100.builtin.human_check.mode",
-    "keywords": []
-  },
-  {
-    "key": "human_check.acts",
-    "title": "Where it asks",
-    "description": "The acts that need a check: signing in (every try, the second step included), asking for a sign-in code, registering, asking for a password reset link, and asking for a confirmation link again.",
-    "group": "signing_in",
-    "schema": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "enum": [
-          "sign_in",
-          "email_code",
-          "register",
-          "recovery",
-          "resend"
-        ]
-      },
-      "uniqueItems": true
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": [
-      "sign_in",
-      "email_code",
-      "register",
-      "recovery",
-      "resend"
-    ],
-    "example": [
-      "sign_in",
-      "register"
-    ],
-    "text_key": "day100.builtin.human_check.acts",
-    "keywords": []
-  },
-  {
-    "key": "human_check.min_score",
-    "title": "Least score",
-    "description": "The lowest score, in hundredths, that passes with Google Cloud Fraud Defense (reCAPTCHA); 50 is Google's own starting point. Without a billing account Google answers only 10, 30, 70 or 90. hCaptcha's score is not used.",
-    "group": "signing_in",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 100,
-      "x-unit": "percent"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 50,
-    "example": 70,
-    "text_key": "day100.builtin.human_check.min_score",
-    "keywords": [],
-    "display": {
-      "unit": "percent",
-      "zero": null
-    }
-  },
-  {
-    "key": "human_check.when_unreachable",
-    "title": "If it cannot be reached",
-    "description": "Whether a person is let in, with the event recorded, when the service cannot be asked, or refused until it can. Let in is the default: the form is the only way in, so an outage must not shut everyone out, and the limits on tries still hold.",
-    "group": "signing_in",
-    "schema": {
-      "type": "string",
-      "enum": [
-        "admit",
-        "refuse"
-      ]
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": "admit",
-    "example": "refuse",
-    "text_key": "day100.builtin.human_check.when_unreachable",
-    "keywords": []
-  },
-  {
-    "key": "human_check.alternate_host",
-    "title": "Use recaptcha.net",
-    "description": "Load Google Cloud Fraud Defense (reCAPTCHA) from www.recaptcha.net, for people who cannot reach www.google.com. hCaptcha has no alternate address.",
-    "group": "signing_in",
-    "schema": {
-      "type": "boolean"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": false,
-    "example": true,
-    "text_key": "day100.builtin.human_check.alternate_host",
-    "keywords": []
-  },
-  {
-    "key": "human_check.timeout_secs",
-    "title": "Wait for the service",
-    "description": "How long one call to the service may take before it counts as not reached. Five seconds covers the services' usual answer and does not leave a person waiting at a form.",
-    "group": "signing_in",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 5,
-    "example": 8,
-    "text_key": "day100.builtin.human_check.timeout_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "human_check.page_wait_secs",
-    "title": "Wait of the page",
-    "description": "How long a sign-in page waits for the service's widget to give a token before it says that the service cannot be reached. Twenty seconds is four times the wait of the server, which leaves room for a challenge a person has to solve.",
-    "group": "signing_in",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 20,
-    "example": 30,
-    "text_key": "day100.builtin.human_check.page_wait_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "human_check.address_limit",
-    "title": "Checks per address",
-    "description": "How many checks one address may ask this server to make in the window below. Thirty is the limit of wrong tries from one address, so that nobody can make this server call the service without end.",
-    "group": "signing_in",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 30,
-    "example": 60,
-    "text_key": "day100.builtin.human_check.address_limit",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "human_check.address_window_minutes",
-    "title": "Window of checks per address",
-    "description": "How long a check counts against its address: fifteen minutes, the window of wrong tries from one address.",
-    "group": "signing_in",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "minutes"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 15,
-    "example": 30,
-    "text_key": "day100.builtin.human_check.address_window_minutes",
-    "keywords": [],
-    "display": {
-      "unit": "minutes",
-      "zero": null
-    }
-  },
-  {
-    "key": "human_check.look_secs",
-    "title": "Time between looks",
-    "description": "How long what the server found of the web edge's policy, and of whether the service answers, is remembered before it looks again. A minute follows an edge that is changed within minutes, and asks the service no more than once a minute when a page says its widget could not load.",
-    "group": "signing_in",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 60,
-    "example": 120,
-    "text_key": "day100.builtin.human_check.look_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
   },
   {
     "key": "tokens.max_days",
@@ -12608,120 +11107,5 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "unit": "bytes",
       "zero": null
     }
-  },
-  {
-    "key": "storage.upload_session_hours",
-    "title": "Upload idle retention",
-    "description": "How long an unfinished browser upload remains resumable without progress. Each accepted upload prefix renews this idle lease.",
-    "group": "workspace",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "hours"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 24,
-    "example": 12,
-    "text_key": "day100.builtin.storage.upload_session_hours",
-    "keywords": [],
-    "display": {
-      "unit": "hours",
-      "zero": null
-    }
-  },
-  {
-    "key": "storage.relay_concurrency",
-    "title": "File relay concurrency",
-    "description": "How many file relays may hold memory at once. Further transfers wait before buffering content; this never limits the size or number of files.",
-    "group": "workspace",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 32,
-    "example": 16,
-    "text_key": "day100.builtin.storage.relay_concurrency",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "storage.relay_idle_secs",
-    "title": "File relay idle wait",
-    "description": "How long a file relay waits without progress before pausing. A native upload keeps its acknowledged prefix for resuming.",
-    "group": "workspace",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 120,
-    "example": 180,
-    "text_key": "day100.builtin.storage.relay_idle_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "storage.relay_retry_ms",
-    "title": "File relay retry interval",
-    "description": "How long a file relay waits between transient transport failures or native verification status reads.",
-    "group": "workspace",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "milliseconds"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 250,
-    "example": 500,
-    "text_key": "day100.builtin.storage.relay_retry_ms",
-    "keywords": [],
-    "display": {
-      "unit": "milliseconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "storage.relay_transfers",
-    "title": "File relay",
-    "description": "Whether file content passing between a person and an environment, or between environments, is carried through the server without being kept. Relayed, the server keeps no copy: a file of an offline environment cannot be opened, and the files of a lost environment can be recovered only from its snapshots. Cached, copies stay on the server up to the file cache size.",
-    "group": "workspace",
-    "schema": {
-      "type": "boolean"
-    },
-    "class": "policy",
-    "scopes": [
-      "system",
-      "org",
-      "project"
-    ],
-    "merge": "replace",
-    "default": true,
-    "example": true,
-    "text_key": "day100.builtin.storage.relay_transfers",
-    "keywords": []
   }
 ];

@@ -241,7 +241,7 @@ mod tests {
         );
         assert!(crate::descriptor::auto_proven());
         assert!(orch_agent_programs::Programs::builtin().auto_possible());
-        assert!(!orch_agent_programs::shipped("fake").proves("approval_modes.auto"));
+        assert!(!orch_agent_programs::shipped("claude-code").proves("approval_modes.auto"));
         let declared = crate::descriptor::capabilities().approval_reviewer;
         assert!(
             declared

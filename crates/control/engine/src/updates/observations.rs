@@ -165,7 +165,7 @@ impl Engine {
         let held: HashMap<Id, Vec<ToolBuild>> = changes::tools_among(conn, ids)
             .await?
             .into_iter()
-            .map(|(id, _, tools)| {
+            .map(|(id, tools)| {
                 (
                     id,
                     tools
@@ -486,8 +486,7 @@ impl Engine {
             let mut mount_fingerprints = Some(json!({}));
             if !environment {
                 if settings
-                    .get::<orch_provider_contract::pools::Target>(keys::RUNTIME_HOST_ID)?
-                    .and_then(|target| target.single_host())
+                    .get::<Id>(keys::RUNTIME_HOST_ID)?
                     .is_some_and(|wanted| wanted != old.host_id)
                 {
                     updates.push(PendingUpdate {

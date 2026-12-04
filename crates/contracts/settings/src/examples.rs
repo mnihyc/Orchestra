@@ -1,27 +1,15 @@
 //! Authored JSON examples for every built-in setting, checked against its actual schema.
-
 //!
 //! Examples describe a value's shape; resource identifiers are illustrative, and no example is
 //! installed as a default. The registry macro requires a constant of the same name for every key,
 //! so adding a key without help data cannot compile. These are data, not code-generated output.
 
-pub const POOLS_MEMBER_PRIORITY: &str = "0";
-pub const POOLS_MEMBER_WEIGHT: &str = "\"1\"";
-pub const POOLS_MAX_DEPTH: &str = "3";
-pub const POOLS_READ_BATCH_SIZE: &str = "100";
-pub const POOLS_COOLDOWN_MINUTES: &str = "60";
-pub const POOLS_FAILURES_BEFORE_COOLDOWN: &str = "1";
-pub const POOLS_FAILURE_WINDOW_SECS: &str = "300";
-pub const POOLS_RECOVERY_TRIALS: &str = "1";
-pub const POOLS_ATTEMPTS: &str = "null";
-pub const POOLS_CHOICE_DETAIL_DAYS: &str = "30";
-pub const POOLS_LOAD_CEILING_PERCENT: &str = "90";
-pub const POOLS_LOAD_CEILING_COUNT: &str = "0";
 /// A smaller edge can reduce the session cache and advertisement lifetime without changing the protocols.
 pub const EDGE_TRANSPORT: &str = r#"{"session_cache_mib":4,"session_timeout_secs":3600,"session_tickets":true,"early_data":true,"http2":true,"http3":true,"alt_svc_secs":3600,"reload_secs":2}"#;
 
 pub const AGENT_MODEL: &str = r#""gpt-6""#;
-pub const ASK_MODELS: &str = r#"[{"backend":{"route":"provider.generate","offering":{"provider":"019a0000-0000-7000-8000-000000000001","offering":"small"}}}]"#;
+pub const ASK_MODELS: &str =
+    r#"[{"provider_id":"019a0000-0000-7000-8000-000000000001","model":"small"}]"#;
 pub const ASK_PAID_BY: &str = r#""person""#;
 pub const ASK_RETENTION_DAYS: &str = "30";
 pub const ASK_RETENTION_MIN_DAYS: &str = "7";
@@ -49,7 +37,6 @@ pub const AGENTS_HARNESS_VERSIONS: &str =
     r#"{"codex":{"use":"newest_checked"},"claude-code":{"use":"exact","version":"2.1.309"}}"#;
 pub const AGENTS_HARNESS_CHANNEL_HOURS: &str = "12";
 /// A shorter interface deadline illustrates that its default may be changed.
-pub const AGENTS_HARNESS_FETCH_TIMEOUT_SECS: &str = "3600";
 pub const AGENTS_HARNESS_INTERFACE_TIMEOUT_SECS: &str = "60";
 /// A shorter case deadline illustrates the independent per-case setting.
 pub const AGENTS_HARNESS_CASE_TIMEOUT_SECS: &str = "45";
@@ -126,7 +113,6 @@ pub const MODELS_ALLOWED: &str = r#"["gpt-6*"]"#;
 pub const SERVICES_ALLOWED: &str = r#"["@web","image-*"]"#;
 pub const SUMMARY_TARGETS: &str = r#"{"thread":{"automatic":true,"on":["turn_completed","milestone"],"output_chars":600},"document":{"automatic":false}}"#;
 pub const SUMMARY_FOLLOW_INTERVAL_SECS: &str = "5";
-pub const SUMMARY_READ_REPEATS: &str = "5";
 pub const SUMMARY_RETRY_CEILING_SECS: &str = "7200";
 pub const SUMMARY_GOAL_TURN_ITEMS: &str = "4000";
 pub const SUMMARY_GOAL_REASON_CHARS: &str = "1200";
@@ -139,8 +125,7 @@ pub const COMPOSER_PASTE_INLINE_CONTEXT_SHARE: &str = "25";
 pub const ENV_THREAD_DEFAULT: &str = r#""shared""#;
 pub const ENV_UPDATE: &str = r#""manual""#;
 pub const ENV_TEMPLATE_ID: &str = r#""019a0000-0000-7000-8000-000000000001""#;
-pub const ENV_HOST_ID: &str =
-    r#"{"type":"single","resource":{"kind":"host","id":"019a0000-0000-7000-8000-000000000002"}}"#;
+pub const ENV_HOST_ID: &str = r#""019a0000-0000-7000-8000-000000000002""#;
 pub const ENV_DEFAULT_ID: &str = r#""019a0000-0000-7000-8000-000000000005""#;
 pub const ENV_RUNTIME: &str = r#""kata""#;
 pub const ENVIRONMENTS_RUNTIMES: &str = r#"{"*":"forbid","runc":"allow","kata":"require"}"#;
@@ -218,7 +203,6 @@ pub const WORKSPACE_SEARCH_RESULTS: &str = "400";
 pub const WORKSPACE_ARCHIVE_RESULTS: &str = "2000";
 pub const WORKSPACE_SEARCH_SLICE_SECS: &str = "20";
 pub const WORKSPACE_GIT_DIFF_BYTES: &str = "2097152";
-pub const SOURCE_CLONE_IDLE_SECS: &str = "30";
 pub const SOURCE_REPOSITORY_URL: &str = r#""https://example.invalid/team/repository.git""#;
 pub const SOURCE_BRANCH: &str = r#""release""#;
 pub const SOURCE_SECRET_NAME: &str = r#""REPOSITORY_TOKEN""#;
@@ -255,14 +239,9 @@ pub const ENV_TEMPORARY_IDLE_HOURS: &str = "24";
 pub const ENV_RECYCLE_IDLE_MINUTES: &str = "60";
 pub const HOSTS_FULL_PERCENT: &str = "90";
 pub const HOSTS_WHEN_FULL: &str = r#""warn""#;
-/// Reserve a fifth of an observed subscription window for other work.
-pub const DELEGATION_BACKGROUND_HEADROOM_PERCENT: &str = "20";
-/// A shorter private-context lifetime remains independent of the provider runtime.
-pub const DELEGATION_SESSION_IDLE_SECS: &str = "60";
 pub const RUNTIME_IDLE_STOP_MINUTES: &str = "0";
 pub const RUNTIME_TEMPLATE_ID: &str = r#""019a0000-0000-7000-8000-000000000005""#;
-pub const RUNTIME_HOST_ID: &str =
-    r#"{"type":"single","resource":{"kind":"host","id":"019a0000-0000-7000-8000-000000000002"}}"#;
+pub const RUNTIME_HOST_ID: &str = r#""019a0000-0000-7000-8000-000000000002""#;
 pub const RUNTIME_RESOURCES: &str = r#"{"cpu_millis":1000,"memory_mb":2048,"memory_swap_mb":2048,"pids":128,"blkio_weight":500,"disk_gb":10}"#;
 pub const RUNTIME_STORAGE: &str = r#"{"state":"ssd"}"#;
 pub const RUNTIME_HOME: &str = r#"{"kind":"existing_directory","path":"/srv/harness/home"}"#;
@@ -296,11 +275,8 @@ pub const NOTIFY_OPERATIONS: &str = r#""always""#;
 pub const MESSAGE_BODY_MAX_CHARS: &str = "30000";
 /// A longer replay window illustrates that one day is the default, not a ceiling.
 pub const API_IDEMPOTENCY_WINDOW: &str = "48";
-/// A quieter native catalogue can stay captured for ten idle minutes.
-pub const API_DISCOVERY_CACHE_IDLE_SECONDS: &str = "600";
-/// The cache target can grow without cropping a larger native catalogue.
-pub const API_DISCOVERY_CACHE_BYTES: &str = "134217728";
 pub const API_READ_REPEATS: &str = "5";
+pub const SUMMARY_READ_REPEATS: &str = "5";
 /// Retain a larger recently closed working set without changing open tabs.
 pub const INTERFACE_KEPT_CLOSED_TABS: &str = "20";
 pub const INTERFACE_RECENT_MODELS: &str = "20";
@@ -348,7 +324,6 @@ pub const SWITCH_KEEP_PREVIOUS: &str = "false";
 pub const BINDING_PREFER: &str = r#"["separated","key_separated"]"#;
 pub const BINDING_ALLOWED: &str = r#"["separated","key_separated"]"#;
 pub const CREDENTIAL_REFRESH_MARGIN_SECS: &str = "300";
-pub const CREDENTIAL_REFRESH_MIN_INTERVAL_SECS: &str = "30";
 pub const AUTO_TITLE: &str = r#""harness""#;
 pub const AUTO_TAGS: &str = r#""off""#;
 pub const AUTO_SUMMARIZER: &str = r#"{"kind":"model"}"#;
@@ -362,6 +337,7 @@ pub const CAPABILITY_POLICY: &str = r#"{"kvm":{"decision":"ask","approver_scope"
 pub const SHARING_ALLOW_EXTERNAL: &str = "true";
 pub const SHARING_ALLOW_COPY_OUT: &str = "true";
 pub const SHARING_ALLOW_HOLDERS: &str = "true";
+pub const SHARING_ON_LINK: &str = "true";
 pub const SHARING_EXTERNAL_MAX_MINUTES: &str = "43200";
 pub const USAGE_RATES: &str =
     r#"{"gpt-6*":{"input_per_mtok":"1","cached_input_per_mtok":"0.1","output_per_mtok":"4"}}"#;
@@ -384,10 +360,6 @@ pub const RELEASE_CHECK_DAYS: &str = "0";
 pub const CLEANUP_RELEASE_KEEP_COUNT: &str = "5";
 /// A host that needs a longer cache window can retain unused tools for two weeks.
 pub const CLEANUP_UNUSED_KEEP_DAYS: &str = "14";
-/// A longer review can be chosen without changing an already accepted copy.
-pub const MOUNT_COPY_REVIEW_SECS: &str = "3600";
-pub const MOUNT_DELETE_DATA_FATE: &str = "\"purge\"";
-pub const TUNNELS_CONTROL_TIMEOUT_MS: &str = "15000";
 /// Tolerate one delayed daily backup, then show the missing second night.
 pub const BACKUP_WARN_DAYS: &str = "2";
 pub const DOCS_ENABLED: &str = "true";
@@ -431,10 +403,6 @@ pub const RETENTION_DELETE_ARCHIVED_DAYS: &str = "0";
 /// A week of idle time keeps resumable caches small while retaining the conversation.
 pub const RETENTION_AGENT_HISTORY_IDLE_DAYS: &str = "7";
 pub const RETENTION_INBOX_DAYS: &str = "30";
-/// A week to bring back what was deleted, shorter than the shipped month.
-pub const RETENTION_DELETED_KEEP_DAYS: &str = "7";
-/// Two days give a slow paired blob copy of a backup room to finish.
-pub const RETENTION_BLOB_GRACE_HOURS: &str = "48";
 pub const REDACTION_MASK_SECRETS: &str = "true";
 pub const REDACTION_PATTERNS: &str = r#"[{"name":"Internal reference","regex":"INTERNAL-[0-9]+"}]"#;
 pub const DIAGNOSTICS_RETENTION_DAYS: &str = "14";
@@ -448,11 +416,6 @@ pub const ORGS_PERSONAL_ENABLED: &str = "false";
 pub const ORGS_PERSONAL_CLOSED: &str = "true";
 pub const ORGS_PERSONAL_FLAT: &str = "true";
 pub const ORGS_CREATED_BY: &str = r#""invited""#;
-/// A longer recent list uses the same private preference store for every kind.
-pub const UI_PICKER_RECENT_COUNT: &str = "12";
-/// Yield less often without limiting the names reachable through continuations.
-pub const SEARCH_HISTORY_CANDIDATE_BATCHES: &str = "4";
-pub const SEARCH_NAME_CANDIDATE_BATCHES: &str = "8";
 pub const NAVIGATION_ORDER: &str = r#"{"by":"changed"}"#;
 pub const INVITATIONS_FORMS: &str = r#"["link","email"]"#;
 pub const INVITATIONS_DEFAULT_MINUTES: &str = "10080";
@@ -464,20 +427,6 @@ pub const AUTH_LOCAL_LOGIN: &str = "true";
 pub const AUTH_EMAIL_CODE: &str = r#"["second_step"]"#;
 pub const AUTH_SECOND_STEP: &str = r#""required""#;
 pub const TOKENS_MAX_DAYS: &str = "90";
-pub const HUMAN_CHECK_PROVIDER: &str = r#""hcaptcha""#;
-pub const HUMAN_CHECK_SITE_KEY: &str = r#""10000000-ffff-ffff-ffff-000000000001""#;
-pub const HUMAN_CHECK_PROJECT_ID: &str = r#""orch-sign-in""#;
-pub const HUMAN_CHECK_VERIFICATION: &str = r#""assessments""#;
-pub const HUMAN_CHECK_MODE: &str = r#""invisible""#;
-pub const HUMAN_CHECK_ACTS: &str = r#"["sign_in","register"]"#;
-pub const HUMAN_CHECK_MIN_SCORE: &str = "70";
-pub const HUMAN_CHECK_WHEN_UNREACHABLE: &str = r#""refuse""#;
-pub const HUMAN_CHECK_ALTERNATE_HOST: &str = "true";
-pub const HUMAN_CHECK_TIMEOUT_SECS: &str = "8";
-pub const HUMAN_CHECK_PAGE_WAIT_SECS: &str = "30";
-pub const HUMAN_CHECK_ADDRESS_LIMIT: &str = "60";
-pub const HUMAN_CHECK_ADDRESS_WINDOW_MINUTES: &str = "30";
-pub const HUMAN_CHECK_LOOK_SECS: &str = "120";
 pub const SYSTEM_BANNER: &str =
     r#"{"text":"Maintenance starts at 18:00 UTC.","level":"info","until":"2026-12-01T18:00:00Z"}"#;
 pub const OUTBOUND_ALLOWED_PRIVATE_HOSTS: &str = r#"["mail.internal.example"]"#;
@@ -485,36 +434,9 @@ pub const STORAGE_MAX_BLOB_BYTES: &str = "8589934592";
 /// A shorter idle allowance for a machine transfer.
 pub const STORAGE_MACHINE_UPLOAD_IDLE_SECS: &str = "3600";
 pub const STORAGE_ENV_CACHE_QUOTA_BYTES: &str = "21474836480";
-pub const STORAGE_UPLOAD_SESSION_HOURS: &str = "12";
-pub const STORAGE_RELAY_CONCURRENCY: &str = "16";
-pub const STORAGE_RELAY_IDLE_SECS: &str = "180";
-pub const STORAGE_RELAY_RETRY_MS: &str = "500";
-pub const STORAGE_RELAY_TRANSFERS: &str = "true";
 
 /// A place may pin new tunnel plans to its executor primary.
 pub const GATEWAYS_TUNNEL_STRATEGY: &str = r#""executor""#;
-/// A slower entrance may need a longer durable change acknowledgement.
-pub const GATEWAYS_PRIMARY_CHANGE_TIMEOUT_SECS: &str = "90";
-/// More time can accommodate a slower edge reload or several alternate origins.
-pub const PUBLIC_ADDRESS_PREPARE_TIMEOUT_SECS: &str = "120";
-/// A slower probe pace is a choice, not a fixed bound on the operation.
-pub const PUBLIC_ADDRESS_PROBE_INTERVAL_MS: &str = "500";
-
-/// A busy local daemon may need more time to prepare the updater.
-pub const SERVER_UPDATE_PREPARE_TIMEOUT_SECS: &str = "120";
-
-pub const PROVIDERS_TRANSLATION: &str = "false";
-pub const PROVIDERS_TRANSLATION_OUTPUT_TOKENS: &str = "8192";
-
-pub const PROVIDERS_RELAY_CONCURRENCY: &str = "16";
-pub const PROVIDERS_RELAY_REQUEST_BYTES: &str = "33554432";
-pub const PROVIDERS_RELAY_IDLE_SECS: &str = "600";
-pub const PROVIDERS_RELAY_RETRY_MS: &str = "500";
-
-pub const RUNTIME_RETRY_AFTER_SECS: &str = "420";
-pub const PROVIDERS_UPSTREAM_HEAD_SECS: &str = "900";
-pub const PROVIDERS_UPSTREAM_IDLE_SECS: &str = "420";
-pub const PROVIDERS_UPSTREAM_WHOLE_BYTES: &str = "33554432";
 
 /// Smaller initial sample for a thin line.
 pub const STORAGE_TRANSFER_INITIAL_PIECE_BYTES: &str = "131072";

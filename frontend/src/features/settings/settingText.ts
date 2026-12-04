@@ -61,27 +61,24 @@ function keywordsOf(def: SettingWithText, instance: i18n): string[] {
   return [...new Set([...def.keywords, ...words])];
 }
 
-/** The words shown in the current language. Settings without catalogue copy keep their served wording. */
-export function localizedSettingWording(def: SettingWithText, instance: i18n, language = instance.resolvedLanguage ?? 'en'): SettingWithText {
+/** A built-in key has a stable local fallback while older registries have no text_key. Extension words remain their own. */
+export function localizedSetting(def: SettingWithText, instance: i18n, language = instance.resolvedLanguage ?? 'en'): SettingWithText {
   if (def.key === 'providers.allowed') {
     const title: unknown = instance.getResource(language, 'translation', 'providerPolicy.settingTitle');
     const description: unknown = instance.getResource(language, 'translation', 'providerPolicy.settingHelp');
-    if (typeof title === 'string' && typeof description === 'string') return { ...def, title, description };
+    if (typeof title === 'string' && typeof description === 'string') return { ...def, title, description, keywords: keywordsOf(def, instance) };
   }
-  const candidates = [`settingRegistry.${def.key}`, ...(def.text_key === null ? [] : [def.text_key]), `day100.builtin.${def.key}`];
-  for (const path of candidates) {
-    const title: unknown = instance.getResource(language, 'translation', `${path}.title`);
-    if (typeof title !== 'string' || title.trim() === '') continue;
-    const description: unknown = instance.getResource(language, 'translation', `${path}.description`);
-    if (typeof description === 'string' && description.trim() !== '') return { ...def, title, description };
-  }
-  return def;
-}
-
-/** Search includes the setting's words from both shipped languages. */
-export function localizedSetting(def: SettingWithText, instance: i18n, language = instance.resolvedLanguage ?? 'en'): SettingWithText {
-  const wording = localizedSettingWording(def, instance, language);
-  return wording === def ? def : { ...wording, keywords: keywordsOf(def, instance) };
+  const fallback = `day100.builtin.${def.key}`;
+  // exists() follows fallbackLng: it can mistake an English entry for a Chinese translation.
+  const candidates = [`settingRegistry.${def.key}`, ...(def.text_key === null ? [] : [def.text_key]), fallback];
+  const base = candidates.find((path) => ['title', 'description'].every((field) => {
+    const value: unknown = instance.getResource(language, 'translation', `${path}.${field}`);
+    return typeof value === 'string' && value.trim() !== '';
+  }));
+  if (base === undefined) return def;
+  const title: unknown = instance.getResource(language, 'translation', `${base}.title`);
+  const description: unknown = instance.getResource(language, 'translation', `${base}.description`);
+  return { ...def, title: typeof title === 'string' ? title : def.title, description: typeof description === 'string' ? description : def.description, keywords: keywordsOf(def,instance) };
 }
 
 /** Display metadata can refine a schema's declared unit; a raw key never acquires a guessed suffix-based unit. */

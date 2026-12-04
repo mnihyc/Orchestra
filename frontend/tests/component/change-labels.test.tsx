@@ -1,4 +1,4 @@
-/** Ordinary picker values are display names; changing one still sends its original identifier. */
+/** UA-21: ordinary picker values are display names; changing one still sends its original identifier. */
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';

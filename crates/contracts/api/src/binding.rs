@@ -164,9 +164,6 @@ pub enum Metering {
 /// What an arrangement comes to, worked out from it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Isolation {
-    /// Captured translated interfaces and fidelity; absent when direct or not reported.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub translation: Option<orch_provider_contract::models::ProtocolTranslation>,
     /// The arrangement type.
     #[serde(rename = "type")]
     pub kind: ArrangementType,
@@ -191,8 +188,8 @@ pub struct Isolation {
     pub held_by: CredentialHolder,
     /// For a shared or handed-over credential: the adapter's name for what leaves.
     pub form: Option<String>,
-    /// A fixed copy duration where the issuer declares one; null leaves the actual expiry
-    /// to each issued credential, or to rotation/revocation for a non-expiring form.
+    /// How long a copy of the credential is good for; `null` until it is
+    /// rotated or revoked.
     pub lifetime_secs: Option<i64>,
     /// Where the list of allowed models is enforced.
     pub model_enforcement: ModelEnforcement,
@@ -330,21 +327,6 @@ pub struct BindingProgramReport {
     pub detail: Option<String>,
 }
 
-/// The observed condition to address before choosing this provider for a thread.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "reason", rename_all = "snake_case")]
-pub enum BindingProviderSetup {
-    /// The subscription's last reported token reached its expiry.
-    SignInLapsed {
-        /// The caller currently holds the provider management permission needed for sign-in.
-        can_sign_in: bool,
-    },
-    /// The subscription has no sign-in.
-    NeedsSignIn,
-    /// The provider has no enabled model.
-    NeedsModel,
-}
-
 /// A provider the thread could be bound to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BindingProvider {
@@ -356,9 +338,6 @@ pub struct BindingProvider {
     pub grouping: crate::resource_groups::ResourceGrouping,
     /// The provider.
     pub provider: ProviderRef,
-    /// The setup condition, independent of the caller's model and access filters.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub setup: Option<BindingProviderSetup>,
     /// Whether the caller may use it.
     pub usable: bool,
     /// Why not, when not.
@@ -391,12 +370,6 @@ pub enum EnvironmentUse {
 /// An existing environment a thread could join.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BindingEnvironment {
-    /// Most recently measured room on this choice's visible placement source.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub room: Option<crate::environment::PlaceRoom>,
-    /// Last reported capacity of a visible machine providing this directory.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub capacity: Option<crate::environment::MachineCapacity>,
     /// Its first owner, using the resource's existing protected owner reference.
     #[serde(default)]
     pub owner: Option<crate::users::UserRef>,
@@ -607,15 +580,15 @@ pub struct NewEnvironment {
     /// The template; what its home resolves when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template_id: Option<Id>,
-    /// A canonical host or host-pool target. Omission inherits the home; `null` explicitly chooses
-    /// Most room. An accepted creation retains its exact native host separately from this intent.
+    /// The host. When left out, whatever the home resolves; when `null`, the host with the most
+    /// room among those the caller may use.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "absent_or_null"
     )]
-    #[schemars(with = "Option<orch_provider_contract::pools::Target>")]
-    pub host_id: Option<Option<orch_provider_contract::pools::Target>>,
+    #[schemars(with = "Option<Id>")]
+    pub host_id: Option<Option<Id>>,
     /// Values of its own for the keys whose scope is environment: mounts, storage, resources, what
     /// it needs, variables, idle stop, update, removal when unused, and what its exec node offers.
     #[serde(default, skip_serializing_if = "Option::is_none")]

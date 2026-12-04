@@ -22,7 +22,6 @@
 use crate::release::archive::{self, EXECUTABLE_MODE, Entry, FILE_MODE};
 use crate::release::connectors;
 use crate::release::container::{self, Builder};
-use crate::release::deploy_files;
 use crate::release::identity;
 use crate::release::image;
 use crate::release::licences;
@@ -348,10 +347,6 @@ fn build(root: &Path, args: &PackageArgs) -> Result<(), ReleaseError> {
         skipped_in_deploy(path)
     })?;
     deploy.extend(archive::walk(&root.join("docs"), "docs/", &|_| false)?);
-    // The table of the deployment files carries this release's own rows; the updater is published beside the bundle too.
-    let (table, deploy_files) = deploy_files::amended(root, &tag)?;
-    deploy.retain(|entry| entry.path != deploy_files::TABLE);
-    deploy.push(table);
     deploy.push(Entry::bytes(
         "RELEASE_TAG",
         format!("{tag}\n").into_bytes(),
@@ -364,7 +359,6 @@ fn build(root: &Path, args: &PackageArgs) -> Result<(), ReleaseError> {
         FILE_MODE,
     ));
     archive::write_tar_gz(&out.join(&names.deploy), &deploy)?;
-    publish_updater(root, out)?;
 
     if !args.skip_image {
         images.push(image::build(root, &version, args.fresh_image)?);
@@ -388,7 +382,6 @@ fn build(root: &Path, args: &PackageArgs) -> Result<(), ReleaseError> {
         assets: manifest::assets_of(out, args.base_url.as_deref())?,
         images,
         harness_builds: harness_builds(root)?,
-        deploy_files: Some(deploy_files),
     };
     manifest.write(out)?;
     check_release(out)?;
@@ -422,21 +415,6 @@ pub(super) fn skipped_in_deploy(path: &str) -> bool {
         return true;
     }
     path.starts_with("config/secrets/") && path != "config/secrets/.gitkeep"
-}
-
-/// `update.sh` as a file of its own beside the bundle: a host whose updater cannot yet follow the deployment files fetches it
-/// and checks it against the SHA-256 the release's notes give.
-fn publish_updater(root: &Path, out: &Path) -> Result<(), ReleaseError> {
-    let from = root.join("deploy").join(manifest::UPDATER);
-    let to = out.join(manifest::UPDATER);
-    fs::copy(&from, &to).map_err(io_error(&to))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&to, fs::Permissions::from_mode(archive::EXECUTABLE_MODE))
-            .map_err(io_error(&to))?;
-    }
-    Ok(())
 }
 
 /// The builds of the harnesses `deploy/harness-builds.json` pins.
@@ -652,7 +630,6 @@ fn connector_entries(
         assets,
         images: Vec::new(),
         harness_builds: harness_builds(root)?,
-        deploy_files: None,
     };
     let mut text = serde_json::to_string_pretty(&listing).map_err(|source| ReleaseError::Json {
         path: MANIFEST_FILE.into(),
@@ -740,7 +717,6 @@ pub fn check_release(dir: &Path) -> Result<(), ReleaseError> {
     let mut problems = manifest.problems();
     problems.extend(manifest::verify_files(dir, &manifest)?);
     problems.extend(content_problems(dir, &manifest)?);
-    problems.extend(deploy_files::problems(dir, &manifest)?);
     if problems.is_empty() {
         Ok(())
     } else {

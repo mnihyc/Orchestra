@@ -8,8 +8,6 @@ summary: Review an agent’s plan before changes and use goals to guide continue
 
 # Plan and goals
 
-**Plan** makes an agent propose a plan and wait before it changes anything. **Goals** keep an agent working until a condition you state is met. This page shows how to use both.
-
 ## Plan a turn
 
 Turn on **Plan** beside the composer's approval mode, then send the work.

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useInterfaceReading } from '@/lib/interfaceReading';
 
 export function useReadProgress(busy: boolean): boolean {
-  const { progress_delay_ms: delay } = useInterfaceReading(busy);
+  const { progress_delay_ms: delay } = useInterfaceReading();
   const [progress, setProgress] = useState({ busy, delay, slow: false });
   if (progress.busy !== busy || progress.delay !== delay) setProgress({ busy, delay, slow: false });
   useEffect(() => {

@@ -73,11 +73,6 @@ pub fn protocols() -> Protocols {
         .with(ProtocolEntry::new(OpenAiEmbeddings, "/v1", |names| {
             OpenAiEmbeddings.models_response(names)
         }))
-        .with(ProtocolEntry::new(
-            orch_protocol_google_interactions::GoogleInteractions,
-            "/v1beta",
-            |names| orch_protocol_google_interactions::GoogleInteractions.models_response(names),
-        ))
         .with(ProtocolEntry::new(AnthropicMessages, "", |names| {
             AnthropicMessages.models_response(names)
         }))
@@ -581,7 +576,7 @@ impl ProviderRig {
         let id = new_id();
         let body = json!({
             "provider_id": self.rig.provider,
-            "upstream_policy":{"head_secs":600,"idle_secs":300,"whole_bytes":16777216},"translation_output_tokens":4096,"protocols": upstreams.iter().map(|(protocol, _, _)| *protocol).collect::<Vec<_>>(),
+            "protocols": upstreams.iter().map(|(protocol, _, _)| *protocol).collect::<Vec<_>>(),
             "upstreams": upstreams.iter().map(|(protocol, url, options)| json!({
                 "protocol": protocol, "base_url": url, "options": options })).collect::<Vec<_>>(),
             "credential": key.map(|key| self.sealed_key_for(id, key)),

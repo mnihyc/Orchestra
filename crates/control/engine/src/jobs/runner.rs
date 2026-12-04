@@ -654,19 +654,6 @@ fn stored(progress: &JobProgress, log: Option<&str>) -> Json {
     value
 }
 
-/// Keeps the public failure reason beside the native output, including after cleanup overwrites a tail.
-fn keep_failure_log(progress: &JobProgress, log: &mut Option<String>, failure: &Failure) {
-    let reason = format!("{} · {}: {}", progress.phase, failure.code, failure.message);
-    let tail = log.get_or_insert_with(String::new);
-    if tail.contains(reason.as_str()) {
-        return;
-    }
-    if !tail.is_empty() && !tail.ends_with('\n') {
-        tail.push('\n');
-    }
-    tail.push_str(&reason);
-}
-
 /// A job's progress as the row holds it, and the end of what a phase printed.
 #[must_use]
 pub fn read_progress(row: &JobRow) -> (JobProgress, Option<String>) {
@@ -859,8 +846,7 @@ pub(crate) async fn report_progress(
                 .pointer("/active_command/kind")
                 .and_then(Json::as_str),
             Some(
-                "git.prepare"
-                    | "fs.snapshot"
+                "fs.snapshot"
                     | "fs.materialize"
                     | "fs.materialize_if_absent"
                     | "fs.data.export"
@@ -967,7 +953,7 @@ pub(crate) async fn report_progress(
     Ok(())
 }
 
-pub(super) fn preserve_creator_report(
+fn preserve_creator_report(
     command: &mut Outgoing,
     retained: &crate::commands::RetainedCommand,
 ) -> Result<(), Stop> {
@@ -1009,15 +995,9 @@ fn command_totals(
     plan: &Json,
     command: &Outgoing,
 ) -> Result<(Option<i64>, Option<i64>), EngineError> {
-    if matches!(
-        command.kind,
-        orch_link_contract::commands::CommandKind::FsWrite
-            | orch_link_contract::commands::CommandKind::FsRelayPrepare
-            | orch_link_contract::commands::CommandKind::FsRelayCommit
-    ) && let Some(upload) = plan.get("workspace_upload")
-        && (upload.pointer("/write/blob") == command.body.get("blob")
-            || upload.pointer("/write/blob") == command.body.get("hash")
-            || command.kind == orch_link_contract::commands::CommandKind::FsRelayPrepare)
+    if command.kind == orch_link_contract::commands::CommandKind::FsWrite
+        && let Some(upload) = plan.get("workspace_upload")
+        && upload.pointer("/write/blob") == command.body.get("blob")
     {
         return Ok((Some(1), upload["size"].as_i64()));
     }
@@ -1216,7 +1196,6 @@ impl Job {
         let Some(mut row) = self.lock_owned(&mut tx).await? else {
             return Ok(None);
         };
-        let first = abort_reason(&row)?.is_none();
         let reason = if let Some(reason) = abort_reason(&row)? {
             reason
         } else {
@@ -1225,22 +1204,7 @@ impl Job {
             row.plan["abort"] = value;
             why.clone()
         };
-        if first && let Stop::Failed(failure) = &reason {
-            let (progress, mut log) = read_progress(&row);
-            if failure.log.is_some() {
-                log.clone_from(&failure.log);
-            }
-            keep_failure_log(&progress, &mut log, failure);
-            row.progress = stored(&progress, log.as_deref());
-            rows::save_progress(&mut tx, self.id, &row.progress, self.now()).await?;
-        }
         tx.commit().await.map_err(orch_db::DbError::from)?;
-        if first && let Stop::Failed(failure) = &reason {
-            let (progress, _) = read_progress(&row);
-            tracing::warn!(job = %self.id, kind = %row.kind, environment = ?row.environment_id,
-                provider = ?row.provider_id, phase = %progress.phase, code = %failure.code,
-                reason = %failure.message, "a job failed");
-        }
         Ok(Some((row, reason)))
     }
 
@@ -1363,22 +1327,9 @@ impl Job {
     /// The native immutable work report and retained deadline, before original-source capture.
     pub async fn prepare_command(&self, mut command: Outgoing) -> Result<Outgoing, Stop> {
         use orch_link_contract::commands::{CommandKind, WorkReport};
-        let row = self.row().await?;
-        command.content_transit |= matches!(
-            row.kind.as_str(),
-            orch_db::queries::jobs::kind::ENVIRONMENT_PROVISION
-                | orch_db::queries::jobs::kind::ENVIRONMENT_RECREATE
-                | orch_db::queries::jobs::kind::ENVIRONMENT_MOVE
-                | orch_db::queries::jobs::kind::PROVIDER_RECREATE
-                | orch_db::queries::jobs::forks::THREAD_FORK
-        );
-
         if matches!(
             command.kind,
-            CommandKind::GitPrepare
-                | CommandKind::FsWrite
-                | CommandKind::FsRelayPrepare
-                | CommandKind::FsRelayCommit
+            CommandKind::FsWrite
                 | CommandKind::NodeMountExport
                 | CommandKind::NodeMountImport
                 | CommandKind::NodeRuntimeVolumesExport
@@ -1390,34 +1341,24 @@ impl Job {
                 | CommandKind::FsDataImport
                 | CommandKind::FsRestore
         ) {
+            let row = self.row().await?;
             let (progress, _) = read_progress(&row);
             if command.body.get("work").is_none_or(Json::is_null) {
-                let clone = command.kind == CommandKind::GitPrepare;
-                let retained_idle = row.plan["clone_idle_seconds"].as_u64().filter(|_| clone);
-                let (timeout_secs, timeout_policy) = if let Some(seconds) = retained_idle {
-                    (seconds, None)
-                } else {
-                    let policy = crate::jobs::measurement::policy_setting(
-                        &mut *self
-                            .engine
-                            .db()
-                            .acquire()
-                            .await
-                            .map_err(EngineError::from)?,
-                        if clone {
-                            orch_settings_contract::registry::keys::SOURCE_CLONE_IDLE_SECS
-                        } else {
-                            orch_settings_contract::registry::keys::JOB_IO_TIMEOUT_SECS
-                        },
-                    )
-                    .await?;
-                    let seconds = u64::try_from(policy.seconds)
-                        .map_err(|_| EngineError::unreadable("the work allowance is invalid"))?;
-                    (seconds, (!clone).then_some(policy.policy))
-                };
+                let policy = crate::jobs::measurement::policy_setting(
+                    &mut *self
+                        .engine
+                        .db()
+                        .acquire()
+                        .await
+                        .map_err(EngineError::from)?,
+                    orch_settings_contract::registry::keys::JOB_IO_TIMEOUT_SECS,
+                )
+                .await?;
+                let timeout_secs = u64::try_from(policy.seconds)
+                    .map_err(|_| EngineError::unreadable("the file-work allowance is invalid"))?;
                 let (files_total, bytes_total) = command_totals(&row.plan, &command)?;
                 command.body["work"] = serde_json::to_value(WorkReport {
-                    timeout_policy,
+                    timeout_policy: Some(policy.policy),
                     files_total,
                     bytes_total,
                     job_id: self.id,
@@ -1425,7 +1366,7 @@ impl Job {
                     timeout_secs,
                 })
                 .map_err(EngineError::from)?;
-                if command.kind != CommandKind::GitPrepare && command.deadline.is_none() {
+                if command.deadline.is_none() {
                     let first = self
                         .engine
                         .inner
@@ -1674,11 +1615,7 @@ impl Job {
                         | orch_link_contract::commands::CommandKind::FsRestore
                         | orch_link_contract::commands::CommandKind::GitWorktreeSnapshot
                 );
-            let mut update = json!({"active_command":{"id":id,"machine":command.machine,"kind":command.kind.as_str(),"reported":reported,"phase":read_progress(&row).0.phase,"span":span}});
-            if command.kind == orch_link_contract::commands::CommandKind::GitPrepare {
-                update["clone_idle_seconds"] = command.body["work"]["timeout_secs"].clone();
-            }
-            self.remember(&update).await?;
+            self.remember(&json!({"active_command":{"id":id,"machine":command.machine,"kind":command.kind.as_str(),"reported":reported,"phase":read_progress(&row).0.phase,"span":span}})).await?;
         }
         self.check_with(respect_cancel)?;
         if creator_effect {
@@ -1818,8 +1755,13 @@ impl Job {
         super::recreate::capability_revocation::decorate(self, &mut command, !respect_cancel)
             .await?;
         super::retained::operation::decorate(self, &mut command, !respect_cancel).await?;
+        if respect_cancel && self.row().await?.plan.get("workspace_upload").is_some() {
+            if let Some(retained) = commands.retained_command(id).await.map_err(commands_stop)? {
+                preserve_creator_report(&mut command, &retained)?;
+            }
+            super::workspace_upload::decorate(self, &mut command).await?;
+        }
         super::lifecycle_commands::decorate(self, &mut command, respect_cancel).await?;
-        super::mount_copy::command::decorate(self, &mut command, respect_cancel).await?;
         let update_boundary = if respect_cancel
             && super::recreate::environment_authority::is_restricted(&self.row().await?)
         {
@@ -1827,15 +1769,11 @@ impl Job {
         } else {
             None
         };
-        if respect_cancel {
-            super::workspace_upload::authority::decorate(self, &mut command).await?;
-        }
         let update_receipt = matches!(
             &command.authority,
             Some(crate::commands::CommandAuthority::UpdateJob(_))
         )
         .then(|| command.clone());
-        super::provider_provision::decorate_placement(self, &mut command, respect_cancel).await?;
         let issued = match update_boundary {
             Some(before) => commands.issue_before(command, before).await,
             None => commands.issue(command).await,
@@ -2002,11 +1940,6 @@ fn commands_stop(error: crate::commands::CommandsError) -> Stop {
     use crate::commands::CommandsError;
     match error {
         CommandsError::Stopping => Stop::Lost,
-        CommandsError::BeforeEffect(error)
-            if error.is::<crate::operation_scope::continuing::Error>() =>
-        {
-            Stop::from(EngineError::BeforeEffect(error))
-        }
         CommandsError::UnknownMachine | CommandsError::Revoked => Stop::Failed(Failure::new(
             "host_gone",
             "the host's machine is not known to the system any more",
@@ -2023,11 +1956,6 @@ impl Engine {
     pub(crate) async fn run_jobs(&self) -> Result<(), EngineError> {
         self.expire_measurements().await?;
         self.run_document_notice_jobs().await?;
-        crate::mount_copies::claims::reap_finished(
-            &mut *self.db().acquire().await?,
-            self.inner.config.sweep_batch,
-        )
-        .await?;
         let now = self.inner.clock.now();
         let lease =
             chrono::Duration::from_std(self.inner.config.hosting.job_lease).unwrap_or_default();
@@ -2039,8 +1967,6 @@ impl Engine {
                     kind::ENVIRONMENT_PROVISION,
                     kind::ENVIRONMENT_RESTART,
                     crate::jobs::mcp_restart::KIND,
-                    crate::jobs::server_update::KIND,
-                    crate::jobs::mount_copy::KIND,
                     crate::jobs::capability_change::KIND,
                     crate::jobs::kept_images::KIND,
                     crate::jobs::cleanup::KIND,
@@ -2196,58 +2122,6 @@ impl Engine {
         Ok(asked)
     }
 
-    /// Ends a job that a person has overruled, where it stands: it is cancelled and none of it is undone,
-    /// so that what the person asks instead takes over what it left. A job that has passed its commit is
-    /// finishing, and is not ended. Returns whether the job is over.
-    pub async fn overrule_job(&self, job: Id, by: Id, why: &str) -> Result<bool, EngineError> {
-        let mut tx = self.inner.db.begin().await?;
-        let Some(row) = rows::lock_cancellation(&mut tx, job).await? else {
-            return Ok(true);
-        };
-        if !row.is_open() {
-            return Ok(true);
-        }
-        if row.plan.get("committed").is_some() {
-            return Ok(false);
-        }
-        let now = self.inner.clock.now();
-        let (progress, log) = read_progress(&row);
-        let error = json!({
-            "code": "overruled",
-            "message": why,
-            "phase": progress.phase,
-            "undone": false,
-            "by": by,
-        });
-        let ended = rows::finish(
-            &mut tx,
-            job,
-            state::CANCELLED,
-            &stored(&progress, log.as_deref()),
-            None,
-            Some(&error),
-            now,
-        )
-        .await?;
-        tx.commit().await.map_err(orch_db::DbError::from)?;
-        if ended {
-            tracing::warn!(%job, kind = %row.kind, provider = ?row.provider_id, phase = %progress.phase, %why, "a job was ended where it stood because a person overruled it");
-            if let Some(command) = row
-                .plan
-                .pointer("/active_command/id")
-                .and_then(Json::as_str)
-                .and_then(|value| value.parse::<Id>().ok())
-            {
-                let _ = self.inner.commands.cancel(command).await;
-            }
-            let closed = rows::job(&mut *self.db().acquire().await?, job).await?;
-            if let Some(closed) = closed {
-                self.after_job(&closed).await;
-            }
-        }
-        Ok(true)
-    }
-
     /// Sends the accepted job cancellation to its active machine command without waiting for cleanup.
     pub async fn stop_job_command(&self, job: Id) -> Result<(), EngineError> {
         let row = rows::job(&mut *self.db().acquire().await?, job).await?;
@@ -2283,12 +2157,6 @@ impl Engine {
     /// The phased work of a job of this kind.
     async fn phased_for(&self, row: &JobRow) -> Result<Option<Box<dyn Phased>>, EngineError> {
         Ok(match row.kind.as_str() {
-            crate::jobs::mount_copy::KIND => {
-                Some(Box::new(crate::jobs::mount_copy::Copying::of(row)?))
-            }
-            crate::jobs::server_update::KIND => {
-                Some(Box::new(crate::jobs::server_update::Updating::of(row)?))
-            }
             crate::jobs::continuation::KIND => {
                 Some(Box::new(crate::jobs::continuation::Continuing::of(row)?))
             }
@@ -2678,9 +2546,6 @@ impl Engine {
         if failure.log.is_some() {
             log.clone_from(&failure.log);
         }
-        if to == state::FAILED {
-            keep_failure_log(&progress, &mut log, &failure);
-        }
         let error = json!({
             "code": failure.code,
             "message": failure.message,
@@ -2737,9 +2602,6 @@ impl Engine {
     }
 
     async fn after_job_inner(&self, row: &JobRow) {
-        if let Err(error) = self.release_command_pins(row.id).await {
-            tracing::warn!(job = %row.id, %error, "what the commands of a job held for it waits for the sweep");
-        }
         if row.plan.get("workspace_file_bytes").and_then(Json::as_bool) == Some(true)
             && let Err(error) = super::source::workspace_files::release(self, row.id).await
         {

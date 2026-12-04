@@ -111,6 +111,10 @@ pub struct ThreadRemoval {
 
 /// Every state a lifecycle action may settle while holding the thread row.
 const THREAD_STATES: [&str; 5] = ["idle", "starting", "running", "waiting_approval", "blocked"];
+/// The serial-key member used by the shared command journal.
+const COMMAND_KEY: &str = "$key";
+/// Seconds in the restoration window's complete UTC days.
+const SECONDS_PER_DAY: u64 = 86_400;
 
 impl Engine {
     /// Applies the ordinary thread lifecycle under an already authorized transaction.
@@ -413,12 +417,8 @@ impl Engine {
         now: Time,
     ) -> Result<bool, RemovalScheduleError> {
         self.check_removal_job(conn, environment).await?;
-        let days = i64::try_from(
-            orch_settings::retention::deleted_keep_days(conn)
-                .await
-                .map_err(EngineError::from)?,
-        )
-        .unwrap_or(i64::MAX);
+        let days = i64::try_from(self.inner.config.soft_delete.as_secs() / SECONDS_PER_DAY)
+            .unwrap_or(i64::MAX);
         Ok(self
             .schedule_environment_removal_with_days(
                 conn,
@@ -851,7 +851,7 @@ impl Engine {
                     .map_err(orch_db::DbError::from)?;
                 }
             }
-            let body = row.body.clone();
+            let mut body = row.body.clone();
             let key = if row.serial_key() == Some("machine") {
                 SerialKey::Machine
             } else {
@@ -864,6 +864,9 @@ impl Engine {
                         _ => SerialKey::Thread(id),
                     })
             };
+            if let Some(object) = body.as_object_mut() {
+                object.remove(COMMAND_KEY);
+            }
             let kind = row.kind.parse().map_err(EngineError::unreadable)?;
             if matches!(
                 row.kind.as_str(),
@@ -890,8 +893,6 @@ impl Engine {
             self.inner
                 .commands
                 .issue(Outgoing {
-                    content_transit: row.content_transit,
-                    native_target: None,
                     authority: None,
                     input_facts: None,
                     session_offer: None,
@@ -918,6 +919,8 @@ impl Engine {
                 };
                 let mut conn = self.inner.db.acquire().await?;
                 link::finish_command(&mut conn, row.id, &ending, self.inner.clock.now()).await?;
+                self.finish_disabled_unit_stop(&mut conn, &row, &outcome)
+                    .await?;
             }
         }
         Ok(())
@@ -944,8 +947,6 @@ impl Engine {
                 link::insert_command(
                     &mut tx,
                     &link::NewCommand {
-                        content_transit: previous.content_transit,
-                        native_target: None,
                         id,
                         machine_id: previous.machine_id,
                         kind: &previous.kind,
@@ -956,7 +957,6 @@ impl Engine {
                     now,
                 )
                 .await?;
-                link::narrow_command_authority_until(&mut tx, id, previous.authority_until).await?;
             }
             tx.commit().await.map_err(orch_db::DbError::from)?;
         }
@@ -975,8 +975,6 @@ pub(crate) async fn persist(
     link::insert_command(
         conn,
         &link::NewCommand {
-            content_transit: command.content_transit,
-            native_target: command.native_target.as_ref(),
             id: command.id,
             machine_id: command.machine,
             kind: command.kind.as_str(),

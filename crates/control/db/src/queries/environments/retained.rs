@@ -358,7 +358,7 @@ pub async fn removal_origin(
     revision: i64,
 ) -> Result<crate::audit::Origin, DbError> {
     let row: Option<RemovalOrigin> = sqlx::query_as(
-        "SELECT host(ip) AS ip,user_agent,request_id,CASE WHEN as_admin AND actor_kind='user' THEN actor_id END AS as_admin FROM audit_log WHERE action='environment.removal_scheduled' AND object_id=$1 AND details->>'removal_revision'=$2::text ORDER BY at,id LIMIT 1",
+        "SELECT ip,user_agent,request_id,CASE WHEN as_admin AND actor_kind='user' THEN actor_id END AS as_admin FROM audit_log WHERE action='environment.removal_scheduled' AND object_id=$1 AND details->>'removal_revision'=$2::text ORDER BY at,id LIMIT 1",
     )
     .bind(environment)
     .bind(revision)

@@ -23,7 +23,7 @@ import { type EntryForm, effortsOf, type Faults, faultsOf, formOf, hasLargest, p
 import { ModelLimits } from '@/features/resources/providers/Caps';
 import { GroupsField, groupsOf } from '@/features/resources/providers/Groups';
 import { useHarnessTitle } from '@/features/resources/harnesses';
-import type { ModelParameters, ModelPurposeInfo, Provider, ProviderModel, ServiceTier } from '@/generated/api-types';
+import type { ModelParameters, Provider, ProviderModel, ServiceTier } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
 import { formatNumber } from '@/lib/format';
 import { Button } from '@/ui/Button';
@@ -37,7 +37,7 @@ import { Select } from '@/ui/Select';
 import { Switch } from '@/ui/Switch';
 import { toast } from '@/ui/Toast';
 import { OptionSchemaEditor } from '@/features/models/OptionSchemaEditor';
-import { MODEL_PURPOSES, automaticPurposes, endpointPurposes } from '@/features/models/purpose';
+import { MODEL_PURPOSES } from '@/features/models/purpose';
 import { ResourceDetails } from '@/features/resources/DetailSections';
 
 /** The value of a choice that stands for "none": a select cannot hold an empty value. */
@@ -167,8 +167,6 @@ function Step({ step, index, onChange, onRemove, disabled }: { step: StepForm; i
 export interface EntryFieldsProps {
   /** What the entry had: above all, what the source offered. */
   base: ModelParameters;
-  modelName?: string;
-  purposeInfo?: ModelPurposeInfo | null | undefined;
   form: EntryForm;
   onChange: (form: EntryForm) => void;
   faults: Faults;
@@ -183,7 +181,7 @@ export interface EntryFieldsProps {
 }
 
 /** The fields that say what a model can be run with here: the same in the dialog that adds a model and in its row editor. */
-export function EntryFields({ base, modelName, purposeInfo, form, onChange, faults, disabled, otherGroups, limits, reported, provider }: EntryFieldsProps) {
+export function EntryFields({ base, form, onChange, faults, disabled, otherGroups, limits, reported, provider }: EntryFieldsProps) {
   const { t } = useTranslation();
   const locale = useAppearance((state) => state.locale);
   const harnessTitle = useHarnessTitle();
@@ -191,8 +189,6 @@ export function EntryFields({ base, modelName, purposeInfo, form, onChange, faul
   const efforts = effortsOf(form);
   const window = readTokens(form.window) ?? reported?.window ?? null;
   const largest = readTokens(form.largest);
-  const reachable = purposeInfo === undefined || purposeInfo === null ? endpointPurposes(provider.protocols) : purposeInfo.reachable;
-  const followedPurposes = automaticPurposes(modelName, base, reachable);
   const offeredLargest = base.offered?.context_max ?? null;
   const offeredTiers = base.offered?.service_tiers ?? [];
   const offeredPrograms = base.offered?.access_programs ?? [];
@@ -249,10 +245,10 @@ export function EntryFields({ base, modelName, purposeInfo, form, onChange, faul
       <ResourceDetails label={t('modelPicker.purpose')}>
         {() => <div className="flex min-w-0 flex-col gap-2">
           <Switch presentation="compact" label={t('modelPicker.overridePurpose')} disabled={disabled} checked={form.purposes !== null}
-            onCheckedChange={(on) => onChange({ ...form, purposes: on ? [...(followedPurposes ?? [])] : null })} />
-          {form.purposes === null && followedPurposes === null && <span className="text-sm text-text-muted">{t('modelPicker.purposeUnknown')}</span>}
+            onCheckedChange={(on) => onChange({ ...form, purposes: on ? [...(base.offered?.purposes ?? [])] : null })} />
+          {form.purposes === null && base.offered?.purposes === undefined && <span className="text-sm text-text-muted">{t('modelPicker.purposeUnknown')}</span>}
           {MODEL_PURPOSES.map((purpose) => <Checkbox key={purpose} presentation="compact" label={t(`modelPicker.purposes.${purpose}`)} description={t(`modelPicker.purposeDescriptions.${purpose}`)}
-            checked={(form.purposes ?? followedPurposes ?? []).includes(purpose)} disabled={disabled || form.purposes === null}
+            checked={(form.purposes ?? base.offered?.purposes ?? []).includes(purpose)} disabled={disabled || form.purposes === null}
             onCheckedChange={(on) => onChange({ ...form, purposes: on ? [...(form.purposes ?? []), purpose] : (form.purposes ?? []).filter((value) => value !== purpose) })} />)}
         </div>}
       </ResourceDetails>
@@ -523,12 +519,11 @@ export function AddModelDialog({ provider, onClose }: { provider: Provider; onCl
           submit();
         }}
       >
-        <Input label={t('providers.models.displayName')} optional hint={t('providers.models.displayHint')} placeholder={routing.trim() === '' ? t('models.editor.none') : routing.trim()} error={refused.faults.display} value={display} disabled={add.isPending} onChange={(event) => setDisplay(event.target.value)} autoComplete="off" />
         <Input label={t('providers.models.routingName')} hint={t('providers.models.routingHint')} mono value={routing} error={routingFault} disabled={add.isPending} onChange={(event) => setRouting(event.target.value)} autoComplete="off" />
+        <Input label={t('providers.models.displayName')} optional hint={t('providers.models.displayHint')} placeholder={routing.trim() === '' ? t('models.editor.none') : routing.trim()} error={refused.faults.display} value={display} disabled={add.isPending} onChange={(event) => setDisplay(event.target.value)} autoComplete="off" />
         {defaults.error !== null && <ErrorState compact error={defaults.error} onRetry={() => void defaults.refetch()} retrying={defaults.isFetching} />}
         <EntryFields
           base={base}
-          modelName={routing}
           form={form}
           onChange={(next) => {
             if (add.isError) add.reset();
@@ -585,8 +580,6 @@ export function ModelEditorDialog({ provider, model: initialModel, onClose, prop
       <div className="flex flex-col gap-4 py-2">
         <EntryFields
           base={model.parameters}
-          modelName={model.model_name}
-          purposeInfo={model.purpose}
           form={form}
           onChange={(next) => {
             if (save.isError) save.reset();

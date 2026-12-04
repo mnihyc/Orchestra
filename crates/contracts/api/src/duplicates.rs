@@ -250,13 +250,17 @@ impl From<McpDuplicateBody> for DuplicateBody {
         }
     }
 }
-/// Copies a conversation with the requested name and destination.
+/// Conversation copy options and the existing explicit contributor-notification choice.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChatDuplicateBody {
     /// Native name, destination and optional source revision; omitted for the source's current place.
     #[serde(default)]
     pub copy: DuplicateBody,
+    /// Tell eligible original contributors when explicitly selected, with no notice to the copier.
+    pub notify: Option<bool>,
+    /// The native contributor set returned by the preview, required when notifying a nonempty audience.
+    pub notify_preview_id: Option<Id>,
 }
 /// Current eligible contributor count for the existing Notify N people choice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -665,6 +669,9 @@ crate::endpoints! {
             Facet::required(Read,&[Identity(KeyIdentityKind::Group)],Target::ResolvedCollection("message_name_groups")),
         ]));
 
+    /// Counts the original contributors eligible for the existing optional explicit notice.
+    ChatDuplicatePreview: POST "/chats/{id}/duplicate/preview", crate::routes::Access::Rule("read the source group chat"), none, none, json ChatDuplicateAudience, 200,
+        operation Op::returning(Read,&[Identity(KeyIdentityKind::Chat)],Target::TypedPath{parameter:"id",kind:Identity(KeyIdentityKind::Chat)});
 
 }
 

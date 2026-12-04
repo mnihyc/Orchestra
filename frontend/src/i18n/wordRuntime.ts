@@ -1,6 +1,6 @@
 /** A feature arrives with its own words; a failed transfer can be tried again by its local boundary. */
 import i18next from 'i18next';
-import { moduleParts, readWords } from 'virtual:orch-vocabulary';
+import { loaders, moduleParts } from 'virtual:orch-vocabulary';
 
 let releaseReady: () => void = () => undefined;
 let ready = new Promise<void>((resolve) => { releaseReady = resolve; });
@@ -21,10 +21,12 @@ export async function prepareWords(part: string, language?: string): Promise<voi
   const locale = (language ?? i18next.language) === 'zh-CN' ? 'zh-CN' : 'en';
   if (hasFullWords(locale)) return;
   const key = `${locale}/${part}`;
+  const load = loaders[key];
+  if (load === undefined) return;
   let waiting = held.get(key);
   if (waiting === undefined) {
     const version = epoch;
-    waiting = readWords(locale, part).then((words) => { if (version === epoch) i18next.addResourceBundle(locale, 'translation', words, true, true); })
+    waiting = load().then((words) => { if (version === epoch) i18next.addResourceBundle(locale, 'translation', words, true, true); })
       .catch((error: unknown) => { held.delete(key); throw error; });
     held.set(key, waiting);
   }

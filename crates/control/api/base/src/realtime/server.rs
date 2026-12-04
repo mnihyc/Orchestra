@@ -493,46 +493,16 @@ impl Login {
 
 /// Current facts from this socket's real credential, with the accepted key ceiling retained.
 /// Browser mode is live session context; it is not a native Session lease frozen at handshake.
-/// The credential's rows are locked: a sign-in or a reauthentication waits for a change of that
-/// credential being made.
 pub(super) async fn current_identity(
     app: &App,
     conn: &mut orch_db::Conn,
     before: &Login,
 ) -> crate::middleware::requests::ApiResult<crate::middleware::transaction_guard::CurrentHttpIdentity>
 {
-    identity_now(app, conn, before, true).await
-}
-
-/// The same facts, for a check before something is sent: read in a fresh snapshot without locking
-/// the credential's rows. A lock would make the check's commit wait for the database's disk, once
-/// for every frame of every reader; a change of the credential that commits after the check is
-/// announced to every socket of its person, and the next check sees it.
-pub(super) async fn delivery_identity(
-    app: &App,
-    conn: &mut orch_db::Conn,
-    before: &Login,
-) -> crate::middleware::requests::ApiResult<crate::middleware::transaction_guard::CurrentHttpIdentity>
-{
-    identity_now(app, conn, before, false).await
-}
-
-async fn identity_now(
-    app: &App,
-    conn: &mut orch_db::Conn,
-    before: &Login,
-    locked: bool,
-) -> crate::middleware::requests::ApiResult<crate::middleware::transaction_guard::CurrentHttpIdentity>
-{
     use crate::middleware::{requests::ApiError, transaction_guard};
-    let mut identity = transaction_guard::current_read_identity(
-        app,
-        conn,
-        before.user,
-        before.credential()?,
-        locked,
-    )
-    .await?;
+    let mut identity =
+        transaction_guard::current_read_identity(app, conn, before.user, before.credential()?)
+            .await?;
     if identity.user.user.suspended() {
         return Err(ApiError::new(
             ErrorCode::AuthSuspended,
@@ -960,8 +930,6 @@ async fn write(
                     connection.outbox.done();
                     continue;
                 };
-                // From here to its flush, for `orch_realtime::timing` (the feed's pass says the rest).
-                let taken = std::time::Instant::now();
                 connection.waiting(Half::Writer, "the identity of the delivery to be refreshed");
                 #[cfg(any(test, feature = "test-support"))]
                 let delivery_feed = {
@@ -1004,11 +972,6 @@ async fn write(
                     let Some(identity) =
                         with_heartbeats(identity, &mut sink, &connection, &inner).await
                     else {
-                        if connection.outbox.closing().is_some() {
-                            // A close decided while this frame was prepared is still sent.
-                            connection.outbox.done();
-                            continue 'writer;
-                        }
                         return;
                     };
                     match identity {
@@ -1081,11 +1044,6 @@ async fn write(
                         let Some(prepared) =
                             with_heartbeats(prepare, &mut sink, &connection, &inner).await
                         else {
-                            if connection.outbox.closing().is_some() {
-                                // A close decided while this frame was prepared is still sent.
-                                connection.outbox.done();
-                                continue 'writer;
-                            }
                             return;
                         };
                         let (mut state, epoch, allowed) = match prepared {
@@ -1182,13 +1140,6 @@ async fn write(
                         if flushed.is_err() {
                             return;
                         }
-                        tracing::debug!(
-                            target: "orch_realtime::timing",
-                            connection = connection.number,
-                            subscription = pending.tag.map(|tag| tag.id),
-                            written_ms = super::sync::millis(taken.elapsed()),
-                            "a frame was written"
-                        );
                     }
                     Ok(false) => {
                         connection.outbox.done();

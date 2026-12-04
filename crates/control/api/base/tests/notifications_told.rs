@@ -455,19 +455,6 @@ async fn recorded_notice_facts_keep_the_decision_after_settings_change_and_requi
     use orch_api_contract::threads::{ThreadHistoryListQuery, ThreadTurnList};
     let s = Scene::new().await;
     let thread = s.thread().await.base.id;
-    {
-        let mut conn = s.rig.world.conn().await;
-        hierarchy::put_subscription(
-            &mut conn,
-            s.cai.id(),
-            thread,
-            "all",
-            "manual",
-            s.rig.world.now(),
-        )
-        .await
-        .unwrap();
-    }
     s.say(&s.ada, thread, "Work", Delivery::Queue, "decision-input")
         .await
         .ok();
@@ -513,10 +500,6 @@ async fn recorded_notice_facts_keep_the_decision_after_settings_change_and_requi
     assert_eq!(
         value["turns"][0]["notice_decision"]["reason"],
         "interrupted"
-    );
-    assert_eq!(
-        value["turns"][0]["notice_decision"]["requested_but_suppressed"],
-        true
     );
     s.rig.world.set("calls.notify_on_stop", json!(true)).await;
     let later = s

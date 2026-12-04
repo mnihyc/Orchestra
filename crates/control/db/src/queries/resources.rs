@@ -924,29 +924,6 @@ pub mod thread_engine {
         .await?)
     }
 
-    /// The selected model's display name, including models the provider has since disabled.
-    pub async fn model_display_name(
-        conn: &mut Conn,
-        provider: Id,
-        model: &str,
-    ) -> Result<Option<String>, DbError> {
-        if let Some(name) = crate::queries::read_facts::with_opening(conn, |facts| {
-            let (seen_provider, seen_model, name) = facts.selected_model_name.as_ref()?;
-            (*seen_provider == provider && seen_model == model).then(|| name.clone())
-        })
-        .flatten()
-        {
-            return Ok(Some(name));
-        }
-        Ok(sqlx::query_scalar(
-            "SELECT display_name FROM provider_models WHERE provider_id=$1 AND model_name=$2",
-        )
-        .bind(provider)
-        .bind(model)
-        .fetch_optional(conn)
-        .await?)
-    }
-
     /// An unambiguous enabled model for a creation without a place or explicit choice.
     /// Two rows suffice to prove ambiguity; this does not truncate a person's model list.
     pub async fn sole_enabled_model(
@@ -1080,8 +1057,6 @@ pub mod thread_engine {
     /// What a harness process says of itself.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct HarnessReport<'a> {
-        /// Actual process home, only when the report supplied fresh evidence.
-        pub home: Option<&'a Json>,
         /// `online`, `starting`, `offline`, `error`: its state.
         pub status: &'a str,
         /// A sentence about it.
@@ -1113,11 +1088,10 @@ pub mod thread_engine {
         .await?;
         sqlx::query(
             "INSERT INTO harnesses (provider_id, agent_id, machine_id, status, status_detail, harness_version,
-                                    sessions_open, last_active_at, updated_at, home)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)
+                                    sessions_open, last_active_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
              ON CONFLICT (provider_id, agent_id, machine_id) DO UPDATE
                 SET status = EXCLUDED.status, status_detail = EXCLUDED.status_detail,
-                    home = COALESCE(EXCLUDED.home, harnesses.home),
                     harness_version = COALESCE(EXCLUDED.harness_version, harnesses.harness_version),
                     sessions_open = EXCLUDED.sessions_open, last_active_at = EXCLUDED.last_active_at,
                     updated_at = EXCLUDED.updated_at",
@@ -1130,7 +1104,6 @@ pub mod thread_engine {
         .bind(report.version)
         .bind(report.sessions_open)
         .bind(at)
-        .bind(report.home)
         .execute(conn)
         .await?;
         Ok(before)
@@ -1360,7 +1333,7 @@ pub mod testing {
 // needs, the same for every kind, in one statement however many kinds are asked about.
 
 /// The kinds of resource, by the words their rows and pages are kept under.
-pub const RESOURCE_KINDS: [&str; 10] = [
+pub const RESOURCE_KINDS: [&str; 9] = [
     "provider",
     "agent",
     "environment",
@@ -1370,7 +1343,6 @@ pub const RESOURCE_KINDS: [&str; 10] = [
     "mcp_server",
     "mount",
     "skill",
-    "pool",
 ];
 
 /// A resource of any kind, with what a decision about it needs and nothing else.
@@ -1464,15 +1436,8 @@ const SKILL_FACTS: &str =
         '{}'::text[] AS arrangements, NULL::uuid AS machine_id, NULL::uuid AS machine_owner_id
    FROM skills x";
 
-const POOL_FACTS: &str =
-    "SELECT 'pool'::text AS kind, x.id, x.name, x.owner_id, x.home_id, x.org_id,
-        (NOT (x.definition->>'enabled')::boolean) AS disabled, (x.deleted_at IS NOT NULL) AS deleted,
-        NULL::text AS placement, false AS subscription, NULL::text AS harness_kind,
-        '{}'::text[] AS arrangements, NULL::uuid AS machine_id, NULL::uuid AS machine_owner_id
-   FROM pools x";
-
 /// The select that reads the facts of the kind `kind`, if it is one.
-pub(crate) fn facts_select(kind: &str) -> Option<&'static str> {
+fn facts_select(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "provider" => PROVIDER_FACTS,
         "agent" => AGENT_FACTS,
@@ -1483,7 +1448,6 @@ pub(crate) fn facts_select(kind: &str) -> Option<&'static str> {
         "mcp_server" => MCP_FACTS,
         "mount" => MOUNT_FACTS,
         "skill" => SKILL_FACTS,
-        "pool" => POOL_FACTS,
         _ => return None,
     })
 }
@@ -1558,7 +1522,6 @@ fn resource_table(kind: &str) -> Option<&'static str> {
         "mcp_server" => "mcp_servers",
         "mount" => "mounts",
         "skill" => "skills",
-        "pool" => "pools",
         _ => return None,
     })
 }
@@ -1566,95 +1529,7 @@ fn resource_table(kind: &str) -> Option<&'static str> {
 /// The facts of the resources `ids`, of whatever kinds, deleted or not, in one statement. An
 /// identifier that is no resource is not among them.
 pub async fn resource_facts(conn: &mut Conn, ids: &[Id]) -> Result<Vec<AccessFacts>, DbError> {
-    match opening_resource_facts(conn, ids, None).await? {
-        Some(rows) => Ok(rows),
-        None => stored_resource_facts(conn, ids, false, &RESOURCE_KINDS).await,
-    }
-}
-
-/// Reads just the named resource table in an opening snapshot. A caller outside that snapshot
-/// uses the ordinary lookup, which also records the dependencies of a guarded write.
-pub async fn opening_resource_facts_of_kind(
-    conn: &mut Conn,
-    ids: &[Id],
-    kind: &str,
-) -> Result<Option<Vec<AccessFacts>>, DbError> {
-    let Some(kind) = RESOURCE_KINDS.into_iter().find(|&known| known == kind) else {
-        return Ok(None);
-    };
-    opening_resource_facts(conn, ids, Some(kind)).await
-}
-
-async fn opening_resource_facts(
-    conn: &mut Conn,
-    ids: &[Id],
-    kind: Option<&'static str>,
-) -> Result<Option<Vec<AccessFacts>>, DbError> {
-    let seen = super::read_facts::with_opening(conn, |facts| {
-        let mut ids = ids.to_vec();
-        ids.sort_unstable();
-        ids.dedup();
-        let mut rows = Vec::new();
-        let mut missing = Vec::new();
-        for id in ids {
-            if let Some(found) = facts.resources.get(&(id, kind)) {
-                rows.extend_from_slice(found);
-            } else if let Some(found) = facts.resources.get(&(id, None)) {
-                rows.extend(
-                    found
-                        .iter()
-                        .filter(|row| Some(row.kind.as_str()) == kind)
-                        .cloned(),
-                );
-            } else {
-                missing.push(id);
-            }
-        }
-        (rows, missing)
-    });
-    let Some((mut rows, missing)) = seen else {
-        return Ok(None);
-    };
-    if !missing.is_empty() {
-        let kinds = if kind.is_some() {
-            kind.as_slice()
-        } else {
-            &RESOURCE_KINDS
-        };
-        let found = stored_resource_facts(conn, &missing, true, kinds).await?;
-        // An absent identifier in one table can still name a resource in another.
-        let _ = super::read_facts::with_opening(conn, |facts| {
-            for id in missing {
-                facts.resources.entry((id, kind)).or_default();
-            }
-            for row in &found {
-                facts
-                    .resources
-                    .entry((row.id, kind))
-                    .or_default()
-                    .push(row.clone());
-            }
-        });
-        rows.extend(found);
-    }
-    rows.sort_unstable_by_key(|row| {
-        (
-            RESOURCE_KINDS
-                .iter()
-                .position(|&kind| kind == row.kind.as_str()),
-            row.id,
-        )
-    });
-    Ok(Some(rows))
-}
-
-async fn stored_resource_facts(
-    conn: &mut Conn,
-    ids: &[Id],
-    read_only: bool,
-    kinds: &[&str],
-) -> Result<Vec<AccessFacts>, DbError> {
-    let selects: Vec<String> = kinds
+    let selects: Vec<String> = RESOURCE_KINDS
         .iter()
         .filter_map(|kind| facts_select(kind))
         .map(|select| {
@@ -1668,20 +1543,19 @@ async fn stored_resource_facts(
         .collect();
     // Every permission decision about a resource reads it here. In a write whose commit checks the authorization
     // epochs through `transaction_guard`, the epochs of these resources' root orgs are read in this same statement.
-    let select = selects.join(" UNION ALL ");
-    let statement = if read_only {
-        select
-    } else {
-        format!("WITH found AS MATERIALIZED ({select}), watched AS MATERIALIZED (
+    Ok(
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "WITH found AS MATERIALIZED ({}), watched AS MATERIALIZED (
                  SELECT orch_authz_saw(orch_authz_epochs(ARRAY(SELECT DISTINCT org_id FROM found WHERE org_id IS NOT NULL)))
                   WHERE COALESCE(current_setting('orch.authz_seen', true), '') <> ''
              )
-             SELECT found.* FROM found, (SELECT count(*) FROM watched) w")
-    };
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(statement))
+             SELECT found.* FROM found, (SELECT count(*) FROM watched) w",
+            selects.join(" UNION ALL ")
+        )))
         .bind(ids)
         .fetch_all(conn)
-        .await?)
+        .await?,
+    )
 }
 
 /// Who is looking, as far as a list of resources is narrowed to what they might see.
@@ -1823,16 +1697,6 @@ pub async fn provider_models(conn: &mut Conn, provider: Id) -> Result<Vec<ModelF
     .bind(provider)
     .fetch_all(conn)
     .await?)
-}
-
-/// Native request-scoped checks need only the named model, never a provider-wide catalogue per leaf.
-pub async fn provider_model(
-    conn: &mut Conn,
-    provider: Id,
-    model: &str,
-) -> Result<Option<ModelFacts>, DbError> {
-    Ok(sqlx::query_as("SELECT model_name,enabled,CASE WHEN jsonb_typeof(parameters->'efforts')='array' THEN ARRAY(SELECT jsonb_array_elements_text(parameters->'efforts')) ELSE '{}'::text[] END efforts,groups FROM provider_models WHERE provider_id=$1 AND model_name=$2")
-        .bind(provider).bind(model).fetch_optional(conn).await?)
 }
 
 /// The resources of the kind `kind` (`environment` or `provider`) that are registered from the
@@ -2143,13 +2007,6 @@ pub mod access_fixtures {
                 .execute(conn)
                 .await?;
             }
-            "pool" => {
-                sqlx::query(r#"INSERT INTO pools(id,org_id,home_id,owner_id,name,kind,definition)
-                    SELECT $1,n.org_id,n.id,$2,$3,'model',
-                        '{"kind":"model","enabled":true,"policy":{"type":"ordered"},"lend_members":false,"members":[],"config":{}}'::jsonb
-                    FROM nodes n WHERE n.id=$4"#)
-                    .bind(id).bind(owner).bind(name).bind(home).execute(conn).await?;
-            }
             "skill" => {
                 // A skill always has a home and a first owner; its name follows the skill format.
                 sqlx::query(
@@ -2308,9 +2165,6 @@ pub mod access_fixtures {
             "mcp_server" => "UPDATE mcp_servers SET enabled = NOT $2 WHERE id = $1",
             "mount" => "UPDATE mounts SET enabled = NOT $2 WHERE id = $1",
             "skill" => "UPDATE skills SET enabled = NOT $2 WHERE id = $1",
-            "pool" => {
-                "UPDATE pools SET definition=jsonb_set(definition,'{enabled}',to_jsonb(NOT $2::boolean)) WHERE id=$1"
-            }
             _ => return Ok(()),
         };
         sqlx::query(sql)
@@ -2340,7 +2194,6 @@ pub mod access_fixtures {
             "mcp_server" => "UPDATE mcp_servers SET deleted_at = $2 WHERE id = $1",
             "mount" => "UPDATE mounts SET deleted_at = $2 WHERE id = $1",
             "skill" => "UPDATE skills SET deleted_at = $2 WHERE id = $1",
-            "pool" => "UPDATE pools SET deleted_at = $2 WHERE id = $1",
             _ => return Ok(()),
         };
         sqlx::query(sql).bind(id).bind(at).execute(conn).await?;
@@ -2562,7 +2415,6 @@ mod access_reads_tests {
             "machine",
             "mcp_server",
             "mount",
-            "pool",
             "provider",
             "skill",
             "template",
@@ -2575,9 +2427,6 @@ mod access_reads_tests {
         ids.sort_unstable();
         assert_eq!(actual_ids, ids, "every requested resource exactly once");
         let by_kind = |kind: &str| facts.iter().find(|f| f.kind == kind).unwrap();
-        assert_eq!(by_kind("pool").home_id, Some(w.research));
-        assert_eq!(by_kind("pool").org_id, Some(w.acme));
-        assert_eq!(by_kind("pool").owner_id, Some(w.ada));
         assert_eq!(by_kind("provider").home_id, Some(w.research));
         assert_eq!(by_kind("provider").org_id, Some(w.acme));
         assert_eq!(by_kind("environment").home_id, Some(w.web), "its home node");
@@ -2843,8 +2692,7 @@ mod tests {
             platform_os: "linux",
             platform_arch: "x86_64",
             connector_version: "0.1.0",
-            protocol_version: i32::try_from(orch_link_contract::version::PROTOCOL_VERSION)
-                .unwrap_or(i32::MAX),
+            protocol_version: 1,
             cert_serial: "01",
             cert_fingerprint: fingerprint,
             cert_not_after: clock::start() + Duration::days(365),
@@ -3547,18 +3395,6 @@ pub mod routes {
         .await?)
     }
 
-    /// Machine metadata for already selected connector identities, without one query per environment.
-    pub async fn machines_among(conn: &mut Conn, ids: &[Id]) -> Result<Vec<MachineRow>, DbError> {
-        Ok(sqlx::query_as(concat!(
-            "SELECT ",
-            machine_columns!(),
-            " FROM machines WHERE id=ANY($1) AND deleted_at IS NULL ORDER BY id"
-        ))
-        .bind(ids)
-        .fetch_all(conn)
-        .await?)
-    }
-
     /// Just the physical machines selected by a bounded inventory page.
     pub async fn physical_machines_among(
         conn: &mut Conn,
@@ -4112,8 +3948,6 @@ pub mod routes {
     /// What a change of a provider sets; what is left out stays.
     #[derive(Debug, Clone, Copy, Default, PartialEq)]
     pub struct ProviderChange<'a> {
-        /// Replacement public relay choice.
-        pub relay: Option<&'a Json>,
         /// A new name.
         pub name: Option<&'a str>,
         /// New endpoints, with the protocols they serve.
@@ -4148,7 +3982,7 @@ pub mod routes {
             "UPDATE providers SET name = COALESCE($3, name), upstreams = COALESCE($4, upstreams),
                     protocols = COALESCE($5, protocols), config = COALESCE($6, config),
                     arrangements = COALESCE($7, arrangements), runtime_config = COALESCE($8, runtime_config),
-                    facts_overrides = COALESCE($9, facts_overrides), model_group_options = COALESCE($11, model_group_options), service_offerings = COALESCE($12, service_offerings), relay = COALESCE($13, relay), revision = revision + 1, updated_at = $10
+                    facts_overrides = COALESCE($9, facts_overrides), model_group_options = COALESCE($11, model_group_options), service_offerings = COALESCE($12, service_offerings), revision = revision + 1, updated_at = $10
               WHERE id = $1 AND revision = $2 AND deleted_at IS NULL",
         )
         .bind(id)
@@ -4163,7 +3997,6 @@ pub mod routes {
         .bind(at)
         .bind(change.model_group_options)
         .bind(change.service_offerings)
-        .bind(change.relay)
         .execute(conn)
         .await?
         .rows_affected();
@@ -4318,8 +4151,6 @@ pub mod routes {
     /// A harness process started for a provider, with the profile and the machine.
     #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
     pub struct HarnessProcessRow {
-        /// Home evidence from this actual start, not the current profile.
-        pub home: Option<Json>,
         /// The provider.
         pub provider_id: Id,
         /// The profile it runs.
@@ -4348,7 +4179,7 @@ pub mod routes {
         ids: &[Id],
     ) -> Result<Vec<HarnessProcessRow>, DbError> {
         Ok(sqlx::query_as(
-            "SELECT home, provider_id, agent_id, machine_id, status, status_detail, harness_version, sessions_open,
+            "SELECT provider_id, agent_id, machine_id, status, status_detail, harness_version, sessions_open,
                     last_active_at, last_error_at, last_error_detail
                FROM harnesses WHERE provider_id = ANY($1) ORDER BY provider_id, agent_id, machine_id",
         )
@@ -4714,8 +4545,6 @@ pub mod routes {
     /// A host, as stored, with the units that run there.
     #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
     pub struct HostRow {
-        /// Protected enrollment origin, never inferred from its name or current home.
-        pub bundled_with_server: bool,
         /// The last measured load, distinct from resource declarations.
         pub load: Json,
         /// When that load was observed.
@@ -4771,7 +4600,7 @@ pub mod routes {
     /// on each; `caller` is who the count of their own environments is for.
     pub async fn hosts(conn: &mut Conn, ids: &[Id], caller: Id) -> Result<Vec<HostRow>, DbError> {
         let mut rows:Vec<HostRow>=sqlx::query_as(
-            "SELECT h.id, h.machine_id, h.bundled_with_server, m.offline_since, m.lost_at, h.owner_id, h.org_id, h.home_id, h.name, h.labels, h.drivers, h.capacity,
+            "SELECT h.id, h.machine_id, m.offline_since, m.lost_at, h.owner_id, h.org_id, h.home_id, h.name, h.labels, h.drivers, h.capacity,
                     h.load, h.load_at,
                     COALESCE(u.stopped_environments, 0) AS stopped_environments,
                     h.storages, (h.schedulable AND NOT h.disabled) AS schedulable, h.when_full, h.ports, h.ports_revision,
@@ -5101,41 +4930,6 @@ pub mod keeper {
 
     /// The sentence a provider is `offline` with.
     pub const OFFLINE_DETAIL: &str = "the machine that keeps it is offline";
-
-    /// Corrects the last recorded presence of a connected key keeper when its primary route is gone.
-    /// A session registered after the observation always wins over that observation.
-    pub async fn reconcile_keeper_sessions(
-        conn: &mut Conn,
-        at: DateTime<Utc>,
-        connected: impl Fn(Id) -> bool,
-    ) -> Result<(), DbError> {
-        let keepers: Vec<(Id, Option<Id>)> = sqlx::query_as(
-            "SELECT DISTINCT m.id, m.current_session_id
-               FROM providers p JOIN machines m ON m.id = p.key_machine_id
-              WHERE p.kind = 'api' AND p.status IN ('ready','exhausted','offline')
-                AND p.deleted_at IS NULL AND m.placement = 'connected' AND m.online",
-        )
-        .fetch_all(&mut *conn)
-        .await?;
-        let (machines, sessions): (Vec<Id>, Vec<Option<Id>>) = keepers
-            .into_iter()
-            .filter(|(id, _)| !connected(*id))
-            .unzip();
-        if !machines.is_empty() {
-            sqlx::query(
-                "UPDATE machines m SET online = false, offline_since = $3, updated_at = $3
-                   FROM unnest($1::uuid[], $2::uuid[]) AS observed(id, session_id)
-                  WHERE m.id = observed.id AND m.online
-                    AND m.current_session_id IS NOT DISTINCT FROM observed.session_id",
-            )
-            .bind(&machines)
-            .bind(&sessions)
-            .bind(at)
-            .execute(conn)
-            .await?;
-        }
-        Ok(())
-    }
 
     /// Puts the providers on a key whose machine (the one that keeps the key, else the one its runtime is on
     /// when that is a person's machine) is away into `offline`, and brings back the ones whose machine is there
@@ -5634,8 +5428,6 @@ pub mod hosting {
         pub driver_configuration_schemas: Json,
         /// What it reports that it has.
         pub capacity: Json,
-        /// Receipt time of the actual capacity report, independent of edits and load reports.
-        pub capacity_at: Option<DateTime<Utc>>,
         /// What it reports that it uses.
         pub load: Json,
         /// Its storages, as it reports them.
@@ -5661,7 +5453,7 @@ pub mod hosting {
     }
 
     const HOST_COLUMNS: &str = "h.id, h.machine_id, h.owner_id, h.org_id, h.home_id, h.name, h.labels, h.drivers, h.driver_configuration_schemas,
-        h.capacity, h.capacity_at, h.load, h.storages, h.schedulable, h.disabled, h.when_full, m.lost_at, m.online, m.offline_since, m.status AS machine_status,
+        h.capacity, h.load, h.storages, h.schedulable, h.disabled, h.when_full, m.lost_at, m.online, m.offline_since, m.status AS machine_status,
         m.platform_os, m.platform_arch";
 
     /// The hosts `ids` whose machine is not deleted; every host when none are named.
@@ -5688,21 +5480,6 @@ pub mod hosting {
                 .fetch_optional(conn)
                 .await?,
         )
-    }
-
-    /// Whether a host that a check of a build for `os` and `arch` can be given to is online: one of the system or
-    /// of a shared home, as the fleet's selector takes them, its machine active and not switched off.
-    pub async fn check_host_online(conn: &mut Conn, os: &str, arch: &str) -> Result<bool, DbError> {
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM hosts h JOIN machines m ON m.id = h.machine_id AND m.deleted_at IS NULL
-              WHERE m.online AND m.status = 'active' AND NOT h.disabled
-                AND m.platform_os = $1 AND m.platform_arch = $2
-                AND NOT EXISTS (SELECT 1 FROM orgs o WHERE o.node_id = h.org_id AND o.org_kind = 'personal'))",
-        )
-        .bind(os)
-        .bind(arch)
-        .fetch_one(conn)
-        .await?)
     }
 
     /// Host facades of these physical machines, in one read for resource-page projection.
@@ -5768,7 +5545,7 @@ pub mod hosting {
         at: DateTime<Utc>,
     ) -> Result<(), DbError> {
         sqlx::query(
-            "UPDATE hosts SET capacity = $2, capacity_at = $6, drivers = $3, driver_configuration_schemas = $4, storages = $5, updated_at = GREATEST(updated_at, $6)
+            "UPDATE hosts SET capacity = $2, drivers = $3, driver_configuration_schemas = $4, storages = $5, updated_at = GREATEST(updated_at, $6)
               WHERE id = $1",
         )
         .bind(host)
@@ -5789,15 +5566,12 @@ pub mod hosting {
         load: &Json,
         at: DateTime<Utc>,
     ) -> Result<(), DbError> {
-        sqlx::query(
-            "UPDATE hosts SET load = $2, load_at = $3
-             WHERE id = $1 AND (load_at IS NULL OR load_at <= $3)",
-        )
-        .bind(host)
-        .bind(load)
-        .bind(at)
-        .execute(conn)
-        .await?;
+        sqlx::query("UPDATE hosts SET load = $2, load_at = $3 WHERE id = $1")
+            .bind(host)
+            .bind(load)
+            .bind(at)
+            .execute(conn)
+            .await?;
         Ok(())
     }
 
@@ -6194,21 +5968,15 @@ pub mod management {
     pub async fn expiring_machine_certificates(
         conn: &mut Conn,
         before: DateTime<Utc>,
-        patterns: &[String],
-        after: Option<(DateTime<Utc>, Id)>,
         limit: i64,
     ) -> Result<Vec<MachineCertificateExpiryRow>, DbError> {
         Ok(sqlx::query_as(
             "SELECT id, cert_not_after AS not_after FROM machines
               WHERE status = 'active' AND deleted_at IS NULL AND cert_not_after <= $1
-                AND name ILIKE ALL($3::text[]) AND ($4::timestamptz IS NULL OR (cert_not_after,id)>($4,$5::uuid))
               ORDER BY cert_not_after, id LIMIT $2",
         )
         .bind(before)
         .bind(limit)
-        .bind(patterns)
-        .bind(after.map(|(at,_)|at))
-        .bind(after.map(|(_,id)|id))
         .fetch_all(conn)
         .await?)
     }
@@ -6249,25 +6017,6 @@ pub mod management {
         )))
         .fetch_all(conn)
         .await?)
-    }
-
-    /// Literal visible definition text and public alias keys are selected before this native keyset page.
-    pub async fn capabilities_page(
-        conn: &mut Conn,
-        words: &[String],
-        aliases: &[String],
-        after: Option<&str>,
-        limit: i64,
-    ) -> Result<Vec<CapabilityRow>, DbError> {
-        let patterns = words
-            .iter()
-            .map(|word| crate::queries::search::substring(word))
-            .collect::<Vec<_>>();
-        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {CAPABILITY_COLUMNS} FROM capability_defs
-             WHERE ((cardinality($1::text[])=0 OR ((key || ' ' || label || ' ' || description) ILIKE ($1::text[])[1] AND (key || ' ' || label || ' ' || description) ILIKE ALL($1::text[]))) OR key=ANY($2::text[]))
-               AND ($3::text IS NULL OR key>$3) ORDER BY key LIMIT $4"
-        ))).bind(patterns).bind(aliases).bind(after).bind(limit).fetch_all(conn).await?)
     }
 
     /// The definition of the capability `key`.
@@ -6426,7 +6175,7 @@ pub mod management {
     pub async fn stored_harness_builds(conn: &mut Conn) -> Result<Vec<(String, Json)>, DbError> {
         Ok(sqlx::query_as(
             "SELECT key, value FROM settings
-              WHERE node_id IS NULL AND (starts_with(key, $1) OR starts_with(key, $2) OR starts_with(key, 'harness_release:')) ORDER BY key",
+              WHERE node_id IS NULL AND (starts_with(key, $1) OR starts_with(key, $2)) ORDER BY key",
         )
         .bind(HARNESS_CHANNEL_PREFIX)
         .bind(HARNESS_BUILD_PREFIX)
@@ -6689,15 +6438,8 @@ pub mod provider_runtime {
     pub const STOPPED_IDLE: &str = "provider_idle_stop";
     /// A person asked the runtime to stay stopped.
     pub const STOPPED_PERSON: &str = "provider_person_stop";
-    /// A person stopped the runtime by force: it reads as stopped, and its host has not yet said that it stopped it.
-    pub const STOPPED_FORCED: &str = "provider_forced_stop";
-    /// The unit an update made beside the provider's was left when the update was ended where it stood; its host is
-    /// to stop and remove it.
-    pub const UPDATE_ENDED: &str = "provider_update_ended";
-    /// A unit that read as being made, that no work made any more, and that its host reported.
-    pub const UNFINISHED: &str = "provider_unit_unfinished";
     /// Shared by scheduled candidate, admission and start guards.
-    pub const INTENTIONAL_STOP_DETAILS: [&str; 3] = [STOPPED_IDLE, STOPPED_PERSON, STOPPED_FORCED];
+    pub const INTENTIONAL_STOP_DETAILS: [&str; 2] = [STOPPED_IDLE, STOPPED_PERSON];
 
     /// Whether this unit is being or has been stopped deliberately.
     #[must_use]
@@ -6709,7 +6451,7 @@ pub mod provider_runtime {
                 .is_some_and(|detail| INTENTIONAL_STOP_DETAILS.contains(&detail))
     }
 
-    const RUNTIME_COLUMNS: &str = "id, kind, host_id, machine_id, unit_name, successor_of, provider_id, loss_missing,
+    const RUNTIME_COLUMNS: &str = "id, kind, host_id, machine_id, unit_name, successor_of, provider_id,
         environment_id, driver, template_id, spec_hash, generation, state, state_detail, remove_at, volumes,
         last_active_at, created_at, updated_at";
 
@@ -7103,29 +6845,6 @@ pub mod provider_runtime {
         .await?)
     }
 
-    /// The units of providers stopped by force whose online hosts have not confirmed their stops,
-    /// excluding units this process already follows so one busy batch cannot hide later ones.
-    pub async fn forced_stops(
-        conn: &mut Conn,
-        followed: &[Id],
-        limit: i64,
-    ) -> Result<Vec<RuntimeFull>, DbError> {
-        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {RUNTIME_COLUMNS} FROM runtimes
-              WHERE kind = 'provider' AND state = 'stopped' AND state_detail = $1
-                AND native_stop->'forced'='true'::jsonb AND native_stop->'ready'='true'::jsonb
-                AND id IN (SELECT runtime_id FROM runtime_withdrawals)
-                AND NOT (id = ANY($2))
-                AND host_id IN (SELECT h.id FROM hosts h JOIN machines m ON m.id = h.machine_id WHERE m.online)
-              ORDER BY updated_at, id LIMIT $3"
-        )))
-        .bind(STOPPED_FORCED)
-        .bind(followed)
-        .bind(limit)
-        .fetch_all(conn)
-        .await?)
-    }
-
     /// The retired runtimes of providers whose time to be removed has come.
     pub async fn retired_due(
         conn: &mut Conn,
@@ -7463,27 +7182,32 @@ pub mod provider_runtime {
         pub provider_id: Id,
         /// When the token lapses.
         pub expires_at: DateTime<Utc>,
+        /// When the credential was issued, where its own claims or stated life supplied it.
+        pub issued_at: Option<DateTime<Utc>>,
+        /// Where it stands.
+        pub status: String,
+        /// The root org of its home.
+        pub org_id: Id,
+        /// Its name.
+        pub name: String,
     }
 
     /// The providers not deleted whose facts say when a token lapses.
-    pub async fn token_ends(
-        conn: &mut Conn,
-        after: Option<Id>,
-        limit: i64,
-    ) -> Result<Vec<TokenEnd>, DbError> {
+    pub async fn token_ends(conn: &mut Conn, limit: i64) -> Result<Vec<TokenEnd>, DbError> {
         Ok(sqlx::query_as(
             "SELECT id AS provider_id,
                     (facts #>> '{credential,expires_at}')
-                        ::timestamptz AS expires_at
+                        ::timestamptz AS expires_at,
+                    (facts #>> '{credential,issued_at}')
+                        ::timestamptz AS issued_at,
+                    status, org_id, name
                FROM providers
               WHERE deleted_at IS NULL AND facts #>> '{credential,yields}' IN ('token','key')
                 AND (facts #>> '{credential,expires_at}')
                     IS NOT NULL
-                AND ($2::uuid IS NULL OR id > $2)
               ORDER BY id LIMIT $1",
         )
         .bind(limit)
-        .bind(after)
         .fetch_all(conn)
         .await?)
     }

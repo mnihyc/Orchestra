@@ -474,14 +474,12 @@ async fn observed_success(
     // UPDATE of the native reference or a fabricated creation success.
     rig.world
         .machine
-        .publish_from(
-            Some(original.id),
+        .publish(
             &Stream::Session {
                 thread_id: side,
                 segment_id: body.session.segment_id,
             },
             &Event::SessionOpened(SessionOpened {
-                opening_id: original.id,
                 native_session_ref: opened.native_session_ref.clone(),
                 resumed: false,
             }),
@@ -1057,26 +1055,22 @@ async fn a_nonempty_confirmation_with_a_missing_cut_refuses_without_losing_the_o
         )
         .await
         .unwrap();
-    let stopped = rig
-        .world
+    rig.world
         .engine()
-        .stop_thread(&rig.caller(), source, Some(completed.id))
+        .interrupt(&rig.caller(), source, completed.id)
         .await
         .unwrap();
-    assert!(
-        stopped.turn.is_none(),
-        "the queued input has no native turn"
-    );
-    // Capture the held input after restart so the missing-cut refusal is
-    // checked against the persisted outcome of stopping its preparation.
+    // submit_input already admitted file preparation before Stop. Let that
+    // actual housekeeping finish with the input still held, then freeze the
+    // baseline for the separate missing-cut refusal; no turn is delivered.
     rig.world.restart_api().await;
     rig.world.engine().attach_blobs(rig.store.clone());
     eventually(
-        "the original input stays held after its preparation is stopped",
+        "the stopped original input finishes its already admitted preparation",
         || async {
             sqlx::query_scalar::<_, bool>(
                 "SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE id=$1
-            AND state='pending' AND queue_held AND state_detail IS NULL AND turn_id IS NULL)",
+            AND state='pending' AND queue_held AND state_detail='files_ready' AND turn_id IS NULL)",
             )
             .bind(input.input.id)
             .fetch_one(rig.world.pool.pool())

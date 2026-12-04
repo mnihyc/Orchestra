@@ -1,5 +1,4 @@
 /** One root and short-subdirectory control for machine registration and a thread's workspace. */
-import { PathLink } from '@/shell/TrailLink';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUp, Folder, FolderOpen } from 'lucide-react';
 import { useEffect, useImperativeHandle, useState, type ReactNode, type Ref } from 'react';
@@ -111,7 +110,7 @@ function DirectorySession({ target, value, onChange, error, disabled = false, on
   const rootPicker = machine === null ? null : <Combobox label={t('directoryChoice.root')} query={rootSearch} onQueryChange={searchRoot}
     displayValue={root === '' ? undefined : selected ? root : t('directoryChoice.missingRoot')} loading={roots.isFetching} disabled={disabled || !roots.isSuccess || emptyRoots}
     error={rootError} fieldClassName="min-w-0 basis-32 grow" empty={t('directoryChoice.noRootsMatching')}
-    aside={emptyRoots && machine.owner?.id === user ? <PathLink href={`/resources/machines/${encodeURIComponent(machine.id)}?tab=policy`} className="rounded-sm text-accent-text underline underline-offset-2">{t('environmentData.editPolicy')}</PathLink> : undefined}
+    aside={emptyRoots && machine.owner?.id === user ? <a href={`/resources/machines/${encodeURIComponent(machine.id)}?tab=policy`} className="rounded-sm text-accent-text underline underline-offset-2">{t('environmentData.editPolicy')}</a> : undefined}
     groups={[{ id: 'roots', label: '', options: offered.filter((path) => path.toLocaleLowerCase().includes(rootSearch.toLocaleLowerCase())).map((path) => ({ value: path, label: path, text: path })) }]}
     onOpenChange={(open) => { if (!open) searchRoot(''); }}
     onSelect={({ value: next }) => { setRoot(next); write(text, next); keepRoots(JSON.stringify([next, ...recentRoots.filter((old) => old !== next)])); searchRoot(''); }} />;

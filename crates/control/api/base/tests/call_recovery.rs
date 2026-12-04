@@ -6,8 +6,6 @@
 )]
 
 mod places;
-#[path = "call_recovery/pools.rs"]
-mod pools;
 mod rig;
 mod support;
 
@@ -16,7 +14,7 @@ use orch_api_contract::calls::{
     ThreadCallRecoveryUpdateBody,
 };
 use orch_api_contract::common::ErrorCode;
-use orch_api_contract::settings::{NodeSettingList, NodeSettingSet, NodeSettingSetBody};
+use orch_api_contract::settings::{NodeSettingSet, NodeSettingSetBody};
 use orch_provider_contract::calls::Purpose;
 use rig::Scene;
 use serde_json::json;
@@ -117,25 +115,6 @@ async fn invalid_patterns_and_unconfigured_failover_candidates_are_refused_when_
             .problem();
         assert_eq!(refused.code, ErrorCode::RequestInvalid);
     }
-    // The topic's own wider limit was saved before the project's ceiling, which it can then only follow.
-    let child = scene
-        .rig
-        .world
-        .app
-        .call(NodeSettingSet, &[&node, &"calls.repeat_limit"])
-        .token(&scene.ada.token)
-        .body(&NodeSettingSetBody {
-            model_choice: None,
-            value: json!(10),
-            locked: None,
-            expected_revision: None,
-        })
-        .send()
-        .await
-        .ok()
-        .into_full()
-        .expect("the ordinary writer saves its own recovery limit");
-    assert_eq!(child.own.as_ref().map(|own| &own.value), Some(&json!(10)));
     let saved = scene
         .rig
         .world
@@ -159,22 +138,26 @@ async fn invalid_patterns_and_unconfigured_failover_candidates_are_refused_when_
         .expect("this ordinary control expects the complete native setting");
     assert_eq!(saved.value, Some(json!(9)));
     assert!(!saved.own.unwrap().locked);
-    let rows = scene
+    let child = scene
         .rig
         .world
         .app
-        .call(NodeSettingList, &[&node])
+        .call(NodeSettingSet, &[&node, &"calls.repeat_limit"])
         .token(&scene.ada.token)
+        .body(&NodeSettingSetBody {
+            model_choice: None,
+            value: json!(10),
+            locked: None,
+            expected_revision: None,
+        })
         .send()
         .await
-        .ok();
-    let read = rows
-        .iter()
-        .find(|row| row.key == "calls.repeat_limit")
+        .ok()
+        .into_full()
         .expect("the ordinary writer reads its deferred recovery limit");
-    assert_eq!(read.value, Some(json!(9)));
-    assert_eq!(read.own.as_ref().map(|own| &own.value), Some(&json!(10)));
-    assert!(read.locked_by.is_none());
+    assert_eq!(child.value, Some(json!(9)));
+    assert_eq!(child.own.as_ref().map(|own| &own.value), Some(&json!(10)));
+    assert!(child.locked_by.is_none());
     let tighter = scene
         .rig
         .world
@@ -205,7 +188,7 @@ async fn the_model_line_reports_the_active_failover_and_current_return_policy_un
     let thread = scene.thread().await.base.id;
     sqlx::query("INSERT INTO provider_models (id,provider_id,model_name,display_name,parameters,enabled,source,created_by) SELECT $1,provider_id,'route-backup','Backup',parameters,true,'manual',$3 FROM provider_models WHERE provider_id=$2 AND model_name=$4")
         .bind(orch_types::new_id()).bind(scene.on.provider).bind(scene.ada.id()).bind(rig::MODEL).execute(scene.rig.db.pool()).await.unwrap();
-    scene.rig.world.set_at(Target::Node(scene.tree.topic.base.id), "calls.rules", json!([{"id":"backup","when":{"kind":"model_refused"},"steps":[{"type":"failover","candidate":{"target":{"type":"single","resource":{"kind":"model","backend":{"route":"generation.model","offering":{"provider":scene.on.provider,"offering":"route-backup"},"config":{}}}},"agent_id":scene.on.agent,"params":{}}},{"type":"wait","until":"person"}]}])).await;
+    scene.rig.world.set_at(Target::Node(scene.tree.topic.base.id), "calls.rules", json!([{"id":"backup","when":{"kind":"model_refused"},"steps":[{"type":"failover","candidate":{"provider_id":scene.on.provider,"agent_id":scene.on.agent,"model":"route-backup","params":{}}},{"type":"wait","until":"person"}]}])).await;
     scene
         .say(
             &scene.ada,

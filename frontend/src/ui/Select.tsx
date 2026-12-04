@@ -92,9 +92,6 @@ function SelectField<Value extends string>({
   footer,
 }: SelectProps<Value>) {
   const [shown, setShown, covered] = useTransientLayer(open, onOpenChange);
-  // Before the first opening, Radix only needs option names for typeahead, the field and its native form mirror.
-  const [opened, setOpened] = useState(shown);
-  if (shown && !opened) setOpened(true);
   // The list takes the room it has for the options it has now, not those it opened with.
   const field = useRef<HTMLElement | null>(null);
   const attachField = useCallback((node: HTMLElement | null) => { field.current = node; }, []);
@@ -156,13 +153,10 @@ function SelectField<Value extends string>({
       && selected !== undefined && mirror.value !== value
       && !Array.from(mirror.options).some((option) => option.value === value)) event.stopPropagation();
   };
-  const itemText = (option: SelectOption<Value>) => (
-    <Primitive.ItemText><span data-overflow-text={option.fullLabel}>{choiceName(option)}</span></Primitive.ItemText>
-  );
   const optionItem = (option: SelectOption<Value>) => (
     <div key={option.value} className="contents">{option.separatorBefore === true && <Primitive.Separator role="separator" className="my-1 h-px bg-border" />}<Choice
       presentation="picker"
-      name={itemText(option)}
+      name={<Primitive.ItemText><span data-overflow-text={option.fullLabel}>{option.preview?.renderName === undefined ? option.name ?? option.label : option.preview.renderName(option.name ?? option.label)}</span></Primitive.ItemText>}
       description={option.description}
       compact
     >{(content, choice) => <ChoiceCard preview={option.preview}><Primitive.Item
@@ -222,8 +216,7 @@ function SelectField<Value extends string>({
               sideOffset={4}
               collisionPadding={8} {...floatingAttachment}
               className={cx(
-                // At least as wide as its field, as the pickers' lists are; never wider than the screen.
-                'relative z-(--layer-dropdown) [--floating-width:max(var(--menu-max-width),var(--radix-select-trigger-width))] min-w-[min(var(--radix-select-trigger-width),calc(100dvw-var(--spacing-4)))] animate-rise-in overflow-hidden text-base text-text',
+                'relative z-(--layer-dropdown) [--floating-width:var(--menu-max-width)] min-w-[min(var(--radix-select-trigger-width),var(--menu-max-width),calc(100dvw-var(--spacing-4)))] animate-rise-in overflow-hidden text-base text-text',
                 floatingClasses,
                 cardClasses,
               )}
@@ -242,9 +235,7 @@ function SelectField<Value extends string>({
                 }
               }}
             >
-              {!opened ? options.map((option) => (
-                <Primitive.Item key={option.value} value={option.value} disabled={option.disabled}>{itemText(option)}</Primitive.Item>
-              )) : <ChoiceInspection><Primitive.Viewport role={hasControls ? 'listbox' : 'presentation'} aria-labelledby={hasControls ? control['aria-labelledby'] : undefined}
+              <ChoiceInspection><Primitive.Viewport role={hasControls ? 'listbox' : 'presentation'} aria-labelledby={hasControls ? control['aria-labelledby'] : undefined}
               aria-label={hasControls && typeof label === 'string' ? label : undefined} className="p-1">
                 {sections.map((section) => section.group === undefined ? section.options.map(optionItem) : (
                   <Primitive.Group key={section.options[0]?.value}>
@@ -260,7 +251,7 @@ function SelectField<Value extends string>({
               {active?.accessory !== undefined && <div data-choice-accessory className="flex min-w-0 items-center border-t border-border p-2">{active.accessory}</div>}
               {footer !== undefined && <div data-select-footer className="min-w-0 border-t border-border p-2">{footer}</div>}
               {observation !== undefined && <div className="border-t border-border p-2"><DeviceChoiceFacts observation={observation} current={choiceName(selected)} saved={choiceName(saved)} inline /></div>}
-              </ChoiceInspection>}
+              </ChoiceInspection>
             </Primitive.Content>
           </Primitive.Portal>
         </Primitive.Root>

@@ -253,68 +253,34 @@ impl Engine {
         command: Id,
         stage: ThreadStartWaitStage,
     ) -> Result<(), EngineError> {
-        self.observe_start_wait_settling(snap, command, stage, None)
-            .await
-    }
-
-    /// As [`Engine::observe_start_wait`], keeping in the same write how the sending of a model input ended: the turn
-    /// that the harness took is settled and moved to its next stage under one lock of its thread, at the moment the
-    /// harness's first words come to take that lock too.
-    pub(super) async fn observe_start_wait_settling(
-        &self,
-        snap: &StartSnapshot,
-        command: Id,
-        stage: ThreadStartWaitStage,
-        settle: Option<(Id, crate::model_inputs::Sent)>,
-    ) -> Result<(), EngineError> {
         let mut tx = self.db().begin().await?;
         let finished = {
             let mut unit = Unit::new(&mut tx, self.inner.clock.now());
             let Some(thread) = threads::lock(unit.conn, snap.thread.node_id).await? else {
                 return Ok(());
             };
-            let settled = match settle {
-                Some((record, sent)) => {
-                    let seq = unit.stamp(thread.node_id).await?;
-                    crate::model_inputs::settle_in(&mut unit, record, sent, seq).await?;
-                    Some(seq)
-                }
-                None => None,
+            let Some(turn) = threads::turn(unit.conn, snap.turn.id).await? else {
+                return Ok(());
             };
-            let observed = match threads::turn(unit.conn, snap.turn.id).await? {
-                Some(turn)
-                    if thread.current_turn_id == Some(turn.id)
-                        && turn.state == turn_state::STARTING
-                        && turn.interrupted_by.is_none() =>
-                {
-                    let mut receipt = Receipt::of(&turn, command)?;
-                    if receipt.fact.stage == stage {
-                        None
-                    } else {
-                        receipt.change_stage(stage, unit.now());
-                        Some((turn.id, receipt))
-                    }
-                }
-                _ => None,
-            };
-            match observed {
-                Some((turn, receipt)) => {
-                    let seq = match settled {
-                        Some(seq) => seq,
-                        None => unit.stamp(thread.node_id).await?,
-                    };
-                    sqlx::query("UPDATE turns SET start_wait=$2, seq_updated=$3 WHERE id=$1")
-                        .bind(turn)
-                        .bind(serde_json::to_value(receipt)?)
-                        .bind(seq)
-                        .execute(&mut *unit.conn)
-                        .await
-                        .map_err(orch_db::DbError::from)?;
-                }
-                // Nothing to write: the transaction is let go.
-                None if settled.is_none() => return Ok(()),
-                None => {}
+            if thread.current_turn_id != Some(turn.id)
+                || turn.state != turn_state::STARTING
+                || turn.interrupted_by.is_some()
+            {
+                return Ok(());
             }
+            let mut receipt = Receipt::of(&turn, command)?;
+            if receipt.fact.stage == stage {
+                return Ok(());
+            }
+            receipt.change_stage(stage, unit.now());
+            let seq = unit.stamp(thread.node_id).await?;
+            sqlx::query("UPDATE turns SET start_wait=$2, seq_updated=$3 WHERE id=$1")
+                .bind(turn.id)
+                .bind(serde_json::to_value(receipt)?)
+                .bind(seq)
+                .execute(&mut *unit.conn)
+                .await
+                .map_err(orch_db::DbError::from)?;
             unit.finish().await?
         };
         self.commit(tx, finished).await?;

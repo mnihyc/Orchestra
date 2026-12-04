@@ -15,8 +15,6 @@ use std::path::{Path, PathBuf};
 
 /// The file that names a release and its assets.
 pub const MANIFEST_FILE: &str = "version.json";
-/// The updater, published as a file of its own beside the bundle that carries it: its SHA-256 stands in the release notes.
-pub const UPDATER: &str = "update.sh";
 /// The version of the manifest's own format.
 pub const SCHEMA_VERSION: u32 = 1;
 /// The project a manifest belongs to; a file of another project is refused.
@@ -42,16 +40,6 @@ pub struct LinkProtocol {
     pub minimum: u32,
 }
 
-/// What a release says of the deployment files of its bundle (`deploy/FILE_SETS`): the generation they are, and the oldest
-/// generation its programs work with, so that an updater that keeps an edited set can say when the set is too old.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeployFiles {
-    /// The generation of the deployment files in this release.
-    pub generation: u32,
-    /// The oldest generation of them that the programs of this release work with.
-    pub minimum: u32,
-}
-
 /// One file of a release.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Asset {
@@ -65,8 +53,8 @@ pub struct Asset {
     /// Its BLAKE3 hash, in lowercase hexadecimal.
     pub blake3: String,
     /// Its SHA-256 hash, in lowercase hexadecimal, for the files an installer fetches from a
-    /// system (`connectors/version.json`) and for `update.sh`: a POSIX shell and PowerShell have a
-    /// SHA-256 tool everywhere and a BLAKE3 one almost nowhere. Absent from the other listings.
+    /// system (`connectors/version.json`): a POSIX shell and PowerShell have a SHA-256 tool
+    /// everywhere and a BLAKE3 one almost nowhere. Absent from the other listings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
 }
@@ -105,9 +93,6 @@ pub struct Manifest {
     pub images: Vec<Image>,
     /// The pinned builds of the harnesses, as `harness-builds.json` holds them.
     pub harness_builds: Vec<serde_json::Value>,
-    /// The deployment files of the bundle; absent from releases made before an update followed them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deploy_files: Option<DeployFiles>,
 }
 
 /// The names of the files a release for one architecture is made of.
@@ -160,7 +145,7 @@ impl AssetNames {
 #[must_use]
 pub fn is_release_asset_name(name: &str) -> bool {
     let arch = |text: &str| matches!(text, "x86_64" | "aarch64");
-    if name == "orch-frontend-dist.tar.gz" || name == UPDATER {
+    if name == "orch-frontend-dist.tar.gz" {
         return true;
     }
     if let Some(rest) = name
@@ -336,17 +321,12 @@ pub fn assets_of(dir: &Path, base_url: Option<&str>) -> Result<Vec<Asset>, Relea
             Some(base) => format!("{}/{name}", base.trim_end_matches('/')),
             None => name.clone(),
         };
-        let sha256 = if name == UPDATER {
-            Some(sha256_of(&path)?)
-        } else {
-            None
-        };
         assets.push(Asset {
             name,
             download_url,
             size,
             blake3,
-            sha256,
+            sha256: None,
         });
     }
     Ok(assets)
@@ -410,7 +390,6 @@ mod tests {
             }],
             images: vec![],
             harness_builds: vec![],
-            deploy_files: None,
         }
     }
 
@@ -473,11 +452,6 @@ mod tests {
             assert!(is_release_asset_name(name), "{name}");
         }
         assert!(is_release_asset_name("orch-connector-macos-aarch64"));
-        assert!(
-            is_release_asset_name("update.sh"),
-            "the updater is published beside the bundle"
-        );
-        assert!(!is_release_asset_name("update.sh.new"));
         assert!(!is_release_asset_name("orch-server-linux-riscv.zip"));
         assert!(!is_release_asset_name("notes.txt"));
     }

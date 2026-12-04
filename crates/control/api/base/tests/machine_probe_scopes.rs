@@ -12,7 +12,9 @@ use http::StatusCode;
 use orch_access_contract::key_scope::KeyScope;
 use orch_api_contract::resources::MachineProbe;
 use orch_api_core::{
-    middleware::authentication::token_hash, testing::RawReply, thread_access::AuthzAccess,
+    middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash},
+    testing::RawReply,
+    thread_access::AuthzAccess,
 };
 use orch_db::queries::{
     identity::{self, NewApiToken},
@@ -34,10 +36,9 @@ fn rule(operation: &str, kind: &str, id: Id, actions: &[&str]) -> Json {
 async fn key(world: &World, user: Id, rules: Vec<Json>) -> Key {
     let scope: KeyScope = serde_json::from_value(json!({"rules":rules})).unwrap();
     assert!(scope.validate().is_empty());
-    let issued_key_id = new_id();
     let key = Key {
-        id: issued_key_id,
-        secret: orch_api_core::middleware::authentication::new_api_token(issued_key_id),
+        id: new_id(),
+        secret: new_token(API_TOKEN_PREFIX),
     };
     identity::create_api_token_scoped(
         &mut *world.conn().await,
@@ -661,35 +662,4 @@ async fn a_directory_policy_refusal_keeps_the_native_words_only_for_its_original
             assert_eq!(problem["errors"], json!([{"path":"path","message":detail}]));
         }
     }
-}
-
-#[tokio::test]
-async fn an_owner_can_list_directory_choices_with_their_signed_in_session() {
-    let world = World::new().await;
-    let owner = places::person(&world, "directory_session").await;
-    let visitor = places::person(&world, "directory_visitor").await;
-    let id = machine(&world, owner.id()).await;
-
-    let refused = directory_call(&world, &visitor.token, id).await;
-    assert_eq!(refused.status, StatusCode::NOT_FOUND);
-    let issued: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM commands WHERE machine_id=$1 AND kind='machine.directory.list'",
-    )
-    .bind(id)
-    .fetch_one(&world.db.pool)
-    .await
-    .unwrap();
-    assert_eq!(issued, 0);
-
-    let native = async {
-        let command = asked_directory(&world, id).await;
-        sqlx::query("UPDATE commands SET state='succeeded',result=$2 WHERE id=$1")
-            .bind(command)
-            .bind(json!({"read_kind":"choices","entries":["orch"],"next_cursor":null}))
-            .execute(&world.db.pool)
-            .await
-            .unwrap();
-    };
-    let (response, ()) = tokio::join!(directory_call(&world, &owner.token, id), native);
-    assert_eq!(accepted(response)["entries"], json!(["orch"]));
 }

@@ -106,20 +106,6 @@ it('promotes the remaining setting question when the named guide leaves, retaini
   expect(calls.open).toHaveBeenLastCalledWith('how-approvals-work');
 });
 
-it('looks up translations only for the settings shown beside the thread controls', () => {
-  const resources = vi.spyOn(i18n, 'getResource');
-  try {
-    show(<><SettingHelpGroup settingKeys={['agent.model']} term="Model" article="resources" />
-      <SettingHelpLink settingKey="agent.params.service_tier" /></>);
-    const keys = resources.mock.calls.map((call) => call[2]);
-    expect(keys).toContain('settingRegistry.agent.model.title');
-    expect(keys).toContain('settingRegistry.agent.params.title');
-    expect(keys).not.toContain('settingRegistry.ask.models.title');
-  } finally {
-    resources.mockRestore();
-  }
-});
-
 it.each(['en', 'zh-CN'] as const)('offers only Model help when no effort control is present in %s', async (locale) => {
   await setLocale(locale);
   const term = i18n.t('helpGroups.model');

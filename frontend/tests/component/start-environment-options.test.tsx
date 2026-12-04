@@ -11,20 +11,17 @@ import type * as EnvironmentsApi from '@/api/environments';
 import type * as ForksApi from '@/api/forks';
 import type * as ResourcesApi from '@/api/resources';
 import type * as StartApi from '@/api/start';
-import type * as EverythingApi from '@/api/everything';
-import type * as PoolsApi from '@/api/pools';
 import type { CreationAccessContext, StartOptions } from '@/api/start';
 import { NO_PICKS, type NewPlacement, type Picks, resolve } from '@/features/start/choices';
 import { useStartOptions } from '@/features/start/options';
 import { Where } from '@/features/start/Where';
 import { NewEnvironmentForm } from '@/features/start/NewEnvironment';
 import type { PlaceRef } from '@/features/navigation/places';
-import type { BindingEnvironment, Environment, EverythingRowPage, Pool, Machine, MachineDirectoryListQuery, MachineDirectoryPage, MachineEnvironmentData, MachineRef, NodeRef, Place, Template } from '@/generated/api-types';
-import { inventoryRow } from '../doubles/everything-row';
+import type { BindingEnvironment, Environment, Machine, MachineDirectoryListQuery, MachineDirectoryPage, MachineEnvironmentData, MachineRef, NodeRef, Place, Template } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { agent, arrangement, environment, host, options, provider } from '../unit/start-fixtures';
 import { deferred } from './deferred';
-import { detailAccess, detailEnvironment, detailMachine } from './resource-detail-fixtures';
+import { detailEnvironment, detailMachine } from './resource-detail-fixtures';
 import { show, skipOverflowFallback } from './support';
 
 // The placement cases prove filtering and retained choices, without measuring clipped text.
@@ -36,8 +33,6 @@ const calls = vi.hoisted(() => ({
   templates: vi.fn<() => Promise<Template[]>>(),
   environment: vi.fn<(id: string) => Promise<Environment>>(),
   update: vi.fn<(id: string, body: unknown) => Promise<Environment>>(),
-  pools: vi.fn<(after: string | null, query: string) => Promise<EverythingRowPage>>(),
-  pool: vi.fn<(id: string) => Promise<Pool>>(),
   roots: vi.fn<(id: string) => Promise<MachineEnvironmentData>>(),
   directories: vi.fn<(id: string, query: MachineDirectoryListQuery) => Promise<MachineDirectoryPage>>(),
   register: vi.fn<(id: string, body: unknown) => Promise<Environment>>(),
@@ -48,15 +43,6 @@ vi.mock('@/api/start', async (load) => {
   return { ...actual, startOptionsQuery: (node: string, id: string | null, context?: CreationAccessContext) => ({ ...actual.startOptionsQuery(node, id, context), queryFn: () => calls.read(id, context) }) };
 });
 vi.mock('@/api/resources', async (load) => ({ ...await load<typeof ResourcesApi>(), templatesQuery: () => ({ queryKey: ['where-templates'], queryFn: () => calls.templates() }) }));
-vi.mock('@/api/everything', async (load) => {
-  const actual = await load<typeof EverythingApi>();
-  return { ...actual, everythingQuery: (...args: Parameters<typeof actual.everythingQuery>) => ({ ...actual.everythingQuery(...args),
-    queryFn: ({ pageParam }: { pageParam: string | null }) => calls.pools(pageParam, args[2].q) }) };
-});
-vi.mock('@/api/pools', async (load) => {
-  const actual = await load<typeof PoolsApi>();
-  return { ...actual, poolQuery: (...args: Parameters<typeof actual.poolQuery>) => ({ ...actual.poolQuery(...args), queryFn: () => calls.pool(args[0]) }) };
-});
 vi.mock('@/api/forks', async (load) => ({ ...await load<typeof ForksApi>(), placesQuery: (node: string, template: string | null = null) => ({ queryKey: ['where-places', node, template], queryFn: () => calls.places(node, template) }) }));
 vi.mock('@/api/environments', async (load) => ({ ...await load<typeof EnvironmentsApi>(),
   environmentQuery: (id: string) => ({ queryKey: ['where-environment', id], queryFn: () => calls.environment(id) }),
@@ -70,7 +56,6 @@ const place: PlaceRef = { id: 'topic', kind: 'topic', name: 'Work', parentId: nu
 const project: NodeRef = { id: 'project', kind: 'project', name: 'Web', redacted: false };
 const laptop: MachineRef = { id: 'm1', name: 'Ada laptop', online: true, placement: 'connected', platform_os: 'linux' };
 const template = (id: string, name: string) => ({ id, name, enabled: true, access: { permissions: ['template.use'] }, description: '' }) as unknown as Template;
-const hostTarget = (id: string) => ({ type: 'single' as const, resource: { kind: 'host' as const, id } });
 beforeEach(() => {
   client.session.setState({ status: 'signed_in', userId: 'u1' });
   calls.read.mockReset().mockResolvedValue(options());
@@ -78,8 +63,6 @@ beforeEach(() => {
   calls.templates.mockReset().mockResolvedValue([]);
   calls.environment.mockReset();
   calls.update.mockReset();
-  calls.pools.mockReset().mockResolvedValue({ items: [], next_cursor: null });
-  calls.pool.mockReset();
   calls.roots.mockReset().mockImplementation((id) => Promise.resolve({ machine_id: id, roots: [{ path: '/srv/first', uses: [] }, { path: '/srv/work', uses: [] }], direct: null, drivers: {} }));
   calls.directories.mockReset().mockImplementation((_id, query) => {
     if (query.read_kind === 'inspect') return Promise.resolve({ read_kind: 'inspect', entries: [], next_cursor: null });
@@ -92,7 +75,7 @@ beforeEach(() => {
   calls.register.mockReset().mockResolvedValue(detailEnvironment);
   calls.registerKey.mockReset();
 });
-afterEach(async () => { vi.unstubAllGlobals(); cleanup(); act(() => client.session.setState({ status: 'signed_out', userId: null })); await setLocale('en'); });
+afterEach(async () => { cleanup(); act(() => client.session.setState({ status: 'signed_out', userId: null })); await setLocale('en'); });
 
 function Placement({ offered, initial = null }: { offered: StartOptions; initial?: string | null }) {
   const [value, setValue] = useState<string | null>(initial);
@@ -114,25 +97,16 @@ function Standing() {
 const open = async (user: ReturnType<typeof userEvent.setup>) => { await user.click(screen.getByRole('combobox', { name: i18n.t('start.where.title') })); };
 
 for (const locale of ['en', 'zh-CN'] as const) {
-  it.each([400, 1440])('names each environment before its location, showing only another owner in '+locale+' at %ipx', async (width) => {
-    vi.stubGlobal('innerWidth', width);
+  it('lists environments one to a line with the host beside the name and a state only where it is not ready in '+locale, async () => {
     await setLocale(locale);
     const ready = environment('ready'); ready.host = { id: 'h1', name: 'Build host', address: 'acme.h1' };
     const stopped = environment('stopped'); stopped.environment.status = 'stopped'; stopped.machine = laptop;
-    stopped.environment.owner = { ...ready.environment.owner, id: 'other', display_name: 'Another owner' };
     const user = userEvent.setup();
     show(<Placement offered={options({ environments: [ready, stopped] })} initial="ready" />);
     expect(screen.getByRole('combobox', { name: i18n.t('start.where.title') })).toHaveDisplayValue('Env ready');
     await open(user);
     expect(screen.getAllByRole('option')[0]).toHaveAccessibleName(i18n.t('start.where.newRow'));
     expect(screen.getByRole('option', { name: 'Env ready' })).not.toHaveAttribute('aria-disabled', 'true');
-    const owned = screen.getByRole('option', { name: 'Env ready' });
-    expect(owned).toHaveAccessibleDescription(/Build host/u);
-    expect(screen.queryByText(ready.environment.owner.display_name)).toBeNull();
-    const shared = screen.getByRole('option', { name: 'Env stopped' });
-    expect(shared).toHaveAccessibleDescription(/Ada laptop.*Another owner/u);
-    expect(shared.compareDocumentPosition(screen.getByText(laptop.name)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Another owner' }).closest('[role="listbox"]')).toBeNull();
     expect(screen.getByText(/Build host/u)).toBeVisible();
     expect(screen.getByText(new RegExp(laptop.name, 'u'))).toBeVisible();
     expect(screen.getByText(new RegExp(i18n.t('environments.status.stopped'), 'u'))).toBeVisible();
@@ -168,13 +142,13 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(hostMenu).toHaveDisplayValue(i18n.t('start.where.hostDefault'));
     await user.click(hostMenu);
     await user.click(screen.getByRole('option', { name: 'Quiet host' }));
-    expect(screen.getByLabelText('Creation choices')).toHaveTextContent(JSON.stringify({ host_id: hostTarget('h2') }));
+    expect(screen.getByLabelText('Creation choices')).toHaveTextContent(JSON.stringify({ host_id: 'h2' }));
     await user.click(await screen.findByRole('combobox', { name: i18n.t('start.where.template') }));
     await user.click(screen.getByRole('option', { name: 'Heavy' }));
-    // Template and Host are independent intent; an unavailable explicit host stays selected.
+    // Another template reads its own hosts, and the host chosen for the first is not carried over.
     await waitFor(() => expect(calls.places).toHaveBeenCalledWith('topic', 't2'));
-    expect(screen.getByLabelText('Creation choices')).toHaveTextContent(JSON.stringify({ host_id: hostTarget('h2'), template_id: 't2' }));
-    await waitFor(() => expect(screen.getByRole('combobox', { name: i18n.t('start.where.host') })).toHaveDisplayValue('Quiet host'));
+    expect(screen.getByLabelText('Creation choices')).toHaveTextContent(JSON.stringify({ template_id: 't2' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: i18n.t('start.where.host') })).toHaveDisplayValue(i18n.t('start.where.hostDefault')));
   });
 
   it('finds a host and a template in large creation lists without changing either until chosen in '+locale, async () => {
@@ -194,14 +168,14 @@ for (const locale of ['en', 'zh-CN'] as const) {
     fireEvent.keyDown(hostPicker, { key: 'Enter', keyCode: 229 });
     expect(screen.getByLabelText('Creation choices')).toHaveTextContent('{}');
     await user.keyboard('{Enter}');
-    expect(screen.getByLabelText('Creation choices')).toHaveTextContent(JSON.stringify({ host_id: hostTarget('host-11') }));
+    expect(screen.getByLabelText('Creation choices')).toHaveTextContent(JSON.stringify({ host_id: 'host-11' }));
     const templatePicker = await screen.findByRole('combobox', { name: i18n.t('start.where.template') });
     await user.click(templatePicker);
     await user.type(templatePicker, 'Workspace template 11');
     expect(screen.queryByRole('option', { name: 'Workspace template 10' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('option', { name: 'Workspace template 11' }));
     await waitFor(() => expect(calls.places).toHaveBeenCalledWith('topic', 'template-11'));
-    expect(screen.getByLabelText('Creation choices')).toHaveTextContent(JSON.stringify({ host_id: hostTarget('host-11'), template_id: 'template-11' }));
+    expect(screen.getByLabelText('Creation choices')).toHaveTextContent(JSON.stringify({ template_id: 'template-11' }));
   });
 
   it('starts on a default that a place above the topic sets and says where it is set in '+locale, async () => {
@@ -313,7 +287,7 @@ it('names the owner of an environment only where it is somebody else’s', async
 
 it('keeps a removed host named until the person chooses another host', () => {
   function Draft({ hosts }: { hosts: ReturnType<typeof host>[] }) {
-    const [value, onChange] = useState<NewPlacement>({ host_id: hostTarget('h2') });
+    const [value, onChange] = useState<NewPlacement>({ host_id: 'h2' });
     return <><NewEnvironmentForm place={place} hosts={hosts} value={value} onChange={onChange} /><output>{JSON.stringify(value)}</output></>;
   }
   const view = show(<Draft hosts={[host('h1', 'Roomy'), host('h2', 'Quiet')]} />);
@@ -321,47 +295,7 @@ it('keeps a removed host named until the person chooses another host', () => {
   view.rerender(<Draft hosts={[host('h1', 'Roomy', { automatic: true })]} />);
   expect(screen.getByRole('combobox', { name: i18n.t('start.where.host') })).toHaveDisplayValue('Quiet');
   expect(screen.getByText(i18n.t('start.where.hostGone'))).toBeVisible();
-  expect(screen.getByText(JSON.stringify({ host_id: hostTarget('h2') }))).toBeVisible();
-});
-
-for (const locale of ['en', 'zh-CN'] as const) it(`says before the act that Default host cannot work where the person may use no host (${locale})`, async () => {
-  await setLocale(locale);
-  function Draft({ hosts }: { hosts: ReturnType<typeof host>[] }) {
-    const [value, onChange] = useState<NewPlacement>({});
-    return <NewEnvironmentForm place={place} hosts={hosts} value={value} onChange={onChange} />;
-  }
-  // The bundled host is its installer's: listed to an administrator's reader as unusable, it is no default for them.
-  const view = show(<Draft hosts={[host('h1', 'orch-node', { usable: false })]} />);
-  expect(screen.getByRole('combobox', { name: i18n.t('start.where.host') })).toHaveDisplayValue(i18n.t('start.where.hostDefault'));
-  expect(await screen.findByText(i18n.t('start.where.hostDefaultNone'))).toBeVisible();
-  view.rerender(<Draft hosts={[host('h1', 'orch-node', { usable: false }), host('h2', 'Mine', { automatic: true })]} />);
-  expect(screen.queryByText(i18n.t('start.where.hostDefaultNone'))).not.toBeInTheDocument();
-});
-
-it('chooses a host pool beyond the first native page in the same Host field and keeps it while changing templates', async () => {
-  const pool=(id:string,name:string):Pool=>({ id,name,address:'',description:'',kind:'host',target:{type:'pool',kind:'host',id},enabled:true,policy:{type:'ordered'},lend_members:false,
-    revision:1,owner:null,home:null,settings:[],grouping:{home:null,home_path:[],origin_machine:null,availability:[]},access:{permissions:['pool.view','pool.use'],administers:false,through:[]} });
-  const first=pool('first','First hosts'), later=pool('later','Build hosts');
-  const row=(pool:Pool)=>inventoryRow({id:pool.id,name:pool.name,kind:'pool',resource:{kind:'pool',value:pool}});
-  calls.pools.mockImplementation((after)=>Promise.resolve(after === null ? {items:[row(first)],next_cursor:'later-page'} : {items:[row(later)],next_cursor:null}));
-  calls.pool.mockImplementation((id)=>Promise.resolve(id === first.id ? first : later));
-  calls.templates.mockResolvedValue([template('heavy','Heavy')]);
-  const user=userEvent.setup();
-  show(<Placement offered={options({hosts:[host('single','Single host')]})} initial="new" />);
-  const control=screen.getByRole('combobox',{name:i18n.t('start.where.host')});
-  expect(calls.pools).not.toHaveBeenCalled();
-  await user.click(control);
-  expect(await screen.findByRole('option',{name:first.name})).toBeVisible();
-  expect(screen.queryByRole('option',{name:later.name})).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button',{name:i18n.t('ui.pagination.more')}));
-  await user.click(await screen.findByRole('option',{name:later.name}));
-  expect(calls.pools).toHaveBeenCalledWith('later-page','');
-  expect(screen.getByLabelText('Creation choices')).toHaveTextContent(JSON.stringify({host_id:later.target}));
-  await user.click(screen.getByRole('combobox',{name:i18n.t('start.where.template')}));
-  await user.click(await screen.findByRole('option',{name:'Heavy'}));
-  expect(screen.getByLabelText('Creation choices')).toHaveTextContent(JSON.stringify({host_id:later.target,template_id:'heavy'}));
-  expect(screen.getAllByRole('combobox',{name:i18n.t('start.where.host')})).toHaveLength(1);
-  expect(control).toHaveDisplayValue(later.name);
+  expect(screen.getByText('{"host_id":"h2"}')).toBeVisible();
 });
 
 it.each(['en', 'zh-CN'] as const)('reopens missing host and template choices with safe withheld names rather than identifiers (%s)', async (locale) => {
@@ -369,7 +303,7 @@ it.each(['en', 'zh-CN'] as const)('reopens missing host and template choices wit
   const hostId = '99f319f6-f63a-4a57-97d7-3d45f94d02e1';
   const templateId = '997b9bb5-7c57-4a84-920e-ea1e3bcda48c';
   const changed = vi.fn();
-  const view = show(<NewEnvironmentForm place={place} hosts={[]} value={{ host_id: hostTarget(hostId), template_id: templateId }} onChange={changed} />);
+  const view = show(<NewEnvironmentForm place={place} hosts={[]} value={{ host_id: hostId, template_id: templateId }} onChange={changed} />);
   expect(screen.getByRole('combobox', { name: i18n.t('start.where.host') })).toHaveDisplayValue(i18n.t('start.where.unavailable'));
   const templateField = screen.getByRole('combobox', { name: i18n.t('start.where.template') });
   await waitFor(() => expect(templateField).toHaveDisplayValue(i18n.t('start.where.unavailable')));
@@ -444,64 +378,22 @@ it('shows the no-host reason in Where and reads the fallback environment’s act
 });
 
 
-function MachineDirectoryDialog({ machines }: { machines: Machine[] }) {
+function MachineDirectoryDialog({ machine }: { machine: Machine }) {
   const [value, choose] = useState<string | null>(null);
   return <Dialog open onOpenChange={() => undefined} title={i18n.t('start.where.machineTitle')}>
-    <Where place={place} options={options()} value={value} onChange={choose} machines={machines} homeId="org"
+    <Where place={place} options={options()} value={value} onChange={choose} machines={[machine]} homeId="org"
       requesting={null} onRequestingChange={() => undefined} />
     <output aria-label="Registered directory environment">{value}</output>
   </Dialog>;
 }
-const directoryMachine = (id: string, owner = 'u1'): Machine => ({
-  ...detailMachine, id, name: id, placement: 'connected', owner: { ...detailEnvironment.owner, id: owner },
-  access: { ...detailAccess, permissions: ['machine.view', 'machine.use'] },
-});
-
-it('opens directory registration on my usable machine when the admin inventory starts with someone else’s', async () => {
-  const adminOnly = directoryMachine('Ada laptop', 'ada');
-  adminOnly.access = { ...detailAccess, permissions: ['machine.view', 'machine.use'], admin_only: ['machine.use'] };
-  const shared = directoryMachine('Shared builder', 'ada');
-  const mine = directoryMachine('My laptop');
-  const user = userEvent.setup();
-  show(<MachineDirectoryDialog machines={[adminOnly, shared, mine]} />);
-  await user.click(screen.getByText(i18n.t('start.where.machineTitle'), { selector: 'summary' }));
-  await screen.findByRole('combobox', { name: i18n.t('directoryChoice.root') });
-  expect(screen.getByRole('combobox', { name: i18n.t('start.where.machine') })).toHaveDisplayValue(mine.name);
-  expect(calls.roots.mock.calls).toEqual([[mine.id]]);
-});
-
-it('opens a directory on a shared host when the reader holds ordinary host View and Use', async () => {
-  const readOnly = directoryMachine('Read-only machine', 'ada');
-  readOnly.access = { ...detailAccess, permissions: ['machine.view'] };
-  const shared = directoryMachine('Shared host', 'ada');
-  shared.host = { id: 'host', name: 'Builder', address: 'team.builder' };
-  shared.access = { ...detailAccess, permissions: ['host.view', 'host.use', 'host.manage'], admin_only: ['host.manage'] };
-  const user = userEvent.setup();
-  show(<MachineDirectoryDialog machines={[readOnly, shared]} />);
-  await user.click(screen.getByText(i18n.t('start.where.machineTitle'), { selector: 'summary' }));
-  await screen.findByRole('combobox', { name: i18n.t('directoryChoice.root') });
-  expect(calls.roots.mock.calls).toEqual([[shared.id]]);
-});
-
-it('leaves the machine choice empty without reading roots when the reader has only administrative Use', async () => {
-  const machine = directoryMachine('Admin inventory machine', 'ada');
-  machine.access = { ...detailAccess, permissions: ['machine.view', 'machine.use'], admin_only: ['machine.view', 'machine.use'] };
-  const user = userEvent.setup();
-  show(<MachineDirectoryDialog machines={[machine]} />);
-  await user.click(screen.getByText(i18n.t('start.where.machineTitle'), { selector: 'summary' }));
-  expect(await screen.findByRole('combobox', { name: i18n.t('start.where.machine') })).toHaveDisplayValue('');
-  expect(screen.queryByRole('combobox', { name: i18n.t('directoryChoice.root') })).toBeNull();
-  expect(screen.getByRole('button', { name: i18n.t('start.where.use') })).toBeDisabled();
-  expect(calls.roots).not.toHaveBeenCalled();
-  expect(calls.directories).not.toHaveBeenCalled();
-});
+const directoryMachine = (id: string): Machine => ({ ...detailMachine, id, placement: 'connected', owner: { ...detailEnvironment.owner, id: 'u1' } });
 
 for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) for (const width of [400, 1440]) {
   it(`chooses a root and completes a short directory into the actual registration ${locale}/${theme}/${width}`, async () => {
     await setLocale(locale); document.documentElement.dataset.theme = theme;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
     const machine = directoryMachine(`root-${locale}-${theme}-${width}`);
-    const user = userEvent.setup(); const view = show(<MachineDirectoryDialog machines={[machine]} />);
+    const user = userEvent.setup(); const view = show(<MachineDirectoryDialog machine={machine} />);
     expect(calls.roots).not.toHaveBeenCalled(); expect(calls.directories).not.toHaveBeenCalled();
     await user.click(screen.getByText(i18n.t('start.where.machineTitle'), { selector: 'summary' }));
     const root = await screen.findByRole('combobox', { name: i18n.t('directoryChoice.root') });
@@ -515,7 +407,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await waitFor(() => expect(calls.register).toHaveBeenCalledWith(machine.id, expect.objectContaining({ root: '/srv/work/orch', home_id: 'org' })));
     expect(calls.directories).toHaveBeenCalledWith(machine.id, expect.objectContaining({ read_kind: 'inspect', root: '/srv/work', path: 'orch' }));
     expect(await screen.findByLabelText('Registered directory environment')).toHaveTextContent(detailEnvironment.id);
-    view.unmount(); show(<MachineDirectoryDialog machines={[machine]} />);
+    view.unmount(); show(<MachineDirectoryDialog machine={machine} />);
     await user.click(screen.getByText(i18n.t('start.where.machineTitle'), { selector: 'summary' }));
     await waitFor(() => expect(screen.getByRole('combobox', { name: i18n.t('directoryChoice.root') })).toHaveDisplayValue('/srv/work'));
     await user.click(screen.getByRole('combobox', { name: i18n.t('directoryChoice.subdirectory') }));
@@ -526,7 +418,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
 it('names an empty roots policy once on the field and lets its owner open that policy', async () => {
   const machine = directoryMachine('empty-roots');
   calls.roots.mockResolvedValue({ machine_id: machine.id, roots: [], direct: null, drivers: {} });
-  const user = userEvent.setup(); show(<MachineDirectoryDialog machines={[machine]} />);
+  const user = userEvent.setup(); show(<MachineDirectoryDialog machine={machine} />);
   await user.click(screen.getByText(i18n.t('start.where.machineTitle'), { selector: 'summary' }));
   expect(await screen.findByText(i18n.t('directoryChoice.noRoots'))).toBeInTheDocument();
   expect(screen.getByRole('link', { name: i18n.t('environmentData.editPolicy') })).toHaveAttribute('href', `/resources/machines/${machine.id}?tab=policy`);
@@ -538,7 +430,7 @@ it('keeps the machine refusal on the short directory field without registering o
   const machine = directoryMachine('refused-root');
   const message = 'environment.roots: the directory is outside the selected root';
   calls.directories.mockRejectedValue(new ApiError({ type: 'orch:error:request.invalid', title: 'Invalid directory', code: 'request.invalid', status: 400, request_id: 'directory-refusal', detail: '', errors: [{ path: 'path', message }] }, null));
-  const user = userEvent.setup(); show(<MachineDirectoryDialog machines={[machine]} />);
+  const user = userEvent.setup(); show(<MachineDirectoryDialog machine={machine} />);
   await user.click(screen.getByText(i18n.t('start.where.machineTitle'), { selector: 'summary' }));
   const short = await screen.findByRole('combobox', { name: i18n.t('directoryChoice.subdirectory') });
   await user.type(short, 'escape/');
@@ -550,7 +442,7 @@ it('ranks only this reader’s offered roots and directories', async () => {
   const machine = directoryMachine('reader-roots');
   writeViewChoice('another-reader', 'directory', 'roots', JSON.stringify(['/srv/private']), `machine:${machine.id}`);
   writeViewChoice('u1', 'directory', 'roots', JSON.stringify(['/srv/work']), `machine:${machine.id}`);
-  const user = userEvent.setup(); show(<MachineDirectoryDialog machines={[machine]} />);
+  const user = userEvent.setup(); show(<MachineDirectoryDialog machine={machine} />);
   await user.click(screen.getByText(i18n.t('start.where.machineTitle'), { selector: 'summary' }));
   const root = await screen.findByRole('combobox', { name: i18n.t('directoryChoice.root') });
   await waitFor(() => expect(root).toHaveDisplayValue('/srv/work'));
@@ -565,7 +457,7 @@ it('checks an uncompleted path natively before any environment is registered', a
   calls.directories.mockImplementation((_id, query) => query.read_kind === 'inspect'
     ? Promise.reject(new ApiError({ type: 'orch:error:request.invalid', title: 'Invalid directory', code: 'request.invalid', status: 400, request_id: 'submit-directory-refusal', detail: '', errors: [{ path: 'path', message }] }, null))
     : Promise.resolve({ read_kind: 'choices', entries: [], next_cursor: null }));
-  const user = userEvent.setup(); show(<MachineDirectoryDialog machines={[machine]} />);
+  const user = userEvent.setup(); show(<MachineDirectoryDialog machine={machine} />);
   await user.click(screen.getByText(i18n.t('start.where.machineTitle'), { selector: 'summary' }));
   const short = await screen.findByRole('combobox', { name: i18n.t('directoryChoice.subdirectory') });
   await user.type(short, 'escape'); await user.keyboard('{Escape}');
@@ -579,7 +471,7 @@ it('retires a pending root read before another person opens directory registrati
   const machine = directoryMachine('roots-reader-race');
   const old = deferred<MachineEnvironmentData>();
   calls.roots.mockReturnValueOnce(old.promise).mockResolvedValue({ machine_id: machine.id, roots: [{ path: '/srv/new-reader', uses: [] }], direct: null, drivers: {} });
-  const user = userEvent.setup(); show(<MachineDirectoryDialog machines={[machine]} />);
+  const user = userEvent.setup(); show(<MachineDirectoryDialog machine={machine} />);
   await user.click(screen.getByText(i18n.t('start.where.machineTitle'), { selector: 'summary' }));
   await waitFor(() => expect(calls.roots).toHaveBeenCalledTimes(1));
   act(() => client.session.setState({ userId: 'u2' }));
@@ -594,7 +486,7 @@ it('retires a pending root read before another person opens directory registrati
 it('reaches a sent registration receipt after a lost reply without checking a later changed path again', async () => {
   const machine = directoryMachine('roots-write-replay');
   calls.register.mockRejectedValueOnce(new Error('The write reply was lost')).mockResolvedValue(detailEnvironment);
-  const user = userEvent.setup(); show(<MachineDirectoryDialog machines={[machine]} />);
+  const user = userEvent.setup(); show(<MachineDirectoryDialog machine={machine} />);
   await user.click(screen.getByText(i18n.t('start.where.machineTitle'), { selector: 'summary' }));
   const short = await screen.findByRole('combobox', { name: i18n.t('directoryChoice.subdirectory') });
   await user.type(short, 'orch'); await user.keyboard('{Escape}');
@@ -609,33 +501,4 @@ it('reaches a sent registration receipt after a lost reply without checking a la
   expect(calls.registerKey.mock.calls[0]?.[0]).toBe(calls.registerKey.mock.calls[1]?.[0]);
   expect(calls.directories.mock.calls.filter(([, query]) => query.read_kind === 'inspect')).toHaveLength(1);
   expect(screen.getByLabelText('Registered directory environment')).toHaveTextContent(detailEnvironment.id);
-});
-
-it('compares reported CPU, memory and running threads on a machine and a hosted workspace before choosing', async () => {
-  const at = '2026-11-18T12:00:00.000Z';
-  const machine = environment('machine', { isDefault: true });
-  machine.machine = laptop;
-  machine.room = { cpu_free_millis: 1250, memory_free_bytes: 3 * 2 ** 30, observed_at: at };
-  machine.environment.activity = { running_threads: 2, idle_threads: 5, blocked_threads: 1, active_turns: 4, open_shells: 0 };
-  machine.threads = 8;
-  const hosted = environment('hosted', { usable: false });
-  hosted.host = { id: 'h1', name: 'Build host', address: 'acme.h1' };
-  hosted.room = { cpu_free_millis: 0, memory_free_bytes: 2 ** 30, observed_at: at };
-  hosted.environment.activity = { ...machine.environment.activity, running_threads: 0 };
-  const unknown = environment('unknown');
-  const offered = options({ environments: [machine, hosted, unknown] });
-  show(<Placement offered={offered} initial="machine" />);
-  await open(userEvent.setup());
-  const chosen = screen.getByRole('option', { name: 'Env machine' });
-  expect(chosen).toHaveAccessibleDescription(/1\.3 CPUs free/u);
-  expect(chosen).toHaveAccessibleDescription(/3 GiB free memory/u);
-  expect(chosen).toHaveAccessibleDescription(/2 running threads/u);
-  expect(chosen).toHaveAccessibleDescription(new RegExp(i18n.t('start.where.default'), 'u'));
-  const refused = screen.getByRole('option', { name: 'Env hosted' });
-  expect(refused).toHaveAccessibleDescription(/0 CPUs free/u);
-  expect(refused).toHaveAccessibleDescription(/1 GiB free memory/u);
-  expect(refused).toHaveAccessibleDescription(/0 running threads/u);
-  expect(refused).toHaveAccessibleDescription(new RegExp(i18n.t('start.reason.disabled'), 'u'));
-  expect(refused).toHaveAttribute('aria-disabled','true');
-  expect(screen.getByRole('option', { name: 'Env unknown' })).toHaveAccessibleDescription(/Capacity not reported/u);
 });

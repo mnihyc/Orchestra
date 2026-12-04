@@ -118,10 +118,6 @@ pub struct Resolved {
     pub binding_prefer: Vec<ArrangementType>,
     /// The arrangement types a scope allows; none while no scope limits them.
     pub binding_allowed: Option<Vec<ArrangementType>>,
-    /// Whether this place permits a translated model pairing.
-    pub translation_allowed: bool,
-    /// Actual place that supplied this policy, absent for the system/default.
-    pub translation_scope: Option<Id>,
     /// How many calls of Orch's tools the agent may make in a minute, as the guide to them says.
     pub tool_calls_per_minute: Option<i64>,
     /// How many announcements an hour the agent may send, as the tool guide says.
@@ -220,7 +216,6 @@ fn wanted() -> Result<Vec<&'static SettingDef>, EngineError> {
         keys::COLLAB_ATTRIBUTION,
         keys::THREAD_CWD,
         keys::BINDING_PREFER,
-        keys::PROVIDERS_TRANSLATION,
         keys::BINDING_ALLOWED,
         keys::ORCH_TOOLS_CALLS_PER_MINUTE,
         keys::ORCH_TOOLS_SEARCH_QUERY_CHARS,
@@ -242,17 +237,6 @@ pub async fn load(conn: &mut Conn, thread: Id) -> Result<Resolved, EngineError> 
     let mut resolved = from_snapshot(&snapshot)?;
     crate::calls::apply_override(conn, thread, &mut resolved).await?;
     Ok(resolved)
-}
-
-/// The model patterns a place allows, read alone: the same value as [`load`]'s `models_allowed` (a call-recovery
-/// override changes a thread's model, effort and parameters, never what the place allows).
-pub async fn models_allowed(
-    conn: &mut Conn,
-    place: Id,
-) -> Result<Option<Vec<String>>, EngineError> {
-    let wanted = [def(keys::MODELS_ALLOWED)?];
-    let snapshot = Snapshot::load(conn, Place::Node(place), Wanted::Keys(&wanted)).await?;
-    value(&snapshot, keys::MODELS_ALLOWED)
 }
 
 /// The same current settings for a page, sharing native setting sources while
@@ -319,13 +303,6 @@ fn from_snapshot(snapshot: &Snapshot) -> Result<Resolved, EngineError> {
         cwd: value(snapshot, keys::THREAD_CWD)?.unwrap_or_default(),
         binding_prefer: types(snapshot, keys::BINDING_PREFER)?.unwrap_or_default(),
         binding_allowed: types(snapshot, keys::BINDING_ALLOWED)?,
-        translation_allowed: value(snapshot, keys::PROVIDERS_TRANSLATION)?.unwrap_or(true),
-        translation_scope: snapshot
-            .resolve(def(keys::PROVIDERS_TRANSLATION)?)
-            .parts
-            .into_iter()
-            .find(|part| part.value == Json::Bool(false))
-            .and_then(|part| part.source.node),
         tool_calls_per_minute: value(snapshot, keys::ORCH_TOOLS_CALLS_PER_MINUTE)?,
         announcements_per_hour: value(snapshot, keys::BROADCAST_RATE_PER_HOUR)?,
         thread_messages_per_hour: value(snapshot, keys::BROADCAST_THREAD_MESSAGES_PER_HOUR)?,

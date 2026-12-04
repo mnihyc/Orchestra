@@ -165,7 +165,6 @@ async fn a_side_thread_never_offers_placement_even_to_its_environment_manager() 
             .call(ThreadSideCreate, &[&parent])
             .token(&w.s.ada.token)
             .body(&ThreadSideCreateBody {
-                acting: false,
                 content: vec![ContentPart::Text {
                     text: "An aside".into(),
                 }],

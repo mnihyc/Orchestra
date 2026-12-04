@@ -6,7 +6,6 @@ pub struct Read {
     pub(super) work: Work,
     pub(super) selected: Arc<Selection>,
     versions: Json,
-    pub(super) result: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -37,24 +36,6 @@ impl Work {
         conn: &mut Conn,
         clock: &dyn Clock,
     ) -> Result<operation_scope::continuing::Frame<Source>, EngineError> {
-        self.read_for(conn, clock, false).await
-    }
-
-    /// A retained answer needs its original current Read and publication fence, not a new model allowance.
-    pub(crate) async fn result_frame(
-        &self,
-        conn: &mut Conn,
-        clock: &dyn Clock,
-    ) -> Result<operation_scope::continuing::Frame<Source>, EngineError> {
-        self.read_for(conn, clock, true).await
-    }
-
-    async fn read_for(
-        &self,
-        conn: &mut Conn,
-        clock: &dyn Clock,
-        result: bool,
-    ) -> Result<operation_scope::continuing::Frame<Source>, EngineError> {
         // Watch permission/settings changes before reading any words. This takes no row lock.
         orch_db::queries::transaction_guard::lock_action(conn).await?;
         let place: Id = serde_json::from_value(self.source["place"].clone())?;
@@ -77,7 +58,6 @@ impl Work {
                 work: self.clone(),
                 selected: Arc::new(selected),
                 versions,
-                result,
             };
 
             // A failed optimistic read releases even the frame's identity locks before another
@@ -166,7 +146,7 @@ impl Work {
         let rows: Json = sqlx::query_scalar(include_str!("source_versions.sql"))
             .bind(serde_json::to_value(targets)?)
             .bind(self.request)
-            .bind(self.selected.offering()?.provider)
+            .bind(self.model.provider_id)
             .fetch_one(conn)
             .await
             .map_err(DbError::from)?;

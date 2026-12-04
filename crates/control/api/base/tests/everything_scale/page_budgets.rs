@@ -96,7 +96,7 @@ fn physical_permission_rows(plan: &serde_json::Value) -> u64 {
         .unwrap_or_default()
 }
 
-pub(super) async fn fixture(scale: i32, bound: bool) -> (World, Who, [Id; 5]) {
+async fn fixture(scale: i32, bound: bool) -> (World, Who, [Id; 5]) {
     let world = World::for_requests().await;
     let reader = person(&world, "page-reader").await;
     let mut conn = world.conn().await;

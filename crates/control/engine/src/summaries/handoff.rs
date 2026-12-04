@@ -549,14 +549,13 @@ pub(crate) async fn handoff_budget(
     let mut conn = engine.db().acquire().await?;
     match orch_summarizer_model::descriptor::Config::read(&chosen.config) {
         Ok(config) if chosen.kind == "model" => {
-            let offering = config.offering().map_err(EngineError::unreadable)?;
             let reasons = super::budget::reasons(&mut conn, &config).await?;
             let output = config.output_reserve(SummaryField::Handoff, reasons);
             super::budget::input_budget(
                 &mut conn,
                 thread,
-                offering.provider,
-                &offering.offering,
+                config.provider_id,
+                &config.model_name,
                 output,
             )
             .await

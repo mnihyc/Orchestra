@@ -7,7 +7,6 @@
  * in the list itself) and those that are unavailable, greyed, with the reason in a few words. Search stands
  * above eight rows, and the list has its own scroll.
  */
-import { Link } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -97,9 +96,6 @@ export function ProviderModelChip({ providers, current, name, onModel, disabled,
   }) });
   const aside = (access: 'ask' | 'off'): PickRow[] => providers.filter((entry) => providerAccess(entry.provider) === access && (entry.models.length === 0 || modelsForPurpose(entry.models, 'generation').length > 0)).map((entry): PickRow => ({
     id: askId(entry.provider.id), name: entry.provider.name, disabled: access === 'off' || unavailable?.(entry.provider) !== undefined, keywords: entry.provider.address,
-    action: entry.provider.setup?.reason === 'sign_in_lapsed' && entry.provider.setup.can_sign_in
-      ? <Link className="self-start px-2 text-xs text-link hover:underline" to="/resources/providers/$id" params={{ id: entry.provider.id }} search={{ tab: 'key' }}>{t('resources.act.signInAgain')}</Link>
-      : undefined,
     place: [shared(entry.provider) ? entry.provider.address : '', unavailable?.(entry.provider) ?? (access === 'off' || entry.provider.reason === 'shared_for_ask_only' ? providerWhy(entry.provider, t) : '')].filter((part) => part !== '').join(t('startFlow.separator')),
   }));
   const modelsToAsk = using.flatMap((entry) => entry.models.filter((option) => asksForModel(entry, option)).map((option): PickRow => ({

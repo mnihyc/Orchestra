@@ -1,7 +1,5 @@
 /** One shell read primes the existing caches before any of its descendants can request them. */
 import { queryIsCurrent, supersededRead } from '@/api/reads';
-import { takeSignInLanding, holdLanding, rememberedThread } from '@/api/landingOpening';
-import { devicePlace } from '@/features/navigation/lastPlace';
 import { READ_NOW } from '@/api/freshness';
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -185,22 +183,6 @@ export function shellCheckQuery(cache: QueryClient, userId: string, readerVersio
   };
 }
 
-/** Only the first shell after signing in at the application's entrance carries the saved destination. */
-async function readShell(userId: string, reader: number | undefined): Promise<MeBootstrapReply> {
-  if (takeSignInLanding(userId)) {
-    const local = devicePlace();
-    const thread = rememberedThread(local);
-    if (local === null || thread !== null) {
-      const reply = await ok(api.GET('/me/landing', { params: { query: { thread } } }));
-      const session = client.session.getState();
-      if (reply.shell.person.id !== userId || session.userId !== userId || session.readerVersion !== reader) throw supersededRead();
-      if (location.pathname === '/' || /^\/login\/?$/.test(location.pathname)) holdLanding(reply, reader);
-      return reply.shell;
-    }
-  }
-  return ok(api.GET('/me/bootstrap'));
-}
-
 /**
  * The first read of a page: made at once, beside the join of the person's own feed and not after it. The feed joins now; the
  * read does not wait for it. Events that arrive while the read is out are held and applied after it is published.
@@ -210,7 +192,7 @@ async function readBesideJoin(cache: QueryClient, userId: string, readerVersion:
   const release = holdPersonalEvents();
   let data: MeBootstrapReply;
   try {
-    data = await readShell(userId, readerVersion);
+    data = await ok(api.GET('/me/bootstrap'));
     if (data.person.id !== userId || client.session.getState().userId !== userId || client.session.getState().readerVersion !== readerVersion) throw supersededRead();
     hydrateShell(cache, data);
     mark('start/shell-answered');
@@ -231,7 +213,7 @@ export function shellBootstrapQuery(cache: QueryClient, userId: string) {
         const data = await scheduledReads.run(shellBootstrapKey(userId), async (current) => {
           const release = holdPersonalEvents();
           try {
-            const data = await readShell(userId, readerVersion);
+            const data = await ok(api.GET('/me/bootstrap'));
             if (data.person.id !== userId || client.session.getState().userId !== userId || client.session.getState().readerVersion !== readerVersion) throw supersededRead();
             if (!current()) return null;
             hydrateShell(cache, data);

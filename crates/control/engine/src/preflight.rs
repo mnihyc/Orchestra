@@ -229,15 +229,6 @@ impl Engine {
     /// Runs pre-flight for a thread in a transaction of its own, and sees
     /// that what follows a started turn is taken up.
     pub async fn preflight(&self, thread: Id) -> Result<Outcome, EngineError> {
-        self.preflight_thread(thread, false).await
-    }
-
-    /// A background wake defers a thread that joined the cap queue before its row was locked.
-    pub(crate) async fn preflight_thread(
-        &self,
-        thread: Id,
-        defer_cap_waiters: bool,
-    ) -> Result<Outcome, EngineError> {
         let selected: bool = {
             let mut conn = self.db().acquire().await?;
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE thread_id=$1 AND state='pending' AND native_action IS NOT NULL)")
@@ -248,8 +239,7 @@ impl Engine {
         }
         let mut tx = self.inner.db.begin().await?;
         let mut unit = Unit::new(&mut tx, self.inner.clock.now());
-        let outcome =
-            Box::pin(self.preflight_with_observation(&mut unit, thread, defer_cap_waiters)).await?;
+        let outcome = self.preflight_in(&mut unit, thread).await?;
         let finished = unit.finish().await?;
         tx.commit().await.map_err(orch_db::DbError::from)?;
         for woken in finished.wakes {
@@ -266,52 +256,29 @@ impl Engine {
         thread_id: Id,
     ) -> impl std::future::Future<Output = Result<Outcome, EngineError>> + Send + 'a {
         // Input and tool writers retain one pointer while the checked queue facts are captured.
-        Box::pin(self.preflight_with_observation(unit, thread_id, false))
+        Box::pin(self.preflight_with_observation(unit, thread_id))
     }
 
     async fn preflight_with_observation(
         &self,
         unit: &mut Unit<'_>,
         thread_id: Id,
-        defer_cap_waiters: bool,
-    ) -> Result<Outcome, EngineError> {
-        crate::summaries::with_program_source_checks(|| {
-            self.preflight_in_scope(unit, thread_id, defer_cap_waiters)
-        })
-        .await
-    }
-
-    async fn preflight_in_scope(
-        &self,
-        unit: &mut Unit<'_>,
-        thread_id: Id,
-        defer_cap_waiters: bool,
     ) -> Result<Outcome, EngineError> {
         let now = unit.now();
-        let Some(thread) =
-            Self::preflight_phase(|| threads::lock(&mut *unit.conn, thread_id)).await?
-        else {
-            return Ok(Outcome::Gone);
-        };
-        if defer_cap_waiters
-            && thread.state == thread_state::BLOCKED
-            && thread.blocked_reason.as_deref() == Some("quota_exceeded")
-        {
-            return Ok(Outcome::Blocked(Blocked {
-                reason: "quota_exceeded",
-                detail: thread.blocked_detail,
-            }));
-        }
-        let before = if matches!(
-            thread.state.as_str(),
-            thread_state::IDLE | thread_state::BLOCKED
-        ) {
+        let before = if threads::thread(unit.conn, thread_id)
+            .await?
+            .is_some_and(|row| {
+                matches!(
+                    row.state.as_str(),
+                    thread_state::IDLE | thread_state::BLOCKED
+                )
+            }) {
             threads::eligibility::basis(unit.conn, thread_id, now).await?
         } else {
             None
         };
         let mut eligibility = crate::queue_eligibility::Choice::Unreported;
-        let outcome = Box::pin(self.preflight_inner(unit, thread, &mut eligibility)).await?;
+        let outcome = Box::pin(self.preflight_inner(unit, thread_id, &mut eligibility)).await?;
         // Preparation has not refused the parked native continuation. Its decision follows
         // when the retained input material is ready, before the adapter releases output.
         if !matches!(
@@ -333,10 +300,14 @@ impl Engine {
     async fn preflight_inner(
         &self,
         unit: &mut Unit<'_>,
-        thread: ThreadRow,
+        thread_id: Id,
         eligibility: &mut crate::queue_eligibility::Choice,
     ) -> Result<Outcome, EngineError> {
-        let thread_id = thread.node_id;
+        let Some(thread) =
+            Self::preflight_phase(|| threads::lock(&mut *unit.conn, thread_id)).await?
+        else {
+            return Ok(Outcome::Gone);
+        };
         // A Stop that is open is carried out before anything else: no turn is made behind its back.
         let thread = if Self::preflight_phase(|| self.apply_open_stops_in(unit, thread_id))
             .await?
@@ -551,9 +522,10 @@ impl Engine {
         for input in
             Self::preflight_phase(|| threads::pending_inputs(&mut *unit.conn, thread_id)).await?
         {
-            let actual_settings =
-                Self::preflight_phase(|| crate::inputs::settings_for(unit.conn, &input, &settings))
-                    .await?;
+            let actual_settings = Self::preflight_phase(|| {
+                crate::background_wake::settings_for(unit.conn, &input, &settings)
+            })
+            .await?;
             let settings = &actual_settings;
             let background = crate::background_wake::is_wake(&input);
             if background && !settings.background_wake {
@@ -834,9 +806,10 @@ impl Engine {
                 return Ok(Outcome::Blocked(blocked));
             };
 
-            let actual_settings =
-                Self::preflight_phase(|| crate::inputs::settings_for(unit.conn, &input, &settings))
-                    .await?;
+            let actual_settings = Self::preflight_phase(|| {
+                crate::background_wake::settings_for(unit.conn, &input, &settings)
+            })
+            .await?;
             let settings = &actual_settings;
             if Self::preflight_phase(|| {
                 crate::native_actions::hold_invalid(
@@ -1137,18 +1110,9 @@ impl Engine {
         {
             return Ok(Person::Lost);
         }
-        let purpose = match authority {
-            Some(authority) => {
-                authority
-                    .provider_purpose(unit.conn, thread.node_id)
-                    .await?
-            }
-            None => orch_access_contract::permissions::UsagePurpose::Turn,
-        };
         let now = Time::new(unit.now());
         let ask = |person: Id| ProviderUse {
-            pool: None,
-            purpose,
+            purpose: orch_access_contract::permissions::UsagePurpose::Turn,
             person,
             node: thread.node_id,
             provider: thread.provider_id.unwrap_or_else(Id::nil),
@@ -1162,21 +1126,10 @@ impl Engine {
             if thread.provider_id.is_none() {
                 return Ok(Person::Fine);
             }
-            let caller = Caller::session(thread.owner_id).with_admin_mode(false);
-            let pool = crate::calls::current_recovery_pool(
-                unit.conn,
-                thread,
-                thread.provider_id.unwrap_or_else(Id::nil),
-                settings.model.as_deref(),
-                &caller,
-            )
-            .await?;
-            let mut request = ask(thread.owner_id);
-            request.pool = pool.as_ref();
             let answer = self
                 .inner
                 .access
-                .provider_use(&mut *unit.conn, &request)
+                .provider_use(&mut *unit.conn, &ask(thread.owner_id))
                 .await?;
             return Ok(if answer.is_allowed() {
                 Person::Fine
@@ -1250,49 +1203,20 @@ impl Engine {
         // A native selection's complete scope and ordinary command permission are checked by
         // hold_invalid before execution. A missing Manage facet holds its words/arguments for
         // correction; it must not become an unrelated loss-of-authorship cancellation here.
-        if authority.is_none() {
+        if authority.is_none()
+            || callers
+                .iter()
+                .any(|caller| !caller.permits(Permission::ProviderUse))
+        {
             return Ok(Person::NeedsModel);
         }
         if thread.provider_id.is_none() {
             return Ok(Person::Fine);
         }
-        let mut pooled = false;
-        for caller in &callers {
-            let pool = crate::calls::current_recovery_pool(
-                unit.conn,
-                thread,
-                thread.provider_id.unwrap_or_else(Id::nil),
-                settings.model.as_deref(),
-                caller,
-            )
-            .await?;
-            if !(caller.permits(Permission::ProviderUse)
-                || pool.is_some() && caller.permits(Permission::PoolUse))
-            {
-                return Ok(Person::NeedsModel);
-            }
-            if pool.is_some() {
-                pooled = true;
-                let mut request = ask(caller.user());
-                request.pool = pool.as_ref();
-                if !self
-                    .inner
-                    .access
-                    .provider_use(unit.conn, &request)
-                    .await?
-                    .is_allowed()
-                {
-                    return Ok(Person::NeedsModel);
-                }
-            }
-        }
-        if pooled {
-            return Ok(Person::Fine);
-        }
         let answer = self
             .inner
             .access
-            .provider_use(unit.conn, &ask(author))
+            .provider_use(&mut *unit.conn, &ask(author))
             .await?;
         Ok(if answer.is_allowed() {
             Person::Fine
@@ -1739,7 +1663,13 @@ impl Engine {
             offers,
             settings,
             entry: self
-                .entry_arrangements(unit, thread, input, &provider, settings)
+                .entry_arrangements(
+                    unit,
+                    thread,
+                    input.and_then(InputRow::answers),
+                    &provider,
+                    settings,
+                )
                 .await?,
             colocated,
             runtime,
@@ -1771,9 +1701,14 @@ impl Engine {
                         binding::native_login_here(kind, &provider, Some(agent.id)),
                     ) == CredentialPath::Forwarded
                         && !crate::provider_runtime::waits_for_runtime(conn, &provider).await?
-                        && let Some(blocked) = self.key_keeper_unavailable(conn, &provider).await?
                     {
-                        return Ok(Err(blocked));
+                        let keeper = match leases::machine_of(&provider) {
+                            Some(id) => resources::machine_place(conn, id).await?,
+                            None => None,
+                        };
+                        if let Some(blocked) = key_place_unavailable(&provider, keeper.as_ref()) {
+                            return Ok(Err(blocked));
+                        }
                     }
                     if let Some(id) = harnesses::machine_of(
                         Some(kind.as_str()),
@@ -1844,11 +1779,14 @@ impl Engine {
         // A managed provider whose runtime is not up is not asked about its machine: the start of the
         // turn starts the unit and waits for it (the part that keeps providers).
         let provider_starts = crate::provider_runtime::waits_for_runtime(conn, &provider).await?;
-        if path == CredentialPath::Forwarded
-            && !provider_starts
-            && let Some(blocked) = self.key_keeper_unavailable(conn, &provider).await?
-        {
-            return Ok(Err(blocked));
+        if path == CredentialPath::Forwarded && !provider_starts {
+            let keeper = match leases::machine_of(&provider) {
+                Some(id) => resources::machine_place(conn, id).await?,
+                None => None,
+            };
+            if let Some(blocked) = key_place_unavailable(&provider, keeper.as_ref()) {
+                return Ok(Err(blocked));
+            }
         }
         // 11. A harness that runs in the environment is where the environment is: while the environment
         // is brought up by the start sequence there is nothing to ask yet.
@@ -1890,20 +1828,6 @@ impl Engine {
             // Options the agent's setup gives that the model's admitted constraints refuse: the setup needs attention.
             Err(reason) => return Ok(Err(Blocked::new("binding_invalid", reason))),
         };
-        if let Some(input) = input
-            && let Some(parent) =
-                crate::inputs::saved_authority(input.submission_authority.as_ref())?
-                    .as_ref()
-                    .and_then(crate::inputs::InputAuthority::capability_parent)
-            && !parent
-                .input_options_match(conn, input, &params, effort.as_deref())
-                .await?
-        {
-            return Ok(Err(Blocked::new(
-                "binding_invalid",
-                "The selected program cannot apply the requested model options.",
-            )));
-        }
         let metering = metering(path, descriptor.capabilities.usage_tokens);
         let tier = crate::providers::service_tier(&descriptor.parameters, &params);
         Ok(Ok(Plan {
@@ -1923,22 +1847,6 @@ impl Engine {
         }))
     }
 
-    /// A forwarded lease needs a route to the keeper even if its last presence write says online.
-    async fn key_keeper_unavailable(
-        &self,
-        conn: &mut orch_db::Conn,
-        provider: &ProviderRow,
-    ) -> Result<Option<Blocked>, EngineError> {
-        let mut keeper = match leases::machine_of(provider) {
-            Some(id) => resources::machine_place(conn, id).await?,
-            None => None,
-        };
-        if let Some(machine) = &mut keeper {
-            machine.online &= self.inner.commands.machine_connected(machine.id);
-        }
-        Ok(key_place_unavailable(provider, keeper.as_ref()))
-    }
-
     /// The arrangement types the entries that let the input's author run this turn allow, which
     /// only narrow what the provider's owner allows: the entries that allow the thread's model and
     /// effort in the thread's environment together, since an entry is one grant.
@@ -1946,38 +1854,18 @@ impl Engine {
         &self,
         unit: &mut Unit<'_>,
         thread: &ThreadRow,
-        input: Option<&InputRow>,
+        author: Option<Id>,
         provider: &ProviderRow,
         settings: &Resolved,
     ) -> Result<Option<Vec<ArrangementType>>, EngineError> {
-        let person = input.and_then(InputRow::answers).unwrap_or(thread.owner_id);
-        let purpose = match crate::inputs::saved_authority(
-            input.and_then(|row| row.submission_authority.as_ref()),
-        )? {
-            Some(authority) => {
-                authority
-                    .provider_purpose(unit.conn, thread.node_id)
-                    .await?
-            }
-            None => orch_access_contract::permissions::UsagePurpose::Turn,
-        };
-        let caller = Caller::session(person).with_admin_mode(false);
-        let pool = crate::calls::current_recovery_pool(
-            unit.conn,
-            thread,
-            provider.id,
-            settings.model.as_deref(),
-            &caller,
-        )
-        .await?;
+        let person = author.unwrap_or(thread.owner_id);
         let answer = self
             .inner
             .access
             .provider_use(
                 &mut *unit.conn,
                 &ProviderUse {
-                    pool: pool.as_ref(),
-                    purpose,
+                    purpose: orch_access_contract::permissions::UsagePurpose::Turn,
                     person,
                     node: thread.node_id,
                     provider: provider.id,

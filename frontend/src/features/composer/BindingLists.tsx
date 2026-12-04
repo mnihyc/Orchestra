@@ -13,9 +13,8 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ChoiceChip, type PickGroup, type PickRow } from '@/features/composer/PickList';
-import { providerSetupWords } from '@/features/resources/providers/state';
 import { arrangementWhy, reasonWords } from '@/features/start/words';
-import type { Arrangement, BindingOptions, BindingProviderSetup, MissingAccess, ProviderStatus, UserRef } from '@/generated/api-types';
+import type { Arrangement, BindingOptions, MissingAccess, ProviderStatus, UserRef } from '@/generated/api-types';
 
 export interface ProviderChoice {
   id: string;
@@ -23,7 +22,6 @@ export interface ProviderChoice {
   /** Where it comes from, as the short names of its home and its owner. */
   address: string;
   status: ProviderStatus;
-  setup?: BindingProviderSetup | null | undefined;
   usable: boolean;
   reason: string | null;
   /** Whoever the request for its use is put to. */
@@ -53,7 +51,6 @@ export function providerAccess(choice: ProviderChoice): ProviderAccess {
 
 /** Why a provider is unavailable, in a few words. */
 export function providerWhy(choice: ProviderChoice, t: TFunction): string {
-  if (choice.status === 'needs_setup') return providerSetupWords(choice.setup, t);
   if (choice.status !== 'ready' && choice.status !== 'exhausted') return t(`composer.pick.provider.why.${choice.status}`);
   if(choice.reason==='shared_for_ask_only')return t('composer.model.reason.shared_for_ask_only');
   return choice.reason === 'provider_not_allowed' ? t('composer.pick.provider.why.notAllowed') : t('composer.pick.provider.why.noUse');
@@ -102,7 +99,7 @@ export function agentChangedWords(next: AgentChoice, was: string, provider: stri
 
 /** The providers of an answer to what a thread could be bound to. */
 export function providerChoicesOf(options: Pick<BindingOptions, 'providers'>): ProviderChoice[] {
-  return options.providers.map((entry) => ({ id: entry.provider.id, name: entry.provider.name, address: entry.provider.address, status: entry.provider.status, setup: entry.setup,
+  return options.providers.map((entry) => ({ id: entry.provider.id, name: entry.provider.name, address: entry.provider.address, status: entry.provider.status,
     usable: entry.usable, reason: entry.reason, owner: entry.owner }));
 }
 

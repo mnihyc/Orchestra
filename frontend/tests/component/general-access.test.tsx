@@ -102,7 +102,7 @@ describe('one general access choice', () => {
     expect(start).toHaveBeenCalledWith(expect.objectContaining({ generalAccess: 'view', privately: false, letIntoEnvironment: true }));
   });
 
-  it.each([['document', 'Edit', 'Everyone in Fix login can edit'], ['chat', 'Write', 'Everyone in Fix login can write'], ['provider', 'Use', 'Everyone in Fix login can use'], ['org', 'Interact', 'Every member of Fix login can take part']] as const)('uses %s’s short term with its audience described after it', async (kind, term, words) => {
+  it.each([['document', 'Edit', 'Everyone in Fix login can edit'], ['chat', 'Write', 'Everyone in Fix login can write'], ['provider', 'Use', 'Everyone in Fix login can use'], ['org', 'Take part', 'Every member of Fix login can take part']] as const)('uses %s’s short term with its audience described after it', async (kind, term, words) => {
     const user = userEvent.setup();
     show(<GeneralAccessControl catalogue={CATALOGUE} kind={kind} place="Fix login" value="defaults" onChange={() => undefined} />);
     await user.click(screen.getByRole('combobox', { name: 'General access' }));
@@ -121,7 +121,7 @@ describe('one general access choice', () => {
     expect(await screen.findByRole('option', { name: 'View' })).toHaveAccessibleDescription('Every member of Acme can view');
   });
 
-  it('changes a followed Interact role in Share, after one confirmation, and offers the way back to the place’s rules', async () => {
+  it('changes a followed Take part role in Share, after one confirmation, and offers the way back to the place’s rules', async () => {
     const user = userEvent.setup();
     const writes: PageChange[] = [];
     function Share() {

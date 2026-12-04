@@ -246,7 +246,7 @@ async fn an_independent_helpers_verified_result_can_still_finish_the_goal() {
         .set(
             world.topic,
             "auto.summarizer",
-            json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":world.provider,"offering":common::MODEL}}}),
+            json!({"kind":"model","provider_id":world.provider,"model_name":common::MODEL}),
         )
         .await;
     sqlx::query("UPDATE settings SET updated_by=$2 WHERE node_id=$1 AND key='auto.summarizer'")
@@ -323,7 +323,7 @@ async fn an_unavailable_helper_keeps_met_unchecked_until_a_person_chooses_more_w
         .set(
             world.topic,
             "auto.summarizer",
-            json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":world.provider,"offering":" "}}}),
+            json!({"kind":"model","provider_id":world.provider,"model_name":" "}),
         )
         .await;
     let thread = world.thread("Unchecked evidence").await;

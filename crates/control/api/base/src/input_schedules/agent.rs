@@ -56,20 +56,6 @@ fn origin(row: &rows::ScheduleRow) -> ApiResult<Option<Definition>> {
     if raw.is_array() {
         return Ok(None);
     }
-    Ok(Some(definition(
-        raw,
-        row.author_id,
-        row.native_action.is_some(),
-        &row.target,
-    )?))
-}
-
-fn definition(
-    raw: &Json,
-    author: Id,
-    has_native_action: bool,
-    target: &Json,
-) -> ApiResult<Definition> {
     let origin: Definition = serde_json::from_value(raw.clone()).map_err(|_| {
         ApiError::new(
             ErrorCode::AuthInvalidToken,
@@ -77,13 +63,13 @@ fn definition(
         )
     })?;
     if origin.kind != "agent"
-        || origin.for_user != author
+        || origin.for_user != row.author_id
         || origin.schedule.agent_id.is_nil()
         || origin.schedule.source_turn_id.is_nil()
         || origin.schedule.max_runs < 1
         || origin.schedule.runs < 0
-        || has_native_action
-        || decode::<InputScheduleTarget>(target.clone())?
+        || row.native_action.is_some()
+        || target(row)?
             != (InputScheduleTarget::Thread {
                 thread_id: origin.schedule.thread_id,
             })
@@ -93,16 +79,7 @@ fn definition(
             "the native schedule changed its source or destination",
         ));
     }
-    Ok(origin)
-}
-
-pub(super) fn pending_metadata(
-    raw: &Json,
-    author: Id,
-    has_native_action: bool,
-    target: &Json,
-) -> ApiResult<AgentInputSchedule> {
-    Ok(definition(raw, author, has_native_action, target)?.schedule)
+    Ok(Some(origin))
 }
 
 pub(super) fn metadata(row: &rows::ScheduleRow) -> ApiResult<Option<AgentInputSchedule>> {

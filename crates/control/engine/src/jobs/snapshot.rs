@@ -571,14 +571,9 @@ impl Engine {
         }
         if !kind::WORKSPACE.contains(&row.kind.as_str())
             || row.plan.get("workspace_upload").is_some()
-            || row
-                .plan
-                .pointer("/active_command/kind")
-                .and_then(Json::as_str)
-                == Some("git.prepare")
         {
-            // Uploads and source clones report only their active command's counters.
-            // The controller completes the phase after the native result and cleanup.
+            // A single-file upload uses the active command's counters; only its controller
+            // finishes the phase, after the native result and filesystem cleanup.
             return crate::jobs::runner::report_progress(
                 conn,
                 machine,
@@ -771,7 +766,7 @@ impl Engine {
             .ok_or_else(|| EngineError::unreadable("no store of content is attached"))?;
         let hash = Hash::of(&bytes);
         let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
-        let _publication = store
+        store
             .put(
                 &hash,
                 Some(size),
@@ -779,7 +774,7 @@ impl Engine {
             )
             .await
             .map_err(EngineError::unreadable)?;
-        storage::register_owned_blob(conn, &hash, size, self.inner.clock.now()).await?;
+        storage::register_blob(conn, &hash, size, self.inner.clock.now()).await?;
         Ok(BlobMeta { hash, size })
     }
 }

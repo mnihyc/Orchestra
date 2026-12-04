@@ -43,9 +43,6 @@ impl Machine for MovedPreview {
 #[tokio::test]
 async fn a_preview_does_not_return_machine_bytes_when_its_entry_is_narrowed_while_fetching() {
     let mut site = Site::new().await;
-    site.world
-        .set("storage.relay_transfers", json!(false))
-        .await;
     site.disk
         .put("web/preview.txt", b"private native preview bytes");
     let machine = Arc::new(MovedPreview {

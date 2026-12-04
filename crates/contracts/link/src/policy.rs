@@ -168,8 +168,6 @@ policy_keys! {
     /// What the machine's exec node may offer a harness that runs
     /// elsewhere.
     ExecOffers = "exec.offers", Environments;
-    /// The native system and connector build whose supported directory operations the machine owner accepts.
-    ExecPlatform = "exec.platform", Machine;
     /// Whether files that arrive with a message to an agent are written
     /// into the workspace.
     EnvironmentDeliverFiles = "environment.deliver_files", Environments;
@@ -204,36 +202,6 @@ impl std::fmt::Display for PolicyKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
-}
-
-/// A listed origin permits its path and descendants, never a neighbouring host or path segment.
-#[must_use]
-pub fn upstream_matches(allowed: &str, address: &str) -> bool {
-    if allowed == ALL_KEYS {
-        return true;
-    }
-    let (Ok(allowed), Ok(address)) = (url::Url::parse(allowed), url::Url::parse(address)) else {
-        return false;
-    };
-    if !matches!(allowed.scheme(), "http" | "https")
-        || allowed.host_str().is_none()
-        || allowed.origin() != address.origin()
-        || !allowed.username().is_empty()
-        || allowed.password().is_some()
-        || !address.username().is_empty()
-        || address.password().is_some()
-        || allowed.query().is_some()
-        || allowed.fragment().is_some()
-    {
-        return false;
-    }
-    let prefix = allowed.path().trim_end_matches('/');
-    let path = address.path();
-    prefix.is_empty()
-        || path == prefix
-        || path
-            .strip_prefix(prefix)
-            .is_some_and(|tail| tail.starts_with('/'))
 }
 
 #[cfg(test)]
@@ -285,9 +253,6 @@ pub struct PolicyHarness {
     pub kind: String,
     /// Where its program is on the machine, or the daemon to attach to.
     pub path: String,
-    /// The server-recorded manager decision; absent for a local operator's selection.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub confirmation: Option<orch_agent_programs::confirmation::Confirmation>,
 }
 
 impl PolicyKey {
@@ -326,9 +291,7 @@ impl PolicyKey {
             | Self::ProviderPrograms
             | Self::ProviderUpstreams
             | Self::ProviderArrangements => &[S::Provider],
-            Self::ExecPlatform | Self::MachineRoles | Self::UpdateAuto | Self::PolicyDelegated => {
-                &[S::Machine]
-            }
+            Self::MachineRoles | Self::UpdateAuto | Self::PolicyDelegated => &[S::Machine],
         }
     }
 
@@ -397,7 +360,6 @@ impl PolicyKey {
             Self::McpImport => "Import tool servers",
             Self::McpAdd => "Add tool servers",
             Self::ExecOffers => "Tools offered to agents",
-            Self::ExecPlatform => "Directory runtime on this system",
             Self::AgentMaxSandbox => "Widest sandbox",
             Self::Ports => "Port audiences and listeners",
             Self::LifecycleHooks => "Lifecycle programs",
@@ -465,9 +427,6 @@ pub struct MachineHooks {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct MachinePorts {
-    /// Exact TCP ports that personal Machine reach may open on this machine's loopback interface.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
-    pub loopback_tcp: std::collections::BTreeSet<u16>,
     /// Which audiences can ever be admitted; templates may only narrow these.
     pub allowed: Vec<orch_api_contract::ports::PortOpeningKind>,
     /// No reachable address means publishing on the machine is unavailable.
@@ -496,38 +455,36 @@ impl MachinePorts {
                 .iter()
                 .all(|range| range.from > 0 && range.from <= range.to)
         };
-        !self.loopback_tcp.contains(&0)
-            && self.limits.as_ref().is_none_or(|limits| {
-                limits
-                    .incoming_address
-                    .as_ref()
-                    .is_none_or(|address| !address.trim().is_empty())
-                    && limits.listen.as_deref().is_none_or(listen)
-                    && limits.ranges.as_deref().is_none_or(ranges)
-            })
-            && self.publish.as_ref().is_none_or(|publish| {
-                !publish.incoming_address.trim().is_empty()
-                    && !publish.ranges.is_empty()
-                    && ranges(&publish.ranges)
-                    && listen(&publish.listen)
-                    && self.limits.as_ref().is_none_or(|limits| {
-                        limits
-                            .incoming_address
-                            .as_ref()
-                            .is_none_or(|fixed| fixed == &publish.incoming_address)
-                            && limits
-                                .listen
-                                .as_deref()
-                                .is_none_or(|fixed| fixed == "all" || fixed == publish.listen)
-                            && limits.ranges.as_ref().is_none_or(|allowed| {
-                                publish.ranges.iter().all(|range| {
-                                    allowed.iter().any(|outer| {
-                                        outer.from <= range.from && range.to <= outer.to
-                                    })
-                                })
+        self.limits.as_ref().is_none_or(|limits| {
+            limits
+                .incoming_address
+                .as_ref()
+                .is_none_or(|address| !address.trim().is_empty())
+                && limits.listen.as_deref().is_none_or(listen)
+                && limits.ranges.as_deref().is_none_or(ranges)
+        }) && self.publish.as_ref().is_none_or(|publish| {
+            !publish.incoming_address.trim().is_empty()
+                && !publish.ranges.is_empty()
+                && ranges(&publish.ranges)
+                && listen(&publish.listen)
+                && self.limits.as_ref().is_none_or(|limits| {
+                    limits
+                        .incoming_address
+                        .as_ref()
+                        .is_none_or(|fixed| fixed == &publish.incoming_address)
+                        && limits
+                            .listen
+                            .as_deref()
+                            .is_none_or(|fixed| fixed == "all" || fixed == publish.listen)
+                        && limits.ranges.as_ref().is_none_or(|allowed| {
+                            publish.ranges.iter().all(|range| {
+                                allowed
+                                    .iter()
+                                    .any(|outer| outer.from <= range.from && range.to <= outer.to)
                             })
-                    })
-            })
+                        })
+                })
+        })
     }
     /// Whether an audience is allowed, including a reachable declaration for a host listener.
     #[must_use]
@@ -626,9 +583,6 @@ pub struct LocalPolicy {
     /// See [`PolicyKey::McpAdd`].
     #[serde(rename = "mcp.add")]
     pub mcp_add: bool,
-    /// See [`PolicyKey::ExecPlatform`].
-    #[serde(rename = "exec.platform", default)]
-    pub exec_platform: orch_agent_programs::confirmation::PlatformConsent,
     /// See [`PolicyKey::ExecOffers`].
     #[serde(rename = "exec.offers")]
     pub exec_offers: Vec<String>,
@@ -692,7 +646,6 @@ impl Default for LocalPolicy {
             ports: MachinePorts::default(),
             mcp_import: true,
             mcp_add: false,
-            exec_platform: Default::default(),
             exec_offers: orch_agent_programs::Programs::builtin().every_offer(),
             environment_deliver_files: true,
             agent_max_sandbox: SandboxMode::Workspace,
@@ -935,7 +888,6 @@ impl LocalPolicy {
             PolicyKey::Ports => serde_json::json!(self.ports),
             PolicyKey::McpImport => Json::Bool(self.mcp_import),
             PolicyKey::McpAdd => Json::Bool(self.mcp_add),
-            PolicyKey::ExecPlatform => serde_json::json!(self.exec_platform),
             PolicyKey::ExecOffers => texts(&self.exec_offers),
             PolicyKey::EnvironmentDeliverFiles => Json::Bool(self.environment_deliver_files),
             PolicyKey::AgentMaxSandbox => Json::from(self.agent_max_sandbox.as_str()),
@@ -947,7 +899,14 @@ impl LocalPolicy {
                     .map(|kind| kind.as_str())
                     .collect::<Vec<_>>(),
             ),
-            PolicyKey::AgentHarnesses => serde_json::json!(self.agent_harnesses),
+            PolicyKey::AgentHarnesses => Json::from(
+                self.agent_harnesses
+                    .iter()
+                    .map(
+                        |harness| serde_json::json!({ "kind": harness.kind, "path": harness.path }),
+                    )
+                    .collect::<Vec<_>>(),
+            ),
             PolicyKey::ToolsFetch => Json::Bool(self.tools_fetch),
             PolicyKey::AgentPrograms => Json::Bool(self.agent_programs),
             PolicyKey::ProviderPrograms => Json::Bool(self.provider_programs),
@@ -1036,10 +995,6 @@ impl LocalPolicy {
             }
             PolicyKey::McpImport => self.mcp_import = flag()?,
             PolicyKey::McpAdd => self.mcp_add = flag()?,
-            PolicyKey::ExecPlatform => {
-                self.exec_platform = serde_json::from_value(value.clone())
-                    .map_err(|_| wrong("off or an approved native system and build"))?;
-            }
             PolicyKey::ExecOffers => {
                 self.exec_offers = texts("a list of executor kinds and tool sets")?
             }
@@ -1143,12 +1098,13 @@ impl LocalPolicy {
         Ok(())
     }
 
-    /// Whether the machine may forward model calls within a listed origin and path boundary.
+    /// Whether the machine may forward model calls to `base_url`: the
+    /// address has to be listed exactly.
     pub fn check_upstream(&self, base_url: &str) -> Result<(), ErrorCode> {
         if !self
             .provider_upstreams
             .iter()
-            .any(|allowed| upstream_matches(allowed, base_url))
+            .any(|allowed| allowed == ALL_KEYS || allowed == base_url)
         {
             return Err(ErrorCode::PolicyUpstreamNotAllowed);
         }
@@ -1235,7 +1191,7 @@ impl LocalPolicy {
     }
 }
 
-/// The policy for the roles this machine actually offers.
+/// The scoped policy in a machine report; older unscoped policies retain their wire shape.
 pub(crate) fn serialize_reported<S: serde::Serializer>(
     policy: &Option<LocalPolicy>,
     serializer: S,
@@ -1250,97 +1206,6 @@ pub(crate) fn serialize_reported<S: serde::Serializer>(
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn a_system_confirmation_applies_only_to_the_connector_build_and_platform_the_manager_reviewed()
-    {
-        use orch_agent_programs::confirmation::{Confirmation, PlatformBuild, PlatformConsent};
-        let reviewed = PlatformBuild {
-            os: "windows".into(),
-            arch: "x86_64".into(),
-            executable: orch_types::Hash::of(b"original"),
-        };
-        let stamped = Confirmation {
-            by: orch_types::new_id(),
-            at: "2026-10-31T00:00:00Z".parse().unwrap(),
-        };
-        let mut policy = LocalPolicy::default();
-        assert!(!policy.exec_platform.accepts(&reviewed));
-        let consent = PlatformConsent::Approved {
-            build: reviewed.clone(),
-            confirmation: Some(stamped),
-        };
-        policy
-            .set(PolicyKey::ExecPlatform, &json!(consent))
-            .unwrap();
-        let reported: LocalPolicy = serde_json::from_value(policy.reported()).unwrap();
-        assert!(reported.exec_platform.accepts(&reviewed));
-        for other in [
-            PlatformBuild {
-                executable: orch_types::Hash::of(b"replacement"),
-                ..reviewed.clone()
-            },
-            PlatformBuild {
-                os: "macos".into(),
-                ..reviewed.clone()
-            },
-            PlatformBuild {
-                arch: "aarch64".into(),
-                ..reviewed.clone()
-            },
-        ] {
-            assert!(!reported.exec_platform.accepts(&other));
-        }
-        policy
-            .set(PolicyKey::ExecPlatform, &json!(PlatformConsent::Off))
-            .unwrap();
-        assert!(!policy.exec_platform.accepts(&reviewed));
-    }
-
-    #[test]
-    fn saved_and_reported_program_choices_keep_the_actual_manager_without_attributing_local_choices()
-     {
-        let manager = orch_types::new_id();
-        let at = "2026-10-31T00:00:00.000Z".parse().unwrap();
-        let confirmation = orch_agent_programs::confirmation::Confirmation { by: manager, at };
-        let policy = LocalPolicy {
-            roles: Some(vec![crate::session::Role::Environment]),
-            agent_harnesses: vec![
-                PolicyHarness {
-                    kind: "codex".into(),
-                    path: "/confirmed/codex".into(),
-                    confirmation: Some(confirmation),
-                },
-                PolicyHarness {
-                    kind: "claude-code".into(),
-                    path: "/operator/claude".into(),
-                    confirmation: None,
-                },
-            ],
-            ..LocalPolicy::default()
-        };
-        let expected = json!([
-            {"kind":"codex","path":"/confirmed/codex","confirmation":{"by":manager,"at":at}},
-            {"kind":"claude-code","path":"/operator/claude"}
-        ]);
-        assert_eq!(
-            policy.get(PolicyKey::AgentHarnesses),
-            expected,
-            "the saved delegated value keeps the actual decision"
-        );
-        assert_eq!(
-            policy.reported()["agent.harnesses"],
-            expected,
-            "role-filtered machine facts keep the same decision"
-        );
-        let again: LocalPolicy =
-            serde_json::from_value(serde_json::to_value(&policy).unwrap()).unwrap();
-        assert_eq!(
-            again.harness("codex").unwrap().confirmation,
-            Some(confirmation)
-        );
-        assert!(again.harness("claude-code").unwrap().confirmation.is_none());
-    }
 
     #[test]
     fn environment_switches_follow_the_same_machine_ceiling_and_an_explicit_narrowing_stays_off() {
@@ -1771,56 +1636,6 @@ mod tests {
         assert_eq!(policy.check_upstream("https://api.example.com/v1"), Ok(()));
         assert_eq!(
             policy.check_upstream("https://api.example.com/v2"),
-            Err(ErrorCode::PolicyUpstreamNotAllowed)
-        );
-    }
-
-    #[test]
-    fn an_allowed_origin_includes_its_api_paths_without_allowing_a_neighbouring_origin_or_path() {
-        let mut policy = LocalPolicy {
-            provider_upstreams: vec!["https://openrouter.ai".into()],
-            ..LocalPolicy::default()
-        };
-        for url in [
-            "https://openrouter.ai/api/v1",
-            "https://openrouter.ai:443/api/v1/models",
-        ] {
-            assert_eq!(policy.check_upstream(url), Ok(()), "{url}");
-        }
-        for url in [
-            "https://openrouter.ai.example/api/v1",
-            "https://openrouter.ai:444/api/v1",
-            "http://openrouter.ai/api/v1",
-        ] {
-            assert_eq!(
-                policy.check_upstream(url),
-                Err(ErrorCode::PolicyUpstreamNotAllowed),
-                "{url}"
-            );
-        }
-        policy.provider_upstreams = vec!["https://openrouter.ai/api/v1/".into()];
-        for url in [
-            "https://openrouter.ai/api/v1",
-            "https://openrouter.ai/api/v1/models?cursor=next",
-        ] {
-            assert_eq!(policy.check_upstream(url), Ok(()), "{url}");
-        }
-        for url in [
-            "https://openrouter.ai/api/v10",
-            "https://openrouter.ai/api/v1-other",
-            "https://openrouter.ai/api/v1/../private",
-            "https://openrouter.ai/api/v1%2fprivate",
-            "https://other.example/api/v1",
-        ] {
-            assert_eq!(
-                policy.check_upstream(url),
-                Err(ErrorCode::PolicyUpstreamNotAllowed),
-                "{url}"
-            );
-        }
-        policy.provider_upstreams = vec!["https://owner:password@openrouter.ai/api/v1".into()];
-        assert_eq!(
-            policy.check_upstream("https://openrouter.ai/api/v1"),
             Err(ErrorCode::PolicyUpstreamNotAllowed)
         );
     }

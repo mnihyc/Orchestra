@@ -20,7 +20,6 @@ use orch_types::{Id, Time};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::common::{CollectionQuery, Page};
 use crate::nodes::NodeRef;
 use crate::routes::Access::{Cookie, Permission, Public, Session, User};
 use crate::users::{Density, Locale, Me, Theme};
@@ -80,73 +79,6 @@ pub struct MetaIdentityProvider {
     /// Whether this provider may create a new account under registration policy.
     #[serde(default)]
     pub auto_register: bool,
-}
-
-/// The service that makes the human check of a system, as the sign-in pages load it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum HumanCheckService {
-    /// hCaptcha.
-    Hcaptcha,
-    /// Google Cloud Fraud Defense, whose widget and notice are still called reCAPTCHA.
-    Recaptcha,
-}
-
-/// Which way reCAPTCHA is asked about a token, which decides which of its scripts the page loads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum HumanCheckVerification {
-    /// `siteverify`, with the site key and secret key of Google's console: the widget is `api.js`.
-    Siteverify,
-    /// `CreateAssessment`, with a Google Cloud project: the widget is `enterprise.js`.
-    Assessments,
-}
-
-/// How the widget of the human check shows itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum HumanCheckWidget {
-    /// A box the person ticks.
-    Checkbox,
-    /// Unseen: it asks the person only where the service doubts.
-    Invisible,
-}
-
-/// What a person does that may need a human check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum HumanCheckAct {
-    /// Signing in with a proof, every try and the second step included.
-    SignIn,
-    /// Asking for a sign-in code to be mailed.
-    EmailCode,
-    /// Registering.
-    Register,
-    /// Asking for a link to reset a password.
-    Recovery,
-    /// Asking for the confirmation link of an address again.
-    Resend,
-}
-
-/// The human check a system asks of people who have no session, for the pages that show its widget. Nothing of its
-/// secret is here, and the pages load nothing from the service unless this is present.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MetaHumanCheck {
-    /// Who makes it.
-    pub provider: HumanCheckService,
-    /// The public key of its widget.
-    pub site_key: String,
-    /// How the widget shows itself.
-    pub mode: HumanCheckWidget,
-    /// What the pages ask it for.
-    pub acts: Vec<HumanCheckAct>,
-    /// Whether the widget is loaded from the service's alternate address.
-    pub alternate_host: bool,
-    /// For reCAPTCHA, the way it is asked, which decides its script; none for the others.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verification: Option<HumanCheckVerification>,
-    /// How many seconds a page waits for the widget to give a token before it says that the service cannot be reached.
-    pub wait_secs: u32,
 }
 
 /// How serious a banner is.
@@ -236,9 +168,6 @@ pub struct InterfaceDefaults {
     pub kept_closed_tabs: i64,
     /// Milliseconds before a read shows a loading indication.
     pub progress_delay_ms: i64,
-    /// The same resolved system/default provenance; an uncaptured observation is absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub catch_up_above_items_source: Option<crate::settings::SettingSource>,
     /// Freshness in milliseconds for directory, lookup, report and status reads.
     pub read_freshness_ms: std::collections::BTreeMap<String, i64>,
     /// Recent/usual sample windows and relative/noise thresholds for measured link degradation.
@@ -260,8 +189,6 @@ pub struct Meta {
     /// Other browser origins that name this same installation.
     #[serde(default)]
     pub alternate_urls: Vec<String>,
-    /// The committed revision that primary and alternate browser origins were read from together.
-    pub public_address_revision: i64,
     /// Whether the first administrator is still to be made.
     pub needs_setup: bool,
     /// Who may register.
@@ -281,9 +208,6 @@ pub struct Meta {
     pub email_code_login: bool,
     /// The identity providers that can be signed in through.
     pub identity_providers: Vec<MetaIdentityProvider>,
-    /// The human check that the pages ask of a person who has no session; none while the system asks none.
-    #[serde(default)]
-    pub human_check: Option<MetaHumanCheck>,
     /// The languages the interface is written in.
     pub locales: Vec<Locale>,
     /// A notice to show above every page.
@@ -307,38 +231,6 @@ pub struct AuthResult {
     pub access_expires_at: Time,
     /// Who signed in.
     pub user: Me,
-}
-
-/// The renewed browser session and the addressed thread's own authorized first screen.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct AuthThreadOpening {
-    pub session: AuthResult,
-    pub opening: crate::nodes::OverviewPart<crate::threads::ThreadOpening>,
-}
-
-/// The native reads a page shows first, asked for together with its session.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct AuthSessionOpenQuery {
-    /// One native browser read, as its path and query below the API's base (for example `/me/bootstrap`); given once
-    /// for each read. Each is answered as that read itself would answer the restored session.
-    #[serde(default)]
-    pub read: Vec<String>,
-}
-
-/// A device may remember a more recent thread than the portable interface state.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MeLandingQuery {
-    pub thread: Option<Id>,
-}
-
-/// The signed-in shell and the native first screen of its remembered conversation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct MeLandingReply {
-    pub shell: MeBootstrapReply,
-    pub thread_id: Option<Id>,
-    pub thread: crate::nodes::OverviewPart<crate::threads::ThreadOpening>,
 }
 
 /// The current browser session's administrator switch and whether the person administers a place.
@@ -366,8 +258,8 @@ pub struct MeBootstrapReply {
     pub orgs: Vec<crate::nodes::Org>,
     /// This browser session's explicit administrator switch.
     pub admin_mode: AdminMode,
-    /// Their own shortcuts (what they starred), in their chosen order.
-    pub favorites: Vec<crate::personal::Shortcut>,
+    /// Their visible starred places, in their chosen order.
+    pub favorites: Vec<crate::personal::Favorite>,
     /// Their own read and following state in chats they may still read.
     pub chat_states: Vec<crate::personal::ChatState>,
     /// The person's own thread positions, exactly as the unscoped read-state read.
@@ -486,8 +378,7 @@ pub struct ApiTokenInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TokenCreated {
     /// The secret, in the first answer only; `null` when the same creation is asked again with its key,
-    /// since no secret is kept to be given twice. The canonical encoding is
-    /// opat_<lowercase hyphenated key UUID>_<43 base64url secret characters><6 Base62 CRC32 digits>.
+    /// since no secret is kept to be given twice.
     #[schemars(extend("x-storage-exact" = true))]
     pub token: Option<String>,
     /// The token as it is listed.
@@ -503,8 +394,7 @@ pub struct TokenCreateReceipt {
     pub projection: crate::common::ReceiptProjection,
     /// The credential that was made.
     pub token_id: Id,
-    /// The newly generated identity-bound 256-bit secret with its CRC32 checksum, once;
-    /// null on an idempotent replay. It uses the same canonical encoding as TokenCreated.token.
+    /// The newly generated secret, once; null on an idempotent replay.
     #[schemars(extend("x-storage-exact" = true))]
     pub token: Option<String>,
     /// When the credential was created.
@@ -1200,17 +1090,17 @@ crate::endpoints! {
     /// Makes the first system administrator, while the system still needs one.
     SetupCreate: POST "/setup", Public, none, json SetupCreateBody, json SetupCreateReply, 200,
         operation Op::protocol();
-    /// Registers a user: answers `201` with a session, or `202` when the address is to be confirmed first. Where the system asks a human check of this act, its token travels in the `X-Human-Check` header.
+    /// Registers a user: answers `201` with a session, or `202` when the address is to be confirmed first.
     AuthRegister: POST "/auth/register", Public, none, json AuthRegisterBody, json AuthRegisterReply, 201,
         responses [201 => AuthRegisterCreatedReply, 202 => AuthRegisterPendingReply],
         operation Op::protocol();
     /// Checks whether a public username or root-org slug is free, without accepting an email address.
     AuthNameAvailabilityGet: GET "/auth/name-availability", Public, query AuthNameAvailabilityGetQuery, none, json AuthNameAvailabilityGetReply, 200,
         operation Op::protocol();
-    /// Signs a person in with one proof, or two where they have a second step. Where the system asks a human check of this act, its token travels in the `X-Human-Check` header, on every call, the second step's included.
+    /// Signs a person in with one proof, or two where they have a second step.
     AuthLogin: POST "/auth/login", Public, none, json AuthLoginBody, json AuthResult, 200,
         operation Op::protocol();
-    /// Mails a sign-in code where one may be sent; answers `202` whatever the name. Where the system asks a human check of this act, its token travels in the `X-Human-Check` header.
+    /// Mails a sign-in code where one may be sent; answers `202` whatever the name.
     AuthEmailCodeSend: POST "/auth/email-code", Public, none, json AuthEmailCodeSendBody, none, 202,
         operation Op::protocol();
     /// Gives a new access token to the browser that holds the session cookie.
@@ -1219,16 +1109,10 @@ crate::endpoints! {
     /// Restores this browser's cookie session, or answers null when no cookie is present.
     AuthSessionRestore: POST "/auth/session", Cookie, none, none, json Option<AuthResult>, 200,
         operation Op::protocol();
-    /// Restores the cookie session and opens its addressed thread with the same access as the native read.
-    AuthSessionThreadOpen: POST "/auth/session/thread/{id}", Cookie, none, none, json Option<AuthThreadOpening>, 200,
-        operation Op::protocol();
-    /// Restores the cookie session and answers the page's first native reads with it, as lines of JSON: the session first (null without a cookie), then each read as it is ready, by its position in the query.
-    AuthSessionOpen: POST "/auth/session/open", Cookie, query AuthSessionOpenQuery, none, raw, 200,
-        operation Op::protocol();
     /// Ends the session of the browser and revokes it.
     AuthLogout: POST "/auth/logout", Cookie, none, none, none, 204,
         operation Op::protocol();
-    /// Mails a link to reset a password; answers `202` whatever the address. Where the system asks a human check of this act, its token travels in the `X-Human-Check` header.
+    /// Mails a link to reset a password; answers `202` whatever the address.
     AuthRecoveryStart: POST "/auth/recovery", Public, none, json AuthRecoveryStartBody, none, 202,
         operation Op::protocol();
     /// Checks that a reset link is still usable without consuming it or revealing its account.
@@ -1240,15 +1124,12 @@ crate::endpoints! {
     /// Confirms an address with the token of the link that was mailed.
     AuthEmailVerify: POST "/auth/verify-email", Public, none, json AuthEmailVerifyBody, none, 204,
         operation Op::protocol();
-    /// Mails the confirmation link again; answers `202` whatever the name. Where the system asks a human check of this act, its token travels in the `X-Human-Check` header.
+    /// Mails the confirmation link again; answers `202` whatever the name.
     AuthEmailVerifyResend: POST "/auth/verify-email/resend", Public, none, json AuthEmailVerifyResendBody, none, 202,
         operation Op::protocol();
     /// Reads the signed-in person.
     MeGet: GET "/me", User, none, none, json Me, 200,
         operation Op::single(Read, &[Identity(I::Account)], Target::CurrentAccount);
-    /// Continues a browser sign-in with the shell and its remembered thread's authorized first screen.
-    MeLandingGet: GET "/me/landing", Session, query MeLandingQuery, none, json MeLandingReply, 200,
-        operation Op::protocol();
     /// Loads the browser shell's personal data in one request; trees and chat contents stay lazy.
     MeBootstrapGet: GET "/me/bootstrap", Session, none, none, json MeBootstrapReply, 200,
         operation Op::facets(&[
@@ -1353,7 +1234,7 @@ crate::endpoints! {
         operation Op::browser_elevation();
     /// Lists the sessions of the signed-in person.
     /// Reading the account collection requires its Read scope; each returned credential also needs this operation's own Read scope. Account self alone does not reveal its credentials.
-    MeSessionList: GET "/me/sessions", User, query CollectionQuery, none, json Page<SessionInfo>, 200,
+    MeSessionList: GET "/me/sessions", User, none, none, json Vec<SessionInfo>, 200,
         operation Op::facets(&[
             Facet::required(Read, &[Identity(I::Session)], Target::CurrentAccount),
             Facet::response_content(&[Identity(I::Session)], Target::ResolvedCollection("listed_sessions")),
@@ -1369,7 +1250,7 @@ crate::endpoints! {
         operation Op::legacy_tokens(&[], &Op::single(Manage, &[Identity(I::Session)], Target::Path("id")));
     /// Lists the API tokens of the signed-in person.
     /// Reading the account collection requires its Read scope; each returned credential also needs this operation's own Read scope. Account self alone does not reveal its credentials.
-    MeTokenList: GET "/me/tokens", User, query CollectionQuery, none, json Page<ApiTokenInfo>, 200,
+    MeTokenList: GET "/me/tokens", User, none, none, json Vec<ApiTokenInfo>, 200,
         operation Op::facets(&[
             Facet::required(Read, &[Identity(I::Key)], Target::CurrentAccount),
             Facet::response_content(&[Identity(I::Key)], Target::ResolvedCollection("listed_keys")),

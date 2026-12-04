@@ -1072,168 +1072,6 @@ impl Engine {
             .await
     }
 
-    /// Build acquisition has the host tool allowance, separately from the ordinary process start budget.
-    pub(crate) async fn harness_start_timeout(
-        &self,
-        key: HarnessKey,
-    ) -> Result<std::time::Duration, EngineError> {
-        let mut conn = self.inner.db.acquire().await?;
-        let Some(machine) = orch_db::queries::resources::machine(&mut conn, key.machine).await?
-        else {
-            return Ok(self.inner.config.start_timeout);
-        };
-        if machine.placement != "connected"
-            || machine
-                .facts
-                .pointer("/build_fetch/supported")
-                .and_then(Json::as_bool)
-                != Some(true)
-            || machine
-                .facts
-                .get("policy")
-                .and_then(|policy| policy.get("agent.programs"))
-                .and_then(Json::as_bool)
-                != Some(true)
-        {
-            return Ok(self.inner.config.start_timeout);
-        }
-        let Some(agent) = resources::agent(&mut conn, key.agent).await? else {
-            return Ok(self.inner.config.start_timeout);
-        };
-        let explicit = machine
-            .facts
-            .get("policy")
-            .and_then(|policy| policy.get("agent.harnesses"))
-            .and_then(Json::as_array)
-            .is_some_and(|programs| {
-                programs.iter().any(|program| {
-                    program.get("kind").and_then(Json::as_str) == Some(agent.harness_kind.as_str())
-                })
-            });
-        let needs_binary = machine
-            .facts
-            .get("adapters")
-            .and_then(Json::as_array)
-            .and_then(|adapters| {
-                adapters.iter().find(|adapter| {
-                    adapter.get("kind").and_then(Json::as_str) == Some(agent.harness_kind.as_str())
-                })
-            })
-            .and_then(|adapter| adapter.get("needs_binary"))
-            .and_then(Json::as_bool)
-            != Some(false);
-        if explicit || !needs_binary {
-            return Ok(self.inner.config.start_timeout);
-        }
-        let seconds: u64 = orch_settings::get(
-            &mut conn,
-            orch_settings::Place::Provider(key.provider),
-            orch_settings_contract::registry::keys::AGENTS_HARNESS_FETCH_TIMEOUT_SECS,
-        )
-        .await?
-        .ok_or_else(|| EngineError::unreadable("the program download timeout is unset"))?;
-        self.inner
-            .config
-            .start_timeout
-            .checked_add(std::time::Duration::from_secs(seconds))
-            .ok_or_else(|| {
-                EngineError::unreadable(
-                    "the program download timeout exceeds the duration representation",
-                )
-            })
-    }
-
-    /// Resolve the same named, checked catalogue build used by a host, without choosing a machine or a path.
-    async fn harness_build(
-        &self,
-        key: HarnessKey,
-        agent: &AgentRow,
-    ) -> Result<Option<orch_link_contract::commands::NodeToolEnsure>, EngineError> {
-        let mut conn = self.inner.db.acquire().await?;
-        let Some(machine) = orch_db::queries::resources::machine(&mut conn, key.machine).await?
-        else {
-            return Ok(None);
-        };
-        let facts = &machine.facts;
-        let policy = facts.get("policy");
-        let installed = policy
-            .and_then(|policy| policy.get("agent.harnesses"))
-            .and_then(Json::as_array)
-            .is_some_and(|programs| {
-                programs.iter().any(|program| {
-                    program.get("kind").and_then(Json::as_str) == Some(agent.harness_kind.as_str())
-                })
-            });
-        let needs_binary = facts
-            .get("adapters")
-            .and_then(Json::as_array)
-            .and_then(|adapters| {
-                adapters.iter().find(|adapter| {
-                    adapter.get("kind").and_then(Json::as_str) == Some(agent.harness_kind.as_str())
-                })
-            })
-            .and_then(|adapter| adapter.get("needs_binary"))
-            .and_then(Json::as_bool)
-            != Some(false);
-        if machine.placement != "connected"
-            || installed
-            || !needs_binary
-            || facts
-                .pointer("/build_fetch/supported")
-                .and_then(Json::as_bool)
-                != Some(true)
-            || policy
-                .and_then(|policy| policy.get("agent.programs"))
-                .and_then(Json::as_bool)
-                != Some(true)
-        {
-            return Ok(None);
-        }
-        let Some(services) = self.host_services() else {
-            return Ok(None);
-        };
-        let request = crate::hosting::HarnessRequest {
-            kind: agent.harness_kind.clone(),
-            version: agent
-                .profile
-                .get("harness_version")
-                .and_then(Json::as_str)
-                .map(str::to_owned),
-            newest: None,
-        };
-        let versions: Option<Json> = orch_settings::get(
-            &mut conn,
-            orch_settings::Place::Provider(key.provider),
-            orch_settings_contract::registry::keys::AGENTS_HARNESS_VERSIONS,
-        )
-        .await?;
-        let requests: Vec<_> = crate::hosting::with_place_versions(
-            std::collections::BTreeSet::from([request]),
-            versions.as_ref(),
-        )
-        .into_iter()
-        .collect();
-        let builds = services
-            .requested_tools(
-                &mut conn,
-                &machine.platform_os,
-                &machine.platform_arch,
-                &requests,
-            )
-            .await
-            .map_err(EngineError::unreadable)?;
-        Ok(builds
-            .into_iter()
-            .find(|build| build.name == agent.harness_kind)
-            .map(|build| orch_link_contract::commands::NodeToolEnsure {
-                job_id: None,
-                name: build.name,
-                version: build.version,
-                url: build.url,
-                sha256: build.sha256,
-            }))
-    }
-
     /// The caller owns the harness serial lock for all process effects and database transactions.
     async fn ensure_harness_locked(
         &self,
@@ -1268,16 +1106,6 @@ impl Engine {
         let home = None;
         let (provider_kind, provider_config) =
             provider_start_options(&mut *self.inner.db.acquire().await?, key.provider).await?;
-        let mut runtime = crate::provider_runtime::harness_variables(
-            &mut *self.inner.db.acquire().await?,
-            key.provider,
-            key.agent,
-            key.machine,
-        )
-        .await?;
-        if let Some(build) = self.harness_build(key, agent).await? {
-            runtime.get_or_insert_with(Default::default).build = Some(build);
-        }
         let body = AgentStart {
             provider_id: key.provider,
             provider_kind,
@@ -1286,7 +1114,13 @@ impl Engine {
             profile: serde_json::from_value(self.profile_under_the_bound(agent).await?)?,
             home,
             provider_config,
-            runtime,
+            runtime: crate::provider_runtime::harness_variables(
+                &mut *self.inner.db.acquire().await?,
+                key.provider,
+                key.agent,
+                key.machine,
+            )
+            .await?,
         };
         let wanted = orch_types::Hash::of(&serde_json::to_vec(&body)?).to_string();
         let prior_configuration=sqlx::query_scalar::<_,Option<String>>("SELECT after_up_plan->>'configuration_hash' FROM harnesses WHERE provider_id=$1 AND agent_id=$2 AND machine_id=$3 AND start_command_id IS NULL")
@@ -1320,7 +1154,7 @@ impl Engine {
         let frozen = plan.request.is_some();
         let body = plan.request.clone().unwrap_or(body);
         let configuration = orch_types::Hash::of(&serde_json::to_vec(&body)?);
-        let mut outgoing = Outgoing::new(
+        let outgoing = Outgoing::new(
             command,
             key.machine,
             SerialKey::Harness {
@@ -1329,25 +1163,6 @@ impl Engine {
             },
             &body,
         )?;
-        if body
-            .runtime
-            .as_ref()
-            .is_some_and(|runtime| runtime.build.is_some())
-        {
-            let allowance = chrono::Duration::from_std(self.harness_start_timeout(key).await?)
-                .map_err(EngineError::unreadable)?;
-            let deadline = self
-                .inner
-                .clock
-                .now()
-                .checked_add_signed(allowance)
-                .ok_or_else(|| {
-                    EngineError::unreadable(
-                        "the program download deadline exceeds the time representation",
-                    )
-                })?;
-            outgoing.deadline = Some(orch_types::Time::new(deadline));
-        }
         let outgoing = match &plan.preparation {
             Some(preparation) => match preparation.command(self, key, outgoing).await {
                 Ok(outgoing) => outgoing,
@@ -1387,7 +1202,6 @@ impl Engine {
                     key.agent,
                     key.machine,
                     &resources::HarnessReport {
-                        home: None,
                         status: "error",
                         detail: Some(&detail),
                         version: Some(&result.harness_version),
@@ -1443,7 +1257,6 @@ impl Engine {
                     key.agent,
                     key.machine,
                     &resources::HarnessReport {
-                        home: None,
                         status: "error",
                         detail: Some(&detail),
                         version: Some(&result.harness_version),
@@ -1462,8 +1275,8 @@ impl Engine {
         );
         let now = self.inner.clock.now();
         let mut tx = self.inner.db.begin().await?;
-        let cleared=sqlx::query("UPDATE harnesses SET start_command_id=NULL,home=COALESCE(NULLIF(home,'null'::jsonb),$6),after_up_plan=jsonb_build_object('configuration_hash',$5::text) WHERE provider_id=$1 AND agent_id=$2 AND machine_id=$3 AND start_command_id=$4")
-            .bind(key.provider).bind(key.agent).bind(key.machine).bind(command).bind(frozen.then(||configuration.to_string())).bind(serde_json::to_value(&result.home)?)
+        let cleared=sqlx::query("UPDATE harnesses SET start_command_id=NULL,after_up_plan=jsonb_build_object('configuration_hash',$5::text) WHERE provider_id=$1 AND agent_id=$2 AND machine_id=$3 AND start_command_id=$4")
+            .bind(key.provider).bind(key.agent).bind(key.machine).bind(command).bind(frozen.then(||configuration.to_string()))
             .execute(&mut *tx).await.map_err(orch_db::DbError::from)?.rows_affected()>0;
         if !cleared {
             let online = resources::harness(&mut tx, key.provider, key.agent, key.machine)
@@ -1483,7 +1296,6 @@ impl Engine {
             key.agent,
             key.machine,
             &resources::HarnessReport {
-                home: None,
                 status: ONLINE,
                 detail: notice.as_deref(),
                 version: Some(&result.harness_version),
@@ -1565,14 +1377,12 @@ impl Engine {
         } else {
             status.detail.as_deref()
         };
-        let home = status.home.as_ref().map(serde_json::to_value).transpose()?;
         let before = resources::set_harness_status(
             &mut *unit.conn,
             provider,
             agent,
             machine,
             &resources::HarnessReport {
-                home: home.as_ref(),
                 status: effective,
                 detail,
                 version: status.harness_version.as_deref(),
@@ -1810,7 +1620,6 @@ impl Engine {
                 agent,
                 machine,
                 &resources::HarnessReport {
-                    home: None,
                     status: OFFLINE,
                     detail: None,
                     version: None,
@@ -1823,7 +1632,7 @@ impl Engine {
             lock(&self.inner.sessions).restarted(key);
             let command = orch_types::new_id();
             let started = tokio::time::timeout(
-                self.harness_start_timeout(key).await?,
+                self.inner.config.start_timeout,
                 self.ensure_harness(key, &profile, command),
             )
             .await;
@@ -1907,7 +1716,6 @@ impl Engine {
                     agent,
                     row.machine_id,
                     &resources::HarnessReport {
-                        home: None,
                         status: OFFLINE,
                         detail: None,
                         version: None,
@@ -2005,7 +1813,7 @@ impl Engine {
         let startup = preparation.cloned().map(preparation::Preparation::new);
         let command = orch_types::new_id();
         let started = tokio::time::timeout(
-            self.harness_start_timeout(key).await?,
+            self.inner.config.start_timeout,
             self.ensure_harness_with_preparation(key, &profile, command, startup.as_ref()),
         )
         .await;
@@ -2375,118 +2183,5 @@ mod tests {
             assert!(sessions.mcp_changed(segment, external));
             assert!(sessions.orch_tools_changed(segment, own));
         }
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, reason = "fixture assertions")]
-mod acquisition_tests {
-    use super::*;
-    use crate::hosting::{Enrollment, EnrollmentAsk, HostServices, HostingError, ToolBuild};
-    use crate::test_common::World;
-    use orch_db::Conn;
-    use serde_json::json;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct Catalogue(AtomicUsize);
-    #[async_trait::async_trait]
-    impl HostServices for Catalogue {
-        async fn enrollment(
-            &self,
-            _conn: &mut Conn,
-            _ask: &EnrollmentAsk,
-        ) -> Result<Enrollment, HostingError> {
-            Err(HostingError::Failed(
-                "this catalogue makes no runtime".into(),
-            ))
-        }
-        async fn tools(
-            &self,
-            _conn: &mut Conn,
-            os: &str,
-            arch: &str,
-            harnesses: &[String],
-        ) -> Result<Vec<ToolBuild>, HostingError> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            assert_eq!((os, arch), ("linux", "x86_64"));
-            assert_eq!(harnesses, ["fake"]);
-            Ok(vec![ToolBuild {
-                name: "fake".into(),
-                version: "1.0.0".into(),
-                url: "https://artifacts.example/fake".into(),
-                sha256: "11".repeat(32),
-            }])
-        }
-    }
-
-    #[tokio::test]
-    async fn a_connected_harness_gets_its_pinned_catalogue_artifact_without_replacing_an_explicit_local_program()
-     {
-        let world = World::observed().await;
-        let engine = world.engine();
-        let catalogue = Arc::new(Catalogue(AtomicUsize::new(0)));
-        engine.attach_host_services(catalogue.clone());
-        let key = HarnessKey {
-            provider: world.provider,
-            agent: world.agent,
-            machine: world.machine_id,
-        };
-        let mut conn = world.pool.acquire().await.unwrap();
-        sqlx::query("UPDATE machines SET placement='connected',platform_os='linux',platform_arch='x86_64',facts=$2 WHERE id=$1")
-            .bind(world.machine_id).bind(json!({"adapters":[{"kind":"fake","needs_binary":true}],"build_fetch":{"supported":true,"reason":null},
-                "policy":{"agent.harnesses":[],"agent.programs":true,"tools.fetch":true}}))
-            .execute(&mut *conn).await.unwrap();
-        let mut agent = resources::agent(&mut conn, world.agent)
-            .await
-            .unwrap()
-            .unwrap();
-        agent.profile["harness_version"] = json!("1.0.0");
-        sqlx::query("UPDATE agents SET machine_id=$2 WHERE id=$1")
-            .bind(world.agent)
-            .bind(world.machine_id)
-            .execute(&mut *conn)
-            .await
-            .unwrap();
-        sqlx::query("DELETE FROM harnesses WHERE agent_id=$1 AND machine_id=$2")
-            .bind(world.agent)
-            .bind(world.machine_id)
-            .execute(&mut *conn)
-            .await
-            .unwrap();
-        drop(conn);
-        engine
-            .discover_descriptors_after_facts(world.machine_id, true)
-            .await
-            .unwrap();
-        assert_eq!(
-            catalogue.0.load(Ordering::SeqCst),
-            0,
-            "a passive machine report does not acquire a missing program"
-        );
-        let selected = engine.harness_build(key, &agent).await.unwrap().unwrap();
-        assert_eq!(selected.name, "fake");
-        assert_eq!(selected.version, "1.0.0");
-        assert_eq!(selected.sha256, "11".repeat(32));
-        assert!(selected.job_id.is_none());
-        assert!(
-            engine.harness_start_timeout(key).await.unwrap() > engine.inner.config.start_timeout
-        );
-        let mut conn = world.pool.acquire().await.unwrap();
-        sqlx::query(
-            "UPDATE machines SET facts=jsonb_set(facts,'{policy,agent.harnesses}',$2) WHERE id=$1",
-        )
-        .bind(world.machine_id)
-        .bind(json!([{"kind":"fake","path":"/owner/installed/fake"}]))
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-        drop(conn);
-        assert!(engine.harness_build(key, &agent).await.unwrap().is_none());
-        assert_eq!(
-            engine.harness_start_timeout(key).await.unwrap(),
-            engine.inner.config.start_timeout
-        );
-        assert_eq!(catalogue.0.load(Ordering::SeqCst), 1);
     }
 }

@@ -33,8 +33,6 @@ import { Route as ResourcesMcpIdPage } from '@/routes/resources/mcp/$id/index';
 import { Route as ResourcesMcpPage } from '@/routes/resources/mcp/index';
 import { Route as ResourcesMountsIdPage } from '@/routes/resources/mounts/$id/index';
 import { Route as ResourcesMountsPage } from '@/routes/resources/mounts/index';
-import { Route as ResourcesPoolsIdPage } from '@/routes/resources/pools/$id/index';
-import { Route as ResourcesPoolsPage } from '@/routes/resources/pools/index';
 import { Route as ResourcesProvidersIdPage } from '@/routes/resources/providers/$id/index';
 import { Route as ResourcesSkillsIdPage } from '@/routes/resources/skills/$id/index';
 import { Route as ResourcesSkillsPage } from '@/routes/resources/skills/index';
@@ -99,8 +97,6 @@ const pages = {
   '/resources/mcp/': [ResourcesMcpPage, 'routes/resources/mcp/index.tsx'],
   '/resources/mounts/$id/': [ResourcesMountsIdPage, 'routes/resources/mounts/$id/index.tsx'],
   '/resources/mounts/': [ResourcesMountsPage, 'routes/resources/mounts/index.tsx'],
-  '/resources/pools/$id/': [ResourcesPoolsIdPage, 'routes/resources/pools/$id/index.tsx'],
-  '/resources/pools/': [ResourcesPoolsPage, 'routes/resources/pools/index.tsx'],
   '/resources/providers/$id/': [ResourcesProvidersIdPage, 'routes/resources/providers/$id/index.tsx'],
   '/resources/skills/$id/': [ResourcesSkillsIdPage, 'routes/resources/skills/$id/index.tsx'],
   '/resources/skills/': [ResourcesSkillsPage, 'routes/resources/skills/index.tsx'],

@@ -36,7 +36,6 @@ fn vendor_read(s: &Scene, supported: bool, verified: bool) -> Arc<AtomicUsize> {
     };
     s.rig.machine.handler.on(CommandKind::AgentStart, move |_| {
         Ok(CommandResult::AgentStart(AgentStartResult {
-            home: None,
             reused: false,
             harness_version: "1.0.0".into(),
             descriptor: serde_json::from_value(descriptor.clone()).unwrap(),
@@ -115,7 +114,7 @@ async fn rejected(s: &Scene) -> (Id, Id, Id) {
 
 async fn trial_read_key(s: &Scene, person: Id) -> String {
     use orch_access_contract::key_scope::KeyScope;
-    use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+    use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
     use orch_db::queries::identity;
 
     let scope: KeyScope = serde_json::from_value(json!({"rules":[{
@@ -124,12 +123,11 @@ async fn trial_read_key(s: &Scene, person: Id) -> String {
     }]}))
     .unwrap();
     assert!(scope.validate().is_empty());
-    let id = orch_types::new_id();
-    let token = new_api_token(id);
+    let token = new_token(API_TOKEN_PREFIX);
     identity::create_api_token_scoped(
         &mut s.rig.db.acquire().await.unwrap(),
         &identity::NewApiToken {
-            id,
+            id: orch_types::new_id(),
             user_id: person,
             name: "Trial facts only",
             token_hash: &token_hash(&token),

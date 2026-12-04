@@ -16,10 +16,10 @@ use orch_api_contract::{
     operation_sources::Declaration,
     routes::{Endpoint, Route},
     workspace::{
-        EnvironmentArchiveEntryGet, EnvironmentArchiveList, EnvironmentFileContentGet,
-        EnvironmentFileContentPut, EnvironmentFileDelete, EnvironmentFileFetch,
-        EnvironmentFileList, EnvironmentFilePreviewGet, EnvironmentFileRename,
-        EnvironmentFileSearch, EnvironmentFileStat, EnvironmentGitDiffGet, EnvironmentGitStatusGet,
+        EnvironmentArchiveEntryGet, EnvironmentArchiveList, EnvironmentFileContentPut,
+        EnvironmentFileDelete, EnvironmentFileFetch, EnvironmentFileList,
+        EnvironmentFilePreviewGet, EnvironmentFileRename, EnvironmentFileSearch,
+        EnvironmentFileStat, EnvironmentGitDiffGet, EnvironmentGitStatusGet,
         EnvironmentUploadWrite,
     },
     workspace_sources::{self as declarations, FileSource as Role},
@@ -60,9 +60,6 @@ fn operands(kind: &str, body: &Json) -> Result<Option<(Id, FsAccess, bool)>, Eng
     Ok(match command {
         Command::FsList(body) => Some((body.environment_id, body.access, false)),
         Command::FsStat(body) => Some((body.environment_id, body.access, false)),
-        Command::FsRelaySend(body) => Some((body.environment_id, body.access, false)),
-        Command::FsRelayDescribe(body) => Some((body.environment_id, body.access, false)),
-        Command::FsRelayArchiveRead(body) => Some((body.environment_id, body.access, false)),
         Command::FsFetch(body) => Some((body.environment_id, body.access, false)),
         Command::FsArchiveList(body) => Some((body.environment_id, body.access, false)),
         Command::FsArchiveRead(body) => Some((body.environment_id, body.access, false)),
@@ -246,16 +243,15 @@ macro_rules! operations {
 operations! {
     List: EnvironmentFileList = FILE_LIST, "fs.list";
     Stat: EnvironmentFileStat = FILE_STAT, "fs.stat";
-    Content: EnvironmentFileContentGet = FILE_CONTENT, "fs.stat" | "fs.relay.describe" | "fs.relay.send";
-    Preview: EnvironmentFilePreviewGet = FILE_PREVIEW, "fs.stat" | "fs.fetch" | "fs.relay.describe" | "fs.relay.send";
-    Fetch: EnvironmentFileFetch = FILE_FETCH, "fs.stat" | "fs.fetch" | "fs.relay.describe" | "fs.relay.send";
+    Preview: EnvironmentFilePreviewGet = FILE_PREVIEW, "fs.stat" | "fs.fetch";
+    Fetch: EnvironmentFileFetch = FILE_FETCH, "fs.stat" | "fs.fetch";
     Write: EnvironmentFileContentPut = FILE_WRITE, "fs.write";
     Upload: EnvironmentUploadWrite = FILE_UPLOAD, "fs.write";
     Rename: EnvironmentFileRename = FILE_RENAME, "fs.rename";
     Delete: EnvironmentFileDelete = FILE_DELETE, "fs.remove";
     Search: EnvironmentFileSearch = FILE_SEARCH, "fs.search";
     Archive: EnvironmentArchiveList = FILE_ARCHIVE, "fs.archive.list";
-    ArchiveRead: EnvironmentArchiveEntryGet = FILE_ARCHIVE_READ, "fs.archive.read" | "fs.relay.archive-read";
+    ArchiveRead: EnvironmentArchiveEntryGet = FILE_ARCHIVE_READ, "fs.archive.read";
     GitStatusRead: EnvironmentGitStatusGet = FILE_GIT_STATUS, "git.status";
     GitDiffRead: EnvironmentGitDiffGet = FILE_GIT_DIFF, "git.diff";
 }
@@ -289,9 +285,6 @@ impl FileCommand {
             kind,
             "fs.list"
                 | "fs.stat"
-                | "fs.relay.send"
-                | "fs.relay.describe"
-                | "fs.relay.archive-read"
                 | "fs.fetch"
                 | "fs.archive.list"
                 | "fs.archive.read"
@@ -362,9 +355,6 @@ impl FileCommand {
         match self.kind.as_str() {
             "fs.list" => "fs.list",
             "fs.stat" => "fs.stat",
-            "fs.relay.send" => "fs.relay.send",
-            "fs.relay.describe" => "fs.relay.describe",
-            "fs.relay.archive-read" => "fs.relay.archive-read",
             "fs.fetch" => "fs.fetch",
             "fs.archive.list" => "fs.archive.list",
             "fs.archive.read" => "fs.archive.read",

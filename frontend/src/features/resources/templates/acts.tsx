@@ -26,7 +26,7 @@ import { holds } from '@/lib/permissions';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { adminSpec } from '@/ui/AdminAct';
 import { toast } from '@/ui/Toast';
-import { ApplicationTip } from '@/features/storage/Impact';
+import { ApplicationPreview, useApplicationImpact } from '@/features/storage/Impact';
 
 export interface Asked {
   what: 'edit' | 'rename' | 'disable' | 'delete';
@@ -53,6 +53,7 @@ export function useTemplateActs(options: { onTab?: (template: Template, tab: Tem
   const detail = useQuery({ ...templateQuery(requested?.template.id ?? ''), staleTime: (query) => currentResourceDetail(query.state.data, requested?.template) === undefined ? 0 : Infinity, enabled: requested !== null });
   const fullDetail = useCurrentResourceDetail(detail, requested?.template);
   const asked = requested === null || fullDetail === undefined ? null : { ...requested, template: fullDetail };
+  const application=useApplicationImpact({object:{kind:'template',id:asked?.template.id??''},model_id:null},asked?.what==='disable'||asked?.what==='delete');
 
   const toTab = (template: Template, tab: TemplateTab) => {
     if (options.onTab !== undefined) options.onTab(template, tab);
@@ -172,10 +173,11 @@ export function useTemplateActs(options: { onTab?: (template: Template, tab: Tem
         confirmLabel={t('templates.danger.disableConfirm', { name: asked?.template.name ?? '' })}
         danger
         pending={switchOff.isPending}
+        disabled={!application.ready}
         error={switchOff.error ?? undefined}
         onConfirm={() => asked !== null && switchOff.mutate(asked.template)}
       >
-        <span className="flex min-w-0 flex-col gap-2"><span>{t('templates.danger.disableBody', { count: asked?.template.units ?? 0 })}</span>{asked && <ApplicationTip target={{object:{kind:'template',id:asked.template.id},model_id:null}} kind="disable" />}</span>
+        <span className="flex min-w-0 flex-col gap-2"><span>{t('templates.danger.disableBody', { count: asked?.template.units ?? 0 })}</span><ApplicationPreview read={application.read} kind="disable"/></span>
       </ConfirmDialog>
       <ConfirmDialog
         open={asked?.what === 'delete'}
@@ -189,12 +191,13 @@ export function useTemplateActs(options: { onTab?: (template: Template, tab: Tem
         confirmLabel={t('templates.danger.deleteConfirm', { name: asked?.template.name ?? '' })}
         danger
         pending={remove.isPending}
+        disabled={!application.ready}
         error={remove.error ?? undefined}
         onConfirm={() => asked !== null && remove.mutate(asked.template)}
       >
         <span className="flex flex-col gap-2">
           <span>{t('templates.danger.deleteBody')}</span>
-          {asked && <ApplicationTip target={{object:{kind:'template',id:asked.template.id},model_id:null}} kind="delete" />}
+          <ApplicationPreview read={application.read} kind="delete"/>
           {inUse && <span>{t('templates.danger.inUse')}</span>}
         </span>
       </ConfirmDialog>

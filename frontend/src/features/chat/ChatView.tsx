@@ -6,7 +6,6 @@
  * or, in its place, the bar of a selection being made, or the sentence that says why the reader may not
  * write here. The chat is followed only while it is on screen.
  */
-import { PathLink } from '@/shell/TrailLink';
 import { ChatSummaries } from '@/features/summaries/ChatSummaries';
 import { messageReferenceText } from '@/features/chat/messageReference';
 import { Lock, MessageSquareOff, Search } from 'lucide-react';
@@ -21,15 +20,13 @@ import { useStore } from 'zustand';
 
 import { fetchMessages } from '@/api/chats';
 import { client } from '@/api/client';
-import { attachToChat } from '@/lib/uploads';
-import { useUploads } from '@/lib/useUploads';
 import { setReadPosition } from '@/api/people';
 import { ChatPeople } from '@/features/people/ChatPeople';
 import { discard, pin, read, remove, toggleReaction } from '@/features/chat/acts';
 import { Bell } from '@/features/chat/Bell';
 import { ChatContext, type ChatContextValue, type MessageActions, usePeople } from '@/features/chat/context';
-import { Composer, type ComposerProps } from '@/features/chat/Composer';
-import { type Draft, type Quote, partsOfDraft, useDraft } from '@/features/chat/draft';
+import { Composer } from '@/features/chat/Composer';
+import { type Quote, partsOfDraft, useDraft } from '@/features/chat/draft';
 import type { NamedMention } from '@/features/people/pending';
 import { GroupHeading } from '@/features/chat/GroupHeading';
 import { GroupMenu } from '@/features/chat/GroupMenu';
@@ -94,12 +91,11 @@ function usePageVisible(): boolean {
   return visible;
 }
 
-export function ChatView(props: ChatViewProps) {
-  const { chatId, shown = true } = props;
-  const reader = useStore(client.session, (session) => session.readerVersion);
+export function ChatView({ chatId, shown = true, message = null, actions, scope, heading = 'name', onReady }: ChatViewProps) {
   const { t } = useTranslation();
   useChatFeed(chatId, shown);
   const entry = useChatEntry(chatId);
+  const state = useChatState(chatId, entry.chat?.my ?? null);
 
   // The server ended the subscription: the reader may no longer read it, or it is gone. What was on screen is not left standing.
   if (entry.closed !== null) {
@@ -113,26 +109,18 @@ export function ChatView(props: ChatViewProps) {
       />
     );
   }
-  if (entry.chat === null && entry.error !== null) {
-    return <ErrorState compact className="h-full" error={entry.error} title={t('chat.couldNotLoad')} onRetry={() => reloadChat(chatId)} />;
+  if (entry.chat === null) {
+    if (entry.error !== null) {
+      return <ErrorState compact className="h-full" error={entry.error} title={t('chat.couldNotLoad')} onRetry={() => reloadChat(chatId)} />;
+    }
+    return <SkeletonRows rows={6} className="p-4" />;
   }
-  // A feed reload temporarily drops the server's rows. Keep this reader's local file
-  // until the chat returns, the view closes, or the replacement denies sending.
-  return <ChatWithDraft key={JSON.stringify([reader, chatId, entry.chat?.can.send === false])} {...props} chat={entry.chat} />;
-}
-
-function ChatWithDraft({ chat, chatId, shown = true, message = null, actions, scope, heading = 'name', onReady }: ChatViewProps & { chat: Chat | null }) {
-  const state = useChatState(chatId, chat?.my ?? null);
-  const draft = useDraft(chatId, chat?.can.send === true, shown);
-  const uploads = useUploads(chatId, (blob, signal) => attachToChat(chatId, blob, signal), draft.addAttachment);
-  if (chat === null) return <SkeletonRows rows={6} className="p-4" />;
   // The position the reader had read to when they opened the chat is kept for as long as it stays open:
   // the line of the new messages must not vanish as they read.
   return (
     <OpenChat
-      chat={chat}
-      draft={draft}
-      uploads={uploads}
+      key={chatId}
+      chat={entry.chat}
       shown={shown}
       message={message}
       actions={actions}
@@ -146,8 +134,6 @@ function ChatWithDraft({ chat, chatId, shown = true, message = null, actions, sc
 
 function OpenChat({
   chat,
-  draft,
-  uploads,
   shown,
   message,
   actions,
@@ -157,8 +143,6 @@ function OpenChat({
   onReady,
 }: {
   chat: Chat;
-  draft: Draft;
-  uploads: ComposerProps['uploads'];
   shown: boolean;
   message: string | null;
   actions: ReactNode;
@@ -178,6 +162,7 @@ function OpenChat({
   const [readTo] = useState(opened);
   const [summaryRange] = useState(() => ({ after: Math.max(0, Math.min(opened ?? 0, chat.last_message_seq)), through: chat.last_message_seq }));
   const selection = useSelection(entry.order);
+  const draft = useDraft(chat.id, chat.can.send, shown);
   const addQuotes = draft.addQuotes;
   const appendMention = draft.appendMention;
   const input = useRef<HTMLTextAreaElement>(null);
@@ -386,7 +371,7 @@ function OpenChat({
 
         <ChatPeople chat={chat} me={me} />
         {markedUnread && <p role="status" className="border-b border-border bg-accent-subtle px-3 py-1 text-xs text-text-muted">{t('people.markedUnread')}</p>}
-        {askedThread !== null && <p role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1 text-xs text-text-muted"><span>{t('people.asked', { agent: askedThread.agent, thread: askedThread.name })}</span><PathLink href={`/thread/${askedThread.id}`} className="text-accent-text underline">{t('people.openThread')}</PathLink></p>}
+        {askedThread !== null && <p role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1 text-xs text-text-muted"><span>{t('people.asked', { agent: askedThread.agent, thread: askedThread.name })}</span><a href={`/thread/${askedThread.id}`} className="text-accent-text underline">{t('people.openThread')}</a></p>}
         <MessageList
           entry={entry}
           onRestore={partsOfDraft(draft).length > 0 ? undefined : (sent) => { draft.restore?.(sent.parts,sent.replyTo,sent.mentionNames ?? []); discard(chat.id,sent.clientId); requestAnimationFrame(() => input.current?.focus()); }}
@@ -432,7 +417,7 @@ function OpenChat({
             }
           />
         ) : chat.can.send ? (
-          <Composer chat={chat} draft={draft} uploads={uploads} replyingTo={replyingTo} inputRef={input} placeholder={placeholder} onEditLast={() => mine && acts.edit(mine)} onAsk={(thread, agent, source) => {
+          <Composer chat={chat} draft={draft} replyingTo={replyingTo} inputRef={input} placeholder={placeholder} onEditLast={() => mine && acts.edit(mine)} onAsk={(thread, agent, source) => {
             setAskDestination({ key:`thread:${thread.id}`, kind:'thread', threadId:thread.id, label:thread.name ?? t('people.privateThread'), detail:agent });
             setForwarding(forwardSource(chat, [source]));
           }} />

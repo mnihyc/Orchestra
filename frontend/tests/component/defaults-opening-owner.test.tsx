@@ -12,7 +12,7 @@ import { ProjectSettings, ScopeEditor } from '@/features/settings/ScopeSettings'
 import { makeGroup, makeTab, setTabTarget, type Tab } from '@/features/workbench/layout';
 import { FocusedContentMetadata } from '@/features/workbench/PageView';
 import { useWorkbench } from '@/features/workbench/store';
-import { ViewInstanceProvider } from '@/features/workbench/instance';
+import { ViewInstanceContext } from '@/features/workbench/instance';
 import { clearViewOpenings, forgetViewOpening, openingForView, showViewOpening, ViewOpening } from '@/features/workbench/viewOpening';
 import { i18n } from '@/i18n';
 import type { NodeChatOpening, NodeDefaultsOpening, Provider, ResolvedSetting, SettingDef } from '@/generated/api-types';
@@ -46,8 +46,8 @@ function Editor({ id }: { id: string }) {
 function draw({ contentShown = true, chatShown = true }: { contentShown?: boolean; chatShown?: boolean } = {}) {
   return show(<QueryClientProvider client={cache}>
     <FocusedContentMetadata />
-    <ViewOpening view={content.id} route={openingForView(content.id)}><ViewInstanceProvider value={{ id: content.id, root: { current: null }, target: null, headingOwner: content.id, content: true, focusedContent: true }}><Editor id={metadata.node.id} /></ViewInstanceProvider></ViewOpening>
-    <ViewOpening view={chat.id} route={openingForView(chat.id)}><ViewInstanceProvider value={{ id: chat.id, root: { current: null }, target: null, headingOwner: content.id, content: false, focusedContent: false }}><ChatPanel tab={chat} area="main" /></ViewInstanceProvider></ViewOpening>
+    <ViewOpening view={content.id} route={openingForView(content.id)}><ViewInstanceContext.Provider value={{ id: content.id, root: { current: null }, target: null, headingOwner: content.id, content: true, focusedContent: true }}><Editor id={metadata.node.id} /></ViewInstanceContext.Provider></ViewOpening>
+    <ViewOpening view={chat.id} route={openingForView(chat.id)}><ViewInstanceContext.Provider value={{ id: chat.id, root: { current: null }, target: null, headingOwner: content.id, content: false, focusedContent: false }}><ChatPanel tab={chat} area="main" /></ViewInstanceContext.Provider></ViewOpening>
     {contentShown && <Slot tab={content} />}{chatShown && <Slot tab={chat} />}
   </QueryClientProvider>);
 }
