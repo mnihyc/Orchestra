@@ -408,9 +408,7 @@ pub async fn givers_for(
     policy: &ResourcePolicy,
 ) -> Result<Givers, AskError> {
     let (graph, site, resource) = locate(conn, object).await?;
-    if permissions
-        .iter()
-        .any(|permission| permission.has_provider_options())
+    if permissions.contains(&Permission::ProviderUse)
         && resource
             .as_ref()
             .is_some_and(|resource| policy.keeps_to_its_owner(resource))
@@ -434,10 +432,8 @@ pub async fn givers_for(
     }
     let givers = entitled_givers(conn, &frame, &site, permissions, requester.user()).await?;
     let mut entitled = Vec::new();
-    'givers: for giver in givers {
-        if permissions
-            .iter()
-            .any(|permission| permission.has_provider_options())
+    for giver in givers {
+        if permissions.contains(&Permission::ProviderUse)
             && let Some(resource) = &resource
         {
             // As above: a giver is asked as they would decide.
@@ -458,6 +454,10 @@ pub async fn givers_for(
                 entitled.push(giver);
                 continue;
             }
+            let Ok(Ok(grant)) = crate::usable::access(&candidate, resource, &site, None, false)
+            else {
+                continue;
+            };
             // A giver gives what one single entry of theirs allows, and the entry a request writes
             // names the models, services and efforts that were asked for, and no type and no
             // place: the givers are those who could write that entry, as the approval holds them.
@@ -469,23 +469,12 @@ pub async fn givers_for(
                 arrangements: None,
                 r#where: None,
             };
-            for permission in permissions
+            let fits = grant
+                .each
                 .iter()
-                .copied()
-                .filter(|permission| permission.has_provider_options())
-            {
-                let Ok(Ok(grant)) =
-                    crate::usable::access_for(&candidate, resource, &site, None, false, permission)
-                else {
-                    continue 'givers;
-                };
-                if !grant
-                    .each
-                    .iter()
-                    .any(|allowance| writes.within(&allowance.provider))
-                {
-                    continue 'givers;
-                }
+                .any(|allowance| writes.within(&allowance.provider));
+            if !fits {
+                continue;
             }
         }
         entitled.push(giver);
@@ -565,12 +554,7 @@ pub async fn plan(
             ));
         }
     }
-    if ask.options.is_some()
-        && !ask
-            .permissions
-            .iter()
-            .any(|permission| permission.has_provider_options())
-    {
+    if ask.options.is_some() && !ask.permissions.contains(&Permission::ProviderUse) {
         return Err(invalid(
             "options",
             "models and efforts are asked for with the use of a provider",
@@ -625,10 +609,7 @@ pub async fn plan(
             });
         }
     }
-    if ask
-        .permissions
-        .iter()
-        .any(|permission| permission.has_provider_options())
+    if ask.permissions.contains(&Permission::ProviderUse)
         && resource
             .as_ref()
             .is_some_and(|resource| policy.keeps_to_its_owner(resource))
@@ -985,11 +966,7 @@ pub async fn grant(
             chosen.clone()
         }
     };
-    if giving.options.is_some()
-        && !permissions
-            .iter()
-            .any(|permission| permission.has_provider_options())
-    {
+    if giving.options.is_some() && !permissions.contains(&Permission::ProviderUse) {
         return Err(unfit("options", "are for the use of a provider"));
     }
     if let Some(end) = giving.expires_at
@@ -1000,7 +977,7 @@ pub async fn grant(
     let holder = asked.whom.holder(requester);
     let mut rows: Vec<RowChange> = Vec::with_capacity(permissions.len());
     for permission in &permissions {
-        let options = if permission.has_provider_options() {
+        let options = if *permission == Permission::ProviderUse {
             Some(options_given(asked, giving.options.as_ref())?)
         } else {
             None

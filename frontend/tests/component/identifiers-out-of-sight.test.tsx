@@ -67,7 +67,7 @@ it('keeps equally named hosts separate and keeps a host group folded after its n
 });
 
 it('tells kept layers of an environment apart as the latest and the earlier, not by a number', () => {
-  const layer = (generation: number, bytes: number): HostKeptLayers => ({ environment: { id: 'e', name: 'Research' } as HostKeptLayers['environment'], environment_id: 'e', generation, bytes, latest: generation === 7 });
+  const layer = (generation: number, bytes: number): HostKeptLayers => ({ environment: { id: 'e', name: 'Research' } as HostKeptLayers['environment'], environment_id: 'e', generation, bytes });
   const view = show(<KeptLayers host={{ ...detailHost, kept_layers: [layer(2, 100), layer(7, 300), layer(3, 200)] }} />);
   expect(screen.getAllByText(i18n.t('keptLayers.latest'))).toHaveLength(1);
   expect(screen.getAllByText(i18n.t('keptLayers.earlier'))).toHaveLength(2);

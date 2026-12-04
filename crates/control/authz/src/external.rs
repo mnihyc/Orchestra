@@ -260,11 +260,7 @@ pub async fn may_name(
 }
 
 /// The same ordinary outside-naming condition on an already prepared giver frame.
-pub(crate) fn may_name_outside<S: crate::holders::FrameSubject>(
-    frame: &Frame<'_, S>,
-    site: &Site,
-    policy: Policy,
-) -> bool {
+pub(crate) fn may_name_outside(frame: &Frame<'_>, site: &Site, policy: Policy) -> bool {
     !frame.principal().suspension().applies(&site.orgs)
         && (!frame.ways(site, Permission::AccessExternal).is_empty()
             || (policy.owners_name_outsiders && frame.owns(site)))

@@ -91,25 +91,6 @@ for (const language of ['en','zh-CN'] as const) describe('QS-029 in ' + language
     await userEvent.click(screen.getByRole('button',{name:t('resources.act.nextModels')}));
     expect(onTab).toHaveBeenCalledWith('models');
   });
-  it('takes a lapsed subscription to sign-in and a renewed subscription with no model to Models', async () => {
-    const words = i18n.cloneInstance({ lng: language });
-    const onTab = vi.fn();
-    const provider = planProvider({ kind: 'subscription', status: 'needs_setup', models: [], status_detail: null });
-    provider.facts.credential = { method: null, yields: 'token', issued_at: null, expires_at: '2001-01-01T00:00:00Z' };
-    const notice = (row: Provider, currentTab: 'overview' | 'key' = 'overview') => <I18nextProvider i18n={words}><ProviderSetupNotice provider={row} manage onTab={onTab} currentTab={currentTab} /></I18nextProvider>;
-    const view = show(notice(provider));
-    expect(screen.getByText(t('providers.phrase.signInLapsed'))).toBeVisible();
-    expect(screen.queryByText(t('providers.phrase.needsModel'))).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: t('resources.act.signInAgain') }));
-    expect(onTab).toHaveBeenLastCalledWith('key');
-    view.rerender(notice(provider, 'key'));
-    expect(screen.getByText(t('providers.phrase.signInLapsed'))).toBeVisible();
-    expect(screen.queryByRole('button', { name: t('resources.act.signInAgain') })).not.toBeInTheDocument();
-    view.rerender(notice({ ...provider, facts: { ...provider.facts, credential: { ...provider.facts.credential, expires_at: null } } }));
-    expect(screen.getByText(t('providers.phrase.needsModel'))).toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: t('resources.act.nextModels') }));
-    expect(onTab).toHaveBeenLastCalledWith('models');
-  });
   it('keeps the setup reason visible to an observer without offering a manager act', () => {
     const words=i18n.cloneInstance({lng:language});
     const provider=planProvider({kind:'api',status:'needs_setup',upstreams:[endpoint]});

@@ -217,10 +217,11 @@ impl Forwarder {
         request: UpstreamRequest,
         command: Option<Id>,
     ) -> Result<OwnReply, UpstreamError> {
-        let policy = call.provider.upstream_policy();
-        let upstream = self.upstream.with_policy(policy);
         let Some(command_id) = command else {
-            let (status, headers, body) = upstream.fetch(request, policy.whole_limit()).await?;
+            let (status, headers, body) = self
+                .upstream
+                .fetch(request, crate::upstream::MAX_WHOLE_REPLY_BYTES)
+                .await?;
             return Ok(OwnReply {
                 status,
                 headers,
@@ -234,7 +235,7 @@ impl Forwarder {
             .protocols
             .get(call.protocol)
             .ok_or_else(|| UpstreamError::Http("generation interface unavailable".into()))?;
-        let response = upstream.send(request).await?;
+        let response = self.upstream.send(request).await?;
         let streamed = response
             .headers
             .get(hyper::header::CONTENT_TYPE)
@@ -267,17 +268,13 @@ impl Forwarder {
                 .streamed = Some(streamed);
         }
         if !response.status.is_success() || !streamed {
-            let wire = Limited::new(body, policy.whole_limit())
+            let wire = Limited::new(body, crate::upstream::MAX_WHOLE_REPLY_BYTES)
                 .collect()
                 .await
-                .map_err(|error| {
-                    if error.is::<http_body_util::LengthLimitError>() {
-                        UpstreamError::TooLarge {
-                            bytes: policy.whole_limit(),
-                        }
-                    } else {
-                        UpstreamError::Http("the generation response was cut".into())
-                    }
+                .map_err(|_| {
+                    UpstreamError::Http(
+                        "the generation response exceeded its bounded body or was cut".into(),
+                    )
                 })?
                 .to_bytes();
             observer.observe(&wire);
@@ -317,15 +314,10 @@ impl Forwarder {
         let mut received = 0usize;
         let mut offset = 0i64;
         let mut first_output = None;
-        while let Some(frame) = crate::upstream::within(
-            std::time::Duration::from_secs(policy.idle_secs),
-            body.frame(),
-        )
-        .await
-        .ok_or(UpstreamError::TimedOut {
-            rule: "silence",
-            seconds: policy.idle_secs,
-        })? {
+        while let Some(frame) = tokio::time::timeout(IDLE_TIMEOUT, body.frame())
+            .await
+            .map_err(|_| UpstreamError::TimedOut("continue generation"))?
+        {
             let frame =
                 frame.map_err(|_| UpstreamError::Http("the generation stream was cut".into()))?;
             let Ok(bytes) = frame.into_data() else {
@@ -333,13 +325,9 @@ impl Forwarder {
             };
             received = received
                 .checked_add(bytes.len())
-                .ok_or(UpstreamError::TooLarge {
-                    bytes: policy.whole_limit(),
-                })?;
-            if received > policy.whole_limit() {
-                return Err(UpstreamError::TooLarge {
-                    bytes: policy.whole_limit(),
-                });
+                .ok_or_else(|| UpstreamError::Http("generation response too large".into()))?;
+            if received > crate::upstream::MAX_WHOLE_REPLY_BYTES {
+                return Err(UpstreamError::Http("generation response too large".into()));
             }
             observer.observe(&bytes);
             if let Some(progress) = &call.progress {

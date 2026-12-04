@@ -21,8 +21,6 @@ export interface TreeBranch {
   cursor: string | null;
   ancestors?: ReadonlySet<string>;
   pending?: boolean;
-  /** The pending read is of a page not shown yet (More); a re-read of shown pages keeps them as they are, quietly. */
-  next?: boolean;
   error?: unknown;
 }
 
@@ -83,11 +81,6 @@ function mergeNode(current:TreeNode|undefined,incoming:TreeNode,contextBehindDir
 
 /** The writers. Only the live connection calls them. */
 export const treeWriter = {
-  /** Path and root readers share this identity from their first request until eviction. */
-  begin(orgId: string): void {
-    update(orgId, (tree) => tree.opening === undefined ? { ...tree, opening: {} } : tree);
-  },
-
   /** Replace one open level. Descendants belong to their own explicit branch readers. */
   branch(orgId: string, parent: string, rows: readonly TreeNode[], seq: number, minimal: readonly HiddenItem[] = [], ancestors: readonly TreeNode[] = [], cursor: string | null = null,ordering:readonly HierarchyOrdering[]=[]): void {
     update(orgId, (tree) => {
@@ -138,10 +131,10 @@ export const treeWriter = {
   },
 
   /** Pending and failed parts keep their own line, while previously read rows remain visible. */
-  branchState(orgId:string,parent:string,pending:boolean,error:unknown,next=false):void {
+  branchState(orgId:string,parent:string,pending:boolean,error:unknown):void {
     update(orgId,(tree)=>{
       const branches=new Map(tree.branches),held=branches.get(parent) ?? {rows:new Set<string>(),hidden:new Set<string>(),cursor:null};
-      branches.set(parent,{...held,pending,next,error});
+      branches.set(parent,{...held,pending,error});
       return {...tree,branches,...(parent===orgId?{error}: {})};
     });
   },
@@ -299,14 +292,6 @@ export function pathTo(tree: OrgTree, nodeId: string): TreeNode[] {
     at = at.parent_id === null ? undefined : tree.nodes.get(at.parent_id);
   }
   return path;
-}
-
-/** A reader of the owning org stays put when a node in its tree changes. */
-export function useNodeOrg(nodeId: string | null | undefined): string | null {
-  return useTreeStore(({ byOrg }) => {
-    if (nodeId !== null && nodeId !== undefined) for (const [orgId, tree] of byOrg) if (tree.nodes.has(nodeId)) return orgId;
-    return null;
-  });
 }
 
 /** The path to a node, and the root org whose tree holds it. */

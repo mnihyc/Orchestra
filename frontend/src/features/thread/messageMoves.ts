@@ -4,13 +4,13 @@
  * the last one said at or before the top; once its row has scrolled above the view it is the sticky prompt. Previous and next
  * go to the one before or after the top of the view (or, until the list has said where a move went, before or after that).
  */
-import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { fetchMessageNeighbors } from '@/api/threads';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { type PersonMessage, messageAt, messageBeside, personMessages } from '@/features/thread/messages';
 import { bindKey } from '@/shell/keys';
-import { threadRowFrame, threadViewOf, useThreadPart } from '@/realtime/stores/thread';
+import { threadViewOf, useThreadPart } from '@/realtime/stores/thread';
 
 export interface MessageNav {
   messages: readonly PersonMessage[];
@@ -30,8 +30,6 @@ export interface MessageNav {
   retry: () => void;
 }
 
-export const MessageNavigation = createContext<MessageNav | null>(null);
-
 interface NeighborDemand {
   controller: AbortController;
   scope: AbortController | null;
@@ -44,7 +42,7 @@ interface NeighborDemand {
 
 export function useMessageNav(threadId: string, where: { top: string | null; visible: ReadonlySet<string> }, reveal: (id: string) => void): MessageNav {
   const read = useThreadReadRef(threadId);
-  const items = useThreadPart(threadId, (view) => threadRowFrame(view).items);
+  const items = useThreadPart(threadId, (view) => view.items);
   const order = useThreadPart(threadId, (view) => view.order);
   const hasOlder = useThreadPart(threadId, (view) => view.hasOlder);
   const hasNewer = useThreadPart(threadId, (view) => view.hasNewer);

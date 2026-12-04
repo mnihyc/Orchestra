@@ -71,8 +71,6 @@ export function optionFields(schema: unknown, root: Json | null = isRecord(schem
       } else if (items !== null && Array.isArray(items.enum) && items.enum.every((value) => typeof value === 'string')) {
         fields.push({ key, kind: 'choices', choices: items.enum.map((value: string) => ({ value, hint: '', leaves: false })) });
       } else fields.push({ key, kind: 'strings' });
-    } else if (types.includes('object')) {
-      fields.push({ key, kind: 'limits', fields: optionFields(member, root) });
     } else if (Array.isArray(member.anyOf)) {
       const inner = member.anyOf.map((entry) => follow(root, entry)).find((entry) => entry !== null && typesOf(entry).includes('object'));
       if (inner !== undefined && inner !== null) fields.push({ key, kind: 'limits', fields: optionFields(inner, root) });
@@ -121,7 +119,7 @@ export function readOptions(fields: readonly OptionField[], values: Json): Json 
 }
 
 /** What an entry carries now, as the text each field is typed in. */
-export function valuesOf(fields: readonly OptionField[], options: unknown): Json {
+function valuesOf(fields: readonly OptionField[], options: unknown): Json {
   const given = isRecord(options) ? options : {};
   const out: Json = {};
   for (const field of fields) {
@@ -137,7 +135,7 @@ export function valuesOf(fields: readonly OptionField[], options: unknown): Json
 }
 
 export const optionLabel = (t: TFunction, key: string): string => {
-  const known = ['reach', 'provider', 'host', 'template', 'purposes', 'models', 'services', 'efforts', 'arrangements', 'max_environments', 'storages', 'resources_max', 'sources', 'templates', 'capabilities', 'where', 'cpu_millis', 'memory_mb', 'memory_swap_mb', 'blkio_weight', 'pids', 'disk_gb'];
+  const known = ['reach', 'purposes', 'models', 'services', 'efforts', 'arrangements', 'max_environments', 'storages', 'resources_max', 'sources', 'templates', 'capabilities', 'where', 'cpu_millis', 'memory_mb', 'memory_swap_mb', 'blkio_weight', 'pids', 'disk_gb'];
   return known.includes(key) ? t(`access.options.${key}`, { defaultValue: key }) : key.replaceAll('_', ' ').replaceAll('.', ' ');
 };
 const optionChoice=(t:TFunction,value:string)=>offeredChoice(t,'arrangement',value)??offeredChoice(t,'effort',value);
@@ -159,20 +157,20 @@ export function ProviderPurposeField({ schema, value, onChange }: { schema: unkn
 
 export const providerUsePurposeName = (t: TFunction, value: string): string | undefined => value === 'ask' ? t('access.options.purposeNames.ask') : value === 'work' ? t('access.options.purposeNames.work') : undefined;
 
-export function OptionFields({ fields, values, onChange, ports = false }: { ports?: boolean; fields: readonly OptionField[]; values: Json; onChange: (next: Json) => void }) {
+function Fields({ fields, values, onChange }: { fields: readonly OptionField[]; values: Json; onChange: (next: Json) => void }) {
   const { t } = useTranslation();
   return (
     <>
       {fields.map((field) => {
         const name = optionLabel(t, field.key);
         if (field.kind === 'choice') return <Select key={field.key} label={name} value={typeof values[field.key] === 'string' ? values[field.key] as string : field.defaultValue}
-          options={field.choices.map((value) => ({ value, name: field.key === 'reach' ? (ports ? t(value === 'machine' ? 'ports.namedLoopback' : 'ports.environmentListeners') : t(`fileReach.${value}`)) : optionChoice(t, value)?.name ?? value }))}
+          options={field.choices.map((value) => ({ value, name: field.key === 'reach' ? t(`fileReach.${value}`) : optionChoice(t, value)?.name ?? value }))}
           onValueChange={(value) => onChange({ ...values, [field.key]: value })} />;
         if (field.kind === 'limits') {
           return (
             <fieldset key={field.key} className="flex flex-col gap-3 rounded-lg border border-border p-3">
               <legend className="px-1 text-sm font-medium text-text">{name}</legend>
-              <OptionFields fields={field.fields} values={isRecord(values[field.key]) ? values[field.key] as Json : {}} onChange={(inner) => onChange({ ...values, [field.key]: inner })} />
+              <Fields fields={field.fields} values={isRecord(values[field.key]) ? values[field.key] as Json : {}} onChange={(inner) => onChange({ ...values, [field.key]: inner })} />
             </fieldset>
           );
         }
@@ -282,10 +280,10 @@ export function EntryOptions({ open, onClose, def, row, entryId, holder, changes
       }
     >
       <div className="flex flex-col gap-4 py-2">
-        {def.name !== 'ports.view' && fields.some((field) => field.key === 'reach') && fileReach !== null && fileReach !== undefined &&
+        {fields.some((field) => field.key === 'reach') && fileReach !== null && fileReach !== undefined &&
           <span className="text-sm text-text-muted">{t('fileReach.bound', { reach: t(`fileReach.${fileReach.machine_bound}`) })}</span>}
         <DateField type="datetime-local" label={t('access.cell.until')} value={until} onValueChange={setUntil} hint={t('access.options.untilHint')} />
-        <OptionFields fields={fields} values={values} onChange={setValues} ports={def.name === 'ports.view'} />
+        <Fields fields={fields} values={values} onChange={setValues} />
         {changes.error !== null && changes.error !== undefined && <ErrorAlert error={changes.error} />}
       </div>
     </Dialog>

@@ -294,9 +294,7 @@ impl PreparedFork {
                     host: Some(host), ..
                 } = &self.target.landing
             {
-                new.host_id = Some(Some(orch_provider_contract::pools::Target::host(
-                    host.host.id,
-                )));
+                new.host_id = Some(Some(host.host.id));
             }
         }
         Ok(())
@@ -983,11 +981,6 @@ async fn choose_host(
 ) -> Result<(Option<Box<crate::places::HostPlace>>, Promised), PlanError> {
     use crate::places::{self, Ask, IDLE_MINUTES_DEFAULT};
     use orch_db::queries::resources::hosting as host_rows;
-    if let Some(Some(target)) = &new.host_id {
-        target
-            .validate(orch_provider_contract::pools::Kind::Host)
-            .map_err(|reason| PlanError::invalid("environment.new.host_id", reason))?;
-    }
     if let Some(config) = &new.config {
         crate::environments::check_initial_program_consent(config).map_err(|reason| {
             PlanError::invalid("environment.new.config.exec.version_overrides", reason)
@@ -1046,52 +1039,33 @@ async fn choose_host(
             Json::String(template_id.to_string()),
         );
     }
-    if let Some(host) = &new.host_id {
-        own.insert(keys::ENV_HOST_ID.to_owned(), serde_json::to_value(host)?);
+    if let Some(Some(host)) = new.host_id {
+        own.insert(keys::ENV_HOST_ID.to_owned(), Json::String(host.to_string()));
     }
     let own = Json::Object(own);
     let wanted = places::wanted(conn, home, template, &own).await?;
-    let host_target: Option<orch_provider_contract::pools::Target> = match &new.host_id {
-        Some(host) => host.clone(),
-        None => places::resolved_for_new(conn, home, &own, keys::ENV_HOST_ID)
+    let named: Option<Id> = match new.host_id {
+        Some(Some(host)) => Some(host),
+        _ => places::resolved_for_new(conn, home, &own, keys::ENV_HOST_ID)
             .await?
-            .filter(|value| !value.is_null())
-            .map(serde_json::from_value)
-            .transpose()?,
+            .and_then(|value| serde_json::from_value(value).ok()),
     };
-    let named = host_target
-        .as_ref()
-        .and_then(orch_provider_contract::pools::Target::single_host);
     let minutes_idle = places::resolved_for_new(conn, home, &own, keys::ENV_RECYCLE_IDLE_MINUTES)
         .await?
         .and_then(|value| value.as_i64())
         .unwrap_or(IDLE_MINUTES_DEFAULT);
-    let ask = Ask {
-        home,
-        wanted: &wanted,
-        current: None,
-        minutes_idle,
-        now,
-    };
-    let listed = if let Some(target) = &host_target {
-        crate::resource_choice::host::select(
-            conn,
-            principal,
-            &crate::resource_choice::host::Request {
-                ask: &ask,
-                target,
-                config: &own,
-                bound: None,
-                creation: None,
-            },
-        )
-        .await?
-        .into_iter()
-        .map(|placement| placement.place)
-        .collect()
-    } else {
-        places::host_places(conn, principal, &ask).await?
-    };
+    let listed = places::host_places(
+        conn,
+        principal,
+        &Ask {
+            home,
+            wanted: &wanted,
+            current: None,
+            minutes_idle,
+            now,
+        },
+    )
+    .await?;
     match places::choose(&listed, named) {
         Ok(place) => {
             if crate::jobs::environment_move::preparation::is_active() {
@@ -1517,7 +1491,6 @@ fn isolation_view(
     );
     let offered = descriptor.capabilities.orch_tools == OrchToolsSupport::Mcp;
     Ok(Isolation {
-        translation: isolation.translation,
         kind: convert(&isolation.kind)?,
         harness_runs_in: if isolation.harness_with_provider {
             HarnessPlace::Provider
@@ -1601,35 +1574,6 @@ impl Engine {
         self.assemble_prepared_fork(conn, &prepared).await
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the original native fork planner operands and the accepted recovery selection stay separate"
-    )]
-    pub(crate) async fn draft_pooled_in(
-        &self,
-        conn: &mut Conn,
-        caller: &Caller,
-        thread_id: Id,
-        request: &ForkRequest,
-        reach: Reach,
-        pool: &crate::resource_choice::ProviderSelection,
-    ) -> Result<Draft, PlanError> {
-        let prepared = prepare_with_pool_access(
-            conn,
-            self.inner.clock.as_ref(),
-            self.inner.access.as_ref(),
-            caller,
-            thread_id,
-            request,
-            reach,
-            None,
-            None,
-            Some(pool),
-        )
-        .await?;
-        self.assemble_prepared_fork(conn, &prepared).await
-    }
-
     /// Selects the native source, target binding and ordinary prerequisites without supplier IO.
     #[allow(
         clippy::too_many_arguments,
@@ -1679,49 +1623,8 @@ pub async fn prepare_with_access(
     own_batch: Option<Id>,
     captured_agent_access: Option<binding::BirthAgentAccess>,
 ) -> Result<PreparedFork, PlanError> {
-    prepare_with_pool_access(
-        conn,
-        clock,
-        access,
-        caller,
-        thread_id,
-        request,
-        reach,
-        own_batch,
-        captured_agent_access,
-        None,
-    )
-    .await
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "the shared native selector retains its original operands and an explicit factual pool selection"
-)]
-pub(crate) async fn prepare_with_pool_access(
-    conn: &mut Conn,
-    clock: &dyn orch_types::Clock,
-    access: &dyn crate::access::ResourceAccess,
-    caller: &Caller,
-    thread_id: Id,
-    request: &ForkRequest,
-    reach: Reach,
-    own_batch: Option<Id>,
-    captured_agent_access: Option<binding::BirthAgentAccess>,
-    pool: Option<&crate::resource_choice::ProviderSelection>,
-) -> Result<PreparedFork, PlanError> {
     let now = clock.now();
     let person = caller.user();
-    if let Some(pool) = pool
-        && (pool.caller() != caller
-            || pool.purpose() != orch_access_contract::permissions::UsagePurpose::Turn)
-    {
-        return Err(PlanError::invalid(
-            "to",
-            "the pool selection belongs to another native request",
-        ));
-    }
     let principal = Principal::load(&mut *conn, caller.clone(), Time::new(now)).await?;
     let thread = threads::thread(&mut *conn, thread_id)
         .await?
@@ -1751,7 +1654,6 @@ pub(crate) async fn prepare_with_pool_access(
                 reach,
                 own_batch,
                 agent_access: captured_agent_access,
-                pool,
             },
         )
         .await;
@@ -1891,13 +1793,6 @@ pub(crate) async fn prepare_with_pool_access(
     } else {
         target_topic
     };
-    let approval_place = if replace { thread_id } else { target_topic };
-    let target_settings = crate::resolved::load(&mut *conn, approval_place).await?;
-    let binding_settings = if destination == thread_id {
-        &source.settings
-    } else {
-        &target_settings
-    };
     if let Some(why) =
         crate::provider_policy::forbidden(&mut *conn, destination, provider.id).await?
     {
@@ -1915,12 +1810,20 @@ pub(crate) async fn prepare_with_pool_access(
             "no model is chosen for the thread, and the request names none",
         ),
         Some(name) => {
-            if let Err(why) = crate::models::check_allowed(
+            if crate::models::check_allowed(
                 model_row.as_ref(),
-                binding_settings.models_allowed.as_deref(),
+                source.settings.models_allowed.as_deref(),
                 name,
-            ) {
-                blockers.add(code::MODEL_NOT_ALLOWED, why.describe(name));
+            )
+            .is_err()
+            {
+                blockers.add(
+                    code::MODEL_NOT_ALLOWED,
+                    format!(
+                        "the model {name} is not allowed on the provider {}",
+                        provider.name
+                    ),
+                );
             }
         }
     }
@@ -2077,9 +1980,9 @@ pub(crate) async fn prepare_with_pool_access(
     // ---- the profile, the access to it, and the arrangement
     let mut entry: Option<Vec<AgentArrangement>> = None;
     let provider_changes = provider.id != source.provider.id;
-    if pool.is_none() && replace && !provider_changes && matches!(landing, Landing::Same) {
+    if replace && !provider_changes && matches!(landing, Landing::Same) {
         // nothing is asked about a provider that stays where it is
-    } else if pool.is_none() && replace && !provider_changes {
+    } else if replace && !provider_changes {
         // A placement under the provider the thread has: whoever places it does not become the one who
         // runs it, the thread goes on being carried by its first owner's use. So the question is whether
         // the first owner may use the provider, with the model and effort the thread has, where it would
@@ -2091,7 +1994,6 @@ pub(crate) async fn prepare_with_pool_access(
             .provider_use(
                 &mut *conn,
                 &ProviderUse {
-                    pool: None,
                     purpose: orch_access_contract::permissions::UsagePurpose::Turn,
                     person: carrier,
                     node: thread_id,
@@ -2119,17 +2021,7 @@ pub(crate) async fn prepare_with_pool_access(
             Answer::Refused(_) => entry = Some(crate::access::staying_types()),
         }
     } else if reach == Reach::Seen {
-        if let Some(pool) = pool
-            && !pool.matches_request(provider.id, model.as_deref())
-        {
-            return Err(PlanError::invalid(
-                "to",
-                "the actual destination differs from the accepted pool member",
-            ));
-        }
-        if !(caller.permits(Permission::ProviderUse)
-            || pool.is_some() && caller.permits(Permission::PoolUse))
-        {
+        if !caller.permits(Permission::ProviderUse) {
             blockers.add(
                 code::ACCESS,
                 "this credential does not include provider.use for the requested new binding",
@@ -2140,7 +2032,6 @@ pub(crate) async fn prepare_with_pool_access(
             .provider_use(
                 &mut *conn,
                 &ProviderUse {
-                    pool,
                     purpose: orch_access_contract::permissions::UsagePurpose::Turn,
                     person,
                     node,
@@ -2180,16 +2071,18 @@ pub(crate) async fn prepare_with_pool_access(
     let (agent, descriptor) = choose_agent(
         &mut *conn,
         Some(&source),
-        destination,
+        source.thread.node_id,
         request,
         &provider,
         Some(&judged_in),
         made_for_it.as_ref(),
         entry.clone(),
-        binding_settings,
+        &source.settings,
         &mut blockers,
     )
     .await?;
+    let approval_place = if replace { thread_id } else { target_topic };
+    let target_settings = crate::resolved::load(&mut *conn, approval_place).await?;
     let approval_mode =
         match binding::offered_approval_mode(&descriptor, target_settings.approval_mode) {
             Ok(mode) => mode,
@@ -2248,7 +2141,7 @@ pub(crate) async fn prepare_with_pool_access(
         offers: made_for_it
             .as_ref()
             .map_or(offers.offers, |promised| promised.offers.clone()),
-        settings: binding_settings,
+        settings: &source.settings,
         entry,
         colocated: made_for_it.map_or(offers.colocated, |promised| promised.colocated),
         runtime: binding::runtime_facts(conn, &agent, &provider, &judged_in).await?,
@@ -2797,7 +2690,6 @@ impl Engine {
             off.iter()
                 .any(|feature| feature == "import_native")
                 .then(|| orch_api_contract::admin::RunningHarnessBuild {
-                    check_machine_id: None,
                     kind: limited.kind.clone(),
                     harness: Some(crate::programs::shipped_name(
                         &limited.kind,
@@ -2805,7 +2697,6 @@ impl Engine {
                     )),
                     version: limited.harness.version.clone(),
                     build: None,
-                    installed: None,
                 });
         let decide = |declined: &[AgentMethod]| {
             if turns == 0 && counts.items_total() == 0 {

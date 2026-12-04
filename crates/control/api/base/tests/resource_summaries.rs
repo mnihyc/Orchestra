@@ -7,8 +7,6 @@
 #[path = "resource_summaries/batch.rs"]
 mod batch;
 mod desk;
-#[path = "resource_summaries/native.rs"]
-mod native;
 #[path = "resource_summaries/permission_rules.rs"]
 mod permission_rules;
 mod places;
@@ -22,7 +20,7 @@ use orch_api_contract::{
         SummaryTarget,
     },
 };
-use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
 use orch_api_core::testing::{Boundaries, follow};
 use orch_db::queries::{
     access,
@@ -39,12 +37,11 @@ use std::sync::{
 async fn key(desk: &Desk, target: Id) -> String {
     let scope:orch_access_contract::key_scope::KeyScope=serde_json::from_value(json!({"rules":[{"target":{"kind":"topic","id":target,"reach":"self"},"resources":["topic"],"allow":[{"operation":"SummaryGet","actions":["read"]}]}]})).unwrap();
     assert!(scope.validate().is_empty());
-    let issued_key_id = new_id();
-    let secret = new_api_token(issued_key_id);
+    let secret = new_token(API_TOKEN_PREFIX);
     identity::create_api_token_scoped(
         &mut *desk.world.conn().await,
         &NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: desk.ada.id(),
             name: "Summary paragraph",
             token_hash: &token_hash(&secret),
@@ -286,7 +283,7 @@ async fn a_plain_reader_with_model_use_can_refresh_without_configuring_automatio
     )
     .await;
     sqlx::query("UPDATE resource_summaries SET producer=$2 WHERE id=$1")
-        .bind(prior).bind(json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":scene.on.provider,"offering":"recorded-model-a"}},"model_display":"Recorded model A"}))
+        .bind(prior).bind(json!({"kind":"model","provider_id":scene.on.provider,"model_name":"recorded-model-a","model_display":"Recorded model A"}))
         .execute(scene.rig.db.pool()).await.unwrap();
     let before_act = app
         .call(SummaryGet, &[&"document", &doc.base.id])
@@ -342,11 +339,11 @@ async fn a_plain_reader_with_model_use_can_refresh_without_configuring_automatio
     assert_eq!(accepted.requested_by, Some(scene.cai.id()));
     assert_eq!(accepted.paying_user, Some(scene.cai.id()));
     assert_eq!(
-        accepted.accepted_source["selection"]["backend"]["offering"]["provider"],
+        accepted.accepted_source["model"]["provider_id"],
         json!(scene.on.provider)
     );
     assert_eq!(
-        accepted.accepted_source["selection"]["backend"]["offering"]["offering"],
+        accepted.accepted_source["model"]["model"],
         json!(rig::MODEL)
     );
     let configured: i64 =
@@ -845,42 +842,6 @@ async fn a_document_id_does_not_masquerade_as_a_thread_and_ranges_stay_native() 
     assert!(receipt.get("text").is_none() && receipt.get("producer").is_none());
 }
 
-async fn document_summary_key(
-    scene: &rig::Scene,
-    document: Id,
-    operation: &str,
-    actions: &[&str],
-) -> (Id, String) {
-    let scope: orch_access_contract::key_scope::KeyScope = serde_json::from_value(json!({
-        "rules": [{
-            "target": {"kind": "document", "id": document, "reach": "self"},
-            "resources": ["document"],
-            "allow": [{"operation": operation, "actions": actions}]
-        }]
-    }))
-    .unwrap();
-    assert!(scope.validate().is_empty());
-    let token = new_id();
-    let secret = new_api_token(token);
-    identity::create_api_token_scoped(
-        &mut *scene.rig.world.conn().await,
-        &NewApiToken {
-            id: token,
-            user_id: scene.ada.id(),
-            name: "One document summary act",
-            token_hash: &token_hash(&secret),
-            scopes: &[],
-            node_id: None,
-            at: scene.rig.world.now(),
-            expires_at: Some(scene.rig.world.now() + chrono::Duration::minutes(5)),
-        },
-        Some(&serde_json::to_value(scope).unwrap()),
-    )
-    .await
-    .unwrap();
-    (token, secret)
-}
-
 #[tokio::test]
 async fn a_real_document_scoped_refresh_retains_its_original_http_token_and_closes_on_revocation() {
     use orch_api_contract::{
@@ -906,27 +867,34 @@ async fn a_real_document_scoped_refresh_retains_its_original_http_token_and_clos
         .unwrap();
     sqlx::query("UPDATE providers SET kind='api',harness_kind=NULL,agent_id=NULL,protocols=ARRAY['openai-responses'],upstreams=$2,key_machine_id=$3,status='ready' WHERE id=$1")
         .bind(scene.on.provider).bind(json!([{"protocol":"openai-responses","base_url":"https://fixture.example.invalid/v1","options":{"auth":"none"}}])).bind(scene.rig.machine_id).execute(scene.rig.db.pool()).await.unwrap();
-    let (token, secret) = document_summary_key(
-        &scene,
-        document.base.id,
-        "SummaryRefresh",
-        &["read", "write"],
+    let scope:orch_access_contract::key_scope::KeyScope=serde_json::from_value(json!({"rules":[{"target":{"kind":"document","id":document.base.id,"reach":"self"},"resources":["document"],"allow":[{"operation":"SummaryRefresh","actions":["read","write"]}]}]})).unwrap();
+    assert!(scope.validate().is_empty());
+    let secret = new_token(API_TOKEN_PREFIX);
+    let token = new_id();
+    identity::create_api_token_scoped(
+        &mut *scene.rig.world.conn().await,
+        &NewApiToken {
+            id: token,
+            user_id: scene.ada.id(),
+            name: "One document summary act",
+            token_hash: &token_hash(&secret),
+            scopes: &[],
+            node_id: None,
+            at: scene.rig.world.now(),
+            expires_at: Some(scene.rig.world.now() + chrono::Duration::minutes(5)),
+        },
+        Some(&serde_json::to_value(scope).unwrap()),
     )
-    .await;
+    .await
+    .unwrap();
     let receipt = app
         .call(SummaryRefresh, &[&"document", &document.base.id])
         .token(&secret)
         .body(&SummaryRefreshBody {
             client_id: new_id(),
             model: Some(SummaryModelChoice {
-                backend: orch_provider_contract::capabilities::BackendRef {
-                    route: "summarizer-model.complete".into(),
-                    offering: Some(orch_provider_contract::capabilities::OfferingRef {
-                        provider: scene.on.provider,
-                        offering: rig::MODEL.into(),
-                    }),
-                    ..Default::default()
-                },
+                provider_id: scene.on.provider,
+                model: rig::MODEL.into(),
                 params: None,
             }),
             range: None,
@@ -1011,14 +979,8 @@ async fn a_failed_refresh_says_what_stopped_it_and_that_the_previous_paragraph_i
         .body(&SummaryRefreshBody {
             client_id: new_id(),
             model: Some(SummaryModelChoice {
-                backend: orch_provider_contract::capabilities::BackendRef {
-                    route: "summarizer-model.complete".into(),
-                    offering: Some(orch_provider_contract::capabilities::OfferingRef {
-                        provider: scene.on.provider,
-                        offering: rig::MODEL.into(),
-                    }),
-                    ..Default::default()
-                },
+                provider_id: scene.on.provider,
+                model: rig::MODEL.into(),
                 params: None,
             }),
             range: None,
@@ -1386,14 +1348,8 @@ async fn a_refresh_of_a_source_with_nothing_in_it_is_answered_at_once_and_makes_
         .body(&SummaryRefreshBody {
             client_id: new_id(),
             model: Some(SummaryModelChoice {
-                backend: orch_provider_contract::capabilities::BackendRef {
-                    route: "summarizer-model.complete".into(),
-                    offering: Some(orch_provider_contract::capabilities::OfferingRef {
-                        provider: scene.on.provider,
-                        offering: rig::MODEL.into(),
-                    }),
-                    ..Default::default()
-                },
+                provider_id: scene.on.provider,
+                model: rig::MODEL.into(),
                 params: None,
             }),
             range: None,
@@ -1546,14 +1502,8 @@ async fn nothing_unread_needs_no_model_but_an_explicit_nonempty_range_still_gets
         .body(&SummaryRefreshBody {
             client_id: new_id(),
             model: Some(SummaryModelChoice {
-                backend: orch_provider_contract::capabilities::BackendRef {
-                    route: "summarizer-model.complete".into(),
-                    offering: Some(orch_provider_contract::capabilities::OfferingRef {
-                        provider,
-                        offering: rig::MODEL.into(),
-                    }),
-                    ..Default::default()
-                },
+                provider_id: provider,
+                model: rig::MODEL.into(),
                 params: None,
             }),
             range: Some(range),
@@ -1588,97 +1538,4 @@ async fn nothing_unread_needs_no_model_but_an_explicit_nonempty_range_still_gets
     );
     assert_eq!(request.accepted_source["range"], json!(range));
     assert_eq!(scene.rig.commands.issued_of("provider.complete"), 1);
-}
-
-#[tokio::test]
-async fn a_place_openings_summary_check_answers_alike_by_what_it_was_made_from_and_by_making_it_again()
- {
-    use orch_api_contract::chats::{NodeChatOpeningGet, NodeChatOpeningGetQuery};
-    use orch_api_contract::nodes::NodeKind;
-    const PARAGRAPH: &str = "A paragraph made from the topic and one of its documents.";
-    // What changes between the topic opening's read and its check, and whether its summary is then given.
-    for (change, given) in [
-        ("nothing", true),
-        ("the document it was made from", false),
-        ("the topic itself", false),
-    ] {
-        let desk = Desk::new().await;
-        let reader = desk.member("opening-summary-reader", "viewer").await;
-        let doc = desk
-            .make(&desk.ada, "A contributing document")
-            .await
-            .base
-            .id;
-        let topic = SummaryTarget::Topic { id: desk.topic };
-        cache(
-            &desk,
-            topic,
-            None,
-            PARAGRAPH,
-            json!([topic, SummaryTarget::Document { id: doc }]),
-        )
-        .await;
-        let log = Boundaries::with_summary_comparison();
-        let (pool, topic_id) = (desk.world.db.pool.clone(), desk.topic);
-        let moved = when_the_read_is_checked_again(
-            &log,
-            "NodeChatOpeningGet",
-            "publication.snapshot",
-            move || {
-                let pool = pool.clone();
-                async move {
-                    let mut conn = pool.acquire().await.unwrap();
-                    let (page, permission) = match change {
-                        "the document it was made from" => {
-                            (access::PageKey::new("document", doc, "live"), "doc.view")
-                        }
-                        "the topic itself" => {
-                            (access::PageKey::new("node", topic_id, "live"), "topic.view")
-                        }
-                        _ => return,
-                    };
-                    access::testing::set_row(&mut conn, &page, "any", permission, false, false)
-                        .await
-                        .unwrap();
-                }
-            },
-        );
-        let reply = follow(log.clone(), async {
-            desk.world
-                .app
-                .call(NodeChatOpeningGet, &[&desk.topic])
-                .token(&reader.token)
-                .query(&NodeChatOpeningGetQuery {
-                    scope: Some(NodeKind::Topic),
-                    limit: Some(10),
-                    ..Default::default()
-                })
-                .send()
-                .await
-        })
-        .await;
-        assert!(
-            moved.load(Ordering::SeqCst),
-            "{change}: the opening was checked"
-        );
-        assert!(
-            log.entered("NodeChatOpeningGet", "embedded.sources_agree")
-                && !log.entered("NodeChatOpeningGet", "embedded.sources_differ"),
-            "{change}: both ways give one answer: {:?}",
-            log.all(std::time::Instant::now())
-        );
-        if given {
-            let opening = reply.ok();
-            assert!(
-                opening
-                    .summaries
-                    .iter()
-                    .any(|summary| summary.text.as_deref() == Some(PARAGRAPH)),
-                "{change}: the paragraph is given"
-            );
-        } else {
-            assert_eq!(reply.status, 404, "{change}: the opening is refused");
-            assert!(!String::from_utf8_lossy(&reply.raw).contains(PARAGRAPH));
-        }
-    }
 }

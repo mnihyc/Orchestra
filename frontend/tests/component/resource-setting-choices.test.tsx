@@ -47,7 +47,6 @@ beforeEach(() => {
 afterEach(async () => { cleanup(); useAppearance.setState(initialAppearance); document.documentElement.classList.toggle('dark', wasDark); if (previousTheme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = previousTheme; await setLocale('en'); });
 
 function draw(key: 'env.template_id' | 'env.host_id' | 'runtime.template_id' | 'runtime.host_id', writable = true, selected: unknown = currentId, inheritance?: ResolvedSetting['inherited']) {
-  if (key.endsWith('.host_id') && typeof selected === 'string') selected={ type:'single',resource:{kind:'host',id:selected} };
   const kind = key.startsWith('env.') ? 'environment' : 'provider';
   const target = { kind, id: 'subject' } as const;
   const title = i18n.t(key.endsWith('.template_id') ? 'environments.overview.template' : 'providers.runtime.host');
@@ -96,7 +95,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await user.click(unavailable);
     expect(putSetting).not.toHaveBeenCalled();
     await user.click(await screen.findByRole('option', { name: template ? 'Build template' : 'Build host' }));
-    await waitFor(() => expect(putSetting).toHaveBeenCalledExactlyOnceWith(view.target, key, { value: template ? nextId : { type:'single',resource:{kind:'host',id:nextId} }, expectedRevision: 7 }));
+    await waitFor(() => expect(putSetting).toHaveBeenCalledExactlyOnceWith(view.target, key, { value: nextId, expectedRevision: 7 }));
     expect(await screen.findByText(i18n.t('settings.compact.saved'))).toBeVisible();
     expect(template ? reads.templates : reads.hosts).toHaveBeenCalledTimes(1); expect(template ? reads.hosts : reads.templates).not.toHaveBeenCalled();
   });

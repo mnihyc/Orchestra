@@ -1,5 +1,4 @@
 /** One definition for each live value, its words, permitted places and inspection subject. */
-import { freeCpuWords, hostFreeCpuMillis } from '@/features/resources/hosts/words';
 import { stoppingSince } from '@/lib/threadStopping';
 import type { TFunction } from 'i18next';
 import type { Environment, Host, Provider, ResourceSample, Thread, ThreadProvider, Turn } from '@/generated/api-types';
@@ -120,6 +119,6 @@ export const STATUS_ITEMS = [
   { id: 'environment_memory', title: 'statusItems.items.environment_memory', places: everyPlace, place: 'bar', shown: false,
     read: (c: StatusContext): StatusValue | null => c.environment === undefined || c.sample === null ? null : { text: c.t('statusItems.memory', { value: formatBytes(c.sample.memory_bytes, c.locale) }), subject: { kind: 'environment', environment: c.environment, sample: c.sample } } },
   { id: 'host_load', title: 'statusItems.items.host_load', places: everyPlace, place: 'bar', shown: false,
-    read: (c: StatusContext): StatusValue | null => c.host?.machine.online !== true || c.host.usage?.cpu_percent_milli === null || c.host.usage?.cpu_percent_milli === undefined ? null : { text: c.t('statusItems.hostLoad', { value: freeCpuWords(hostFreeCpuMillis(c.host), c.t, c.locale) }), subject: { kind: 'host', host: c.host } } },
+    read: (c: StatusContext): StatusValue | null => c.host?.machine.online !== true || c.host.usage?.cpu_percent_milli === null || c.host.usage?.cpu_percent_milli === undefined ? null : { text: c.t('statusItems.hostLoad', { value: formatPercent(c.host.usage.cpu_percent_milli / 100_000, c.locale) }), subject: { kind: 'host', host: c.host } } },
 ] as const;
 export type StatusItemId = typeof STATUS_ITEMS[number]['id'];

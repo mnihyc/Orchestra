@@ -14,8 +14,6 @@
  */
 import { create } from 'zustand';
 
-import { forgetOpenings } from '@/api/openingPlan';
-
 const key = (user: string) => `orch.${user}.shell`;
 const FRAME_KEY = 'orch.shell-frame';
 /** How long a record is believed. A default of the build. */
@@ -107,7 +105,6 @@ export function forgetWhenSignedOut(session: { subscribe: (listener: (state: { s
   const forget = (state: { status: string }) => {
     if (state.status !== 'signed_out') return;
     clearKeptShell();
-    forgetOpenings();
     uncover();
   };
   forget(session.getState());

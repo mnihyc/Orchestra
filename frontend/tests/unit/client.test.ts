@@ -44,19 +44,10 @@ function server(answer: (request: Request, seen: Request[]) => Response | Promis
   return { fetch, seen, paths: () => seen.map((request) => `${request.method} ${new URL(request.url).pathname.replace('/api/v1', '')}`) };
 }
 
-it('uses cookie discovery for the addressed thread even when this client holds a bearer', async () => {
-  const { fetch, seen } = server(() => json(200, null));
-  const client = createApiClient({ baseUrl: BASE, fetch });
-  client.adopt(grant('previous-credential'));
-  await client.api.POST('/auth/session/thread/{id}', { params: { path: { id: '01000000-0000-7000-8000-000000000001' } } });
-  expect(seen[0]?.headers.get('x-orch-csrf')).toBe('1');
-  expect(seen[0]?.headers.has('authorization')).toBe(false);
-});
-
-function htmlStart(fetch: (request: Request) => Promise<Response>, address = '/thread/one'): HtmlReads {
-  const window: { __orchStartupReads?: HtmlReads; fetch: (path: string, options?: RequestInit) => Promise<Response>; location: URL; document: { querySelectorAll: () => never[] }; AbortController: typeof AbortController; Intl: typeof Intl; Date: typeof Date; TextDecoder: typeof TextDecoder } = {
-    fetch: (path, options) => fetch(new Request(new URL(path, BASE), options)), location: new URL(address, BASE),
-    document: { querySelectorAll: () => [] }, AbortController, Intl, Date, TextDecoder,
+function htmlStart(fetch: (request: Request) => Promise<Response>): HtmlReads {
+  const window: { __orchStartupReads?: HtmlReads; fetch: (path: string, options?: RequestInit) => Promise<Response>; location: URL; document: { querySelectorAll: () => never[] }; AbortController: typeof AbortController; Intl: typeof Intl; Date: typeof Date } = {
+    fetch: (path, options) => fetch(new Request(new URL(path, BASE), options)), location: new URL('http://orch.test/thread/one'),
+    document: { querySelectorAll: () => [] }, AbortController, Intl, Date,
   };
   const script = readFileSync(resolve(process.cwd(), 'src/shell/startup.inline.js'), 'utf8');
   runInNewContext(`${script}(window,{common:[],pages:[]});`, { window, URL, Request, Response, Headers, AbortController, Promise, Date, Intl });
@@ -64,54 +55,13 @@ function htmlStart(fetch: (request: Request) => Promise<Response>, address = '/t
   return window.__orchStartupReads;
 }
 
-/** A page's opening as the server streams it (POST /auth/session/open): the session's line now, each later line when given. */
-function streamedOpening(session: unknown, headers: Record<string, string> = {}) {
-  let push!: (line: unknown) => void, end!: () => void;
-  const body = new ReadableStream<Uint8Array>({ start(controller) {
-    push = (line) => { controller.enqueue(new TextEncoder().encode(`${JSON.stringify(line)}\n`)); };
-    end = () => { controller.close(); };
-  } });
-  push({ session });
-  return { response: new Response(body, { headers: { 'Content-Type': 'application/x-ndjson', ...headers } }), push, end };
-}
-
-/** A page's whole opening at once. */
-function opened(session: unknown, ...lines: unknown[]): Response {
-  const answer = streamedOpening(session);
-  for (const line of lines) answer.push(line);
-  answer.end();
-  return answer.response;
-}
-
-const isOpening = (request: Request) => new URL(request.url).pathname.endsWith('/auth/session/open');
-
-it('restores the reader and supplies the native thread opening through one document request', async () => {
-  const id = '01000000-0000-7000-8000-000000000001';
-  const session = grant('document-credential');
-  const opening = { thread: { id } };
-  const document = server(() => json(200, { session, opening: { status: 'ready', data: opening } }));
-  const ordinary = server(() => problem(500, 'unexpected'));
-  const startupReads = htmlStart(document.fetch, `/thread/${id}`);
-  const client = createApiClient({ baseUrl: BASE, fetch: ordinary.fetch, startupReads });
-  await expect(client.restore()).resolves.toBe(true);
-  expect(client.accessToken()).toBe(session.access_token);
-  expect(await ok(client.api.GET('/threads/{id}/opening', { params: { path: { id } } }))).toEqual(opening);
-  expect(document.paths()).toEqual([`POST /auth/session/thread/${id}`]);
-  expect(ordinary.paths()).toEqual([]);
-  startupReads.cancel();
-});
-
 it('adopts the HTML session and bootstrap without another exchange or a false clock sample from script loading', async () => {
   vi.useFakeTimers(); vi.setSystemTime(0);
   const earlyGrant = grant('synthetic-html-token');
   const first = { person: me, state: { fromHtml: true } };
-  const early = server(() => {
-    const answer = streamedOpening(earlyGrant, { Date: new Date().toUTCString() });
-    answer.push({ read: 0, status: 'ready', data: first }); answer.end();
-    return answer.response;
-  });
+  const early = server((request) => request.url.endsWith('/auth/session') ? json(200, earlyGrant, { Date: new Date().toUTCString() }) : json(200, first, { Date: new Date().toUTCString() }));
   const startupReads = htmlStart(early.fetch);
-  await vi.waitFor(() => expect(early.paths()).toEqual(['POST /auth/session/open']));
+  await vi.waitFor(() => expect(early.paths()).toEqual(['POST /auth/session', 'GET /me/bootstrap']));
   const fresh = { person: me, state: { fromExplicitRead: true } };
   const ordinary = server((request) => request.url.endsWith('/auth/session') ? json(200, grant('synthetic-unexpected-token')) : json(200, fresh));
   const clock = createServerClock(), observe = vi.spyOn(clock, 'observe');
@@ -128,72 +78,19 @@ it('adopts the HTML session and bootstrap without another exchange or a false cl
   expect(ordinary.paths()).toEqual(['GET /me/bootstrap']);
 });
 
-it('shows the addressed storage totals from one authorized read while the shell answer is still pending', async () => {
-  const admin = { ...grant('synthetic-storage'), user: { ...me, is_system_admin: true } };
-  const totals = { blob_count: 817 };
-  let finishBootstrap!: (shell: unknown) => void;
-  const early = server((request) => {
-    if (!isOpening(request)) return json(200, totals);
-    const answer = streamedOpening(admin);
-    finishBootstrap = (shell) => { answer.push({ read: 0, status: 'ready', data: shell }); answer.end(); };
-    return answer.response;
-  });
-  const ordinary = server(() => json(200, { blob_count: 900 }));
-  const client = createApiClient({ baseUrl: BASE, fetch: ordinary.fetch, startupReads: htmlStart(early.fetch, '/admin/storage') });
-  await client.restore();
-  await vi.waitFor(() => expect(early.paths()).toContain('GET /admin/storage'));
-  expect(await ok(client.api.GET('/admin/storage'))).toEqual(totals);
-  finishBootstrap({ initial: true });
-  expect(await ok(client.api.GET('/me/bootstrap'))).toEqual({ initial: true });
-  expect(ordinary.paths()).toEqual([]);
-  expect(early.seen.find((req) => req.url.endsWith('/admin/storage'))?.headers.get('authorization')).toBe('Bearer synthetic-storage');
-  expect(await ok(client.api.GET('/admin/storage'))).toEqual({ blob_count: 900 });
-  expect(ordinary.paths()).toEqual(['GET /admin/storage']);
-});
-
-it('drops an unclaimed storage opening when the same person changes authority', async () => {
-  const admin = { ...grant('synthetic-storage'), user: { ...me, is_system_admin: true } };
-  const early = server((request) => isOpening(request) ? opened(admin, { read: 0, status: 'ready', data: {} }) : json(200, { blob_count: 817 }));
-  const ordinary = server(() => problem(403, 'authz.denied'));
-  const client = createApiClient({ baseUrl: BASE, fetch: ordinary.fetch, startupReads: htmlStart(early.fetch, '/admin/storage/') });
-  await client.restore();
-  await vi.waitFor(() => expect(early.paths()).toContain('GET /admin/storage'));
-  client.session.setState({ readerVersion: (client.session.getState().readerVersion ?? 0) + 1 });
-  await expect(ok(client.api.GET('/admin/storage'))).rejects.toMatchObject({ status: 403 });
-  expect(ordinary.paths()).toEqual(['GET /admin/storage']);
-});
-
-it('leaves the storage read behind when navigating away and still adopts the original shell answer', async () => {
-  const admin = { ...grant('synthetic-storage'), user: { ...me, is_system_admin: true } };
-  const early = server((request) => isOpening(request) ? opened(admin, { read: 0, status: 'ready', data: { initial: true } }) : json(200, { initial: true }));
-  const ordinary = server(() => json(200, { blob_count: 901 }));
-  const opening = htmlStart(early.fetch, '/admin/storage');
-  const client = createApiClient({ baseUrl: BASE, fetch: ordinary.fetch, startupReads: opening });
-  await client.restore();
-  await vi.waitFor(() => expect(early.paths()).toContain('GET /admin/storage'));
-  opening.visit('/admin/overview');
-  opening.visit('/admin/storage');
-  expect(await ok(client.api.GET('/me/bootstrap'))).toEqual({ initial: true });
-  expect(await ok(client.api.GET('/admin/storage'))).toEqual({ blob_count: 901 });
-  expect(ordinary.paths()).toEqual(['GET /admin/storage']);
-});
-
 it('drops HTML replies when an explicit replacement arrives even for the same person', async () => {
   vi.useFakeTimers();
-  let finish!: (shell: unknown) => void;
-  const early = server(() => {
-    const answer = streamedOpening(grant('synthetic-html-old'));
-    finish = (shell) => { answer.push({ read: 0, status: 'ready', data: shell }); answer.end(); };
-    return answer.response;
-  });
+  let finish!: (response: Response) => void;
+  const early = server((request) => request.url.endsWith('/auth/session') ? json(200, grant('synthetic-html-old')) : new Promise((done) => { finish = done; }));
   const startupReads = htmlStart(early.fetch);
-  await vi.waitFor(() => expect(early.seen).toHaveLength(1));
+  await vi.waitFor(() => expect(early.seen).toHaveLength(2));
   const ordinary = server(() => json(200, { person: me, state: { current: true } }));
   const options = { baseUrl: BASE, fetch: ordinary.fetch, startupReads };
   const client = createApiClient(options);
   client.adopt(grant('synthetic-explicit-replacement'));
-  finish({ person: me, state: { formerPrivateChoice: true } });
+  finish(json(200, { person: me, state: { formerPrivateChoice: true } }));
   expect(await ok(client.api.GET('/me/bootstrap'))).toEqual({ person: me, state: { current: true } });
+  expect(early.seen[1]?.signal.aborted).toBe(true);
   expect(ordinary.seen[0]?.headers.get('Authorization')).toBe('Bearer synthetic-explicit-replacement');
 });
 
@@ -205,7 +102,7 @@ it('keeps a refused HTML session factual and sends no bootstrap or automatic rep
   const options = { baseUrl: BASE, fetch: ordinary.fetch, startupReads };
   const client = createApiClient(options);
   await expect(client.restore()).rejects.toMatchObject({ status: 503 });
-  expect(early.paths()).toEqual(['POST /auth/session/open']);
+  expect(early.paths()).toEqual(['POST /auth/session']);
   expect(ordinary.paths()).toEqual([]);
   await expect(client.restore()).resolves.toBe(true);
   expect(ordinary.paths()).toEqual(['POST /auth/session']);
@@ -667,25 +564,6 @@ describe('a request that creates something', () => {
 
     expect(seen[0]?.headers.get('Idempotency-Key')).toBe('act-1');
   });
-
-  it('answers a creation that a dialog closes on as soon as it is accepted, while what it changed is still read again', async () => {
-    const made = { id: 'm1', chat_id: 'c1', seq: 8 };
-    const { fetch, seen } = server(() => json(201, made));
-    const client = createApiClient({ baseUrl: BASE, fetch });
-    let release: () => void = () => undefined;
-    const reading = new Promise<void>((resolve) => { release = resolve; });
-    const changed = vi.fn(async () => { await reading; });
-    client.onAct(changed);
-    // The lists the act reads again can take seconds on a busy server: the dialog closes on the answer and they follow.
-    const answer = await client.api.POST('/chats/{id}/messages', { params: { path: { id: 'c1' } },
-      body: { client_id: 'first', parts: [{ type: 'text', text: 'Made' }] }, ...repeatable('act-2', { answerFirst: true }) });
-    expect(answer.data).toEqual(made);
-    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
-    expect(seen[0]?.headers.get('Idempotency-Key')).toBe('act-2');
-    // The wish is the page's own: it is not sent to the server.
-    expect([...(seen[0]?.headers.keys() ?? [])].some((name) => name.toLowerCase().includes('answer-first'))).toBe(false);
-    release();
-  });
 });
 
 
@@ -750,13 +628,13 @@ describe('credential creation act observers', () => {
   });
 });
 
-it.each([{ stalled: false, html: false }, { stalled: true, html: false }, { stalled: false, html: true }])('file-piece silence follows actual upload progress, stalled=$stalled, HTML startup=$html', async ({ stalled, html }) => {
+it.each([false, true])('file-piece silence follows actual upload progress, stalled=%s', async (stalled) => {
   vi.useFakeTimers();
   let opened: () => void = () => undefined;
   const started = new Promise<void>((resolve) => { opened = resolve; });
   const held: { headers: Map<string, string>; bytes: string; aborted: boolean }[] = [];
   class UploadXhr {
-    readonly upload = { onprogress: null as (() => void) | null, onload: null as (() => void) | null };
+    readonly upload: { onprogress: (() => void) | null } = { onprogress: null };
     onload: (() => void) | null = null; onerror: (() => void) | null = null; onabort: (() => void) | null = null;
     status = 200; statusText = 'OK'; responseType = ''; withCredentials = false;
     response = new TextEncoder().encode('{"received":8}').buffer;
@@ -769,32 +647,23 @@ it.each([{ stalled: false, html: false }, { stalled: true, html: false }, { stal
     getAllResponseHeaders() { return 'Content-Type: application/json\r\n'; }
     async send(body: Blob) {
       this.entry.bytes = await body.text();
-      if (!stalled) {
-        this.progress = setInterval(() => this.upload.onprogress?.(), 20);
-        setTimeout(() => this.upload.onload?.(), 100);
-      }
+      if (!stalled) this.progress = setInterval(() => this.upload.onprogress?.(), 20);
       this.done = setTimeout(() => { clearInterval(this.progress); this.onload?.(); }, 140);
     }
     abort() { this.entry.aborted = true; clearInterval(this.progress); clearTimeout(this.done); this.onabort?.(); }
   }
   vi.stubGlobal('XMLHttpRequest', UploadXhr);
-  const startup: HtmlReads = { visit: () => undefined, take: () => null, scriptsReady: Promise.resolve(), painted: () => undefined, cancel: () => undefined };
-  const client = createApiClient({ baseUrl: BASE, silenceLimitMs: 40, ...(html ? { startupReads: startup } : {}) });
-  client.adopt(grant('synthetic-piece'));
-  const sent = vi.fn();
-  const running = (html
-    ? client.putFilePiece('owned', 0, new Blob(['contents']), new AbortController().signal, sent)
-    : ok(client.api.PUT('/uploads/sessions/{upload_id}', {
+  const client = createApiClient({ baseUrl: BASE, silenceLimitMs: 40 }); client.adopt(grant('synthetic-piece'));
+  const running = ok(client.api.PUT('/uploads/sessions/{upload_id}', {
     params: { path: { upload_id: 'owned' }, query: { offset: 0 } },
     body: '', bodySerializer: () => new Blob(['contents']), headers: { 'Content-Type': 'application/octet-stream', ...repeatable('piece-once').headers },
-  }))).catch((error: unknown) => error);
+  })).catch((error: unknown) => error);
   await started;
   await vi.advanceTimersByTimeAsync(160);
   expect(held).toHaveLength(1);
   expect(held[0]?.bytes).toBe('contents');
   expect(held[0]?.headers.get('authorization')).toBe('Bearer synthetic-piece');
-  if (html) expect(sent).toHaveBeenCalledExactlyOnceWith(expect.any(Number));
-  else expect(held[0]?.headers.get('idempotency-key')).toBeTruthy();
+  expect(held[0]?.headers.get('idempotency-key')).toBeTruthy();
   if (stalled) { expect(await running).toMatchObject({ failure: 'silent' }); expect(held[0]?.aborted).toBe(true); }
   else { expect(await running).toEqual({ received: 8 }); expect(held[0]?.aborted).toBe(false); }
 });

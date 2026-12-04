@@ -283,22 +283,6 @@ fn reported(turn: Id, tokens: i64) -> Event {
     })
 }
 
-/// A report of usage, and the wait until the engine has committed it: a case that says a turn is not stopped must
-/// look at the turn after the report has reached it, and not after some time that a loaded machine may not give.
-async fn reported_and_seen(world: &World, thread: Id, turn: Id, tokens: i64) {
-    world.say(thread, reported(turn, tokens)).await;
-    common::eventually("the usage report to be committed", || async {
-        let seen: Option<i64> = world
-            .scalar(
-                "SELECT (usage->>'total_tokens')::bigint FROM turns WHERE id = $1",
-                turn,
-            )
-            .await;
-        seen == Some(tokens)
-    })
-    .await;
-}
-
 async fn send(world: &World, who: Id, thread: Id, text: &str) -> orch_engine::inputs::Submitted {
     world
         .engine()
@@ -725,13 +709,7 @@ async fn a_cap_for_a_role_covers_that_role_and_higher_roles_but_not_a_lower_one(
 async fn a_cap_on_turns_at_once_makes_threads_wait_and_releases_them_in_the_order_of_their_oldest_input()
  {
     let clock = std::sync::Arc::new(orch_testkit::clock::manual());
-    let world = World::from_setup(common::Setup {
-        clock: Some(clock.clone()),
-        // Exercise the room notification with a frozen domain clock, before a periodic recheck can help.
-        tune: Some(|config| config.recheck_every = common::PATIENCE * 2),
-        ..Default::default()
-    })
-    .await;
+    let world = World::with_clock(clock.clone()).await;
     Cap::running(1).on(world.topic).make(&world).await;
     let (first, second, third) = (
         world.thread("First").await,
@@ -750,7 +728,6 @@ async fn a_cap_on_turns_at_once_makes_threads_wait_and_releases_them_in_the_orde
     assert!(detail.contains("cap of 1 turns at once"), "{detail}");
 
     // The first turn ends: the thread that waited longest goes ahead, the other waits.
-    world.engine().wake(third);
     world
         .say(first, turn_ended(running.turn_id, TurnOutcome::Completed))
         .await;
@@ -768,7 +745,6 @@ async fn a_cap_on_turns_at_once_makes_threads_wait_and_releases_them_in_the_orde
 
     let second_turn = world.turn_start(second, 0).await;
     world.say(second, turn_began(second_turn.turn_id)).await;
-    world.wait_turn(second_turn.turn_id, "running").await;
     world
         .say(
             second,
@@ -779,36 +755,6 @@ async fn a_cap_on_turns_at_once_makes_threads_wait_and_releases_them_in_the_orde
         common::words_after_where(&world.turn_start(third, 0).await.text),
         "C"
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_thread_with_room_can_start_behind_an_unrelated_full_page_of_waiters() {
-    let clock = Arc::new(clock::manual());
-    let world = World::from_setup(common::Setup {
-        clock: Some(clock.clone()),
-        tune: Some(|config| config.sweep_batch = 1),
-        ..Default::default()
-    })
-    .await;
-    let older = world.thread("Earlier wait").await;
-    let next = world.thread("Independent wait").await;
-    Cap::tokens(1).on(older).make(&world).await;
-    let cap = Cap::tokens(1).on(next).make(&world).await;
-    for thread in [older, next] {
-        used_at(&world, thread, Some(world.ada), 1, None, world.clock.now()).await;
-        send(&world, world.ada, thread, "Waiting").await;
-        world.wait_blocked(thread, "quota_exceeded").await;
-        clock.advance(Duration::milliseconds(1));
-    }
-    sqlx::query("UPDATE usage_caps SET enabled=false, revision=revision+1 WHERE id=$1")
-        .bind(cap)
-        .execute(world.pool.pool())
-        .await
-        .unwrap();
-    world.engine().cap_changed(cap).await.unwrap();
-    let start = world.turn_start(next, 0).await;
-    assert_eq!(common::words_after_where(&start.text), "Waiting");
-    assert!(world.turn_starts(older).is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -949,7 +895,6 @@ async fn a_report_applied_again_after_a_rolled_back_try_still_stops_the_turn_its
     clock.advance(Duration::from_std(check_every).unwrap());
     let event = reported(start.turn_id, 1_500);
     let delivered = orch_link::streams::DeliveredEvent {
-        native_opening_id: None,
         seq: 1_000,
         at: orch_types::Time::new(world.clock.now()),
         kind: event.kind().as_str().to_owned(),
@@ -989,46 +934,12 @@ async fn a_report_applied_again_after_a_rolled_back_try_still_stops_the_turn_its
     assert_eq!(code, "cap_reached");
 }
 
-/// The caps of a thread are looked at no more often than `cap_check_secs`; a report that comes inside that time
-/// is not looked at then. It must be looked at when the time has passed, with no further report: a turn that
-/// reports once more and then runs for minutes without a report must still be stopped at its cap.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_report_that_crosses_a_cap_inside_the_window_of_a_look_is_looked_at_when_the_window_ends()
-{
-    let clock = Arc::new(clock::manual());
-    let world = World::with_clock(clock.clone()).await;
-    let check_every = orch_engine::config::EngineConfig::default().cap_check;
-    world.set_config(|config| config.cap_check = check_every);
-    world.restart_api().await;
-    let thread = world.thread("Windowed").await;
-    Cap::tokens(1_000).on(world.topic).make(&world).await;
-    let (start, _) = world.running_turn(thread, "Go").await;
-    // The first report is looked at; the second comes while the window of that look is open.
-    reported_and_seen(&world, thread, start.turn_id, 400).await;
-    reported_and_seen(&world, thread, start.turn_id, 1_500).await;
-    assert_eq!(
-        world.turn_state(start.turn_id).await,
-        "running",
-        "not looked at inside the window"
-    );
-    clock.advance(Duration::from_std(check_every).unwrap());
-    // No further report comes: the window ends, and the look that was put off is made.
-    world.wait_turn(start.turn_id, "interrupted").await;
-    let code: String = world
-        .scalar(
-            "SELECT error->>'code' FROM turns WHERE id = $1",
-            start.turn_id,
-        )
-        .await;
-    assert_eq!(code, "cap_reached");
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cap_made_below_what_a_running_turn_has_used_stops_it_as_soon_as_the_engine_is_told() {
     let world = World::new().await;
     let thread = world.thread("Told").await;
     let (start, _) = world.running_turn(thread, "Go").await;
-    reported_and_seen(&world, thread, start.turn_id, 1_500).await;
+    world.say(thread, reported(start.turn_id, 1_500)).await;
     meanwhile(Wait::from_millis(300)).await;
     assert_eq!(
         world.turn_state(start.turn_id).await,
@@ -1059,7 +970,7 @@ async fn a_cap_that_lets_the_turn_finish_stops_nothing_and_holds_the_next_input(
         .make(&world)
         .await;
     let (start, _) = world.running_turn(thread, "Go").await;
-    reported_and_seen(&world, thread, start.turn_id, 1_500).await;
+    world.say(thread, reported(start.turn_id, 1_500)).await;
     meanwhile(Wait::from_millis(500)).await;
     assert_eq!(world.turn_state(start.turn_id).await, "running");
     world
@@ -1180,8 +1091,7 @@ async fn an_admin_lets_a_turn_past_a_cap_that_is_reached_it_is_written_down_and_
         .await;
     assert_eq!(amount, "1000");
     world.say(thread, turn_began(start.turn_id)).await;
-    world.wait_turn(start.turn_id, "running").await;
-    reported_and_seen(&world, thread, start.turn_id, 600).await;
+    world.say(thread, reported(start.turn_id, 600)).await;
     meanwhile(Wait::from_millis(500)).await;
     assert_eq!(world.turn_state(start.turn_id).await, "running");
     // Another cap that is reached stops it.

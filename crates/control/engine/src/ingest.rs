@@ -55,12 +55,13 @@ use orch_link::streams::{DeliveredEvent, Delivery};
 use orch_link_contract::commands::SerialKey;
 use orch_link_contract::events::{
     DeltaField, EmittedItemKind, Event, ItemCompleted, ItemDelta, ItemStarted, ItemUpdated,
-    OrchToolCall, SessionLost, SessionOpened, SessionTitle, TurnCompleted, TurnLost, TurnOutcome,
-    TurnPhase, TurnPhaseKind, TurnStarted, UsageUpdated,
+    OrchToolCall, SessionLost, SessionOpened, SessionTitle, TurnCompleted, TurnOutcome, TurnPhase,
+    TurnPhaseKind, TurnStarted, UsageUpdated,
 };
 use orch_link_contract::streams::{ResetReason, Stream};
-use orch_types::{Id, Json, new_id};
+use orch_types::{Id, Json, Seq, new_id};
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 /// How much of the end of a command's output an item keeps in its row: the
@@ -69,38 +70,6 @@ use std::sync::{Arc, OnceLock};
 pub const OUTPUT_INLINE_MAX_BYTES: usize = 16 * 1024;
 /// The longest title a harness may give a thread, in characters.
 pub const TITLE_MAX_CHARS: usize = 120;
-
-fn factual_session_event(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::ItemStarted(_)
-            | Event::ItemDelta(_)
-            | Event::ItemUpdated(_)
-            | Event::ItemCompleted(_)
-            | Event::UsageUpdated(_)
-            | Event::ModelRequest(_)
-            | Event::RawFrame(_)
-            | Event::SessionLost(_)
-            | Event::TurnCommandCleanup(_)
-    )
-}
-
-fn native_control_turn(event: &Event) -> Option<Id> {
-    match event {
-        Event::TurnStarted(body) => Some(body.turn_id),
-        Event::TurnPhase(body) => Some(body.turn_id),
-        Event::ApprovalRequested(body) => Some(body.turn_id),
-        Event::OrchToolCall(body) => Some(body.turn_id),
-        Event::TurnCommandCleanup(body) => Some(body.turn_id),
-        _ => None,
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct NativeObservation {
-    opening_id: Option<Id>,
-    serving: bool,
-}
 
 /// Prepares public metadata while preserving byte streams and the original identity of routing references.
 pub fn storable_event_body(kind: &str, body: &mut Json) -> u64 {
@@ -208,13 +177,12 @@ pub async fn add_item(
     unit: &mut Unit<'_>,
     spec: &ItemSpec<'_>,
 ) -> Result<Option<ItemRow>, EngineError> {
-    add_item_observed(unit, spec, None, None).await
+    add_captured_item(unit, spec, None).await
 }
 
-async fn add_item_observed(
+async fn add_captured_item(
     unit: &mut Unit<'_>,
     spec: &ItemSpec<'_>,
-    source: Option<NativeObservation>,
     capture: Option<(&Engine, &Redactor)>,
 ) -> Result<Option<ItemRow>, EngineError> {
     // An item that is there already costs nothing: no number is spent.
@@ -246,13 +214,12 @@ async fn add_item_observed(
         },
     };
     let observed = if spec.kind == "error" {
-        observations::rerouted_from(
+        observations::rerouted(
             unit,
             spec.thread,
             spec.segment,
             spec.turn,
             &orch_types::storable::json(&presented.payload),
-            source,
         )
         .await?
     } else {
@@ -299,14 +266,7 @@ async fn add_item_observed(
             }
         }
         if spec.status == "completed" {
-            observations::completed_item_from(
-                unit,
-                row,
-                &row.payload,
-                None,
-                source.is_none_or(|source| source.serving),
-            )
-            .await?;
+            observations::completed_item(unit, row, &row.payload, None).await?;
         } else {
             observations::observed_item(unit, row, &row.payload, None).await?;
         }
@@ -512,8 +472,6 @@ async fn write_user_message(
         )
         .await?
         && recovery.context["input_id"] == json!(input.id)
-        // A Continue that a person asked for from the recovery's controls is theirs, not a rule's.
-        && recovery.context["manual_input"] != json!(input.id)
     {
         payload["automatic"] = json!({"rule_id":recovery.rule["id"],"kind":recovery.failure["code"],"attempt":recovery.action.as_ref().and_then(|action|action.get("attempt"))});
     }
@@ -676,20 +634,70 @@ pub(crate) fn tail_of(text: &str, max_bytes: usize) -> &str {
 
 // ---------------------------------------------------------------- applying a delivery
 
+/// Construct the selected batch outside its caller's poll frame.
+#[inline(never)]
+fn delivery_work<F: std::future::Future>(start: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+    Box::pin(start())
+}
+
+struct PreparedSessionEvents {
+    entries: Vec<(DeliveredEvent, Event)>,
+    repairs: BTreeMap<Seq, u64>,
+}
+
+impl PreparedSessionEvents {
+    /// Finish native presentation and decoding before applying the first event in the transaction.
+    #[inline(never)]
+    fn new(
+        thread_id: Id,
+        events: &[DeliveredEvent],
+        masker: &Redactor,
+    ) -> Result<Self, EngineError> {
+        let mut storable = Vec::with_capacity(events.len());
+        let mut repairs = BTreeMap::new();
+        for event in events {
+            match Event::decode(&event.kind, event.body.clone()) {
+                Ok(decoded) => {
+                    let presented = crate::redaction::presentation::event(&decoded, masker)?;
+                    let mut body = presented.body().map_err(EngineError::unreadable)?;
+                    let count = storable_event_body(&event.kind, &mut body);
+                    if count > 0 {
+                        repairs.insert(event.seq, count);
+                    }
+                    storable.push(DeliveredEvent {
+                        seq: event.seq,
+                        at: event.at,
+                        kind: event.kind.clone(),
+                        body,
+                    });
+                }
+                Err(_) => crate::redaction::presentation::unreadable_event(thread_id, event.seq),
+            }
+        }
+        let mut entries = Vec::with_capacity(storable.len());
+        for raw in storable {
+            match Event::decode(&raw.kind, raw.body.clone()) {
+                Ok(event) => entries.push((raw, event)),
+                Err(_) => crate::redaction::presentation::unreadable_event(thread_id, raw.seq),
+            }
+        }
+        if repairs.is_empty() {
+            entries = joined_deltas(entries);
+        }
+        Ok(Self { entries, repairs })
+    }
+}
+
 /// Joins each run of deltas that continue one another (the same item and field, each starting where the one before
 /// ends) into one, so that the pieces a frame carries of one item are one piece to hold and to hand to live readers.
 /// A machine joins only what waits in its own queue, which drains as fast as its spool takes it; while the system is
 /// behind, the machine's window of unacknowledged events is full and its next frame is made of everything that
 /// waited in its spool, so the further behind the system is, the fewer pieces it handles.
-fn joined_deltas<R>(
-    events: Vec<(R, Event)>,
-    same_source: impl Fn(&R, &R) -> bool,
-) -> Vec<(R, Event)> {
+fn joined_deltas<R>(events: Vec<(R, Event)>) -> Vec<(R, Event)> {
     let mut joined: Vec<(R, Event)> = Vec::with_capacity(events.len());
     for (raw, event) in events {
-        if let (Some((previous, Event::ItemDelta(before))), Event::ItemDelta(delta)) =
+        if let (Some((_, Event::ItemDelta(before))), Event::ItemDelta(delta)) =
             (joined.last_mut(), &event)
-            && same_source(previous, &raw)
             && before.native_ref == delta.native_ref
             && before.field == delta.field
             && before.offset + before.len == delta.offset
@@ -746,13 +754,7 @@ impl Engine {
         else {
             return Ok(());
         };
-        let current =
-            orch_db::queries::session_dependencies::current_opening(conn, segment_id).await?;
         let batch = Batch {
-            source: NativeObservation {
-                opening_id: event.native_opening_id,
-                serving: current.is_some() && event.native_opening_id == current,
-            },
             machine,
             thread_id,
             frames: crate::raw_events::Keeper::new(&thread, segment_id),
@@ -802,7 +804,10 @@ impl Engine {
         delivery: &Delivery,
     ) -> Result<(), EngineError> {
         // Delivery adapters carry only a pointer to the stream dispatcher's state.
-        Box::pin(self.apply_stream_events(conn, machine, &delivery.stream, &delivery.events)).await
+        delivery_work(|| {
+            self.apply_stream_events(conn, machine, &delivery.stream, &delivery.events)
+        })
+        .await
     }
 
     /// Applies the events of a stream, in their order. Applying the same
@@ -851,8 +856,10 @@ impl Engine {
                 thread_id,
                 segment_id,
             } => {
-                self.apply_session(&mut unit, machine, thread_id, segment_id, events)
-                    .await?;
+                delivery_work(|| {
+                    self.apply_session(&mut unit, machine, thread_id, segment_id, events)
+                })
+                .await?;
             }
             Stream::Provider { provider_id } => {
                 self.apply_provider_events(&mut unit, machine, provider_id, events)
@@ -903,36 +910,10 @@ impl Engine {
             }
             Stream::Machine => {
                 for event in events {
-                    match Event::decode(&event.kind, event.body.clone()) {
-                        Ok(Event::PortState(report)) => {
-                            crate::ports::machine_port_state(&mut *unit.conn, machine, &report)
-                                .await?;
-                        }
-                        Ok(Event::JobProgress(report)) => {
-                            let Some(command) = report.command_id else {
-                                continue;
-                            };
-                            if orch_db::queries::machine_reports::owns_command_job(
-                                unit.conn,
-                                machine,
-                                report.job_id,
-                                command,
-                            )
-                            .await?
-                            {
-                                crate::jobs::runner::report_progress(
-                                    unit.conn,
-                                    machine,
-                                    report.job_id,
-                                    Some(command),
-                                    &serde_json::to_value(&report.progress)?,
-                                    report.log.as_deref(),
-                                    event.at.get(),
-                                )
-                                .await?;
-                            }
-                        }
-                        _ => {}
+                    if let Ok(Event::PortState(report)) =
+                        Event::decode(&event.kind, event.body.clone())
+                    {
+                        crate::ports::machine_port_state(&mut *unit.conn, machine, &report).await?;
                     }
                 }
             }
@@ -980,89 +961,12 @@ impl Engine {
             .await?
             .filter(|segment| segment.thread_id == thread_id)
         else {
-            // A real fork/import may lose its prepared native session before history publication.
-            // Its report can close only that original opening and cannot drive the selected thread.
-            for event in events {
-                if let Ok(Event::SessionLost(lost)) = Event::decode(&event.kind, event.body.clone())
-                    && !lost.uncertain
-                    && event.native_opening_id == Some(lost.opening_id)
-                {
-                    let observed_at = unit.now();
-                    orch_db::queries::session_dependencies::lost(
-                        unit.conn,
-                        segment_id,
-                        lost.opening_id,
-                        observed_at,
-                    )
-                    .await?;
-                }
-            }
+            tracing::warn!(%thread_id, %segment_id, "events of a segment the thread does not have");
             return Ok(());
         };
-        let recorded =
-            orch_db::queries::session_dependencies::recorded_opening(unit.conn, segment.id).await?;
-        let current =
-            orch_db::queries::session_dependencies::current_opening(unit.conn, segment.id).await?;
-        let mut decoded = Vec::with_capacity(events.len());
-        for event in events {
-            match Event::decode(&event.kind, event.body.clone()) {
-                Ok(Event::SessionOpened(opened))
-                    if Some(opened.opening_id) != current
-                        || event.native_opening_id != Some(opened.opening_id) => {}
-                Ok(Event::SessionLost(lost))
-                    if Some(lost.opening_id) != recorded
-                        || event.native_opening_id != Some(lost.opening_id) => {}
-                Ok(Event::TurnCompleted(completed)) => {
-                    let original: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM turns WHERE id=$1 AND thread_id=$2 AND segment_id=$3 AND native_opening_id=$4)")
-                        .bind(completed.turn_id).bind(thread_id).bind(segment_id).bind(event.native_opening_id)
-                        .fetch_one(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
-                    if !original {
-                        continue;
-                    }
-                    // A terminal report confirms only its own attempt, even when another opening now serves.
-                    sqlx::query("UPDATE turns SET native_end_confirmed=true WHERE id=$1 AND native_opening_id=$2")
-                        .bind(completed.turn_id).bind(event.native_opening_id)
-                        .execute(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
-                    let latest:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM segments s JOIN threads t ON t.node_id=s.thread_id WHERE s.id=$1 AND (s.delivered_resources#>>'{tool_admission,opening_epoch}')::bigint=t.native_opening_epoch)")
-                        .bind(segment_id).fetch_one(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
-                    if event.native_opening_id == current
-                        || event.native_opening_id == recorded && latest
-                    {
-                        decoded.push((event, Event::TurnCompleted(completed)));
-                    }
-                }
-                Ok(event_of)
-                    if !factual_session_event(&event_of)
-                        && !matches!(event_of, Event::OrchToolCall(_))
-                        && (event.native_opening_id.is_none()
-                            || event.native_opening_id != current) => {}
-                Ok(event_of) => {
-                    // An original tool request still needs its refusal or retained answer after
-                    // selection changes. Its exact turn/opening is checked here; the tool's
-                    // own source gate remains responsible for refusing every fresh effect.
-                    if let Some(turn) = native_control_turn(&event_of) {
-                        let original:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM turns WHERE id=$1 AND thread_id=$2 AND segment_id=$3 AND native_opening_id=$4)")
-                            .bind(turn).bind(thread_id).bind(segment_id).bind(event.native_opening_id)
-                            .fetch_one(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
-                        if !original {
-                            continue;
-                        }
-                    }
-                    decoded.push((event, event_of));
-                }
-                Err(_) => crate::redaction::presentation::unreadable_event(thread_id, event.seq),
-            }
-        }
-        if decoded.is_empty() {
-            return Ok(());
-        }
-        // A withdrawn opening can finish its physical facts without restoring the current thread.
-        let restores = current.is_some()
-            && decoded
-                .iter()
-                .any(|(raw, _)| raw.native_opening_id == current);
-        if restores
-            && thread.current_segment_id == Some(segment.id)
+        // Events from the machine of a thread that was blocked as offline are
+        // the machine's return.
+        if thread.current_segment_id == Some(segment.id)
             && thread.active_continuation_id == segment.continuation_id
         {
             self.restore_in(unit, &thread).await?;
@@ -1071,59 +975,21 @@ impl Engine {
             crate::redaction::load(unit.conn, &thread, Some(segment.environment_id)).await?,
         );
         let mut batch = Batch {
-            source: NativeObservation {
-                opening_id: None,
-                serving: false,
-            },
             machine,
             thread_id,
             frames: crate::raw_events::Keeper::new(&thread, segment.id),
             segment,
             masking: Some(masker),
         };
-        let mut storable = Vec::with_capacity(events.len());
-        let mut repairs = std::collections::BTreeMap::new();
-        for (event, accepted) in decoded {
-            let presented = crate::redaction::presentation::event(&accepted, batch.masker()?)?;
-            let mut body = presented.body().map_err(EngineError::unreadable)?;
-            let count = storable_event_body(&event.kind, &mut body);
-            if count > 0 {
-                repairs.insert(event.seq, count);
-            }
-            storable.push(DeliveredEvent {
-                body,
-                ..event.clone()
-            });
-        }
-        let mut decoded = Vec::with_capacity(storable.len());
-        for event in &storable {
-            match Event::decode(&event.kind, event.body.clone()) {
-                Ok(event_of) => decoded.push((event, event_of)),
-                Err(_) => crate::redaction::presentation::unreadable_event(thread_id, event.seq),
-            }
-        }
+        let prepared = PreparedSessionEvents::new(thread_id, events, batch.masker()?)?;
         // Whatever else the session says reads its items with all the text they were told.
         let mut written = false;
-        let joined = if repairs.is_empty() {
-            joined_deltas(decoded, |a, b| a.native_opening_id == b.native_opening_id)
-        } else {
-            decoded
-        };
-        let mut serving = current;
-        for (event, decoded) in joined {
-            let repairs = repairs.get(&event.seq).copied().unwrap_or_default();
-            batch.source = NativeObservation {
-                opening_id: event.native_opening_id,
-                serving: serving.is_some() && event.native_opening_id == serving,
-            };
-            if !batch.source.serving
-                && !factual_session_event(&decoded)
-                && !matches!(decoded, Event::TurnCompleted(_) | Event::OrchToolCall(_))
-            {
-                continue;
-            }
-            let ended =
-                matches!(&decoded,Event::SessionLost(lost) if Some(lost.opening_id)==serving);
+        for (event, decoded) in prepared.entries {
+            let repairs = prepared
+                .repairs
+                .get(&event.seq)
+                .copied()
+                .unwrap_or_default();
             if matches!(decoded, Event::ItemDelta(_)) {
                 written = false;
             } else if !written {
@@ -1140,11 +1006,8 @@ impl Engine {
                 .execute(&mut *unit.conn)
                 .await
                 .map_err(orch_db::DbError::from)?;
-            match self.apply_one(unit, &mut batch, event, decoded).await {
+            match self.apply_one(unit, &mut batch, &event, &decoded).await {
                 Ok(()) => {
-                    if ended {
-                        serving = None;
-                    }
                     if let Some(before) = before {
                         sqlx::query("UPDATE items SET text_replacements=text_replacements+$3 WHERE segment_id=$1 AND seq_updated>$4 AND (native_ref=$2 OR seq_created>$4)")
                             .bind(batch.segment.id).bind(event.body.get("native_ref").and_then(Json::as_str).map(orch_types::storable::encode_key))
@@ -1166,7 +1029,7 @@ impl Engine {
                         .await
                         .map_err(orch_db::DbError::from)?;
                     unit.restore_event(checkpoint);
-                    self.record_native_storage_gap(unit, &batch, event, &code)
+                    self.record_native_storage_gap(unit, &batch, &event, &code)
                         .await?;
                 }
                 Err(error) => return Err(error),
@@ -1219,8 +1082,8 @@ impl Engine {
                 .and_then(Json::as_str)
                 .and_then(|value| value.parse::<Id>().ok());
             let turn = match turn {
-                Some(turn) if self.observation_owns_turn(unit, batch, turn).await? => Some(turn),
-                _ => None,
+                Some(turn) => self.turn_of(unit, batch, turn).await?.map(|turn| turn.id),
+                None => None,
             };
             let payload = json!({"code":"storage.data","message":"Part of the output could not be stored.","retryable":false});
             let item = add_item(
@@ -1252,7 +1115,6 @@ impl Engine {
                 .get("turn_id")
                 .and_then(Json::as_str)
                 .and_then(|value| value.parse::<Id>().ok())
-            && self.observation_owns_turn(unit, batch, turn).await?
             && let Some(turn) = self.turn_of(unit, batch, turn).await?
         {
             sqlx::query("UPDATE turns SET native_end_confirmed=true WHERE id=$1 AND segment_id=$2")
@@ -1318,10 +1180,10 @@ impl Engine {
         unit: &mut Unit<'_>,
         batch: &mut Batch,
         raw: &DeliveredEvent,
-        event: Event,
+        event: &Event,
     ) -> Result<(), EngineError> {
         match event {
-            Event::SessionOpened(opened) => self.on_session_opened(unit, batch, &opened).await,
+            Event::SessionOpened(opened) => self.on_session_opened(unit, batch, opened).await,
             Event::SessionSandbox(report) => {
                 let value = serde_json::to_value(&report.resolution)?;
                 if let Some(turn) = report.turn_id {
@@ -1357,40 +1219,36 @@ impl Engine {
                 )
                 .await
             }
-            Event::SessionTitle(title) => self.on_session_title(unit, batch, &title).await,
-            Event::TurnLost(lost) => self.on_turn_lost(unit, batch, &lost).await,
-            Event::SessionLost(lost) => self.on_session_lost(unit, batch, &lost).await,
+            Event::SessionTitle(title) => self.on_session_title(unit, batch, title).await,
+            Event::SessionLost(lost) => self.on_session_lost(unit, batch, lost).await,
             Event::BackgroundTasks(report) => {
                 if let Some(thread) = threads::thread(unit.conn, batch.thread_id).await? {
-                    self.observe_background_tasks(unit, &thread, &batch.segment, &report)
+                    self.observe_background_tasks(unit, &thread, &batch.segment, report)
                         .await?;
                 }
                 Ok(())
             }
-            Event::TurnStarted(started) => self.on_turn_started(unit, batch, &started).await,
-            Event::ItemStarted(started) => self.on_item_started(unit, batch, &started).await,
-            Event::ItemDelta(delta) => self.on_item_delta(unit, batch, &delta).await,
-            Event::ItemUpdated(updated) => self.on_item_updated(unit, batch, &updated).await,
-            Event::ItemCompleted(completed) => {
-                self.on_item_completed(unit, batch, &completed).await
-            }
+            Event::TurnStarted(started) => self.on_turn_started(unit, batch, started).await,
+            Event::ItemStarted(started) => self.on_item_started(unit, batch, started).await,
+            Event::ItemDelta(delta) => self.on_item_delta(unit, batch, delta).await,
+            Event::ItemUpdated(updated) => self.on_item_updated(unit, batch, updated).await,
+            Event::ItemCompleted(completed) => self.on_item_completed(unit, batch, completed).await,
             Event::ApprovalRequested(requested) => {
                 self.on_approval_requested(
                     unit,
                     batch.thread_id,
                     batch.segment.id,
-                    &requested,
+                    requested,
                     batch.masker()?,
                 )
                 .await
             }
             Event::ApprovalClosed(closed) => {
-                self.on_approval_closed(unit, batch.thread_id, &closed)
-                    .await
+                self.on_approval_closed(unit, batch.thread_id, closed).await
             }
-            Event::TurnPhase(phase) => self.on_turn_phase(unit, batch, &phase).await,
+            Event::TurnPhase(phase) => self.on_turn_phase(unit, batch, phase).await,
             Event::UsageUpdated(usage) => {
-                self.on_usage_updated(unit, batch, &usage, raw.at.get())
+                self.on_usage_updated(unit, batch, usage, raw.at.get())
                     .await
             }
             Event::ModelRequest(report) => {
@@ -1409,9 +1267,7 @@ impl Engine {
                 }
                 Ok(())
             }
-            Event::TurnCompleted(completed) => {
-                self.on_turn_completed(unit, batch, &completed).await
-            }
+            Event::TurnCompleted(completed) => self.on_turn_completed(unit, batch, completed).await,
             Event::TurnCommandCleanup(cleanup) => {
                 if let Some(turn) = self.turn_of(unit, batch, cleanup.turn_id).await?
                     && (turn.state == turn_state::INTERRUPTED || turn.interrupted_by.is_some())
@@ -1427,10 +1283,10 @@ impl Engine {
                 }
                 Ok(())
             }
-            Event::OrchToolCall(call) => self.on_tool_call(batch, &call).await,
+            Event::OrchToolCall(call) => self.on_tool_call(batch, call).await,
             Event::CredentialNeeded(need) => {
                 // A harness that runs on a copy of the credential says it lacks one (the part that keeps
-                // providers): the schedule issues another, coalescing requests while one is in flight.
+                // providers): the schedule issues another, and fails the turn if it asks too often.
                 let lease = threads::open_lease_of(&mut *unit.conn, batch.thread_id).await?;
                 match lease.filter(|lease| lease.mode == "shared") {
                     Some(lease) => lock(&self.inner.credentials).needs(lease.id, need.reason),
@@ -1443,7 +1299,7 @@ impl Engine {
             Event::RawFrame(frame) => {
                 batch
                     .frames
-                    .keep(&mut *unit.conn, &frame, raw.at.get())
+                    .keep(&mut *unit.conn, frame, raw.at.get())
                     .await
             }
             _ => {
@@ -1467,12 +1323,6 @@ impl Engine {
         batch: &Batch,
         opened: &SessionOpened,
     ) -> Result<(), EngineError> {
-        if orch_db::queries::session_dependencies::current_opening(unit.conn, batch.segment.id)
-            .await?
-            != Some(opened.opening_id)
-        {
-            return Ok(());
-        }
         let held = threads::segment(&mut *unit.conn, batch.segment.id)
             .await?
             .and_then(|segment| segment.native_session_ref);
@@ -1560,107 +1410,14 @@ impl Engine {
         Ok(())
     }
 
-    /// End only the admitted turn the connector lost. A repeated report may arrive
-    /// after somebody has already continued in the same segment.
-    async fn on_turn_lost(
-        &self,
-        unit: &mut Unit<'_>,
-        batch: &Batch,
-        lost: &TurnLost,
-    ) -> Result<(), EngineError> {
-        let thread = self.thread_row(unit, batch.thread_id).await?;
-        if thread.current_segment_id != Some(batch.segment.id)
-            || thread.current_turn_id != Some(lost.turn_id)
-        {
-            return Ok(());
-        }
-        let Some(turn) = threads::active_turn(unit.conn, batch.thread_id)
-            .await?
-            .filter(|t| t.id == lost.turn_id && t.segment_id == batch.segment.id)
-        else {
-            return Ok(());
-        };
-        self.record_session_loss(unit, batch, &lost.reason).await?;
-        // A start or steer may have reached the program. Keep the words for the
-        // reader without returning an unconfirmed delivery to the pending queue.
-        let id = thread.node_id;
-        let code = orch_link_contract::events::TurnErrorCode::TurnLost.as_str();
-        let seq = unit.stamp(id).await?;
-        for input in threads::delivering_inputs(unit.conn, id).await? {
-            if input.id == turn.input_id || input.turn_id == Some(turn.id) {
-                threads::change_input(
-                    unit.conn,
-                    input.id,
-                    &[input_state::DELIVERING],
-                    &threads::InputChange {
-                        state: input_state::FAILED,
-                        detail: Some(code),
-                        ..Default::default()
-                    },
-                    seq,
-                )
-                .await?;
-                settle_user_message(unit, id, input.id, "failed").await?;
-            }
-        }
-        // A lost start can precede every authored timeline item. Give its terminal
-        // footer a durable position in opening, paginated history and incremental reads.
-        let message = "Orch could not reattach to this turn. Its outcome is unknown.";
-        add_error_item(
-            unit,
-            id,
-            batch.segment.id,
-            Some(turn.id),
-            code,
-            message,
-            true,
-        )
-        .await?;
-        let mut error = error_json(code, message, true);
-        error["incomplete"] = json!(true);
-        self.end_turn(
-            unit,
-            &thread,
-            &turn,
-            TurnEnd {
-                state: turn_state::FAILED,
-                error: Some(error),
-                input: InputAfter::Keep,
-                then_block: None,
-            },
-        )
-        .await?;
-        Ok(())
-    }
-
-    async fn record_session_loss(
-        &self,
-        unit: &mut Unit<'_>,
-        batch: &Batch,
-        detail: &str,
-    ) -> Result<String, EngineError> {
-        let reason = batch.masker()?.mask_native(detail, false);
-        sqlx::query("UPDATE harnesses SET last_error_at=$4,last_error_detail=$5,updated_at=$4 WHERE provider_id=$1 AND agent_id=$2 AND machine_id=$3")
-            .bind(batch.segment.provider_id).bind(batch.segment.agent_id).bind(batch.machine).bind(unit.now()).bind(&reason)
-            .execute(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
-        lock(&self.inner.sessions).closed(batch.segment.id);
-        Ok(reason)
-    }
-
     async fn on_session_lost(
         &self,
         unit: &mut Unit<'_>,
         batch: &Batch,
         lost: &SessionLost,
     ) -> Result<(), EngineError> {
-        if !lost.uncertain {
-            crate::background_wake::lost(unit, batch.thread_id, batch.segment.id).await?;
-        }
-        let reason = self.record_session_loss(unit, batch, &lost.reason).await?;
+        let reason = batch.masker()?.mask_native(&lost.reason, false);
         if lost.uncertain {
-            if !batch.source.serving {
-                return Ok(());
-            }
             lock(&self.inner.sessions).closed(batch.segment.id);
             sqlx::query("UPDATE harnesses SET last_error_at=$4,last_error_detail=$5,updated_at=$4 WHERE provider_id=$1 AND agent_id=$2 AND machine_id=$3")
                 .bind(batch.segment.provider_id).bind(batch.segment.agent_id).bind(batch.machine).bind(unit.now()).bind(&reason)
@@ -1688,28 +1445,15 @@ impl Engine {
             }
             return Ok(());
         }
-        let observed = unit.now();
-        let Some(was_live) = orch_db::queries::session_dependencies::lost(
-            unit.conn,
-            batch.segment.id,
-            lost.opening_id,
-            observed,
-        )
-        .await?
-        else {
-            return Ok(());
-        };
         crate::background_wake::lost(unit, batch.thread_id, batch.segment.id).await?;
         // A per-conversation CLI can end while its adapter remains able to serve other conversations.
-        if was_live && !lost.expected {
-            sqlx::query("UPDATE harnesses SET last_error_at=$4,last_error_detail=$5,updated_at=$4 WHERE provider_id=$1 AND agent_id=$2 AND machine_id=$3")
+        sqlx::query("UPDATE harnesses SET last_error_at=$4,last_error_detail=$5,updated_at=$4 WHERE provider_id=$1 AND agent_id=$2 AND machine_id=$3")
             .bind(batch.segment.provider_id).bind(batch.segment.agent_id).bind(batch.machine).bind(unit.now()).bind(&reason)
             .execute(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
-        }
         lock(&self.inner.sessions).closed(batch.segment.id);
         let thread = self.thread_row(unit, batch.thread_id).await?;
         let Some(turn) = threads::active_turn(&mut *unit.conn, batch.thread_id).await? else {
-            if was_live && !lost.expected && thread.current_segment_id == Some(batch.segment.id) {
+            if thread.current_segment_id == Some(batch.segment.id) {
                 add_error_item(
                     unit,
                     batch.thread_id,
@@ -1730,7 +1474,7 @@ impl Engine {
         let mut failure = error_json("session_lost", &message, true);
         // An unconfirmed start keeps its existing manual decision: the native process
         // may already have taken that prompt. A confirmed turn uses ordinary recovery.
-        let recovery = if was_live && turn.state == turn_state::RUNNING {
+        let recovery = if turn.state == turn_state::RUNNING {
             self.recover_agent_in(unit, &thread, &turn, &failure)
                 .await?
         } else {
@@ -1878,17 +1622,6 @@ impl Engine {
         }))
     }
 
-    async fn observation_owns_turn(
-        &self,
-        unit: &mut Unit<'_>,
-        batch: &Batch,
-        turn: Id,
-    ) -> Result<bool, EngineError> {
-        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM turns WHERE id=$1 AND thread_id=$2 AND segment_id=$3 AND native_opening_id=$4)")
-            .bind(turn).bind(batch.thread_id).bind(batch.segment.id).bind(batch.source.opening_id)
-            .fetch_one(&mut *unit.conn).await.map_err(orch_db::DbError::from)?)
-    }
-
     async fn on_turn_started(
         &self,
         unit: &mut Unit<'_>,
@@ -2009,9 +1742,6 @@ impl Engine {
         let Some(turn) = self.turn_of(unit, batch, usage.turn_id).await? else {
             return Ok(());
         };
-        if !self.observation_owns_turn(unit, batch, turn.id).await? {
-            return Ok(());
-        }
         // Counter-only rows explicitly assert no token observation. Preserve both existing totals,
         // including unknown totals, while merging their independent quantities through the same reader.
         if usage
@@ -2112,8 +1842,7 @@ impl Engine {
             orch_db::queries::thread_history::selected_turn(unit.conn, batch.thread_id, turn.id)
                 .await?;
         // A program that reports neither tokens nor context leaves the thread's usage as it is: unknown.
-        let thread_changed = batch.source.serving
-            && selected
+        let thread_changed = selected
             && (reports_tokens || reports_context)
             && thread.usage.as_ref() != Some(&whole);
         if turn_changed || thread_changed {
@@ -2194,20 +1923,6 @@ impl Engine {
             .execute(&mut *unit.conn)
             .await
             .map_err(orch_db::DbError::from)?;
-        let pool_health_at = unit.now();
-        crate::resource_choice::health::outcome(
-            unit.conn,
-            turn.id,
-            completed.status == TurnOutcome::Completed,
-            completed
-                .error
-                .as_ref()
-                .map(serde_json::to_value)
-                .transpose()?
-                .as_ref(),
-            pool_health_at,
-        )
-        .await?;
         if !turn.is_active() {
             if turn.state == turn_state::INTERRUPTED
                 && turn
@@ -2262,20 +1977,11 @@ impl Engine {
                 )),
             ),
         };
-        let current_model = batch.source.serving
-            && orch_db::queries::session_dependencies::model_member_matches(
-                unit.conn,
-                batch.segment.id,
-                batch.source.opening_id,
-                Some(turn.id),
-            )
-            .await?;
         if let Some(value) = error.as_mut() {
             *value = crate::redaction::presentation::error(value, batch.masker()?)?;
         }
         if let Some(failure) = completed.error.as_ref()
             && completed.status == TurnOutcome::Failed
-            && current_model
         {
             // What passes (`provider_busy`, `provider_unreachable`) and every failure that no row knows leave
             // the provider as it was. Vendor quota remains an observation attached to this
@@ -2293,7 +1999,7 @@ impl Engine {
                 _ => {}
             }
         }
-        if completed.status == TurnOutcome::Completed && current_model {
+        if completed.status == TurnOutcome::Completed {
             self.accept_provider(unit, batch.segment.provider_id)
                 .await?;
         }
@@ -2376,20 +2082,10 @@ impl Engine {
         started: &ItemStarted,
     ) -> Result<(), EngineError> {
         let turn = self.turn_of(unit, batch, started.turn_id).await?;
-        if let Some(turn) = &turn
-            && batch.source.serving
-            && self.observation_owns_turn(unit, batch, turn.id).await?
-        {
+        if let Some(turn) = &turn {
             // Words of a turn are proof that it runs.
             self.begin_turn(unit, batch.thread_id, turn, None).await?;
             if turn.is_active()
-                && orch_db::queries::session_dependencies::model_member_matches(
-                    unit.conn,
-                    batch.segment.id,
-                    batch.source.opening_id,
-                    Some(turn.id),
-                )
-                .await?
                 && matches!(
                     started.kind,
                     EmittedItemKind::AgentMessage | EmittedItemKind::Reasoning
@@ -2417,7 +2113,7 @@ impl Engine {
         } else {
             "in_progress"
         };
-        add_item_observed(
+        add_captured_item(
             unit,
             &ItemSpec {
                 thread: batch.thread_id,
@@ -2431,7 +2127,6 @@ impl Engine {
                 payload: &payload,
                 native_ref: Some(&started.native_ref),
             },
-            Some(batch.source),
             Some((self, batch.masker()?)),
         )
         .await?;
@@ -2837,12 +2532,8 @@ impl Engine {
         {
             self.record_review_item(
                 unit,
-                crate::approval_review::ReviewSource {
-                    thread: batch.thread_id,
-                    segment: batch.segment.id,
-                    serving: batch.source.serving,
-                    opening_id: batch.source.opening_id,
-                },
+                batch.thread_id,
+                batch.segment.id,
                 &completed.native_ref,
                 existing.as_ref().and_then(|item| item.turn_id),
                 &orch_types::storable::json(&payload),
@@ -2870,13 +2561,12 @@ impl Engine {
         if kind == "error" {
             payload = crate::redaction::presentation::item(&kind, &payload, batch.masker()?)?.value;
             let turn = existing.as_ref().and_then(|item| item.turn_id);
-            if let Some(observed) = observations::rerouted_from(
+            if let Some(observed) = observations::rerouted(
                 unit,
                 batch.thread_id,
                 batch.segment.id,
                 turn,
                 &orch_types::storable::json(&payload),
-                Some(batch.source),
             )
             .await?
             {
@@ -2899,12 +2589,10 @@ impl Engine {
                         Some(turn) => self.turn_of(unit, batch, turn).await?,
                         None => None,
                     }
-                } else if batch.source.serving {
+                } else {
                     threads::active_turn(&mut *unit.conn, batch.thread_id)
                         .await?
                         .filter(|turn| turn.segment_id == batch.segment.id)
-                } else {
-                    None
                 };
                 let source_turn = if kind == "tool_call" {
                     orch_db::queries::approvals::content_source_turn(
@@ -2917,19 +2605,7 @@ impl Engine {
                 } else {
                     None
                 };
-                let turn = match turn {
-                    Some(turn) if self.observation_owns_turn(unit, batch, turn.id).await? => {
-                        Some(turn)
-                    }
-                    _ => None,
-                };
-                let source_turn = match source_turn {
-                    Some(turn) if self.observation_owns_turn(unit, batch, turn).await? => {
-                        Some(turn)
-                    }
-                    _ => None,
-                };
-                add_item_observed(
+                add_captured_item(
                     unit,
                     &ItemSpec {
                         thread: batch.thread_id,
@@ -2943,7 +2619,6 @@ impl Engine {
                         payload: &payload,
                         native_ref: Some(&completed.native_ref),
                     },
-                    Some(batch.source),
                     Some((self, batch.masker()?)),
                 )
                 .await?;
@@ -3003,12 +2678,11 @@ impl Engine {
                 };
                 let observed = recovered.as_ref().unwrap_or(&item);
                 if status == "completed" {
-                    observations::completed_item_from(
+                    observations::completed_item(
                         unit,
                         observed,
                         &orch_types::storable::json(&payload),
                         Some(&item.payload),
-                        batch.source.serving,
                     )
                     .await?;
                 } else {
@@ -3055,7 +2729,6 @@ impl Engine {
 /// What the events of one delivery share.
 #[derive(Debug)]
 struct Batch {
-    source: NativeObservation,
     machine: Id,
     thread_id: Id,
     segment: SegmentRow,
@@ -3196,18 +2869,15 @@ mod tests {
                 data: data.to_owned(),
             })
         };
-        let joined = joined_deltas(
-            vec![
-                (1, delta("a", DeltaField::Text, 0, "Hél")),
-                (2, delta("a", DeltaField::Text, 3, "lo")),
-                (3, delta("a", DeltaField::Summary, 0, "s")),
-                (4, delta("b", DeltaField::Text, 0, "x")),
-                (5, delta("b", DeltaField::Text, 1, "y")),
-                (6, delta("b", DeltaField::Text, 5, "z")),
-                (7, delta("a", DeltaField::Text, 5, "!")),
-            ],
-            |_, _| true,
-        );
+        let joined = joined_deltas(vec![
+            (1, delta("a", DeltaField::Text, 0, "Hél")),
+            (2, delta("a", DeltaField::Text, 3, "lo")),
+            (3, delta("a", DeltaField::Summary, 0, "s")),
+            (4, delta("b", DeltaField::Text, 0, "x")),
+            (5, delta("b", DeltaField::Text, 1, "y")),
+            (6, delta("b", DeltaField::Text, 5, "z")),
+            (7, delta("a", DeltaField::Text, 5, "!")),
+        ]);
         let seen: Vec<(i32, String, i64, i64, String)> = joined
             .into_iter()
             .filter_map(|(raw, event)| match event {

@@ -301,7 +301,6 @@ macro_rules! file_source {
 file_source! {
     FILE_LIST = "EnvironmentFileList";
     FILE_STAT = "EnvironmentFileStat";
-    FILE_CONTENT = "EnvironmentFileContentGet";
     FILE_PREVIEW = "EnvironmentFilePreviewGet";
     FILE_FETCH = "EnvironmentFileFetch";
     FILE_WRITE = "EnvironmentFileContentPut";

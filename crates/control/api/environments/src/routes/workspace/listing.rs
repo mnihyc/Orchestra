@@ -155,13 +155,6 @@ pub async fn mark_cached(
     entries: &mut [DirEntry],
     allowed: orch_access_contract::permissions::FileReach,
 ) -> ApiResult<()> {
-    if orch_engine::transfers::relay_on(conn, orch_settings::Place::Environment(environment)).await
-    {
-        for entry in entries {
-            entry.cached = false;
-        }
-        return Ok(());
-    }
     let keys: Vec<String> = entries
         .iter()
         .filter(|entry| entry.kind == DirEntryKind::File)

@@ -14,7 +14,7 @@ use http::{Method, StatusCode};
 use orch_access_contract::{decisions::ObjectRef, key_scope::KeyScope, permissions::ResourceKind};
 use orch_api_contract::resources::{TemplateImport, TemplateImportBody, UnitKind};
 use orch_api_core::{
-    middleware::authentication::{new_api_token, token_hash},
+    middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash},
     testing::{RawReply, TestApp},
 };
 use orch_authz::ownership::{NewAccess, start_resource};
@@ -61,7 +61,7 @@ async fn key(world: &World, user: Id, rules: Vec<Json>) -> Key {
     let scope: KeyScope = serde_json::from_value(json!({"rules":rules})).unwrap();
     assert!(scope.validate().is_empty());
     let id = new_id();
-    let secret = new_api_token(id);
+    let secret = new_token(API_TOKEN_PREFIX);
     identity::create_api_token_scoped(
         &mut *world.conn().await,
         &identity::NewApiToken {
@@ -483,19 +483,13 @@ struct Gate {
 }
 #[async_trait::async_trait]
 impl BlobStore for Gate {
-    fn lifetimes(&self) -> &orch_blob_contract::lifetime::Lifetimes {
-        self.inner.lifetimes()
-    }
-
-    async fn put_held(
+    async fn put(
         &self,
         hash: &Hash,
         size: Option<i64>,
         body: ByteStream,
-        publication: &orch_blob_contract::lifetime::Publication,
     ) -> Result<Stored, BlobError> {
-        publication.check(self.lifetimes(), hash)?;
-        self.inner.put_held(hash, size, body, publication).await
+        self.inner.put(hash, size, body).await
     }
     async fn get(&self, hash: &Hash, range: Option<ByteRange>) -> Result<BlobRead, BlobError> {
         let read = self.inner.get(hash, range).await;
@@ -539,13 +533,8 @@ impl BlobStore for Gate {
         }
         Ok(value)
     }
-    async fn delete_held(
-        &self,
-        hash: &Hash,
-        retirement: &orch_blob_contract::lifetime::Retirement,
-    ) -> Result<bool, BlobError> {
-        retirement.check(self.lifetimes(), hash)?;
-        self.inner.delete_held(hash, retirement).await
+    async fn delete(&self, hash: &Hash) -> Result<bool, BlobError> {
+        self.inner.delete(hash).await
     }
 }
 fn gate(s: &mut Scene, at: GateAt) -> Arc<Barrier> {

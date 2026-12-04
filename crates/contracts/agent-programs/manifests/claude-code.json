@@ -142,10 +142,6 @@
         "name": "parallel_calls"
       },
       {
-        "name": "auto_review",
-        "feature": "approval_modes.auto"
-      },
-      {
         "name": "image_result",
         "feature": "input_images"
       },
@@ -163,10 +159,6 @@
       {
         "name": "input_prefix",
         "feature": "native_input_prefix"
-      },
-      {
-        "name": "confinement.no_tools",
-        "feature": "side_thread_modes.no_tools"
       }
     ],
     "tool_names": {

@@ -100,7 +100,7 @@ use orch_api_contract::binding::BindingOptions;
 
 use orch_api_contract::binding::BindingProgramReport;
 
-use orch_api_contract::binding::{BindingProvider, BindingProviderSetup};
+use orch_api_contract::binding::BindingProvider;
 
 use orch_api_contract::binding::CredentialHolder;
 
@@ -230,7 +230,7 @@ use orch_settings::get as setting;
 
 use orch_settings_contract::registry::keys;
 
-use orch_types::{Id, Json};
+use orch_types::Id;
 
 use serde::Serialize;
 
@@ -354,13 +354,17 @@ async fn rebind_failed(conn: &mut Conn, thread: Id, error: RebindError) -> ApiEr
             "the thread is in no environment yet, and a binding is worked out in one",
         )
         .with("reason", "no_environment"),
-        RebindError::AgentStartFailed(policy) => super::harness_start_failed(policy.as_deref()),
         RebindError::AgentNotReported => ApiError::new(
             ErrorCode::BindingIncompatible,
             "the agent profile has not reported what its harness is",
         )
         .with("reason", HARNESS_UNREPORTED),
-        RebindError::ModelNotAllowed(model, why) => super::model_refusal(&model, why),
+        RebindError::ModelNotAllowed(model) => ApiError::new(
+            ErrorCode::ModelNotAllowed,
+            format!("the model {model} is not available here"),
+        )
+        .with("reason", "model")
+        .with("model", model),
         RebindError::EffortNotListed(effort) => ApiError::new(
             ErrorCode::ModelNotAllowed,
             format!("the model does not take the effort {effort}"),
@@ -544,7 +548,6 @@ fn arrangement_view(
         tool_set: isolation.tool_set.clone(),
         executor_ref: executor_ref.clone(),
         isolation: Isolation {
-            translation: isolation.translation,
             kind,
             harness_runs_in: if isolation.harness_with_provider {
                 HarnessPlace::Provider
@@ -596,18 +599,12 @@ fn model_options(
     settings: &Resolved,
     entries: Option<&[&orch_access_contract::permissions::ProviderUse]>,
 ) -> ApiResult<Vec<ModelOption>> {
-    let mut options = model_options_for(
+    model_options_for(
         rows,
         settings,
         entries,
         orch_access_contract::permissions::ProviderUsePurpose::Work,
-    )?;
-    options.retain(|model| {
-        model.purpose.as_ref().is_none_or(|purpose| {
-            purpose.supports_purpose(orch_provider_contract::models::ModelPurpose::Generation)
-        })
-    });
-    Ok(options)
+    )
 }
 
 fn model_options_for(
@@ -666,7 +663,6 @@ fn model_options_for(
             };
             let (parameters, purpose) =
                 orch_provider_contract::models::composed_model_with_purpose(
-                    &row.model_name,
                     &row.parameters,
                     &row.groups,
                     &row.option_layers,
@@ -723,7 +719,6 @@ struct Ground<'a> {
     offers: Option<&'a EnvironmentOffers>,
     orch_tools: &'a OrchToolsOf,
     scope: Option<&'a NodeRef>,
-    translation_scope: Option<&'a NodeRef>,
 }
 
 /// The providers the caller can see, each with whether they may use it, its models, and the
@@ -745,7 +740,6 @@ struct ChoiceProjection {
 async fn provider_candidates(
     conn: &mut Conn,
     principal: &Principal,
-    work: &Principal,
     thread: Id,
     bounds: Option<&dyn choice_window::Bounds>,
 ) -> ApiResult<ProviderCandidates> {
@@ -777,7 +771,7 @@ async fn provider_candidates(
     let may_use = choice_window::select(
         conn,
         &choice_window::Usable {
-            principal: work,
+            principal,
             kind: ResourceKind::Provider,
             thread,
             policies: &policies,
@@ -789,7 +783,7 @@ async fn provider_candidates(
     let may_use_agent = choice_window::select(
         conn,
         &choice_window::Usable {
-            principal: work,
+            principal,
             kind: ResourceKind::Agent,
             thread,
             policies: &policies,
@@ -944,7 +938,7 @@ async fn providers_of(
     app: &crate::state::AppState,
     ground: &Ground<'_>,
 ) -> ApiResult<Vec<BindingProvider>> {
-    let candidates = provider_candidates(conn, principal, principal, ground.thread, None).await?;
+    let candidates = provider_candidates(conn, principal, ground.thread, None).await?;
     providers_from(conn, principal, app, ground, &candidates, None, None).await
 }
 
@@ -1135,36 +1129,8 @@ async fn providers_from(
             } else {
                 allowing.clone()
             };
-        let model_rows = models_of_provider(conn, id).await?;
-        let holds = |permission| each.held.iter().any(|grant| grant.permission == permission);
-        let setup = if row.status == "needs_setup" && holds(Permission::ProviderView) {
-            let credential = row.facts.get("credential");
-            let yields = credential
-                .and_then(|fact| fact.get("yields"))
-                .and_then(Json::as_str);
-            let expired = credential
-                .and_then(|fact| fact.get("expires_at"))
-                .and_then(Json::as_str)
-                .and_then(|end| end.parse::<orch_types::Time>().ok())
-                .is_some_and(|end| end <= principal.now());
-            if row.kind == "subscription" && expired && matches!(yields, Some("key" | "token")) {
-                Some(BindingProviderSetup::SignInLapsed {
-                    can_sign_in: holds(Permission::ProviderManage),
-                })
-            } else if row.kind == "subscription"
-                && (expired || !matches!(yields, Some("login" | "token")))
-            {
-                Some(BindingProviderSetup::NeedsSignIn)
-            } else if model_rows.iter().all(|model| !model.enabled) {
-                Some(BindingProviderSetup::NeedsModel)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
         let models = model_options(
-            model_rows,
+            models_of_provider(conn, id).await?,
             ground.settings,
             granted.map(|_| for_models.as_slice()),
         )?;
@@ -1254,17 +1220,7 @@ async fn providers_from(
                                 agent,
                                 descriptor,
                                 &orch_tools,
-                                if !ground.settings.translation_allowed
-                                    && option
-                                        .arrangement
-                                        .as_ref()
-                                        .and_then(|chosen| chosen.protocol.as_ref())
-                                        .is_some_and(|protocol| !row.protocols.contains(protocol))
-                                {
-                                    ground.translation_scope
-                                } else {
-                                    ground.scope
-                                },
+                                ground.scope,
                             )
                         })
                         .collect::<ApiResult<Vec<_>>>()?
@@ -1325,7 +1281,6 @@ async fn providers_from(
                 .and_then(|id| owners.get(&id).cloned()),
             grouping: metadata,
             provider: name,
-            setup,
             usable: reason.is_none() && policy_source.is_none(),
             reason: if policy_source.is_some() {
                 Some("provider_not_allowed".to_owned())
@@ -1357,7 +1312,6 @@ struct EnvironmentCandidates {
 async fn environment_candidates(
     conn: &mut Conn,
     principal: &Principal,
-    work: &Principal,
     thread: Id,
     required: Permission,
     bounds: Option<&dyn choice_window::Bounds>,
@@ -1369,7 +1323,7 @@ async fn environment_candidates(
     let managed = choice_window::select(
         conn,
         &choice_window::Usable {
-            principal: work,
+            principal,
             kind: ResourceKind::Environment,
             thread,
             policies: &policies,
@@ -1407,8 +1361,7 @@ async fn environments_of(
     thread: Id,
     required: Permission,
 ) -> ApiResult<Vec<BindingEnvironment>> {
-    let candidates =
-        environment_candidates(conn, principal, principal, thread, required, None).await?;
+    let candidates = environment_candidates(conn, principal, thread, required, None).await?;
     environments_from(conn, principal, app, topic, required, &candidates, None).await
 }
 
@@ -1529,16 +1482,6 @@ async fn environments_from(
         .filter_map(|row| row.machine_id)
         .collect();
     let machines = machine_refs(app, conn, &machine_ids).await?;
-    let readable_ids: Vec<_> = machine_ids
-        .into_iter()
-        .filter(|id| projection.is_none_or(|p| p.machines.contains(id)))
-        .collect();
-    let capacity = orch_api_base::routes::environments::places::machine_capacities(
-        conn,
-        principal,
-        &readable_ids,
-    )
-    .await?;
     let mut topic_ids: Vec<Id> = uses.iter().flat_map(|each| each.topics.clone()).collect();
     topic_ids.sort_unstable();
     topic_ids.dedup();
@@ -1573,16 +1516,9 @@ async fn environments_from(
         } else {
             2
         };
-        let machine = row
-            .machine_id
-            .filter(|_| row.placement == "connected")
-            .filter(|id| projection.is_none_or(|p| p.machines.contains(id)))
-            .and_then(|id| machines.get(&id).cloned());
         listed.push((
             group,
             BindingEnvironment {
-                room: None,
-                capacity: machine.as_ref().and_then(|m| capacity.get(&m.id)).cloned(),
                 owner: Some(environment.owner.clone()),
                 grouping: {
                     let mut metadata = grouped
@@ -1616,7 +1552,13 @@ async fn environments_from(
                         name: name.clone(),
                         address: host_addresses.get(host).cloned().unwrap_or_default(),
                     }),
-                machine,
+                machine: row
+                    .machine_id
+                    .filter(|_| row.placement == "connected")
+                    .filter(|machine| {
+                        projection.is_none_or(|projection| projection.machines.contains(machine))
+                    })
+                    .and_then(|machine| machines.get(&machine).cloned()),
                 threads: used_here.map_or(0, |used| used.threads),
                 usable: reason.is_none(),
                 reason: reason.map(str::to_owned),
@@ -1635,20 +1577,6 @@ async fn environments_from(
     }
     // Stable: within a group the environments stay in the order they were made.
     listed.sort_by_key(|(group, _)| *group);
-    let sources: Vec<_> = listed
-        .iter()
-        .map(|(_, row)| {
-            (
-                row.environment.id,
-                row.host.as_ref().map(|h| h.id),
-                row.machine.as_ref().filter(|m| m.online).map(|m| m.id),
-            )
-        })
-        .collect();
-    let rooms = orch_db::queries::placement_room::for_environments(conn, &sources).await?;
-    for (_, row) in &mut listed {
-        row.room = rooms.get(&row.environment.id).copied();
-    }
     Ok(listed.into_iter().map(|(_, each)| each).collect())
 }
 
@@ -1981,12 +1909,6 @@ async fn options(ctx: Ctx, (): (), (): ()) -> ApiResult<BindingOptions> {
             .remove(&node),
         None => None,
     };
-    let translation_scope = match settings.translation_scope {
-        Some(node) => node_view::refs(&mut conn, &principal, &[node], Policy::default())
-            .await?
-            .remove(&node),
-        None => None,
-    };
     let defaults = defaults_of(&mut conn, &principal, topic).await?;
     timing.phase("settings_and_environment");
     let providers = providers_of(
@@ -2000,7 +1922,6 @@ async fn options(ctx: Ctx, (): (), (): ()) -> ApiResult<BindingOptions> {
             offers: offers.as_ref(),
             orch_tools: &orch_tools,
             scope: scope.as_ref(),
-            translation_scope: translation_scope.as_ref(),
         },
     )
     .await?;

@@ -3,7 +3,7 @@ use super::*;
 use orch_access_contract::key_scope::KeyScope;
 use orch_api_contract::common::IDEMPOTENCY_HEADER;
 use orch_api_core::{
-    middleware::authentication::{new_api_token, token_hash},
+    middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash},
     testing::RawReply,
 };
 use orch_db::queries::identity;
@@ -27,12 +27,11 @@ async fn read_key(world: &World, user: Id, kind: &str, id: Id, op: &str) -> Stri
 async fn read_key_rules(world: &World, user: Id, rules: Vec<serde_json::Value>) -> String {
     let scope: KeyScope = serde_json::from_value(json!({"rules":rules})).unwrap();
     assert!(scope.validate().is_empty());
-    let issued_key_id = new_id();
-    let token = new_api_token(issued_key_id);
+    let token = new_token(API_TOKEN_PREFIX);
     identity::create_api_token_scoped(
         &mut *world.conn().await,
         &identity::NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: user,
             name: "Current accepted job Read",
             token_hash: &token_hash(&token),
@@ -642,12 +641,11 @@ async fn an_actual_empty_node_move_acceptance_replays_its_identity_without_reope
     ];
     let scope:KeyScope=serde_json::from_value(json!({"rules":[{"target":{"kind":"org","id":team.c.acme,"reach":"subtree"},"resources":resources,"allow":[{"operation":"NodeEnvironmentMoveCreate","actions":["read"]}]}]})).unwrap();
     assert!(scope.validate().is_empty());
-    let issued_key_id = new_id();
-    let reader = new_api_token(issued_key_id);
+    let reader = new_token(API_TOKEN_PREFIX);
     identity::create_api_token_scoped(
         &mut *world.conn().await,
         &identity::NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: team.c.admin.id(),
             name: "Current empty accepted move Read",
             token_hash: &token_hash(&reader),

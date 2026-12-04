@@ -10,6 +10,8 @@ use crate::middleware::requests::ApiError;
 
 use crate::middleware::requests::ApiResult;
 
+use crate::registry::Answer;
+
 use crate::registry::Ctx;
 
 use crate::registry::Registry;
@@ -23,6 +25,8 @@ use crate::routes::usage::caps;
 use crate::routes::usage::caps::PreparedReached;
 
 use futures::future::BoxFuture;
+
+use http::header::CACHE_CONTROL;
 
 use orch_access_contract::decisions::ObjectRef;
 
@@ -47,6 +51,8 @@ use orch_api_contract::thread_sources::Source;
 use orch_api_contract::threads::ThreadLimits;
 
 use orch_api_contract::threads::ThreadOpening;
+
+use orch_api_contract::threads::ThreadOpeningGet;
 
 use orch_api_contract::threads::ThreadOpeningGetQuery;
 
@@ -73,16 +79,12 @@ use orch_types::Id;
 use std::collections::BTreeMap;
 
 use std::collections::BTreeSet;
-
-#[path = "opening/session.rs"]
-mod session;
-
 pub(super) fn mount(registry: &mut Registry) {
-    let openings = std::sync::Arc::new(native::thread_openings::Openings::default());
-    registry.on_thread_opening::<Opening>(openings.clone());
-    let mut addressed = Registry::new();
-    addressed.on_thread_opening::<Opening>(openings);
-    session::mount(registry, addressed.into_router());
+    registry.on_snapshot_read_with_optional_operation(
+        ThreadOpeningGet,
+        native::selected::<Opening>,
+        opening,
+    );
 }
 
 fn available<T>(result: ApiResult<T>) -> ApiResult<Option<T>> {
@@ -158,6 +160,8 @@ struct Witness {
     projection_revision: i64,
     viewed_segment: Option<Id>,
     current_segment: Option<Id>,
+    draft: bool,
+    parameters: bool,
     provider: bool,
     controls: Vec<(KeyTargetKind, Option<Id>)>,
     names: BTreeSet<Id>,
@@ -171,41 +175,7 @@ struct Prepared {
     provider: Option<crate::routes::resources::providers::PreparedProjection>,
     bounds: NameBounds,
     pending: Option<crate::input_schedules::PreparedThreadPending>,
-    draft: bool,
-    parameters: bool,
-    witness: Option<Witness>,
-}
-
-async fn can_read_draft(conn: &mut Conn, principal: &Principal, thread: Id) -> ApiResult<bool> {
-    Ok(available(
-        authorization::require_projected(
-            conn,
-            principal,
-            thread,
-            authorization::exact(Permission::ThreadInteract),
-            Act::Use,
-            Policy::default(),
-            native::modern(principal.caller()),
-        )
-        .await,
-    )?
-    .is_some())
-}
-
-async fn thread_pending(
-    conn: &mut Conn,
-    principal: &Principal,
-    topic: Id,
-    thread: Id,
-    follows_active: bool,
-) -> ApiResult<Option<crate::input_schedules::PreparedThreadPending>> {
-    if follows_active {
-        available(
-            crate::input_schedules::prepare_thread_pending(conn, principal, topic, thread).await,
-        )
-    } else {
-        Ok(None)
-    }
+    witness: Witness,
 }
 
 struct Opening;
@@ -216,50 +186,6 @@ impl native::Selected for Opening {
     type Value = Prepared;
     type Reply = ThreadOpening;
     const DECLARATION: &'static Declaration<Source> = &sources::OPENING;
-
-    fn select_ordinary<'a>(
-        ctx: &'a Ctx,
-        conn: &'a mut Conn,
-        principal: &'a Principal,
-        query: &'a Self::Query,
-    ) -> BoxFuture<'a, ApiResult<(Prepared, Vec<native::Facts<Source>>)>> {
-        if !ctx.ordinary_browser_opening() {
-            return Self::select(ctx, conn, principal.caller(), query);
-        }
-        Box::pin(async move {
-            let thread = ctx.id("id")?;
-            // The ordinary snapshot has checked Thread View. Each private pane keeps its own gate.
-            readers::require_readable(conn, principal, thread).await?;
-            let (row, projection) =
-                thread_continuations::opening_thread(conn, thread, query.continuation_id)
-                    .await?
-                    .ok_or_else(ApiError::not_found)?;
-            let draft = can_read_draft(conn, principal, thread).await?;
-            let reached =
-                caps::prepare_reached_for_thread(ctx, conn, principal, thread, None).await?;
-            let pending = thread_pending(
-                conn,
-                principal,
-                row.topic_id,
-                thread,
-                projection.follows_active,
-            )
-            .await?;
-            Ok((
-                Prepared {
-                    query: query.clone(),
-                    reached: Some(reached),
-                    provider: None,
-                    bounds: NameBounds::default(),
-                    pending,
-                    draft,
-                    parameters: true,
-                    witness: None,
-                },
-                Vec::new(),
-            ))
-        })
-    }
 
     fn select<'a>(
         ctx: &'a Ctx,
@@ -287,14 +213,20 @@ impl native::Selected for Opening {
             let projection = thread_continuations::projection(conn, id, query.continuation_id)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
-            let settings = readers::prepare_settings_views(
-                conn,
-                &principal,
-                id,
-                Some(super::parameters::FIRST_SCREEN_SETTINGS),
-            )
-            .await?;
-            let draft = can_read_draft(conn, &principal, id).await?;
+            let settings = readers::prepare_settings(conn, &principal, id).await?;
+            let draft = available(
+                authorization::require_projected(
+                    conn,
+                    &principal,
+                    id,
+                    authorization::exact(Permission::ThreadInteract),
+                    Act::Use,
+                    Policy::default(),
+                    native::modern(caller),
+                )
+                .await,
+            )?
+            .is_some();
 
             // These are actual current native binding rows, before descriptor/model projection.
             let mut binding = Vec::new();
@@ -348,29 +280,21 @@ impl native::Selected for Opening {
                 Some(caps::prepare_reached_for_thread(ctx, conn, &principal, id, None).await?);
             let prepared_caps = reached.as_ref().ok_or_else(ApiError::not_found)?;
             let mut cap_sources = Vec::new();
-            let mut caps_complete = true;
             for home in prepared_caps.homes() {
-                match home {
-                    Home::Node(node) => cap_sources.push(targets::node(conn, node).await?),
-                    Home::Provider { provider, .. } => match targets::page_object(
-                        conn,
-                        ObjectRef {
-                            kind: ObjectKind::Provider,
-                            id: provider,
-                        },
-                    )
-                    .await
-                    {
-                        Ok(target) => cap_sources.push(target),
-                        // A cap kept by a deleted provider leaves the limits pane unavailable;
-                        // the thread still opens.
-                        Err(error) if matches!(error.problem.status, 404 | 410) => {
-                            caps_complete = false;
-                        }
-                        Err(error) => return Err(error),
-                    },
-                    Home::System => cap_sources.push(targets::system()),
-                }
+                cap_sources.push(match home {
+                    Home::Node(node) => targets::node(conn, node).await?,
+                    Home::Provider { provider, .. } => {
+                        targets::page_object(
+                            conn,
+                            ObjectRef {
+                                kind: ObjectKind::Provider,
+                                id: provider,
+                            },
+                        )
+                        .await?
+                    }
+                    Home::System => targets::system(),
+                });
             }
             cap_sources.extend(
                 crate::routes::access::operations::group_targets(
@@ -384,9 +308,7 @@ impl native::Selected for Opening {
                 )
                 .await?,
             );
-            if caps_complete
-                && permitted(ctx, &base, caller, Source::OpeningControls, &cap_sources)?
-            {
+            if permitted(ctx, &base, caller, Source::OpeningControls, &cap_sources)? {
                 controls.extend(cap_sources);
             } else {
                 // A limits pane is complete or unavailable; a key does not silently remove a cap.
@@ -462,14 +384,19 @@ impl native::Selected for Opening {
             if let Some(ids) = &mut cap_ids {
                 ids.sort_unstable();
             }
-            let mut pending = thread_pending(
-                conn,
-                &principal,
-                row.topic_id,
-                id,
-                projection.follows_active,
-            )
-            .await?;
+            let mut pending = if projection.follows_active {
+                available(
+                    crate::input_schedules::prepare_thread_pending(
+                        conn,
+                        &principal,
+                        row.topic_id,
+                        id,
+                    )
+                    .await,
+                )?
+            } else {
+                None
+            };
             if let Some(selected) = &pending
                 && !permitted(
                     ctx,
@@ -488,6 +415,8 @@ impl native::Selected for Opening {
                 projection_revision: projection.projection_revision,
                 viewed_segment: projection.viewed_segment_id,
                 current_segment: row.current_segment_id,
+                draft,
+                parameters,
                 provider: provider.is_some(),
                 controls: control_ids,
                 names: bounds.nodes.clone(),
@@ -512,9 +441,7 @@ impl native::Selected for Opening {
                     provider,
                     bounds,
                     pending,
-                    draft,
-                    parameters,
-                    witness: Some(witness),
+                    witness,
                 },
                 facts,
             ))
@@ -549,7 +476,6 @@ impl native::Selected for Opening {
             let sync = super::read::sync_window_in(
                 ctx,
                 conn,
-                principal,
                 ThreadSyncGetQuery {
                     limit: query.limit,
                     continuation_id: query.continuation_id,
@@ -559,7 +485,7 @@ impl native::Selected for Opening {
                 limit,
             )
             .await?;
-            let draft = if value.draft {
+            let draft = if value.witness.draft {
                 super::drive::draft_in(ctx, conn).await?
             } else {
                 None
@@ -583,7 +509,7 @@ impl native::Selected for Opening {
                     )
                 })
                 .collect::<Vec<_>>();
-            let mut parameters = if value.parameters {
+            let mut parameters = if value.witness.parameters {
                 available(
                     super::parameters::parameters_in(
                         ctx,
@@ -595,10 +521,7 @@ impl native::Selected for Opening {
                         } else {
                             super::parameters::ProviderView::Native
                         },
-                        super::parameters::ParameterProjection::FirstScreen {
-                            models: &shown_models,
-                            thread: &sync.thread,
-                        },
+                        super::parameters::ParameterProjection::FirstScreen(&shown_models),
                     )
                     .await,
                 )?
@@ -641,9 +564,7 @@ impl native::Selected for Opening {
                 .is_none_or(|projection| projection.follows_active);
             let gateway = if follows_active {
                 Some(
-                    match crate::routes::gateways::thread_in(ctx, conn, principal, ctx.id("id")?)
-                        .await
-                    {
+                    match crate::routes::gateways::thread_in(ctx, conn, ctx.id("id")?).await {
                         Ok(data) => orch_api_contract::nodes::OverviewPart::Ready { data },
                         Err(error) => {
                             let error = if native::modern(principal.caller()) {
@@ -716,11 +637,17 @@ impl native::Selected for Opening {
         opened: &'a Prepared,
         fresh: &'a Prepared,
     ) -> BoxFuture<'a, ApiResult<bool>> {
-        Box::pin(async move {
-            Ok(opened.witness.is_some()
-                && opened.witness == fresh.witness
-                && opened.draft == fresh.draft
-                && opened.parameters == fresh.parameters)
-        })
+        Box::pin(async move { Ok(opened.witness == fresh.witness) })
     }
+}
+
+async fn opening(
+    ctx: Ctx,
+    query: ThreadOpeningGetQuery,
+    (): (),
+) -> ApiResult<Answer<ThreadOpening>> {
+    Ok(
+        Answer::from(native::selected_read::<Opening>(ctx, query, ()).await?)
+            .header(CACHE_CONTROL, crate::sign_in::NOT_KEPT),
+    )
 }

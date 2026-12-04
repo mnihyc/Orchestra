@@ -323,39 +323,6 @@ fn attach_body(environment_id: orch_types::Id, root: &std::path::Path) -> EnvAtt
     }
 }
 
-/// The connector program polls every command on one of Tokio's workers with the default stack of 2 MiB (the tests'
-/// own threads have a larger one): a directory attaches there in an unoptimised build too, whatever the futures of the
-/// role's other commands, a repository clone among them, hold.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_directory_attaches_on_the_worker_stack_of_the_connector_program() {
-    const CONNECTOR_WORKER_STACK: usize = 2 * 1024 * 1024;
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .thread_stack_size(CONNECTOR_WORKER_STACK)
-        .enable_all()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let mut rig = EnvRig::new();
-        let workspace = rig.directory("worker-stack");
-        std::fs::write(workspace.join("kept.txt"), "kept").unwrap();
-        rig.start().await;
-        rig.succeed(&attach_body(rig.environment, &workspace)).await;
-        assert!(
-            rig.connector
-                .as_ref()
-                .unwrap()
-                .environment_role()
-                .unwrap()
-                .host()
-                .environment(rig.environment)
-                .is_ok(),
-            "the directory is attached"
-        );
-        rig.stop().await;
-    });
-}
-
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_path_outside_the_workspace_is_refused_whatever_the_command() {
@@ -372,10 +339,10 @@ async fn a_path_outside_the_workspace_is_refused_whatever_the_command() {
     let environment_id = rig.environment;
     let blob = rig.stored(b"content");
 
-    for (path, refusal) in [
-        ("../outside/secret.txt", "not_found"),
-        ("src/../../outside/secret.txt", "not_found"),
-        ("/etc/hostname", "files.reach_denied"),
+    for path in [
+        "../outside/secret.txt",
+        "src/../../outside/secret.txt",
+        "/etc/hostname",
     ] {
         let named = path.to_owned();
         assert_eq!(
@@ -386,7 +353,7 @@ async fn a_path_outside_the_workspace_is_refused_whatever_the_command() {
                 path: named.clone()
             })
             .await,
-            refusal,
+            "not_found",
             "{path}"
         );
         assert_eq!(
@@ -399,7 +366,7 @@ async fn a_path_outside_the_workspace_is_refused_whatever_the_command() {
                 max_bytes: None,
             })
             .await,
-            refusal,
+            "not_found",
             "{path}"
         );
         assert_eq!(
@@ -413,7 +380,7 @@ async fn a_path_outside_the_workspace_is_refused_whatever_the_command() {
                 expected_hash: None
             })
             .await,
-            refusal,
+            "not_found",
             "{path}"
         );
         assert_eq!(
@@ -423,7 +390,7 @@ async fn a_path_outside_the_workspace_is_refused_whatever_the_command() {
                 path: named.clone()
             })
             .await,
-            refusal,
+            "not_found",
             "{path}"
         );
         assert_eq!(
@@ -438,7 +405,7 @@ async fn a_path_outside_the_workspace_is_refused_whatever_the_command() {
                 page: None,
             })
             .await,
-            refusal,
+            "not_found",
             "{path}"
         );
     }
@@ -858,54 +825,6 @@ async fn an_executor_that_runs_a_harnesss_build_is_not_available_in_a_runtime_th
 }
 
 #[cfg(target_os = "linux")]
-#[tokio::test]
-async fn a_fresh_connector_attaches_its_own_workspace_and_home_without_sharing_existing_directories()
- {
-    let mut rig = EnvRig::new();
-    rig.config.environment.roots.clear();
-    rig.config.storage.clear();
-    rig.start().await;
-    let mut attach = attach_body(rig.environment, rig.data.path());
-    attach.data_sources = Some(Default::default());
-    attach.workspace_root = None;
-    attach.data_generation = Some(1);
-    let attached = rig.succeed(&attach).await;
-    let workspace = std::path::Path::new(attached["workspace_root"].as_str().unwrap());
-    let home = std::path::Path::new(attached["home"].as_str().unwrap());
-    assert!(workspace.starts_with(rig.data.path().join("environment-data")));
-    assert!(home.starts_with(rig.data.path().join("environment-data")));
-    assert_ne!(workspace, home);
-    std::fs::write(workspace.join("kept-note"), "keep").unwrap();
-    let listed = rig
-        .succeed(&FsList {
-            access: orch_link_contract::commands::FsAccess::roots(),
-            prefix: None,
-            environment_id: rig.environment,
-            mount: None,
-            path: String::new(),
-            watch_id: None,
-            watch_instance: None,
-            page: None,
-        })
-        .await;
-    assert!(
-        listed["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row["name"] == "kept-note")
-    );
-    let other = attach_body(new_id(), workspace);
-    assert_eq!(
-        rig.fail(&other).await,
-        "policy.root_not_allowed",
-        "private storage cannot be claimed by another registration as a borrowed path"
-    );
-    assert_eq!(std::fs::read(workspace.join("kept-note")).unwrap(), b"keep");
-    rig.stop().await;
-}
-
-#[cfg(target_os = "linux")]
 fn persist_directory_policy(rig: &EnvRig) {
     let text = orch_connector_core::policy::sparse_config(
         &rig.config,
@@ -1094,26 +1013,5 @@ async fn a_directory_read_does_not_disclose_the_unreadable_policy_file() {
     assert_eq!(code, "internal");
     assert_eq!(message, "Reading the machine's directory policy failed");
     assert!(!message.contains("PRIVATE-POLICY-FIXTURE"));
-    rig.stop().await;
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn a_directory_machine_reports_available_room_without_attaching_a_workspace() {
-    let mut rig = EnvRig::new();
-    rig.start().await;
-    // Processor use is the delta of two native counter readings.
-    tokio::time::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL).await;
-    let facts = rig
-        .succeed(&orch_link_contract::commands::MachineProbe {})
-        .await;
-    let room = &facts["room"];
-    assert!(room["cpu_free_millis"].as_u64().is_some());
-    assert!(
-        room["memory_free_bytes"]
-            .as_u64()
-            .is_some_and(|free| free <= facts["memory_bytes"].as_u64().unwrap())
-    );
-    assert!(room["observed_at"].is_string());
     rig.stop().await;
 }

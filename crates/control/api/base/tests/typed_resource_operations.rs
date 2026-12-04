@@ -20,7 +20,7 @@ use orch_api_contract::skills::{
     SkillDelete, SkillDraftDelete, SkillGet, SkillVersionGet, SkillVersionList,
     SkillVersionListQuery,
 };
-use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
 use orch_authz::ownership::{NewAccess, start_resource};
 use orch_db::queries::resources::{access_fixtures as fixtures, routes, skills};
 use orch_db::queries::{identity, settings, storage};
@@ -141,14 +141,13 @@ async fn key(world: &World, user: Id, kind: &str, id: Id, allow: Json) -> String
     }))
     .unwrap();
     assert!(scope.validate().is_empty());
-    let issued_key_id = new_id();
-    let secret = new_api_token(issued_key_id);
+    let secret = new_token(API_TOKEN_PREFIX);
     let hash = token_hash(&secret);
     let scope = serde_json::to_value(scope).unwrap();
     identity::create_api_token_scoped(
         &mut *world.conn().await,
         &identity::NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: user,
             name: "Resource control",
             token_hash: &hash,
@@ -232,8 +231,7 @@ async fn provider_readers_and_sealed_write_obey_the_same_provider_boundary() {
         .token(&read)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert_eq!(models.len(), 1);
     assert_eq!(models[0].model_name, "model-a");
     let date = world.now().date_naive().to_string();

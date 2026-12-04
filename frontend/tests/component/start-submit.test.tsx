@@ -123,7 +123,7 @@ it.each([false, true])('checks the chosen template before creating in an implici
   const blocked = options({ environments: [], environment_default: 'fresh', hosts: explicit ? [] : [host('default', 'Default host')], providers: [provider('p1', { agents: [agent('a1', { reason: 'executor_missing' })] })] });
   io.offered = blocked;
   let pending = deferred<StartOptions>();
-  io.preview.mockImplementation((placement) => placement?.template_id === 'alternate' ? placement.host_id?.type === 'single' && placement.host_id.resource.kind === 'host' && placement.host_id.resource.id === 'quiet' ? Promise.resolve(ready) : pending.promise : Promise.resolve(blocked));
+  io.preview.mockImplementation((placement) => placement?.template_id === 'alternate' ? placement.host_id === 'quiet' ? Promise.resolve(ready) : pending.promise : Promise.resolve(blocked));
   const user = userEvent.setup();
   show(<NewThreadDialog parent={plan().place} open onClose={() => undefined} />);
   if (explicit) {
@@ -159,7 +159,7 @@ it.each([false, true])('checks the chosen template before creating in an implici
   await waitFor(() => expect(create).toBeEnabled());
   await user.click(create);
   await waitFor(() => expect(io.thread).toHaveBeenCalledOnce());
-  expect(io.thread.mock.calls[0]?.[1]).toMatchObject({ environment: { new: { template_id: 'alternate', host_id: explicit ? null : { type: 'single', resource: { kind: 'host', id: 'quiet' } } } }, binding: { agent_id: 'a1', arrangement: 'separated' } });
+  expect(io.thread.mock.calls[0]?.[1]).toMatchObject({ environment: { new: { template_id: 'alternate', host_id: explicit ? null : 'quiet' } }, binding: { agent_id: 'a1', arrangement: 'separated' } });
 });
 
 it.each(['en', 'zh-CN'] as const)('keeps the prepared arrangement refused after a template changes its eligibility until another is deliberately chosen (%s)', async (locale) => {
@@ -189,7 +189,7 @@ it.each(['en', 'zh-CN'] as const)('keeps the prepared arrangement refused after 
 
 it('keeps a prepared start on its chosen host and template when its setup is reopened', async () => {
   const choose = vi.fn<(config: CreateThread) => void>();
-  const creation = { host_id: { type: 'single' as const, resource: { kind: 'host' as const, id: 'quiet' } }, template_id: 'alternate', access: 'only_me' as const, files: { from_thread: 'source' } };
+  const creation = { host_id: 'quiet', template_id: 'alternate', access: 'only_me' as const, files: { from_thread: 'source' } };
   io.offered = options({ environments: [], environment_default: 'fresh', hosts: [host('quiet', 'Quiet host')] });
   const user = userEvent.setup();
   show(<NewThreadDialog parent={plan().place} open onClose={() => undefined} prepare={{ initial: { environment: { new: creation } }, onChoose: choose }} />);

@@ -30,10 +30,6 @@ fn failed(error: impl std::fmt::Display) -> CommandsError {
 
 #[async_trait]
 impl Commands for Stored {
-    fn machine_connected(&self, machine: Id) -> bool {
-        self.inner.machine_connected(machine)
-    }
-
     async fn issue_prepared(
         &self,
         mut command: Outgoing,
@@ -81,8 +77,6 @@ impl Commands for Stored {
         let deadline = command.deadline.ok_or(CommandsError::AuthorityMismatch)?;
         let key = command.key.wire();
         let proposed = link_queries::NewCommand {
-            content_transit: false,
-            native_target: None,
             id: command.id,
             machine_id: command.machine,
             kind: command.kind.as_str(),

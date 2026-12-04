@@ -201,13 +201,12 @@ impl effects::Apply for Reviews {
             let deadline = before.deadline();
             deadline.check()?;
             // The native audience is computed once. A preview has no first business effect.
-            let settings = super::options(ctx, conn).await?;
             let plan = domain::complete_deletion_plan_in(
                 conn,
                 domain::Actor::Person(principal),
                 selected,
                 principal.now(),
-                settings,
+                super::options(ctx),
             )
             .await;
             let plan = super::result(conn, plan).await?;

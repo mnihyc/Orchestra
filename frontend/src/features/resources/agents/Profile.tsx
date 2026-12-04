@@ -24,8 +24,7 @@ import { useAgentActs } from '@/features/resources/agents/acts';
 import { DescriptorOverrides } from '@/features/resources/agents/Overrides';
 import { type DescriptorView, harnessSupportWords, harnessVersionWords, humanize, readDescriptor, reportedHarnessName, versionPin } from '@/features/resources/agents/descriptor';
 import { Facts } from '@/features/resources/Facts';
-import { CompleteCollection } from '@/ui/CompleteCollection';
-import { DETAIL_PAGE_ROWS, ResourceDetails, ResourceTabs as Tabs, ResourceHeadingActs as HeadingActs } from '@/features/resources/DetailSections';
+import { DetailPages, ResourceDetails, ResourceTabs as Tabs, ResourceHeadingActs as HeadingActs } from '@/features/resources/DetailSections';
 import { Hint } from '@/features/help/Hint';
 import { SourceSettingLink } from '@/features/settings/SourceSettingLink';
 import { useSay } from '@/features/settings/SettingRow';
@@ -198,6 +197,7 @@ function Parameters({ agent, descriptor }: { agent: Agent; descriptor: Descripto
               <Badge key={scope}>{scope}</Badge>
             ))}
           </span>
+          {parameter.apply !== '' && <span className="text-sm text-text-muted">{t('agents.parameters.apply', { when: parameter.apply.replaceAll('_', ' ') })}</span>}
         </span>
       ),
     },
@@ -205,13 +205,13 @@ function Parameters({ agent, descriptor }: { agent: Agent; descriptor: Descripto
   return (
     <Section id="agent-parameters" title={t('agents.parameters.title')}>
       <p className="text-sm text-text-muted">{t('resourceDetails.layout.parametersHere')}</p>
-      <CompleteCollection label={t('agents.parameters.title')} items={descriptor.parameters} textOf={(parameter) => `${parameter.title} ${parameter.key} ${parameter.description}`} pageRows={DETAIL_PAGE_ROWS} scroll>{(parameters) => <ul aria-label={t('agents.parameters.title')} className="divide-y divide-border rounded-lg border border-border">
+      <DetailPages items={descriptor.parameters}>{(parameters) => <ul aria-label={t('agents.parameters.title')} className="divide-y divide-border rounded-lg border border-border">
         {parameters.map((parameter) => <SettingRowLayout key={parameter.key} name={parameter.title} description={parameter.description} readOnly
           value={<ParameterDefault value={parameter.default} />}
           reason={<SourceSettingLink source={{ scope: agent.home?.kind ?? 'system', node: agent.home }} def={{ key: parameter.key, class: 'parameter' }}
             fallback={agent.home?.name ?? t('resourceDetails.system')} text={t('resourceDetails.layout.openDefaults')} />} />)}
-      </ul>}</CompleteCollection>
-      <ResourceDetails><CompleteCollection label={t('agents.parameters.title')} items={descriptor.parameters} textOf={(parameter) => `${parameter.title} ${parameter.key} ${parameter.description}`}>{(rows) => <Table virtual label={t('agents.parameters.title')} columns={columns} rows={rows} rowKey={(parameter) => parameter.key} />}</CompleteCollection></ResourceDetails>
+      </ul>}</DetailPages>
+      <ResourceDetails><Table label={t('agents.parameters.title')} columns={columns} rows={descriptor.parameters} rowKey={(parameter) => parameter.key} /></ResourceDetails>
     </Section>
   );
 }
@@ -400,7 +400,7 @@ export function AgentScreen({ agentId, tab, onTab }: AgentScreenProps) {
   return (
     <Page>
       {query.isError && <ErrorState compact error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} />}
-      <PageHeader compactResource
+      <PageHeader
         adminAccess={agent.access.admin_access} ownership={agent} opening={{ kind: 'agent', id: agent.id }}
         back={back}
         mark={

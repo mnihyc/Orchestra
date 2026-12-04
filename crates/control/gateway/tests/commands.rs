@@ -36,7 +36,6 @@ async fn model_catalogues_larger_than_a_backplane_frame_arrive_whole_in_both_dir
         .await
         .unwrap();
     let mut request = ProviderDiscoverModels {
-        max_report_bytes: orch_link_contract::commands::UpstreamPolicy::default().whole_bytes,
         provider_id: new_id(),
         models: Some(Default::default()),
     };
@@ -258,8 +257,6 @@ async fn a_secret_is_stored_as_a_reference_and_reaches_only_the_machine_it_is_fo
             &SerialKey::Provider(provider),
             later(300),
             &ProviderStart {
-                upstream_policy: Default::default(),
-                translation_output_tokens: 4096,
                 provider_id: provider,
                 protocols: Vec::new(),
                 upstreams: Vec::new(),

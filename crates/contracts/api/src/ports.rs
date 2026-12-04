@@ -264,9 +264,6 @@ pub enum PortTargetState {
 /// One stable environment port and its current observations.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PortTarget {
-    /// This reader may personally forward this machine-declared TCP port on loopback.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub named_loopback: bool,
     /// The owning environment.
     pub environment_id: Id,
     /// The target port number.

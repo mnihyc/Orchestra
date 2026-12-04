@@ -114,7 +114,7 @@ for (const width of [1440, 400]) {
     await page.getByRole('button', { name: "Show reviewer's activity" }).click();
     const lane = page.getByRole('region', { name: 'Sub-agent reviewer', exact: true });
     await expect(lane.getByRole('log')).toContainText('The redirect needs to stay on the same origin.');
-    await expect(lane.locator('[data-subagent-role]')).toHaveText('review');
+    await expect(lane).toContainText('Role: review');
     const border = await lane.evaluate((element) => ({ width: getComputedStyle(element).borderLeftWidth, padding: getComputedStyle(element).paddingLeft }));
     expect(Number.parseFloat(border.width)).toBeGreaterThan(0);
     expect(Number.parseFloat(border.padding)).toBeGreaterThan(0);

@@ -23,8 +23,6 @@ use std::time::Duration;
 enum Cause {
     /// Statements that break and mend it.
     Sql(&'static str, &'static str),
-    /// The bound runtime reports a narrower list than the agent profile.
-    RuntimeList(&'static str, &'static [&'static str]),
     /// The thread has no model.
     NoModel,
     /// The thread asks for an effort the model does not list.
@@ -42,6 +40,9 @@ struct Case {
     reason: &'static str,
     cause: Cause,
 }
+
+const ALL_MODES: &str = r#"UPDATE agents SET descriptor = jsonb_set(descriptor, '{approval_modes}', '["ask","on_request","bypass"]')"#;
+const ALL_ARRANGEMENTS: &str = r#"UPDATE agents SET descriptor = jsonb_set(descriptor, '{arrangements}', '[{"type":"together"},{"type":"separated","executor":"orch-exec","executor_version":"*","tool_sets":["plain"]}]')"#;
 
 #[derive(Clone, Copy)]
 enum InputEnding {
@@ -320,14 +321,6 @@ const CASES: &[Case] = &[
         ),
     },
     Case {
-        name: "an input waits until its model can generate replies again",
-        reason: "model_not_allowed",
-        cause: Cause::Sql(
-            r#"UPDATE provider_models SET parameters = parameters || '{"purposes":["embedding"]}'::jsonb"#,
-            r#"UPDATE provider_models SET parameters = parameters || '{"purposes":["generation"]}'::jsonb"#,
-        ),
-    },
-    Case {
         name: "the model does not list the effort",
         reason: "model_not_allowed",
         cause: Cause::UnlistedEffort,
@@ -345,7 +338,10 @@ const CASES: &[Case] = &[
     Case {
         name: "the agent lacks the approval mode",
         reason: "binding_invalid",
-        cause: Cause::RuntimeList("approval_modes", &["bypass"]),
+        cause: Cause::Sql(
+            r#"UPDATE agents SET descriptor = jsonb_set(descriptor, '{approval_modes}', '["bypass"]')"#,
+            ALL_MODES,
+        ),
     },
     Case {
         name: "the environment failed",
@@ -366,7 +362,10 @@ const CASES: &[Case] = &[
     Case {
         name: "the adapter offers no arrangement",
         reason: "binding_invalid",
-        cause: Cause::RuntimeList("arrangements", &[]),
+        cause: Cause::Sql(
+            r#"UPDATE agents SET descriptor = jsonb_set(descriptor, '{arrangements}', '[]')"#,
+            ALL_ARRANGEMENTS,
+        ),
     },
     Case {
         name: "the machine does not take the role of an agent",
@@ -383,31 +382,9 @@ const CASES: &[Case] = &[
     },
 ];
 
-/// An empty queue may never have started the harness. Give the selected runtime its report
-/// in either case, preserving the status of any process already running there.
-async fn report_runtime(world: &World, descriptor: serde_json::Value) {
-    sqlx::query(
-        "INSERT INTO harnesses (provider_id, agent_id, machine_id, descriptor)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (provider_id, agent_id, machine_id) DO UPDATE SET descriptor = EXCLUDED.descriptor",
-    )
-    .bind(world.provider)
-    .bind(world.agent)
-    .bind(world.machine_id)
-    .bind(descriptor)
-    .execute(world.pool.pool())
-    .await
-    .unwrap();
-}
-
 async fn break_it(world: &World, thread: Id, cause: Cause) {
     match cause {
         Cause::Sql(broken, _) => world.exec(broken).await,
-        Cause::RuntimeList(field, values) => {
-            let mut descriptor = common::descriptor();
-            descriptor[field] = json!(values);
-            report_runtime(world, descriptor).await;
-        }
         Cause::NoModel => world.unset(thread, keys::AGENT_MODEL).await,
         Cause::UnlistedEffort => world.set(thread, keys::AGENT_EFFORT, json!("ultra")).await,
         Cause::ModelsNarrowed => {
@@ -429,7 +406,6 @@ async fn break_it(world: &World, thread: Id, cause: Cause) {
 async fn mend_it(world: &World, thread: Id, cause: Cause) {
     match cause {
         Cause::Sql(_, mended) => world.exec(mended).await,
-        Cause::RuntimeList(..) => report_runtime(world, common::descriptor()).await,
         Cause::NoModel => {
             world
                 .set(thread, keys::AGENT_MODEL, json!(common::MODEL))
@@ -444,7 +420,7 @@ async fn mend_it(world: &World, thread: Id, cause: Cause) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_check_blocks_the_thread_with_its_reason_and_lets_it_through_when_its_cause_clears() {
-    let world = World::observed().await;
+    let world = World::new().await;
     let thread = world.thread("Checks").await;
     let ada = Caller::session(world.ada);
     for (n, case) in CASES.iter().enumerate() {
@@ -1211,7 +1187,7 @@ async fn when_a_question_cannot_be_answered_nothing_is_let_through_and_nothing_i
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cause_of_the_thread_stays_in_view_when_its_queue_empties_and_the_thread_is_idle_once_it_is_mended()
  {
-    let world = World::observed().await;
+    let world = World::new().await;
     let thread = world.thread("Kept in view").await;
     let ada = Caller::session(world.ada);
     // Every cause but a reached cap is the thread's own: what it is bound to and where it runs.

@@ -135,63 +135,11 @@ fn recording_matches(
     facts: &orch_types::Json,
     directory: &str,
 ) -> bool {
-    covers(manifest, &Coverage::of(generation, root, facts, directory))
-}
-
-/// What a recording of a directory must cover: the directory, absolute on the machine, in the environment's
-/// generation of the moment.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct Coverage {
-    generation: i64,
-    root: String,
-}
-
-impl Coverage {
-    fn of(generation: i32, root: &str, facts: &orch_types::Json, directory: &str) -> Self {
-        let root = crate::sessions::workspace_root(root, facts, generation);
-        Self {
-            generation: i64::from(generation),
-            root: crate::sessions::absolute_directory(root, directory),
-        }
-    }
-}
-
-fn covers(manifest: &Manifest, coverage: &Coverage) -> bool {
-    manifest.header().generation == coverage.generation
-        && manifest.header().root == coverage.root
+    let root = crate::sessions::workspace_root(root, facts, generation);
+    let expected = crate::sessions::absolute_directory(root, directory);
+    manifest.header().generation == i64::from(generation)
+        && manifest.header().root == expected
         && manifest.entries().iter().all(complete_entry)
-}
-
-/// How many manifests [`VerifiedManifests`] remembers: one for each directory of a few hundred threads recorded
-/// lately, a few hundred bytes each.
-const VERIFIED_MANIFESTS: usize = 512;
-
-/// The manifests of recordings before a turn that this process read and found to cover their directory. A machine
-/// whose directory did not change since its last recording answers the next one with the same manifest (the same
-/// content, so the same hash), and reading and parsing it again would be work the size of the directory before
-/// every turn of every thread there. A manifest is immutable, so what it covers is known once; the store is still
-/// asked whether it keeps it. A restart reads each once more.
-#[derive(Debug, Default)]
-pub(crate) struct VerifiedManifests {
-    known: std::collections::HashSet<(Hash, Coverage)>,
-    order: std::collections::VecDeque<(Hash, Coverage)>,
-}
-
-impl VerifiedManifests {
-    fn holds(&self, hash: Hash, coverage: &Coverage) -> bool {
-        self.known.contains(&(hash, coverage.clone()))
-    }
-
-    fn keep(&mut self, hash: Hash, coverage: Coverage) {
-        if self.known.insert((hash, coverage.clone())) {
-            self.order.push_back((hash, coverage));
-            while self.order.len() > VERIFIED_MANIFESTS {
-                if let Some(oldest) = self.order.pop_front() {
-                    self.known.remove(&oldest);
-                }
-            }
-        }
-    }
 }
 
 impl Engine {
@@ -541,46 +489,37 @@ impl Engine {
                 (Some(store), Some(hash), Some(_), Some(_))
                     if result.files >= 0 && result.bytes >= 0 =>
                 {
-                    let coverage = Coverage::of(
-                        environment.generation,
-                        &environment.workspace_root,
-                        &environment.facts,
-                        &thread.workspace_dir,
-                    );
-                    // A manifest found to cover this directory before is not read again: only whether the store
-                    // still keeps it is asked.
-                    let verified =
-                        crate::engine::lock(&self.inner.verified_manifests).holds(hash, &coverage);
-                    let read = if verified {
-                        Ok(None)
-                    } else {
-                        self.read_manifest_checked(hash).await.map(Some)
-                    };
-                    match read {
-                        Ok(Some(manifest)) if !covers(&manifest, &coverage) => {
+                    match self.read_manifest_checked(hash).await {
+                        Ok(manifest)
+                            if recording_matches(
+                                &manifest,
+                                environment.generation,
+                                &environment.workspace_root,
+                                &environment.facts,
+                                &thread.workspace_dir,
+                            ) =>
+                        {
+                            match store.size(&hash).await {
+                                Ok(Some(size)) => Some((hash, size)),
+                                Ok(None) => {
+                                    tracing::warn!(command=%command_id, environment=%environment.id,
+                                        "the recorded manifest is missing from the content store");
+                                    None
+                                }
+                                Err(error) => {
+                                    tracing::warn!(%error, command=%command_id, environment=%environment.id,
+                                        "the recorded manifest size could not be read");
+                                    None
+                                }
+                            }
+                        }
+                        Ok(manifest) => {
                             tracing::warn!(command=%command_id, environment=%environment.id,
                                 expected_generation=environment.generation, generation=manifest.header().generation,
-                                root_matches=manifest.header().root == coverage.root,
+                                root_matches=manifest.header().root == crate::sessions::absolute_directory(crate::sessions::workspace_root(&environment.workspace_root, &environment.facts, environment.generation), &thread.workspace_dir),
                                 "the recorded manifest did not match the environment or complete coverage");
                             None
                         }
-                        Ok(_) => match store.size(&hash).await {
-                            Ok(Some(size)) => {
-                                crate::engine::lock(&self.inner.verified_manifests)
-                                    .keep(hash, coverage);
-                                Some((hash, size))
-                            }
-                            Ok(None) => {
-                                tracing::warn!(command=%command_id, environment=%environment.id,
-                                    "the recorded manifest is missing from the content store");
-                                None
-                            }
-                            Err(error) => {
-                                tracing::warn!(%error, command=%command_id, environment=%environment.id,
-                                    "the recorded manifest size could not be read");
-                                None
-                            }
-                        },
                         Err(error) => {
                             tracing::warn!(%error, command=%command_id, environment=%environment.id,
                                 "the recorded manifest could not be read from the content store");
@@ -733,13 +672,6 @@ impl Engine {
         thread: &ThreadRow,
         turn: &TurnRow,
     ) -> Result<EndPlan, EngineError> {
-        // A producer-owned input that never used a workspace baseline has no change
-        // to observe in the person's directory. Later ordinary turns have their own inputs.
-        if turn.before_snapshot_id.is_none() && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM delegated_program_work WHERE helper_id=$1 AND initial_input_id=$2)"
-        ).bind(thread.node_id).bind(turn.input_id).fetch_one(&mut *conn).await.map_err(orch_db::DbError::from)? {
-            return Ok(EndPlan::Nothing);
-        }
         let Some(segment) = threads::segment(&mut *conn, turn.segment_id).await? else {
             return Ok(EndPlan::Nothing);
         };
@@ -1159,18 +1091,12 @@ impl Engine {
             }
             bytes.extend_from_slice(&part);
         }
-        // Hashing and unpacking a large directory's list is work of its size: off the async workers, which serve
-        // every other thread's start meanwhile.
-        tokio::task::spawn_blocking(move || {
-            if Hash::of(&bytes) != hash {
-                return Err(EngineError::unreadable(
-                    "the end manifest failed its hash check",
-                ));
-            }
-            Manifest::parse(&bytes).map_err(EngineError::unreadable)
-        })
-        .await
-        .map_err(EngineError::unreadable)?
+        if Hash::of(&bytes) != hash {
+            return Err(EngineError::unreadable(
+                "the end manifest failed its hash check",
+            ));
+        }
+        Manifest::parse(&bytes).map_err(EngineError::unreadable)
     }
 }
 
@@ -1326,35 +1252,5 @@ mod identity_tests {
         ));
         assert!(matches(&recorded("/registered/web", 4, true)?, &json!({})));
         Ok(())
-    }
-
-    #[test]
-    fn a_verified_manifest_counts_only_for_what_it_was_found_to_cover_and_the_oldest_is_forgotten()
-    {
-        let facts = json!({});
-        let web = Coverage::of(4, "/work", &facts, "web");
-        let docs = Coverage::of(4, "/work", &facts, "docs");
-        let later = Coverage::of(5, "/work", &facts, "web");
-        let hash = Hash::of(b"manifest");
-        let mut verified = VerifiedManifests::default();
-        verified.keep(hash, web.clone());
-        verified.keep(hash, web.clone());
-        assert!(verified.holds(hash, &web));
-        assert_eq!(verified.order.len(), 1, "one manifest is remembered once");
-        assert!(!verified.holds(hash, &docs), "another directory is read");
-        assert!(!verified.holds(hash, &later), "another generation is read");
-        assert!(
-            !verified.holds(Hash::of(b"another"), &web),
-            "another manifest is read"
-        );
-        for index in 0..VERIFIED_MANIFESTS {
-            verified.keep(Hash::of(index.to_string().as_bytes()), web.clone());
-        }
-        assert!(
-            !verified.holds(hash, &web),
-            "the oldest is forgotten past the bound"
-        );
-        assert_eq!(verified.order.len(), VERIFIED_MANIFESTS);
-        assert_eq!(verified.known.len(), VERIFIED_MANIFESTS);
     }
 }

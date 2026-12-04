@@ -122,9 +122,5 @@ pub(crate) async fn run_due(app: &crate::state::App) -> ApiResult<usize> {
         .cancel_ask_calls(&calls)
         .await
         .map_err(ApiError::engine)?;
-    app.engine
-        .retire_deleted_ask_helpers()
-        .await
-        .map_err(ApiError::engine)?;
     Ok(closed)
 }

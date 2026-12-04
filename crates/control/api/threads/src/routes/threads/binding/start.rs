@@ -52,15 +52,6 @@ async fn render_selected(
             .remove(&id),
         None => None,
     };
-    let translation_scope = match context.settings.translation_scope {
-        Some(id) => value
-            .projection
-            .names
-            .refs(conn, principal, &[id])
-            .await?
-            .remove(&id),
-        None => None,
-    };
     let defaults = defaults_of(conn, principal, id).await?;
     let mut providers = providers_from(
         conn,
@@ -73,7 +64,6 @@ async fn render_selected(
             offers,
             orch_tools: &context.orch_tools,
             scope: scope.as_ref(),
-            translation_scope: translation_scope.as_ref(),
         },
         &value.providers,
         Some(&value.inputs),
@@ -146,19 +136,6 @@ async fn render_selected(
                 });
         }
     }
-    // A visible provider can still be requested. None of its models can start work here
-    // until the person has a Work entry permitting this placement.
-    for provider in &mut providers {
-        if matches!(
-            provider.reason.as_deref(),
-            Some(NO_USE | NOT_ALLOWED_WHERE | SUBSCRIPTION_NOT_SHARED)
-        ) {
-            for model in provider.models.iter_mut().filter(|model| model.allowed) {
-                model.allowed = false;
-                model.reason = Some(ModelOptionReason::ExcludedByEntry);
-            }
-        }
-    }
     let mut environments = environments_from(
         conn,
         principal,
@@ -209,14 +186,9 @@ async fn render_selected(
     let chosen_host = match value.query.host_id {
         Some(id) => Some(id),
         None if value.query.host_auto => None,
-        None => setting::<orch_provider_contract::pools::Target>(
-            conn,
-            Place::Node(id),
-            keys::ENV_HOST_ID,
-        )
-        .await
-        .map_err(ApiError::internal)?
-        .and_then(|target| target.single_host()),
+        None => setting::<Id>(conn, Place::Node(id), keys::ENV_HOST_ID)
+            .await
+            .map_err(ApiError::internal)?,
     };
     if environment.is_some_and(|row| row.id.is_nil())
         && value.can_create.allowed

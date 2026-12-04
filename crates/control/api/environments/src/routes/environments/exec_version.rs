@@ -78,14 +78,12 @@ pub(super) fn view(
                 .get(&program.kind)
                 .filter(|entry| entry.path == program.path && entry.version == program.version)
                 .map(|entry| {
-                    orch_api_contract::machine_programs::ExecutionApproval {
+                    orch_api_contract::environment::EnvironmentProgramApproval {
                         // Keep the same empty-name reference used for historical usage writers.
                         // Losing the person record does not revoke a path/version decision.
-                        by: people
-                            .get(&entry.confirmation.by)
-                            .cloned()
-                            .unwrap_or_else(|| orch_api_contract::users::UserRef {
-                                id: entry.confirmation.by,
+                        by: people.get(&entry.by).cloned().unwrap_or_else(|| {
+                            orch_api_contract::users::UserRef {
+                                id: entry.by,
                                 kind: orch_api_contract::users::UserKind::Human,
                                 username: String::new(),
                                 address: None,
@@ -94,8 +92,9 @@ pub(super) fn view(
                                     text: String::new(),
                                     color: 0,
                                 },
-                            }),
-                        at: entry.confirmation.at,
+                            }
+                        }),
+                        at: entry.at,
                     }
                 });
             orch_api_contract::environment::EnvironmentMachineProgram {

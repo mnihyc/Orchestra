@@ -23,8 +23,6 @@
 //! caps, the tools of the `orch` server. Until they exist each of those
 //! blocks or refuses, and never lets a turn through unchecked.
 #![forbid(unsafe_code)]
-// Proving Send through thread creation, permission evaluation, and its SQL reads exceeds rustc's default depth of 128.
-#![recursion_limit = "256"]
 
 // In-crate regression tests share the integration fixture's real database and scripted link.
 #[cfg(test)]
@@ -123,10 +121,8 @@ pub mod preparation;
 pub mod programs;
 pub mod projections;
 pub mod provider_fact_reads;
-mod provider_force;
 pub mod provider_policy;
 pub mod provider_recovery;
-pub mod provider_relay;
 pub mod provider_runtime;
 pub mod provider_setup;
 pub mod provider_sources;
@@ -143,7 +139,6 @@ pub mod related;
 pub mod reports;
 pub mod request_actions;
 pub mod resolved;
-pub mod resource_choice;
 pub mod resource_facts;
 pub mod resource_pause;
 pub mod retention;
@@ -168,7 +163,6 @@ pub mod temporary_environments;
 pub mod thread_move;
 pub mod token_density;
 pub mod tools;
-pub mod transfers;
 pub mod trust;
 pub mod turns;
 pub mod unit;

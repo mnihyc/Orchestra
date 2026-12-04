@@ -169,10 +169,15 @@ pub async fn personal_revision(
 }
 
 async fn advance_personal(conn: &mut Conn, users: &[Id]) -> Result<(), DbError> {
-    sqlx::query("SELECT orch_personal_mark($1)")
-        .bind(users)
-        .execute(conn)
-        .await?;
+    // Writers naming several people take the shared rows in the same order.
+    sqlx::query(
+        "INSERT INTO personal_feed_state (user_id, seq)
+           SELECT id, 1 FROM users WHERE id = ANY($1) ORDER BY id
+         ON CONFLICT (user_id) DO UPDATE SET seq = personal_feed_state.seq + 1",
+    )
+    .bind(users)
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
@@ -504,109 +509,6 @@ mod tests {
                 .unwrap()
                 .1,
             unrelated.1
-        );
-    }
-
-    #[tokio::test]
-    async fn following_a_thread_and_publishing_an_approval_can_finish_on_the_same_personal_feed() {
-        use crate::queries::{hierarchy, notifications::subscribers};
-
-        let test = TestDb::fresh().await;
-        let mut conn = test.pool.acquire().await.unwrap();
-        let thread = thread(&mut conn).await;
-        let topic: Id = sqlx::query_scalar("SELECT parent_id FROM nodes WHERE id=$1")
-            .bind(thread)
-            .fetch_one(&mut *conn)
-            .await
-            .unwrap();
-        let person = new_id();
-        insert_user(&mut conn, person, "reader").await.unwrap();
-        let before = personal_revision(&mut conn, person).await.unwrap().unwrap();
-
-        let mut approval = test.pool.begin().await.unwrap();
-        assert!(hierarchy::lock(&mut approval, topic).await.unwrap());
-        let mut creation = test.pool.begin().await.unwrap();
-        assert!(
-            subscribers::follow(&mut creation, person, thread, chrono::Utc::now())
-                .await
-                .unwrap()
-        );
-
-        // Birth needs the topic for its access page after following the thread. A concurrent
-        // approval can already hold that topic when it publishes to the same reader.
-        tokio::join!(
-            async {
-                assert!(hierarchy::lock(&mut creation, topic).await.unwrap());
-                creation.commit().await.unwrap();
-            },
-            async {
-                assert!(
-                    notify_user_event(
-                        &mut approval,
-                        &[person],
-                        &serde_json::json!({"what":"approvals"})
-                    )
-                    .await
-                    .unwrap()
-                );
-                approval.commit().await.unwrap();
-            },
-        );
-        assert_eq!(
-            personal_revision(&mut conn, person)
-                .await
-                .unwrap()
-                .unwrap()
-                .0,
-            before.0 + 2
-        );
-        assert_eq!(
-            subscribers::level_of(&mut conn, person, thread)
-                .await
-                .unwrap(),
-            "all"
-        );
-    }
-
-    #[tokio::test]
-    async fn each_readers_cursor_counts_only_the_changes_its_writer_keeps() {
-        let test = TestDb::fresh().await;
-        let mut conn = test.pool.acquire().await.unwrap();
-        let (first, second) = (new_id(), new_id());
-        insert_user(&mut conn, first, "first").await.unwrap();
-        insert_user(&mut conn, second, "second").await.unwrap();
-        let event = serde_json::json!({"what":"favorites"});
-        let mut tx = test.pool.begin().await.unwrap();
-        notify_user_event(&mut tx, &[second, first, first], &event)
-            .await
-            .unwrap();
-        sqlx::query("SAVEPOINT trial")
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-        notify_user_event(&mut tx, &[second], &event).await.unwrap();
-        sqlx::query("ROLLBACK TO SAVEPOINT trial")
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-        notify_identity(&mut tx, first).await.unwrap();
-        tx.commit().await.unwrap();
-
-        assert_eq!(
-            personal_revision(&mut conn, first)
-                .await
-                .unwrap()
-                .unwrap()
-                .0,
-            2
-        );
-        assert_eq!(
-            personal_revision(&mut conn, second)
-                .await
-                .unwrap()
-                .unwrap()
-                .0,
-            1
         );
     }
 

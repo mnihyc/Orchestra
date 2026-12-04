@@ -36,7 +36,7 @@ const calls = vi.hoisted(() => {
   personalState,
   names: vi.fn<() => Promise<NameSearchPage>>(), searched: vi.fn<(search: Search.NameSearch) => void>(),
   children: vi.fn<() => Promise<NodePage>>(), firstSteps: vi.fn<(id: string | null) => Promise<FirstSteps>>(),
-  followTree: vi.fn<typeof Live.useOrgTreeFeed>(), retryTree: vi.fn(),
+  retryTree: vi.fn(),
 }; });
 const person = me(1, 'ada', 'Ada');
 const root = org(ACME.org, 'acme', 'Acme', userRef(person), { member_count: 5,
@@ -80,7 +80,7 @@ vi.mock('@/api/auth', async (original) => ({ ...await original<typeof Auth>(),
 vi.mock('@/api/personal', async (original) => ({ ...await original<typeof Personal>(),
   meStateQuery: { queryKey: ['me-state'], staleTime: Infinity, initialData: () => calls.personalState, queryFn: () => Promise.resolve(calls.personalState) },
 }));
-vi.mock('@/realtime/live', async (original) => ({ ...await original<typeof Live>(), useOrgTreeFeed: calls.followTree, reloadOrgTree: calls.retryTree }));
+vi.mock('@/realtime/live', async (original) => ({ ...await original<typeof Live>(), useOrgTreeFeed: () => undefined, reloadOrgTree: calls.retryTree }));
 vi.mock('@/shell/screen', async (original) => ({ ...await original<typeof Screen>(), useScreenHeading: () => undefined }));
 vi.mock('@/shell/org', async (loadOriginal) => ({ ...await loadOriginal<object>(), selectOrg: () => undefined }));
 vi.mock('@tanstack/react-router', async (original) => ({ ...await original<typeof Router>(),
@@ -136,21 +136,6 @@ afterEach(async () => {
   await setLocale('en');
 });
 
-it('reads the tree for recent work while the returning Home waits to show its sidebar', async () => {
-  vi.stubGlobal('__orchStartupReads', { afterNavigationContent: new Promise<void>(() => undefined), take: () => null });
-  try {
-    const thread = changed(ACME.mainThread, 'Review the release', { state: 'idle' });
-    calls.hits = [hit(thread)];
-    show(<OrgHome slug="acme" tab="overview" onTab={() => undefined} />);
-    const recent = await screen.findByRole('region', { name: i18n.t('places.org.work.recent') });
-    expect(calls.followTree).toHaveBeenCalledWith(root.org_id);
-    act(() => fill([thread]));
-    expect(await within(recent).findByText(thread.name)).toBeVisible();
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
 describe.each(modes)('org daily work in %s/%s', (locale, theme) => {
   async function setAppearance() {
     await setLocale(locale); useAppearance.setState({ theme, resolvedTheme: theme });
@@ -168,7 +153,7 @@ describe.each(modes)('org daily work in %s/%s', (locale, theme) => {
     const daily = await screen.findByRole('region', { name: i18n.t('places.org.work.waiting') });
     expect(within(daily).getAllByText('Deploy staging')).toHaveLength(1);
     expect(within(daily).getByText(locale === 'en' ? 'Waiting for your approval' : '等待你批准')).toBeVisible();
-    expect(within(daily).getByText(locale === 'en' ? 'Blocked: no suitable environment' : '已阻塞：没有适用的环境')).toBeVisible();
+    expect(within(daily).getByText(locale === 'en' ? 'Blocked: no suitable sandbox' : '已阻塞：没有适用的沙箱')).toBeVisible();
     const recents = screen.getByRole('region', { name: i18n.t('places.org.work.recent') });
     expect(await within(recents).findByText('Hunt the login bug')).toBeVisible();
     expect(within(recents).queryByText('Deploy staging')).not.toBeInTheDocument();

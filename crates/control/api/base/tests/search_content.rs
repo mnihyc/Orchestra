@@ -2018,11 +2018,12 @@ async fn a_token_search_never_leaves_its_subtree_or_its_read_scopes() {
         desk.world.now(),
     )
     .await;
-    let token = orch_api_core::middleware::authentication::new_api_token(orch_types::new_id());
+    let token = orch_api_core::middleware::authentication::new_token(
+        orch_api_core::middleware::authentication::API_TOKEN_PREFIX,
+    );
     let mut conn = desk.world.conn().await;
     let id = orch_db::queries::identity::testing::insert_api_token(
         &mut conn,
-        orch_api_contract::api_keys::key_id(&token).unwrap(),
         bea.id(),
         &orch_api_core::middleware::authentication::token_hash(&token),
     )

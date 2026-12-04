@@ -313,7 +313,7 @@ pub(crate) async fn pin_export(
         for (hash, size) in sizes {
             storage::register_blob(&mut tx, &hash, size, job.now()).await?;
         }
-        let hashes = storage::pin_transfer_blobs(&mut tx, &hashes).await?;
+        storage::pin_blobs(&mut tx, &hashes).await?;
         orch_db::queries::jobs::merge_plan(
             &mut tx,
             job.id(),
@@ -326,20 +326,37 @@ pub(crate) async fn pin_export(
     Ok(())
 }
 
-/// Releases exactly this fork's exported object pins after its native copy or terminal outcome, and
-/// those its live copy passes took, and removes from the server what nothing else holds.
+/// Releases exactly this fork's exported object pins after its native copy or terminal outcome.
 pub(crate) async fn release_pins(
     engine: &Engine,
     id: orch_types::Id,
-    _now: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), EngineError> {
-    engine
-        .release_held(
+    let mut tx = engine.db().begin().await?;
+    let Some(row) = orch_db::queries::jobs::lock(&mut tx, id).await? else {
+        return Ok(());
+    };
+    if row
+        .plan
+        .get("fork_file_pins_released")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+    {
+        return Ok(());
+    }
+    if let Some(pins) = row.plan.get("fork_file_pins") {
+        let pins: Vec<orch_types::Hash> = serde_json::from_value(pins.clone())?;
+        storage::unpin_blobs(&mut tx, &pins, now).await?;
+        orch_db::queries::jobs::merge_plan(
+            &mut tx,
             id,
-            &["fork_file_pins", "fork_live_pins"],
-            "fork_file_pins_released",
+            &json!({ "fork_file_pins_released": true }),
+            now,
         )
-        .await
+        .await?;
+    }
+    tx.commit().await.map_err(orch_db::DbError::from)?;
+    Ok(())
 }
 
 /// Resolves only an explicitly chosen source act; ordinary forks make no extra native call.

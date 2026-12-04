@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as Settings from '@/api/settings';
 import type * as Threads from '@/api/threads';
-import { ApprovalModePicker, ConfinementPicker } from '@/features/composer/ApprovalMode';
+import { ConfinementPicker } from '@/features/composer/ApprovalMode';
 import { ComposerControls } from '@/features/composer/Controls';
 import { PlanSwitch } from '@/features/composer/PlanSwitch';
 import { ViewCompactContext } from '@/features/workbench/Narrow';
@@ -69,7 +69,7 @@ for (const reason of ['viewer', 'locked'] as const) it(`retains the sandbox valu
   const thread = nativeThread();
   if (reason === 'locked') wire.rows[1] = nativeModeSetting('sandbox.mode', 'workspace', 1, { available_values: ['read_only', 'workspace'], writable: false, locked_by: { scope: 'org', node: { id: 'org', kind: 'org', name: 'Acme', redacted: false } } });
   show(<ConfinementPicker thread={thread} readOnly={reason === 'viewer'} />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Tool access: Workspace writes' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Sandbox: Workspace writes' }));
   const choice = await screen.findByRole('button', { name: 'Read only' });
   await waitFor(() => expect(choice).toBeDisabled()); expect(choice).toHaveAttribute('aria-description', reason === 'viewer' ? i18n.t('composer.row.readOnly') : 'Decided by Acme');
   await userEvent.click(choice); expect(wire.write).not.toHaveBeenCalled();
@@ -86,17 +86,4 @@ it('shows only the latest actual native divergence in this session, and retires 
   expect(await screen.findByText('Codex: Read only')).toBeVisible();
   act(() => threadWriter.apply(thread.id, { items: [report('current-agrees', 'workspaceWrite', false, 'mode-session', 3)] }));
   expect(view.container.querySelector('[data-native-mode-report]')).toBeNull();
-});
-it('shows a reported approval mode in the chip by its name alone, and keeps the program\'s own value for the tooltip', async () => {
-  const thread = nativeThread();
-  const report = { ...marker('approval-report', { marker: 'harness_changed', data: {
-    program: 'Claude Code', change: 'approval_mode', value: { native_mode: 'acceptEdits' }, previous: { state: 'unsupported' },
-    expected: { state: 'told', value: { native_mode: 'default' } }, changed: true, diverged: true, next_turn: true, turn_id: null, reported_at: '2026-11-07T20:00:00Z',
-  } }), thread_id: thread.id, segment_id: 'mode-session', seq_created: 1, seq_updated: 1 };
-  act(() => threadWriter.apply(thread.id, { items: [report] }));
-  const view = show(<ApprovalModePicker thread={thread} />);
-  await waitFor(() => expect(view.container.querySelector('[data-native-mode-report]')).not.toBeNull());
-  const chip = view.container.querySelector('[data-native-mode-report]');
-  expect(chip).toHaveTextContent(`Claude Code: ${i18n.t('choiceCatalog.approvalMode.on_request.name')}`);
-  expect(chip).not.toHaveTextContent('its own value');
 });

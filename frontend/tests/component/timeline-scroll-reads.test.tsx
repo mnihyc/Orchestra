@@ -11,17 +11,17 @@ import { captureThreadRead } from '@/api/threadRead';
 import { Timeline } from '@/features/timeline/Timeline';
 import { keepTimelinePosition } from '@/features/timeline/position';
 import { i18n, setLocale } from '@/i18n';
-import { threadViewOf, threadWriter } from '@/realtime/stores/thread';
+import { threadWriter } from '@/realtime/stores/thread';
 import { ThreadReadProvider } from '@/realtime/threadReadContext';
 import { resultThreadRead, type ThreadReadTarget } from '@/realtime/threadScope';
 import type { VirtualListProps } from '@/ui/VirtualList';
 import type { Item } from '@/generated/api-types';
-import { agentMessage, command, turn, userMessage } from '../doubles/thread-rows';
+import { agentMessage, turn, userMessage } from '../doubles/thread-rows';
 import { snapshot } from '../unit/continuation-fixtures';
 import { show } from './support';
 
 type Reply = Awaited<ReturnType<typeof Threads.fetchItems>>;
-const calls = vi.hoisted(() => ({ fetch: vi.fn<typeof Threads.fetchItems>(), end: vi.fn(), nearStart: undefined as (() => void) | undefined, list: undefined as VirtualListProps | undefined }));
+const calls = vi.hoisted(() => ({ fetch: vi.fn<typeof Threads.fetchItems>(), nearStart: undefined as (() => void) | undefined, list: undefined as VirtualListProps | undefined }));
 vi.mock('@/api/threads', async (original) => ({ ...await original<typeof Threads>(), fetchItems: calls.fetch }));
 vi.mock('@/api/personal', async (original) => ({ ...await original<typeof Personal>(),
   meStateQuery: { queryKey: ['me-state'], queryFn: () => Promise.resolve({}), staleTime: Infinity },
@@ -32,7 +32,7 @@ vi.mock('@/realtime/live', async (original) => ({ ...await original<typeof Live>
 vi.mock('@/ui/VirtualList', () => ({ VirtualList: (props: VirtualListProps) => {
   calls.nearStart = props.onNearStart;
   calls.list = props;
-  useImperativeHandle(props.ref, () => ({ scrollToEnd: calls.end, scrollToKey: () => true, isAtEnd: () => true, element: () => null }));
+  useImperativeHandle(props.ref, () => ({ scrollToEnd: () => undefined, scrollToKey: () => true, isAtEnd: () => true, element: () => null }));
   return <ol aria-label={props.label}>{Array.from({ length: props.count }, (_, index) => <li key={props.keyOf(index)}>{props.render(index)}</li>)}</ol>;
 } }));
 vi.mock('@/features/timeline/StatusLine', () => ({ StatusLine: () => null }));
@@ -41,7 +41,6 @@ const session = client.session.getState();
 const reads: ThreadReadTarget[] = [];
 beforeEach(() => {
   calls.fetch.mockReset();
-  calls.end.mockClear();
   calls.nearStart = undefined;
   calls.list = undefined;
   vi.spyOn(Math, 'random').mockReturnValue(0);
@@ -70,66 +69,9 @@ function held(owner?: string) {
     stamp(userMessage('new-question', 'The newest question', { turn: done.id, author: source.thread.owner }), id, 20),
     stamp(agentMessage('new-answer', 'The newest answer', { turn: done.id }), id, 21),
   ];
-  const opening = { ...source, turns: [done], items };
-  threadWriter.reset(read, opening, true, captureThreadRead(read));
-  return { id, read, opening };
+  threadWriter.reset(read, { ...source, turns: [done], items }, true, captureThreadRead(read));
+  return { id, read };
 }
-
-it.each([true, false])('fills an unscrollable opening after paint when the last end report was %s and stops if its height stays the same', async (reportedAtEnd) => {
-  const { id, read, opening } = held();
-  const viewport = document.createElement('div');
-  const draw = (painted: boolean) => <div data-timeline-space>
-    <Timeline threadId={id} viewport={viewport} item={null} empty={null} fillAfterPaint={painted} />
-  </div>;
-  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
-    return this === viewport || this.hasAttribute('data-timeline-space') ? 500 : 0;
-  });
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
-    return this.parentElement?.hasAttribute('data-timeline-space') === true ? 140 : 0;
-  });
-  const folded = stamp(command('prior-step', { turn: 't-new', command: 'inspect', exit: 0 }), id, 15);
-  calls.fetch.mockResolvedValue(reply([folded], { has_older: true }));
-  const view = show(draw(false));
-  act(() => calls.list?.onAtEnd?.(reportedAtEnd));
-  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-  expect(calls.fetch).not.toHaveBeenCalled();
-  if (!reportedAtEnd) {
-    // While there is room to scroll away, keep the reader where they left the conversation.
-    const overflow = vi.spyOn(viewport, 'scrollHeight', 'get').mockReturnValue(750);
-    view.rerender(draw(true));
-    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-    expect(calls.fetch).not.toHaveBeenCalled();
-    view.rerender(draw(false));
-    overflow.mockRestore();
-  }
-  // The old tail is still drawn while its opening is refreshed. Positioned reads are
-  // accepted only after that opening answers, even when it returns the same oldest row.
-  act(() => { threadWriter.beginRead(read, client.session.getState().readerVersion); });
-  view.rerender(draw(true));
-  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-  expect(calls.fetch).not.toHaveBeenCalled();
-  act(() => { threadWriter.reset(read, opening, true, captureThreadRead(read)); });
-  await waitFor(() => expect(threadViewOf(id).items.has(folded.id)).toBe(true));
-  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-  expect(calls.fetch).toHaveBeenCalledTimes(1);
-  expect(calls.fetch.mock.calls[0]?.[1]).toEqual({ before: 20, stream: 'main' });
-});
-
-it.each([false, true])('holds the final answer as the spare space fills unless the reader has moved (wheel %s)', async (moved) => {
-  const { id } = held();
-  const viewport = document.createElement('div');
-  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(500);
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(140);
-  let release!: (page: Reply) => void;
-  calls.fetch.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
-  show(<div><Timeline threadId={id} viewport={viewport} item={null} empty={null} fillAfterPaint /></div>);
-  await waitFor(() => expect(calls.fetch).toHaveBeenCalledOnce());
-  expect(calls.end).not.toHaveBeenCalled();
-  if (moved) viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
-  act(() => release(reply([stamp(agentMessage('older-answer', 'An earlier answer', { turn: 't-old' }), id, 10)])));
-  expect(await screen.findByText('An earlier answer')).toBeVisible();
-  expect(calls.end).toHaveBeenCalledTimes(moved ? 0 : 1);
-});
 
 it('does not cancel the read around the place the reader left each time a row arrives, and draws the conversation when it answers', async () => {
   const { id, read } = held('tab-scroll');
@@ -217,28 +159,4 @@ it('puts the reader back where they were when the main conversation returns from
   first.unmount();
   show(main());
   expect(calls.list?.initialPosition).toMatchObject({ key: 'row-of-the-reader', offset: 12, atEnd: false });
-});
-
-it('pages a historical window through 400 items without revealing the live tail', async () => {
-  const { id, read } = held('older-pages');
-  if (typeof read === 'string') throw new Error('The test holds a historical tab window');
-  const author = snapshot().thread.owner;
-  const all = Array.from({ length: 400 }, (_, index) => stamp(index % 25 === 0
-    ? userMessage(`msg-${index}`, `Turn ${index / 25 + 1}`, { turn: 't-new', author })
-    : command(`work-${index}`, { turn: 't-new', command: 'inspect', exit: 0 }), id, index + 1));
-  threadWriter.window(read, all.slice(299,399), true, true);
-  threadWriter.apply(read, { items: [all[0]!, all[399]!] });
-  calls.fetch.mockImplementation((_target, cut) => {
-    if (!('before' in cut)) throw new Error('Expected an older page');
-    const cursor = cut.before;
-    return Promise.resolve(reply(all.filter((row) => row.seq_created < cursor).slice(-100), { has_older: cursor > 101, has_newer: true }));
-  });
-  show(<ThreadReadProvider read={read}><Timeline threadId={id} item={null} empty={null} /></ThreadReadProvider>);
-  for (const cursor of [300, 200, 100]) {
-    act(() => { calls.nearStart?.(); calls.nearStart?.(); });
-    await waitFor(() => expect(threadViewOf(read).order[0]).toBe(all[Math.max(0, cursor - 101)]!.id));
-  }
-  expect(calls.fetch.mock.calls.map(([, cut]) => 'before' in cut ? cut.before : null)).toEqual([300, 200, 100]);
-  expect(threadViewOf(read).order).toEqual(all.slice(0,399).map((row) => row.id));
-  expect(screen.getByText('Turn 1')).toBeVisible();
 });

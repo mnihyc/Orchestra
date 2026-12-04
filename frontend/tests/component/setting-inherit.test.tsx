@@ -3,11 +3,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { clearSetting, putSetting, targetSettingsKey, type SettingsTarget } from '@/api/settings';
+import { clearSetting, putSetting, type SettingsTarget } from '@/api/settings';
 import { SettingRow } from '@/features/settings/SettingRow';
 import { ValueControl } from '@/features/settings/ValueControl';
-import { SETTINGS_REGISTRY } from '@/generated/settings-registry';
-import { withGroup, type KeyDef } from '@/features/settings/settingsModel';
+import type { KeyDef } from '@/features/settings/settingsModel';
 import type { ResolvedSetting, SettingPart } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { show } from './support';
@@ -41,15 +40,14 @@ function inherited(def: KeyDef, above: unknown, own?: unknown): ResolvedSetting 
 function withInheritance(def: KeyDef, above: unknown, own?: unknown): ResolvedSetting {
   return Object.assign(inherited(def, above, own), { inherited: { value: above, source: { scope: 'org', node: acme } } });
 }
-function draw(def: KeyDef, setting: ResolvedSetting, settings?: ResolvedSetting[]) {
+function draw(def: KeyDef, setting: ResolvedSetting) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   // The ordinary page already has its org's served metadata; the compact rows do not fetch it again.
   client.setQueryData(['setting-source-node', 'acme'], { kind: 'org', id: 'acme', address: 'acme', name: 'Acme' });
-  if (settings) client.setQueryData(targetSettingsKey(target), settings);
   const view = show(<QueryClientProvider client={client}><ul><SettingRow def={def} setting={setting} target={target} place={place} /></ul></QueryClientProvider>);
   const element = view.container.querySelector<HTMLElement>('[data-setting]');
   if (element === null) throw new Error('The setting row was not drawn');
-  return { ...view, row: within(element), element, client };
+  return { ...view, row: within(element), element };
 }
 beforeEach(async () => {
   await setLocale('en');
@@ -523,50 +521,4 @@ it('undoes a replacement with its original own value and lock, under the saved a
   await waitFor(() => expect(putSetting).toHaveBeenLastCalledWith(target, def.key, { value: 90, locked: false, expectedRevision: 3 }));
   expect(await row.findByText('Undone')).toBeVisible();
   expect(row.getByRole('spinbutton', { name: def.title })).toHaveValue(90);
-});
-
-it.each(['en', 'zh-CN'] as const)('shows inherited summary values, events and their sources before any local choice (%s)', async (locale) => {
-  await setLocale(locale);
-  const def = withGroup(SETTINGS_REGISTRY.find((entry) => entry.key === 'summary.targets')!);
-  const above = { thread: { automatic: false, min_interval_secs: 0, on: [] }, topic: { automatic: true } };
-  const setting = withInheritance(def, above);
-  const shared = { ...setting, key: 'auto.triggers', value: { min_interval_secs: 75, on: ['milestone'] },
-    source: { scope: 'system' as const, node: null } };
-  const producer = { ...setting, key: 'auto.summarizer', value: { kind: 'model', context_tokens: 43210 } };
-  const { row, client } = draw(def, setting, [setting, shared, producer]);
-  const fetches: unknown[] = [];
-  const unsubscribe = client.getQueryCache().subscribe((event) => {
-    if (event.type === 'updated' && event.action.type === 'fetch') fetches.push(event.query.queryKey);
-  });
-  await userEvent.click(row.getByRole('button', { name: i18n.t('settings.compact.editValue', { name: def.title }) }));
-  const values = (target: string) => within(document.querySelector<HTMLElement>(`[data-summary-target="${target}"]`)!);
-  const fact = (target: string, member: string) => values(target).getByText(i18n.t(`settingsEditors.targets.${member}`)).parentElement;
-  expect(values('thread').getByText('0')).toBeVisible();
-  expect(fact('thread', 'min_interval_secs')).toHaveTextContent('Acme');
-  expect(fact('thread', 'when')).toHaveTextContent(i18n.t('settings.compact.none'));
-  expect(fact('thread', 'context_tokens')).toHaveTextContent('43,210');
-  expect(fact('thread', 'context_tokens')).toHaveTextContent(i18n.t('settingRegistry.auto.summarizer.title'));
-  expect(fact('thread', 'output_chars')).toHaveTextContent('600');
-  expect(fact('thread', 'output_chars')).toHaveTextContent(i18n.t('settings.editor.from.default'));
-  expect(fact('topic', 'min_interval_secs')).toHaveTextContent('75');
-  expect(fact('topic', 'min_interval_secs')).toHaveTextContent(i18n.t('settings.editor.from.system'));
-  expect(fact('topic', 'when')).toHaveTextContent(i18n.t('choiceCatalog.automationTrigger.child_changed.name'));
-  expect(values('topic').queryByRole('spinbutton')).not.toBeInTheDocument();
-  unsubscribe();
-  expect(fetches).toEqual([]);
-  expect(putSetting).not.toHaveBeenCalled();
-  expect(clearSetting).not.toHaveBeenCalled();
-});
-
-it('lets a project reader inspect the shipped numbers and source on an inherited summary target', async () => {
-  const def = withGroup(SETTINGS_REGISTRY.find((entry) => entry.key === 'summary.targets')!);
-  const shipped = part(null, def.default, 'default');
-  const setting = { ...inherited(def, def.default), writable: false, source: shipped.source, parts: [shipped] };
-  const { row } = draw(def, setting, [setting]);
-  await userEvent.click(row.getByRole('button', { name: i18n.t('settings.editor.detailsOf', { name: def.title }) }));
-  const thread = within(document.querySelector<HTMLElement>('[data-summary-target="thread"]')!);
-  for (const value of ['120', '32,000', '600']) expect(thread.getByText(value)).toBeVisible();
-  expect(thread.getByText(i18n.t('settingsEditors.targets.output_chars')).parentElement).toHaveTextContent(i18n.t('settings.editor.from.default'));
-  expect(thread.queryByRole('spinbutton')).not.toBeInTheDocument();
-  expect(putSetting).not.toHaveBeenCalled();
 });

@@ -141,8 +141,8 @@ const ICONS: Record<MarkerPayload['marker'], LucideIcon> = {
 
 const nativeRecord=(value:unknown):value is Record<string,unknown>=>typeof value==='object' && value!==null && !Array.isArray(value);
 
-/** Native enum words are interpreted here; instruction text never reaches this projection. With `brief`, an approval mode is only its name, where the long form adds the program's own value. */
-export function nativeChangeValue(change:string,value:unknown,t:TFunction,brief=false):string {
+/** Native enum words are interpreted here; instruction text never reaches this projection. */
+export function nativeChangeValue(change:string,value:unknown,t:TFunction):string {
   const named=(name:string)=>t(`harnessChanges.values.${name}` as 'harnessChanges.values.default');
   if(change==='environment_connection' && (value==='connected' || value==='disconnected'))return t(value==='connected'?'harnessChanges.environmentConnected':'harnessChanges.environmentDisconnected');
   if(change==='reply_buffering' && nativeRecord(value) && typeof value.show_ui==='boolean')return t(value.show_ui?'harnessChanges.bufferingVisible':'harnessChanges.bufferingHidden');
@@ -178,21 +178,17 @@ export function nativeChangeValue(change:string,value:unknown,t:TFunction,brief=
   if(change==='model' && typeof value==='string')return modelDisplayName(value,t);
   if(change==='effort' && typeof value==='string')return effortDisplayName(value,t);
   if(change==='approval_mode' && nativeRecord(value)) {
-    // The name of the glossary comes first, and what the program itself said stays beside it.
-    const glossary=(mode:'ask'|'on_request'|'auto'|'bypass')=>t(`choiceCatalog.approvalMode.${mode}.name` as 'choiceCatalog.approvalMode.ask.name');
-    const withOwn=(name:string,own:string)=>brief ? name : t('harnessChanges.ownValue',{name,own});
     if(typeof value.native_mode==='string') {
-      const modes:Record<string,'ask'|'on_request'|'auto'|'bypass'>={default:'ask',acceptEdits:'on_request',auto:'auto',bypassPermissions:'bypass'};
-      if(value.native_mode==='plan')return withOwn(named('plan'),value.native_mode);
-      const mode=Object.hasOwn(modes,value.native_mode) ? modes[value.native_mode] : undefined;
-      return mode===undefined ? value.native_mode : withOwn(glossary(mode),value.native_mode);
+      const modes:Record<string,string>={default:'ask',acceptEdits:'onRequest',auto:'automatic',bypassPermissions:'bypass',plan:'plan'};
+      const mode=modes[value.native_mode];
+      return mode===undefined ? value.native_mode : named(mode);
     }
     const policy=value.policy;
-    if(policy==='never')return withOwn(glossary('bypass'),policy);
-    if(value.reviewer==='auto_review')return withOwn(glossary('auto'),value.reviewer);
-    if(policy==='untrusted')return withOwn(glossary('ask'),policy);
-    if(policy==='on-request')return withOwn(glossary('on_request'),policy);
-    if(policy==='on-failure')return withOwn(named('onFailure'),policy);
+    if(policy==='never')return named('bypass');
+    if(value.reviewer==='auto_review')return named('automatic');
+    if(policy==='untrusted')return named('ask');
+    if(policy==='on-request')return named('onRequest');
+    if(policy==='on-failure')return named('onFailure');
     return named('custom');
   }
   if(change==='sandbox_mode' && nativeRecord(value)) {
@@ -482,7 +478,7 @@ export function MarkerLine({ item, count = 1 }: { item: MarkerItem; count?: numb
   if (item.payload.marker === 'call_recovery' && ['continue', 'retry'].includes(item.payload.data.action)) {
     return <div className="min-w-0 wrap-anywhere py-1 text-center text-sm text-text-subtle" data-recovery-event>
       <Icon className="mr-1 inline-block size-4 align-text-bottom" aria-hidden />
-      <span>{recoverySentence(item.payload.data, t, context.locale, false)}{item.payload.data.automatic && <> · <RecoveryRuleLink rule={item.payload.data.rule} /></>}</span>
+      <span>{recoverySentence(item.payload.data, t, context.locale, false)} · <RecoveryRuleLink rule={item.payload.data.rule} /></span>
       <span className="whitespace-nowrap"> · <TimeOfDay at={item.created_at} className="text-xs" /></span>
     </div>;
   }

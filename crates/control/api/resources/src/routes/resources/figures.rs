@@ -107,11 +107,7 @@ pub(super) struct CurrentImpact {
     applications: applications::Applications,
     application_managers: HashSet<ObjectRef>,
     stopping: bool,
-    notification: Option<(
-        Id,
-        super::lifecycle_notifications::Review,
-        super::notices::PreparedNotice,
-    )>,
+    notification: Option<(Id, super::lifecycle_notifications::Review, bool)>,
     displays: BTreeMap<Id, orch_api_contract::threads::ThreadDisplay>,
 }
 
@@ -478,20 +474,7 @@ impl native::Selected for Impact {
                     "must be a provider, profile, environment, MCP server, mount, skill, template or provider model",
                 ));
             }
-            let selected = subjects::select(conn, &[target.object]).await?;
-            let parents = selected
-                .iter()
-                .filter_map(|subject| subject.environment.clone())
-                .collect::<Vec<_>>();
-            let mut bound = roots(selected, false)?;
-            bound.push(native::Facts::collection(
-                Source::OwnedEnvironments,
-                if parents.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![(KeyTargetKind::Object(ObjectKind::Environment), parents)]
-                },
-            ));
+            let mut bound = roots(subjects::select(conn, &[target.object]).await?, false)?;
             let known = native::bind_known(ctx, &sources::IMPACT, &bound)?;
             let principal = native::preparation_principal(ctx, conn, caller, &known).await?;
             let name = require_impact(conn, &principal, target).await?;
@@ -556,12 +539,7 @@ impl native::Selected for Impact {
             bound.push(names);
             let threads: BTreeSet<_> = visibility
                 .named_edges(&raw)
-                .filter(|(_, edge)| {
-                    matches!(
-                        edge.relation,
-                        DependentRelation::Binding | DependentRelation::Attachment
-                    )
-                })
+                .filter(|(_, edge)| edge.relation == DependentRelation::Binding)
                 .filter_map(|(_, edge)| {
                     edge.object
                         .filter(|object| object.kind == ObjectKind::Thread)
@@ -581,33 +559,47 @@ impl native::Selected for Impact {
             let stopping = activity::stopping(conn, target)
                 .await
                 .map_err(engine_error)?;
-            let notification = if query.operation_notice == Some(true) {
+            let notification = if target.model_id.is_none()
+                && matches!(
+                    target.object.kind,
+                    ObjectKind::Provider | ObjectKind::McpServer | ObjectKind::Mount
+                ) {
                 let governor = super::lifecycle_notifications::subject(conn, target.object).await?;
-                if facts::authorities(conn, &principal, &[governor.id])
+                let authorities = facts::authorities(conn, &principal, &[governor.id])
                     .await
-                    .map_err(engine_error)?
+                    .map_err(engine_error)?;
+                if let Some(authority) = authorities
                     .iter()
-                    .any(|source| source.resource.object() == governor && source.manageable)
+                    .find(|source| source.resource.object() == governor && source.manageable)
                 {
-                    let named_dependencies = visibility
-                        .named_edges(&raw)
-                        .filter_map(|(_, edge)| edge.object.map(|object| object.id))
-                        .collect();
-                    super::notices::prepare(conn, &principal, target, &raw[0], &named_dependencies)
-                        .await?
-                        .map(|notice| {
-                            (
-                                orch_types::new_id(),
-                                super::lifecycle_notifications::Review {
-                                    object: target.object,
-                                    model_id: target.model_id,
-                                    governor,
-                                    nameable: notice.visible.clone(),
-                                    audience: notice.people.clone(),
-                                },
-                                notice,
+                    let place = match governor.kind {
+                        ObjectKind::Provider => orch_settings::Place::Provider(governor.id),
+                        ObjectKind::Environment => orch_settings::Place::Environment(governor.id),
+                        _ => authority
+                            .resource
+                            .home
+                            .map_or(orch_settings::Place::System, orch_settings::Place::Node),
+                    };
+                    let default_on = orch_engine::notifications::operation_default(
+                        conn,
+                        place,
+                        !work.is_empty(),
+                    )
+                    .await
+                    .map_err(engine_error)?;
+                    Some((
+                        orch_types::new_id(),
+                        super::lifecycle_notifications::Review {
+                            object: target.object,
+                            audience: super::lifecycle_notifications::audience(
+                                conn,
+                                &principal,
+                                target.object,
                             )
-                        })
+                            .await?,
+                        },
+                        default_on,
+                    ))
                 } else {
                     None
                 }
@@ -653,6 +645,13 @@ impl native::Selected for Impact {
                 .next()
                 .ok_or_else(|| ApiError::internal("the native impact figures are missing"))?;
             Ok(ResourceImpact {
+                notification: value.notification.as_ref().map(|(id, review, default_on)| {
+                    orch_api_contract::loss::OperationNotificationPlan {
+                        preview_id: Some(*id),
+                        people: review.audience.len() as i64,
+                        default_on: *default_on,
+                    }
+                }),
                 target: value.target.clone(),
                 name: value.name.clone(),
                 facts,
@@ -669,10 +668,6 @@ impl native::Selected for Impact {
                     && value.raw.iter().all(|facts| facts.dependents_complete),
                 stopping: value.stopping,
                 thread_displays: value.displays.clone(),
-                notification: match &value.notification {
-                    Some((id, _, notification)) => Some(notification.project(conn, *id).await?),
-                    None => None,
-                },
             })
         })
     }
@@ -727,14 +722,6 @@ impl native::Selected for Impact {
                 || !opened
                     .application_managers
                     .is_subset(&fresh.application_managers)
-            {
-                return Ok(false);
-            }
-            if let Some((_, _, notification)) = &opened.notification
-                && !fresh
-                    .notification
-                    .as_ref()
-                    .is_some_and(|(_, _, fresh)| notification.preserves(fresh))
             {
                 return Ok(false);
             }

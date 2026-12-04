@@ -32,6 +32,8 @@ reads again. Personal name/appearance/profile endpoints have no revision member,
 compare current cached named fields and patch only changed fields. Creation, security proof and atomic
 publication/review forms retain their explicit actions. Profile fields and pins share their existing
 per-person mutation key. Forms are keyed by identity, never by the value/revision they just saved.
+The accompanying component/browser sources are authored, unrun; passing/visual/request proof belongs
+to the integrator's single round and current-world walkthrough.
 
 `personal/RecoveryCodes.tsx` shows the backup sheet once, after authenticator activation or replacement. Plaintext lives only in an open dialog; reads expose metadata only. Replacement verifies fresh identity and a second step. After a saved code is used, its browser has one short-lived replacement allowance, so the last code does not strand its person. The act registry stores only the account and safe metadata.
 

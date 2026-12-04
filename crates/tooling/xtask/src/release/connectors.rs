@@ -281,7 +281,6 @@ pub fn build(root: &Path, out: &Path, target: &str) -> Result<(), ReleaseError> 
         assets,
         images: Vec::new(),
         harness_builds: Vec::new(),
-        deploy_files: None,
     }
     .write(out)
 }
@@ -462,7 +461,6 @@ mod tests {
             }],
             images: Vec::new(),
             harness_builds: Vec::new(),
-            deploy_files: None,
         }
         .write(dir)
         .unwrap();

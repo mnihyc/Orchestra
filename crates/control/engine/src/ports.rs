@@ -275,33 +275,6 @@ pub fn validate_program(program: &PortProgram) -> Result<(), Error> {
     Ok(())
 }
 
-/// The TCP listener numbers a human reader may use on this registered machine.
-pub async fn named_listeners(
-    conn: &mut Conn,
-    principal: &Principal,
-    env: &EnvironmentFull,
-) -> Result<BTreeSet<u16>, Error> {
-    if env.placement != "connected" {
-        return Ok(BTreeSet::new());
-    }
-    let Some(ports) = orch_db::queries::environment_facts::of(conn, env.id)
-        .await?
-        .and_then(|machine| machine.policy)
-        .and_then(|policy| policy.get("ports").cloned())
-        .and_then(|ports| {
-            serde_json::from_value::<orch_link_contract::policy::MachinePorts>(ports).ok()
-        })
-        .filter(|ports| !ports.loopback_tcp.is_empty() && ports.valid())
-    else {
-        return Ok(BTreeSet::new());
-    };
-    if orch_authz::file_reach::port_machine(conn, principal, env.id).await? {
-        Ok(ports.loopback_tcp)
-    } else {
-        Ok(BTreeSet::new())
-    }
-}
-
 /// Checks the physical machine's offered policy section before every carrying or widening act.
 pub async fn local_enabled(conn: &mut Conn, environment: &EnvironmentFull) -> Result<bool, Error> {
     local_allows(conn, environment, None).await

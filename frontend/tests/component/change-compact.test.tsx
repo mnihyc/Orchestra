@@ -162,12 +162,12 @@ it.each(['en', 'zh-CN'] as const)('pages to an older empty turn after a failed p
   expect(fixture.turns.map((turn) => turn.id)).toEqual(['latest-turn']);
 });
 const appearance = useAppearance.getState();
-afterEach(async () => { vi.unstubAllGlobals(); useAppearance.setState(appearance); await setLocale('en'); });
+afterEach(async () => { useAppearance.setState(appearance); await setLocale('en'); });
 
 for (const locale of ['en', 'zh-CN'] as const) {
   const words = locale === 'en' ? {
     all: 'All files', patterns: 'By pattern', none: 'No files', include: 'Take these',
-    shared: 'Source workspace · share files', existing: 'Copy to an existing environment', fresh: 'Copy to a new environment', picker: 'Another environment', environment: 'Environment', historyLabel: 'History',
+    shared: 'Source workspace · share files', existing: 'Copy to existing', fresh: 'Copy to new', picker: 'Another environment', environment: 'Environment', historyLabel: 'History',
     original: 'Keep thread access', topic: 'Use topic access', private: 'Private to me',
     history: 'Carry', range: 'Carry some turns', summary: 'Summary', noHistory: 'None',
   } : {
@@ -202,8 +202,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(sent).toHaveBeenLastCalledWith({ mode: 'none' });
   });
 
-  it.each([400, 1440])(`destination names say share or copy and list the environment before its location (${locale}, %ipx)`, async (width) => {
-    vi.stubGlobal('innerWidth', width);
+  it(`destination names say share or copy and inventory details stay in the dropdown (${locale})`, async () => {
     await setLocale(locale);
     const sent = vi.fn();
     function Form() {
@@ -223,9 +222,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(picker).toHaveValue('Other workspace');
     expect(screen.queryByText(/Other Owner/)).toBeNull();
     await user.click(picker);
-    const other = screen.getByRole('option', { name: 'Other workspace' });
-    expect(other).toHaveAccessibleDescription(/Workstation.*Other Owner/u);
-    expect(other.compareDocumentPosition(screen.getByText('Workstation')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('option', { name: /Other workspace/ })).toBeVisible();
     expect(screen.getByText(/Other Owner/)).toBeVisible();
     await user.keyboard('{Escape}');
     expect(picker).toHaveAttribute('aria-expanded', 'false');

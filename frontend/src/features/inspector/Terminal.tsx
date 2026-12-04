@@ -195,7 +195,7 @@ export function TerminalPanel({ access, tab }: { access: EnvironmentWorkspaceAcc
               // and its cross is for the pointer alone, as the tabs of the workbench are.
               <ContextMenu key={shell.id} label={t('terminal.strip.menu', { name: label })} entries={[{ id: 'close', label: t('terminal.strip.close', { name: label }), danger: shell.state !== 'closed', onSelect: closeIt }]}>
                 <div role="presentation" className={cx('flex min-w-0 max-w-full shrink-0 items-center rounded-t-md border-b-2', active ? 'border-accent bg-bg-subtle' : 'border-transparent')}>
-                  <Tooltip content={[shell.cwd === '' ? t('terminal.strip.root') : shell.cwd, state, shell.state === 'closed' ? null : t('terminal.stay', { count: keptHours, hours: keptHours })].filter((part) => part !== null).join(t('startFlow.separator'))}><button
+                  <Tooltip content={[shell.cwd === '' ? t('terminal.strip.root') : shell.cwd, state, shell.state === 'closed' ? null : t('terminal.stay', { hours: keptHours })].filter((part) => part !== null).join(t('startFlow.separator'))}><button
                     type="button"
                     role="tab"
                     id={`shell-tab-${shell.id}`}

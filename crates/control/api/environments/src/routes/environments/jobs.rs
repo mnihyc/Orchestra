@@ -231,12 +231,6 @@ pub(crate) async fn view_with_machine_sources(
         None
     };
     Ok(Job {
-        handoff_result: orch_engine::jobs::fork::handoff_result(row),
-        calculation: row
-            .plan
-            .get("calculation")
-            .cloned()
-            .and_then(|calculation| serde_json::from_value(calculation).ok()),
         memory_outcome: orch_engine::memory::outcome(row),
         measurement_timing: orch_engine::jobs::measurement::timing(row),
         history_coverage: orch_engine::jobs::fork::history_coverage(row),
@@ -376,7 +370,6 @@ pub(crate) async fn prepare_read_for(
 }
 
 fn progress_only(shown: &mut Job) {
-    shown.handoff_result = None;
     shown.node_id = None;
     shown.provider_id = None;
     shown.batch_id = None;

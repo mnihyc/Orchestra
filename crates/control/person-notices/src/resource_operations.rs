@@ -20,9 +20,6 @@ pub struct OperationRecipient {
     pub environments: BTreeSet<Id>,
     /// Threads they own or may drive in these environments.
     pub threads: BTreeSet<Id>,
-    /// Thread ownership or direct thread permission that can identify this recipient in a reviewed list.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub direct_threads: BTreeSet<Id>,
     /// Topic defaults they may replace.
     pub defaults: BTreeSet<Id>,
     /// Other resources they manage when the operation changes their availability.
@@ -35,8 +32,6 @@ pub struct OperationRecipient {
 /// A confirmed notification choice, retained on every child job of the operation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NotificationOperation {
-    /// The person who confirmed this operation.
-    pub actor: Id,
     /// The operation that groups all independent members.
     pub id: Id,
     /// The visible operation kind, such as lost, recover or host_delete.
@@ -158,16 +153,7 @@ pub async fn disclosure(
                 "mount" => "mounts",
                 _ => return Ok(None),
             };
-            if matches!(
-                (kind, operation.kind.as_str()),
-                (ObjectKind::Provider, "provider_delete")
-                    | (ObjectKind::Mount, "mount_delete")
-                    | (ObjectKind::McpServer, "mcp_delete")
-            ) {
-                format!("/resources/{collection}")
-            } else {
-                format!("/resources/{collection}/{id}")
-            }
+            format!("/resources/{collection}/{id}")
         };
         let entry = result.get_or_insert_with(|| Disclosure {
             name: found.1,

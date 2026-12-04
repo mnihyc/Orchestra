@@ -88,12 +88,9 @@ impl Engine {
             .await?;
             match attempt {
                 Ok((text, actual, result_facts)) => {
-                    let current = work.selected_candidate(actual.clone());
+                    let current = work.candidate(&actual);
                     let mut tx = self.db().begin().await?;
-                    let frame = match current
-                        .result_frame(&mut tx, self.inner.clock.as_ref())
-                        .await
-                    {
+                    let frame = match current.frame(&mut tx, self.inner.clock.as_ref()).await {
                         Ok(frame) => frame,
                         Err(error) => {
                             drop(tx);
@@ -121,14 +118,13 @@ impl Engine {
                         }
                     };
                     let parts = frame.into_parts();
-                    let offering = actual.offering()?;
                     let model_display =
-                        resources::model(&mut tx, offering.provider, &offering.offering)
+                        resources::model(&mut tx, actual.provider_id, &actual.model_name)
                             .await?
                             .map(|model| model.display_name)
                             .filter(|name| !name.is_empty())
-                            .unwrap_or_else(|| offering.offering.clone());
-                    let producer = json!({"kind":"model","backend":actual.backend,"model_display":model_display});
+                            .unwrap_or_else(|| actual.model_name.clone());
+                    let producer = json!({"kind":"model","provider_id":actual.provider_id,"model_name":actual.model_name,"model_display":model_display});
                     let result_facts = result_facts.map(serde_json::to_value).transpose()?;
                     let refs = serde_json::to_value(&work.refs)?;
                     parts
@@ -160,19 +156,6 @@ impl Engine {
                     )
                     .await?;
                     tx.commit().await.map_err(DbError::from)?;
-                }
-                Err(EngineError::BeforeEffect(cause))
-                    if cause.is::<orch_summarizer_contract::summarizer::BudgetWait>() =>
-                {
-                    let wait = cause
-                        .downcast::<orch_summarizer_contract::summarizer::BudgetWait>()
-                        .map_err(EngineError::unreadable)?;
-                    let mut conn = self.db().acquire().await?;
-                    sqlx::query("UPDATE resource_summary_requests SET state='queued',due_at=$4,problem=$5,lease_token=NULL,lease_until=NULL
-                        WHERE id=$1 AND lease_token=$2 AND call_id=$3 AND origin='automatic' AND state='running' AND model_admitted_at IS NULL")
-                        .bind(request.id).bind(token).bind(work.call).bind(wait.next.get()).bind(json!({"reason":wait.reason.code()}))
-                        .execute(&mut *conn).await.map_err(DbError::from)?;
-                    return Ok(());
                 }
                 Err(error) => {
                     if let Some(change) = self.resource_work_changed(&work, &error).await? {
@@ -230,7 +213,7 @@ impl Engine {
             .map(|model| model.display_name)
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| actual.model.clone());
-        let facts = json!({"provider_id":actual.provider,"producer":{"kind":"model","title":display,"provider":null,"offering":actual.model},
+        let facts = json!({"producer":{"kind":"model","title":display,"provider":null,"offering":actual.model},
             "usage_owner_id":actual.person,"captured_usage":actual.usage,"result_facts":result_facts,"at":actual.at});
         rows::observe_attempt(&mut conn, request.id, token, work.call, &facts).await?;
         Ok(())
@@ -566,43 +549,40 @@ impl Engine {
         let config = match work {
             Some(work) => work.config.clone(),
             None => {
-                let selected: ModelSelection = serde_json::from_value(
-                    request
-                        .accepted_source
-                        .get("selection")
-                        .cloned()
-                        .ok_or_else(refused)?,
-                )?;
+                let chosen = request
+                    .accepted_source
+                    .get("model")
+                    .filter(|value| !value.is_null())
+                    .cloned()
+                    .map(serde_json::from_value::<SummaryModelChoice>)
+                    .transpose()?;
                 let policy = options::resolve(&mut tx, &identity).await?;
-                let mut config = if let Some(producer) = policy
+                let producer = policy
                     .producer
                     .as_ref()
-                    .filter(|producer| producer.kind == "model")
-                {
-                    match Config::read(&producer.config) {
+                    .filter(|producer| producer.kind == "model");
+                match (chosen, producer) {
+                    (Some(choice), _) => {
+                        let mut config: Config = serde_json::from_value(
+                            json!({"provider_id":choice.provider_id,"model_name":choice.model}),
+                        )?;
+                        config.params = choice.params.clone().unwrap_or_else(|| json!({}));
+                        config
+                    }
+                    (None, Some(producer)) => match Config::read(&producer.config) {
                         Ok(config) => config,
                         Err(_) => return Ok(Some(Reason::NoSummarizer)),
-                    }
-                } else {
-                    Config::read(&json!({"backend":selected.backend}))
-                        .map_err(EngineError::unreadable)?
-                };
-                config.backend = selected.backend;
-                config.params = selected.params;
-                config
+                    },
+                    (None, None) => return Ok(Some(Reason::NoSummarizer)),
+                }
             }
         };
         if let Err(reason) = judge_model(&mut tx, &principal, identity.place(), &config).await? {
             return Ok(Some(reason));
         }
-        let offering = config.offering().map_err(EngineError::unreadable)?;
-        let protocol = if config.backend.route == "summary.delegation" {
-            None
-        } else {
-            match resources::provider(&mut tx, offering.provider).await? {
-                Some(provider) => completion_protocol(&provider.protocols)?,
-                None => None,
-            }
+        let protocol = match resources::provider(&mut tx, config.provider_id).await? {
+            Some(provider) => completion_protocol(&provider.protocols)?,
+            None => None,
         };
         let tier = protocol.as_deref().and_then(|protocol| {
             orch_model_contract::parameters::requested_tier_for_caps(protocol, &config.params)
@@ -611,8 +591,8 @@ impl Engine {
             &mut tx,
             &crate::caps::OwnCapAsk {
                 place: identity.place(),
-                provider: offering.provider,
-                model: &offering.offering,
+                provider: config.provider_id,
+                model: &config.model_name,
                 tier: tier.as_deref(),
                 purpose: "summary",
                 person: request.requested_by,
@@ -648,13 +628,14 @@ impl Engine {
                 .cloned()
                 .unwrap_or(Json::Null),
         )?;
-        let selected_model: ModelSelection = serde_json::from_value(
-            request
-                .accepted_source
-                .get("selection")
-                .cloned()
-                .ok_or_else(refused)?,
-        )?;
+        let body: orch_api_contract::summaries::SummaryRefreshBody =
+            serde_json::from_value(request.arguments.clone())?;
+        let accepted_model = request
+            .accepted_source
+            .get("model")
+            .cloned()
+            .map(serde_json::from_value::<SummaryModelChoice>)
+            .transpose()?;
         let payer = request.paying_user.ok_or_else(refused)?;
         let http = request
             .accepted_source
@@ -691,12 +672,12 @@ impl Engine {
         {
             return Err(SourceChange::Settings.error());
         }
-        let selected = select_with_backend_snapshot(
+        let selected = select_with_snapshot(
             conn,
             &caller,
             target,
             range,
-            Some(&selected_model),
+            body.model.as_ref().or(accepted_model.as_ref()),
             self.inner.clock.time(),
             if fresh {
                 None
@@ -784,47 +765,11 @@ impl Engine {
     ) -> Result<
         (
             String,
-            ModelSelection,
+            ProviderComplete,
             Option<orch_api_contract::summary_facts::SummaryResultFacts>,
         ),
         EngineError,
     > {
-        let retained = {
-            let mut conn = self.db().acquire().await?;
-            super::super::ProgramSource::for_resource(&mut conn, work).await?
-        };
-        for source in retained {
-            if let Some(answer) = self.completed_program_summary(&source).await? {
-                let selected = ModelSelection {
-                    backend: source.backend().clone(),
-                    params: source.params().cloned().unwrap_or_else(|| json!({})),
-                };
-                let mut tx = self.db().begin().await?;
-                let current = work.selected_candidate(selected.clone());
-                let frame = current
-                    .result_frame(&mut tx, self.inner.clock.as_ref())
-                    .await?;
-                let conformed = orch_summarizer_contract::result::SummaryResult {
-                    text: Some(answer.text),
-                    ..Default::default()
-                }
-                .conform(
-                    field_for(work.target),
-                    &frame.value().policy.limits(),
-                    &[],
-                );
-                let Some(text) = conformed.result.text.filter(|_| !conformed.discarded) else {
-                    *told = Some(Reason::UnusableAnswer);
-                    return Err(refused());
-                };
-                let usage = super::super::facts::call(&mut tx, source.call_id())
-                    .await?
-                    .and_then(|call| call.usage);
-                let facts = super::super::facts::result(Some(&conformed.facts), usage);
-                tx.commit().await.map_err(DbError::from)?;
-                return Ok((text, selected, facts));
-            }
-        }
         let mut tx = self.db().begin().await?;
         let frame = work.frame(&mut tx, self.inner.clock.as_ref()).await?;
         let selected = frame.value();
@@ -847,26 +792,20 @@ impl Engine {
             resource: Some(work.clone()),
             goal_capture: None,
         };
-        let program = selected.config.backend.route == "summary.delegation";
-        let adapter = if program {
-            orch_summarizer_model::capabilities::Executor::program(
-                Arc::new(host),
-                source.clone(),
-                field,
-            )
-        } else if field == SummaryField::Title {
-            orch_summarizer_model::capabilities::Executor::title(Arc::new(host), source.clone())
-        } else {
-            orch_summarizer_model::capabilities::Executor::new(Arc::new(host), source.clone())
-        };
         executors
             .register(
-                if program {
-                    "program-session"
+                orch_summarizer_model::capabilities::EXECUTOR,
+                Arc::new(if field == SummaryField::Title {
+                    orch_summarizer_model::capabilities::Executor::title(
+                        Arc::new(host),
+                        source.clone(),
+                    )
                 } else {
-                    orch_summarizer_model::capabilities::EXECUTOR
-                },
-                Arc::new(adapter),
+                    orch_summarizer_model::capabilities::Executor::new(
+                        Arc::new(host),
+                        source.clone(),
+                    )
+                }),
             )
             .map_err(EngineError::unreadable)?;
         let resolution = resolve_route(
@@ -895,14 +834,6 @@ impl Engine {
         let result = match executors.execute(call).await {
             Ok(result) => result,
             Err(error) => {
-                let (error, native) = error.into_parts();
-                if let Some(wait) = native.and_then(|cause| {
-                    cause
-                        .downcast::<orch_summarizer_contract::summarizer::BudgetWait>()
-                        .ok()
-                }) {
-                    return Err(EngineError::BeforeEffect(wait));
-                }
                 *told = match error.code {
                     SourceErrorCode::Unavailable | SourceErrorCode::Timeout => {
                         Some(Reason::ModelFailed)
@@ -959,29 +890,13 @@ impl Engine {
                     .and_then(|id| id.parse::<Id>().ok())
             })
             .unwrap_or(work.call);
-        let actual = if program {
-            let request =
-                crate::summaries::ProgramSource::retained_request(&mut conn, actual_call).await?;
-            ModelSelection {
-                backend: request.backend,
-                params: request.params.unwrap_or_else(|| json!({})),
-            }
-        } else {
-            let body = self
-                .inner
-                .commands
-                .retained_body(actual_call)
-                .await?
-                .ok_or_else(refused)?;
-            let request: ProviderComplete = serde_json::from_value(body)?;
-            let mut selected = work.selected.clone();
-            selected.backend.offering = Some(orch_provider_contract::capabilities::OfferingRef {
-                provider: request.provider_id,
-                offering: request.model_name,
-            });
-            selected.params = request.params.unwrap_or_else(|| json!({}));
-            selected
-        };
+        let body = self
+            .inner
+            .commands
+            .retained_body(actual_call)
+            .await?
+            .ok_or_else(refused)?;
+        let actual: ProviderComplete = serde_json::from_value(body)?;
         let measured = super::super::facts::call(&mut conn, actual_call).await?;
         let facts =
             super::super::facts::result(conformance.as_ref(), measured.and_then(|call| call.usage));

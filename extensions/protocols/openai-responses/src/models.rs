@@ -143,7 +143,11 @@ fn reported_purposes(entry: &Value) -> Option<Vec<ModelPurpose>> {
             }
         }
     }
-    for pointer in ["/details/family", "/details/families"] {
+    for pointer in [
+        "/details/family",
+        "/details/families",
+        "/architecture/output_modalities",
+    ] {
         if let Some(value) = entry.pointer(pointer) {
             let found = declared_purposes(value);
             if !found.is_empty() {
@@ -181,64 +185,7 @@ fn reported_purposes(entry: &Value) -> Option<Vec<ModelPurpose>> {
             found.push(purpose);
         }
     }
-    if !found.is_empty() {
-        return Some(found);
-    }
-    // An output modality describes what comes back. An image accepted as input does not make an image generator.
-    if let Some(outputs) = entry
-        .pointer("/architecture/output_modalities")
-        .and_then(Value::as_array)
-    {
-        let inputs = entry
-            .pointer("/architecture/input_modalities")
-            .and_then(Value::as_array);
-        let text_output = match inputs {
-            Some(inputs) if inputs.len() == 1 && inputs[0] == "audio" => {
-                Some(ModelPurpose::Transcription)
-            }
-            Some(inputs) if !inputs.iter().any(|input| input == "text") => None,
-            _ => Some(ModelPurpose::Generation),
-        };
-        for word in outputs.iter().filter_map(Value::as_str) {
-            let output = if word == "text" {
-                text_output
-            } else {
-                purpose(word)
-            };
-            if let Some(work) = output
-                && !found.contains(&work)
-            {
-                found.push(work);
-            }
-        }
-    }
     (!found.is_empty()).then_some(found)
-}
-
-fn family_purposes(entry: &Value) -> Option<Vec<ModelPurpose>> {
-    for path in ["/family", "/details/family", "/details/families"] {
-        let Some(value) = entry.pointer(path) else {
-            continue;
-        };
-        let mut purposes = Vec::new();
-        for name in value.as_str().into_iter().chain(
-            value
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str),
-        ) {
-            if let Some(work) = ModelPurpose::from_model_name(name)
-                && !purposes.contains(&work)
-            {
-                purposes.push(work);
-            }
-        }
-        if !purposes.is_empty() {
-            return Some(purposes);
-        }
-    }
-    None
 }
 
 /// The suggestion an entry makes, if it names a model.
@@ -258,10 +205,7 @@ fn suggestion(entry: &Value) -> Option<ModelSuggestion> {
         context_max: Some(largest),
         ..Offered::default()
     });
-    if let Some((purposes, origin)) = reported_purposes(entry)
-        .map(|work| (work, "vendor"))
-        .or_else(|| family_purposes(entry).map(|work| (work, "catalogue")))
-    {
+    if let Some(purposes) = reported_purposes(entry) {
         suggestion
             .parameters
             .offered
@@ -269,7 +213,7 @@ fn suggestion(entry: &Value) -> Option<ModelSuggestion> {
             .purposes = Some(purposes);
         suggestion
             .origins
-            .insert("/parameters/offered/purposes".into(), origin.into());
+            .insert("/parameters/offered/purposes".into(), "vendor".into());
     }
     suggestion.parameters.rate = entry.get("pricing").and_then(rate);
     suggestion
@@ -367,33 +311,6 @@ pub fn list_response(names: &[String]) -> Response<Bytes> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_listing_can_identify_work_even_when_its_routing_name_is_opaque() {
-        let found = parse(br#"{ "data":[
-            {"id":"opaque","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}},
-            {"id":"local","details":{"family":"bge-m3"}},
-            {"id":"speech","supported_endpoints":["/v1/audio/transcriptions"],"architecture":{"output_modalities":["text"]}},
-            {"id":"audio-model","architecture":{"input_modalities":["audio"],"output_modalities":["text"]}},
-            {"id":"visual-reader","architecture":{"input_modalities":["image"],"output_modalities":["text"]}}
-        ]}"#);
-        let purposes: Vec<_> = found
-            .iter()
-            .map(|model| {
-                serde_json::to_value(&model.parameters).unwrap()["offered"]["purposes"].clone()
-            })
-            .collect();
-        assert_eq!(
-            purposes,
-            [
-                json!(["generation"]),
-                json!(["embedding"]),
-                json!(["transcription"]),
-                json!(["transcription"]),
-                Value::Null
-            ]
-        );
-    }
 
     #[test]
     fn a_mixed_catalogue_keeps_each_models_reported_work_instead_of_guessing_from_its_name() {

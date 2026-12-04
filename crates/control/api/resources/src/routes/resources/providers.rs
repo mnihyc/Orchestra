@@ -219,7 +219,6 @@ const RUNTIME_KEYS: &[&str] = &[
     "runtime.idle_stop_minutes",
     "runtime.update",
     "runtime.renew_days",
-    keys::PROVIDERS_EXPIRY_NOTICE_DAYS,
     "providers.facts_idle_minutes",
     "providers.facts_active_minutes",
     "providers.facts_recent_minutes",
@@ -245,7 +244,6 @@ const KEY_ARRANGEMENTS: [&str; 2] = ["separated", "key_separated"];
 /// Binds this module's requests.
 pub fn mount(registry: &mut Registry) {
     super::capability_backends::mount(registry);
-    super::provider_relay::mount(registry);
     super::provider_creation::duplicate::mount(registry);
     registry
         .creation(
@@ -351,7 +349,6 @@ fn consents(allowed: &[String], available: Option<&[ArrangementType]>) -> Vec<Ar
                 available: available.is_none_or(|types| types.contains(kind)),
                 puts: puts(*kind).to_owned(),
                 form: leaves.then(|| ArrangementConsentForm {
-                    expires: false,
                     name: API_KEY.to_owned(),
                     title: "API key".to_owned(),
                     lifetime_secs: None,
@@ -374,36 +371,6 @@ fn leaving_warning(allowed: &[String]) -> Option<String> {
 
 /// The arrangement types a body names, as the words they have in the database: at least one, each
 /// a type a provider can allow, none twice.
-/// Native sharing says what the actual adapter issues, including vendor-reported expiry.
-pub(super) fn native_consent_forms(
-    consents: &mut [ArrangementConsent],
-    support: Option<&orch_agent_contract::credentials::CredentialSupport>,
-) {
-    use orch_agent_contract::credentials::{Custody, usable_forms};
-    for consent in consents {
-        let custody = match consent.kind {
-            ArrangementType::CredentialShared => Custody::Shared,
-            ArrangementType::HandedOver => Custody::Transferred,
-            _ => continue,
-        };
-        let form = support.and_then(|support| {
-            usable_forms(&support.issues, &support.accepts, Some(custody))
-                .into_iter()
-                .next()
-        });
-        consent.form = Some(ArrangementConsentForm {
-            name: form
-                .as_ref()
-                .map_or_else(|| "credential".into(), |form| form.form.clone()),
-            title: "Sign-in".into(),
-            lifetime_secs: form.as_ref().and_then(|form| form.lifetime_secs),
-            expires: form
-                .as_ref()
-                .is_some_and(orch_agent_contract::credentials::CredentialForm::lapses),
-        });
-    }
-}
-
 fn clean_arrangements(path: &str, given: &[ArrangementType]) -> ApiResult<Vec<String>> {
     let mut words: Vec<String> = Vec::new();
     for kind in given {
@@ -575,11 +542,8 @@ async fn check_runtime_home(conn: &mut Conn, provider: Id, config: &Json) -> Api
         current
     } else if let Some(host) = config
         .get(keys::RUNTIME_HOST_ID)
-        .cloned()
-        .map(serde_json::from_value::<orch_provider_contract::pools::Target>)
-        .transpose()
-        .map_err(ApiError::internal)?
-        .and_then(|target| target.single_host())
+        .and_then(Json::as_str)
+        .and_then(|id| id.parse::<Id>().ok())
     {
         let host = orch_db::queries::resources::hosting::host(conn, host)
             .await?
@@ -634,57 +598,6 @@ async fn check_runtime_home(conn: &mut Conn, provider: Id, config: &Json) -> Api
         ));
     }
     Ok(())
-}
-
-/// A new provider whose runtime is placed on one host is refused when that host has not loaded the driver its
-/// template needs, with the reason its first Start would otherwise meet. Only a new provider that names its host
-/// or its template is checked; a change of an existing one is not refused here, so that moving it or changing
-/// anything else never waits for a host to load a driver.
-async fn check_runtime_driver(conn: &mut Conn, provider: Id, config: &Json) -> ApiResult<()> {
-    let (named_host, named_template) = (
-        config.get(keys::RUNTIME_HOST_ID),
-        config.get(keys::RUNTIME_TEMPLATE_ID),
-    );
-    if named_host.is_none() && named_template.is_none() {
-        return Ok(());
-    }
-    let place = orch_settings::Place::Provider(provider);
-    let target: Option<orch_provider_contract::pools::Target> = match named_host {
-        Some(value) => Some(serde_json::from_value(value.clone()).map_err(ApiError::internal)?),
-        None => orch_settings::get(conn, place, keys::RUNTIME_HOST_ID)
-            .await
-            .map_err(ApiError::internal)?,
-    };
-    let Some(host) = target.and_then(|target| target.single_host()) else {
-        return Ok(());
-    };
-    let template: Option<Id> = match named_template {
-        Some(value) => Some(serde_json::from_value(value.clone()).map_err(ApiError::internal)?),
-        None => orch_settings::get(conn, place, keys::RUNTIME_TEMPLATE_ID)
-            .await
-            .map_err(ApiError::internal)?,
-    };
-    let (Some(host), Some(template)) = (
-        orch_db::queries::resources::hosting::host(conn, host).await?,
-        match template {
-            Some(id) => orch_db::queries::resources::hosting::template(conn, id).await?,
-            None => None,
-        },
-    ) else {
-        return Ok(());
-    };
-    if orch_engine::places::driver_makes(&host.drivers, &template.driver, &template.kind) {
-        return Ok(());
-    }
-    Err(invalid(
-        &format!("runtime_config.{}", keys::RUNTIME_HOST_ID),
-        &format!(
-            "{} has not loaded the {} driver this template needs; {}",
-            host.name,
-            template.driver,
-            orch_engine::places::DRIVER_LOADING
-        ),
-    ))
 }
 
 pub(crate) async fn home_policies(conn: &mut Conn, home: Id) -> ApiResult<HomePolicies> {
@@ -1285,28 +1198,6 @@ pub(crate) async fn inventory_rows(
 }
 orch_api_base::__api_bind_provider_inventory_rows!();
 
-/// The keeper's independent home choices, read once for a page rather than inferred from runtime settings.
-async fn selected_keeper_homes(
-    conn: &mut Conn,
-    ids: &[Id],
-) -> ApiResult<HashMap<Id, EnvironmentDataSource>> {
-    let selected: Vec<(Id, Json)> = sqlx::query_as(
-        "SELECT id,credential_home FROM providers WHERE id=ANY($1) AND credential_home IS NOT NULL",
-    )
-    .bind(ids)
-    .fetch_all(conn)
-    .await
-    .map_err(DbError::from)?;
-    selected
-        .into_iter()
-        .map(|(id, home)| {
-            serde_json::from_value(home)
-                .map(|home| (id, home))
-                .map_err(ApiError::internal)
-        })
-        .collect()
-}
-
 async fn provider_rows_with(
     ctx: &Ctx,
     conn: &mut Conn,
@@ -1390,7 +1281,6 @@ async fn provider_rows_with(
         provider_runtime::runtime_views(ctx, conn, &managed, &live, &addresses).await?;
     let sources = super::provider_sources::SourceViews::read(conn, rows).await?;
     let profile_homes = sources.profile_homes()?;
-    let keeper_homes = selected_keeper_homes(conn, &ids).await?;
     let places: Vec<_> = rows
         .iter()
         .map(|row| orch_settings::ProviderAt {
@@ -1402,10 +1292,6 @@ async fn provider_rows_with(
         .collect();
     let chosen_homes: HashMap<Id, Option<EnvironmentDataSource>> =
         orch_settings::get_at_providers(conn, &places, keys::RUNTIME_HOME)
-            .await
-            .map_err(ApiError::internal)?;
-    let retry_delays: HashMap<Id, Option<i64>> =
-        orch_settings::get_at_providers(conn, &places, keys::RUNTIME_RETRY_AFTER_SECS)
             .await
             .map_err(ApiError::internal)?;
     let policies: HashMap<_, _> =
@@ -1477,13 +1363,12 @@ async fn provider_rows_with(
             })
             .or_else(|| profile_home.clone());
         let sign_in = if visible && row.kind == "subscription" {
-            let credential_home = keeper_homes.get(&row.id).cloned().or_else(|| {
+            let credential_home =
                 if row.key_machine_id.is_none() || row.key_machine_id == row.machine_id {
                     provider_home.clone()
                 } else {
                     profile_home
-                }
-            });
+                };
             let home_owned = match credential_home {
                 Some(EnvironmentDataSource::MadeByOrch) => true,
                 Some(EnvironmentDataSource::ExistingDirectory { .. }) => false,
@@ -1519,7 +1404,6 @@ async fn provider_rows_with(
                 .ok()
             });
             api::ProviderRuntimeSupport {
-                retry_after_secs: retry_delays.get(&row.id).copied().flatten(),
                 resource_limits: descriptor
                     .as_ref()
                     .map(|descriptor| descriptor.resource_limits.clone()),
@@ -1717,36 +1601,6 @@ async fn provider_views_with(
         .filter_map(|row| row.held_by_environment_id)
         .collect();
     let holders = environment_refs(conn, &holders, &[], principal.now()).await?;
-    let connection_rows = orch_db::queries::provider_connections::references(conn, &ids).await?;
-    let connection_environments: HashMap<Id, _> =
-        super::view::environment_refs_from_rows_with_names(
-            conn,
-            connection_rows.iter().map(|(_, row)| row.clone()).collect(),
-            principal.now(),
-            prepared.map(|prepared| &prepared.bounds),
-        )
-        .await?
-        .into_iter()
-        .map(|(_, environment)| (environment.id, environment))
-        .collect();
-    let connections: HashMap<Id, _> = connection_rows
-        .into_iter()
-        .filter_map(|(provider, row)| {
-            connection_environments
-                .get(&row.id)
-                .map(|environment| (provider, environment.clone()))
-        })
-        .collect();
-    let native_descriptors:Vec<(Id,Json)>=sqlx::query_as("SELECT p.id,a.descriptor FROM providers p JOIN agents a ON a.id=p.agent_id WHERE p.id=ANY($1) AND p.kind='subscription'")
-        .bind(&ids).fetch_all(&mut *conn).await.map_err(DbError::from)?;
-    let native_credentials: HashMap<Id, _> = native_descriptors
-        .into_iter()
-        .filter_map(|(id, raw)| {
-            serde_json::from_value::<orch_agent_contract::descriptor::AgentDescriptor>(raw)
-                .ok()
-                .map(|descriptor| (id, descriptor.credentials))
-        })
-        .collect();
     let models = queries::models_of(conn, &ids).await?;
     let processes = queries::harness_processes(conn, &ids).await?;
     let mut last_resets =
@@ -1801,11 +1655,6 @@ async fn provider_views_with(
         orch_settings::resolver::get_at_nodes(conn, &group_homes, keys::PROVIDERS_MODEL_GROUPS_MAX)
             .await
             .map_err(ApiError::internal)?;
-    let relay_options: HashMap<Id, Json> =
-        orch_db::queries::provider_relay::configurations(conn, &visible_ids)
-            .await?
-            .into_iter()
-            .collect();
     let runtime_facts: BTreeMap<_, _> =
         orch_db::queries::environment_facts::providers(conn, &visible_ids)
             .await?
@@ -1847,18 +1696,7 @@ async fn provider_views_with(
         orch_settings::get_at_providers(conn, &setting_places, keys::RUNTIME_HOME)
             .await
             .map_err(ApiError::internal)?;
-    let retry_delays: HashMap<Id, Option<i64>> =
-        orch_settings::get_at_providers(conn, &setting_places, keys::RUNTIME_RETRY_AFTER_SECS)
-            .await
-            .map_err(ApiError::internal)?;
-    let refresh_eligibility = ctx
-        .app
-        .engine
-        .provider_refresh_eligibility(conn, &visible_ids, ctx.now)
-        .await
-        .map_err(ApiError::internal)?;
     let profile_homes = source_views.profile_homes()?;
-    let keeper_homes = selected_keeper_homes(conn, &ids).await?;
     let sign_in_machines: Vec<Id> = rows
         .iter()
         .filter(|row| row.kind == "subscription")
@@ -1980,13 +1818,12 @@ async fn provider_views_with(
             })
             .or_else(|| profile_home.clone());
         let sign_in = if can_view && row.kind == "subscription" {
-            let credential_home = keeper_homes.get(&row.id).cloned().or_else(|| {
+            let credential_home =
                 if row.key_machine_id.is_none() || row.key_machine_id == row.machine_id {
                     provider_home.clone()
                 } else {
                     profile_home
-                }
-            });
+                };
             let home_owned = match credential_home {
                 Some(EnvironmentDataSource::MadeByOrch) => true,
                 Some(EnvironmentDataSource::ExistingDirectory { .. }) => false,
@@ -2023,27 +1860,6 @@ async fn provider_views_with(
             .map(model_view)
             .collect::<ApiResult<Vec<ProviderModel>>>()?;
         views.push(Provider {
-            facts_refresh: refresh_eligibility
-                .get(&row.id)
-                .filter(|_| can_view)
-                .map(|fact| api::ProviderRefreshEligibility {
-                    eligible: fact.eligible,
-                    next_at: fact.next_at.map(Time::new),
-                    source_minimum: fact.source_minimum,
-                }),
-            relay: if can_view && row.kind == "api" {
-                Some(
-                    serde_json::from_value(relay_options.get(&row.id).cloned().ok_or_else(
-                        || ApiError::internal("the provider relay configuration is absent"),
-                    )?)
-                    .map_err(ApiError::internal)?,
-                )
-            } else {
-                None
-            },
-            connection_environment: can_view
-                .then(|| connections.get(&row.id).cloned())
-                .flatten(),
             service_catalogue: if can_view {
                 Some(super::provider_services::views(
                     &ctx.app.builtin_sources,
@@ -2099,7 +1915,6 @@ async fn provider_views_with(
                     .ok()
                 });
                 orch_api_contract::resources::ProviderRuntimeSupport {
-                    retry_after_secs: retry_delays.get(&row.id).copied().flatten(),
                     resource_limits: descriptor
                         .as_ref()
                         .map(|descriptor| descriptor.resource_limits.clone()),
@@ -2158,17 +1973,11 @@ async fn provider_views_with(
                     .find(|(_, each)| each.id == agent)
                     .map(|(_, each)| each.clone())
             }),
-            arrangements: {
-                let mut choices = consents(
-                    &row.arrangements,
-                    orch_engine::binding::arrangements_of_policy(credential_policies.get(&row.id))
-                        .as_deref(),
-                );
-                if row.kind == "subscription" {
-                    native_consent_forms(&mut choices, native_credentials.get(&row.id));
-                }
-                choices
-            },
+            arrangements: consents(
+                &row.arrangements,
+                orch_engine::binding::arrangements_of_policy(credential_policies.get(&row.id))
+                    .as_deref(),
+            ),
             held_by: row.held_by_environment_id.and_then(|holder| {
                 let environment = holders
                     .iter()
@@ -2211,20 +2020,6 @@ async fn provider_views_with(
             },
             subscription,
             protocols: row.protocols.clone(),
-            translated_protocols: if row.kind == "api" {
-                let endpoints = row.protocols.iter().map(String::as_str).collect::<Vec<_>>();
-                orch_model_contract::translator::builtin_descriptors()
-                    .into_iter()
-                    .filter_map(|description| {
-                        orch_model_contract::translator::builtin_translation(
-                            &description.from,
-                            &endpoints,
-                        )
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            },
             key_set: own_secrets.iter().any(|name| name.as_str() == API_KEY),
             key_machine: row
                 .key_machine_id
@@ -2262,10 +2057,6 @@ async fn provider_views_with(
                     .filter(|process| process.provider_id == row.id)
                     .filter_map(|process| {
                         Some(HarnessState {
-                            home: process
-                                .home
-                                .clone()
-                                .and_then(|home| serde_json::from_value(home).ok()),
                             agent: process_agents
                                 .iter()
                                 .find(|(_, each)| each.id == process.agent_id)?
@@ -2305,7 +2096,6 @@ pub fn model_view(row: &ModelRow) -> ApiResult<ProviderModel> {
             ApiError::internal(format!("model parameters do not read: {error}"))
         })?;
     let (effective, purpose) = orch_provider_contract::models::composed_model_with_purpose(
-        &row.model_name,
         &row.parameters,
         &row.groups,
         &row.option_layers,
@@ -2604,7 +2394,7 @@ async fn create_inner(
     // refusal content follows that exact current Caller, not the entry snapshot.
     *error_caller = principal.caller().clone();
     let api::CreateProvider::Api {
-        runtime_location,
+        runtime_machine_id,
         name,
         home_id,
         access,
@@ -2674,24 +2464,13 @@ async fn create_inner(
     if let Some(machine) = key_machine_id {
         check_key_machine(&mut tx, &principal, machine, &endpoints).await?;
     }
-    let (runtime_machine_id, connection_environment) = check_runtime_location(
-        &mut tx,
-        &principal,
-        runtime_location,
-        api::ProviderKind::Api,
-    )
-    .await?;
+    if let Some(machine) = runtime_machine_id {
+        check_runtime_machine(&mut tx, &principal, machine, "provider").await?;
+    }
     if key_machine_id.is_none()
         && let Some(machine) = runtime_machine_id
     {
-        if connection_environment.is_some() {
-            let row = orch_db::queries::resources::machine(&mut tx, machine)
-                .await?
-                .ok_or_else(ApiError::not_found)?;
-            check_key_services_on(&mut tx, &principal, &row, &endpoints).await?;
-        } else {
-            check_key_machine(&mut tx, &principal, machine, &endpoints).await?;
-        }
+        check_key_machine(&mut tx, &principal, machine, &endpoints).await?;
     }
     // Whether the caller may make a provider here is the access engine's to say.
     let policy = policy_at(&mut tx, home_id).await?;
@@ -2731,9 +2510,6 @@ async fn create_inner(
         ctx.now,
     )
     .await?;
-    if let Some(environment) = connection_environment {
-        orch_db::queries::provider_connections::bind(&mut tx, id, environment).await?;
-    }
     super::provider_creation::select_initial_credential_home(
         &mut tx,
         id,
@@ -2762,7 +2538,6 @@ async fn create_inner(
     let by = principal.user();
     check_runtime_commands_owner(&mut tx, &principal, id, &json!({}), &runtime_config).await?;
     check_runtime_home(&mut tx, id, &runtime_config).await?;
-    check_runtime_driver(&mut tx, id, &runtime_config).await?;
     if let Some(key) = &api_key {
         put_provider_secret(&mut tx, id, API_KEY, key, by, ctx.now).await?;
     }
@@ -2870,48 +2645,13 @@ async fn check_key_machine(
         ));
     };
     super::machines::require_machine(conn, principal, machine, Permission::MachineUse).await?;
-    check_key_services_on(conn, principal, &row, endpoints).await
-}
-
-async fn check_key_services_on(
-    conn: &mut Conn,
-    principal: &Principal,
-    row: &MachineRow,
-    endpoints: &[api::Upstream],
-) -> ApiResult<()> {
-    if check_key_services(row, endpoints, false).is_ok() {
-        return Ok(());
-    }
-    let manages = match orch_authz::resources::check_machine(
-        conn,
-        principal,
-        row.id,
-        Permission::MachineManage,
-        Default::default(),
-    )
-    .await
-    {
-        Ok(decision) => decision.is_allowed(),
-        Err(error) => return Err(authorization::engine_problem(conn, principal, error).await),
-    };
-    check_key_services(row, endpoints, manages)
-}
-
-fn check_key_services(
-    row: &MachineRow,
-    endpoints: &[api::Upstream],
-    manages: bool,
-) -> ApiResult<()> {
-    if !plays(row, "provider") {
+    if !plays(&row, "provider") {
         return Err(invalid(
             "keeper_machine_id",
             "this machine has not enabled the provider role",
         ));
     }
     crate::backplane::require_facts(&row.facts)?;
-    if row.placement == "managed" {
-        return Ok(());
-    }
     let listed: Vec<String> = row
         .facts
         .get("policy")
@@ -2926,28 +2666,12 @@ fn check_key_services(
     for (index, endpoint) in endpoints.iter().enumerate() {
         if !listed
             .iter()
-            .any(|url| orch_link_contract::policy::upstream_matches(url, &endpoint.base_url))
+            .any(|url| url == "*" || url == &endpoint.base_url)
         {
-            let field = format!("upstreams[{index}].base_url");
-            let mut error = invalid(&field, "The machine does not allow this upstream address.")
-                .with("reason", "machine_upstream")
-                .with("policy", "provider.upstreams")
-                .with("field", &field);
-            if manages {
-                let shown: Vec<_> = listed
-                    .iter()
-                    .filter_map(|entry| {
-                        let url = url::Url::parse(entry).ok()?;
-                        (url.username().is_empty()
-                            && url.password().is_none()
-                            && url.query().is_none()
-                            && url.fragment().is_none())
-                        .then_some(entry.as_str())
-                    })
-                    .collect();
-                error = error.with("allowed_upstreams", shown);
-            }
-            return Err(error);
+            return Err(invalid(
+                &format!("upstreams[{index}].base_url"),
+                "the machine's local policy does not let it forward model calls there",
+            ));
         }
     }
     Ok(())
@@ -2958,18 +2682,13 @@ async fn check_runtime_machine(
     conn: &mut Conn,
     principal: &Principal,
     id: Id,
-    kind: api::ProviderKind,
+    role: &str,
 ) -> ApiResult<MachineRow> {
     let row = orch_db::queries::resources::machine(conn, id)
         .await?
         .filter(|row| row.deleted_at.is_none() && row.is_active())
         .ok_or_else(ApiError::not_found)?;
     super::machines::require_machine(conn, principal, id, Permission::MachineUse).await?;
-    check_runtime_services(&row, kind)?;
-    Ok(row)
-}
-
-fn check_runtime_services(row: &MachineRow, kind: api::ProviderKind) -> ApiResult<()> {
     crate::backplane::require_facts(&row.facts)?;
     if row
         .facts
@@ -2980,77 +2699,17 @@ fn check_runtime_services(row: &MachineRow, kind: api::ProviderKind) -> ApiResul
         != Some("attach")
     {
         return Err(invalid(
-            "runtime_location",
+            "runtime_machine_id",
             "this machine has not declared a directory runtime service",
         ));
     }
-    if !plays(row, "provider") {
+    if !plays(&row, role) {
         return Err(invalid(
-            "runtime_location",
-            "enable the Provider role on this machine to run a provider connection",
+            "runtime_machine_id",
+            &format!("this machine has not enabled its {role} role"),
         ));
     }
-    if kind == api::ProviderKind::Subscription && !plays(row, "agent") {
-        return Err(invalid(
-            "runtime_location",
-            "enable the Agent role on this machine to run a subscription harness",
-        ));
-    }
-    Ok(())
-}
-
-/// Every location resolves to the same declared connector service and canonical Use authority.
-async fn check_runtime_location(
-    conn: &mut Conn,
-    principal: &Principal,
-    location: Option<api::ProviderConnectionLocation>,
-    kind: api::ProviderKind,
-) -> ApiResult<(Option<Id>, Option<Id>)> {
-    match location {
-        None | Some(api::ProviderConnectionLocation::Container) => Ok((None, None)),
-        Some(api::ProviderConnectionLocation::Machine { machine_id }) => {
-            check_runtime_machine(conn, principal, machine_id, kind).await?;
-            Ok((Some(machine_id), None))
-        }
-        Some(api::ProviderConnectionLocation::Environment { environment_id }) => {
-            require(
-                conn,
-                principal,
-                ResourceKind::Environment,
-                environment_id,
-                Permission::EnvironmentUse,
-            )
-            .await?;
-            let running:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM environments WHERE id=$1 AND deleted_at IS NULL AND status='running')")
-                .bind(environment_id).fetch_one(&mut *conn).await.map_err(DbError::from)?;
-            if !running {
-                return Err(invalid(
-                    "runtime_location",
-                    "the selected environment is not running",
-                ));
-            }
-            let machine =
-                orch_db::queries::provider_connections::current_machine(conn, environment_id)
-                    .await?
-                    .ok_or_else(|| {
-                        invalid(
-                            "runtime_location",
-                            "the selected environment has no own connector",
-                        )
-                    })?;
-            let row = orch_db::queries::resources::machine(conn, machine)
-                .await?
-                .filter(|row| row.is_active() && row.deleted_at.is_none() && row.online)
-                .ok_or_else(|| {
-                    invalid(
-                        "runtime_location",
-                        "the selected environment's connector is offline",
-                    )
-                })?;
-            check_runtime_services(&row, kind)?;
-            Ok((Some(machine), Some(environment_id)))
-        }
-    }
+    Ok(row)
 }
 
 // ---- changing one ----
@@ -3289,37 +2948,7 @@ async fn update(
             )
         })
         .transpose()?;
-    let relay = if let Some(given) = &body.relay {
-        if row.kind != "api" {
-            return Err(invalid(
-                "relay",
-                "Subscriptions are automated through a normal thread.",
-            ));
-        }
-        let mut seen = BTreeSet::new();
-        for model in &given.models {
-            if model.trim().is_empty() || !seen.insert(model) {
-                return Err(invalid(
-                    "relay.models",
-                    "Open each exact enabled model once.",
-                ));
-            }
-            if !orch_db::queries::resources::thread_engine::model(&mut tx, id, model)
-                .await?
-                .is_some_and(|model| model.enabled)
-            {
-                return Err(invalid(
-                    "relay.models",
-                    "Only this provider's enabled models can be opened.",
-                ));
-            }
-        }
-        Some(serde_json::to_value(given).map_err(ApiError::internal)?)
-    } else {
-        None
-    };
     let change = ProviderChange {
-        relay: relay.as_ref(),
         service_offerings: service_offerings.as_ref(),
         model_group_options: group_options.as_ref(),
         name: name.as_deref(),
@@ -3366,8 +2995,7 @@ async fn update(
         || body.config.is_some()
         || runtime_config.is_some()
         || body.model_group_options.is_some()
-        || body.service_offerings.is_some()
-        || body.relay.is_some();
+        || body.service_offerings.is_some();
     if describes {
         record(
             &ctx,
@@ -3384,7 +3012,6 @@ async fn update(
                 "runtime_config": runtime_config.is_some(),
                 "model_group_options": body.model_group_options.is_some(),
                 "service_offerings": body.service_offerings.is_some(),
-                "relay": body.relay.is_some(),
             }),
         )
         .await?;
@@ -3406,18 +3033,6 @@ async fn update(
         )
         .await?;
     }
-    let relay_stopped = if let Some(relay) = &body.relay {
-        orch_db::queries::provider_relay::close_unopened(
-            &mut tx,
-            id,
-            relay.enabled,
-            &relay.models,
-            ctx.now,
-        )
-        .await?
-    } else {
-        Vec::new()
-    };
     refresh_standing(&ctx, &mut tx, id).await?;
     let revision = queries::providers(&mut tx, &[id])
         .await?
@@ -3425,11 +3040,6 @@ async fn update(
         .ok_or_else(|| ApiError::internal("the changed provider disappeared"))?
         .revision;
     tx.commit().await.map_err(DbError::from)?;
-    for call in relay_stopped {
-        if let Err(error) = ctx.app.link.dispatcher().cancel(call).await {
-            tracing::warn!(%call,%error,"a closed public model call could not be cancelled");
-        }
-    }
     if runtime_config.is_some()
         && let Err(error) = ctx.app.engine.apply_provider_resources(id).await
     {
@@ -3506,8 +3116,12 @@ async fn delete(
     )
     .await
     .map_err(ApiError::internal)?;
-    super::lifecycle_notifications::deliver(&ctx, &mut tx, &[stop.id], &operation, "running")
-        .await?;
+    orch_engine::notifications::attach_operation(&mut tx, &[stop.id], &operation, ctx.now)
+        .await
+        .map_err(ApiError::engine)?;
+    orch_engine::notifications::notify_operation(&mut tx, &operation, "running", ctx.now)
+        .await
+        .map_err(ApiError::engine)?;
     // The admitted stop retires its runtime after the turns stop; the reaper then erases
     // its state volume and the sign-in kept there without waiting on a missing machine.
     let who = actor_name(&ctx)?;
@@ -3525,11 +3139,11 @@ async fn delete(
     for thread in finished.wakes {
         ctx.app.engine.wake(thread);
     }
-    // The deletion is committed. The stop it accepted is a durable job, which goes on without this
-    // request when its first sending fails: the person is not told that the deletion failed.
-    if let Err(error) = ctx.app.engine.stop_resource_now(stop.id).await {
-        tracing::warn!(provider = %id, %error, "the cleanup of a deleted provider could not be sent at once; its job carries it on");
-    }
+    ctx.app
+        .engine
+        .stop_resource_now(stop.id)
+        .await
+        .map_err(ApiError::internal)?;
     Ok(())
 }
 
@@ -3617,8 +3231,12 @@ async fn switch(
             )
             .await
             .map_err(ApiError::internal)?;
-            super::lifecycle_notifications::deliver(ctx, &mut tx, &[job.id], &operation, "running")
-                .await?;
+            orch_engine::notifications::attach_operation(&mut tx, &[job.id], &operation, ctx.now)
+                .await
+                .map_err(ApiError::engine)?;
+            orch_engine::notifications::notify_operation(&mut tx, &operation, "running", ctx.now)
+                .await
+                .map_err(ApiError::engine)?;
             stopping = Some((job.id, finished));
         } else {
             if orch_engine::resource_facts::activity::stopping(&mut tx, &target)
@@ -4261,134 +3879,14 @@ async fn harness_restart(ctx: Ctx, (): (), (): ()) -> ApiResult<Provider> {
     show(&ctx, &mut conn, &principal, id).await
 }
 
-/// Captured observations stay with the requesting user and the current native configuration.
-async fn harness_session_scope(
-    ctx: &Ctx,
-    conn: &mut Conn,
-    provider: Id,
-    agent: Id,
-) -> ApiResult<String> {
-    let epoch = orch_db::queries::provider_facts::credential_epoch(conn, provider, None)
-        .await?
-        .ok_or_else(ApiError::not_found)?;
-    let profile = queries::agents(conn, &[agent])
-        .await?
-        .pop()
-        .ok_or_else(ApiError::not_found)?;
-    let written = serde_json::to_vec(&(
-        ctx.user()?.id(),
-        provider,
-        agent,
-        epoch,
-        &profile.harness_kind,
-        profile.machine_id,
-        &profile.profile,
-        profile.disabled,
-    ))
-    .map_err(ApiError::internal)?;
-    Ok(orch_types::Hash::of(&written).to_string())
-}
-
-async fn harness_sessions(
-    ctx: Ctx,
-    query: api::NativeSessionListQuery,
-    (): (),
-) -> ApiResult<api::NativeSessionPage> {
-    orch_api_base::collection::limit(&query.collection())?;
+/// The conversations a harness already holds, where its adapter can say; the thread that adopted
+/// one is told with it.
+async fn harness_sessions(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<api::NativeSession>> {
     let id = ctx.id("id")?;
-    let mut conn = ctx.app.db.acquire().await?;
-    let agent = harness_of(&ctx, &mut conn, id).await?;
-    let scope = harness_session_scope(&ctx, &mut conn, id, agent).await?;
-    let idle = setting::<u64>(
-        &mut conn,
-        Place::System,
-        keys::API_DISCOVERY_CACHE_IDLE_SECONDS,
-    )
-    .await
-    .map_err(ApiError::internal)?
-    .ok_or_else(|| ApiError::internal("the discovery expiry setting has no value"))?;
-    let budget = setting::<u64>(&mut conn, Place::System, keys::API_DISCOVERY_CACHE_BYTES)
-        .await
-        .map_err(ApiError::internal)?
-        .ok_or_else(|| ApiError::internal("the discovery cache setting has no value"))?;
-    drop(conn);
-    let idle = (idle > 0).then_some(std::time::Duration::from_secs(idle));
-    let captured = if let Some(source) = query.source {
-        ctx.app
-            .cache
-            .native_sessions()
-            .get(source, &scope, idle, std::time::Instant::now())
-            .ok_or_else(|| {
-                ApiError::invalid(
-                    "source",
-                    "the captured source expired or changed; read a fresh first page",
-                )
-            })?
-    } else {
-        if query.cursor.is_some() {
-            return Err(ApiError::invalid(
-                "source",
-                "continue the source returned by the first page",
-            ));
-        }
-        let sessions = discover_harness_sessions(&ctx, id, agent).await?;
-        ctx.app
-            .cache
-            .native_sessions()
-            .remember(
-                &scope,
-                sessions,
-                usize::try_from(budget).unwrap_or(usize::MAX),
-                idle,
-                std::time::Instant::now(),
-            )
-            .map_err(ApiError::internal)?
+    let agent = {
+        let mut conn = ctx.app.db.acquire().await?;
+        harness_of(&ctx, &mut conn, id).await?
     };
-    let page = orch_api_base::collection::snapshot(
-        &query.collection(),
-        &format!("native-sessions:{}", captured.id),
-        captured.rows.iter().collect(),
-        |row: &&api::NativeSession| {
-            (
-                row.updated_at
-                    .map_or(i64::MAX, |at| at.unix_millis().saturating_neg()),
-                row.native_session_ref.clone(),
-            )
-        },
-        |row| {
-            format!(
-                "{} {}",
-                row.title.as_deref().unwrap_or(""),
-                row.cwd.as_deref().unwrap_or("")
-            )
-        },
-        false,
-    )?;
-    let mut sessions: Vec<api::NativeSession> = page.items.into_iter().cloned().collect();
-    let references: Vec<String> = sessions
-        .iter()
-        .map(|row| row.native_session_ref.clone())
-        .collect();
-    let mut conn = ctx.app.db.acquire().await?;
-    let adopted: HashMap<String, Id> = thread_rows::adopting_threads(&mut conn, &references)
-        .await?
-        .into_iter()
-        .collect();
-    for row in &mut sessions {
-        row.adopted_thread_id = adopted.get(&row.native_session_ref).copied();
-    }
-    Ok(api::NativeSessionPage {
-        items: sessions,
-        next_cursor: page.next_cursor,
-        source: captured.id,
-    })
-}
-
-async fn discover_harness_sessions(
-    ctx: &Ctx,
-    id: Id,
-    agent: Id,
-) -> ApiResult<Vec<api::NativeSession>> {
     let found = ctx
         .app
         .engine
@@ -4423,7 +3921,7 @@ async fn discover_harness_sessions(
             ));
         }
     };
-    let sessions: Vec<api::NativeSession> = listed
+    let mut sessions: Vec<api::NativeSession> = listed
         .into_iter()
         .map(|each| {
             serde_json::from_value(each).map_err(|error| {
@@ -4431,6 +3929,18 @@ async fn discover_harness_sessions(
             })
         })
         .collect::<ApiResult<_>>()?;
+    let references: Vec<String> = sessions
+        .iter()
+        .map(|each| each.native_session_ref.clone())
+        .collect();
+    let mut conn = ctx.app.db.acquire().await?;
+    let adopted: HashMap<String, Id> = thread_rows::adopting_threads(&mut conn, &references)
+        .await?
+        .into_iter()
+        .collect();
+    for each in &mut sessions {
+        each.adopted_thread_id = adopted.get(&each.native_session_ref).copied();
+    }
     Ok(sessions)
 }
 
@@ -4449,7 +3959,7 @@ async fn create_subscription(
     let (ctx, mut tx, principal, operands) = super::provider_creation::begin(&ctx).await?;
     *error_caller = principal.caller().clone();
     let api::CreateProvider::Subscription {
-        runtime_location,
+        runtime_machine_id,
         key_machine_id,
         name,
         home_id,
@@ -4508,20 +4018,11 @@ async fn create_subscription(
     }
     // A registered native profile declares its own keeper; that fact never chooses its runtime.
     let key_machine_id = key_machine_id.or(profile.machine_id);
-    let (runtime_machine_id, connection_environment) = check_runtime_location(
-        &mut tx,
-        &principal,
-        runtime_location,
-        api::ProviderKind::Subscription,
-    )
-    .await?;
     if let Some(machine) = runtime_machine_id {
-        let runtime = orch_db::queries::resources::machine(&mut tx, machine)
-            .await?
-            .ok_or_else(ApiError::not_found)?;
+        let runtime = check_runtime_machine(&mut tx, &principal, machine, "agent").await?;
         if !machine_reports(&runtime.facts, &profile.harness_kind) {
             return Err(invalid(
-                "runtime_location",
+                "runtime_machine_id",
                 "this machine has no permitted installed program for this native harness",
             ));
         }
@@ -4531,17 +4032,9 @@ async fn create_subscription(
             .await?
             .filter(|row| row.deleted_at.is_none() && row.is_active())
             .ok_or_else(ApiError::not_found)?;
-        if connection_environment.is_none() || runtime_machine_id != Some(machine) {
-            super::machines::require_machine(&mut tx, &principal, machine, Permission::MachineUse)
-                .await?;
-        }
+        super::machines::require_machine(&mut tx, &principal, machine, Permission::MachineUse)
+            .await?;
         crate::backplane::require_facts(&keeper.facts)?;
-        if !plays(&keeper, "provider") {
-            return Err(invalid(
-                "keeper_machine_id",
-                "enable the Provider role on this machine to keep a subscription sign-in",
-            ));
-        }
         if !plays(&keeper, "agent") || !machine_reports(&keeper.facts, &profile.harness_kind) {
             return Err(invalid(
                 "keeper_machine_id",
@@ -4676,13 +4169,6 @@ async fn create_subscription(
         .execute(&mut *tx)
         .await
         .map_err(DbError::from)?;
-    if let Some(environment) = connection_environment {
-        orch_db::queries::provider_connections::bind(&mut tx, id, environment).await?;
-        if key_machine_id.is_none() {
-            sqlx::query("UPDATE providers SET key_machine_id=$2,credential_home='{\"kind\":\"made_by_orch\"}'::jsonb WHERE id=$1")
-                .bind(id).bind(runtime_machine_id).execute(&mut *tx).await.map_err(DbError::from)?;
-        }
-    }
     super::provider_creation::select_initial_credential_home(
         &mut tx,
         id,
@@ -4711,7 +4197,6 @@ async fn create_subscription(
     let who = actor_name(&ctx)?;
     check_runtime_commands_owner(&mut tx, &principal, id, &json!({}), &runtime_config).await?;
     check_runtime_home(&mut tx, id, &runtime_config).await?;
-    check_runtime_driver(&mut tx, id, &runtime_config).await?;
     record(
         &ctx,
         &mut tx,

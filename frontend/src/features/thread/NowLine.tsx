@@ -10,7 +10,7 @@ import { StopControl, useStop } from '@/features/composer/StopControl';
 import { describeStep } from '@/features/timeline/titles';
 import type { Item, Turn } from '@/generated/api-types';
 import { holds } from '@/lib/permissions';
-import { currentTurnOver, runningTurn, threadReadOnly, threadRowFrame, threadStopReadOnly, useThreadPart } from '@/realtime/stores/thread';
+import { currentTurnOver, runningTurn, threadReadOnly, threadStopReadOnly, useThreadPart } from '@/realtime/stores/thread';
 import { useSocketStatus } from '@/realtime/live';
 import { Tooltip } from '@/ui/Tooltip';
 
@@ -47,7 +47,7 @@ export function useThreadNow(threadId: string) {
   const socket = useSocketStatus();
   const fresh = useThreadPart(threadId, (view) => view.closed === null && view.error === null);
   const live = socket.phase === 'ready' && fresh;
-  const items = useThreadPart(threadId, (view) => threadRowFrame(view).items);
+  const items = useThreadPart(threadId, (view) => view.items);
   const order = useThreadPart(threadId, (view) => view.order);
   // Prepared only as admitted rows change, never by the one-second clock.
   const current = useMemo(() => order.flatMap((id) => {
@@ -58,10 +58,7 @@ export function useThreadNow(threadId: string) {
   const observed = useQueries({ queries: approvals.map((item) => ({ ...approvalQuery(item.payload.approval_id), enabled: false })) });
   const waiting = approvals.filter((item, index) => (approvalAtItem(item, observed[index]?.data)?.state ?? 'pending') === 'pending');
   const item = waiting[0] ?? current.findLast((one) => one.status === 'in_progress' && (one.kind === 'tool_call' || one.kind === 'reasoning' || one.kind === 'agent_message'));
-  // Sub-agents started together work together: the line says how many, not the last one's name alone.
-  const together = item?.kind === 'tool_call' && item.payload.tool.kind === 'subagent'
-    ? current.filter((one) => one.kind === 'tool_call' && one.payload.tool.kind === 'subagent' && one.status === 'in_progress').length : 0;
-  const text = turn === null ? '' : together > 1 ? t('thread.now.subagents', { count: together }) : activityWords(item, turn, t);
+  const text = turn === null ? '' : activityWords(item, turn, t);
   return { text, toolRunning: current.some((one) => one.kind === 'tool_call' && one.status === 'in_progress'), thread, turn, live, readOnly, stopReadOnly, over };
 }
 

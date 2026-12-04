@@ -1313,7 +1313,6 @@ async fn an_agent_gets_one_merged_answer_and_keeps_words_when_meaning_times_out(
     s.rig.machine.handler.on(CommandKind::AgentStart, move |_| {
         Ok(CommandResult::AgentStart(
             orch_link_contract::commands::AgentStartResult {
-                home: None,
                 reused: false,
                 harness_version: "1.0.0".into(),
                 descriptor: descriptor.clone(),
@@ -2127,15 +2126,14 @@ async fn a_million_document_corpus_reports_words_fused_and_agent_latency() {
 }
 
 async fn stream_key(s: &Scene, document: Id) -> String {
-    use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+    use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
     let scope: orch_access_contract::key_scope::KeyScope = serde_json::from_value(json!({"rules":[{"target":{"kind":"document","id":document,"reach":"self"},"allow":[{"operation":"SearchStreamList","actions":["read"]}]}]})).unwrap();
     assert!(scope.validate().is_empty());
-    let issued_key_id = new_id();
-    let secret = new_api_token(issued_key_id);
+    let secret = new_token(API_TOKEN_PREFIX);
     orch_db::queries::identity::create_api_token_scoped(
         &mut *s.rig.world.conn().await,
         &orch_db::queries::identity::NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: s.ada.id(),
             name: "Native semantic reader",
             token_hash: &token_hash(&secret),
@@ -2471,8 +2469,6 @@ async fn queued_meaning_retains_its_canonical_source_and_current_key_without_rev
     orch_db::queries::link::insert_command_with_authority(
         &mut tx,
         &orch_db::queries::link::NewCommand {
-            content_transit: false,
-            native_target: None,
             id,
             machine_id: retained.machine,
             kind: &retained.kind,

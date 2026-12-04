@@ -49,7 +49,7 @@ function item(approval: Approval, status: Item['status'] = 'pending'): Extract<I
   if (made.kind !== 'approval') throw new Error('The fixture is a request');
   return { ...made, thread_id: THREAD, seq_created: 3, seq_updated: status === 'pending' ? 3 : 4, status, payload: { approval_id: approval.id, approval } };
 }
-function View({ withStop = false }: { withStop?: boolean }) {
+function View() {
   const current = useThreadPart(THREAD, (view) => view.thread);
   const request = useThreadPart(THREAD, (view) => view.items.get('request-item'));
   const running = useThreadPart(THREAD, (view) => view.turns.get('turn-1')?.state === 'running');
@@ -58,7 +58,7 @@ function View({ withStop = false }: { withStop?: boolean }) {
     <header data-testid="thread-state"><StateFact thread={current} compact /></header>
     <aside data-testid="state-clock"><StateFact thread={current} /></aside>
     <ApprovalCard item={request} />
-    <StatusLine threadId={THREAD} withStop={withStop} />
+    <StatusLine threadId={THREAD} />
     <WorkGroup rowKey="work:check-1" turnId="turn-1" ids={['check-1']} last live={running} only />
     <TurnFooter turnId="turn-1" />
   </TimelineContextValue.Provider>;
@@ -77,27 +77,6 @@ afterEach(async () => {
 
 describe.each([['en', 'light'], ['en', 'dark'], ['zh-CN', 'light'], ['zh-CN', 'dark']] as const)('live decisions in %s / %s', (language, look) => {
   beforeEach(async () => { await setLocale(language); useAppearance.setState({ locale: language, timeZone: 'UTC', theme: look, resolvedTheme: look }); document.documentElement.setAttribute('data-theme', look); });
-  it('withdraws an unanswered request and stops the clock as soon as the turn is lost', () => {
-    const pending = question(false);
-    const started = turn('turn-1', { ordinal: 1, inputId: 'in', state: 'running', startedAt: at(0), waitingSince: at(1000) });
-    const step = command('check-1', { command: 'check redirect', turn: 'turn-1', status: 'in_progress' });
-    threadWriter.reset(THREAD, { thread, turns: [started], items: [step, item(pending)] }, false);
-    const view = show(<View withStop />);
-    expect(screen.getByRole('button', { name: i18n.t('composer.stop') })).toBeVisible();
-    expect(screen.getByRole('button', { name: `${i18n.t('approvals.allowOnce')} · check redirect` })).toBeVisible();
-    act(() => threadWriter.apply(THREAD, {
-      thread: { ...thread, seq: 5, display: display('idle', { seq: 5 }), state: 'idle', current_turn_id: null, pending_approvals: 0 },
-      turns: [{ ...started, state: 'failed', completed_at: at(8000), waiting_since: null, seq_updated: 5,
-        error: { code: 'turn_lost', message: 'Cannot reattach', incomplete: true, retryable: true, said: null, resets_at: null, window: null } }],
-      items: [{ ...step, status: 'failed', seq_updated: 5 }, item({ ...pending, state: 'cancelled', decided_at: at(8000), can_decide: false }, 'cancelled')],
-    }));
-    expect(screen.queryByRole('button', { name: `${i18n.t('approvals.allowOnce')} · check redirect` })).not.toBeInTheDocument();
-    expect(screen.getByText(i18n.t('inbox.actions.approvalCancelled'))).toBeVisible();
-    expect(screen.getAllByText(i18n.t('timeline.failure.turnLost'))).toHaveLength(1);
-    expect(view.container.querySelector('[data-status-line]')).toBeNull();
-    expect(screen.queryByRole('button', { name: i18n.t('composer.stop') })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: i18n.t('timeline.failure.continue') })).toBeEnabled();
-  });
   it.each([false, true])('takes another page’s committed decision and completion, keeping the human wait out (question: %s)', async (input) => {
     vi.useFakeTimers(); vi.setSystemTime(START + 607_000);
     const pending = question(input);
@@ -111,7 +90,7 @@ describe.each([['en', 'light'], ['en', 'dark'], ['zh-CN', 'light'], ['zh-CN', 'd
     expect(document.querySelector('[data-status-line]')).toHaveTextContent(i18n.t('thread.now.needsInput'));
     expect(document.querySelector('[data-status-item="elapsed"]')).toHaveTextContent(clock(7_000));
     // The work line of a turn that is still at it names no clock of its own: the live line has the one.
-    expect(document.querySelector('[data-fold="turn-1"]')).toHaveTextContent(i18n.t('timeline.group.steps'));
+    expect(document.querySelector('[data-fold="turn-1"]')).toHaveTextContent(i18n.t('timeline.group.working'));
     expect(document.querySelector('[data-fold="turn-1"]')).not.toHaveTextContent(clock(7_000));
     expect(document.querySelector('[data-fold="turn-1"] .animate-spin')).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });

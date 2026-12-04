@@ -1,10 +1,7 @@
 /** Quiet resource hints and lazy cards, shared by chooser rows, named chips and status items. */
 import { cloneElement, isValidElement, type ReactNode } from 'react';
-import { Box, Bot, Cpu, GraduationCap, Layers3, Plug, PlugZap, Server } from 'lucide-react';
+import { Box, Bot, Cpu, GraduationCap, Plug, PlugZap, Server } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useStore } from 'zustand';
-import { client } from '@/api/client';
-import { UserChip } from '@/ui/UserChip';
 
 import { useFormatContext } from '@/lib/appearance';
 import { useNow } from '@/lib/time';
@@ -15,10 +12,10 @@ import { StatusDot } from '@/ui/StatusDot';
 import { Tooltip } from '@/ui/Tooltip';
 import type { PlaceHost } from '@/generated/api-types';
 import { formatBytes } from '@/lib/format';
-import { MEMORY_BYTES_PER_MB, type ModelFacts, type ResourceSubject, environmentHint, resourceHint, resourceName } from './facts';
+import { MEMORY_BYTES_PER_MB, type ModelFacts, type ResourceSubject, resourceHint, resourceName } from './facts';
 import ResourceCard from './ResourceCard';
 
-const GLYPHS = { provider: PlugZap, model: Cpu, host: Server, environment: Box, mount: Box, mcp_server: Plug, template: Cpu, agent: Bot, skill: GraduationCap, pool: Layers3 };
+const GLYPHS = { provider: PlugZap, model: Cpu, host: Server, environment: Box, mount: Box, mcp_server: Plug, template: Cpu, agent: Bot, skill: GraduationCap };
 const chipClasses = 'resource-chip inline-flex min-w-0 max-w-full gap-1 rounded-md border bg-surface px-1.5 py-0.5 text-sm';
 
 /** An admitted result can name its model without disclosing or inventing a provider account. */
@@ -65,7 +62,6 @@ function previewResource(subject: ResourceSubject): CardPreview['resource'] {
     case 'mount': return {kind:subject.kind,id:subject.mount.id,data:subject.mount};
     case 'mcp_server': return {kind:subject.kind,id:subject.server.id,data:subject.server};
     case 'template': return {kind:subject.kind,id:subject.template.id,data:subject.template};
-    case 'pool': return {kind:subject.kind,id:subject.pool.id,data:subject.pool};
     case 'skill': return {kind:subject.kind,id:subject.skill.id,data:subject.skill};
     case 'model': return undefined;
   }
@@ -75,28 +71,12 @@ export function resourcePreview(subject: ResourceSubject): CardPreview {
   return { resource: previewResource(subject), label: resourceName(subject), hint: <ResourceHint subject={subject} />, renderName: (name) => <ResourceChip subject={subject} card={false} hint={false}>{name}</ResourceChip>, content: () => <ResourceCard subject={subject} /> };
 }
 
-/** Location and owner describe the environment whose name labels the choice. */
-function EnvironmentChoiceDetails({ subject }: { subject: Extract<ResourceSubject, { kind: 'environment' }> }) {
-  const { t } = useTranslation();
-  const format = useFormatContext();
-  const now = useNow();
-  const me = useStore(client.session, (state) => state.userId);
-  const { environment } = subject;
-  const location = environment.machine?.name ?? subject.host?.name ?? environment.host?.name;
-  const standing = environmentHint(subject, { ...format, t, now }, false);
-  return <span data-resource-hint="environment" className="flex min-w-0 flex-wrap items-center gap-x-1 text-sm text-text-muted">
-    {location && <span className="wrap-anywhere">{location}</span>}
-    {environment.owner && environment.owner.id !== me && <UserChip user={environment.owner} size={24} />}
-    {standing.warning ? <StatusDot tone="warning" label={standing.text} showLabel /> : standing.text}
-  </span>;
-}
-
 /** An option's hint wraps below its name; its inspection card describes the same permitted subject. */
 export function resourceChoice(subject: ResourceSubject) {
   const preview=resourcePreview(subject);
   const resource=preview.resource;
   const own=resource?.data!==null&&typeof resource?.data==='object'&&Object.hasOwn(resource.data,'home');
-  return {description:subject.kind === 'environment' ? <EnvironmentChoiceDetails subject={subject} /> : <ResourceHint subject={subject} wrap/>,preview,...(own?{resource}:{})};
+  return {description:<ResourceHint subject={subject} wrap/>,preview,...(own?{resource}:{})};
 }
 
 /** Names keep their native link or control; their details appear on hover and focus. */

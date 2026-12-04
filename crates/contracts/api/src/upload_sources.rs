@@ -18,12 +18,6 @@ pub enum Source {
     CustodyAccount,
     /// The actual unfinished upload session and its stored owner.
     Session,
-    /// The actual acting upload namespace at session creation.
-    SessionNamespace,
-    /// The explicit stored workspace destination, or an actually empty collection for private uploads.
-    SessionEnvironment,
-    /// The actual environment of one raw editor save, without an upload namespace operation.
-    EditorEnvironment,
     /// The exact selected saved chat byte witness.
     ReadChats,
     /// The exact selected saved thread byte witness.
@@ -45,26 +39,6 @@ pub const RELEASE: Declaration<Source> = Declaration {
         usage: FacetUsage::Required,
         cardinality: Cardinality::One,
     }],
-};
-
-/// Session creation binds the real owner namespace and the explicitly selected workspace.
-pub const SESSION_CREATE: Declaration<Source> = Declaration {
-    operation: "UploadSessionCreate",
-    bindings: &[
-        Binding {
-            source: Source::SessionNamespace,
-            target: TargetResolver::CurrentAccount,
-            usage: FacetUsage::Required,
-            cardinality: Cardinality::One,
-        },
-        SESSION_ENVIRONMENT,
-    ],
-};
-const SESSION_ENVIRONMENT: Binding<Source> = Binding {
-    source: Source::SessionEnvironment,
-    target: TargetResolver::ResolvedCollection("upload_environments"),
-    usage: FacetUsage::Required,
-    cardinality: Cardinality::Collection,
 };
 
 /// Cancelling a session acts on its stored identity, independently of any bytes it holds.
@@ -92,29 +66,23 @@ pub const SESSION_GET: Declaration<Source> = Declaration {
 /// Appending newly supplied bytes acts on this exact unfinished session's identity.
 pub const SESSION_PUT: Declaration<Source> = Declaration {
     operation: "UploadSessionPut",
-    bindings: &[
-        Binding {
-            source: Source::Session,
-            target: TargetResolver::Path("upload_id"),
-            usage: FacetUsage::Required,
-            cardinality: Cardinality::One,
-        },
-        SESSION_ENVIRONMENT,
-    ],
+    bindings: &[Binding {
+        source: Source::Session,
+        target: TargetResolver::Path("upload_id"),
+        usage: FacetUsage::Required,
+        cardinality: Cardinality::One,
+    }],
 };
 
 /// Completion records the bytes of this exact unfinished session.
 pub const SESSION_COMPLETE: Declaration<Source> = Declaration {
     operation: "UploadSessionComplete",
-    bindings: &[
-        Binding {
-            source: Source::Session,
-            target: TargetResolver::Path("upload_id"),
-            usage: FacetUsage::Required,
-            cardinality: Cardinality::One,
-        },
-        SESSION_ENVIRONMENT,
-    ],
+    bindings: &[Binding {
+        source: Source::Session,
+        target: TargetResolver::Path("upload_id"),
+        usage: FacetUsage::Required,
+        cardinality: Cardinality::One,
+    }],
 };
 
 /// A source-only byte read chooses one real native witness, without inventing an upload identity.
@@ -223,17 +191,6 @@ pub const ADMIN_OPEN: Declaration<Source> = Declaration {
     bindings: &[Binding {
         source: Source::AdminBlob,
         target: TargetResolver::Resolved("upload_storage"),
-        usage: FacetUsage::Required,
-        cardinality: Cardinality::One,
-    }],
-};
-
-/// Raw editor saves retain their original file-write operation through the shared native carrier.
-pub const EDITOR_SAVE: Declaration<Source> = Declaration {
-    operation: "EnvironmentFileContentPut",
-    bindings: &[Binding {
-        source: Source::EditorEnvironment,
-        target: TargetResolver::PermissionObject,
         usage: FacetUsage::Required,
         cardinality: Cardinality::One,
     }],

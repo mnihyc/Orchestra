@@ -26,7 +26,7 @@ use orch_types::{Hash, Id, Json, Time};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::common::Page;
+use crate::common::{Page, PageQuery};
 use crate::environment::{EnvironmentRef, ThroughThreadQuery};
 use crate::forks::FilesSource;
 use crate::nodes::JobState;
@@ -171,9 +171,6 @@ pub enum JobWorkPolicyKey {
     /// Native count execution allowance.
     #[serde(rename = "jobs.measurement_timeout_secs")]
     MeasurementTimeout,
-    /// Time without progress on a repository clone.
-    #[serde(rename = "source.clone_idle_secs")]
-    CloneIdle,
     /// Native file work execution allowance.
     #[serde(rename = "jobs.io_timeout_secs")]
     IoTimeout,
@@ -223,12 +220,6 @@ pub struct JobError {
 /// A job: work that takes a while and is carried out apart from the request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Job {
-    /// A completed change's retained handoff input and result, under this job's current read authority.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub handoff_result: Option<crate::summary_facts::HandoffResult>,
-    /// The actual placement decision retained even when a later phase failed or was cancelled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub calculation: Option<Box<crate::environment::PlacementCalculation>>,
     /// The retained notes decision of this change, without borrowing today's proposal or private directory names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_outcome: Option<crate::forks::MemoryOutcome>,
@@ -336,26 +327,9 @@ pub enum DirEntryKind {
     Symlink,
     /// Anything else.
     Other,
-    /// The name was listed, but the native account has no permission to read it.
-    PermissionDenied,
-    /// The name disappeared before it could be described or its page delivered.
-    Vanished,
-    /// The machine could not read this entry for another filesystem reason.
-    Unreadable,
 }
 
-impl DirEntryKind {
-    /// Whether the directory reports only the name, path and reason.
-    #[must_use]
-    pub fn is_unavailable(self) -> bool {
-        matches!(
-            self,
-            Self::PermissionDenied | Self::Vanished | Self::Unreadable
-        )
-    }
-}
-
-/// One entry of a directory. For an unavailable name only the name, path and type describe the entry.
+/// One entry of a directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DirEntry {
     /// Its name.
@@ -584,24 +558,13 @@ pub struct FileStat {
     pub is_text: bool,
 }
 
-/// A completed rename or move, including any source entries a cross-filesystem copy kept safe.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FileRenameResult {
-    /// The destination as it stands after the move.
-    #[serde(flatten)]
-    pub stat: FileStat,
-    /// Entries observed left at the source, including containing directories. Unreadable
-    /// subtrees count once. Zero means none were observed; a later writer can create more.
-    pub kept_entries: u64,
-}
-
 /// Where a request to have a file brought to the blob store stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FetchStatus {
-    /// That exact version can be read from the selected live source or retained cache.
+    /// That exact version is in the blob store.
     Ready,
-    /// The environment is describing the version or supplying the selected cache.
+    /// The environment was asked to upload it.
     Fetching,
     /// It cannot be had.
     Unavailable,
@@ -611,8 +574,6 @@ pub enum FetchStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FetchUnavailable {
-    /// A relayed file needs its source environment online; no server copy is selected.
-    Offline,
     /// The environment is offline and the file is not cached.
     OfflineNotCached,
     /// The ignore rules leave it out.
@@ -623,7 +584,7 @@ pub enum FetchUnavailable {
     NotFound,
 }
 
-/// Whether the selected file version is known and can be read.
+/// Where a file's way into the blob store stands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FetchState {
     /// Where it stands.
@@ -1085,9 +1046,6 @@ pub struct EnvironmentUploadWriteBody {
     pub expected_hash: Option<String>,
     /// The batch that groups this actual write with its other files in History.
     pub upload_batch: Id,
-    /// The verified native upload session, or omission for a retained private blob source.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relay: Option<Id>,
 }
 
 /// How a browser upload batch or one of its files ended.
@@ -1582,7 +1540,7 @@ crate::endpoints! {
     EnvironmentFileMkdir: POST "/environments/{id}/files/mkdir", Permission("files.manage"), query ThroughThreadQuery, json FilePathBody, json FileMkdirResponse, 200,
         operation Op::receipt(&Op::returning(Write, &[Object(K::Environment)], Target::PermissionObject));
     /// Renames a file or a directory, which is also how one is moved.
-    EnvironmentFileRename: POST "/environments/{id}/files/rename", Permission("files.manage"), query ThroughThreadQuery, json FileFromToBody, json FileRenameResult, 200,
+    EnvironmentFileRename: POST "/environments/{id}/files/rename", Permission("files.manage"), query ThroughThreadQuery, json FileFromToBody, json FileStat, 200,
         operation Op::single(Write, &[Object(K::Environment)], Target::PermissionObject);
     /// Copies a file, or a directory with what is in it.
     EnvironmentFileCopy: POST "/environments/{id}/files/copy", Permission("files.manage"), query ThroughThreadQuery, json FileFromToBody, json FileCopyResponse, 200,
@@ -1615,13 +1573,13 @@ crate::endpoints! {
     /// Reads the unified diff of a repository in the workspace, as plain text.
     EnvironmentGitDiffGet: GET "/environments/{id}/git/diff", Permission("files.view"), query EnvironmentGitDiffGetQuery, none, raw, 200;
     /// Lists the snapshots of a thread, newest first.
-    ThreadSnapshotList: GET "/threads/{id}/snapshots", Rule("files.view on the thread's environment"), query crate::common::CollectionQuery, none, json Page<Snapshot>, 200,
+    ThreadSnapshotList: GET "/threads/{id}/snapshots", Rule("files.view on the thread's environment"), query PageQuery, none, json Page<Snapshot>, 200,
         operation Op::facets(&[
             Facet::required(Read, &[Object(K::Environment)], Target::ResolvedCollection("snapshot_governors")),
             Facet::required(Read, &[Object(K::Environment)], Target::ResolvedCollection("snapshot_origins")),
         ]);
     /// Whole-workspace exports kept by this reader, or inspected in browser administration.
-    EnvironmentSnapshotList: GET "/environments/{id}/snapshots", Rule("files.view and snapshot custody"), query crate::common::CollectionQuery, none, json Page<Snapshot>, 200,
+    EnvironmentSnapshotList: GET "/environments/{id}/snapshots", Rule("files.view and snapshot custody"), query PageQuery, none, json Page<Snapshot>, 200,
         operation Op::facets(&[Facet::required(Read, &[Object(K::Environment)], Target::Path("id"))]);
     /// Starts taking a snapshot of a thread's directory as a job whose result names the snapshot.
     ThreadSnapshotCreate: POST "/threads/{id}/snapshots", Rule("files.manage on the thread's environment"), none, json ThreadSnapshotCreateBody, json SnapshotStartResponse, 202,

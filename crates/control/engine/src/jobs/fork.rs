@@ -1153,15 +1153,13 @@ impl Forking {
             now,
             &principal,
             &crate::environments::Request {
-                identity: None,
                 owner: self.recipe.by,
                 name: Some(&name),
                 home: new.home_node_id.unwrap_or(topic),
                 template: new.template_id,
-                host: match &new.host_id {
-                    Some(choice) => Some(choice.clone()),
-                    None => planned_host
-                        .map(|host| Some(orch_provider_contract::pools::Target::host(host))),
+                host: match new.host_id {
+                    Some(choice) => Some(choice),
+                    None => planned_host.map(Some),
                 },
                 config: &config,
             },
@@ -1422,20 +1420,6 @@ impl Engine {
     }
 }
 
-/// Why the files of `source` are not carried at all: an environment Orch makes that was never made (its first
-/// making failed, or never began) has no unit, no volumes and so no files; a thread moving out of it, which is
-/// how such a thread is recovered, starts with none rather than failing for want of a machine to read from.
-pub(crate) fn nothing_to_copy(source: &environment_rows::EnvironmentRow) -> Option<String> {
-    (source.placement == "managed" && source.generation == 0 && source.machine_id.is_none()).then(
-        || {
-            format!(
-                "{} was never made, so it holds no files to carry",
-                source.name
-            )
-        },
-    )
-}
-
 /// How the files of the source are named to the machine that reads them: the thread's directory, or the
 /// selection's paths below it.
 pub(crate) fn snapshot_selection(
@@ -1535,18 +1519,10 @@ impl Forking {
                 })?;
             (source, target)
         };
-        if let Some(why) = nothing_to_copy(&source) {
-            return Ok(Done::Skipped(why));
-        }
         let (Some(from_machine), Some(to_machine)) = (source.machine_id, target.machine_id) else {
-            let away = if source.machine_id.is_none() {
-                &source.name
-            } else {
-                &target.name
-            };
             return Err(failed(
                 "environment_unavailable",
-                format!("{away} is on no machine, so the files cannot travel"),
+                "an environment the files travel between is on no machine",
             ));
         };
         let source_directory = {
@@ -1713,11 +1689,6 @@ impl Forking {
             if matches!(self.recipe_files(), Some(FileSelection::Nothing)) {
                 continue;
             }
-            // What the source uploaded belongs to this fork until it ends: held for the target to
-            // fetch, let go of, and removed from the server, with the job.
-            engine
-                .hold_for_transfer(job.id(), "fork_live_pins", taken.manifest_blob)
-                .await?;
             job.progress(
                 f64::from(pass) / 2.0 + 0.25,
                 Some("the files are read from the source"),
@@ -1975,18 +1946,6 @@ pub fn history_coverage(row: &JobRow) -> Option<orch_api_contract::forks::Histor
     }
     row.plan
         .get("history_coverage")
-        .filter(|value| !value.is_null())
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-}
-
-/// The producer's actual bounded input receipt accompanies only its completed change.
-#[must_use]
-pub fn handoff_result(row: &JobRow) -> Option<orch_api_contract::summary_facts::HandoffResult> {
-    if row.kind != KIND || row.state != orch_db::queries::jobs::state::SUCCEEDED {
-        return None;
-    }
-    row.plan
-        .get("handoff_result")
         .filter(|value| !value.is_null())
         .and_then(|value| serde_json::from_value(value.clone()).ok())
 }
@@ -3290,7 +3249,6 @@ impl Engine {
             _ => None,
         };
         let segment = threads::SegmentRow {
-            session_skills: None,
             session_outcome: None,
             native_history: None,
             sandbox_resolution: None,
@@ -3466,7 +3424,6 @@ impl Engine {
             .capability_use_preview(
                 conn,
                 &crate::access::ProviderUse {
-                    pool: None,
                     purpose: orch_access_contract::permissions::UsagePurpose::Turn,
                     person: recipe.by,
                     node: thread_id,
@@ -3478,7 +3435,7 @@ impl Engine {
             )
             .await?;
         snapshot.native_model =
-            Box::pin(self.capture_native_model(conn, &mut snapshot, allowed)).await?;
+            Box::pin(self.capture_native_model(conn, &snapshot, allowed)).await?;
         Ok(snapshot)
     }
 }
@@ -4997,57 +4954,4 @@ async fn carry_allowance(
         .and_then(|model| fork_history::model_window(&model.parameters));
     let mut conn = engine.db().acquire().await?;
     Ok(fork_history::carry_allowance(&mut conn, snapshot.thread.node_id, window).await?)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn environment(
-        placement: &str,
-        generation: i32,
-        machine: Option<Id>,
-    ) -> environment_rows::EnvironmentRow {
-        environment_rows::EnvironmentRow {
-            revision: 1,
-            id: orch_types::new_id(),
-            name: "Main".to_owned(),
-            owner_id: orch_types::new_id(),
-            org_id: orch_types::new_id(),
-            placement: placement.to_owned(),
-            home_node_id: orch_types::new_id(),
-            workspace_root: "/workspace".to_owned(),
-            config: serde_json::json!({}),
-            machine_id: machine,
-            template_id: None,
-            generation,
-            status: "failed".to_owned(),
-            status_detail: None,
-            facts: serde_json::json!({}),
-            remove_at: None,
-            deleted_at: None,
-        }
-    }
-
-    #[test]
-    fn a_thread_leaving_an_environment_that_was_never_made_carries_no_files_and_needs_no_machine() {
-        assert_eq!(
-            nothing_to_copy(&environment("managed", 0, None)).as_deref(),
-            Some("Main was never made, so it holds no files to carry")
-        );
-        assert_eq!(
-            nothing_to_copy(&environment("managed", 1, None)),
-            None,
-            "one that was made has files somewhere: its lost machine is said, not skipped"
-        );
-        assert_eq!(
-            nothing_to_copy(&environment("managed", 0, Some(orch_types::new_id()))),
-            None
-        );
-        assert_eq!(
-            nothing_to_copy(&environment("connected", 0, None)),
-            None,
-            "a directory on a machine holds files from the start"
-        );
-    }
 }

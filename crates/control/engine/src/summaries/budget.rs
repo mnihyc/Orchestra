@@ -28,31 +28,24 @@ pub(super) async fn context_tokens(
     config: &orch_summarizer_model::descriptor::Config,
     field: orch_summarizer_contract::descriptor::SummaryField,
 ) -> Result<u32, EngineError> {
-    let offering = config.offering().map_err(EngineError::unreadable)?;
     let model = orch_db::queries::resources::thread_engine::model(
         conn,
-        offering.provider,
-        &offering.offering,
+        config.provider_id,
+        &config.model_name,
     )
     .await?
     .ok_or_else(|| EngineError::unreadable("the summary model is unavailable"))?;
-    let provider = orch_db::queries::resources::thread_engine::provider(conn, offering.provider)
+    let provider = orch_db::queries::resources::thread_engine::provider(conn, config.provider_id)
         .await?
         .ok_or_else(|| EngineError::unreadable("the summary provider is unavailable"))?;
-    let protocol = if config.backend.route == orch_summarizer_model::capabilities::ROUTE {
-        Some(
-            super::resource::completion_protocol(&provider.protocols)?.ok_or_else(|| {
-                EngineError::unreadable("the summary provider offers no generation interface")
-            })?,
-        )
-    } else {
-        None
-    };
+    let protocol = super::resource::completion_protocol(&provider.protocols)?.ok_or_else(|| {
+        EngineError::unreadable("the summary provider offers no generation interface")
+    })?;
     let parameters = orch_provider_contract::models::composed_model_parameters(
         &model.parameters,
         &model.groups,
         &model.option_layers,
-        protocol.as_deref(),
+        Some(&protocol),
     )
     .map_err(EngineError::unreadable)?;
     orch_summarizer_model::context::fit_window(
@@ -71,34 +64,28 @@ pub(super) async fn reasons(
     conn: &mut orch_db::Conn,
     config: &orch_summarizer_model::descriptor::Config,
 ) -> Result<bool, EngineError> {
-    let offering = config.offering().map_err(EngineError::unreadable)?;
     let Some(model) = orch_db::queries::resources::thread_engine::model(
         conn,
-        offering.provider,
-        &offering.offering,
+        config.provider_id,
+        &config.model_name,
     )
     .await?
     else {
         return Ok(true);
     };
     let Some(provider) =
-        orch_db::queries::resources::thread_engine::provider(conn, offering.provider).await?
+        orch_db::queries::resources::thread_engine::provider(conn, config.provider_id).await?
     else {
         return Ok(true);
     };
-    let protocol = if config.backend.route == orch_summarizer_model::capabilities::ROUTE {
-        let Some(protocol) = super::resource::completion_protocol(&provider.protocols)? else {
-            return Ok(true);
-        };
-        Some(protocol)
-    } else {
-        None
+    let Some(protocol) = super::resource::completion_protocol(&provider.protocols)? else {
+        return Ok(true);
     };
     let parameters = orch_provider_contract::models::composed_model_parameters(
         &model.parameters,
         &model.groups,
         &model.option_layers,
-        protocol.as_deref(),
+        Some(&protocol),
     )
     .map_err(EngineError::unreadable)?;
     Ok(parameters.needs_reasoning_room())
@@ -182,14 +169,8 @@ mod tests {
     fn a_shared_title_and_tags_input_fits_even_when_the_title_has_the_larger_chosen_answer() {
         use orch_summarizer_contract::descriptor::SummaryField;
         let config = orch_summarizer_model::descriptor::Config {
-            backend: orch_provider_contract::capabilities::BackendRef {
-                route: orch_summarizer_model::capabilities::ROUTE.into(),
-                offering: Some(orch_provider_contract::capabilities::OfferingRef {
-                    provider: orch_types::new_id(),
-                    offering: "synthetic-summary-model".into(),
-                }),
-                ..Default::default()
-            },
+            provider_id: orch_types::new_id(),
+            model_name: "synthetic-summary-model".into(),
             params: serde_json::json!({}),
             answer_max_output_tokens: 120,
             title_max_output_tokens: 4_096,

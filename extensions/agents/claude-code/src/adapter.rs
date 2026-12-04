@@ -38,7 +38,7 @@ use orch_types::{Clock, Id, Json};
 
 use crate::config::{KIND, PROBE_TIMEOUT, ProfileConfig};
 use crate::conversation::{self, Command, ConversationHandle, Params, SharedToken, message_blocks};
-use crate::descriptor::{METHOD_BROWSER_CODE, METHOD_SETUP_TOKEN, descriptor_where, support_of};
+use crate::descriptor::{METHOD_BROWSER_CODE, METHOD_SETUP_TOKEN, descriptor, support_of};
 use crate::events::MapperSettings;
 use crate::process::{DirectLauncher, LaunchSpec, Launcher, base_environment, run_to_end};
 use crate::provider::{self, BrowserLogin, Installed};
@@ -172,7 +172,6 @@ impl ClaudeCodeAdapter {
             let _ = started
                 .sink
                 .emit(AdapterEvent::Status(HarnessStatus {
-                    home: None,
                     status: state,
                     detail,
                     harness_version: Some(started.version.clone()),
@@ -216,40 +215,8 @@ impl ClaudeCodeAdapter {
         }
     }
 
-    /// The environment the harness's own questions are asked with: what a session's process inherits.
-    fn probe_environment(setup: &HarnessSetup) -> BTreeMap<String, String> {
-        let mut environment = base_environment(setup.inherited.clone());
-        environment.extend(setup.profile_env.clone());
-        sessions::place_home(&mut environment, setup);
-        if setup.managed_home {
-            environment.extend(sessions::managed_environment(false));
-        }
-        environment
-    }
-
-    /// What the adapter declares of the harness `version` where it runs: its shell sandbox is looked at there
-    /// again, and the sessions of this start ask for the sandbox that starts there.
-    async fn described(
-        &self,
-        setup: &HarnessSetup,
-        version: &str,
-        environment: &BTreeMap<String, String>,
-    ) -> AgentDescriptor {
-        let found = crate::sandbox::probe(self.launcher.as_ref(), environment).await;
-        let described = descriptor_where(version, setup.as_root, &found);
-        *setup
-            .sandbox
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = found;
-        described
-    }
-
     fn turn_settings(spec: &SessionSpec) -> TurnSettings {
         TurnSettings {
-            program_output: crate::sessions::native_program_output(
-                spec.settings.native_model.as_deref(),
-                &spec.settings.model,
-            ),
             cache_lifetimes: sessions::native_cache_lifetimes(
                 spec.settings.native_model.as_deref(),
                 &spec.settings.model,
@@ -413,9 +380,13 @@ impl AgentAdapter for ClaudeCodeAdapter {
             config: ProfileConfig::from_json(&start.profile.config),
             inherited,
             as_root,
-            sandbox: Arc::default(),
         });
-        let environment = Self::probe_environment(&setup);
+        let mut environment = base_environment(setup.inherited.clone());
+        environment.extend(setup.profile_env.clone());
+        sessions::place_home(&mut environment, &setup);
+        if setup.managed_home {
+            environment.extend(sessions::managed_environment(false));
+        }
         let version =
             Self::version_of(self.launcher.as_ref(), &setup.program, &environment).await?;
         if support_of(&version) == orch_agent_contract::descriptor::HarnessSupport::Unsupported {
@@ -424,7 +395,7 @@ impl AgentAdapter for ClaudeCodeAdapter {
                 crate::config::SUPPORTED_RANGE
             )));
         }
-        let described = self.described(&setup, &version, &environment).await;
+        let described = descriptor(&version, as_root);
         if let Some(home) = &setup.home
             && let Some(stored) = provider::stored_token(home).await
         {
@@ -462,10 +433,15 @@ impl AgentAdapter for ClaudeCodeAdapter {
 
     async fn probe(&mut self) -> Result<AgentDescriptor, AdapterError> {
         let started = self.started()?.clone();
-        let environment = Self::probe_environment(&started.setup);
+        let mut environment = base_environment(started.setup.inherited.clone());
+        environment.extend(started.setup.profile_env.clone());
+        sessions::place_home(&mut environment, &started.setup);
+        if started.setup.managed_home {
+            environment.extend(sessions::managed_environment(false));
+        }
         let version =
             Self::version_of(self.launcher.as_ref(), &started.setup.program, &environment).await?;
-        Ok(self.described(&started.setup, &version, &environment).await)
+        Ok(descriptor(&version, started.setup.as_root))
     }
 
     async fn open_session(&mut self, spec: SessionSpec) -> Result<SessionOpened, AdapterError> {
@@ -973,7 +949,7 @@ impl AgentAdapter for ClaudeCodeAdapter {
                 raw_events: false,
             },
             Arc::clone(&self.clock),
-            started.sink.for_opening(spec.opening_id),
+            started.sink.clone(),
             orch_agent_contract::history::NativePrefixSource {
                 thread_id: thread,
                 segment_id: spec.settings.segment_id,
@@ -988,15 +964,13 @@ impl AgentAdapter for ClaudeCodeAdapter {
 
     async fn recover_turn(
         &mut self,
-        source: orch_agent_contract::history::RecoverySource,
+        source: orch_agent_contract::history::NativePrefixSource,
         turn_id: orch_types::Id,
         native_turn_ref: Option<String>,
         directory: String,
         cwd: String,
         output_capture_bytes: u64,
     ) -> Result<bool, AdapterError> {
-        let opening_id = source.opening_id;
-        let source = source.session;
         let started = self.started()?.clone();
         let home = Self::files_home(&started.setup).ok_or_else(|| {
             AdapterError::HarnessUnavailable("the native home is unavailable for recovery".into())
@@ -1025,7 +999,7 @@ impl AgentAdapter for ClaudeCodeAdapter {
                 raw_events: false,
             },
             Arc::clone(&self.clock),
-            started.sink.for_opening(opening_id),
+            started.sink.clone(),
             history::Recovery {
                 source,
                 admitted: turn_id,

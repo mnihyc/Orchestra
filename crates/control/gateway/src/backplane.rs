@@ -546,20 +546,6 @@ async fn hold(gateway: &Gateway) -> Result<(), Fault> {
     };
     gateway.inner.backplane.lost();
     gateway.inner.relay.with(|relay| relay.port_control(false));
-    gateway.inner.relay.with(|relay| {
-        if gateway.inner.shutdown.is_cancelled() {
-            relay.tool_gateway_stopping();
-        } else {
-            relay.tool_control(false);
-        }
-    });
-    if !gateway.inner.shutdown.is_cancelled() {
-        let control = gateway
-            .inner
-            .relay
-            .with(|relay| relay.tool_control_snapshot());
-        gateway.inner.sessions.tool_control(control);
-    }
     writer_ended.cancel();
     let _ = transport_writer.await;
     tracing::info!("the backplane is down");
@@ -630,31 +616,6 @@ fn on_message(
 fn on_frame(gateway: &Gateway, frame: BackplaneFrame) {
     match frame {
         BackplaneFrame::AuthReply(reply) => gateway.inner.backplane.answered(reply),
-        BackplaneFrame::ToolSessionUpdate(update) => {
-            crate::routing::to_machine(
-                gateway,
-                orch_link_contract::backplane::Down {
-                    machine_id: update.machine_id,
-                    frame: orch_link_contract::backplane::DownFrame::ToolSessionUpdate(
-                        update.clone(),
-                    ),
-                },
-            );
-            gateway
-                .inner
-                .relay
-                .with(|relay| relay.on_api_frame(BackplaneFrame::ToolSessionUpdate(update)));
-        }
-        BackplaneFrame::ToolSessionControl(control) => {
-            gateway.inner.sessions.tool_control(control.clone());
-            gateway
-                .inner
-                .relay
-                .with(|relay| relay.on_api_frame(BackplaneFrame::ToolSessionControl(control)));
-        }
-        frame @ BackplaneFrame::ToolSessionReply(_) => {
-            gateway.inner.relay.with(|relay| relay.on_api_frame(frame));
-        }
         BackplaneFrame::Down(down) => crate::routing::to_machine(gateway, down),
         BackplaneFrame::Kick(kick) => gateway.inner.sessions.kick(kick.machine_id, kick.code),
         BackplaneFrame::PortConnectionsQuery(query) => {

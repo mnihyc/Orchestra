@@ -32,7 +32,7 @@ export function figureLines(turn: Turn, locale: string, t: TFunction): string[] 
   return models.length === 0 ? [one(null, usage)] : models.map((model) => one(model.model, model.tokens));
 }
 
-export function TurnFigures({ threadId, turn, at, disclosure }: { threadId: string; turn: Turn; at: string; disclosure?: { open: boolean; onOpenChange: (open: boolean) => void } }) {
+export function TurnFigures({ threadId, turn, at }: { threadId: string; turn: Turn; at: string }) {
   const { t } = useTranslation();
   const format = useFormatContext();
   const { conversation } = useTimelineContext();
@@ -48,7 +48,6 @@ export function TurnFigures({ threadId, turn, at, disclosure }: { threadId: stri
   if (turn.usage === null) return <Tooltip content={tip}><span tabIndex={0} className={face} data-turn-figures={turn.id}>{label}</span></Tooltip>;
   return (
     <Popover
-      {...disclosure}
       label={t('timeline.figures.title', { ordinal: turn.ordinal })}
       side="top"
       align="start"

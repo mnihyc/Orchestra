@@ -155,14 +155,8 @@ async fn a_short_history_is_complete_and_a_smaller_ask_window_compacts_once_then
     assert_eq!(summaries.len(), 1);
     let summary = summaries[0];
     let metadata = summary.summary.as_ref().unwrap();
-    assert_eq!(
-        metadata.model.backend.offering.as_ref().unwrap().provider,
-        provider
-    );
-    assert_eq!(
-        metadata.model.backend.offering.as_ref().unwrap().offering,
-        MODEL
-    );
+    assert_eq!(metadata.model.provider_id, provider);
+    assert_eq!(metadata.model.model, MODEL);
     assert!(summary.complete && summary.role == AskRole::Assistant);
     assert!(summary.content.iter().any(|part| matches!(part, ContentPart::Text { text } if text.contains("original project details"))));
     assert_eq!(

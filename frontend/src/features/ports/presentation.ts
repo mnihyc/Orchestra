@@ -38,7 +38,6 @@ export interface ListeningPort extends Omit<ObservedPort, 'process'> {
 }
 
 export interface EnvironmentPort {
-  namedLoopback?: boolean;
   port: number; name: string | null; url: string | null; helper_command: string; program?: PortHttp; revision?: number;
   counts?: number | null; entries?: PortEntry[]; as_of?: string; discovery?: PortTarget['discovery'];
   listeners: ListeningPort[]; openings: PortOpening[]; internal: boolean;

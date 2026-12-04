@@ -1392,8 +1392,10 @@ async fn a_malformed_frozen_parent_rolls_back_every_copied_row() -> Proof {
         cut::copy(&mut unit, &held, target, segment, None).await
     };
     match result {
-        Err(crate::error::EngineError::Db(orch_db::DbError::Data { code })) => {
-            assert_eq!(code, "22P02");
+        Err(crate::error::EngineError::Db(orch_db::DbError::Other(sqlx::Error::Database(
+            error,
+        )))) => {
+            assert_eq!(error.code().as_deref(), Some("22P02"));
         }
         other => {
             return Err(format!("malformed parent metadata was not rejected: {other:?}").into());

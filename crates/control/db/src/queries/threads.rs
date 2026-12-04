@@ -67,7 +67,7 @@ pub mod turn_state {
 // ---------------------------------------------------------------- the thread
 
 /// The columns of a thread and of its node that the engine reads.
-pub(super) const THREAD_COLUMNS: &str = "t.node_id, t.topic_id, t.environment_id, t.workspace_dir, t.state, t.blocked_reason,
+const THREAD_SELECT: &str = "SELECT t.node_id, t.topic_id, t.environment_id, t.workspace_dir, t.state, t.blocked_reason,
         t.source, t.links, t.work_observed,
         t.blocked_detail, t.starting_step, t.starting_step_at, t.starting_command, t.starting_behind, t.agent_id, t.provider_id, t.arrangement, t.executor, t.tool_set,
         t.current_segment_id, t.current_turn_id, t.active_continuation_id, t.execution_revision, t.next_seq, t.seq_state, t.activity_seq,
@@ -75,9 +75,8 @@ pub(super) const THREAD_COLUMNS: &str = "t.node_id, t.topic_id, t.environment_id
           (SELECT notice,position FROM thread_pending_notices WHERE thread_id=t.node_id ORDER BY position LIMIT 64) head),'[]'::jsonb) AS pending_notices,
         t.usage, t.last_activity_at, t.side_of, t.side_from_turn,
         t.queue_held, t.queue_held_by, t.queue_held_at, t.queue_revision, t.side_reading,
-        n.name, n.owner_id, n.org_id, n.parent_id, n.archived_at, n.deleted_at";
-
-pub(super) const THREAD_FROM: &str = "FROM threads t JOIN nodes n ON n.id = t.node_id";
+        n.name, n.owner_id, n.org_id, n.parent_id, n.archived_at, n.deleted_at
+   FROM threads t JOIN nodes n ON n.id = t.node_id";
 
 /// A thread with the facts of its node that the engine needs.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -176,42 +175,18 @@ impl ThreadRow {
     }
 }
 
-/// Whether this read-only opening already found no call recovery of any purpose on the node.
-pub fn no_call_recovery(conn: &Conn, node: Id) -> bool {
-    super::read_facts::with_opening(conn, |facts| facts.no_call_recovery == Some(node))
-        == Some(true)
-}
-
 /// The thread whose node is `id`.
 pub async fn thread(conn: &mut Conn, id: Id) -> Result<Option<ThreadRow>, DbError> {
-    if let Some(row) = super::read_facts::with_opening(conn, |facts| {
-        facts
-            .thread
-            .as_ref()
-            .filter(|row| row.node_id == id)
-            .cloned()
-    })
-    .flatten()
-    {
-        return Ok(Some(row));
-    }
-    let sql = format!("SELECT {THREAD_COLUMNS} {THREAD_FROM} WHERE t.node_id = $1");
-    let row: Option<ThreadRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+    let sql = format!("{THREAD_SELECT} WHERE t.node_id = $1");
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(id)
-        .fetch_optional(&mut *conn)
-        .await?;
-    let _ = super::read_facts::with_opening(conn, |facts| facts.thread.clone_from(&row));
-    Ok(row)
+        .fetch_optional(conn)
+        .await?)
 }
 
 /// The threads whose nodes are `ids`, in one statement: what a plan about many threads reads instead of a query for each.
 pub async fn threads_among(conn: &mut Conn, ids: &[Id]) -> Result<Vec<ThreadRow>, DbError> {
-    if let [id] = ids
-        && super::read_facts::with_opening(conn, |_| ()).is_some()
-    {
-        return Ok(thread(conn, *id).await?.into_iter().collect());
-    }
-    let sql = format!("SELECT {THREAD_COLUMNS} {THREAD_FROM} WHERE t.node_id = ANY($1)");
+    let sql = format!("{THREAD_SELECT} WHERE t.node_id = ANY($1)");
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(ids)
         .fetch_all(conn)
@@ -222,7 +197,7 @@ pub async fn threads_among(conn: &mut Conn, ids: &[Id]) -> Result<Vec<ThreadRow>
 /// ends: whoever changes a thread's rows takes this first, and so the changes
 /// of a thread are made one after the other.
 pub async fn lock(conn: &mut Conn, id: Id) -> Result<Option<ThreadRow>, DbError> {
-    let sql = format!("SELECT {THREAD_COLUMNS} {THREAD_FROM} WHERE t.node_id = $1 FOR UPDATE OF t");
+    let sql = format!("{THREAD_SELECT} WHERE t.node_id = $1 FOR UPDATE OF t");
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(id)
         .fetch_optional(conn)
@@ -580,8 +555,7 @@ pub async fn threads_in_state(
 pub async fn threads_with_waiting_inputs(conn: &mut Conn, limit: i64) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
         "SELECT t.node_id FROM threads t JOIN nodes n ON n.id = t.node_id
-          WHERE (t.state='idle' OR (t.state='blocked' AND t.blocked_reason IS DISTINCT FROM 'quota_exceeded'))
-            AND n.deleted_at IS NULL
+          WHERE t.state IN ('idle', 'blocked') AND n.deleted_at IS NULL
             AND EXISTS (SELECT 1 FROM thread_inputs i WHERE i.thread_id = t.node_id AND i.state = 'pending')
           ORDER BY t.node_id LIMIT $1",
     )
@@ -741,7 +715,7 @@ pub async fn offline_threads_with_a_turn(conn: &mut Conn) -> Result<Vec<Id>, DbE
 
 pub(crate) const SEGMENT_SELECT: &str = "SELECT id, thread_id, continuation_id, ordinal, agent_id, provider_id, environment_id, machine_id, env_generation,
         arrangement, executor, tool_set, credential_path, native_session_ref, started_by, started_at, ended_at,
-        end_reason, import_fidelity, import_report, session_skills, session_outcome, sandbox_resolution, seq_updated,
+        end_reason, import_fidelity, import_report, session_outcome, sandbox_resolution, seq_updated,
         CASE WHEN native_session_ref IS NULL THEN NULL ELSE jsonb_build_object(
             'state',CASE WHEN agent_history_removed_at IS NOT NULL THEN 'removed' WHEN agent_history_measured_at IS NOT NULL THEN 'retained' ELSE 'unreported' END,
             'idle_eligible_at',COALESCE(agent_history_policy->'eligible_at','{\"state\":\"unreported\"}'::jsonb),
@@ -753,8 +727,6 @@ pub(crate) const SEGMENT_SELECT: &str = "SELECT id, thread_id, continuation_id, 
 /// One segment with required execution bindings, or optional historical bindings.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct SegmentRow<Binding = Id> {
-    /// Small actual-session projection, never its skill manifests.
-    pub session_skills: Option<Json>,
     /// Last confirmed outcome, never a persisted claim of current native liveness.
     #[sqlx(default)]
     pub session_outcome: Option<Json>,
@@ -865,7 +837,7 @@ pub async fn insert_segment_in(
                        $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,COALESCE($15,(SELECT active_continuation_id FROM threads WHERE node_id=$2)))
                RETURNING id, thread_id, continuation_id, ordinal, agent_id, provider_id, environment_id, machine_id, env_generation,
                     arrangement, executor, tool_set, credential_path, native_session_ref, started_by, started_at,
-                    ended_at, end_reason, import_fidelity, import_report, session_skills, seq_updated, NULL::jsonb AS native_history";
+                    ended_at, end_reason, import_fidelity, import_report, seq_updated, NULL::jsonb AS native_history";
     Ok(sqlx::query_as(sql)
         .bind(new.id)
         .bind(new.thread_id)
@@ -1458,8 +1430,6 @@ pub struct ThreadActivity {
     pub pending_approvals: i64,
     /// This reader's native continuation position; zero before a read, absent without a reader.
     pub last_read_seq: Option<Seq>,
-    /// The latest completed main answer's text when it could contain a request link.
-    pub answer_link_text: Option<String>,
     /// The same independent accepted-Stop observation as the single-thread reader.
     pub stopping: Option<StoppingRow>,
 }
@@ -1467,23 +1437,12 @@ pub struct ThreadActivity {
 #[derive(sqlx::FromRow)]
 struct ThreadActivityCounts {
     thread_id: Id,
-    active_continuation_id: Id,
     pending_inputs: i64,
     held_inputs: i64,
     pending_approvals: i64,
     last_read_seq: Option<Seq>,
-    answer_link_text: Option<String>,
     stopping: Option<sqlx::types::Json<StoppingRow>>,
 }
-
-pub(super) const ACTIVITY_ANSWER_JOIN: &str = "LEFT JOIN LATERAL (
-             SELECT CASE WHEN jsonb_typeof(i.payload->'text')='string' THEN i.payload->>'text'
-                         WHEN jsonb_typeof(i.payload->'data'->'text')='string' THEN i.payload->'data'->>'text'
-                    END AS words
-               FROM items i WHERE i.thread_id=th.node_id AND i.kind='agent_message'
-                 AND i.status='completed' AND i.stream='main'
-               ORDER BY i.seq_created DESC,i.id DESC LIMIT 1
-           ) answer ON true";
 
 /// Native activity for a page, without loading inputs or replaying completed history.
 pub async fn activity_many(
@@ -1494,50 +1453,32 @@ pub async fn activity_many(
     if threads.is_empty() {
         return Ok(std::collections::BTreeMap::new());
     }
-    if let [id] = threads
-        && let Some(row) = super::read_facts::with_opening(conn, |facts| {
-            let (reader, row) = facts.activity.as_ref()?;
-            (*reader == viewer && row.thread_id == *id).then(|| row.clone())
-        })
-        .flatten()
-    {
-        return Ok(std::collections::BTreeMap::from([(*id, row)]));
-    }
     let sql = format!("WITH selected AS MATERIALIZED (
             SELECT t.node_id,t.active_continuation_id,t.current_turn_id FROM threads t
             JOIN thread_continuations c ON c.thread_id=t.node_id AND c.id=t.active_continuation_id
             WHERE t.node_id=ANY($1)
          ), stopping AS MATERIALIZED ({STOPPING_SELECT} WHERE s.thread_id=ANY($1))
-         SELECT th.node_id AS thread_id,th.active_continuation_id,q.pending_inputs,q.held_inputs,a.pending_approvals,
+         SELECT t.node_id AS thread_id,q.pending_inputs,q.held_inputs,a.pending_approvals,
                 CASE WHEN $2::uuid IS NULL THEN NULL ELSE COALESCE(r.last_read_seq,0) END AS last_read_seq,
-                CASE WHEN st.thread_id IS NULL THEN NULL ELSE to_jsonb(st) END AS stopping,
-                CASE WHEN strpos(answer.words,'http') > 0 THEN answer.words END AS answer_link_text
-           FROM selected th
-           {ACTIVITY_ANSWER_JOIN}
+                CASE WHEN st.thread_id IS NULL THEN NULL ELSE to_jsonb(st) END AS stopping
+           FROM selected t
            CROSS JOIN LATERAL (
              SELECT count(*) AS pending_inputs,count(*) FILTER (WHERE queue_held) AS held_inputs
-               FROM thread_inputs i WHERE i.thread_id=th.node_id
-                 AND i.continuation_id=th.active_continuation_id AND i.state='pending'
+               FROM thread_inputs i WHERE i.thread_id=t.node_id
+                 AND i.continuation_id=t.active_continuation_id AND i.state='pending'
            ) q
            CROSS JOIN LATERAL (
              SELECT count(*) AS pending_approvals FROM approvals a
-              WHERE a.thread_id=th.node_id AND a.kind='harness' AND a.state='pending'
+              WHERE a.thread_id=t.node_id AND a.kind='harness' AND a.state='pending'
            ) a
-           LEFT JOIN thread_reads r ON r.thread_id=th.node_id
-             AND r.continuation_id=th.active_continuation_id AND r.user_id=$2::uuid
-           LEFT JOIN stopping st ON st.thread_id=th.node_id");
+           LEFT JOIN thread_reads r ON r.thread_id=t.node_id
+             AND r.continuation_id=t.active_continuation_id AND r.user_id=$2::uuid
+           LEFT JOIN stopping st ON st.thread_id=t.node_id");
     let rows: Vec<ThreadActivityCounts> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(threads)
         .bind(viewer)
-        .fetch_all(&mut *conn)
+        .fetch_all(conn)
         .await?;
-    if let ([row], Some(user)) = (rows.as_slice(), viewer)
-        && let Some(seq) = row.last_read_seq
-    {
-        let _ = super::read_facts::with_opening(conn, |facts| {
-            facts.active_read = Some(((user, row.thread_id, row.active_continuation_id), seq));
-        });
-    }
     Ok(rows
         .into_iter()
         .map(|row| {
@@ -1549,7 +1490,6 @@ pub async fn activity_many(
                     held_inputs: row.held_inputs,
                     pending_approvals: row.pending_approvals,
                     last_read_seq: row.last_read_seq,
-                    answer_link_text: row.answer_link_text,
                     stopping: row.stopping.map(|value| value.0),
                 },
             )
@@ -1696,11 +1636,9 @@ pub async fn return_input_to_front(
     let done = sqlx::query(
         "UPDATE thread_inputs i
             SET state = 'pending', state_detail = NULL, turn_id = NULL, seq_updated = $3,
-                queue_held = i.queue_held OR c.queue_held,
                 position = (SELECT COALESCE(MIN(p.position), 1) - 1 FROM thread_inputs p
                              WHERE p.thread_id = i.thread_id AND p.state = 'pending')
-           FROM thread_continuations c
-          WHERE i.id = $1 AND i.state = ANY($2) AND c.id=i.continuation_id",
+          WHERE i.id = $1 AND i.state = ANY($2)",
     )
     .bind(id)
     .bind(from)
@@ -1714,10 +1652,7 @@ pub async fn return_input_to_front(
 }
 
 /// Returns an input to the queue where it stood (a turn that could not
-/// start), clearing its turn. An input whose own start was interrupted, and a
-/// steer returned from another input's turn, keep the Stop's hold that stands:
-/// what a person stopped starts again only when somebody resumes it, never by
-/// the system taking it up again. The answer says whether this call did.
+/// start), clearing its turn. The answer says whether this call did.
 pub async fn return_input_in_place(
     conn: &mut Conn,
     id: Id,
@@ -1726,12 +1661,8 @@ pub async fn return_input_in_place(
 ) -> Result<bool, DbError> {
     let from: Vec<String> = from.iter().map(|state| (*state).to_owned()).collect();
     let done = sqlx::query(
-        "UPDATE thread_inputs i SET state = 'pending', state_detail = NULL, turn_id = NULL, seq_updated = $3,
-                queue_held = i.queue_held OR (c.queue_held AND EXISTS (
-                    SELECT 1 FROM turns t WHERE t.id=i.turn_id AND (
-                        (t.input_id=i.id AND t.interrupted_by IS NOT NULL)
-                        OR (t.input_id<>i.id AND i.delivery='steer'))))
-           FROM thread_continuations c WHERE i.id = $1 AND i.state = ANY($2) AND c.id=i.continuation_id",
+        "UPDATE thread_inputs SET state = 'pending', state_detail = NULL, turn_id = NULL, seq_updated = $3
+          WHERE id = $1 AND state = ANY($2)",
     )
     .bind(id)
     .bind(from)
@@ -1742,22 +1673,6 @@ pub async fn return_input_in_place(
         touch_input_queue(conn, id, seq).await?;
     }
     Ok(done.rows_affected() == 1)
-}
-
-/// Returns a selected preparation to the Stop hold that prevents its recording.
-pub async fn hold_returned_preparation(conn: &mut Conn, id: Id, seq: Seq) -> Result<(), DbError> {
-    let changed = sqlx::query(
-        "UPDATE thread_inputs SET queue_held=true,state_detail=NULL,seq_updated=$2
-        WHERE id=$1 AND state='pending' AND state_detail='files'",
-    )
-    .bind(id)
-    .bind(seq)
-    .execute(&mut *conn)
-    .await?;
-    if changed.rows_affected() == 1 {
-        touch_input_queue(conn, id, seq).await?;
-    }
-    Ok(())
 }
 
 /// Marks a waiting input as held for `detail`, or frees it (none). The
@@ -2470,6 +2385,8 @@ pub struct StopTarget {
     pub active_continuation_id: Id,
     /// An active turn, when already made.
     pub current_turn_id: Option<Id>,
+    /// Its native state.
+    pub turn_state: Option<String>,
     /// The preparing input, or the input of the active turn.
     pub input_id: Option<Id>,
 }
@@ -2477,7 +2394,7 @@ pub struct StopTarget {
 /// Observe the thread and its preparing input in one statement, without waiting for its writer.
 pub async fn stop_target(conn: &mut Conn, thread: Id) -> Result<Option<StopTarget>, DbError> {
     Ok(sqlx::query_as("SELECT t.state,t.active_continuation_id,active.id AS current_turn_id,
-            COALESCE(active.input_id,preparing.id) AS input_id
+            active.state AS turn_state,COALESCE(active.input_id,preparing.id) AS input_id
         FROM threads t
         LEFT JOIN turns active ON active.id=t.current_turn_id AND active.state IN ('starting','running')
         LEFT JOIN LATERAL (SELECT i.id FROM thread_inputs i WHERE i.thread_id=t.node_id
@@ -2664,7 +2581,7 @@ pub struct StoppingRow {
     pub state_seq: i64,
 }
 
-pub(super) const STOPPING_SELECT: &str = "SELECT s.thread_id,s.version,COALESCE(waiting.since,s.requested_at) AS requested_at,
+const STOPPING_SELECT: &str = "SELECT s.thread_id,s.version,COALESCE(waiting.since,s.requested_at) AS requested_at,
             waiting.since IS NOT NULL AS pending,t.next_seq-1 AS thread_seq,t.seq_state AS state_seq
         FROM thread_stop_states s JOIN threads t ON t.node_id=s.thread_id
         CROSS JOIN LATERAL (SELECT MIN(at) AS since FROM (
@@ -3820,22 +3737,21 @@ pub async fn count_changed_since(conn: &mut Conn, thread: Id, since: Seq) -> Res
 // ---------------------------------------------------------------- people
 
 /// A person as the timeline names them.
-pub use super::identity::UserBrief as PersonRow;
-
-/// The live main page for each acting side, verified against the node hierarchy.
-pub async fn acting_side_parents(conn: &mut Conn, sides: &[Id]) -> Result<Vec<(Id, Id)>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT t.node_id,t.side_of FROM threads t
-         JOIN nodes child ON child.id=t.node_id AND child.parent_id=t.side_of
-         JOIN nodes parent ON parent.id=t.side_of AND parent.kind='thread'
-         WHERE t.node_id=ANY($1) AND t.side_reading='acting'
-           AND parent.deleted_at IS NULL AND child.deleted_at IS NULL",
-    )
-    .bind(sides)
-    .fetch_all(conn)
-    .await?)
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct PersonRow {
+    /// The user.
+    pub id: Id,
+    /// `human` or `service`.
+    pub kind: String,
+    /// The name they sign in with.
+    pub username: String,
+    /// The name shown beside what they did.
+    pub display_name: String,
+    /// The colour of their avatar.
+    pub avatar_color: i16,
 }
 
+/// The people `ids`, each once; someone who does not exist is not among them.
 /// Which of the given nodes are side threads (threads with a parent they were opened beside).
 pub async fn side_threads_among(conn: &mut Conn, ids: &[Id]) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
@@ -3846,9 +3762,13 @@ pub async fn side_threads_among(conn: &mut Conn, ids: &[Id]) -> Result<Vec<Id>, 
     .await?)
 }
 
-/// The people named by these IDs, each once. Missing people are omitted.
 pub async fn people(conn: &mut Conn, ids: &[Id]) -> Result<Vec<PersonRow>, DbError> {
-    super::identity::users_brief(conn, ids).await
+    Ok(sqlx::query_as(
+        "SELECT id, kind, username, display_name, avatar_color FROM users WHERE id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(conn)
+    .await?)
 }
 
 // ---------------------------------------------------------------- reads and drafts
@@ -4369,21 +4289,6 @@ pub async fn offline_threads_on_online_machines(
 
 // ---------------------------------------------------------------- what the routes of threads read
 
-fn opening_detail<T>(
-    conn: &Conn,
-    thread: Id,
-    select: impl FnOnce(&super::thread_continuations::OpeningDetails) -> T,
-) -> Option<T> {
-    super::read_facts::with_opening(conn, |facts| {
-        facts
-            .details
-            .as_ref()
-            .filter(|row| row.node_id == thread)
-            .map(select)
-    })
-    .flatten()
-}
-
 /// How many threads other than `except` work in `directory` of `environment`:
 /// the threads that share its instruction file and what an agent noted there.
 pub async fn threads_in_directory(
@@ -4392,14 +4297,6 @@ pub async fn threads_in_directory(
     directory: &str,
     except: Id,
 ) -> Result<i64, DbError> {
-    if let Some(count) = opening_detail(conn, except, |row| {
-        (row.environment_id == Some(environment) && row.workspace_dir == directory)
-            .then_some(row.directory_threads)
-    })
-    .flatten()
-    {
-        return Ok(count);
-    }
     Ok(sqlx::query_scalar(
         "SELECT count(*) FROM threads t JOIN nodes n ON n.id = t.node_id
           WHERE t.environment_id = $1 AND t.workspace_dir = $2 AND t.node_id <> $3
@@ -4461,28 +4358,9 @@ pub async fn open_side_threads_many(
     if threads.is_empty() {
         return Ok(Vec::new());
     }
-    if let [parent] = threads
-        && let Some(count) = opening_detail(conn, *parent, |row| row.open_sides)
-    {
-        return Ok(if count > 0 {
-            vec![(*parent, count)]
-        } else {
-            Vec::new()
-        });
-    }
     Ok(sqlx::query_as("SELECT t.side_of,count(*) FROM threads t JOIN nodes n ON n.id=t.node_id
         WHERE t.side_of=ANY($1) AND n.deleted_at IS NULL AND n.archived_at IS NULL GROUP BY t.side_of")
         .bind(threads).fetch_all(conn).await?)
-}
-
-/// The offer recorded for this thread's active continuation and current segment.
-pub async fn accepted_tool_offer(conn: &mut Conn, thread: Id) -> Result<Option<Json>, DbError> {
-    if let Some(offer) = opening_detail(conn, thread, |row| row.accepted_tools.clone()) {
-        return Ok(offer);
-    }
-    Ok(sqlx::query_scalar("SELECT s.orch_tools_offer FROM threads t JOIN segments s ON s.id=t.current_segment_id
-         AND s.thread_id=t.node_id AND s.continuation_id=t.active_continuation_id WHERE t.node_id=$1")
-        .bind(thread).fetch_optional(conn).await?.flatten())
 }
 
 /// Pins an item (`pinned` names who and when) or takes its pin off (`None`),
@@ -5439,9 +5317,9 @@ pub mod forking {
         parent: Id,
         author: Id,
         client_id: &str,
-    ) -> Result<Option<(Id, bool)>, DbError> {
-        Ok(sqlx::query_as(
-            "SELECT t.node_id,t.side_reading IS NOT DISTINCT FROM 'acting' FROM threads t
+    ) -> Result<Option<Id>, DbError> {
+        Ok(sqlx::query_scalar(
+            "SELECT t.node_id FROM threads t
                JOIN nodes n ON n.id = t.node_id
                JOIN thread_inputs i ON i.thread_id = t.node_id
               WHERE t.side_of = $1 AND n.deleted_at IS NULL AND i.author_id = $2 AND i.client_id = $3

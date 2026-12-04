@@ -786,7 +786,7 @@ pub(crate) async fn run_turn(
     cancel: CancellationToken,
 ) {
     let emitter = Emitter::new(
-        shared.sink.for_opening(live.spec.opening_id),
+        shared.sink.clone(),
         Arc::clone(&live),
         Arc::clone(&shared.clock),
         turn.turn_id,
@@ -1892,7 +1892,6 @@ impl Runner {
                         style: OptionStyle::Allow,
                         scope: Some(OptionScope::Once),
                         rule: None,
-                        note: false,
                     },
                     ApprovalOption {
                         id: "session".to_owned(),
@@ -1900,7 +1899,6 @@ impl Runner {
                         style: OptionStyle::Allow,
                         scope: Some(OptionScope::Session),
                         rule: None,
-                        note: false,
                     },
                     ApprovalOption {
                         id: "deny".to_owned(),
@@ -1908,7 +1906,6 @@ impl Runner {
                         style: OptionStyle::Deny,
                         scope: None,
                         rule: None,
-                        note: false,
                     },
                 ],
                 detail: HarnessRequestDetail::Command {
@@ -2271,7 +2268,6 @@ pub(crate) async fn report_crash(sink: &EventSink, harness_version: &str) {
     let _ = sink
         .emit(AdapterEvent::Status(
             orch_agent_contract::facts::HarnessStatus {
-                home: None,
                 status: HarnessState::Error,
                 detail: Some("the fake harness crashed".to_owned()),
                 harness_version: Some(harness_version.to_owned()),
