@@ -15,7 +15,7 @@ import { orderOf, type OrderBy, type TreeOrder } from '@/features/navigation/tre
 import { ValueControl, type ValueControlProps } from '@/features/settings/ValueControl';
 import type { TreeNode } from '@/generated/api-types';
 import { choiceCopy } from '@/i18n/choices';
-import { useOrgTreeFeed } from '@/realtime/live';
+import { useOrgTreeFeed, useTreeBelow } from '@/realtime/live';
 import { useOrgTree, useTreeNode } from '@/realtime/stores/tree';
 import { Button } from '@/ui/Button';
 import { Combobox } from '@/ui/Combobox';
@@ -48,6 +48,8 @@ export function NavigationOrderChoice(props: ValueControlProps & { target: Setti
   const root = own.data?.org_id ?? null;
   useOrgTreeFeed(root);
   const tree = useOrgTree(root);
+  // The places that can be arranged are every place with places in it, whether or not the left bar has its branch open.
+  useTreeBelow(order.by === 'custom' ? root : null, root);
   const [raw, setRaw] = useState(false);
   const [typed, setTyped] = useState('');
   const custom: Custom = order.custom ?? {};
