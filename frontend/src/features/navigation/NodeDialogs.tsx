@@ -12,7 +12,7 @@ export type NodeDialog =
   | { type: 'new-project'; parent: PlaceRef }
   | { type: 'new-folder'; parent: PlaceRef }
   | { type: 'new-topic'; parent: PlaceRef }
-  | { type: 'new-thread'; parent: PlaceRef }
+  | { type: 'new-thread'; parent: PlaceRef; /** An environment the dialog opens with chosen. */ environment?: string; /** The agent profile and the provider the dialog opens with chosen. */ agent?: string; provider?: string }
   | { type: 'new-document'; parent: PlaceRef }
   | { type: 'rename'; node: PlaceRef }
   | { type: 'archive'; node: PlaceRef }
