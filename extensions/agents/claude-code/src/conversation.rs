@@ -2538,6 +2538,30 @@ impl Conversation {
             let _ = self.write(&control_success(&ask.control_id, answer)).await;
             return;
         }
+        // The harness's own `acceptEdits` allows its edit tools inside its working directory; a mode means the
+        // same when Orch's executor tools carry the work, so their file changes inside the thread's
+        // directory are allowed here the same way a bypass is.
+        if self.turn.is_some()
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.approval_mode == ApprovalMode::OnRequest && !live.plan)
+        {
+            let program = crate::sessions::through_executor(&self.params.spec).then(|| {
+                crate::sessions::working_directory(&self.params.setup, &self.params.spec)
+                    .display()
+                    .to_string()
+            });
+            if ask.is_edit_by_executor_inside(
+                &self.params.spec.settings.directory,
+                program.as_deref(),
+            ) {
+                let _ = self
+                    .write(&control_success(&ask.control_id, ask.allow()))
+                    .await;
+                return;
+            }
+        }
         let ctx = ToolContext {
             outputs: None,
             output_capture_bytes: self.params.spec.settings.output_capture_bytes,

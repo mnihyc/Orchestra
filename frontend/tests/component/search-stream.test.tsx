@@ -538,3 +538,27 @@ it('preserves a document filter in the one request shared by both sources',async
   expect(calls.requests[0]?.filters).toMatchObject({document_id});
   expect(calls.requests).toHaveLength(1);
 });
+it('starts the stream of the remaining search when a place is cleared, even though that search was read a moment ago', async () => {
+  function Scoped() {
+    const [params, setParams] = useState<SearchParams>({q: 'release', org: 'all', sort: 'relevance'});
+    return <>
+      <button onClick={() => setParams({...params, scope: 'place'})}>pick place</button>
+      <button onClick={() => setParams({...params, scope: undefined})}>clear place</button>
+      <SearchPage params={params} onParams={setParams} />
+    </>;
+  }
+  show(<Scoped />);
+  await waitFor(() => expect(calls.requests).toHaveLength(1));
+  await send({type: 'options', page_size: 2, reorder_window_secs: OPEN_WINDOW_SECS, meaning_pause_ms: 800}, hit('words'), order('words'), source('words'), source('meaning'), {type: 'cursor', cursor: null});
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', {name: 'pick place'}));
+  await waitFor(() => expect(calls.requests).toHaveLength(2));
+  expect(calls.requests[1]?.filters.scope).toBe('place');
+  await send({type: 'options', page_size: 2, reorder_window_secs: OPEN_WINDOW_SECS, meaning_pause_ms: 800}, source('words'), source('meaning'), {type: 'cursor', cursor: null});
+  await user.click(screen.getByRole('button', {name: 'clear place'}));
+  // The search without the place is read again: a request for what is shown is in flight, so "Searching" is true.
+  await waitFor(() => expect(calls.requests).toHaveLength(3));
+  expect(calls.requests[2]?.filters.scope).toBeUndefined();
+  await send({type: 'options', page_size: 2, reorder_window_secs: OPEN_WINDOW_SECS, meaning_pause_ms: 800}, hit('words'), order('words'), source('words'), source('meaning'), {type: 'cursor', cursor: null});
+  expect(rows()).toEqual(['words']);
+});

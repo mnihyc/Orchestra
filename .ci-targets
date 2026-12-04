@@ -1,0 +1,1 @@
+test -p orch-adapter-claude-code -p orch-adapter-codex -p orch-worker-core -p orchctl -p orch-adapter-fake
