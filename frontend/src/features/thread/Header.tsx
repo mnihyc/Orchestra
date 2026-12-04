@@ -40,7 +40,7 @@ import { sideAvailable, sideRefusal } from '@/features/side-threads/availability
 import { threadCapabilities } from '@/features/thread/cached';
 import { SideThreadList } from '@/features/side-threads/SideChips';
 import { AgentsFace, AgentsPanel } from '@/features/thread/AgentsPanel';
-import { useAgentCatalog } from '@/features/thread/agents';
+import { activeAgents, agentsLabel, useAgentCatalog } from '@/features/thread/agents';
 import { MessageNavigation, type MessageNav } from '@/features/thread/messageMoves';
 import { MessageArrows, MessagesPanel } from '@/features/thread/MessageParts';
 import { openAccess } from '@/features/access/AccessDialog';
@@ -67,7 +67,7 @@ import { DetailControl, detailChoices } from '@/features/thread/DetailControl';
 import { isAgentHistoryRemoving, waitingWords } from '@/features/timeline/waiting';
 import { holds } from '@/lib/permissions';
 import { useRunningClock } from '@/lib/time';
-import { turnActiveMs, turnWaiting } from '@/features/timeline/turnTime';
+import { turnClockMs, turnWaiting } from '@/features/timeline/turnTime';
 import { approvalAtItem } from '@/features/approvals/current';
 import { runningTurn, threadReadOnly, threadRowFrame, threadWriter, useThreadPart } from '@/realtime/stores/thread';
 import { ActionIcon, actionName } from '@/ui/actions';
@@ -179,10 +179,13 @@ export function useThreadState(thread: Thread) {
   const stopping = useStopRequest(thread.id).pending || stoppingSince(thread, turn, acceptedStop) !== null;
   const now = useRunningClock(turn !== null && thread.state === 'running' && !turnWaiting(turn));
   const words = waitingWords(thread, t);
-  const state = threadDisplayState(thread.display);
-  const displayLabel = useThreadStateLabel(thread.display);
+  // The server says "finished" for a thread whose last turn nobody has read yet; in its own head a thread that ended its turn and waits for a message is idle.
+  const shown = threadDisplayState(thread.display);
+  const state = shown === 'finished' ? 'idle' : shown;
+  const reading = useThreadStateLabel(thread.display, thread.blocked?.sandbox !== null && thread.blocked?.sandbox !== undefined);
+  const displayLabel = shown === 'finished' ? t('state.idle') : reading;
   const label = stopping ? t('thread.stopping.line') : isAgentHistoryRemoving(thread) && !thread.archived ? t('agentHistory.removing') : state === 'running' && thread.state === 'running' && turn !== null && turn.started_at !== null
-    ? t('thread.header.elapsed', { state: t('state.running'), time: clock(turnActiveMs(turn, now) ?? 0) })
+    ? t('thread.header.elapsed', { state: t('state.running'), time: clock(turnClockMs(turn, now) ?? 0) })
     : displayLabel ?? t('everything.unknown');
   return { state, label, words, stopping };
 }
@@ -203,6 +206,7 @@ export function StateFact({ thread, compact = false }: { thread: Thread; compact
   if (compact) {
     const short = stopping ? t('thread.stopping.line') : isAgentHistoryRemoving(thread) && !thread.archived ? label
       : state === 'blocked' && thread.display.blocked_reason === 'unbound' ? t('thread.header.needsSetup')
+      : state === 'blocked' ? label
       : state === 'waiting_approval' ? (thread.display.waiting_inputs > 0 ? t('day100.views.needsAttention') : t(canAnswer ? 'composer.row.waitingForYou' : answerUnknown ? 'thread.header.waitingOnApproval' : 'thread.header.waitingForAnswer')) : t(`state.${state}`);
     return <Tooltip content={label}><span role="img" aria-label={label} data-state={state} className="inline-flex shrink-0"><StateChip state={state} label={short} /></span></Tooltip>;
   }
@@ -357,6 +361,7 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
   const goal = thread.goal ?? null;
   const agentList = useAgentCatalog(thread.id, wake?.tasks, secondaryReads || agentsOpen);
   const agents = agentList.entries;
+  const mainRunning = useThreadPart(thread.id, (view) => runningTurn(view) !== null);
   const hasAgents = agentList.count === null || agentList.count > 0 || agents.length > 0;
   const mayEnd = mayDrive && !readOnly && !background.closed;
   const goalEditable = goal !== null && (isLive(goal) || goal.status === 'stopped');
@@ -406,7 +411,7 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
       { id: 'messages', label: t('thread.messages.title'), onSelect: () => setMessagesOpen(true) },
     ];
     // The agents, when they had to leave the row, come first in the menu with their count, as they stood in the row.
-    const agentsEntry: MenuEntry[] = hasAgents && agentsFolded ? [{ id: 'agents', label: agentList.count === null ? t('thread.agents.title') : t('thread.agents.count', { count: agentList.count }),
+    const agentsEntry: MenuEntry[] = hasAgents && agentsFolded ? [{ id: 'agents', label: agentsLabel(t, activeAgents(agents, mainRunning)),
       icon: <Bot aria-hidden />, onSelect: () => setAgentsOpen(true) }] : [];
     return [
       ...agentsEntry,
@@ -482,7 +487,7 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
         messagesOpen={messagesOpen} setMessagesOpen={setMessagesOpen} />}
       {hasAgents && <span data-fold="agents" hidden={folded.has('agents')} className="inline-flex shrink-0 items-center">
         <Popover label={t('thread.agents.title')} open={agentsOpen && !folded.has('agents')} onOpenChange={setAgentsOpen}
-          trigger={<Button size="sm" variant="ghost" aria-label={agentList.count === null ? t('thread.agents.title') : t('thread.agents.count', { count: agentList.count })}><AgentsFace entries={agents} count={agentList.count} /></Button>}>
+          trigger={<Button size="sm" variant="ghost" aria-label={agentsLabel(t, activeAgents(agents, mainRunning))}><AgentsFace entries={agents} mainRunning={mainRunning} /></Button>}>
           <AgentsPanel entries={agents} history={agentList.history} current={agent === null ? null : agent.id} onEnd={mayEnd ? endTask : null}
             onMain={() => { setAgentsOpen(false); onAgent?.(null); }} onOpen={(step) => { setAgentsOpen(false); onAgent?.(step); }} />
         </Popover>
