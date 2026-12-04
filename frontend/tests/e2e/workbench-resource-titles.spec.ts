@@ -24,7 +24,8 @@ for (const locale of ['en', 'zh-CN'] as const) test(`resource tabs retain names,
   page.on('pageerror', (error) => faults.push(error.message));
   page.on('request', (request) => {
     const url = new URL(request.url());
-    if (request.method() === 'GET' && url.pathname === '/api/v1/everything' && url.searchParams.get('resource_details') === 'true') reads.push(url.searchParams.get('kinds') ?? '');
+    // A list reads its rows as its table draws them (`resource_rows`), not each resource's whole page.
+    if (request.method() === 'GET' && url.pathname === '/api/v1/everything' && url.searchParams.get('resource_rows') === 'true') reads.push(url.searchParams.get('kinds') ?? '');
   });
   for (const [kind, nativeKind, english, chinese] of resources) {
     const title = locale === 'en' ? english : chinese;
@@ -40,6 +41,9 @@ for (const locale of ['en', 'zh-CN'] as const) test(`resource tabs retain names,
     for (const [name, id] of saved) await expect(main.getByRole('tab', { name, exact: true })).toHaveAttribute('id', id);
   }
   reads.length = 0;
+  // A returning document asks for the reads this device remembers inside its opening request (not counted as the page's
+  // own reads); forgetting them as the document starts leaves the list's read to the page, where it is counted.
+  await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* no storage: nothing remembered */ } });
   await page.reload();
   await expect(main.getByRole('heading', { name: locale === 'en' ? 'Mounts' : '挂载', exact: true })).toBeVisible();
   await expect.poll(() => reads).toEqual(['mount']);

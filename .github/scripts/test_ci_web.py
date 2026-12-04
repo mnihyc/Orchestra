@@ -74,5 +74,31 @@ class WebTests(unittest.TestCase):
         rows[0]["project"]="new"
         with self.assertRaises(ValueError):ci_web.partition(rows)
 
+    def test_a_file_measured_slower_than_its_cases_say_is_planned_by_its_measured_time(self):
+        rows = self.inventory() + [row("tests/e2e/slow.spec.ts", str(i)) for i in range(10)]
+        half = ci_web.PAYLOAD // 2
+        groups = ci_web.partition(rows, {"tests/e2e/slow.spec.ts": 2 * ci_web.PAYLOAD, "tests/e2e/native.spec.ts": ci_web.PAYLOAD})
+        assigned = [r for g in groups for u in g["units"] for r in u["cases"]]
+        self.assertEqual(Counter(map(ci_web.identity, rows)), Counter(map(ci_web.identity, assigned)))
+        slow = [u for g in groups for u in g["units"] if any(r["file"] == "tests/e2e/slow.spec.ts" for r in u["cases"])]
+        # Two runs of its cases, each one group's worth and in declaration order, named case by case.
+        self.assertEqual(len(slow), 2)
+        runs = sorted(([int(r["titles"][-1]) for r in u["cases"]] for u in slow), key=lambda run: run[0])
+        self.assertTrue(all(run == list(range(run[0], run[0] + len(run))) for run in runs))
+        self.assertEqual([i for run in runs for i in run], list(range(10)))
+        self.assertTrue(all(u["kind"] == "functional-rows" and u["seconds"] <= ci_web.PAYLOAD for u in slow))
+        self.assertTrue(all(s.endswith(" › " + r["titles"][-1]) for u in slow for r, s in zip(u["cases"], u["selectors"])))
+        # A forecast fills at most half of the hour, a measured time at most the hour.
+        self.assertTrue(all(sum(u["seconds"] if u.get("measured") else 2 * u["seconds"] for u in g["units"]) <= ci_web.PAYLOAD
+                            for g in groups if g["kind"] == "functional"))
+        # A serial file is never split: it keeps one group, planned by its measured time.
+        native = [g for g in groups if any(r["file"] == "tests/e2e/native.spec.ts" for u in g["units"] for r in u["cases"])]
+        self.assertEqual(len(native), 1)
+        self.assertEqual(native[0]["seconds"], ci_web.PAYLOAD)
+        # A file measured faster than its default forecast keeps the forecast.
+        quick = ci_web.partition(self.inventory(), {"tests/e2e/history.spec.ts": 1})
+        history = [u for g in quick for u in g["units"] if any(r["file"] == "tests/e2e/history.spec.ts" for r in u["cases"])]
+        self.assertEqual(history[0]["seconds"], 4 * ci_web.FUNCTIONAL)
+
 
 if __name__ == "__main__":unittest.main()
