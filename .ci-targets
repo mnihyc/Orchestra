@@ -1,0 +1,2 @@
+test -p orch-api-core --lib -- watching_a_thousand_machines_among_a_million_reads_only_indexed_batches actual_display_current_read_loss_closes_before_new_native_pixel
+test -p orch-api-core --lib -- watching_a_thousand_machines_among_a_million_reads_only_indexed_batches actual_display_current_read_loss_closes_before_new_native_pixel

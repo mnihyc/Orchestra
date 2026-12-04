@@ -349,8 +349,9 @@ jobs:
     needs: web-build
     if: ${{ !cancelled() && needs.web-build.outputs.matrix != '' }}
     runs-on: ubuntu-24.04
-    # A group is planned for half an hour of passing cases. Failing cases run to their timeouts and are
-    # retried, so the limit leaves a failing group the time to finish and report every case.
+    # A group is planned for at most 48 minutes: files with a measured time (ci_web_seconds.json, failures and
+    # retries included) by that time, the others by twice their passing forecast. Failing cases run to their
+    # timeouts and are retried, so the limit leaves a failing group the time to finish and report every case.
     timeout-minutes: 180
     strategy:
       fail-fast: false
