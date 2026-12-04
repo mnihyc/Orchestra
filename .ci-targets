@@ -1,0 +1,2 @@
+test -p orch-api-core --test thread_terminalization --test imports --test exports
+test -p orch-worker-core --test outbox
