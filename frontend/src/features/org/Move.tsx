@@ -19,10 +19,12 @@ import { useNamedPlace } from '@/features/navigation/namedPlace';
 import type { PlaceRef } from '@/features/navigation/places';
 import type { Node, PagePreview, TreeNode } from '@/generated/api-types';
 import { newActKey } from '@/lib/requests';
+import { useTreeBelow } from '@/realtime/live';
 import { useOrgTree } from '@/realtime/stores/tree';
 import { Button } from '@/ui/Button';
 import { Dialog } from '@/ui/Dialog';
 import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
+import { SkeletonRows } from '@/ui/Skeleton';
 import { NodeIcon } from '@/ui/NodeIcon';
 import { toast } from '@/ui/Toast';
 import { useErrorText } from '@/ui/errorText';
@@ -274,7 +276,13 @@ export function MoveDialog({ place, open, onClose }: MoveDialogProps) {
   const named = useNamedPlace(place);
   const kind = movableKind(place);
   const node = useQuery(nodeQuery(place.id));
+  const orgId = open ? node.data?.org_id ?? null : null;
   const tree = useOrgTree(node.data?.org_id ?? null);
+  // Every org and project of the org is a place to choose, whether or not the left bar has its branch open.
+  const orgsBelow = useTreeBelow(orgId, orgId, { kind: 'org' });
+  const projectsBelow = useTreeBelow(orgId, orgId, { kind: 'project' });
+  const placesError = orgsBelow.error ?? projectsBelow.error;
+  const placesLoaded = orgsBelow.loaded && projectsBelow.loaded;
   const [destination, setDestination] = useState('');
   const options = useMemo(() => destinationsFor(tree.nodes, place, t('places.pathJoin')), [tree.nodes, place, t]);
   const choices = useMemo(() => chooserRows(tree.nodes, options), [tree.nodes, options]);
@@ -324,6 +332,10 @@ export function MoveDialog({ place, open, onClose }: MoveDialogProps) {
       <div className="flex flex-col gap-4 py-2">
         {node.isError ? (
           <ErrorState compact error={node.error} onRetry={() => void node.refetch()} />
+        ) : placesError !== null && !placesLoaded ? (
+          <ErrorState compact error={placesError} />
+        ) : !placesLoaded ? (
+          <SkeletonRows rows={4} />
         ) : (
           <PlaceChooser
             label={t('places.move.to')}

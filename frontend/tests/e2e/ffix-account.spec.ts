@@ -4,7 +4,7 @@ import type { Me } from '../../src/generated/api-types.ts';
 import { chats } from './chat-support.ts';
 import { ACME, bodySent, expectAccessibleInBothThemes, PEOPLE, replySent, scenario, signIn } from './support.ts';
 
-const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 async function steer(path:string,body:unknown) {
   const response=await fetch(`${DOUBLE}/__double${path}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   expect(response.ok).toBeTruthy();
