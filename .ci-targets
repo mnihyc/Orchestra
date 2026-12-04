@@ -1,0 +1,3 @@
+fmt
+test -p orch-adapter-claude-code --lib
+test -p orch-adapter-claude-code --test bypass
