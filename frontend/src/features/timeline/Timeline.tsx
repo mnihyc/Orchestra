@@ -18,11 +18,11 @@ import { client } from '@/api/client';
 import type { ThreadSync } from '@/generated/api-types';
 import { fetchItems, markRead } from '@/api/threads';
 import { captureThreadRead, isCurrentThreadRead, type ThreadReadCapture } from '@/api/threadRead';
-import { type ItemSelection, NOT_PICKING, type PromptFocus, type SelectPromptVersion, type TimelineContext, TimelineContextValue } from '@/features/timeline/context';
+import { type ItemSelection, NOT_PICKING, type PromptFocus, SHOW_WAITING_APPROVAL, type SelectPromptVersion, type TimelineContext, TimelineContextValue } from '@/features/timeline/context';
 import { ConversationRow } from '@/features/timeline/ConversationRow';
 import { usePromptFocus } from '@/features/timeline/usePromptFocus';
 import { useTimelinePreferences } from '@/features/timeline/preferences';
-import { buildRows, estimateRow, isStep, type Row } from '@/features/timeline/rows';
+import { buildRows, estimateRow, isStep, type Row, rowsBelow } from '@/features/timeline/rows';
 import { timelineUi, useThreadUi } from '@/features/timeline/state';
 import { keepTimelinePosition, readTimelinePosition } from './position';
 import { reloadThread, useSocketStatus } from '@/realtime/live';
@@ -168,7 +168,7 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
   usePromptFocus(root, focusPrompt, view.order);
   const [lit, setLit] = useState<ReadonlySet<string> | null>(null);
   const later = useAfterDelay();
-  const [seen, setSeen] = useState(0);
+  const [seen, setSeen] = useState<string | null>(null);
   const [atEnd, setAtEnd] = useState(true);
   const [restored] = useState(() => readTimelinePosition(read, view.read?.selection ?? null));
   const [positionRead, setPositionRead] = useState<'waiting' | 'done' | 'failed'>(restored?.atEnd === false && restored.item !== null && linked === null ? 'waiting' : 'done');
@@ -200,10 +200,10 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
 
   const rows = useMemo<Row[]>(
     // What the thread is doing now stands in the dock, as the one line there; the conversation ends with its last item.
-    () => buildRows(view, { detail: preferences.detail, hideHistory: preferences.hideHistory, meId, ...(revealedIds === undefined ? {} : { revealed: revealedIds }) }),
+    () => buildRows(view, { detail: preferences.detail, hideHistory: preferences.hideHistory, meId, pinned: pinApprovals && (!readOnly || kept), ...(revealedIds === undefined ? {} : { revealed: revealedIds }) }),
     // The rows depend on these parts of the view and on nothing else.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [view.order, view.items, view.retainedInputs, view.retainedCursors, view.turns, view.thread, view.read, view.hasOlder, view.hasNewer, view.openedReadSeq, view.openedSeq, preferences.detail, preferences.hideHistory, meId, revealedIds],
+    [view.order, view.items, view.retainedInputs, view.retainedCursors, view.turns, view.thread, view.read, view.hasOlder, view.hasNewer, view.openedReadSeq, view.openedSeq, preferences.detail, preferences.hideHistory, meId, revealedIds, pinApprovals, readOnly, kept],
   );
   // A new row can be expensive or suspend on its renderer. Commit Stop and the current
   // rows first, then let React render appended rows as interruptible work.
@@ -258,9 +258,11 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
     [threadId, threadName, canInteract, canManage, preferences.detail, preferences.layout, preferences.setLayout, meId, socket.phase, lit, selection, readOnly, kept, onVersionSelect, pinApprovals, preferences.hideHistory, revealedIds],
   );
 
-  // New rows below the reader's place: counted since they were last at the end.
-  if (atEnd && seen !== rows.length) setSeen(rows.length);
-  const away = atEnd ? 0 : Math.max(0, rows.length - seen);
+  // New rows below the reader's place: the rows that stand after the last one the reader had in view at the end. Rows that came in
+  // above (older ones read in, a group that folded) are not new, and a reader who never was at the end has seen none come.
+  const lastKey = rows.at(-1)?.key ?? null;
+  if (atEnd && seen !== lastKey) setSeen(lastKey);
+  const away = atEnd ? 0 : rowsBelow(rows, seen);
   const ahead = view.loaded === 'window' && view.hasNewer;
   const rowsAway = view.loaded === 'window' ? 0 : away;
   useEffect(() => { onFollow?.({ atEnd, away: rowsAway, ahead }); }, [onFollow, atEnd, rowsAway, ahead]);
@@ -456,7 +458,15 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
     if (view.loaded === 'window' && view.hasNewer) reloadThread(read);
     list.current?.scrollToEnd();
   }, [linkKey, read, view.loaded, view.hasNewer]);
-  const reveal = useCallback((itemId: string, options?: RevealOptions) => bring(itemId, [], options?.highlight ?? true, options?.align ?? 'center'), [bring]);
+  const reveal = useCallback((itemId: string, options?: RevealOptions) => {
+    // A waiting approval has no row: it stands in the card above the composer, which shows that one.
+    const held = threadViewOf(read).items.get(itemId);
+    if (pinApprovals && held?.kind === 'approval' && held.status === 'pending') {
+      root.current?.closest('[data-screen="thread"]')?.dispatchEvent(new CustomEvent(SHOW_WAITING_APPROVAL, { detail: itemId }));
+      return;
+    }
+    bring(itemId, [], options?.highlight ?? true, options?.align ?? 'center');
+  }, [bring, pinApprovals, read]);
   useImperativeHandle(ref, () => ({ scrollToItem: reveal, scrollToEnd: jump, visibleItemIds: () => visible.current }), [reveal, jump]);
   useEffect(() => {
     if (linked === null || !linkActive || view.loaded === 'none') return;

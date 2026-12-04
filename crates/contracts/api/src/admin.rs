@@ -196,6 +196,10 @@ pub struct Runtime {
     pub remove_at: Option<Time>,
     /// The environment, for an environment's runtime.
     pub environment: Option<EnvironmentRef>,
+    /// Whether the place of its environment is in the Trash: the environment's page opens again once the place is
+    /// restored, and the unit is stopped or removed here meanwhile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_trash: bool,
     /// The provider, for a provider's runtime.
     pub provider: Option<ProviderRef>,
     /// When something last happened in it.
