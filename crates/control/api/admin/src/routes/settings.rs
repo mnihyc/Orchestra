@@ -451,15 +451,6 @@ pub(crate) async fn add_mode_choices(
             .await
             .map_err(ApiError::internal)?
             .unwrap_or_default();
-    let environment = match &thread {
-        Some(thread) => thread.environment_id,
-        None => match node {
-            Some(node) => orch_settings::get::<Id>(conn, Place::Node(node), keys::ENV_DEFAULT_ID)
-                .await
-                .map_err(ApiError::internal)?,
-            None => None,
-        },
-    };
     let mut models = Vec::new();
     let mut review_binding: Option<(orch_agent_contract::credentials::CredentialPath, String)> =
         None;
@@ -518,8 +509,6 @@ pub(crate) async fn add_mode_choices(
             .app
             .engine
             .approval_choices_with_binding(
-                conn,
-                environment,
                 &descriptor,
                 &allowed,
                 &models,
@@ -532,7 +521,6 @@ pub(crate) async fn add_mode_choices(
                     })
                     .map(|(path, model)| (*path, model.as_str())),
             )
-            .await
             .map_err(ApiError::internal)?
         {
             if choice.available {
@@ -1253,7 +1241,25 @@ async fn setting_set(
     (): (),
     body: api::NodeSettingSetBody,
 ) -> ApiResult<api::NodeSettingWriteResponse> {
-    editing::run::<orch_engine::setting_operations::Set>(ctx, (), body).await
+    // The place's chain from its root org is read once for the whole request, and so is its sharing policy unless the request
+    // writes the policy: nothing else here moves a node or changes either.
+    if writes_sharing_policy(&ctx) {
+        return crate::request_memo::attempts_remembered(editing::run::<
+            orch_engine::setting_operations::Set,
+        >(ctx, (), body))
+        .await;
+    }
+    crate::request_memo::attempts_remembered(crate::request_memo::policies_remembered(
+        editing::run::<orch_engine::setting_operations::Set>(ctx, (), body),
+    ))
+    .await
+}
+
+/// Whether the request writes one of the two keys the sharing policy is resolved from.
+fn writes_sharing_policy(ctx: &Ctx) -> bool {
+    ctx.param("key")
+        .map(|key| key == keys::SHARING_ALLOW_EXTERNAL || key == keys::SHARING_ALLOW_HOLDERS)
+        .unwrap_or(true)
 }
 
 /// After `auth.second_step` changed at a place: work held for its authors' second step is looked at
@@ -1270,7 +1276,16 @@ async fn setting_delete(
     query: api::NodeSettingDeleteQuery,
     (): (),
 ) -> ApiResult<api::NodeSettingWriteResponse> {
-    editing::run::<orch_engine::setting_operations::Clear>(ctx, query, ()).await
+    if writes_sharing_policy(&ctx) {
+        return crate::request_memo::attempts_remembered(editing::run::<
+            orch_engine::setting_operations::Clear,
+        >(ctx, query, ()))
+        .await;
+    }
+    crate::request_memo::attempts_remembered(crate::request_memo::policies_remembered(
+        editing::run::<orch_engine::setting_operations::Clear>(ctx, query, ()),
+    ))
+    .await
 }
 
 // ---- secrets ----

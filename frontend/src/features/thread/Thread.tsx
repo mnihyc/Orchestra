@@ -68,7 +68,7 @@ import type { Thread } from '@/generated/api-types';
 import type { ItemSelection, PromptFocus, SelectPromptVersion } from '@/features/timeline/context';
 import { FindInConversation } from '@/features/timeline/FindInConversation';
 import { PlanLine } from '@/features/timeline/PlanLine';
-import { StatusLine } from '@/features/timeline/StatusLine';
+import { AgentStatusLine, StatusLine } from '@/features/timeline/StatusLine';
 import { SubagentConversation } from '@/features/timeline/SubagentLane';
 import { TimelineSelectionBar } from '@/features/timeline/SelectionBar';
 import { type FollowState, Timeline, type TimelineHandle } from '@/features/timeline/Timeline';
@@ -478,11 +478,11 @@ const ThreadConversation = memo(function ThreadConversation({ threadId, item, it
           ]} />
           {composerShown && <PinnedApprovals threadId={threadId} />}
           <QueueTray threadId={threadId} queued={waiting.queued} sending={waiting.sending} readOnly={reading.readOnly} />
-          <PlanLine threadId={threadId} onJump={(id) => timeline.current?.scrollToItem(id)} />
+          {agent === null && <PlanLine threadId={threadId} onJump={(id) => timeline.current?.scrollToItem(id)} />}
         </Frame>
         </div>
         <Frame className="pt-2">
-          <StatusLine threadId={threadId} withStop={!composerDrawn} blockedReasonShown={!shownReadOnly}/>
+          {agent === null ? <StatusLine threadId={threadId} withStop={!composerDrawn} blockedReasonShown={!shownReadOnly}/> : <AgentStatusLine threadId={threadId} step={agentStep} />}
           {agent !== null ? (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-bg-subtle px-3 py-2 text-sm text-text-muted" data-agent-readonly>
               <Lock className="shrink-0" aria-hidden />

@@ -63,6 +63,7 @@ pub mod leases;
 pub mod ledger;
 pub mod lifecycle;
 pub(crate) mod local_harnesses;
+pub use local_harnesses::{LocalProgram, find_local_programs};
 pub mod local_ports;
 pub mod local_socket;
 pub mod loopback;
