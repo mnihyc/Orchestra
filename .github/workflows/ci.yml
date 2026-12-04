@@ -4,6 +4,7 @@ on:
   push:
     # A branch under ci-t/ runs only its targeted checks (ci-targeted.yml).
     branches: ['**', '!ci-t/**']
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -15,9 +16,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  messages:
-    uses: ./.github/workflows/public-history.yml
-
   rust:
     name: Rust (${{ matrix.os }})
     # The slowest platform leg, macOS on Intel, takes about 200 minutes with a cache and, compiling from nothing
@@ -229,7 +227,7 @@ jobs:
           fixture_plan=$(python3 -I -B .github/scripts/ci_fixtures.py --shard '${{ matrix.shard }}' --plan)
           printf 'plan=%s\n' "$fixture_plan" >> "$GITHUB_OUTPUT"
       - name: Install the native fixtures' C compiler
-        if: ${{ !cancelled() && fromJSON(steps.native-fixtures.outputs.plan).musl_tools }}
+        if: ${{ !cancelled() && (fromJSON(steps.native-fixtures.outputs.plan).node_runner || fromJSON(steps.native-fixtures.outputs.plan).node_connector) }}
         # The distribution mirror's name at times does not resolve, for minutes or for hours: each attempt
         # first puts the mirrors that answer at the head of the list, and a failed installation is tried
         # again, up to four more times, after growing waits.

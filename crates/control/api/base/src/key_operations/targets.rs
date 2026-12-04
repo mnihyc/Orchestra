@@ -108,22 +108,6 @@ pub async fn node(conn: &mut Conn, id: Id) -> ApiResult<KeyResolvedTarget> {
     target_result(conn, result).await
 }
 
-/// Existing nodes, each as [`node`] resolves it, from one Graph read: the first of `ids` that is not there is refused
-/// as [`node`] refuses it.
-pub async fn nodes(conn: &mut Conn, ids: &[Id]) -> ApiResult<BTreeMap<Id, KeyResolvedTarget>> {
-    let mut found = BTreeMap::new();
-    if ids.is_empty() {
-        return Ok(found);
-    }
-    let loaded = Graph::load(conn, ids).await;
-    let graph = authz_result(conn, loaded).await?;
-    for id in ids {
-        let site = graph.site_of(*id).ok_or_else(ApiError::not_found)?;
-        found.insert(*id, from_site(&graph, &site)?);
-    }
-    Ok(found)
-}
-
 /// Resolve only the stored typed identity and current path, including a retained node.
 /// This grants no visibility or restoration authority; the same ordinary inspection
 /// producer still decides whether a selected retained operation may read it.
@@ -173,14 +157,42 @@ pub async fn machine_subjects(
 }
 
 /// Current canonical identity for an already native-selected physical reference, including retained.
-/// This supplies no live read, private inspection or lifecycle authority. A unit that a host runs
-/// is named by that host, as the neutral resolver names it.
+/// This supplies no live read, private inspection or lifecycle authority.
+///
+/// A unit that a host runs (the container of a provider or of an environment) is no resource of
+/// its own: it has no owner, home or page. It is named by the host it runs on, exactly as that
+/// host's own machine is. Read as a machine of its own it was missing, and one such unit made
+/// every read that mentions it answer not-found.
 pub async fn machine_identities(
     conn: &mut Conn,
     machines: &[Id],
 ) -> ApiResult<std::collections::HashMap<Id, KeyResolvedTarget>> {
-    let result = shared::machine_identities(conn, machines).await;
-    target_result(conn, result).await
+    let units: Vec<(Id, Id)> = sqlx::query_as(
+        "SELECT id, host_id FROM machines WHERE id = ANY($1) AND runtime_id IS NOT NULL AND host_id IS NOT NULL",
+    )
+    .bind(machines)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(orch_db::DbError::from)?;
+    let own: Vec<Id> = machines
+        .iter()
+        .copied()
+        .filter(|machine| !units.iter().any(|(unit, _)| unit == machine))
+        .collect();
+    let result = shared::machine_identities(conn, &own).await;
+    let mut found = target_result(conn, result).await?;
+    for (unit, host) in units {
+        let host = resource_identity(
+            conn,
+            ObjectRef {
+                kind: ObjectKind::Host,
+                id: host,
+            },
+        )
+        .await?;
+        found.insert(unit, host);
+    }
+    Ok(found)
 }
 
 /// The very same subject producer used by `require_on_path_in`, followed by its
@@ -503,10 +515,6 @@ pub(crate) async fn schedule_destination(
 /// no broad union of IDs from an opaque row is accepted as a substitute.
 pub(crate) async fn object(conn: &mut Conn, object: KeyObjectRef) -> ApiResult<KeyResolvedTarget> {
     match (object.kind, object.id) {
-        // A machine reference is named by the page that governs it: its host when a host's node
-        // or a unit that a host runs, otherwise its own page. Only a person's own machine has a
-        // Machine page.
-        (KeyTargetKind::Object(ObjectKind::Machine), Some(id)) => machine_subject(conn, id).await,
         (KeyTargetKind::Object(kind), Some(id)) => page_object(conn, ObjectRef { kind, id }).await,
         (KeyTargetKind::Identity(KeyIdentityKind::Chat), Some(id)) => chat(conn, id).await,
         (KeyTargetKind::Identity(KeyIdentityKind::Group), Some(id)) => group(conn, id).await,

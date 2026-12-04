@@ -17,7 +17,7 @@ import { openHelpReading, useHelpOpener } from '@/features/help/open';
 import { AdminModeEnableAction, useAdminMode } from '@/features/access/AdminMode';
 import { closeAsk, openAskConversation } from './open';
 import { applyAskDraftSeed, askSeed } from './seed';
-import { askPageRoot, useAskRoot } from './useAskRoot';
+import { useAskRoot } from './useAskRoot';
 import { KnownNodeChip, TypedChip } from '@/features/people/NamedChip';
 import { contentAddress } from '@/features/workbench/contentAddress';
 import { findTab, setTabTarget } from '@/features/workbench/layout';
@@ -63,7 +63,8 @@ function AskPanel({ tab }: Pick<ViewProps, 'tab'>) {
   const page = frame.activeContent === null ? null : findTab(frame.layout, frame.activeContent)?.tab;
   const pageAddress = page === null || page === undefined ? undefined : contentAddress(page) ?? undefined;
   const seed = useStore(askSeed, (state) => state.seed);
-  const pageRoot = askPageRoot({ own: path.orgId, heading: heading?.path?.find((part) => part.kind === 'org')?.id }, selected, orgs);
+  const selectedOrg = orgs.find((org) => org.id === selected);
+  const pageRoot = path.orgId ?? heading?.path?.find((part) => part.kind === 'org')?.id ?? selectedOrg?.org_id ?? selected ?? orgs.find((org) => org.org_kind === 'personal')?.id ?? null;
   const [chosenRoot, chooseRoot] = useAskRoot(pageRoot, seed);
   const [selections, setSelections] = useState<Record<string, string | null>>({});
   const history = useInfiniteQuery({ ...askHistoryQuery(chosenRoot ?? ''), enabled: shown && chosenRoot !== null && tab.of?.conversation === undefined });

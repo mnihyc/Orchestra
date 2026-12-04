@@ -3,14 +3,12 @@ use crate::completion::{Complete, Model};
 use crate::descriptor::Config;
 use async_trait::async_trait;
 use orch_provider_contract::capabilities::{
-    CallSource, CapabilityCall, CapabilityError, CapabilityExecutor, CapabilityItem,
-    CapabilityResult, Declarations, Route,
+    CallSource, CapabilityCall, CapabilityExecutor, CapabilityItem, CapabilityResult, Declarations,
+    Route,
 };
 use orch_provider_contract::{SourceError, SourceErrorCode};
 use orch_summarizer_contract::descriptor::SummaryField;
-use orch_summarizer_contract::summarizer::{
-    OUTPUT_CUT, SummarizeError, Summarizer, SummaryRequest,
-};
+use orch_summarizer_contract::summarizer::{SummarizeError, Summarizer, SummaryRequest};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -46,7 +44,6 @@ pub struct Executor {
     host: Arc<dyn Complete>,
     source: CallSource,
     field: SummaryField,
-    program: bool,
 }
 
 impl Executor {
@@ -57,17 +54,6 @@ impl Executor {
             host,
             source,
             field: SummaryField::Summary,
-            program: false,
-        }
-    }
-    /// The same model producer with an installed source-bound program transport.
-    #[must_use]
-    pub fn program(host: Arc<dyn Complete>, source: CallSource, field: SummaryField) -> Self {
-        Self {
-            host,
-            source,
-            field,
-            program: true,
         }
     }
     /// The native title workflow owns its separate source/cache and binds this field explicitly.
@@ -77,7 +63,6 @@ impl Executor {
             host,
             source,
             field: SummaryField::Title,
-            program: false,
         }
     }
 }
@@ -101,15 +86,11 @@ fn failure(error: SummarizeError) -> SourceError {
             false,
             "the producer does not offer a summary paragraph",
         ),
-        SummarizeError::Waiting(_) | SummarizeError::Skipped(_) => (
+        SummarizeError::Skipped(_) => (
             SourceErrorCode::Refused,
             false,
             "the summary completion was refused",
         ),
-        // The answer ran into its output allowance: its own code, so that whoever is told can raise it.
-        SummarizeError::Failed { message, retryable } if message == OUTPUT_CUT => {
-            (SourceErrorCode::TooLarge, retryable, OUTPUT_CUT)
-        }
         SummarizeError::Failed { retryable, .. } => (
             SourceErrorCode::Unavailable,
             retryable,
@@ -130,37 +111,15 @@ fn failure(error: SummarizeError) -> SourceError {
 
 #[async_trait]
 impl CapabilityExecutor for Executor {
-    fn support(&self) -> Vec<orch_provider_contract::capabilities::ExecutionSupport> {
-        if self.program {
-            vec![orch_provider_contract::capabilities::ExecutionSupport {
-                input: "summary.request".into(),
-                result: "summary.result".into(),
-                confined_tools: true,
-                ..Default::default()
-            }]
-        } else {
-            Vec::new()
-        }
-    }
-    async fn execute(&self, call: CapabilityCall) -> Result<CapabilityResult, CapabilityError> {
+    async fn execute(&self, call: CapabilityCall) -> Result<CapabilityResult, SourceError> {
         if call.source != self.source
             || call.capability != "summary"
             || call.item != "summary"
             || call.ledger_unit != "token"
-            || call.route.id
-                != if self.program {
-                    "summary.delegation"
-                } else {
-                    ROUTE
-                }
-            || call.route.executor.as_deref()
-                != Some(if self.program {
-                    "program-session"
-                } else {
-                    EXECUTOR
-                })
+            || call.route.id != ROUTE
+            || call.route.executor.as_deref() != Some(EXECUTOR)
         {
-            return Err(malformed().into());
+            return Err(malformed());
         }
         let request: SummaryRequest =
             serde_json::from_value(call.input).map_err(|_| malformed())?;
@@ -168,27 +127,18 @@ impl CapabilityExecutor for Executor {
             || request.limits.max_chars == 0
             || self.source.node_id.or(self.source.thread_id) != Some(request.node.id)
         {
-            return Err(malformed().into());
+            return Err(malformed());
         }
         let config = Config::read(&request.config).map_err(failure)?;
-        if call.route.backend.as_ref() != Some(&config.backend)
-            || call.route.offering.as_ref() != config.backend.offering.as_ref()
-        {
-            return Err(malformed().into());
+        if !call.route.offering.as_ref().is_some_and(|offering| {
+            offering.provider == config.provider_id && offering.offering == config.model_name
+        }) {
+            return Err(malformed());
         }
         let result = Model::new(self.host.clone())
             .summarize(request)
             .await
-            .map_err(|error| match error {
-                SummarizeError::Waiting(wait) => CapabilityError::native(
-                    SourceError::new(
-                        SourceErrorCode::Refused,
-                        "Automatic work is waiting for the plan reserve.",
-                    ),
-                    wait,
-                ),
-                other => CapabilityError::from(failure(other)),
-            })?;
+            .map_err(failure)?;
         let text = result
             .text
             .filter(|text| !text.trim().is_empty())
@@ -205,7 +155,7 @@ impl CapabilityExecutor for Executor {
             items: vec![CapabilityItem {
                 family: "summary".into(),
                 native_ref,
-                payload: json!({"text":text,"result_facts":result.conformance}),
+                payload: json!({"text":text}),
             }],
             usage: orch_types::Json::Null,
         })

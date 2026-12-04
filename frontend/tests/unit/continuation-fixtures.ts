@@ -26,7 +26,10 @@ export function snapshot(scope: ThreadContinuationProjection | null = projection
 }
 
 export function opening(sync: ThreadSync): ThreadOpening {
-  return { sync, screen: { status: 'ready', data: { silent_after_secs: 120, plan_answered_by: 'writers' } }, draft: null, parameters: null, limits: null };
+  return { sync, draft: null, parameters: null, limits: null, settings: [],
+    outline: { entries: [], next_before: null, seq: sync.seq,
+      ...(sync.projection === undefined ? {} : { projection: sync.projection }) },
+  };
 }
 
 export function answer(id: string, text: string, owner = A, seq = 10): Item {

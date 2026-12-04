@@ -8,7 +8,7 @@ import { i18n, setLocale } from '@/i18n';
 import { show } from './support';
 
 const openHelp = vi.hoisted(() => vi.fn());
-vi.mock('@/features/help/open', async (loadOriginal) => ({ ...await loadOriginal<object>(), useHelpOpener: () => openHelp }));
+vi.mock('@/features/help/open', () => ({ useHelpOpener: () => openHelp }));
 afterEach(async () => { cleanup(); openHelp.mockClear(); await setLocale('en'); });
 
 const build: HarnessBuild = {
@@ -44,7 +44,7 @@ for (const locale of ['en', 'zh-CN'] as const) it(`follows interface, conformanc
   expect(screen.getByText(locale === 'en' ? 'Checking interface…' : '正在检查接口…')).toBeVisible();
   const second = { ...build, check: { ...build.check!, stage: 'conformance' as const } };
   view.rerender(<BuildStatus build={second} />);
-  expect(screen.getByText(locale === 'en' ? 'Checking compatibility…' : '正在检查兼容性…')).toBeVisible();
+  expect(screen.getByText(locale === 'en' ? 'Checking conformance…' : '正在检查兼容性…')).toBeVisible();
   view.rerender(<BuildStatus build={{ ...second, status: 'failed', check: { ...second.check, stage: 'complete', cases: [{ name: 'user_input', passed: false, feature: 'approvals.user_input', error: 'No native question', elapsed_ms: 12 }] } }} />);
   expect(screen.getByText(i18n.t('programVersions.offInBuild', { feature: i18n.t('programVersions.disabledFeatures.questions') }))).toBeVisible();
   view.rerender(<BuildStatus build={{ ...second, status: 'checked', check: { ...second.check, stage: 'complete' } }} />);

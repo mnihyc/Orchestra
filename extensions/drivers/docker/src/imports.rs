@@ -517,10 +517,10 @@ pub fn propose_from_inspection(
         &facts,
         host_architecture,
     );
-    if digest.is_some() {
+    if let Some(digest) = &digest {
         proposal.notes.push(note(
             NoteLevel::Info,
-            "the image is pinned to the exact build this host holds; clear the pin to follow the tag",
+            format!("the image is pinned to {digest}; clear the pin to follow the tag"),
         ));
     }
     proposal.notes.extend(reference_note(reference));

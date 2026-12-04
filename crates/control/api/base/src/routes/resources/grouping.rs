@@ -29,21 +29,15 @@ use std::collections::BTreeSet;
 
 use std::collections::HashMap;
 /// Whether `reader` may open the machine that a resource names as its origin, so that the machine may label the
-/// resource. An origin that cannot be opened labels nothing and fails nothing: a container that a host runs is
-/// no machine that anybody registered from, so it labels nothing though the host's page governs it, and a reader who
-/// is suspended where it stands, or finds its place archived, is shown no label. One answer for every list of
-/// resources, since a list must never fail whole for the label of one row; only a fault of the store is an error.
+/// resource. An origin that cannot be opened labels nothing and fails nothing: a container's machine has no page of
+/// its own (its provider's or environment's page governs it), and a reader who is suspended where it stands, or finds
+/// its place archived, is shown no label. One answer for every list of resources, since a list must never fail whole
+/// for the label of one row; only a fault of the store is an error.
 pub async fn origin_label_allowed(
     conn: &mut Conn,
     reader: &Principal,
     machine: Id,
 ) -> ApiResult<bool> {
-    if orch_db::queries::resources::hosting::host_running(conn, machine)
-        .await?
-        .is_some()
-    {
-        return Ok(false);
-    }
     match orch_authz::resources::check_machine(
         conn,
         reader,
@@ -156,7 +150,6 @@ impl Prepared {
                     ResourceKind::McpServer => Permission::McpView,
                     ResourceKind::Mount => Permission::MountView,
                     ResourceKind::Skill => Permission::SkillView,
-                    ResourceKind::Pool => Permission::PoolView,
                 };
                 (
                     ObjectRef {

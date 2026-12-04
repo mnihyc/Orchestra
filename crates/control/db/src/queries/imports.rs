@@ -56,10 +56,8 @@ pub struct ImportRow {
     /// The place it went into; none once the place was purged.
     pub node_id: Option<Id>,
     /// The person's identity of the request.
-    #[sqlx(try_from = "crate::storage::Text")]
     pub client_id: String,
     /// What was asked, as the request was written.
-    #[sqlx(try_from = "crate::storage::ExactJson")]
     pub request: Json,
     /// The job that brings it.
     pub job_id: Option<Id>,
@@ -128,8 +126,8 @@ pub async fn insert(conn: &mut Conn, new: &NewImport<'_>) -> Result<Option<Impor
     .bind(new.id)
     .bind(new.user)
     .bind(new.node)
-    .bind(orch_types::storable::encode_key(new.client_id))
-    .bind(orch_types::storable::encode_exact(new.request))
+    .bind(new.client_id)
+    .bind(new.request)
     .bind(new.files)
     .bind(new.source_blobs)
     .bind(new.package)
@@ -148,7 +146,7 @@ pub async fn by_client(
         "SELECT {COLUMNS} FROM imports WHERE user_id = $1 AND client_id = $2"
     )))
     .bind(user)
-    .bind(orch_types::storable::encode_key(client_id))
+    .bind(client_id)
     .fetch_optional(conn)
     .await?)
 }
@@ -270,25 +268,16 @@ pub async fn lines_of_user(
     user: Id,
     after: Option<(DateTime<Utc>, Id)>,
     limit: i64,
-    search: &str,
 ) -> Result<Vec<ImportLineRow>, DbError> {
-    let patterns = super::search::Query::parse(search).like_patterns();
-    let mut sql = history_page_statement(after.is_some());
-    if !patterns.is_empty() {
-        let named = super::search::matching_sql("source.name", "$5");
-        sql = sql.replace("ORDER BY created_at", &format!("AND EXISTS (SELECT 1 FROM unnest(files) AS source(name) WHERE {named}) ORDER BY created_at"));
-    }
-    let statement = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(user)
-        .bind(after.map(|each| each.0))
-        .bind(after.map(|each| each.1))
-        .bind(limit);
-    let statement = if patterns.is_empty() {
-        statement
-    } else {
-        statement.bind(patterns)
-    };
-    Ok(statement.fetch_all(conn).await?)
+    Ok(
+        sqlx::query_as(sqlx::AssertSqlSafe(history_page_statement(after.is_some())))
+            .bind(user)
+            .bind(after.map(|each| each.0))
+            .bind(after.map(|each| each.1))
+            .bind(limit)
+            .fetch_all(conn)
+            .await?,
+    )
 }
 
 /// The same creator-only narrow rows for a previously selected native history result.

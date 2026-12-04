@@ -32,7 +32,9 @@ use std::{
     sync::OnceLock,
 };
 
-/// Repairs page through rows rather than holding the corpus; each row uses the chosen text allowance.
+/// The most characters stored for a conversation item, regardless of script.
+pub const SEARCH_TEXT_MAX_CHARS: usize = 20_000;
+/// At most ten MiB of four-byte text per repair batch, before source payloads.
 const REPAIR_BATCH: i64 = 128;
 
 static MASTER_KEY: OnceLock<MasterKey> = OnceLock::new();
@@ -157,22 +159,22 @@ fn raw_item(kind: &str, payload: &Json) -> Option<String> {
     }
 }
 
-fn cut(text: Option<String>, chars: usize) -> Option<String> {
+fn cut(text: Option<String>) -> Option<String> {
     text.filter(|text| !text.is_empty())
-        .map(|text| text.chars().take(chars).collect())
+        .map(|text| text.chars().take(SEARCH_TEXT_MAX_CHARS).collect())
 }
 
 /// The unmasked plain-text fields of an item, for callers whose source was
 /// already masked. Raw calls, command output and hidden reasoning are excluded.
 #[must_use]
 pub fn plain_item(kind: &str, payload: &Json) -> Option<String> {
-    raw_item(kind, payload).filter(|text| !text.is_empty())
+    cut(raw_item(kind, payload))
 }
 
 #[derive(Debug)]
 enum Projector {
     Hidden,
-    Ready { masking: Redactor, chars: usize },
+    Ready(Redactor),
 }
 
 impl Projector {
@@ -215,13 +217,7 @@ impl Projector {
                 }
             }
         }
-        let chars: u64 = orch_settings::get(conn, Place::System, keys::SEARCH_TEXT_CHARS)
-            .await?
-            .unwrap_or_default();
-        Ok(Self::Ready {
-            masking: Redactor::new(&patterns, values),
-            chars: usize::try_from(chars).unwrap_or(usize::MAX),
-        })
+        Ok(Self::Ready(Redactor::new(&patterns, values)))
     }
 
     async fn text(
@@ -231,7 +227,7 @@ impl Projector {
         kind: &str,
         payload: &Json,
     ) -> Result<Option<String>, EngineError> {
-        let Self::Ready { masking, chars } = self else {
+        let Self::Ready(masking) = self else {
             return Ok(None);
         };
         let raw = if kind == "approval" {
@@ -246,7 +242,7 @@ impl Projector {
         } else {
             raw_item(kind, payload)
         };
-        Ok(cut(raw.map(|text| masking.mask(&text)), *chars))
+        Ok(cut(raw.map(|text| masking.mask(&text))))
     }
 }
 
@@ -297,8 +293,6 @@ pub async fn keep_item_text(
     status: &str,
     text: Option<&str>,
 ) -> Result<(), EngineError> {
-    // Fresh native snapshots use the same canonical public source as the item writer.
-    let payload = threads::storable_item_payload(payload).0;
     rows::put_item_texts(
         conn,
         &json!([{"id":id,"payload":payload,"status":status,"text":text}]),
@@ -744,10 +738,9 @@ mod tests {
     #[test]
     fn unicode_is_truncated_by_characters_after_secrets_have_been_masked() {
         let masking = Redactor::new(&[], vec!["sensitive-value".to_owned()]);
-        let chars = 100;
-        let text = format!("{}sensitive-value", "界".repeat(chars - 2));
-        let projected = cut(Some(masking.mask(&text)), chars).unwrap();
-        assert_eq!(projected.chars().count(), chars);
+        let text = format!("{}sensitive-value", "界".repeat(SEARCH_TEXT_MAX_CHARS - 2));
+        let projected = cut(Some(masking.mask(&text))).unwrap();
+        assert_eq!(projected.chars().count(), SEARCH_TEXT_MAX_CHARS);
         assert!(!projected.ends_with("se"));
     }
 }

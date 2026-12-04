@@ -29,7 +29,10 @@ use orch_db::{
         link::{CommandRow, NewCommand},
     },
 };
-use orch_link_contract::commands::{CommandKind, MachineUpdateNow, SerialKey};
+use orch_link_contract::{
+    commands::{CommandKind, MachineUpdateNow, SerialKey},
+    policy::LocalPolicy,
+};
 use orch_types::{Clock, Id, Json, Time};
 use serde::{Deserialize, Serialize};
 
@@ -254,7 +257,6 @@ impl Origin {
             || command.body
                 != serde_json::to_value(MachineUpdateNow {
                     recommended: self.recommended.clone(),
-                    automatic: false,
                 })?
         {
             return Err(EngineError::unreadable(
@@ -376,6 +378,17 @@ impl Source for HostRequest {
             {
                 return Err(Error::Refused);
             }
+            let policy =
+                orch_db::queries::environment_facts::machine(conn, input.origin.machine, None)
+                    .await?
+                    .and_then(|facts| facts.policy)
+                    .filter(|policy| !policy.is_null())
+                    .map(serde_json::from_value::<LocalPolicy>)
+                    .transpose()
+                    .map_err(EngineError::from)?;
+            if policy.is_none_or(|policy| !policy.update_auto) {
+                return Err(Error::Refused);
+            }
             Ok(())
         })
     }
@@ -392,7 +405,7 @@ impl Source for HostRequest {
                 .fetch_optional(&mut *conn)
                 .await
                 .map_err(DbError::from)?;
-            let _ = sqlx::query("SELECT id FROM machines WHERE id=$1 FOR KEY SHARE")
+            let _ = sqlx::query("SELECT id FROM machines WHERE id=$1 FOR SHARE")
                 .bind(input.origin.machine)
                 .fetch_optional(&mut *conn)
                 .await
@@ -471,8 +484,6 @@ impl UpdateCommand {
         self.current_issue_callers(
             conn,
             &NewCommand {
-                content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine_id,
                 kind: &command.kind,

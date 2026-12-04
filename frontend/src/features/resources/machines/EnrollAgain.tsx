@@ -11,8 +11,6 @@ import { LoaderCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { InstallationGateway } from '@/features/gateways/InstallationGateway';
-import { commandFor } from './Enrollment';
 import { readAgain } from '@/api/readAgain';
 import { enrollMachineAgain, machineEnrollmentInfoQuery, machineKey, machineQuery, machinesKey } from '@/api/resources';
 import { CommandBox } from '@/features/resources/Facts';
@@ -44,7 +42,6 @@ export function EnrollAgainDialog({ machine, onClose }: { machine: Machine; onCl
   const queryClient = useQueryClient();
   const now = useNow();
   const [os, setOs] = useState<MachineOs>(machine.platform_os);
-  const [gateway, setGateway] = useState('');
   // How the machine stood as the dialog opened: a certificate that is not this one is the new one.
   const [before] = useState({ ends: machine.cert_not_after, status: machine.status });
 
@@ -81,7 +78,6 @@ export function EnrollAgainDialog({ machine, onClose }: { machine: Machine; onCl
   // Whole minutes are counted down, so that a reading is never more than there is.
   const minutesLeft = expiresAt === null ? 0 : expiresAt <= now ? 0 : Math.max(1, Math.floor((expiresAt - now) / MINUTE_MS));
   const registered = registeredCount(machine);
-  const install = { foreground: false, instance: '', node, gateway: gateway === '' ? undefined : gateway };
 
   return (
     <Dialog
@@ -130,7 +126,7 @@ export function EnrollAgainDialog({ machine, onClose }: { machine: Machine; onCl
           </InlineAlert>
         ) : (
           <>
-            {!expired && (node ? <CommandBox command={commandFor(made, 'linux', install)} label={t('machines.add.copy')} /> : <Tabs
+            {!expired && (node ? <CommandBox command={made.commands.linux} label={t('machines.add.copy')} /> : <Tabs
               label={t('machines.add.systems')}
               value={os}
               onValueChange={setOs}
@@ -140,12 +136,11 @@ export function EnrollAgainDialog({ machine, onClose }: { machine: Machine; onCl
                 panel: (
                   <div className="flex flex-col gap-2 pt-3">
                     <p className="text-sm text-text-muted">{t(`machines.add.run.${value}`)}</p>
-                    <CommandBox command={commandFor(made, value, install)} label={t('machines.add.copy')} />
+                    <CommandBox command={made.commands[value]} label={t('machines.add.copy')} />
                   </div>
                 ),
               }))}
             />)}
-            <InstallationGateway value={gateway} onChange={setGateway} keepCurrent disabled={make.isPending} />
             <p className="text-sm text-text-muted">{expired ? t('machines.add.expired') : t('machines.add.validFor', { count: minutesLeft })}</p>
             {expired ? (
               <div>

@@ -12,29 +12,73 @@ use crate::commands::CommandsError;
 use orch_db::DbError;
 use orch_types::Id;
 
+/// Why Ask's window leaves nothing for the conversation after the answer's reserve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AskNoRoom {
+    /// `ask.context_tokens` lowered the window to the answer's reserve or below, or the reserve is not above zero.
+    Setting {
+        /// The window Ask was given.
+        window: i64,
+        /// The reserve for the answer.
+        output: i64,
+    },
+    /// The model's own window is the answer's reserve or less.
+    Window {
+        /// The model.
+        model: String,
+        /// Its window, as stated or as assumed.
+        window: i64,
+        /// The reserve for the answer.
+        output: i64,
+        /// Whether the model states no window and this one is assumed.
+        assumed: bool,
+    },
+}
+
+impl std::fmt::Display for AskNoRoom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Setting { window, output } => write!(
+                f,
+                "ask.context_tokens ({window}) is not larger than ask.max_output_tokens ({output}), so no room is left for the conversation. Increase ask.context_tokens or reduce ask.max_output_tokens."
+            ),
+            Self::Window {
+                model,
+                window,
+                output,
+                assumed: false,
+            } => write!(
+                f,
+                "The context window of {model} ({window} tokens) is not larger than ask.max_output_tokens ({output}), so no room is left for the conversation. Use a model with a larger window or reduce ask.max_output_tokens."
+            ),
+            Self::Window {
+                model,
+                window,
+                output,
+                assumed: true,
+            } => write!(
+                f,
+                "The context window of {model} is not recorded and is taken as {window} tokens, which is not larger than ask.max_output_tokens ({output}), so no room is left for the conversation. Record the model's context window or reduce ask.max_output_tokens."
+            ),
+        }
+    }
+}
+
 /// A part the engine stands on failed, or what it stores does not read.
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     /// A capability returned a safe reported refusal, including its actual allowance reset.
     #[error("{0}")]
     Capability(Box<crate::tools::capability_service::CapabilityFailure>),
-    /// The temporary packet for this receipt is absent. Its consumer may already own the result.
-    #[error("The accepted result packet is no longer retained.")]
-    CapabilityPacketUnavailable(Box<crate::tools::capability_service::CapabilityResultReceipt>),
     /// A prepared capability follows an existing call-rule pause without an accepted result.
     #[error("The capability is paused under its current call rules.")]
     CapabilityPaused(Box<crate::tools::capability_service::CapabilityPause>),
+    /// Ask's window leaves nothing after the answer's reserve.
+    #[error("{0}")]
+    AskContextNoRoom(AskNoRoom),
     /// Even a summary and the current question cannot fit the selected model.
     #[error("This conversation is too long for {0}; start a new one or keep it as a thread.")]
     AskContextTooLong(String),
-    /// The current question and what it read cannot fit the selected model, with no earlier message at all.
-    #[error(
-        "This question and what it read are too long for {0}; ask a narrower question or start with fewer sources."
-    )]
-    AskTurnTooLong(String),
-    /// A running Ask turn keeps the same named, safe refusal as interactive admission.
-    #[error("{message}")]
-    AskRefused { reason: String, message: String },
     /// A lifecycle change must first review and end the thread's live native work.
     #[error(
         "Background tasks are still running. Review and end them before changing this session."
@@ -78,58 +122,6 @@ pub enum EngineError {
 }
 
 impl EngineError {
-    /// A deterministic refusal of this stored representation, never a transient outage.
-    pub fn data_code(&self) -> Option<&str> {
-        match self {
-            Self::Db(error)
-            | Self::Authz(orch_authz::Error::Db(error))
-            | Self::Settings(orch_settings::Error::Db(error)) => return error.data_code(),
-            _ => {}
-        }
-        let first: &(dyn std::error::Error + 'static) = match self {
-            Self::BeforeEffect(error) => error.as_ref(),
-            _ => self,
-        };
-        let mut source = Some(first);
-        while let Some(error) = source {
-            if let Some(code) = error.downcast_ref::<DbError>().and_then(DbError::data_code) {
-                return Some(code);
-            }
-            if let Some(orch_authz::Error::Db(error)) = error.downcast_ref::<orch_authz::Error>() {
-                return error.data_code();
-            }
-            if let Some(orch_settings::Error::Db(error)) =
-                error.downcast_ref::<orch_settings::Error>()
-            {
-                return error.data_code();
-            }
-            source = error.source();
-        }
-        None
-    }
-    /// Whether what failed is the database (an outage that is waited out), and not a machine's answer, a
-    /// value that does not read or a part that refused: only such a failure is reported as one that waits
-    /// for the database to recover.
-    pub fn is_database(&self) -> bool {
-        if matches!(
-            self,
-            Self::Db(_)
-                | Self::Authz(orch_authz::Error::Db(_))
-                | Self::Settings(orch_settings::Error::Db(_))
-                | Self::Commands(CommandsError::Database(_))
-        ) {
-            return true;
-        }
-        let mut source = std::error::Error::source(self);
-        while let Some(error) = source {
-            if error.downcast_ref::<DbError>().is_some() {
-                return true;
-            }
-            source = error.source();
-        }
-        false
-    }
-
     /// A stored value or a machine's word that does not read.
     pub fn unreadable(what: impl std::fmt::Display) -> Self {
         Self::Unreadable(what.to_string())
@@ -139,24 +131,5 @@ impl EngineError {
 impl From<serde_json::Error> for EngineError {
     fn from(error: serde_json::Error) -> Self {
         Self::Unreadable(error.to_string())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_databases_own_failure_is_reported_as_waiting_for_its_recovery() {
-        assert!(EngineError::Db(DbError::Retry).is_database());
-        assert!(EngineError::Commands(CommandsError::Database(DbError::Retry)).is_database());
-        assert!(!EngineError::unreadable("what a machine answered does not read").is_database());
-        assert!(
-            !EngineError::Commands(CommandsError::Other(
-                "the machine's record could not be read just now".to_owned()
-            ))
-            .is_database()
-        );
-        assert!(!EngineError::Commands(CommandsError::Stopping).is_database());
     }
 }
