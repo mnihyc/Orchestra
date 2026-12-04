@@ -469,7 +469,7 @@ fn copy_file(
     reported: &mut Instant,
 ) -> Result<()> {
     let mut left = size;
-    let mut buffer = vec![0; crate::blobs::READ_CHUNK_BYTES];
+    let mut buffer = crate::blobs::scratch(size, crate::blobs::READ_CHUNK_BYTES);
     while left > 0 {
         crate::error::check_cancelled()?;
         let length = left.min(buffer.len() as u64) as usize;
