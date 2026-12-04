@@ -1,0 +1,7 @@
+contracts
+fmt
+clippy
+test -p orch-engine --lib -- sessions
+test -p orch-engine --lib -- jobs::source
+test -p orch-engine --test d417_feedback --test connected --test source_uniform --test turn_environment --test source
+test -p orch-api-core --test threads_read --test binding_set --test threads_settings --test workspace_source
