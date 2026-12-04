@@ -36,7 +36,7 @@ export async function prepareLayoutRoute(page: Page, row: LayoutRoute): Promise<
   }
   if (row.fixture === 'document-tree') { await documentTreeFixture(page); return; }
   if (row.fixture === undefined) return;
-  const response = await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double/screen-gate`, { data: { name: row.fixture } });
+  const response = await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double/screen-gate`, { data: { name: row.fixture } });
   expect(response.ok(), `Install ${row.fixture}`).toBe(true);
 }
 
@@ -143,6 +143,6 @@ export async function personalReportFixtures(page: Page): Promise<void> {
 export async function resourceFixtures(page: Page): Promise<void> {
   await personalReportFixtures(page);
   // HTTP, aggregate and live reads share the native records and current-reader checks.
-  const native = await page.request.post('http://127.0.0.1:' + (process.env.ORCH_DOUBLE_PORT ?? '41871') + '/__double/request-feeds/fixtures');
+  const native = await page.request.post('http://127.0.0.1:' + (process.env.ORCH_DOUBLE_PORT ?? '31871') + '/__double/request-feeds/fixtures');
   if (!native.ok()) throw new Error('The native resource fixtures were not installed.');
 }
