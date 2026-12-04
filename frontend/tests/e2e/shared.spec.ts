@@ -11,7 +11,13 @@ test('the rail opens Shared with me and the list keeps a private ancestor unname
   const node = await read<Node>(`/api/v1/nodes/${ACME.mainThread}`);
   const shared: Node = { ...node, name: 'Just this thread', path: [{ id: ACME.org, kind: 'org', name: null, redacted: true }, { id: node.id, kind: node.kind, name: 'Just this thread', redacted: false }] };
   let rows = [shared];
-  await page.route('**/api/v1/shared', async (route) => { await route.fulfill({ json: { items: rows, partial: false, next_cursor: null } }); });
+  // The list is searched by the server: the kind and the words go with the read, and it answers only what matches them.
+  await page.route(/\/api\/v1\/shared(?:\?.*)?$/u, async (route) => {
+    const asked = new URL(route.request().url()).searchParams;
+    const kind = asked.get('kind'), words = (asked.get('q') ?? '').toLocaleLowerCase().split(/\s+/u).filter(Boolean);
+    const items = rows.filter((row) => (kind === null || row.kind === kind) && words.every((word) => row.name.toLocaleLowerCase().includes(word)));
+    await route.fulfill({ json: { items, partial: false, next_cursor: null } });
+  });
   await page.getByRole('link', { name: 'Shared with me', exact: true }).first().click();
   await expect(page.getByRole('heading', { name: 'Shared with me', exact: true })).toBeVisible();
   const table = page.getByRole('table', { name: 'Shared with me', exact: true });
@@ -24,12 +30,17 @@ test('the rail opens Shared with me and the list keeps a private ancestor unname
   await page.getByRole('combobox', { name: 'Kind', exact: true }).click();
   await page.getByRole('option', { name: 'Thread', exact: true }).click();
   await expect(table).toBeVisible();
-  await page.getByRole('searchbox', { name: 'Filter this page', exact: true }).fill('absent name');
+  await page.getByRole('searchbox', { name: 'Find in Shared with me', exact: true }).fill('absent name');
   await expect(page.getByText('No shared thing matches', { exact: true })).toBeVisible();
-  await page.getByRole('searchbox', { name: 'Filter this page', exact: true }).fill('Just this');
+  await page.getByRole('searchbox', { name: 'Find in Shared with me', exact: true }).fill('Just this');
   await expect(table).toBeVisible();
   rows = [];
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  // The server answers the searched list: with the kind and the words still set, nothing left is what matches nothing.
+  await expect(page.getByText('No shared thing matches', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Just this thread', exact: true })).toHaveCount(0);
+  // Without them, the same empty answer is the empty list itself.
+  await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
   await expect(page.getByText('Nothing shared here yet', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Just this thread', exact: true })).toHaveCount(0);
 });
