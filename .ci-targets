@@ -1,0 +1,2 @@
+web-e2e tests/e2e/thread.spec.ts --retries=0 --reporter=line -g "names the offline read cause"
+web-e2e tests/e2e/harness-observation-history.spec.ts --retries=0 --reporter=line
