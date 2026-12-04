@@ -23,6 +23,25 @@ async function picker(page:Page,dialog:Locator,name:string):Promise<void> {
   await expectOrdinaryWizardControls(dialog,`${name} picker`);
 }
 
+/** A chip of the dialog (Model, Agent, Effort): reached by Tab, opened by Enter, its list closed by Escape, with the focus back on it. */
+async function chipPicker(page:Page,dialog:Locator,what:string):Promise<void> {
+  const name=new RegExp(`^${what}: `);
+  const choice=dialog.getByRole('button',{name});
+  await expect(choice).toBeVisible();
+  await tabTo(page,name);
+  await expect(choice).toBeFocused();
+  await page.keyboard.press('Enter');
+  const list=page.getByRole('dialog',{name:what,exact:true}).filter({has:page.getByRole('menu',{name:what,exact:true})});
+  await expect(list).toBeVisible();
+  // A tooltip of the chip or of a row with cut words is a layer in front of the list and takes an Escape of its own first.
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await expect(list).toHaveCount(0,{timeout:1_000});
+  }).toPass();
+  await expect(choice).toBeFocused();
+  await expectOrdinaryWizardControls(dialog,`${what} picker`);
+}
+
 for(const width of [1440,400]) for(const theme of ['light','dark'] as const) {
   test.describe(`ordinary wizard controls at ${width}px in ${theme}`,() => {
     test.beforeEach(async ({page}) => {
@@ -42,7 +61,8 @@ for(const width of [1440,400]) for(const theme of ['light','dark'] as const) {
       await expect(dialog.getByText('What it runs on',{exact:true})).toHaveCount(0);
       await expect(dialog.locator('[data-thread-change-pickers]').getByRole('combobox',{name:'Environment',exact:true})).toHaveCount(0);
       await expectOrdinaryWizardControls(dialog,'switch plan');
-      await picker(page,dialog,'Agent and provider');
+      await chipPicker(page,dialog,'Model');
+      await chipPicker(page,dialog,'Agent');
       await expect(dialog.getByRole('button',{name:/^Options/})).toHaveCount(0);
       await expectOrdinaryWizardControls(dialog,'compact switch confirmation');
 
@@ -69,7 +89,9 @@ for(const width of [1440,400]) for(const theme of ['light','dark'] as const) {
       const dialog=wizard(page,'Fork “Main thread”');
       await expect(dialog.locator('[data-plan]')).toBeVisible();
       await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
-      for(const name of ['History','Provider','Environment']) await picker(page,dialog,name);
+      await picker(page,dialog,'History');
+      await chipPicker(page,dialog,'Model');
+      await picker(page,dialog,'Environment');
       await confirmNoAgentAccess(dialog);
       await dialog.getByRole('button',{name:/^Options/}).click();
       await expectOrdinaryWizardControls(dialog,'fork options');
@@ -99,6 +121,9 @@ for(const width of [1440,400]) for(const theme of ['light','dark'] as const) {
       await expectOrdinaryWizardControls(dialog,'environment done');
       await dialog.getByRole('button',{name:'Done',exact:true}).click();
 
+      // The environment's header holds its name and main act; Details opens its other acts, the menu among them.
+      const details=page.locator('[data-main-area] header').first().getByRole('button',{name:'Details',exact:true});
+      if(await details.getAttribute('aria-expanded')==='false') await details.click();
       await page.getByRole('button',{name:'Actions for Sandbox'}).click();
       await page.getByRole('menuitem',{name:'Recreate…',exact:true}).click();
       dialog=wizard(page,'Recreate Sandbox');
