@@ -9,6 +9,8 @@ use super::add_mode_choices;
 
 use super::secret_failed;
 
+use crate::middleware::authorization;
+
 use crate::middleware::requests::ApiError;
 
 use crate::middleware::requests::ApiResult;
@@ -24,6 +26,10 @@ use orch_api_contract::nodes::NodeKind;
 use orch_api_contract::nodes::NodeRef;
 
 use orch_api_contract::settings as api;
+
+use orch_authz::Act;
+
+use orch_authz::Policy;
 
 use orch_authz::Principal;
 
@@ -46,7 +52,25 @@ pub use orch_api_base::routes::settings::readers::PreparedSettings;
 pub use orch_api_base::routes::settings::readers::PreparedSecrets;
 
 pub use orch_api_base::routes::settings::readers::resolved_views;
-use orch_api_base::routes::settings::readers::{prepare_settings_views, require_readable};
+/// The native readers' existing NodeView decision, on this operation's current Principal.
+/// The caller owns credential restoration and operation admission on the supplied snapshot;
+/// no child endpoint selection, replacement caller or wide-name proof is created here.
+async fn readable(conn: &mut Conn, principal: &Principal, node: Id) -> ApiResult<()> {
+    let bounded = principal
+        .caller()
+        .grant()
+        .is_some_and(|grant| grant.operation_scope().is_some());
+    authorization::require_projected(
+        conn,
+        principal,
+        node,
+        authorization::VIEW,
+        Act::Use,
+        Policy::default(),
+        bounded,
+    )
+    .await
+}
 
 /// Resolve the same values, locks and writability hints as the native node settings list.
 pub(crate) async fn prepare_settings(
@@ -54,7 +78,11 @@ pub(crate) async fn prepare_settings(
     principal: &Principal,
     node: Id,
 ) -> ApiResult<PreparedSettings> {
-    prepare_settings_views(conn, principal, node, None).await
+    readable(conn, principal, node).await?;
+    Ok(PreparedSettings {
+        node,
+        views: resolved_views(conn, principal, node, None).await?,
+    })
 }
 orch_api_base::__api_bind_e928a69f70!();
 
@@ -132,7 +160,7 @@ pub(crate) async fn prepare_secrets(
     principal: &Principal,
     node: Id,
 ) -> ApiResult<PreparedSecrets> {
-    require_readable(conn, principal, node).await?;
+    readable(conn, principal, node).await?;
     let list = match secrets::list(conn, Owner::Node(node)).await {
         Ok(list) => list,
         Err(error) => return Err(secret_failed(conn, node, error).await),

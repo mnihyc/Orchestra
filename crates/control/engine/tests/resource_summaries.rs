@@ -77,7 +77,7 @@ async fn accept_as(world: &World, target: SummaryTarget, issuer: Id) -> Id {
         range: None,
     })
     .unwrap();
-    let source = json!({"target":target,"range":selected.pinned_range(),"snapshot":selected.material.snapshot,"policy":selected.policy.fingerprint,"selection":selected.backend_selection().unwrap()});
+    let source = json!({"target":target,"range":selected.pinned_range(),"snapshot":selected.material.snapshot,"policy":selected.policy.fingerprint});
     let accepted = rows::enqueue(
         &mut tx,
         cache.id,
@@ -172,7 +172,7 @@ async fn chosen(world: &World) {
         .set(
             world.topic,
             "auto.summarizer",
-            json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":world.provider,"offering":MODEL}}}),
+            json!({"kind":"model","provider_id":world.provider,"model_name":MODEL}),
         )
         .await;
 }
@@ -585,7 +585,6 @@ async fn a_document_changed_during_model_io_discards_only_the_answer_and_keeps_i
     let receipt = discarded
         .attempt_facts
         .expect("the paid discarded attempt keeps its own receipt");
-    assert_eq!(receipt["provider_id"], json!(world.provider));
     assert_eq!(receipt["usage_owner_id"], json!(world.ada));
     assert_eq!(receipt["producer"]["offering"], json!(MODEL));
     assert!(

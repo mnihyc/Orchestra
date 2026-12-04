@@ -9,6 +9,5 @@ export interface ChoiceInheritance {
 }
 
 export function InheritedChoiceLabel({ choice }: { choice: ChoiceInheritance }) {
-  // The words keep one line; where the field is narrower than both, the value gives way first.
-  return <span className="inline-flex min-w-0 items-baseline gap-2"><span className="shrink-0 whitespace-nowrap">{choice.label}</span>{' '}<span className="min-w-0 truncate font-normal text-text-muted">{choice.value}</span></span>;
+  return <span className="inline-flex min-w-0 items-baseline gap-2"><span>{choice.label}</span>{' '}<span className="min-w-0 truncate font-normal text-text-muted">{choice.value}</span></span>;
 }

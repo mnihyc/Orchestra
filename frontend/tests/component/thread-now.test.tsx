@@ -5,38 +5,30 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type * as Live from '@/realtime/live';
 import type * as Threads from '@/api/threads';
-import type * as Calls from '@/api/calls';
 import { approvalKey } from '@/api/approvals';
 import { threadScreenFactsQuery } from '@/api/threads';
 import { activityWords, ThreadNowProvider } from '@/features/thread/NowLine';
 import { StateFact } from '@/features/thread/Header';
-import { ChangesButton } from '@/features/thread/ChangesButton';
-import { PinnedApprovals } from '@/features/thread/PinnedApprovals';
-import { Profiler } from 'react';
 import { StatusLine } from '@/features/timeline/StatusLine';
 import { BlockedBanner } from '@/features/thread/BlockedBanner';
 import { waitingWords } from '@/features/timeline/waiting';
 import { ViewCompactContext } from '@/features/workbench/Narrow';
 import { useAppearance } from '@/lib/appearance';
-import type { CallRecovery, Item, Thread } from '@/generated/api-types';
+import type { Item, Thread } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { formatSpan } from '@/lib/time';
-import { flushDeltas, threadViewOf, threadWriter } from '@/realtime/stores/thread';
+import { threadWriter } from '@/realtime/stores/thread';
 import { defaultThreadRead } from '@/realtime/threadScope';
-import { ALLOW_DENY, agentMessage, approvalItem, command, harnessApproval, reasoning, threadInput, toolCall, turn } from '../doubles/thread-rows';
+import { ALLOW_DENY, approvalItem, command, harnessApproval, reasoning, turn } from '../doubles/thread-rows';
 import { me, userRef } from '../doubles/fixtures';
 import { snapshot } from '../unit/continuation-fixtures';
 import { executionDisplay } from '../doubles/thread-display';
 import { show } from './support';
 
 const wire = vi.hoisted(() => ({ interrupt: vi.fn<typeof Threads.interruptTurn>() }));
-/** What the server says of the thread's model-call recovery, read by the banner and the live line alike. */
-const recoveries = vi.hoisted(() => ({ held: null as CallRecovery | null }));
 const ADA = userRef(me(1, 'ada', 'Ada'));
 const SILENT_AFTER_MS = 120_000;
 vi.mock('@/api/threads', async (original) => ({ ...await original<typeof Threads>(), interruptTurn: wire.interrupt }));
-vi.mock('@/api/calls', async (original) => ({ ...await original<typeof Calls>(),
-  callRecoveryQuery: (id: string) => ({ queryKey: ['call-recovery', id], queryFn: () => Promise.resolve({ recovery: recoveries.held }), staleTime: Infinity }) }));
 vi.mock('@/realtime/live', async (original) => ({ ...await original<typeof Live>(), useSocketStatus: () => ({ phase: 'ready' }) }));
 const ids: string[] = [];
 const appearance = useAppearance.getState();
@@ -56,21 +48,6 @@ function running(rows: (turnId: string) => Item[], more: { startedAt?: string } 
   return { id, source, current, thread };
 }
 const line = () => screen.getByRole('status');
-
-it('streams the answer without redrawing the approval state and file counts', () => {
-  vi.useFakeTimers();
-  const { id, current, thread } = running((turnId) => [agentMessage('answer', '', { turn: turnId, status: 'in_progress' })]);
-  const commits = vi.fn();
-  show(<Profiler id="turn-facts" onRender={commits}><StateFact thread={thread} compact />
-    <ChangesButton threadId={id} turnId={current.id} onOpen={() => undefined} /><PinnedApprovals threadId={id} /></Profiler>);
-  commits.mockClear();
-  act(() => {
-    threadWriter.delta(id, { item_id: 'answer', field: 'text', offset: 0, len: 4, data: 'text' });
-    flushDeltas();
-  });
-  expect(threadViewOf(id).items.get('answer')?.payload).toMatchObject({ text: 'text' });
-  expect(commits).not.toHaveBeenCalled();
-});
 
 it.each(['en', 'zh-CN'] as const)('keeps the admitted start deadline on the current stage and never borrows one for a missing receipt in %s', async (locale) => {
   await setLocale(locale);
@@ -187,27 +164,6 @@ it.each([
   expect(view.container.querySelector('[data-status-line]')).toHaveTextContent(formatSpan(expected, { locale: 'en', timeZone: 'UTC' }));
 });
 
-it('keeps one clock across the steps of a start, also once its turn exists, and counts afresh for the next message', () => {
-  vi.useFakeTimers(); vi.setSystemTime(Date.parse('2026-10-01T10:05:00.000Z'));
-  const source = snapshot(null); const id = source.thread.id; ids.push(id);
-  const asked = { ...threadInput('asked', 'Start two sub-agents', { author: ADA, position: '1', state: 'delivering' }), created_at: '2026-10-01T10:03:00.000Z' };
-  const thread = { ...source.thread, display: executionDisplay('starting'), state: 'starting', starting_step: 'files', starting_since: '2026-10-01T10:03:30.000Z',
-    current_turn_id: null, updated_at: '2026-10-01T10:04:00.000Z' } as Thread;
-  threadWriter.reset(id, { ...source, thread, turns: [], items: [], inputs: [asked] }, false);
-  const view = show(<StatusLine threadId={id} />);
-  const clock = () => view.container.querySelector('[data-status-item="waited"]');
-  expect(clock()).toHaveTextContent(formatSpan(90_000, { locale: 'en', timeZone: 'UTC' }));
-  // The next step says only when it began itself; the clock goes on from the first.
-  const starting = { ...turn('start-turn', { state: 'starting', ordinal: 1, inputId: 'asked' }), thread_id: id, started_at: null };
-  act(() => threadWriter.apply(id, { thread: { ...thread, starting_step: 'session', starting_since: '2026-10-01T10:04:50.000Z', current_turn_id: starting.id, seq: thread.seq + 1 }, turns: [starting] }));
-  expect(clock()).toHaveTextContent(formatSpan(90_000, { locale: 'en', timeZone: 'UTC' }));
-  // Another message's start is another clock.
-  const next = { ...threadInput('next', 'Then the tests', { author: ADA, position: '2', state: 'delivering' }), created_at: '2026-10-01T10:04:55.000Z' };
-  act(() => threadWriter.apply(id, { thread: { ...thread, starting_step: 'files', starting_since: '2026-10-01T10:04:58.000Z', current_turn_id: null, seq: thread.seq + 2 },
-    inputs: [{ ...asked, state: 'delivered', seq_updated: 1 }, next] }));
-  expect(clock()).toHaveTextContent(formatSpan(2_000, { locale: 'en', timeZone: 'UTC' }));
-});
-
 it.each(['en', 'zh-CN'] as const)('keeps the start command, what holds it up and its step clock together in the dock in %s', async (locale) => {
   await setLocale(locale);
   vi.useFakeTimers(); vi.setSystemTime(Date.parse('2026-10-01T10:05:00.000Z'));
@@ -220,44 +176,6 @@ it.each(['en', 'zh-CN'] as const)('keeps the start command, what holds it up and
   expect(line()).toHaveTextContent(i18n.t('thread.starting.behind', { what: i18n.t('thread.starting.work.fsMkdir'), other: i18n.t('thread.starting.other.fsRecord') }));
   expect(view.container.querySelector('[data-status-item="waited"]')).toHaveTextContent(/1\D+30/);
   expect(screen.getAllByRole('status')).toHaveLength(1);
-});
-
-it.each(['en', 'zh-CN'] as const)('says how many sub-agents work when several were started together, and the one by its name when it works alone, in %s', async (locale) => {
-  await setLocale(locale);
-  const child = (id: string, name: string, status: 'in_progress' | 'completed') => (turnId: string) => toolCall(id, { kind: 'subagent', child_stream: `sub:${id}`, name, role: 'Explore', prompt: null,
-    state: status === 'in_progress' ? 'running' : 'completed' }, { turn: turnId, title: name, status });
-  const { id } = running((turnId) => [child('one', 'Find the login flow', 'in_progress')(turnId), child('two', 'Find the tests', 'in_progress')(turnId)]);
-  show(<StatusLine threadId={id} />);
-  expect(line()).toHaveTextContent(i18n.t('thread.now.subagents', { count: 2 }));
-  act(() => threadWriter.apply(id, { items: [{ ...child('one', 'Find the login flow', 'completed')('now-turn'), seq_updated: 50 }] }));
-  expect(line()).toHaveTextContent(i18n.t('timeline.step.subagent', { name: 'Find the tests' }));
-});
-
-it.each(['en', 'zh-CN'] as const)('keeps a clock on a step of a start once its turn exists and says when the step has made no progress for the silence setting, in %s', async (locale) => {
-  // The words follow the language and the clock the person's own format, as on a page where both are theirs.
-  await setLocale(locale); useAppearance.setState({ locale });
-  vi.useFakeTimers(); vi.setSystemTime(Date.parse('2026-10-01T10:05:00.000Z'));
-  const source = snapshot(null), id = source.thread.id; ids.push(id);
-  const current = { ...turn('credential-turn', { state: 'starting', ordinal: 2, inputId: 'later-input' }), thread_id: id, started_at: null };
-  const thread: Thread = { ...source.thread, display: executionDisplay('starting'), state: 'starting', starting_step: 'credential',
-    starting_since: '2026-10-01T10:04:30.000Z', current_turn_id: current.id, updated_at: '2026-10-01T10:04:30.000Z' };
-  threadWriter.reset(id, { ...source, thread, turns: [current], items: [] }, false);
-  const cache = new QueryClient();
-  cache.setQueryData(threadScreenFactsQuery(id).queryKey, { silent_after_secs: SILENT_AFTER_MS / 1_000, plan_answered_by: 'writers' });
-  const view = show(<QueryClientProvider client={cache}><StatusLine threadId={id} /></QueryClientProvider>);
-  const step = i18n.t('thread.starting.credential', { provider: thread.binding?.provider.name ?? '' });
-  const stalled = i18n.t('timeline.status.startSilent', { step });
-  const waited = () => view.container.querySelector('[data-status-item="waited"]');
-  expect(line()).toHaveTextContent(step);
-  expect(line()).not.toHaveTextContent(stalled);
-  expect(waited()).toHaveTextContent(formatSpan(30_000, { locale, timeZone: 'UTC' }));
-  // The step stands for longer than the silence setting: the line says so, beside the one clock that goes on.
-  vi.setSystemTime(Date.parse('2026-10-01T10:06:35.000Z'));
-  await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
-  expect(line()).toHaveTextContent(stalled);
-  expect(waited()).toHaveTextContent(formatSpan(126_000, { locale, timeZone: 'UTC' }));
-  expect(screen.getAllByRole('status')).toHaveLength(1);
-  cache.clear();
 });
 
 it('does not call it silence while a tool runs', async () => {
@@ -346,31 +264,6 @@ for(const locale of ['en','zh-CN'] as const)for(const theme of ['light','dark'] 
   const view=show(<ViewCompactContext.Provider value={width===400}><div style={{width}}><BlockedBanner thread={thread} onProceed={()=>undefined}/><StatusLine threadId={id} blockedReasonShown/></div></ViewCompactContext.Provider>);
   expect(screen.getAllByText(reason,{exact:true})).toHaveLength(1);
   expect(view.container.querySelector('[data-status-line]')).toBeNull();
-});
-
-it.each(['en', 'zh-CN'] as const)('keeps a scheduled call recovery on the live line with Retry now and Stop, and a stopped one in the banner alone, in %s', async (locale) => {
-  await setLocale(locale);
-  const source = snapshot(null), id = source.thread.id; ids.push(id);
-  const thread: Thread = { ...source.thread, state: 'blocked', lock: null, current_turn_id: null, blocked: { reason: 'error', detail: 'call_recovery', sandbox: null } };
-  threadWriter.reset(id, { ...source, thread, turns: [], items: [] }, false);
-  const scheduled: CallRecovery = { state: 'scheduled', failure: { code: 'provider_busy', message: 'Synthetic capacity', retryable: true, window: null, said: null, resets_at: null, incomplete: false },
-    rule_id: 'busy', step: { type: 'retry', delay_secs: 60, times: 3, backoff: 2 }, attempt: 2, due_at: new Date(Date.now() + 60_000).toISOString(), detail: null, count: null, window_secs: null };
-  // The thread screen's dock: the blocked banner above, the live line below, both shown to someone who drives the thread.
-  const dock = () => <><BlockedBanner thread={thread} onProceed={() => undefined} /><StatusLine threadId={id} blockedReasonShown /></>;
-  recoveries.held = scheduled;
-  const waiting = show(dock());
-  expect(await screen.findByRole('button', { name: i18n.t('calls.retryNow') })).toBeVisible();
-  expect(screen.getAllByRole('button', { name: i18n.t('calls.stop') })).toHaveLength(1);
-  expect(screen.getByRole('status', { name: i18n.t('calls.status') })).toBeVisible();
-  waiting.unmount();
-  recoveries.held = { ...scheduled, state: 'stopped', step: null, due_at: null, detail: 'repeat_limit', count: 4, window_secs: 300 };
-  const stopped = show(dock());
-  expect(await screen.findByRole('button', { name: i18n.t('calls.continue') })).toBeVisible();
-  expect(screen.getAllByRole('button', { name: i18n.t('calls.retry') })).toHaveLength(1);
-  expect(screen.queryByRole('button', { name: i18n.t('calls.retryNow') })).toBeNull();
-  expect(screen.queryByRole('status', { name: i18n.t('calls.status') })).toBeNull();
-  // Nothing is left on the live line for the banner's recovery: no empty place to tab into.
-  expect(stopped.container.querySelector('[data-status-place="live"]')).toBeNull();
 });
 
 it.each(['en','zh-CN'] as const)('retains a blocked reason where a read-only dock has no recovery banner in %s',async(locale)=>{

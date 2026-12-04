@@ -208,16 +208,6 @@ pub async fn ensure(
     .fetch_optional(conn).await?)
 }
 
-/// Keep the governing places stable through the source check. A child may still
-/// reference its parent by foreign key while the document tree scope is held.
-pub async fn lock_places(conn: &mut Conn, places: &[Id]) -> Result<(), DbError> {
-    sqlx::query("SELECT id FROM nodes WHERE id=ANY($1) ORDER BY id FOR NO KEY UPDATE")
-        .bind(places)
-        .fetch_all(conn)
-        .await?;
-    Ok(())
-}
-
 /// Individual options follow the existing document-tree scope prefix, then the ordinary
 /// thread/node/settings serialization footprint, before the document/cache writer. Call on
 /// the native writer's short action transaction; no lock is retained across model IO.
@@ -236,12 +226,16 @@ pub async fn lock_document_options(
     {
         threads::tools::lock_threads(conn, &[original.node_id]).await?;
     }
-    let nodes = hierarchy::with_ancestors(conn, &[original.node_id])
+    let mut nodes = hierarchy::with_ancestors(conn, &[original.node_id])
         .await?
         .into_iter()
         .map(|row| row.id)
         .collect::<Vec<_>>();
-    lock_places(conn, &nodes).await?;
+    nodes.sort_unstable();
+    nodes.dedup();
+    for node in &nodes {
+        hierarchy::lock(conn, *node).await?;
+    }
     sqlx::query("SELECT node_id,key FROM settings WHERE key=$1 AND (node_id=ANY($2) OR node_id IS NULL) ORDER BY node_id NULLS FIRST FOR UPDATE")
         .bind(orch_settings_contract::registry::keys::SUMMARY_TARGETS).bind(&nodes).fetch_all(&mut *conn).await?;
     let current = documents::lock(conn, document).await?;
@@ -773,7 +767,7 @@ pub async fn topic_threads(
 ) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
         "SELECT t.node_id FROM threads t JOIN nodes n ON n.id=t.node_id \
-         WHERE $1=ANY(n.path) AND t.side_of IS NULL AND NOT delegated_execution_only(t.node_id) AND ($2::uuid IS NULL OR t.node_id>$2) \
+         WHERE $1=ANY(n.path) AND t.side_of IS NULL AND ($2::uuid IS NULL OR t.node_id>$2) \
          AND NOT EXISTS(SELECT 1 FROM nodes a WHERE a.id=ANY(n.path) AND (a.deleted_at IS NOT NULL OR a.archived_at IS NOT NULL)) \
          ORDER BY t.node_id LIMIT $3"
     ).bind(topic).bind(after).bind(limit).fetch_all(conn).await?)

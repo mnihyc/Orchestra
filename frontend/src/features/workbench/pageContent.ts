@@ -21,8 +21,7 @@ export function usePageContent(address: string | null, view: string, rootRef: Re
       const root = rootRef.current;
       if (published || root?.isConnected !== true) return;
       const reads = viewReadState(cache);
-      const busy = [...root.querySelectorAll('[aria-busy="true"], [data-screen-loading]')].some((element) => element.closest('[data-after-content]') === null);
-      if (reads.pending || busy || root.textContent.trim() === '') return;
+      if (reads.pending || root.querySelector('[aria-busy="true"], [data-screen-loading]') !== null || root.textContent.trim() === '') return;
       const session = client.session.getState();
       if (session.status !== 'signed_in' || session.userId === null) return;
       published = true;

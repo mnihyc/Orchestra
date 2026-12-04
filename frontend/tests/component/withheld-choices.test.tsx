@@ -85,7 +85,6 @@ for (const locale of ['en', 'zh-CN'] as const) {
     serve([{ choice: 'access', key: 'cyber_access_program', reason: { why: 'feature', feature: 'codex.cyber_access' } }]);
     show(<ModelEffort thread={native} />);
     const control = await screen.findByRole('button', { name: chip(i18n.t('composer.model.access.title'), i18n.t('composer.model.access.none')) });
-    expect(control).toHaveTextContent(chip(i18n.t('composer.model.access.title'), i18n.t('composer.model.access.none')));
     expect(control).toHaveAttribute('aria-description', i18n.t('composer.withheld.feature'));
     expect(control).toBeEnabled();
     await user.click(control);

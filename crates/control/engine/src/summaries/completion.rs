@@ -11,13 +11,12 @@ use orch_db::queries::{resources::thread_engine as resources, threads};
 use orch_db::{Conn, DbError};
 use orch_link_contract::commands::{ProviderComplete, ProviderCompleteResult, SerialKey};
 use orch_summarizer_contract::summarizer::{OUTPUT_CUT, SummarizeError};
-use orch_summarizer_model::{Complete, CompletionAnswer, CompletionRequest, Reasoning};
+use orch_summarizer_model::{Complete, Reasoning};
 use orch_types::{Id, Json};
 use serde_json::json;
 
 pub(super) mod automatic;
 mod paid;
-pub(super) mod program;
 
 /// A model failure with no matching policy must not fall back to an unrelated retry timer.
 pub(super) const NO_RULE: &str = "calls.details.rule_unavailable";
@@ -60,7 +59,7 @@ fn lowest_first(efforts: &[String]) -> Vec<&str> {
     ranked.into_iter().map(|(_, effort)| effort).collect()
 }
 
-pub(crate) fn effort_is_offered(params: &Json, model: &Json) -> bool {
+fn effort_is_offered(params: &Json, model: &Json) -> bool {
     match orch_provider_contract::calls::requested_effort(params) {
         Ok(None) => true,
         Ok(Some(effort)) => model["efforts"]
@@ -90,8 +89,7 @@ pub(super) async fn recover(
     conn: &mut Conn,
     limit: i64,
 ) -> Result<(), EngineError> {
-    program::retire_finished(engine, conn, limit).await?;
-    let calls: Vec<Call> = sqlx::query_as("SELECT id,node_id,topic_id,thread_id,provider_id,person_id,issued_by,entry_id,model_name,created_at FROM summary_calls WHERE purpose = 'summary' AND program_backend IS NULL ORDER BY created_at,id LIMIT $1")
+    let calls: Vec<Call> = sqlx::query_as("SELECT id,node_id,topic_id,thread_id,provider_id,person_id,issued_by,entry_id,model_name,created_at FROM summary_calls WHERE purpose = 'summary' ORDER BY created_at,id LIMIT $1")
         .bind(limit).fetch_all(&mut *conn).await.map_err(DbError::from)?;
     for call in calls {
         let status = engine.inner.commands.status(call.id).await?;
@@ -153,104 +151,23 @@ pub(super) struct Host {
     pub(super) goal_capture: Option<super::facts::GoalCapture>,
 }
 
-async fn masked_material(
-    conn: &mut Conn,
-    node: Id,
-    topic: Id,
-    environment: Option<Id>,
-    system: &str,
-    input: &str,
-) -> Result<Json, SummarizeError> {
-    crate::raw_events::mask_summary(
-        conn,
-        node,
-        topic,
-        environment,
-        json!({"system": system, "input": input}),
-    )
-    .await
-    .map_err(internal)?
-    .ok_or_else(|| SummarizeError::Skipped("Redaction is unavailable.".into()))
-}
-
-async fn pool_demand(
-    conn: &mut Conn,
-    node: Id,
-    target: &orch_provider_contract::pools::Target,
-    text: (&str, &str),
-    output: i64,
-    params: Option<&Json>,
-    protocol: Option<&str>,
-) -> Result<Option<crate::calls::RequestDemand>, SummarizeError> {
-    if !matches!(target, orch_provider_contract::pools::Target::Pool { .. }) {
-        return Ok(None);
-    }
-    let thread = threads::thread(conn, node).await.map_err(internal)?;
-    let topic = thread.as_ref().map_or(node, |thread| thread.topic_id);
-    let environment = thread.as_ref().and_then(|thread| thread.environment_id);
-    let material = masked_material(conn, node, topic, environment, text.0, text.1).await?;
-    Ok(Some(crate::calls::RequestDemand::summary(
-        material["system"].as_str().unwrap_or_default(),
-        material["input"].as_str().unwrap_or_default(),
-        output,
-        params,
-        protocol,
-    )))
-}
-
 impl Host {
-    async fn recovery_context(
+    fn recovery_context(
         &self,
-        conn: &mut Conn,
         call: &Call,
         root: Id,
         configured: &(Id, String),
         request: &ProviderComplete,
         writer: Id,
-    ) -> Result<orch_types::Json, EngineError> {
+    ) -> orch_types::Json {
         let mut context = json!({"root_input":root,"root_call":root,"configured_provider":configured.0,"configured_model":configured.1,"provider_id":call.provider_id,"model":call.model_name,"author_id":writer,"workflow_id":self.workflow,"task":self.task});
-        context["failed_protocol"] = json!(request.protocol);
-        let retained = crate::calls::read_root(
-            conn,
-            call.node_id,
-            orch_provider_contract::calls::Purpose::Summary,
-            root,
-        )
-        .await?
-        .filter(|row| row.state == "running" && row.context["next_call"] == json!(call.id))
-        .and_then(|row| row.context.get("candidate").cloned())
-        .map(serde_json::from_value::<crate::calls::SelectedCandidate>)
-        .transpose()?
-        .filter(|candidate| {
-            candidate.provider_id == request.provider_id && candidate.model == request.model_name
-        });
         if request.provider_id != configured.0
             || request.model_name != configured.1
             || request.params.is_some()
-            || retained.is_some()
         {
-            let params = request.params.clone().unwrap_or_else(|| json!({}));
-            let mut selected = retained.unwrap_or_else(|| {
-                let mut intent = orch_provider_contract::calls::Candidate::model(
-                    request.provider_id,
-                    request.model_name.clone(),
-                );
-                intent.params = params.clone();
-                crate::calls::SelectedCandidate {
-                    intent,
-                    choice_id: None,
-                    provider_id: request.provider_id,
-                    model: request.model_name.clone(),
-                    route: None,
-                    agent_id: None,
-                    params: params.clone(),
-                    dimensions: None,
-                }
-            });
-            selected.params = params;
-            context["candidate"] = json!(selected);
+            context["candidate"] = json!({"provider_id":request.provider_id,"model":request.model_name,"params":request.params.clone().unwrap_or_else(||json!({}))});
         }
-        Ok(context)
+        context
     }
 
     async fn skip_candidate(
@@ -407,7 +324,6 @@ impl Host {
             .background_provider_use(
                 &mut tx,
                 &ProviderUse {
-                    pool: None,
                     purpose: orch_access_contract::permissions::UsagePurpose::Summary,
                     person: writer,
                     node,
@@ -532,15 +448,16 @@ impl Host {
             return Err(SummarizeError::Skipped("Resource switched off".into()));
         }
         let topic = thread.as_ref().map_or(node, |thread| thread.topic_id);
-        let material = masked_material(
+        let material = crate::raw_events::mask_summary(
             &mut tx,
             node,
             topic,
             thread.as_ref().and_then(|thread| thread.environment_id),
-            &request.system,
-            &request.input,
+            json!({"system":request.system,"input":request.input}),
         )
-        .await?;
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| SummarizeError::Skipped("redaction is unavailable".to_owned()))?;
         request.system = material["system"].as_str().unwrap_or_default().to_owned();
         request.input = material["input"].as_str().unwrap_or_default().to_owned();
         if !already_issued {
@@ -932,10 +849,7 @@ impl Host {
                     .and_then(|failure| failure.remove("output_limit"))
                     .and_then(|limit| limit.as_bool())
                     .unwrap_or(false);
-                let context = self
-                    .recovery_context(&mut tx, &call, root_call, configured, &request, writer)
-                    .await
-                    .map_err(internal)?;
+                let context = self.recovery_context(&call, root_call, configured, &request, writer);
                 let recovery = crate::calls::reserve(
                     &mut tx,
                     node,
@@ -980,13 +894,9 @@ impl Host {
                 {
                     return Err(SummarizeError::Skipped(reason.to_owned()));
                 }
-                let context = self
-                    .recovery_context(&mut tx, &call, root_call, configured, &request, writer)
-                    .await
-                    .map_err(internal)?;
                 let recovery=crate::calls::reserve(&mut tx,node,orch_provider_contract::calls::Purpose::Summary,self.call,
                     &json!({"code":"provider_unreachable","message":"The model request did not finish","retryable":true}),
-                    context,self.engine.inner.clock.now()).await.map_err(internal)?;
+                    self.recovery_context(&call,root_call,configured,&request,writer),self.engine.inner.clock.now()).await.map_err(internal)?;
                 tx.commit().await.map_err(DbError::from).map_err(internal)?;
                 if recovery.is_none() {
                     return Err(SummarizeError::Skipped(NO_RULE.to_owned()));
@@ -1054,15 +964,10 @@ impl Complete for Host {
         else {
             return Ok(Reasoning::default());
         };
-        let protocol = if provider.kind == "subscription" {
-            None
-        } else {
-            let Some(protocol) =
-                super::resource::completion_protocol(&provider.protocols).map_err(internal)?
-            else {
-                return Ok(Reasoning::default());
-            };
-            Some(protocol)
+        let Some(protocol) =
+            super::resource::completion_protocol(&provider.protocols).map_err(internal)?
+        else {
+            return Ok(Reasoning::default());
         };
         let Some(model) = resources::model(&mut tx, provider_id, model_name)
             .await
@@ -1074,7 +979,7 @@ impl Complete for Host {
             &model.parameters,
             &model.groups,
             &model.option_layers,
-            protocol.as_deref(),
+            Some(&protocol),
         )
         .map_err(internal)?;
         let mut reasoning = Reasoning {
@@ -1092,7 +997,6 @@ impl Complete for Host {
                     .background_provider_use(
                         &mut tx,
                         &ProviderUse {
-                            pool: None,
                             purpose: orch_access_contract::permissions::UsagePurpose::Summary,
                             person: writer,
                             node,
@@ -1116,13 +1020,9 @@ impl Complete for Host {
     async fn complete(
         &self,
         node: Id,
-        request: CompletionRequest,
-    ) -> Result<CompletionAnswer, SummarizeError> {
+        mut request: ProviderComplete,
+    ) -> Result<ProviderCompleteResult, SummarizeError> {
         use orch_provider_contract::calls::Purpose;
-        if request.backend.route == "summary.delegation" {
-            return self.complete_program(node, request).await;
-        }
-        let mut request = request.into_api()?;
         let configured = (request.provider_id, request.model_name.clone());
         let mut tx = self.engine.db().begin().await.map_err(internal)?;
         let plan = crate::calls::plan_service(
@@ -1142,77 +1042,12 @@ impl Complete for Host {
         .await
         .map_err(internal)?;
         let crate::calls::ServicePlan::Ready { call, candidate } = plan else {
-            let reason = crate::calls::read_root(&mut tx, node, Purpose::Summary, self.call)
-                .await
-                .map_err(internal)?
-                .as_ref()
-                .and_then(crate::calls::administrative_pause_reason)
-                .unwrap_or("Call recovery needs attention or its scheduled time");
-            tx.commit().await.map_err(DbError::from).map_err(internal)?;
-            return Err(SummarizeError::Skipped(reason.to_owned()));
+            return Err(SummarizeError::Skipped(
+                "Call recovery needs attention or its scheduled time".to_owned(),
+            ));
         };
-        if let Some(intent) = candidate {
-            let Some(writer) = self.writer else {
-                return Err(SummarizeError::Skipped(
-                    "The setting writer is unavailable".to_owned(),
-                ));
-            };
-            let original;
-            let caller = if let Some(work) = self.resource.as_ref() {
-                original = work
-                    .caller(&mut tx, self.engine.inner.clock.as_ref())
-                    .await
-                    .map_err(internal)?;
-                &original
-            } else {
-                original = orch_authz::Caller::session(writer).with_admin_mode(false);
-                &original
-            };
-            let mut recovery = crate::calls::read_root(&mut tx, node, Purpose::Summary, self.call)
-                .await
-                .map_err(internal)?;
-            if request.protocol.is_empty()
-                && let Some(previous) = recovery
-                    .as_ref()
-                    .and_then(|row| row.context["failed_protocol"].as_str())
-            {
-                request.protocol = previous.to_owned();
-            }
-            let demand = pool_demand(
-                &mut tx,
-                node,
-                &intent.target,
-                (&request.system, &request.input),
-                request.max_output_tokens,
-                request.params.as_ref(),
-                Some(&request.protocol),
-            )
-            .await?;
-            let resolved = self
-                .engine
-                .resolve_recovery_candidate(
-                    &mut tx,
-                    &crate::calls::DestinationRequest {
-                        node,
-                        purpose: Purpose::Summary,
-                        root: self.call,
-                        attempt: call,
-                        retained_route: None,
-                        demand,
-                    },
-                    std::slice::from_ref(caller),
-                    &intent,
-                    &request.model_name,
-                )
-                .await
-                .map_err(internal)?;
-            let Some(candidate) = resolved.selected else {
-                self.skip_candidate(&mut tx, node, &resolved.reason).await?;
-                tx.commit().await.map_err(DbError::from).map_err(internal)?;
-                return Err(SummarizeError::Skipped(
-                    "The configured recovery pool has no eligible member".into(),
-                ));
-            };
+        if let Some(candidate) = candidate {
+            let candidate = *candidate;
             if let Some(reason) =
                 crate::calls::switched_off_reason(&mut tx, candidate.provider_id, &candidate.model)
                     .await
@@ -1224,6 +1059,11 @@ impl Complete for Host {
                 tx.commit().await.map_err(DbError::from).map_err(internal)?;
                 return Err(SummarizeError::Skipped(reason.to_owned()));
             }
+            let Some(writer) = self.writer else {
+                return Err(SummarizeError::Skipped(
+                    "The setting writer is unavailable".to_owned(),
+                ));
+            };
             let target = resources::provider(&mut tx, candidate.provider_id)
                 .await
                 .map_err(internal)?;
@@ -1231,12 +1071,22 @@ impl Complete for Host {
                 .await
                 .map_err(internal)?
                 .filter(|model| model.enabled);
-            let protocol = match target.as_ref() {
-                Some(provider) => {
-                    super::resource::recovery_protocol(&provider.protocols, &request.protocol)
-                        .map_err(internal)?
-                }
-                None => None,
+            let supported = match target.as_ref() {
+                Some(provider) => super::resource::completion_protocol(&provider.protocols)
+                    .map_err(internal)?
+                    .is_some(),
+                None => false,
+            };
+            let original;
+            let caller = if let Some(work) = self.resource.as_ref() {
+                original = work
+                    .caller(&mut tx, self.engine.inner.clock.as_ref())
+                    .await
+                    .map_err(internal)?;
+                &original
+            } else {
+                original = orch_authz::Caller::session(writer).with_admin_mode(false);
+                &original
             };
             let reason = if !self
                 .engine
@@ -1253,7 +1103,7 @@ impl Complete for Host {
                     || target.deleted_at.is_some()
                     || target.protocols.is_empty()
             }) || model.is_none()
-                || protocol.is_none()
+                || !supported
             {
                 Some("candidate_unavailable")
             } else if model
@@ -1271,14 +1121,26 @@ impl Complete for Host {
                     "The configured model candidate is unavailable".to_owned(),
                 ));
             }
+            let target = target.ok_or_else(|| {
+                SummarizeError::Skipped("The configured provider is unavailable".to_owned())
+            })?;
+            let mut recovery = crate::calls::read_root(&mut tx, node, Purpose::Summary, self.call)
+                .await
+                .map_err(internal)?;
             let retained_protocol = recovery
                 .as_ref()
                 .filter(|row| row.context["next_call"] == json!(call))
                 .and_then(|row| row.context["next_protocol"].as_str())
                 .map(str::to_owned);
-            request.protocol = retained_protocol.or(protocol).ok_or_else(|| {
-                SummarizeError::Skipped("The provider offers no generation interface".into())
-            })?;
+            request.protocol = retained_protocol.unwrap_or_else(|| {
+                if target.protocols.contains(&request.protocol) {
+                    return request.protocol.clone();
+                }
+                super::resource::completion_protocol(&target.protocols)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default()
+            });
             request.provider_id = candidate.provider_id;
             request.model_name = candidate.model.clone();
             request.params = Some(candidate.params.clone());
@@ -1321,6 +1183,6 @@ impl Complete for Host {
                     .bind(node).bind(self.call).execute(&mut *conn).await.map_err(DbError::from).map_err(internal)?;
             }
         }
-        answer.map(CompletionAnswer::from)
+        answer
     }
 }

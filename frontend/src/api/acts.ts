@@ -18,12 +18,10 @@
  * request that changes nothing a screen reads (a preview, a ticket, a part of an upload) has an entry that
  * says so.
  */
-import { collectionRows, seedNamedPages, type PageOf } from '@/api/collection';
-import type { InfiniteData, Query, QueryClient, QueryKey } from '@tanstack/react-query';
+import type { Query, QueryClient, QueryKey } from '@tanstack/react-query';
 
 import { type Act, client } from '@/api/client';
 import { ENROLLMENT_PROGRESS, enrollmentChanges, enrollmentProgressKey, type EnrollmentChange } from '@/api/enrollment';
-import { applyMachineGatewayChoice, type MachineGatewayChoice } from '@/api/gateways';
 import { answerChanges } from '@/api/actAnswers';
 import { pathOf, type AccessKind } from '@/api/access';
 import { agentSharePatches, type AgentSharesChange } from '@/api/agentShareChanges';
@@ -40,7 +38,6 @@ import { queryFeed } from '@/realtime/queryFeeds';
 import { queryAuthorityAllows } from '@/api/queryAuthority';
 import { repairEnvironmentMcp, type EnvironmentMcpChange } from '@/api/mcpChanges';
 import { reachKeys, refreshReach } from '@/api/adminReach';
-import { retirePoolReads } from '@/api/poolReadCut';
 
 // ---------------------------------------------------------------- what a change is
 
@@ -83,13 +80,7 @@ export interface MissingProjection {
 }
 /** Bodyless administrative revocations repair their existing credential inventory suppliers. */
 export interface AdminCredentialsChanged { adminCredentials: { kind: 'tokens' } | { kind: 'sessions'; person: string } }
-interface PoolReadsChanged {
-  poolReads: true;
-  root?: string;
-  allRoots?: true;
-  savedMember?: { pool: string; previous: number; revision: number };
-}
-export type Change = EnvironmentMcpChange | AgentSharesChange | AdminCredentialsChanged | AdminOrgRestoreChange | AdminUserChange | MetaChange | Stale | Followed | SessionAuthorityChanged | PoolReadsChanged | RowChange | ThreadChange | ValueChange | CollectionChange | StateChange | ResourceRepair | MissingProjection | { parallelRepairs: readonly MissingProjection[] } | AgentReachChange | EnrollmentChange | MachineGatewayChoice | DocumentTreeChange | DocumentDirectoryChange | { people: true; authority?: true; cut?: number; always?: true } | { approvalViews: true } | { relatedViews: true } | { outsideViews: true } | { capViews: { id: string; value?: Record<string, unknown> } } | { rateViews: { nodeId: string | null } };
+export type Change = EnvironmentMcpChange | AgentSharesChange | AdminCredentialsChanged | AdminOrgRestoreChange | AdminUserChange | MetaChange | Stale | Followed | SessionAuthorityChanged | RowChange | ThreadChange | ValueChange | CollectionChange | StateChange | ResourceRepair | MissingProjection | AgentReachChange | EnrollmentChange | DocumentTreeChange | DocumentDirectoryChange | { people: true; authority?: true; cut?: number; always?: true } | { approvalViews: true } | { relatedViews: true } | { outsideViews: true } | { capViews: { id: string; value?: Record<string, unknown> } } | { rateViews: { nodeId: string | null } };
 
 /** The value of a parameter of the request's path, by its name in the template: `p('id')`. */
 export type PathParam = (name: string) => string;
@@ -105,10 +96,6 @@ const kinds = (...heads: string[]): Stale[] => heads.map((head) => every(head));
 /** Bodyless favorite writes omit both the ordered list and each filtered name page's star state. */
 const favoriteViews = (): Change[] => [
   { missing: [only('favorites'), every('names')], allObserved: true, cancelPending: true },
-];
-/** A shortcut kept, moved or removed: the shortcut lists of the places in view and the person's own list are read again; a place's count comes on its tree's feed. */
-const shortcutViews = (): Change[] => [
-  { missing: [every('shortcuts'), only('favorites'), every('names')], allObserved: true, cancelPending: true },
 ];
 const ones = (id: string, ...heads: string[]): Stale[] => heads.map((head) => one(id, head));
 /** What an act changes in a list or page that its answer does not carry: each one shown is read again, and each one held without being shown is dropped, so that none comes back stale. */
@@ -133,7 +120,7 @@ const ended = (changes: readonly Change[], id: string): Change[] => changes.map(
 
 /** Every list a place is a row of, and what counts the places in it. */
 const placeLists = (): Change[] => [
-  ...kinds('node', 'org', 'orgs', 'children', 'topics', 'activity', 'deleted', 'everything', 'names', 'recents', 'favorites', 'shortcuts'),
+  ...kinds('node', 'org', 'orgs', 'children', 'topics', 'activity', 'deleted', 'everything', 'names', 'recents', 'favorites'),
   ...kinds('shared-with-me', 'tree-places', 'places', 'first-steps', 'trace', 'outside-port-openings', 'user-shares'),
   TREES,
 ];
@@ -149,13 +136,12 @@ const placeContents = (): Change[] => [shown(every('children'), every('topics'),
 
 /** Who may do what with what lies in a place changed: its page, its defaults or its roles, which reach everything inside it. */
 const placeAccess = (): Change[] => [
-  { poolReads:true,allRoots:true },
   { relatedViews: true },
   shown(every('provider-trial'), every('accepted-orch-tools')),
   ...kinds('page', 'page-people', 'page-effective', 'page-history', 'defaults', 'roles', 'preview', 'agent-shares'),
   ...kinds('thread-shared', 'thread-shared-tree', 'environment-reach', AGENT_REACH, 'access-requests', 'holder-search', 'node', 'members'),
   ...kinds('copy-destinations', 'holdings', 'first-steps', 'usage', 'start-options', 'thread-binding-options', 'shared-with-me', 'outside-port-openings'),
-  ...kinds('thread-instructions', 'thread-session-skills', 'model-inputs', 'model-input-block', 'user-shares'),
+  ...kinds('thread-instructions', 'model-inputs', 'model-input-block', 'user-shares'),
   TREES,
 ];
 
@@ -175,7 +161,6 @@ const THING_VIEWS: Readonly<Record<string, readonly string[]>> = {
   'mcp-servers': ['mcp-server', 'mcp-servers'],
   mounts: ['mount', 'mounts', 'mount-uses'],
   skills: ['skill', 'skills', 'skill-versions', 'skill-draft'],
-  pools: ['pool','pools','pool-members','pool-expanded','pool-choices','pool-choice-details'],
 };
 
 /** Who may do what with one thing changed (`object` is how the API addresses its kind); a place's change reaches what is in it. */
@@ -187,20 +172,19 @@ const access = (object: string, id: string, homed = true): Change[] => {
   if (object === 'nodes') return [...placeAccess(), one(id, 'node'), dependents, beside];
   const views = THING_VIEWS[object] ?? [];
   return [
-    ...(['providers','hosts','templates','environments','pools','mounts'].includes(object)?[{poolReads:true,...(object==='pools'?{root:id}:{})} as PoolReadsChanged]:[]),
     { relatedViews: true },
     dependents,
     beside,
     ...(object === 'documents' ? [blocks(id)] : []),
     // Another page may say what this one gives: a thread's page says whether the people on it reach its environment.
-    ...kinds('copy-destinations', 'page', 'preview', 'holder-search', 'access-requests', 'shared-with-me', 'user-shares', 'thread-session-skills'),
+    ...kinds('copy-destinations', 'page', 'preview', 'holder-search', 'access-requests', 'shared-with-me', 'user-shares'),
     ...views.map((head, index) => (index === 0 ? one(id, head) : every(head))),
   ];
 };
 
 /** Settings resolve down the tree: what a place sets is what every place, thread and resource inside it reads. */
 const settings = (): Change[] =>
-  kinds('copy-destinations', 'settings', 'secrets', 'thread-screen-facts', 'thread-parameters', 'thread-session-skills', 'thread-limits', 'start-options', 'thread-binding-options', 'usage', 'usage-caps', 'first-steps', 'page', 'defaults', 'preview', 'provider-model-defaults', 'provider-settings', 'environment-settings', 'host-settings', AGENT_REACH, 'environment-ports', 'notifiers', 'channels');
+  kinds('copy-destinations', 'settings', 'secrets', 'thread-screen-facts', 'thread-parameters', 'thread-limits', 'start-options', 'thread-binding-options', 'usage', 'usage-caps', 'first-steps', 'page', 'defaults', 'preview', 'provider-model-defaults', 'provider-settings', 'environment-settings', 'host-settings', AGENT_REACH, 'environment-ports', 'notifiers', 'channels');
 
 const relatedSettings = (key: string): Change[] => key.startsWith('related.') || key.startsWith('search.semantic.') ? [{ relatedViews: true }] : [];
 /** A saved identity list omits each viewer/root's resolved model eligibility and default. Repair shown Ask reads only. */
@@ -239,7 +223,7 @@ const thread = (id: string): Change[] => [
   conversation(id),
   every('environment-reach'),
   every(AGENT_REACH),
-  ...ones(id, 'node', 'thread', 'thread-parameters', 'accepted-orch-tools', 'thread-session-skills', 'thread-limits', 'thread-outline', 'thread-catchup', 'thread-sides', 'thread-instructions', 'model-inputs', 'thread-items'),
+  ...ones(id, 'node', 'thread', 'thread-parameters', 'accepted-orch-tools', 'thread-limits', 'thread-outline', 'thread-catchup', 'thread-sides', 'thread-instructions', 'model-inputs', 'thread-items'),
   ...ones(id, 'thread-context', 'thread-turn-usage', 'turn-cost'),
 ];
 
@@ -259,7 +243,7 @@ export function threadMcpChanges(current: Thread, before: Thread | null, rows: r
   const reported = rows.some((item) => item.thread_id === current.id && item.segment_id === current.current_segment_id
     && item.stream === 'main' && !item.before_orch && item.kind === 'marker'
     && item.payload.marker === 'harness_changed' && (item.payload.data.change === 'mcp_startup' || item.payload.data.change === 'mcp_configuration'));
-  return !changed && !reported ? [] : [{ missing: [{ key: ['environment-mcp', current.environment.id, current.id] }], allObserved: true, cancelPending: true }];
+  return !changed && !reported ? [] : [{ missing: [{ key: ['environment-mcp', current.environment.id, current.id], exact: true }], cancelPending: true }];
 }
 
 /** Threads were made, moved or changed where they run: the threads, their places and the trees. */
@@ -282,7 +266,7 @@ const files = (id: string): Change[] => [...ones(id, 'workspace-stat', 'workspac
 /** One provider, with what its pages and every chooser of a provider read. */
 const provider = (id: string): Change[] => [
   shown(one(id, 'provider-trial')),
-  ...ones(id, 'provider', 'provider-settings', 'provider-models', 'provider-model-defaults', 'provider-facts-models', 'provider-model-pages', 'provider-suggestion-pages', 'provider-threads', 'provider-caps', 'provider-login', 'settings'),
+  ...ones(id, 'provider', 'provider-settings', 'provider-model-defaults', 'provider-models', 'provider-facts-models', 'provider-threads', 'provider-caps', 'provider-login', 'settings'),
   ...kinds('providers', 'provider-setup', 'start-options', 'thread-binding-options', 'usage', 'thread-parameters', AGENT_REACH),
 ];
 
@@ -292,7 +276,7 @@ const template = (id: string): Change[] => [one(id, 'template'), ...kinds('templ
 const machine = (id: string): Change[] => [...ones(id, 'machine', 'machine-policy'), ...kinds('machines', 'providers', 'agents', 'environments', 'start-options', 'thread-binding-options', 'provider-setup', 'mounts', 'machine-environment-data')];
 const mcp = (id: string): Change[] => [one(id, 'mcp-server'), every('mcp-servers')];
 const mount = (id: string): Change[] => [...ones(id, 'mount', 'mount-uses'), ...kinds('mounts', AGENT_REACH)];
-const skill = (id: string): Change[] => [...ones(id, 'skill', 'skill-versions', 'skill-draft'), ...kinds('skills', 'thread-session-skills', 'skill-version', 'skill-version-file', 'skill-draft-file')];
+const skill = (id: string): Change[] => [...ones(id, 'skill', 'skill-versions', 'skill-draft'), ...kinds('skills', 'skill-version', 'skill-version-file', 'skill-draft-file')];
 
 /** A chat's own data beside its messages, which its feed keeps: the chat, the lists of chats and what the person keeps of each. */
 const chat = (id: string): Change[] => [only('chat', id), ...kinds('chats', 'chat-states')];
@@ -332,16 +316,6 @@ const me = (): Change[] => kinds('me', 'meta', 'profile', 'profile-activity', 's
  * with what it changes. Grouped by what it acts on.
  */
 export const ACTS: Readonly<Record<string, Entry>> = {
-  'POST /pools':()=>kinds('pools','everything','names'),
-  'POST /pools/{id}/duplicate':()=>kinds('pools','everything','names'),
-  'PUT /pools/{id}':(p)=>[{poolReads:true},...ones(p('id'),'pool'),...kinds('pools','everything','names')],
-  'DELETE /pools/{id}':(p)=>[{poolReads:true},gone(p('id'),'pool'),...kinds('pools','everything','names')],
-  'PUT /pools/{id}/members/{member_id}':(p)=>[{poolReads:true},...ones(p('id'),'pool')],
-  'PATCH /pools/{id}/members/{member_id}':(p)=>[{poolReads:true},...ones(p('id'),'pool')],
-  'DELETE /pools/{id}/members/{member_id}':(p)=>[{poolReads:true},...ones(p('id'),'pool')],
-  'POST /pools/{id}/recover':(p)=>[{poolReads:true},...ones(p('id'),'pool')],
-  'POST /pools/lending/list':()=>NOTHING,
-  'PUT /pools/lending/{entry_id}':()=>[{poolReads:true}],
   'PUT /me/admin-mode': () => [{ session: true }],
   'POST /me/admin-openings': () => kinds('trace'),
   // -- signing in and out: the session is the page's whole state, and the session's own events clear or set it
@@ -379,13 +353,9 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'DELETE /me/favorites/{node_id}': favoriteViews,
   'PUT /me/favorites/{kind}/{id}': favoriteViews,
   'DELETE /me/favorites/{kind}/{id}': favoriteViews,
-  'POST /nodes/{id}/shortcuts': shortcutViews,
-  'POST /shortcuts/{id}/move': shortcutViews,
-  'DELETE /shortcuts/{id}': shortcutViews,
   'POST /me/visits': () => NOTHING,
   'POST /me/recents': () => NOTHING,
   'POST /me/model-recents': () => NOTHING,
-  'POST /me/picker-recents': () => NOTHING,
   // What the interface keeps is shown as it is set; reading it back while more is being sent could bring back an older
   // value. Other devices hear of it by the person's news (`state`).
   'PUT /me/state/{key}': () => NOTHING,
@@ -436,6 +406,7 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'POST /skills/{id}/draft/duplicate': () => kinds('skills', 'everything', 'names', 'trace'),
   'POST /environments/{id}/duplicate': () => [...kinds('environments', 'start-options', 'thread-binding-options', 'job', 'everything', 'names', 'trace'), TREES],
   'POST /chats/{id}/duplicate': () => [...kinds('chats', 'everything', 'names', 'trace'), TREES],
+  'POST /chats/{id}/duplicate/preview': () => NOTHING,
 
   // -- notifications and the ways a person is told
   'POST /notifications/read': () => inbox(),
@@ -499,7 +470,6 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'POST /nodes/{id}/announcements': (p) => [...place(p('id')), ...kinds('announcements')],
   'POST /orgs/{id}/messages': (p) => [{ missing: [only('admin-messages', p('id'))] }],
   // The sent list and the banner's settings are two projections the receipt omits; each is repaired where it is shown.
-  'PUT /admin/public-address': () => [{ missing: [only('admin', 'public-address')] }, { meta: true }],
   'POST /admin/messages': () => [{ missing: [only('admin-messages', 'system')] }, { missing: [only('admin', 'settings')] }, { meta: true }],
   'PATCH /tags/{id}': () => tagged(),
   'DELETE /tags/{id}': () => tagged(),
@@ -559,7 +529,6 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'PUT /environments/{id}/secrets/{name}': (p) => [one(p('id'), 'secrets'), ...kinds('settings')],
   'DELETE /environments/{id}/secrets/{name}': (p) => [one(p('id'), 'secrets'), ...kinds('settings')],
   'PUT /gateways': () => [{ key: ['gateway-catalogue'], exact: true }],
-  'PUT /machines/{machine_id}/gateway': (p) => [one(p('machine_id'),'machine-gateway')],
   'PUT /admin/settings/{key}': (p) => [...settings(), ...relatedSettings(p('key')), ...askModelSetting(p('key')), ...personalSkillsSetting(p('key')), ...kinds('meta', 'admin'), ...(p('key').startsWith('hosts.') ? kinds('host', 'hosts') : [])],
   'DELETE /admin/settings/{key}': (p) => [...settings(), ...relatedSettings(p('key')), ...askModelSetting(p('key')), ...personalSkillsSetting(p('key')), ...kinds('meta', 'admin'), ...(p('key').startsWith('hosts.') ? kinds('host', 'hosts') : [])],
 
@@ -655,7 +624,7 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'POST /nodes/{id}/documents': (p) => [...ones(p('id'), 'documents', 'node'), ...kinds('readme', 'exports'), TREES],
   'POST /nodes/{id}/documents/copy': (p) => [...ones(p('id'), 'documents', 'node'), TREES],
   'POST /nodes/{id}/documents/import': (p) => [...ones(p('id'), 'documents', 'node'), TREES],
-  'PATCH /documents/{id}': (p) => [...doc(p('id')), ...kinds('names', 'recents', 'node', 'user-shares', 'shortcuts', 'favorites'), TREES],
+  'PATCH /documents/{id}': (p) => [...doc(p('id')), ...kinds('names', 'recents', 'node', 'user-shares'), TREES],
   'PUT /documents/{id}/links': (p) => [one(p('id'), 'document-links')],
   'PUT /documents/{id}/summary-options': (p) => [
     one(p('id'), 'document-summary-options'),
@@ -664,10 +633,10 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'POST /summaries/{kind}/{id}/refresh': (p) => [
     { ...one(p('id'), 'resource-summary'), at: { index: 2, value: p('kind') } },
   ],
-  'DELETE /documents/{id}': (p) => [gone(p('id'), 'document'), gone(p('id'), 'document-versions'), ...kinds('documents', 'readme', 'node', 'names', 'trace-deleted', 'trace', 'user-shares', 'shortcuts', 'favorites'), TREES],
-  'POST /documents/{id}/restore': (p) => [...doc(p('id')), ...kinds('node', 'trace-deleted', 'deleted-inspection', 'trace', 'user-shares', 'shortcuts', 'favorites'), TREES],
+  'DELETE /documents/{id}': (p) => [gone(p('id'), 'document'), gone(p('id'), 'document-versions'), ...kinds('documents', 'readme', 'node', 'names', 'trace-deleted', 'trace', 'user-shares'), TREES],
+  'POST /documents/{id}/restore': (p) => [...doc(p('id')), ...kinds('node', 'trace-deleted', 'deleted-inspection', 'trace', 'user-shares'), TREES],
   'POST /documents/{id}/move/preview': () => NOTHING,
-  'POST /documents/{id}/move': (p) => [...doc(p('id')), ...access('documents', p('id')), ...kinds('node', 'shortcuts', 'favorites'), TREES],
+  'POST /documents/{id}/move': (p) => [...doc(p('id')), ...access('documents', p('id')), ...kinds('node'), TREES],
   // A batch of what is written is answered in the document's own feed, which keeps its blocks; nothing else reads them
   // while it is written, and a batch goes every few hundred milliseconds.
   'POST /documents/{id}/ops': () => NOTHING,
@@ -777,7 +746,6 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'POST /environments/{id}/ports/{port}/openings/preflight': () => NOTHING,
   'POST /environments/{id}/ports/{port}/openings': (p) => [...ones(p('id'), 'environment-ports', 'port-connections', 'port-connection-facts'), every('outside-port-openings')],
   'DELETE /port-openings/{id}': () => kinds('environment-ports', 'port-connections', 'port-connection-facts', 'outside-port-openings'),
-  'POST /environments/{id}/ports/{port}/use': () => NOTHING,
   'POST /environments/{id}/ports/{port}/enter': () => NOTHING,
   'PATCH /environments/{id}/ports/{port}/program': (p) => [one(p('id'), 'environment-ports')],
   'PUT /environments/{id}/ports/capabilities/{key}': (p) => [...environment(p('id')), every('port-requests')],
@@ -849,20 +817,17 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'POST /mcp-servers/{id}/reimport': (p) => mcp(p('id')),
   'DELETE /mcp-servers/{id}': (p) => [gone(p('id'), 'mcp-server'), every('mcp-servers')],
   'POST /mounts': () => kinds('mounts'),
-  'POST /mounts/{id}/delete-plan': () => NOTHING,
-  'POST /mounts/{id}/copy-plan': () => NOTHING,
-  'POST /mounts/{id}/copy': (p) => [only('mount-copy-job', p('id'))],
   'PATCH /mounts/{id}': (p) => mount(p('id')),
   'PUT /mounts/{id}/locations/{machine_id}': (p) => mount(p('id')),
   'PATCH /mounts/{id}/locations/{machine_id}': (p) => mount(p('id')),
   'DELETE /mounts/{id}/locations/{machine_id}': (p) => mount(p('id')),
   'DELETE /mounts/{id}/kept/{kept_id}': (p) => mount(p('id')),
-  'DELETE /mounts/{id}': (p) => [gone(p('id'), 'mount'), gone(p('id'), 'mount-uses'), ...kinds('mounts', 'storage', 'settings', 'environments'), ...inbox()],
+  'DELETE /mounts/{id}': (p) => [gone(p('id'), 'mount'), gone(p('id'), 'mount-uses'), every('mounts')],
 
   // -- skills: the resource, its versions and its draft
-  'POST /skills': () => kinds('skills', 'thread-session-skills'),
+  'POST /skills': () => kinds('skills'),
   'PATCH /skills/{id}': (p) => skill(p('id')),
-  'DELETE /skills/{id}': (p) => [gone(p('id'), 'skill'), gone(p('id'), 'skill-versions'), gone(p('id'), 'skill-draft'), every('skills'), every('thread-session-skills')],
+  'DELETE /skills/{id}': (p) => [gone(p('id'), 'skill'), gone(p('id'), 'skill-versions'), gone(p('id'), 'skill-draft'), every('skills')],
   'POST /skills/{id}/versions': (p) => skill(p('id')),
   'POST /skills/{id}/reimport': (p) => skill(p('id')),
   'POST /skills/{id}/draft': (p) => skill(p('id')),
@@ -878,9 +843,7 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'POST /admin/usage/catalogue': () => usage(),
 
   // -- the system's management
-  'POST /admin/releases/check': () => [only('admin', 'installation-records'), only('admin', 'server-update')],
-  'POST /admin/bundled-node/enrollment/retry': () => [only('admin', 'bundled-node-enrollment')],
-  'POST /admin/server-update': () => [only('admin', 'server-update')],
+  'POST /admin/releases/check': () => [only('admin', 'installation-records')],
   'POST /admin/users': () => kinds('admin', 'trace-users'),
   'PATCH /admin/users/{id}': () => [...kinds('admin', 'trace-users', 'trace-person'), ...people()],
   'DELETE /admin/tokens/{id}': () => [{ adminCredentials: { kind: 'tokens' } }],
@@ -908,11 +871,6 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'DELETE /admin/identity-providers/{id}': () => kinds('admin', 'meta'),
   // A test of a provider's sign-in says how it went, and the list says when each was last tried.
   'POST /admin/identity-providers/{id}/test': () => kinds('admin'),
-  // The secret of the human check is kept apart from every setting: what is read of it is whether one is kept, under Management.
-  'PUT /admin/human-check/secret': () => kinds('admin'),
-  'DELETE /admin/human-check/secret': () => kinds('admin'),
-  // A test of the human check says how it went and changes nothing a screen reads.
-  'POST /admin/human-check/test': () => NOTHING,
   // A rebuild in place changes only the page of search by meaning; the provider it makes is a provider like any.
   'POST /admin/semantic-search/{id}/rebuild': () => [...kinds('admin'), { relatedViews: true }],
   'POST /admin/semantic-search/{id}/keep': (p) => [...kinds('admin'), { relatedViews: true }, ...ones(p('id'), 'settings')],
@@ -986,32 +944,6 @@ function names(part: unknown, id: string, depth: number): boolean {
   if (Array.isArray(part)) return part.some((inner) => names(inner, id, depth + 1));
   if (typeof part === 'object' && part !== null) return Object.values(part).some((inner) => names(inner, id, depth + 1));
   return false;
-}
-
-/** An accepted destination can settle a complete unfiltered page. The server owns search and continuations. */
-async function repairDestinationPages(cache: QueryClient, change: CollectionChange['collection'], reader: number | undefined) {
-  const accepted = change.data;
-  if (!record(accepted) || typeof accepted.id !== 'string' || typeof accepted.created_at !== 'string') return;
-  const { id, created_at } = accepted;
-  const prefix = [...change.key, 'pages'];
-  for (const query of cache.getQueryCache().findAll({ queryKey: prefix })) {
-    if (client.session.getState().readerVersion !== reader) return;
-    const exact = { queryKey: query.queryKey, exact: true };
-    if (!query.isActive()) { cache.removeQueries(exact); continue; }
-    await cache.cancelQueries(exact);
-    if (client.session.getState().readerVersion !== reader) return;
-    if (cache.getQueryCache().find(exact) !== query || !query.isActive() || !queryAuthorityAllows(cache, query.meta)) continue;
-    const held = cache.getQueryData<InfiniteData<PageOf<{id:string; created_at:string}>>>(query.queryKey);
-    const page = held?.pages[0];
-    if (query.queryKey.at(-1) !== '' || held?.pages.length !== 1 || page?.next_cursor !== null) {
-      await cache.refetchQueries(exact);
-      continue;
-    }
-    const items = page.items.filter((row) => row.id !== id);
-    const index = items.findIndex((row) => row.created_at > created_at || row.created_at === created_at && row.id > id);
-    const position = index < 0 ? items.length : index;
-    cache.setQueryData(query.queryKey, { ...held, pages: [{ ...page, items: [...items.slice(0,position), accepted, ...items.slice(position)] }] });
-  }
 }
 
 /** Whether a query's key is of the data a change names. */
@@ -1107,44 +1039,6 @@ const repairedBindingReports = new WeakMap<Query, Map<string, string>>();
 const approvalRepairs = new WeakMap<Query, Promise<void>>();
 const outsideRepairs = new WeakMap<Query, Promise<void>>();
 const relatedRepairs = new WeakMap<Query, Promise<void>>();
-
-/** Authority cuts discard private pool pages before obtaining their current native projection. */
-async function repairPoolReads(cache:QueryClient,cuts:readonly PoolReadsChanged[],current:()=>boolean):Promise<void> {
-  retirePoolReads();
-  const roots=new Set(cuts.flatMap((cut)=>cut.root===undefined?[]:[cut.root]));
-  const allRoots=cuts.some((cut)=>cut.allRoots===true);
-  const receipt = cuts.length === 1 ? cuts[0]?.savedMember : undefined;
-  const session = client.session.getState();
-  const reader = `${session.userId ?? ''}:${session.readerVersion ?? 0}`;
-  const content=new Set(['pool-members','pool-expanded','pool-lending','pool-choices','pool-choice-details','pool-consent-names']);
-  const queries=cache.getQueryCache().getAll().filter((query)=>{
-    const [head,id]=query.queryKey;
-    if(typeof head==='string' && content.has(head))return true;
-    if(head==='pool')return allRoots || typeof id==='string' && (id === receipt?.pool || roots.has(id));
-    if(head==='pools')return allRoots || roots.size>0;
-    return head==='resource-library' && Array.isArray(id) && id.some((target:unknown)=>record(target) && record(target.object) && target.object.kind==='pool');
-  });
-  await Promise.all(queries.map(async(query)=>{
-    if(!query.isActive()){cache.removeQueries({queryKey:query.queryKey,exact:true});return;}
-    await cache.cancelQueries({queryKey:query.queryKey,exact:true});
-    if(!current() || cache.getQueryCache().find({queryKey:query.queryKey,exact:true})!==query)return;
-    const canRead = queryAuthorityAllows(cache, query.meta);
-    if (receipt && canRead && query.queryKey[0] === 'pool' && query.queryKey[2] === reader) {
-      const held = query.state.data;
-      // Advance only the version the person edited. The ordinary metadata read still checks access.
-      if (record(held) && held.id === receipt.pool && held.revision === receipt.previous) {
-        cache.setQueryData(query.queryKey, { ...held, revision: receipt.revision });
-      }
-    } else {
-      query.setState({data:undefined,error:null,status:'pending',fetchStatus:'idle'});
-    }
-    if (canRead) {
-      const refreshed = cache.refetchQueries({ queryKey: query.queryKey, exact: true });
-      // Receipt-only saves finish once stale private rows are cleared. The list owns its loading and retry.
-      if (!receipt) await refreshed;
-    }
-  }));
-}
 
 /** A route or preference answer cannot supply independently admitted status for each visible place. */
 async function repairOutsideViews(cache: QueryClient, current: () => boolean): Promise<void> {
@@ -1404,8 +1298,6 @@ export async function applyChanges(changes: readonly Change[], cache: QueryClien
   const directoryHints = changes.filter((change): change is Extract<Change, { people: true }> => 'people' in change);
   const directoryCut = directoryHints.length === 0 ? undefined : Math.max(...directoryHints.map((change) => change.cut ?? capturePeopleHint(cache)));
   const readerVersion = client.session.getState().readerVersion;
-  const poolCuts=changes.filter((change):change is PoolReadsChanged=>'poolReads' in change);
-  if(poolCuts.length>0)await repairPoolReads(cache,poolCuts,()=>client.session.getState().readerVersion===readerVersion);
   const repairsBindings = changes.some((change) => 'missing' in change && change.missing.some((hint) => hint.key[0] === 'thread-binding-options')
     || 'key' in change && change.key[0] === 'thread-binding-options');
   const left: Stale[] = [];
@@ -1415,7 +1307,6 @@ export async function applyChanges(changes: readonly Change[], cache: QueryClien
   for (const change of changes) {
     if (client.session.getState().readerVersion !== readerVersion) return;
     if ('session' in change) continue;
-    if ('poolReads' in change) continue;
     const name = 'people' in change ? 'people' : JSON.stringify(change);
     if (seen.has(name)) continue;
     seen.add(name);
@@ -1495,13 +1386,14 @@ export async function applyChanges(changes: readonly Change[], cache: QueryClien
     else if ('outsideViews' in change) await repairOutsideViews(cache, () => client.session.getState().readerVersion === readerVersion);
     else if ('documentTree' in change) await applyDocumentTreeChange(cache, change.documentTree);
     else if ('documentDirectories' in change) await repairDocumentDirectories(cache, change.documentDirectories);
-    else if ('parallelRepairs' in change) await Promise.all(change.parallelRepairs.map((repair) => applyChanges([repair], cache)));
     else if ('missing' in change) {
       // A native live view repairs itself from its feed; a legacy hint must not evict or read it.
       const candidates=cache.getQueryCache().getAll().filter((query)=>queryFeed(query.queryKey)===null
         && change.missing.some((candidate)=>covers(candidate,query.queryKey))
-        && (change.containingRow===undefined || collectionRows(query.state.data).some((row)=>record(row) && row.id===change.containingRow))
-        && (change.containingAccount===undefined || collectionRows(query.state.data).some((row)=>record(row) && record(row.user) && row.user.id===change.containingAccount))
+        && (change.containingRow===undefined || Array.isArray(query.state.data)
+          && (query.state.data as unknown[]).some((row)=>record(row) && row.id===change.containingRow))
+        && (change.containingAccount===undefined || Array.isArray(query.state.data)
+          && (query.state.data as unknown[]).some((row)=>record(row) && record(row.user) && row.user.id===change.containingAccount))
         && (change.except === undefined || !names(query.queryKey, change.except, 0))
         && (change.dependentOn === undefined || record(query.state.data) && Array.isArray(query.state.data.depends)
           && !(query.queryKey[1] === change.dependentOn.object && query.queryKey[2] === change.dependentOn.id)
@@ -1530,10 +1422,6 @@ export async function applyChanges(changes: readonly Change[], cache: QueryClien
       if (client.session.getState().readerVersion !== readerVersion) return;
       await applyChanges(enrollmentChanges(cache, change.enrollment), cache);
     }
-    else if ('machineGateway' in change) {
-      await applyMachineGatewayChoice(cache, change.machineGateway);
-      if (client.session.getState().readerVersion !== readerVersion) return;
-    }
     else if ('agentShares' in change) await applyChanges(agentSharePatches(cache, change.agentShares), cache);
     else if ('agentReach' in change) {
       // The answer omits this independently authorized overview. Repair only native related
@@ -1549,13 +1437,7 @@ export async function applyChanges(changes: readonly Change[], cache: QueryClien
         }
       }
     }
-    else if ('value' in change) {
-      if (change.value.key.length === 1 && change.value.key[0] === 'sessions' && Array.isArray(change.value.data)) {
-        await seedNamedPages(cache, ['sessions'], change.value.data as unknown[], (row) => record(row) ? [row.user_agent, row.ip].filter((value) => typeof value === 'string').join(' ') : '');
-        if (client.session.getState().readerVersion !== readerVersion) return;
-      }
-      cache.setQueryData(change.value.key, change.value.data);
-    }
+    else if ('value' in change) cache.setQueryData(change.value.key, change.value.data);
     else if ('collection' in change) {
       if (change.cancelPending === true) {
         const query = cache.getQueryCache().find({ queryKey: change.collection.key, exact: true });
@@ -1564,7 +1446,6 @@ export async function applyChanges(changes: readonly Change[], cache: QueryClien
           || cache.getQueryCache().find({ queryKey: change.collection.key, exact: true }) !== query) return;
       }
       applyCollection(cache, change.collection);
-      if (change.collection.key[0] === 'destinations') await repairDestinationPages(cache, change.collection, readerVersion);
     }
     else if ('state' in change) cache.setQueryData<Record<string, unknown>>(['me-state'], (held) => {
       const before = held?.[change.state.key];
@@ -1672,7 +1553,7 @@ export function userEventChanges(what: string, data: Readonly<Record<string, unk
     case 'org_creation':
     case 'meta_changed':
       // Native hints contain no Meta DTO; its permission belongs to this exact current reader.
-      return [{ poolReads:true,allRoots:true },{ meta: true, ...(typeof data.request_id === 'string' && data.request_id !== '' ? { requestId: data.request_id } : {}) }];
+      return [{ meta: true, ...(typeof data.request_id === 'string' && data.request_id !== '' ? { requestId: data.request_id } : {}) }];
     case 'machines': {
       const machineId = id('machine_id');
       return resourceChanges('machine', machineId, data, 'news');
@@ -1689,7 +1570,7 @@ export function userEventChanges(what: string, data: Readonly<Record<string, unk
       return resourceChanges(id('kind') ?? '', id('id'), data, 'news');
     case 'connected':
       // Personal hints are not replayed. A reconnect repairs the visible permission cuts missed while offline.
-      return data.resumed === true ? [{ poolReads:true,allRoots:true },{ meta: true },{approvalViews:true}] : [];
+      return data.resumed === true ? [{ meta: true },{approvalViews:true}] : [];
     default:
       return [];
   }
@@ -1706,14 +1587,12 @@ const RESOURCE_LISTS: Readonly<Record<string, readonly string[]>> = {
   skill: ['skills'],
   environment: ['environments', 'start-options', 'thread-binding-options'],
   machine: ['machines'],
-  pool: ['pools','start-options','thread-binding-options'],
 };
 
 /** What a resource's own feed, or the person's news of one, says changed: that resource as every view reads it. */
 export function resourceChanges(kind: string, id: string | null, data: Readonly<Record<string, unknown>> = {}, source?: 'news' | 'baseline'): Change[] {
   if (!(kind in RESOURCE_LISTS) || id === null) return [];
-  const references:Change[]=[...(kind==='environment'?[{key:['reference-preview','environment_file',id]}]:kind==='skill'?kinds('thread-session-skills'):[]),
-    ...(['provider','host','template','environment','pool'].includes(kind) && (data.view_revoked===true || data.deleted===true || kind==='pool' && source!=='baseline')?[{poolReads:true} as PoolReadsChanged]:[])];
+  const references:Change[]=kind==='environment'?[{key:['reference-preview','environment_file',id]}]:[];
   if (data.deleted === true || data.view_revoked === true) return [{ row: { kind, id, value: null } },...references];
   let value = data.row ?? data[kind] ?? data.value;
   // Native events use the inventory's kind/value union; older servers may still send a flat row.

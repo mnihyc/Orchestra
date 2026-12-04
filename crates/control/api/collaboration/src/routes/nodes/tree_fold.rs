@@ -93,9 +93,9 @@ async fn visible_at_least(
     conn: &mut Conn,
     caller: &Caller,
     mut query: hierarchy::TreeFoldStructure,
-    wanted: i64,
     scan: i64,
 ) -> ApiResult<bool> {
+    let wanted = query.limit;
     let mut count = 0_i64;
     loop {
         let batch = hierarchy::tree_fold_structure_window(conn, &query).await?;
@@ -141,148 +141,6 @@ async fn visible_at_least(
         }
         query.limit = query.limit.max(scan);
     }
-}
-
-/// Which of `children` the reader may view, decided at once as [`visible_at_least`] decides each window; each visible
-/// child is kept with its fold's results.
-async fn visible_of(
-    output: &mut Folded,
-    ctx: &Ctx,
-    conn: &mut Conn,
-    caller: &Caller,
-    children: &[Id],
-) -> ApiResult<BTreeSet<Id>> {
-    if children.is_empty() {
-        return Ok(BTreeSet::new());
-    }
-    let mut targets = scoped_nodes(ctx, conn, caller, children).await?;
-    let plan = native::bind_known(
-        ctx,
-        &sources::TREE,
-        &[
-            scope::collection(Source::Results, targets.values().cloned().collect()),
-            scope::collection(Source::Groups, Vec::new()),
-        ],
-    )?;
-    let principal = native::preparation_principal(ctx, conn, caller, &plan).await?;
-    let visible = orch_authz::nodes::holding(
-        conn,
-        &principal,
-        &targets.keys().copied().collect::<Vec<_>>(),
-        PermissionName::OfNode(NodePermission::View),
-        Act::Use,
-        Policy::default(),
-    )
-    .await
-    .map_err(ApiError::internal)?;
-    let mut shown = BTreeSet::new();
-    for row in visible {
-        if let Some(target) = targets.remove(&row.id) {
-            output.visible.insert(row.id);
-            output.nodes.insert(row.id, target);
-            shown.insert(row.id);
-        }
-    }
-    Ok(shown)
-}
-
-/// Every place's work, finished, unread and group signals, each read once for all the places that still look for it, in
-/// the order and with the stop rules the one-place windows below keep: work before finished history, a place already
-/// waiting for an approval reads no more work, a place with a state reads no finished history, an unread place reads no
-/// more unread. A window that comes back full (more candidates than one page) leaves the reading to those one-place
-/// windows (false); re-reading a candidate there changes nothing, since a signal raises a place's fold once.
-async fn signals_together(
-    output: &mut Folded,
-    ctx: &Ctx,
-    conn: &mut Conn,
-    caller: &Caller,
-    parents: &[Id],
-    limit: i64,
-    possible_groups: bool,
-) -> ApiResult<bool> {
-    let full = |count: usize| i64::try_from(count).unwrap_or(i64::MAX) >= limit;
-    fn read<'a>(
-        caller: &Caller,
-        ctx: &Ctx,
-        places: &'a [Id],
-        limit: i64,
-        archived: bool,
-    ) -> hierarchy::TreeFoldRead<'a> {
-        hierarchy::TreeFoldRead {
-            user: caller.user(),
-            parents: places,
-            now: ctx.now,
-            after: None,
-            limit,
-            archived: Some(archived),
-        }
-    }
-    for signal in [
-        hierarchy::TreeFoldSignal::Work,
-        hierarchy::TreeFoldSignal::Finished,
-    ] {
-        let places = parents
-            .iter()
-            .copied()
-            .filter(|parent| output.raw_containers.contains(parent))
-            .filter(|parent| {
-                let held = state(output, *parent);
-                held != Some(ThreadDisplayState::WaitingApproval)
-                    && !(signal == hierarchy::TreeFoldSignal::Finished && held.is_some())
-            })
-            .collect::<Vec<_>>();
-        if places.is_empty() {
-            continue;
-        }
-        let batch =
-            hierarchy::tree_fold_window(conn, &read(caller, ctx, &places, limit, false), signal)
-                .await?;
-        if full(batch.len()) {
-            return Ok(false);
-        }
-        nodes(output, ctx, conn, caller, batch, false).await?;
-    }
-    for archived in [false, true] {
-        let places = parents
-            .iter()
-            .copied()
-            .filter(|parent| {
-                output.raw_containers.contains(parent) && !unread(output, *parent, archived)
-            })
-            .collect::<Vec<_>>();
-        if !places.is_empty() {
-            let batch = hierarchy::tree_fold_window(
-                conn,
-                &read(caller, ctx, &places, limit, archived),
-                hierarchy::TreeFoldSignal::Unread,
-            )
-            .await?;
-            if full(batch.len()) {
-                return Ok(false);
-            }
-            nodes(output, ctx, conn, caller, batch, false).await?;
-        }
-        if possible_groups {
-            let places = parents
-                .iter()
-                .copied()
-                .filter(|parent| !unread(output, *parent, archived))
-                .collect::<Vec<_>>();
-            if !places.is_empty() {
-                let batch = hierarchy::tree_group_signal_window(
-                    conn,
-                    &read(caller, ctx, &places, limit, archived),
-                    false,
-                )
-                .await?;
-                if full(batch.len()) {
-                    return Ok(false);
-                }
-                groups(output, ctx, conn, caller, batch, false).await?;
-            }
-        }
-    }
-    Ok(true)
 }
 
 /// The optional chat source is admitted separately from each counted node's View.
@@ -532,57 +390,27 @@ pub(super) async fn prepare(
         .await?
         .into_iter()
         .collect::<BTreeSet<_>>();
-    // Every place's first live and first archived child, in one statement and one decision of the reader's View: only a
-    // place whose first child of a class is hidden from the reader looks further, a window at a time.
-    let firsts: HashMap<(Id, bool), Id> = hierarchy::tree_fold_first_children(
-        conn,
-        root,
-        &containers.iter().copied().collect::<Vec<_>>(),
-    )
-    .await?
-    .into_iter()
-    .map(|(parent, archived, child)| ((parent, archived), child))
-    .collect();
-    let shown = visible_of(
-        &mut output,
-        ctx,
-        conn,
-        caller,
-        &firsts.values().copied().collect::<Vec<_>>(),
-    )
-    .await?;
     for parent in parents {
         for archived in [false, true]
             .into_iter()
             .filter(|_| containers.contains(parent))
         {
-            let first = firsts.get(&(*parent, archived)).copied();
-            if first.is_some() {
-                output.raw_containers.insert(*parent);
-            }
-            let has_children = match first {
-                None => false,
-                Some(child) if shown.contains(&child) => true,
-                Some(child) => {
-                    visible_at_least(
-                        &mut output,
-                        ctx,
-                        conn,
-                        caller,
-                        hierarchy::TreeFoldStructure {
-                            root,
-                            parent: *parent,
-                            direct: true,
-                            archived: Some(archived),
-                            after: Some(child),
-                            limit,
-                        },
-                        1,
-                        limit,
-                    )
-                    .await?
-                }
-            };
+            let has_children = visible_at_least(
+                &mut output,
+                ctx,
+                conn,
+                caller,
+                hierarchy::TreeFoldStructure {
+                    root,
+                    parent: *parent,
+                    direct: true,
+                    archived: Some(archived),
+                    after: None,
+                    limit: 1,
+                },
+                limit,
+            )
+            .await?;
             if (!archived || has_children)
                 && let Some(fold) = output.folds.get_mut(parent)
             {
@@ -603,7 +431,6 @@ pub(super) async fn prepare(
                     after: None,
                     limit: limit.saturating_add(1),
                 },
-                limit.saturating_add(1),
                 limit,
             )
             .await?;
@@ -688,19 +515,6 @@ pub(super) async fn prepare(
     )
     .await?
     .is_empty();
-    if signals_together(
-        &mut output,
-        ctx,
-        conn,
-        caller,
-        parents,
-        limit,
-        possible_groups,
-    )
-    .await?
-    {
-        return Ok(output);
-    }
     for parent in parents {
         // All current-work candidates precede finished-only history. The native display still decides the icon.
         for signal in [

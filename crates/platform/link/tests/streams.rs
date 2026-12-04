@@ -28,37 +28,6 @@ struct Rig {
     name: String,
 }
 
-#[tokio::test]
-async fn a_refused_provider_report_leaves_the_machine_ready_to_deliver_session_output() {
-    let rig = rig(
-        MachineSpec {
-            roles: vec![Role::Agent],
-            ..MachineSpec::default()
-        },
-        true,
-    );
-    rig.machine.link.connected().await;
-    let report = Event::ProviderLogin(orch_link_contract::foreign::LoginState::idle());
-    let provider = Stream::Provider {
-        provider_id: new_id(),
-    };
-    let outcome = rig.machine.link.publish(&provider, &report).await;
-    assert!(matches!(
-        outcome,
-        Err(orch_link::streams::PublishError::RoleMissing(
-            Role::Provider,
-            _
-        ))
-    ));
-    rig.machine.publish(&rig.stream, &title(0)).await;
-    assert!(
-        rig.controller
-            .wait_until(Duration::from_secs(20), |c| c.applied(&rig.name).len() == 1)
-            .await
-    );
-    assert_eq!(rig.machine.link.spool_status().borrow().problem, None);
-}
-
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_failed_authoritative_append_holds_its_publisher_reports_backpressure_and_retries_once_after_space_recovers()

@@ -57,8 +57,6 @@ export const resourceSummaryQuery = (target: ResourceSummaryTarget, range?: Reso
   const reader = summaryReaderKey();
   return queryOptions({
     queryKey: resourceSummaryKey(target, range),
-    // A summary is written beside the page; the page shows its content without waiting for it.
-    meta: { afterContent: true },
     queryFn: async ({ signal, client, queryKey }): Promise<ResourceSummaryReply> => {
       current();
       forgetSummaryOpening(client.getQueryData<ResourceSummaryReply>(queryKey));

@@ -169,7 +169,6 @@ const LINK_MEMBER: &str = rows::LINK_MEMBER;
 
 /// Binds this module's requests.
 pub fn mount(registry: &mut Registry) {
-    gateway::register(registry);
     reenrollment::mount(registry);
     enrollment::mount(registry);
     registry
@@ -181,7 +180,7 @@ pub fn mount(registry: &mut Registry) {
         .on(api::MachineEnrollmentTokenCreate, token_create)
         .on_snapshot_read_with_optional_operation(
             api::MachineGet,
-            individual::prepare_children,
+            crate::key_operations::native::selected::<individual::MachineRead>,
             individual::get,
         )
         .on(api::MachineEnrollmentInfoGet, enrollment_info)
@@ -205,9 +204,9 @@ pub fn mount(registry: &mut Registry) {
             crate::key_operations::native::stored_deferred::<probes::Probes, _, _>,
             probes::probe,
         )
-        .on_with_operation(
+        .on_with_optional_operation(
             api::MachineDirectoryList,
-            crate::key_operations::native::required_stored::<directories::Directories, _, _>,
+            crate::key_operations::native::stored::<directories::Directories, _, _>,
             directories::list,
         )
         .on_with_operation(api::MachinePolicyGet, read_operation::prepare, policy_get)
@@ -328,20 +327,12 @@ fn installation_info(config: &ServerConfig) -> api::MachineEnrollmentInfo {
 }
 
 async fn enrollment_info(ctx: Ctx, (): (), (): ()) -> ApiResult<api::MachineEnrollmentInfo> {
-    let mut conn = ctx.app.db.acquire().await?;
-    Ok(installation_info(
-        &installation_config(&ctx, &mut conn).await?,
-    ))
+    Ok(installation_info(&installation_config(&ctx)))
 }
 
 /// Commands and readiness use the same effective catalogue as enrollment, including an admin override.
-pub(crate) async fn installation_config(ctx: &Ctx, conn: &mut Conn) -> ApiResult<ServerConfig> {
+pub(crate) fn installation_config(ctx: &Ctx) -> ServerConfig {
     let mut config = (*ctx.app.config).clone();
-    let addresses = crate::public_addresses::read(&ctx.app, conn)
-        .await?
-        .addresses;
-    config.system.public_url = addresses.public_url;
-    config.system.alternate_urls = addresses.alternate_urls;
     config.gateway.instances.clear();
     config.gateway.endpoints = ctx
         .app
@@ -358,7 +349,7 @@ pub(crate) async fn installation_config(ctx: &Ctx, conn: &mut Conn) -> ApiResult
             .into(),
         })
         .collect();
-    Ok(config)
+    config
 }
 
 /// Never mint a secret for a command the shipped installer will refuse.
@@ -377,7 +368,7 @@ pub(crate) fn require_installable(config: &ServerConfig) -> ApiResult<()> {
 }
 
 /// The installers take explicit hosts, not browser-normalized IPv4 shorthands or encoded authorities.
-/// Keep the transport eligibility above; check the command's original spelling before minting.
+/// Keep the integrator's transport eligibility above; check the command's original spelling before minting.
 fn installer_syntax(address: &str) -> bool {
     if address
         .chars()
@@ -447,10 +438,6 @@ fn shown_facts(facts: &Json) -> Json {
         members.remove("installation");
         // Directory observations have their own management projection, never the generic facts blob.
         members.remove("data_directory");
-        if let Some(programs) = members.get_mut("programs").and_then(Json::as_object_mut) {
-            programs.insert("approvals".into(), json!([]));
-            programs.remove("machine_view");
-        }
         // Policy acknowledgements update the canonical policy before a later native facts event.
         // Capability support is a fact; its delegated/enabled state always comes from that policy.
         if let Some(capability) = members
@@ -647,8 +634,6 @@ pub(crate) async fn show_inventory_prepared(
     let hosts = &prepared.hosts;
     let ids: Vec<_> = found.iter().map(|row| row.id).collect();
     let software_updates = crate::component_updates::views(&ctx.app.link, conn, &ids).await?;
-    let sources: Vec<_> = found.iter().map(|row| (row.id, &row.facts)).collect();
-    let mut execution_approvals = programs::confirmations::among(conn, &sources).await?;
     let holdings: Vec<_> = prepared
         .effective
         .iter()
@@ -708,8 +693,6 @@ pub(crate) async fn show_inventory_prepared(
                 })
                 .flatten();
             Ok(Machine {
-                next_cursor: None,
-                execution_approvals: execution_approvals.remove(&row.id).unwrap_or_default(),
                 spool: row
                     .facts
                     .get("spool")
@@ -969,6 +952,8 @@ async fn token_create(
     (): (),
     body: api::MachineEnrollmentTokenCreateBody,
 ) -> ApiResult<EnrollmentToken> {
+    let installation = installation_config(&ctx);
+    require_installable(&installation)?;
     let authed = ctx.user()?;
     if !authorization::caller_of(authed)?.reaches(None) {
         return Err(ApiError::not_found());
@@ -1000,8 +985,6 @@ async fn token_create(
         Ok(Making::Refused(why)) => return Err(refused_making(&mut conn, home, why).await),
         Err(error) => return Err(refusals::problem(&mut conn, error).await),
     }
-    let installation = installation_config(&ctx, &mut conn).await?;
-    require_installable(&installation)?;
     drop(conn);
     let name_hint = body
         .name_hint
@@ -1364,7 +1347,6 @@ async fn policy_of(
     let machine = refs.get(&row.id).cloned().ok_or_else(ApiError::not_found)?;
     let Some(policy) = reported_policy(conn, row).await? else {
         return Ok(MachinePolicy {
-            platform_review: None,
             limits: None,
             machine_view: None,
             command: Some(policy_command(conn, row).await?),
@@ -1391,11 +1373,6 @@ async fn policy_of(
             .sections()
             .iter()
             .any(|section| readable.contains(section))
-        {
-            continue;
-        }
-        if *key == PolicyKey::ExecPlatform
-            && row.facts.get("runtime_platform").is_none_or(Json::is_null)
         {
             continue;
         }
@@ -1464,35 +1441,7 @@ async fn policy_of(
             writable,
         });
     }
-    let platform_review = if keys
-        .iter()
-        .any(|key| key.key == PolicyKey::ExecPlatform.as_str())
-    {
-        if let Some(build) = row
-            .facts
-            .get("runtime_platform")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-        {
-            let approved = policy.exec_platform.accepts(&build);
-            let approval = if approved {
-                programs::confirmations::among(conn, &[(row.id, &row.facts)]).await?.remove(&row.id)
-                    .unwrap_or_default().into_iter().find_map(|decision| matches!(decision.subject, orch_api_contract::machine_programs::MachineExecutionSubject::System{ .. }).then_some(decision.approval))
-            } else {
-                None
-            };
-            Some(orch_api_contract::resources::MachinePlatformReview {
-                build,
-                approved,
-                approval,
-            })
-        } else {
-            None
-        }
-    } else {
-        None
-    };
     Ok(MachinePolicy {
-        platform_review,
         limits: Some(api::MachineLimits {
             unit_context: row.runtime_id.is_some(),
             applicable_keys,
@@ -1559,8 +1508,6 @@ pub mod individual;
 #[path = "machines/mutations.rs"]
 pub mod mutations;
 
-#[path = "machines/gateway.rs"]
-mod gateway;
 #[path = "machines/policies.rs"]
 pub mod policies;
 

@@ -12,7 +12,7 @@ import { TopicStatusChip } from '@/features/topic/Status';
 import type { Topic } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
-import { toast, toastActs } from '@/ui/Toast';
+import { toast } from '@/ui/Toast';
 import { TooltipProvider } from '@/ui/Tooltip';
 import { org } from '../doubles/fixtures';
 import { ADA } from '../unit/general-access-fixtures';
@@ -120,12 +120,12 @@ describe('the topic status chip', () => {
     await act(() => Promise.resolve(finish?.(done)));
     view.rerender(<TopicStatusChip topic={done} allowed />);
     await waitFor(() => expect(screen.getByRole('button', { name: statusName('done') })).toBeEnabled());
-    const [undo] = toastActs(vi.mocked(toast).mock.calls.find(([entry]) => entry.tone === 'success')?.[0].action);
-    expect(undo?.label).toBe('Undo');
+    const notice = vi.mocked(toast).mock.calls.find(([entry]) => entry.tone === 'success')?.[0];
+    expect(notice?.action?.label).toBe('Undo');
     vi.mocked(changeTopicStatus).mockResolvedValue({ ...topic, revision: 9 });
-    await act(() => Promise.resolve(undo?.run()));
+    await act(() => Promise.resolve(notice?.action?.run()));
     await waitFor(() => expect(changeTopicStatus).toHaveBeenLastCalledWith(topic.id, 'open', 8));
-    undo?.run();
+    notice?.action?.run();
     expect(changeTopicStatus).toHaveBeenCalledTimes(2);
   });
 

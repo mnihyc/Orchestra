@@ -344,31 +344,6 @@ pub fn stored_deferred<'a, F: Stored, Q, B>(
     })
 }
 
-/// Bind the stored subject even for a browser session when the handler carries its
-/// admitted HTTP operation through a native command wait.
-pub fn required_stored<'a, F: Stored, Q, B>(
-    ctx: &'a Ctx,
-    conn: &'a mut Conn,
-    caller: &'a Caller,
-    _query: Q,
-    _body: B,
-) -> crate::registry::OperationFuture<'a> {
-    Box::pin(resolve_stored::<F>(ctx, conn, caller))
-}
-
-async fn resolve_stored<F: Stored>(
-    ctx: &Ctx,
-    conn: &mut Conn,
-    caller: &Caller,
-) -> ApiResult<OperationPlan> {
-    let declaration = F::ROWS
-        .iter()
-        .find(|row| row.operation == ctx.route.name)
-        .ok_or_else(declaration_error)?;
-    let (value, facts) = F::load(ctx, conn, declaration).await?;
-    finish_stored::<F>(ctx, conn, caller, declaration, value, facts).await
-}
-
 /// Registry adapter for stored subjects. Ordinary/legacy paths retain their native cold path.
 pub fn stored<'a, F: Stored, Q, B>(
     ctx: &'a Ctx,
@@ -381,7 +356,14 @@ pub fn stored<'a, F: Stored, Q, B>(
         if !prepared_read(ctx, caller) {
             return Ok(None);
         }
-        resolve_stored::<F>(ctx, conn, caller).await.map(Some)
+        let declaration = F::ROWS
+            .iter()
+            .find(|row| row.operation == ctx.route.name)
+            .ok_or_else(declaration_error)?;
+        let (value, facts) = F::load(ctx, conn, declaration).await?;
+        finish_stored::<F>(ctx, conn, caller, declaration, value, facts)
+            .await
+            .map(Some)
     })
 }
 
@@ -600,16 +582,6 @@ pub trait Selected: Send + Sync + 'static {
         caller: &'a Caller,
         query: &'a Self::Query,
     ) -> SourceFuture<'a, Self::Value, Self::Source>;
-
-    /// Prepare an ordinary response after its required permission passed on this snapshot.
-    fn select_ordinary<'a>(
-        ctx: &'a Ctx,
-        conn: &'a mut Conn,
-        principal: &'a Principal,
-        query: &'a Self::Query,
-    ) -> SourceFuture<'a, Self::Value, Self::Source> {
-        Self::select(ctx, conn, principal.caller(), query)
-    }
 
     /// Refresh the original native selection before binding its current publication facts.
     /// Bounded factories can keep the exact emitted ids/address origins instead of opening
@@ -966,7 +938,7 @@ async fn selected_read_with<F: Selected, Output: EncodeReply<F::Reply>>(
                     ))
                 } else {
                     F::require(ctx, conn, principal).await?;
-                    let (value, facts) = F::select_ordinary(ctx, conn, principal, &query).await?;
+                    let (value, facts) = F::select(ctx, conn, principal.caller(), &query).await?;
                     let reply = F::render(ctx, conn, principal, &value).await?;
                     let opened = if F::WATCH_ORDINARY {
                         let response = bind(ctx, F::declaration(&query, &value), &facts)?;
@@ -1280,16 +1252,11 @@ where
 {
     Box::pin(async move {
         let ctx = ctx.for_read_preparation();
-        let mut tx = if matches!(ctx.route.name, "ThreadOpeningGet" | "OrgTreeGet") {
-            ctx.page_read_snapshot().await?
-        } else {
-            ctx.app.db.begin_snapshot().await?
-        };
+        let mut tx = ctx.app.db.begin_snapshot().await?;
         let prepared: ApiResult<(ReadFrame, ApiResult<T>)> =
             orch_authz::read_facts::scope(&mut tx, move |conn| {
                 Box::pin(async move {
                     let frame = current_read_frame(&ctx, conn).await?;
-                    crate::testing::hold_boundary(ctx.route.name, "page.project").await;
                     let reads = frame
                         .ctx
                         .inspection
@@ -1470,9 +1437,6 @@ pub mod reply;
 
 #[path = "native/resource_reply.rs"]
 pub mod resource_reply;
-
-#[path = "native/thread_openings.rs"]
-pub mod thread_openings;
 
 #[path = "native/staged.rs"]
 pub mod staged;

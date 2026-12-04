@@ -15,7 +15,7 @@ use orch_notifier_contract::delivery::{Config, DeliverError, Delivery, LinkPoll}
 use orch_notifier_contract::descriptor::{NotifierDescriptor, Owner, Reaches, Target};
 use orch_notifier_contract::notifier::Notifier;
 use orch_notifier_contract::templates::{BodyKind, TemplatePair, TemplateText};
-use orch_notifier_push::{Contact, PushNotifier, Vapid};
+use orch_notifier_push::{PushNotifier, Vapid};
 use orch_types::{Field, FieldType, Id, Json};
 use orch_worker_core::channel_setup::{
     Pick, Put, PutError, SystemChannel, ensure_default_push, find, put, send_sample,
@@ -105,11 +105,10 @@ async fn setup() -> Setup {
 
 async fn push_ready() -> World {
     let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([1; 32]);
-    let vapid = Vapid::read(&key).unwrap();
-    let contact = Contact::new(|| async { Ok("https://orch.example.test".to_owned()) });
+    let vapid = Vapid::read(&key, "https://orch.example.test").unwrap();
     let mut notifiers = Notifiers::new();
     notifiers
-        .register(Arc::new(PushNotifier::new(vapid, contact)))
+        .register(Arc::new(PushNotifier::new(vapid)))
         .unwrap();
     let world = World::new(notifiers).await;
     sqlx::query("UPDATE users SET is_system_admin = true WHERE id = $1")

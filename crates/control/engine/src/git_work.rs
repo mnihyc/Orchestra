@@ -24,10 +24,6 @@ pub fn suggested_links(payload: &orch_types::Json) -> Vec<orch_api_contract::sou
                 .and_then(orch_types::Json::as_str)
         })
         .unwrap_or_default();
-    suggested_links_in_text(text)
-}
-
-pub(crate) fn suggested_links_in_text(text: &str) -> Vec<orch_api_contract::source::ThreadLink> {
     let mut links = Vec::new();
     for word in text.split_whitespace() {
         for start in word.match_indices("http").map(|(offset, _)| offset) {

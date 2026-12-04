@@ -129,7 +129,6 @@ async fn the_first_input_waits_until_its_staged_shared_instructions_have_been_wr
     let now = Time::new(s.rig.world.now());
     s.rig.machine.handler.on(CommandKind::FsWrite,move|command|{
         let Command::FsWrite(body)=command else{unreachable!()};
-        assert_eq!(body.access,orch_link_contract::commands::FsAccess::roots());
         assert_eq!(body.environment_id,environment); assert_eq!(body.path,"AGENTS.md");
         assert_eq!(body.blob,wanted); assert_eq!(body.expected_hash,Some(ExpectedHash::Absent));
         Ok(CommandResult::FsWrite(serde_json::from_value(json!({"name":"AGENTS.md","path":body.path,"type":"file","size":text.len(),"mtime":now,"mode":420,"link_target":null,"cached":false,"hash":wanted,"media_type":"text/markdown","is_text":true})).unwrap()))

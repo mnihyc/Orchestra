@@ -88,7 +88,6 @@ SELECT c.id,c.seq_created,c.created_at,c.kind,c.starts_turn,t.ordinal AS turn_or
     WHEN 'agent_message' THEN jsonb_build_object('phase',i.payload->'phase','text',(SELECT left(regexp_replace(line,'^[[:space:]]+|[[:space:]]+$','','g'),$5::int)
       FROM regexp_split_to_table(orch_conversation_text(i.kind,i.payload,i.search_text),E'\n') WITH ORDINALITY lines(line,ordinal) WHERE line ~ '[^[:space:]]' ORDER BY ordinal LIMIT 1))
     WHEN 'announcement' THEN jsonb_build_object('title',left(i.payload->>'title',$5::int),'category',i.payload->'category')
-    WHEN 'error' THEN jsonb_build_object('message',left(i.payload->>'message',$5::int))
     WHEN 'approval' THEN jsonb_build_object('approval_id',i.payload->'approval_id')
     WHEN 'tool_call' THEN CASE WHEN i.payload #>> '{tool,kind}'='subagent' THEN jsonb_build_object(
       'tool',jsonb_build_object('kind','subagent','child_stream',i.payload #> '{tool,child_stream}','name',i.payload #> '{tool,name}','state',i.payload #> '{tool,state}'),

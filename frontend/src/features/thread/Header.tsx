@@ -10,10 +10,10 @@
  * Every menu action still follows the caller's authority and changes only what it names.
  */
 import { Hint } from '@/features/help/Hint';
-import { useContentFocused, useViewInstance } from '@/features/workbench/instance';
+import { useViewInstance } from '@/features/workbench/instance';
 import { useMutation, useQueries } from '@tanstack/react-query';
-import { ArrowRightLeft, Bot, Box, ChevronRight, Ellipsis, GitFork, History, LoaderCircle, MessageSquareDashed, MessagesSquare, Search, SquareTerminal } from 'lucide-react';
-import { Suspense, useContext, useMemo, useRef, useState } from 'react';
+import { ArrowRightLeft, Box, ChevronRight, Ellipsis, GitFork, History, LoaderCircle, MessageSquareDashed, MessagesSquare, Search, SquareTerminal } from 'lucide-react';
+import { useContext, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useStopRequest } from '@/features/composer/stopState';
 import { stoppingSince } from '@/lib/threadStopping';
@@ -35,13 +35,13 @@ import { openChange } from '@/features/change/target';
 import { openGoalEditor } from '@/features/goal/editor';
 import { goalActionReason, isLive } from '@/features/goal/model';
 import { openSideAsk } from '@/features/side-threads/ask';
-import { ThreadSetupDialog } from '@/features/start/ThreadSetupDialog';
-import { sideAvailable, sideRefusal } from '@/features/side-threads/availability';
+import { SetUpThread } from '@/features/start/SetUpThread';
+import { sideReadingAvailable, sideRefusal } from '@/features/side-threads/availability';
 import { threadCapabilities } from '@/features/thread/cached';
 import { SideThreadList } from '@/features/side-threads/SideChips';
 import { AgentsFace, AgentsPanel } from '@/features/thread/AgentsPanel';
 import { useAgentCatalog } from '@/features/thread/agents';
-import { MessageNavigation, type MessageNav } from '@/features/thread/messageMoves';
+import type { MessageNav } from '@/features/thread/messageMoves';
 import { MessageArrows, MessagesPanel } from '@/features/thread/MessageParts';
 import { openAccess } from '@/features/access/AccessDialog';
 import { useNodeMenu } from '@/features/navigation/NodeMenu';
@@ -55,11 +55,10 @@ import { RunningDialog } from '@/features/running/Running';
 import { useRunning } from '@/features/running/live';
 import { BackgroundWorkLine, NativeBackgroundCommands } from '@/features/running/BackgroundWork';
 import type { BackgroundEndTarget } from '@/features/running/review';
-import { lazyPart } from '@/features/files/lazy';
-import type { SettingsEditorProps } from '@/features/settings/Editor';
-import { SkeletonRows } from '@/ui/Skeleton';
+import { SettingsEditor } from '@/features/settings/Editor';
 import { ViewOpeningContext } from '@/features/workbench/viewOpening';
 import { restorePromptFocus } from '@/ui/PromptScope';
+import { MoveToTopic } from '@/features/thread-move/MoveToTopic';
 import { useTimelinePreferences } from '@/features/timeline/preferences';
 import { useRowFit } from '@/features/thread/rowFit';
 import { ChangesButton } from '@/features/thread/ChangesButton';
@@ -69,14 +68,14 @@ import { holds } from '@/lib/permissions';
 import { useRunningClock } from '@/lib/time';
 import { turnActiveMs, turnWaiting } from '@/features/timeline/turnTime';
 import { approvalAtItem } from '@/features/approvals/current';
-import { runningTurn, threadReadOnly, threadRowFrame, threadWriter, useThreadPart } from '@/realtime/stores/thread';
+import { runningTurn, threadReadOnly, threadWriter, useThreadPart } from '@/realtime/stores/thread';
 import { ActionIcon, actionName } from '@/ui/actions';
 import { Dialog } from '@/ui/Dialog';
 import { Button } from '@/ui/Button';
 import { ErrorAlert } from '@/ui/ErrorState';
 import { IconButton } from '@/ui/IconButton';
 import { Input } from '@/ui/Input';
-import { DropdownEntries, Menu, type MenuEntry } from '@/ui/Menu';
+import { Menu, type MenuEntry } from '@/ui/Menu';
 import { Popover } from '@/ui/Popover';
 import { PresenceStack } from '@/ui/PresenceStack';
 import { StateChip } from '@/ui/StateChip';
@@ -90,8 +89,6 @@ import { openThreadChanges } from '@/features/inspector/reviewTarget';
 import { useActionKeys } from '@/shell/keys';
 
 /** Thread acts that keep direct icons while the title has room. */
-const MoveToTopic = lazyPart<{ thread: Thread; close: () => void }>(() => import('@/features/thread-move/MoveToTopic').then((module) => ({ default: module.MoveToTopic })));
-const SettingsEditor = lazyPart<SettingsEditorProps>(() => import('@/features/settings/Editor').then((module) => ({ default: module.SettingsEditor })));
 const HEADER_ACTIONS = new Set(['change-fork-now', 'change-fork', 'change-switch', 'side-ask']);
 const COMMAND_ICONS = { 'change-fork-now': GitFork, 'change-fork': GitFork, 'change-switch': ArrowRightLeft, 'side-ask': MessageSquareDashed, 'change-move': Box, running: SquareTerminal };
 
@@ -191,7 +188,7 @@ export function useThreadState(thread: Thread) {
 export function StateFact({ thread, compact = false }: { thread: Thread; compact?: boolean }) {
   const { t } = useTranslation();
   const { state, label, words, stopping } = useThreadState(thread);
-  const items = useThreadPart(thread.id, (view) => threadRowFrame(view).items);
+  const items = useThreadPart(thread.id, (view) => view.items);
   const pending = useMemo(() => [...items.values()].flatMap((item) => item.kind === 'approval' && item.status === 'pending' ? [item] : []), [items]);
   // An inline snapshot already answers who may decide; older items need the same read as the card.
   // A confirmed POST stops addressing its former decider before the next thread frame arrives.
@@ -216,9 +213,8 @@ export function StateFact({ thread, compact = false }: { thread: Thread; compact
   </span>;
 }
 
-/** What may leave the row, in the order it stays: the last leaves first. The agents stay longest: watching them is what the row is most often for. */
-export const HEADER_FOLDS = ['agents', 'messages-nav', 'messages', 'changes', 'find', 'view', 'help'] as const;
-const FOLDABLE = HEADER_FOLDS;
+/** What may leave the row, in the order it stays: the last leaves first. */
+const FOLDABLE = ['messages-nav', 'messages', 'agents', 'changes', 'find', 'view', 'help'] as const;
 
 /** The sub-agent shown in place of the main conversation: its step, its name and the way back. */
 export interface ShownAgent {
@@ -226,61 +222,9 @@ export interface ShownAgent {
   name: string;
 }
 
-function HeaderMessageControls({ nav, threadId, arrowsFolded, messagesFolded, messagesOpen, setMessagesOpen }: {
-  nav: MessageNav | undefined; threadId: string; arrowsFolded: boolean; messagesFolded: boolean;
-  messagesOpen: boolean; setMessagesOpen: (open: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  const current = useContext(MessageNavigation);
-  const moves = nav ?? current;
-  if (moves === null) return null;
-  return <>
-    <span data-fold="messages-nav" hidden={arrowsFolded} className="inline-flex shrink-0 items-center"><MessageArrows nav={moves} /></span>
-    <span data-fold="messages" hidden={messagesFolded} className="inline-flex shrink-0 items-center">
-      <Popover label={t('thread.messages.title')} open={messagesOpen && !messagesFolded} onOpenChange={setMessagesOpen}
-        trigger={<IconButton size="sm" icon={<MessagesSquare aria-hidden />} label={t('thread.messages.title')} />}>
-        <MessagesPanel threadId={threadId} nav={moves} onGo={(id) => { setMessagesOpen(false); moves.go(id); }} />
-      </Popover>
-    </span>
-    {messagesOpen && messagesFolded && <Dialog open onOpenChange={setMessagesOpen} title={t('thread.messages.title')}>
-      <MessagesPanel threadId={threadId} nav={moves} onGo={(id) => { setMessagesOpen(false); moves.go(id); }} />
-    </Dialog>}
-  </>;
-}
-
-function OpenThreadMenu({ thread, nav, entries }: {
-  thread: Thread; nav: MessageNav | null | undefined;
-  entries: (node: MenuEntry[], automatic: MenuEntry[], moves: MessageNav | null) => MenuEntry[];
-}) {
-  const { t, i18n } = useTranslation();
-  const current = useContext(MessageNavigation);
-  const place = placeOfNode(thread);
-  const nodeEntries = useNodeMenu(place, { where: 'screen', node: thread });
-
-  const auto = useMutation({
-    mutationFn: (change: { field: 'title'; action: 'resume' | 'refresh' }) => resumeAutomatic(thread.id, change.field, change.action),
-    onSuccess: (row) => {
-      threadWriter.apply(thread.id, { thread: row });
-    },
-    onError: () => toast({ tone: 'danger', title: t('thread.header.notSaved') }),
-  });
-  const automatic: MenuEntry[] = [];
-  if (holds(thread.access, 'thread.manage')) {
-    automatic.push(
-      thread.title_source === 'user'
-        ? { id: 'resume-title', label: t('thread.header.resumeAuto'), description: automaticFieldFragment(thread, 'title', t), onSelect: () => auto.mutate({ field: 'title', action: 'resume' }) }
-        : { id: 'refresh-title', label: t('thread.header.refreshAuto'), description: automaticFieldFragment(thread, 'title', t), onSelect: () => auto.mutate({ field: 'title', action: 'refresh' }) },
-    );
-  }
-  const titleFacts = automaticFieldBody(thread, 'title', t, i18n.resolvedLanguage ?? 'en');
-  if (titleFacts !== null) automatic.push({ type: 'facts', id: 'automatic-title-facts', label: t('summaryFacts.title'), body: titleFacts });
-  return <DropdownEntries entries={entries(nodeEntries, automatic, nav === undefined ? current : nav)} />;
-}
-
-export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, recoverySwitchVisible = false, notes = null, nav, agent = null, onAgent }: {
+export function ThreadHeader({ thread, onRevealItem, recoverySwitchVisible = false, notes = null, nav, agent = null, onAgent }: {
   thread: Thread;
   onRevealItem?: ((itemId: string) => void) | undefined;
-  secondaryReads?: boolean;
   recoverySwitchVisible?: boolean;
   notes?: HTMLElement | null;
   /** The people's messages and the moves between them; none while a sub-agent's conversation is shown. */
@@ -290,9 +234,8 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
   onAgent?: ((step: string | null) => void) | undefined;
 }) {
   const instance = useViewInstance();
-  const focused = useContentFocused();
   const read = useThreadReadRef(thread.id);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const meId = useStore(client.session, (state) => state.userId);
   const readerVersion = useStore(client.session, (state) => state.readerVersion);
   const opening = useContext(ViewOpeningContext);
@@ -355,15 +298,38 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
   const mayDrive = holds(thread.access, 'thread.interact') && !thread.archived;
   const wake = readOnly ? null : (background.closed ? null : background.roster?.wake) ?? thread.background ?? null;
   const goal = thread.goal ?? null;
-  const agentList = useAgentCatalog(thread.id, wake?.tasks, secondaryReads || agentsOpen);
+  const agentList = useAgentCatalog(thread.id, wake?.tasks);
   const agents = agentList.entries;
   const hasAgents = agentList.count === null || agentList.count > 0 || agents.length > 0;
   const mayEnd = mayDrive && !readOnly && !background.closed;
+  // The moves between messages belong to the main conversation, not to a sub-agent's.
+  const moves = nav !== undefined && agent === null ? nav : null;
   const goalEditable = goal !== null && (isLive(goal) || goal.status === 'stopped');
+  const place = placeOfNode(thread);
+  const nodeEntries = useNodeMenu(place, { where: 'screen', node: thread });
+
+  const auto = useMutation({
+    mutationFn: (change: { field: 'title'; action: 'resume' | 'refresh' }) => resumeAutomatic(thread.id, change.field, change.action),
+    onSuccess: (row) => {
+      threadWriter.apply(thread.id, { thread: row });
+    },
+    onError: () => toast({ tone: 'danger', title: t('thread.header.notSaved') }),
+  });
+
   const quickFork = useImmediateFork(thread);
+  const automatic: MenuEntry[] = [];
+  if (mayManage) {
+    automatic.push(
+      thread.title_source === 'user'
+        ? { id: 'resume-title', label: t('thread.header.resumeAuto'), description: automaticFieldFragment(thread, 'title', t), onSelect: () => auto.mutate({ field: 'title', action: 'resume' }) }
+        : { id: 'refresh-title', label: t('thread.header.refreshAuto'), description: automaticFieldFragment(thread, 'title', t), onSelect: () => auto.mutate({ field: 'title', action: 'refresh' }) },
+    );
+  }
+  const titleFacts = automaticFieldBody(thread, 'title', t, i18n.resolvedLanguage ?? 'en');
+  if (titleFacts !== null) automatic.push({ type: 'facts', id: 'automatic-title-facts', label: t('summaryFacts.title'), body: titleFacts });
   // Advanced forks, switches and moves share the planner; immediate built-in forks keep their Private creation.
   const change: MenuEntry[] = [];
-  const asideRefusal = sideRefusal(thread, t, thread.sides?.acting === true);
+  const asideRefusal = sideRefusal(thread, t);
   if (thread.side_of === null && !thread.archived) {
     const target = { kind: 'thread' as const, id: thread.id, name: thread.name };
     if (thread.lock !== null) {
@@ -375,7 +341,7 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
         change.push({ id: 'change-fork-now', label: t('duplicate.now'), icon: <GitFork aria-hidden />, disabled: quickFork.pending ? t('change.forkNow.making') : false, onSelect: () => quickFork.start() });
         change.push({ id: 'change-fork', label: t('duplicate.to'), icon: <GitFork aria-hidden />, onSelect: () => openChange(target, { kind: 'fork' }) });
       }
-      if (holds(thread.access, 'thread.interact') && sideAvailable(thread)) change.push({ id: 'side-ask', label: t('side.menu.ask'), icon: <MessageSquareDashed aria-hidden />, disabled: asideRefusal, onSelect: () => openSideAsk({ threadId: thread.id, threadName: thread.name, toTurn: null, text: '', read }) });
+      if (holds(thread.access, 'thread.interact') && sideReadingAvailable(thread)) change.push({ id: 'side-ask', label: t('side.menu.ask'), icon: <MessageSquareDashed aria-hidden />, disabled: asideRefusal, onSelect: () => openSideAsk({ threadId: thread.id, threadName: thread.name, toTurn: null, text: '', read }) });
       if (mayManage && capabilities?.fork === true) change.push({ id: 'change-move-out', label: t('thread.moveOut.action'), icon: <Box aria-hidden />, onSelect: () => openChange(target, { kind: 'move-out' }) });
       if (mayManage) change.push({ id: 'change-switch', label: t('change.menu.switch'), icon: <ArrowRightLeft aria-hidden />, onSelect: () => openChange(target, { kind: 'switch', focus: 'provider' }) });
       if (capabilities?.place === true) change.push({ id: 'change-move', label: t('change.menu.move'), icon: <Box aria-hidden />, onSelect: () => openChange(target, { kind: 'switch', focus: 'environment' }) });
@@ -384,71 +350,65 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
   const inHeader = (entry: MenuEntry) => HEADER_ACTIONS.has(entry.id);
   const sourceChanges = readOnly ? change.map((entry) => 'onSelect' in entry && entry.id !== 'change-progress'
     ? { ...entry, disabled: t('messageVersions.activeActions') } : entry) : change;
-  useMenuCommands([...sourceChanges, ...(focused ? [runningEntry] : [])], { prefix: 'thread', name: thread.name, icons: COMMAND_ICONS });
+  useMenuCommands([...sourceChanges, ...(instance === null || instance.focusedContent ? [runningEntry] : [])], { prefix: 'thread', name: thread.name, icons: COMMAND_ICONS });
   const headerActions = sourceChanges.flatMap((entry) => inHeader(entry) && !(recoverySwitchVisible && entry.id === 'change-switch') && 'onSelect' in entry ? [entry] : []);
   const headerRef = useRef<HTMLElement>(null);
   const folded = useRowFit(headerRef, FOLDABLE);
+  const findEntry: MenuEntry = { id: 'find', label: t('search.find.command'), icon: <Search aria-hidden />, onSelect: () => openFind(thread.id, instance?.id) };
+  const notificationsEntry: MenuEntry = { id: 'notifications', label: t('thread.bell.label'), onSelect: () => setNotificationsOpen(true) };
+  const share = () => openAccess({ kind: 'thread' as const, id: thread.id, name: thread.name });
+  // Each folded action keeps its original handler, authority, pending state and refusal.
+  const otherChanges = sourceChanges.filter((entry) => !headerActions.some((action) => action.id === entry.id));
+  const remainingNode = nodeEntries.filter((entry) => entry.id !== 'duplicate' && entry.id !== 'duplicate-to');
+  const exported = remainingNode.filter((entry) => entry.id.startsWith('export'));
+  const endings = remainingNode.filter((entry) => ['archive', 'unarchive', 'delete'].includes(entry.id));
+  const organized = remainingNode.filter((entry) => !entry.id.startsWith('export') && !['archive', 'unarchive', 'delete'].includes(entry.id) && entry.type !== 'separator' && !['star', 'unstar', 'share'].includes(entry.id));
   // What left the row is offered in a dialog instead of a card beside its button.
+  const messagesFolded = folded.has('messages');
   const agentsFolded = folded.has('agents');
-  const menuEntries = (nodeEntries: MenuEntry[], automatic: MenuEntry[], moves: MessageNav | null): MenuEntry[] => {
-    const findEntry: MenuEntry = { id: 'find', label: t('search.find.command'), icon: <Search aria-hidden />, onSelect: () => openFind(thread.id, instance?.id) };
-    const notificationsEntry: MenuEntry = { id: 'notifications', label: t('thread.bell.label'), onSelect: () => setNotificationsOpen(true) };
-    const share = () => openAccess({ kind: 'thread' as const, id: thread.id, name: thread.name });
-    // Each folded action keeps its original handler, authority, pending state and refusal.
-    const otherChanges = sourceChanges.filter((entry) => !headerActions.some((action) => action.id === entry.id));
-    const remainingNode = nodeEntries.filter((entry) => entry.id !== 'duplicate' && entry.id !== 'duplicate-to');
-    const exported = remainingNode.filter((entry) => entry.id.startsWith('export'));
-    const endings = remainingNode.filter((entry) => ['archive', 'unarchive', 'delete'].includes(entry.id));
-    const organized = remainingNode.filter((entry) => !entry.id.startsWith('export') && !['archive', 'unarchive', 'delete'].includes(entry.id) && entry.type !== 'separator' && !['star', 'unstar', 'share'].includes(entry.id));
-    const moveEntries: MenuEntry[] = moves === null ? [] : [
-      { id: 'previous-message', label: t('thread.messages.previous'), shortcut: 'Mod+Alt+ArrowUp', disabled: moves.canPrevious ? false : t('thread.messages.noEarlier'), onSelect: () => { moves.previous(); } },
-      { id: 'next-message', label: t('thread.messages.next'), shortcut: 'Mod+Alt+ArrowDown', disabled: moves.canNext ? false : t('thread.messages.noLater'), onSelect: () => { moves.next(); } },
-      { id: 'messages', label: t('thread.messages.title'), onSelect: () => setMessagesOpen(true) },
-    ];
-    // The agents, when they had to leave the row, come first in the menu with their count, as they stood in the row.
-    const agentsEntry: MenuEntry[] = hasAgents && agentsFolded ? [{ id: 'agents', label: agentList.count === null ? t('thread.agents.title') : t('thread.agents.count', { count: agentList.count }),
-      icon: <Bot aria-hidden />, onSelect: () => setAgentsOpen(true) }] : [];
-    return [
-      ...agentsEntry,
-      // Everything the head once held beside the title, in the order it stood.
-      ...headerActions,
-      ...(mayManage && thread.side_of === null && !thread.archived ? [{ id: 'move-topic', label: t('threadMove.menu'), disabled: readOnly ? t('messageVersions.activeActions') : thread.lock !== null ? t('threadMove.jobMustEnd') : false, onSelect: () => setMovingTopic(true) } as MenuEntry] : []),
-      findEntry,
-      ...remainingNode.filter((entry) => ['star', 'unstar'].includes(entry.id)), notificationsEntry, { id: 'share', label: t('thread.header.shareThread'), icon: <ActionIcon action="share" />, onSelect: share },
-      { type: 'separator', id: 'header-separator' },
-      ...(thread.description.trim() !== '' || mayDescribe ? [{ id: 'description', label: t(thread.description.trim() === '' ? 'thread.description.add' : mayDescribe ? 'thread.description.edit' : 'thread.description.expand'), onSelect: () => { setEditingDescription(mayDescribe); setDescribing(true); } } as MenuEntry] : []),
-      { id: 'goal', label: t(goalEditable ? 'goals.act.edit' : 'goals.menu.set'), disabled: goalActionReason(thread, t) ?? false, onSelect: () => openGoalEditor(thread.id) },
-      { type: 'sub', id: 'organize', label: t('thread.header.organize'), entries: [
-        { id: 'tags', label: t('placeTags.title'), onSelect: () => setTagging(true) },
-        ...organized,
-      ] },
-      {
-        type: 'sub',
-        id: 'view',
-        label: t('thread.header.view'),
-        entries: [
-          { type: 'radio', id: 'reading-mode', label: t('thread.viewModes.label'), value: preferences.detail, options: detailChoices(t),
-            onValueChange: (value) => { const choice = detailChoices(t).find((entry) => entry.value === value); if (choice !== undefined) preferences.setDetail(choice.value); } },
-          ...moveEntries,
-          ...(hasAgents && !agentsFolded ? [{ id: 'agents', label: t('thread.agents.title'), onSelect: () => setAgentsOpen(true) } as MenuEntry] : []),
-          runningEntry,
-          changesEntry,
-          ...((thread.sides?.open ?? 0) > 0 ? [{ id: 'side-threads', label: t('side.chip.text', { count: thread.sides?.open ?? 0 }), onSelect: () => setSidesOpen(true) } as MenuEntry] : []),
-          ...(presence.some((entry) => entry.user.id !== meId) ? [{ id: 'presence', label: t('ui.presence.here', { names: presence.filter((entry) => entry.user.id !== meId).map((entry) => entry.user.display_name).join(', ') }), onSelect: () => setPeopleOpen(true) } as MenuEntry] : []),
-          { id: 'catchup', label: t('away.inbox.catchup'), icon: <History aria-hidden />, onSelect: () => setCatchupOpen(true) },
-          { type: 'check', id: 'hide-history', ...choiceOption(t, 'navigationShow.hide_history'), description: t('thread.header.hideHistory'), checked: preferences.hideHistory, onCheckedChange: preferences.setHideHistory },
-          ...(automatic.length > 0 ? [{ type: 'separator', id: 'auto-separator' } as MenuEntry, ...automatic] : []),
-        ],
-      },
-      ...(thread.side_of !== null && !thread.archived ? [{
-        id: 'side-move-out', label: t('side.menu.moveOut'), icon: <Box aria-hidden />,
-        disabled: t('side.menu.moveOutReason'), disabledPresentation: 'tooltip', onSelect: () => undefined,
-      } as MenuEntry] : []),
-      ...(otherChanges.length > 0 ? [{ type: 'sub', id: 'placement', label: t('thread.header.placement'), entries: otherChanges } as MenuEntry] : []),
-      ...exported,
-      ...(endings.length > 0 ? [{ type: 'separator', id: 'node-separator' } as MenuEntry, ...endings] : []),
-    ];
-  };
+  const moveEntries: MenuEntry[] = moves === null ? [] : [
+    { id: 'previous-message', label: t('thread.messages.previous'), shortcut: 'Mod+Alt+ArrowUp', disabled: moves.canPrevious ? false : t('thread.messages.noEarlier'), onSelect: () => { moves.previous(); } },
+    { id: 'next-message', label: t('thread.messages.next'), shortcut: 'Mod+Alt+ArrowDown', disabled: moves.canNext ? false : t('thread.messages.noLater'), onSelect: () => { moves.next(); } },
+    { id: 'messages', label: t('thread.messages.title'), onSelect: () => setMessagesOpen(true) },
+  ];
+  const entries: MenuEntry[] = [
+    // Everything the head once held beside the title, in the order it stood.
+    ...headerActions, findEntry,
+    ...remainingNode.filter((entry) => ['star', 'unstar'].includes(entry.id)), notificationsEntry, { id: 'share', label: t('thread.header.shareThread'), icon: <ActionIcon action="share" />, onSelect: share },
+    { type: 'separator', id: 'header-separator' },
+    ...(thread.description.trim() !== '' || mayDescribe ? [{ id: 'description', label: t(thread.description.trim() === '' ? 'thread.description.add' : mayDescribe ? 'thread.description.edit' : 'thread.description.expand'), onSelect: () => { setEditingDescription(mayDescribe); setDescribing(true); } } as MenuEntry] : []),
+    { id: 'goal', label: t(goalEditable ? 'goals.act.edit' : 'goals.menu.set'), disabled: goalActionReason(thread, t) ?? false, onSelect: () => openGoalEditor(thread.id) },
+    { type: 'sub', id: 'organize', label: t('thread.header.organize'), entries: [
+      { id: 'tags', label: t('placeTags.title'), onSelect: () => setTagging(true) },
+      ...(mayManage && thread.side_of === null && !thread.archived ? [{ id: 'move-topic', label: t('threadMove.menu'), disabled: thread.lock !== null ? t('threadMove.jobMustEnd') : false, onSelect: () => setMovingTopic(true) } as MenuEntry] : []),
+      ...organized,
+    ] },
+    {
+      type: 'sub',
+      id: 'view',
+      label: t('thread.header.view'),
+      entries: [
+        { type: 'radio', id: 'reading-mode', label: t('thread.viewModes.label'), value: preferences.detail, options: detailChoices(t),
+          onValueChange: (value) => { const choice = detailChoices(t).find((entry) => entry.value === value); if (choice !== undefined) preferences.setDetail(choice.value); } },
+        ...moveEntries,
+        ...(hasAgents ? [{ id: 'agents', label: t('thread.agents.title'), onSelect: () => setAgentsOpen(true) } as MenuEntry] : []),
+        runningEntry,
+        changesEntry,
+        ...((thread.sides?.open ?? 0) > 0 ? [{ id: 'side-threads', label: t('side.chip.text', { count: thread.sides?.open ?? 0 }), onSelect: () => setSidesOpen(true) } as MenuEntry] : []),
+        ...(presence.some((entry) => entry.user.id !== meId) ? [{ id: 'presence', label: t('ui.presence.here', { names: presence.filter((entry) => entry.user.id !== meId).map((entry) => entry.user.display_name).join(', ') }), onSelect: () => setPeopleOpen(true) } as MenuEntry] : []),
+        { id: 'catchup', label: t('away.inbox.catchup'), icon: <History aria-hidden />, onSelect: () => setCatchupOpen(true) },
+        { type: 'check', id: 'hide-history', ...choiceOption(t, 'navigationShow.hide_history'), description: t('thread.header.hideHistory'), checked: preferences.hideHistory, onCheckedChange: preferences.setHideHistory },
+        ...(automatic.length > 0 ? [{ type: 'separator', id: 'auto-separator' } as MenuEntry, ...automatic] : []),
+      ],
+    },
+    ...(thread.side_of !== null && !thread.archived ? [{
+      id: 'side-move-out', label: t('side.menu.moveOut'), icon: <Box aria-hidden />,
+      disabled: t('side.menu.moveOutReason'), disabledPresentation: 'tooltip', onSelect: () => undefined,
+    } as MenuEntry] : []),
+    ...(otherChanges.length > 0 ? [{ type: 'sub', id: 'placement', label: t('thread.header.placement'), entries: otherChanges } as MenuEntry] : []),
+    ...exported,
+    ...(endings.length > 0 ? [{ type: 'separator', id: 'node-separator' } as MenuEntry, ...endings] : []),
+  ];
 
   // The lines that tell of the thread are content: they stand at the top of the scrolling part, not in the row.
   const notesNode = <>
@@ -478,8 +438,13 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
       </div>
       <span data-fold-fixed className="inline-flex shrink-0 items-center"><StateFact thread={thread} compact /></span>
       <span data-fold="help" hidden={folded.has('help')} className="inline-flex shrink-0 items-center"><Hint id="thread-states" popover /></span>
-      {agent === null && <HeaderMessageControls nav={nav} threadId={thread.id} arrowsFolded={folded.has('messages-nav')} messagesFolded={folded.has('messages')}
-        messagesOpen={messagesOpen} setMessagesOpen={setMessagesOpen} />}
+      {moves !== null && <span data-fold="messages-nav" hidden={folded.has('messages-nav')} className="inline-flex shrink-0 items-center"><MessageArrows nav={moves} /></span>}
+      {moves !== null && <span data-fold="messages" hidden={folded.has('messages')} className="inline-flex shrink-0 items-center">
+        <Popover label={t('thread.messages.title')} open={messagesOpen && !folded.has('messages')} onOpenChange={setMessagesOpen}
+          trigger={<IconButton size="sm" icon={<MessagesSquare aria-hidden />} label={t('thread.messages.title')} />}>
+          <MessagesPanel threadId={thread.id} nav={moves} onGo={(id) => { setMessagesOpen(false); moves.go(id); }} />
+        </Popover>
+      </span>}
       {hasAgents && <span data-fold="agents" hidden={folded.has('agents')} className="inline-flex shrink-0 items-center">
         <Popover label={t('thread.agents.title')} open={agentsOpen && !folded.has('agents')} onOpenChange={setAgentsOpen}
           trigger={<Button size="sm" variant="ghost" aria-label={agentList.count === null ? t('thread.agents.title') : t('thread.agents.count', { count: agentList.count })}><AgentsFace entries={agents} count={agentList.count} /></Button>}>
@@ -490,28 +455,29 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
       {changesBlocked === false && <span data-fold="changes" hidden={folded.has('changes')} className="inline-flex shrink-0 items-center"><ChangesButton threadId={thread.id} turnId={changesTurn ?? null} onOpen={openChanges} /></span>}
       <span data-fold="find" hidden={folded.has('find')} className="inline-flex shrink-0 items-center"><IconButton size="sm" icon={<Search aria-hidden />} label={t('search.find.command')} onClick={() => openFind(thread.id, instance?.id)} /></span>
       <span data-fold="view" hidden={folded.has('view')} className="inline-flex shrink-0 items-center"><DetailControl preferences={preferences} /></span>
-      <span data-fold-fixed className="inline-flex shrink-0 items-center"><Menu label={actionName('actions', thread.name)} align="end" content={<OpenThreadMenu thread={thread} nav={agent === null ? nav : null} entries={menuEntries} />} trigger={<IconButton ref={actionsButton} data-thread-more size="sm" label={actionName('actions', thread.name)} icon={<Ellipsis aria-hidden />} />} /></span>
+      <span data-fold-fixed className="inline-flex shrink-0 items-center"><Menu label={actionName('actions', thread.name)} align="end" entries={entries} trigger={<IconButton ref={actionsButton} data-thread-more size="sm" label={actionName('actions', thread.name)} icon={<Ellipsis aria-hidden />} />} /></span>
     </header></StatusPlace>
     {notes !== null && createPortal(notesNode, notes)}
+    {moves !== null && messagesOpen && messagesFolded && <Dialog open onOpenChange={setMessagesOpen} title={t('thread.messages.title')}>
+      <MessagesPanel threadId={thread.id} nav={moves} onGo={(id) => { setMessagesOpen(false); moves.go(id); }} />
+    </Dialog>}
     {agentsOpen && agentsFolded && <Dialog open onOpenChange={setAgentsOpen} title={t('thread.agents.title')}>
       <AgentsPanel entries={agents} history={agentList.history} current={agent === null ? null : agent.id} onEnd={mayEnd ? endTask : null}
         onMain={() => { setAgentsOpen(false); onAgent?.(null); }} onOpen={(step) => { setAgentsOpen(false); onAgent?.(step); }} />
     </Dialog>}
     {wakeSettingsFor === runningScope && <Dialog open onOpenChange={(open) => { if (!open) setWakeSettingsFor(null); }} title={t('backgroundWake.settingTitle')}>
-      <Suspense fallback={<SkeletonRows rows={3} />}><SettingsEditor target={{ kind: 'node', id: thread.id }} scope="thread" only={['threads.background_wake']} compact place={{ name: thread.name, owner: thread.owner, access: thread.access, kind: 'thread' }} /></Suspense>
+      <SettingsEditor target={{ kind: 'node', id: thread.id }} scope="thread" only={['threads.background_wake']} compact place={{ name: thread.name, owner: thread.owner, access: thread.access, kind: 'thread' }} />
     </Dialog>}
     {describing && <Dialog open onOpenChange={setDescribing} title={t('thread.description.field')}><DescriptionPanel key={`${thread.description}:${editingDescription}`} thread={thread} initialEdit={editingDescription} mayEdit={mayManage && !thread.archived} onClose={() => setDescribing(false)} /></Dialog>}
     {tagging && <Dialog open onOpenChange={setTagging} title={t('placeTags.title')}><TagPicker place={thread} allowed={holds(thread.access, 'thread.interact') && !thread.archived} /></Dialog>}
     {catchupOpen && <CatchupRequest threadId={thread.id} open onOpenChange={setCatchupOpen} />}
-    {settingUp === thread.id && thread.binding === null && thread.program?.id !== 'orch' && !thread.archived && thread.side_of === null && setupReason === null && <ThreadSetupDialog thread={thread} onClose={() => setSettingUp(null)} />}
+    {settingUp === thread.id && thread.binding === null && thread.program?.id !== 'orch' && !thread.archived && thread.side_of === null && setupReason === null && <SetUpThread thread={thread} onClose={() => setSettingUp(null)} />}
     {notificationsOpen && <Dialog open onOpenChange={setNotificationsOpen} title={t('thread.bell.label')}><SubscriptionBell thread={thread} /></Dialog>}
     {runningFor === runningScope && !background.closed && <RunningDialog key={JSON.stringify([runningScope, endTarget])} thread={thread.id} close={closeRunning} {...(endTarget === null ? {} : { endTarget })} />}
     {sidesOpen && <Dialog open onOpenChange={setSidesOpen} title={t('side.chip.label')}><SideThreadList thread={thread} onOpened={() => setSidesOpen(false)} onRevealItem={(id) => onRevealItem?.(id)} /></Dialog>}
     {peopleOpen && <Dialog open onOpenChange={setPeopleOpen} title={t('composer.row.looking')}><PresenceStack users={presence} without={meId} /><ul className="flex flex-col gap-2">{presence.filter((entry) => entry.user.id !== meId).map((entry) => <li key={entry.user.id}><UserChip user={entry.user} /></li>)}</ul></Dialog>}
     {quickFork.confirmation}
-    {movingTopic && <Suspense fallback={<Dialog open onOpenChange={setMovingTopic} title={t('threadMove.title')}><SkeletonRows rows={3} /></Dialog>}>
-      <MoveToTopic key={thread.id} thread={thread} close={() => setMovingTopic(false)} />
-    </Suspense>}
+    {movingTopic && <MoveToTopic key={thread.id} thread={thread} close={() => setMovingTopic(false)} />}
     </>
   );
 }

@@ -54,7 +54,7 @@ it('a reader sees the secret name without a value field or save button', async (
   server.read.mockResolvedValue([{ key: 'runtime.secret_names', value: ['API_TOKEN'], own: null, source: { scope: 'default', node: null }, locked_by: null, writable: false, parts: [] }]);
   const provider = planProvider({ access: { permissions: ['provider.view'], administers: false, through: [],admin_only:[],participating:true } });
   show(<RuntimeConfiguration provider={provider} />);
-  const rows = await screen.findByRole('list', { name: 'Container configuration' });
+  const rows = await screen.findByRole('list', { name: 'Unit configuration' });
   expect(rows).toHaveTextContent('API_TOKEN');
   expect(screen.queryByLabelText('API_TOKEN')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
@@ -63,11 +63,10 @@ it('a reader sees the secret name without a value field or save button', async (
 
 it.each(['managed','connected'] as const)('a directory provider reads the same runtime settings with %s display placement', async (placement) => {
   show(<RuntimeConfiguration provider={planProvider({placement,runtime_support:{lifecycle:'attach',commands_after_start:{supported:true,reason:null},after_up:false}})} />);
-  // When the runtime takes these values is the help's one rule, not a lead above the section.
-  expect(screen.queryByText(/next start or connection/)).not.toBeInTheDocument();
+  expect(screen.getByText(/Runtime variables and sealed secrets override the agent profile/)).toBeVisible();
   const definition = SETTINGS_REGISTRY.find((row) => row.key === 'runtime.secret_names');
   if (definition === undefined) throw new Error('The fixture registry has no runtime secret names');
-  const rows = await screen.findByRole('list',{name:'Container configuration'});
+  const rows = await screen.findByRole('list',{name:'Unit configuration'});
   expect(rows).toHaveTextContent(localizedSetting(definition, i18n).title);
   expect(rows).not.toHaveTextContent('runtime.secret_names');
   expect(await screen.findByLabelText('API_TOKEN')).toHaveAttribute('type','password');

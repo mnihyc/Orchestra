@@ -37,6 +37,16 @@ pub enum NativeError {
     Internal(#[from] EngineError),
 }
 
+struct LocalOnly;
+impl jsonschema::Retrieve for LocalOnly {
+    fn retrieve(
+        &self,
+        _uri: &jsonschema::Uri<String>,
+    ) -> Result<orch_types::Json, Box<dyn std::error::Error + Send + Sync>> {
+        Err("a command's argument schema must resolve its references locally".into())
+    }
+}
+
 /// Resolves the actual currently available selector from the stored session catalogue and
 /// verifies its binding, revision and delivery path. This supplies operation facts, not authority;
 /// the ordinary permission and argument checks still run in `validate_selected`.
@@ -117,11 +127,16 @@ pub async fn validate_selected(
     {
         return Err(NativeError::Denied(Box::new(refusal)));
     }
-    match orch_types::schema::validate(&action.arguments_schema, &selection.arguments) {
-        Ok(()) => Ok(action),
-        Err(orch_types::schema::Error::Schema { .. }) => Err(NativeError::Unavailable),
-        Err(orch_types::schema::Error::Value { .. }) => Err(NativeError::InvalidArguments),
+    let validator = jsonschema::options()
+        .with_retriever(LocalOnly)
+        .with_pattern_options(jsonschema::PatternOptions::regex())
+        .should_validate_formats(true)
+        .build(&action.arguments_schema)
+        .map_err(|_| NativeError::Unavailable)?;
+    if !validator.is_valid(&selection.arguments) {
+        return Err(NativeError::InvalidArguments);
     }
+    Ok(action)
 }
 
 /// Each accepted input origin must still pass the same ordinary native-action check.

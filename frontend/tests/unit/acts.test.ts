@@ -22,12 +22,11 @@ import { displaysQuery } from '@/api/displays';
 import { duplicateObjects } from '@/api/duplicates';
 import { inputScheduleQuery, inputScheduleRunsQuery, topicSchedulesQuery } from '@/api/inputSchedules';
 import { documentLinksQuery } from '@/api/links';
-import { machineGatewayQuery } from '@/api/gateways';
 import { moveOutPath, supportsMoveOut } from '@/api/moveOut';
 import { portsKey } from '@/api/ports';
 import { repairPeople } from '@/api/peopleChanges';
 import { documentSummaryOptionsKey, resourceSummaryKey } from '@/api/summaries';
-import type { ConnectorGatewayStatus, DocumentLinks, MachinePrograms, TreeNode } from '@/generated/api-types';
+import type { DocumentLinks, MachinePrograms, TreeNode } from '@/generated/api-types';
 import type { HomeMoveKind } from '@/features/duplicate/move';
 import { me, org, userRef } from '../doubles/fixtures';
 import { inputSchedule } from '../doubles/input-schedules';
@@ -45,78 +44,6 @@ const moveFamilies: Record<HomeMoveKind, unknown> = { ...duplicateObjects, host:
 const movePaths = [...new Set((Object.keys(moveFamilies) as HomeMoveKind[])
   .filter(supportsMoveOut)
   .flatMap((kind) => [false, true].map((draft) => moveOutPath({ kind, id: ANY, draft }))))];
-
-it('applies a real pool news row to its current reader without another detail read', async () => {
-  const cache=new QueryClient();
-  const key=['pool','shared-pool','reader:1'];
-  const before={id:'shared-pool',name:'Build hosts',enabled:true,revision:1,kind:'host',target:{type:'pool',kind:'host',id:'shared-pool'}};
-  const after={...before,enabled:false,revision:2};
-  const read=vi.fn(()=>Promise.resolve(after));
-  cache.setQueryData(key,before);
-  const stop=new QueryObserver(cache,{queryKey:key,queryFn:read,staleTime:Infinity}).subscribe(()=>undefined);
-  try {
-    await applyChanges(userEventChanges('resources',{kind:'pool',id:'shared-pool',row:after}),cache);
-    expect(cache.getQueryData(key)).toEqual(after);
-    expect(read).not.toHaveBeenCalled();
-  } finally {stop();cache.clear();}
-});
-
-it('acknowledges a saved pool member at its new revision before the private member read returns', async () => {
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const session = client.session.getState();
-  const reader = `${session.userId ?? ''}:${session.readerVersion ?? 0}`;
-  const poolKey = ['pool', 'pool', reader];
-  const membersKey = ['pool-members', 'pool', { after_id: null, after_position: null }, reader];
-  const page = { items: [{ label: 'Previous private label' }], next: null };
-  const pool = { id: 'pool', name: 'Build pool', revision: 2 };
-  cache.setQueryData(poolKey, pool);
-  cache.setQueryData(membersKey, page);
-  let finishMetadata!: (value: typeof pool) => void;
-  const currentMetadata = new Promise<typeof pool>((resolve) => { finishMetadata = resolve; });
-  const metadata = vi.fn(() => currentMetadata);
-  let finish!: (value: typeof page) => void;
-  const pending = new Promise<typeof page>((resolve) => { finish = resolve; });
-  const members = vi.fn(() => pending);
-  const closePool = new QueryObserver(cache, { queryKey: poolKey, queryFn: metadata, staleTime: Infinity }).subscribe(() => undefined);
-  const closeMembers = new QueryObserver(cache, { queryKey: membersKey, queryFn: members, staleTime: Infinity }).subscribe(() => undefined);
-  try {
-    const write = findAct('PUT', '/pools/pool/members/member', {
-      input: { expected_revision: 2 }, answer: { projection: 'receipt', id: 'pool', revision: 3 },
-    });
-    let acknowledged = false;
-    const result = applyChanges(write!.changes, cache).then(() => { acknowledged = true; });
-    await vi.waitFor(() => expect(members).toHaveBeenCalledOnce());
-    expect(metadata).toHaveBeenCalledOnce();
-    expect(acknowledged).toBe(true);
-    expect(cache.getQueryData(poolKey)).toEqual({ ...pool, revision: 3 });
-    expect(cache.getQueryData(membersKey)).toBeUndefined();
-    finish({ items: [{ label: 'Saved provider' }], next: null });
-    await result;
-    await vi.waitFor(() => expect(cache.getQueryData(membersKey)).toEqual({ items: [{ label: 'Saved provider' }], next: null }));
-  } finally { finishMetadata({ ...pool, revision: 3 }); finish(page); closePool(); closeMembers(); cache.clear(); }
-});
-
-it.each(['permission page','revoked member'] as const)('drops private pool rows before the current read after a %s change',async(source)=>{
-  const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
-  const key=['pool-members','pool',{after_id:null,after_position:null},'reader:1'];
-  const hidden=['pool-choice-details','hidden-pool','choice',null,'reader:1'];
-  const before={items:[{label:'Private member',rule:{type:'single',resource:{kind:'provider',id:'member'}}}],next:null};
-  const after={items:[{label:null,rule:null,reason:'member_hidden'}],next:null};
-  let finish:((value:typeof after)=>void)|undefined;
-  const read=vi.fn(()=>new Promise<typeof after>((resolve)=>{finish=resolve;}));
-  cache.setQueryData(key,before);cache.setQueryData(hidden,before);
-  const stop=new QueryObserver(cache,{queryKey:key,queryFn:read,staleTime:Infinity}).subscribe(()=>undefined);
-  try {
-    const changes=source==='permission page'?findAct('PATCH','/providers/member/permissions',{answer:{}})?.changes??[]
-      :resourceChanges('provider','member',{view_revoked:true});
-    const repairing=applyChanges(changes,cache);
-    await vi.waitFor(()=>expect(read).toHaveBeenCalledTimes(1));
-    expect(cache.getQueryData(key)).toBeUndefined();
-    expect(cache.getQueryState(hidden)).toBeUndefined();
-    finish?.(after);await repairing;
-    expect(cache.getQueryData(key)).toEqual(after);
-  } finally {finish?.(after);stop();cache.clear();}
-});
 
 it('rereads open trial and catalogue facts and retires closed facts when their source access changes', async () => {
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -309,29 +236,6 @@ it('repairs both visible projections of a live thread choice without reading the
     stops.forEach((stop) => stop());
     cache.clear();
   }
-});
-
-it('shows a saved gateway choice from its receipt at once instead of reading the connector\'s earlier report again', async () => {
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const reported: ConnectorGatewayStatus = { machine_id: 'machine', connected: true, primary_gateway_id: 'europe', selection: 'automatic',
-    selected_gateway_id: null, measured_at: '2026-11-21T19:20:00Z', measurements: [{ gateway_id: 'europe', endpoint: { url: 'wss://europe.example.test', trust: 'public' }, round_trip_ms: 18 }] };
-  const shown = machineGatewayQuery('machine', true), other = machineGatewayQuery('another-machine', true);
-  // Until the connector reports again, a read can only answer what it reported before the choice was saved.
-  const read = vi.fn(() => Promise.resolve(reported)), otherRead = vi.fn(() => Promise.resolve(reported));
-  cache.setQueryData(shown.queryKey, reported); cache.setQueryData(other.queryKey, reported);
-  const stops = [
-    new QueryObserver(cache, { ...shown, queryFn: read, staleTime: Infinity }).subscribe(() => undefined),
-    new QueryObserver(cache, { ...other, queryFn: otherRead, staleTime: Infinity }).subscribe(() => undefined),
-  ];
-  try {
-    const act = findAct('PUT', '/machines/machine/gateway', { input: { selection: 'selected', gateway_id: 'asia' },
-      answer: { projection: 'receipt', machine_id: 'machine', selection: 'selected', gateway_id: 'asia', changed: true } });
-    expect(act).not.toBeNull();
-    await applyChanges(act?.changes ?? [], cache);
-    expect(cache.getQueryData(shown.queryKey)).toEqual({ ...reported, selection: 'selected', selected_gateway_id: 'asia' });
-    expect(cache.getQueryData(other.queryKey)).toEqual(reported);
-    expect(read).not.toHaveBeenCalled(); expect(otherRead).not.toHaveBeenCalled();
-  } finally { stops.forEach((stop) => stop()); cache.clear(); }
 });
 
 it('applies the accepted document tabs to their captured document without reading either pane again', async () => {
@@ -862,25 +766,10 @@ describe('the registry of acts', () => {
       .toEqual([{ missing: [{ key: ['ask-history'] }], cancelPending: true }]);
   });
 
-  it('recognizes a personal port ticket without refreshing the list of openings', () => {
-    expect(findAct('POST', '/environments/env/ports/5900/use')?.changes).toEqual([]);
-  });
-
   it('reads a parameter form without changing or invalidating any view', () => {
     const form = findAct('POST', '/settings/parameters/form');
     expect(form).not.toBeNull();
     expect(form?.changes).toEqual([]);
-  });
-
-  it('keeps port and connection views unchanged when a port use is admitted or replayed', () => {
-    const ticketExpiresAt = '2026-01-01T00:01:00Z';
-    const answers = [
-      { id: 'use-1', environment_id: 'env-1', port: 5901, transport: 'tcp', opening_id: null, ticket: 'test-ticket', ticket_expires_at: ticketExpiresAt },
-      { projection: 'receipt', ticket_id: 'use-1', ticket_expires_at: ticketExpiresAt },
-    ];
-    for (const answer of answers) {
-      expect(findAct('POST', '/environments/env-1/ports/5901/use', { answer })?.changes).toEqual([]);
-    }
   });
 
   it('has an entry for every request of the application that changes something', () => {
@@ -1163,7 +1052,7 @@ it('applies program acknowledgements and live machine registry changes without a
   const cache=new QueryClient();
   const key=['machine-programs','machine'];
   cache.setQueryData(key,{entries:[],capabilities:[],config_file:null,can_manage:true});
-  const answer:MachinePrograms={approvals:[],entries:[{kind:'agent',name:'new-agent',command:['new-agent'],origin:'orch',ready:true,version:'1.0.0',
+  const answer:MachinePrograms={entries:[{kind:'agent',name:'new-agent',command:['new-agent'],origin:'orch',ready:true,version:'1.0.0',
     descriptor:{kind:'new-agent',harness:{name:'New agent'},sandbox_modes:['open'],approval_modes:['on_request']},models:null,detail:null}],
     capabilities:[],config_file:'/data/config.toml',can_manage:true};
   const acknowledged=findAct('POST','/machines/machine/programs',{answer,input:{action:'reload'}});

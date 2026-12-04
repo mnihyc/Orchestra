@@ -12,9 +12,6 @@ mod support;
 #[path = "everything_scale/page_budgets.rs"]
 mod page_budgets;
 
-#[path = "everything_scale/simultaneous.rs"]
-mod simultaneous;
-
 #[path = "everything_scale/read_facts.rs"]
 mod read_facts;
 
@@ -23,9 +20,6 @@ mod diagnostics;
 
 #[path = "everything_scale/hotspots.rs"]
 mod hotspots;
-
-#[path = "everything_scale/resource_lists.rs"]
-mod resource_lists;
 
 use orch_api_contract::everything::EVERYTHING_LIMIT_DEFAULT;
 use orch_authz::{Caller, Principal};

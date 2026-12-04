@@ -1,6 +1,5 @@
 /** Name unopened content tabs from already authorized navigation rows, without mounting their readers. */
-import { useEffect, useMemo } from 'react';
-import { useShallow } from 'zustand/react/shallow';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box } from 'lucide-react';
 import { THREAD_GLYPHS } from '@/ui/ThreadState';
@@ -20,14 +19,11 @@ import { formatNumber } from '@/lib/format';
 /** Existing names, readable paths and public kind labels only; no hidden tab reader is mounted. */
 export function useTabCaptions(tabs: readonly Tab[]): Map<string, string> {
   const { t, i18n } = useTranslation();
-  const titles = useWorkbench(useShallow((state) => tabs.map((tab) => state.named.get(tab.id)?.title)));
-  const paths = useWorkbench(useShallow((state) => tabs.map((tab) => state.named.get(tab.id)?.path)));
-  const locale = i18n.resolvedLanguage ?? 'en';
+  const named = useWorkbench((state) => state.named);
   const definitions = useViews();
-  return useMemo(() => tabCaptions(tabs.map((tab, index) => {
-    const definition = definitions.find((view) => view.name === tab.view);
-    const path = paths[index];
-    const baseTitle = titles[index] ?? (definition === undefined ? tab.view : t(definition.title));
+  return tabCaptions(tabs.map((tab) => {
+    const definition = definitions.find((view) => view.name === tab.view), held = named.get(tab.id);
+    const baseTitle = held?.title ?? (definition === undefined ? tab.view : t(definition.title));
     const href = tab.view === 'page' ? pageAddress(tab) : null, page = href === null ? null : parsePageAddress(href);
     const management = t('admin.nav.label');
     const title = page !== null && (page.pathname === '/admin' || page.pathname.startsWith('/admin/')) && baseTitle !== management ? management + ' · ' + baseTitle : baseTitle;
@@ -35,8 +31,8 @@ export function useTabCaptions(tabs: readonly Tab[]): Map<string, string> {
     const category = page?.pathname.match(/^\/resources\/[^/]+/)?.[0];
     const kind = resource !== null ? t(`everything.kinds.${resource.kind}`) : category !== undefined && page !== null
       ? staticPageName({ ...page, pathname: category }, t)?.title : tab.view !== 'page' && definition !== undefined ? t(definition.title) : undefined;
-    return { id: tab.id, title, ...(kind === undefined ? {} : { kind }), ...(path === undefined ? {} : { path }) };
-  }), (name, number) => t('workbench.tabInstance', { name, number: formatNumber(number, locale) })), [tabs, titles, paths, definitions, t, locale]);
+    return { id: tab.id, title, ...(kind === undefined ? {} : { kind }), ...(held?.path === undefined ? {} : { path: held.path }) };
+  }), (name, number) => t('workbench.tabInstance', { name, number: formatNumber(number, i18n.resolvedLanguage ?? 'en') }));
 }
 
 export function CachedTabNames({ layout }: { layout: Layout }) {

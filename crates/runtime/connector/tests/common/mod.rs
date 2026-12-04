@@ -75,8 +75,6 @@ pub struct Rig {
     /// The connector's way to the content of the system: a test changes its shape (a line that is slow, one that
     /// recovers) while a command is under way. It lasts across starts of the connector.
     pub link: ShapedBlobs,
-    /// A command-bound memory endpoint for native pass-through cases.
-    pub blob_endpoint: Option<Arc<dyn orch_link::content::BlobEndpoint>>,
     pub provider: Id,
     pub agent: Id,
     pub config: ConnectorConfig,
@@ -156,7 +154,6 @@ impl Rig {
         let clock: Arc<dyn Clock> = Arc::new(manual.clone());
         let pki = TestPki::new(Arc::clone(&clock));
         let hub = Hub::new(Arc::clone(&clock), pki.certificate());
-        hub.admit_test_tool_sessions();
         let machine_id = new_id();
         let pki_identity = pki.machine(machine_id);
         let controller =
@@ -178,7 +175,6 @@ impl Rig {
             data: tempfile::tempdir().unwrap(),
             machine_id,
             link: ShapedBlobs::new(Arc::clone(&blobs), None, i64::MAX),
-            blob_endpoint: None,
             blobs,
             provider: new_id(),
             agent: new_id(),
@@ -232,11 +228,7 @@ impl Rig {
             },
             adapters: self.adapters.clone(),
             tools_dir: self.tools_dir.clone(),
-            blobs: Some(
-                self.blob_endpoint
-                    .clone()
-                    .unwrap_or_else(|| Arc::new(self.link.clone())),
-            ),
+            blobs: Some(Arc::new(self.link.clone())),
         }
     }
 

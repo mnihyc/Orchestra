@@ -1,6 +1,6 @@
 /** Full existing feature screens, each with its own typed target and stable mounted tab identity. */
 import { placeChatAddress } from '@/features/chat/targets';
-import { ViewInstanceProvider } from './instance';
+import { ViewInstanceContext } from './instance';
 import { useFrameReady } from '@/shell/FrameReadiness';
 import { canonicalOrgAddress, isOrgIdAddress } from '@/features/navigation/orgAddress';
 import { isSection } from '@/features/admin/sections';
@@ -91,8 +91,7 @@ export function PageView({ tab }: ViewProps) {
         return;
       }
       const definition = await pageDefinition(target.route);
-      if (current()) setLoaded((held) => held?.route === target.route && held.pathname === target.pathname && held.definition === definition
-        ? held : { route: target.route, pathname: target.pathname, definition });
+      if (current()) setLoaded({ route: target.route, pathname: target.pathname, definition });
     }).catch((failure: unknown) => { if (current()) setFailure({ pathname: target.pathname, value: failure }); });
     return () => request.abort();
   }, [target, routeFailure, attempt, tab.id, href]);
@@ -194,6 +193,6 @@ export function FocusedContentMetadata() {
   const instance = useMemo(() => ({ id: owner, root, target: resource, headingOwner: owner, content: true, focusedContent: true }), [owner, resource]);
   const read = useMemo(() => resource?.kind === 'thread' ? contentThreadRead(resource.id, owner) : null, [resource, owner]);
   if (!ready || tab === null || target === null && resource?.workspace === undefined || target !== null && (target.route === '/org/$slug/' || target.route === '/org/$slug/settings/$section/') && isOrgIdAddress(target.params.slug ?? '')) return null;
-  const body = <ViewInstanceProvider value={instance}>{resource?.workspace !== undefined ? <WorkspaceContext source={resource.workspace} location={location} /> : target === null ? null : <TargetContext target={target} />}</ViewInstanceProvider>;
+  const body = <ViewInstanceContext.Provider value={instance}>{resource?.workspace !== undefined ? <WorkspaceContext source={resource.workspace} location={location} /> : target === null ? null : <TargetContext target={target} />}</ViewInstanceContext.Provider>;
   return read === null ? body : <ThreadReadProvider read={read}>{body}</ThreadReadProvider>;
 }

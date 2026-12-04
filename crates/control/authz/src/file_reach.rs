@@ -39,10 +39,6 @@ fn permission(
     }) {
         return Ok(Some(FileReach::Machine));
     }
-    entry_reach(frame, site, permission).map(Some)
-}
-
-fn entry_reach(frame: &Frame<'_>, site: &Site, permission: Permission) -> Result<FileReach, Error> {
     let mut reach = FileReach::Roots;
     for level in std::iter::once(permission).chain(permission.held_through()) {
         for named in frame.matching(site, level, None) {
@@ -51,49 +47,7 @@ fn entry_reach(frame: &Frame<'_>, site: &Site, permission: Permission) -> Result
             }
         }
     }
-    Ok(reach)
-}
-
-/// Only a counted Ports View entry explicitly naming Machine reaches a declared external listener.
-pub(crate) fn port_machine_in(frame: &Frame<'_>, site: &Site) -> Result<bool, Error> {
-    let permission = Permission::PortsView;
-    Ok(!frame.ways(site, permission).is_empty()
-        && entry_reach(frame, site, permission)? == FileReach::Machine)
-}
-
-/// Restore the credential's explicit reach for a personal port connection.
-pub async fn port_machine(
-    conn: &mut Conn,
-    principal: &Principal,
-    environment: Id,
-) -> Result<bool, Error> {
-    if principal.caller().owner_read_source().is_some()
-        || principal.caller().native_machine().is_some()
-    {
-        return Ok(false);
-    }
-    let (graph, _, site) = resources::site(
-        conn,
-        ObjectRef {
-            kind: ObjectKind::Environment,
-            id: environment,
-        },
-    )
-    .await?;
-    let frame = Frame::load(
-        conn,
-        principal,
-        Policy::default(),
-        graph,
-        std::slice::from_ref(&site),
-        &[Permission::PortsView],
-    )
-    .await?;
-    if !port_machine_in(&frame, &site)? {
-        return Ok(false);
-    }
-    let people = orch_db::queries::identity::users_brief(conn, &[principal.user()]).await?;
-    Ok(people.first().is_some_and(|user| user.kind == "human"))
+    Ok(Some(reach))
 }
 
 /// Uses the same counted entries, expiry, locks and credential restriction as the ordinary decision.

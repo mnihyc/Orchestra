@@ -566,19 +566,13 @@ struct UnlockedStore {
 
 #[async_trait::async_trait]
 impl BlobStore for UnlockedStore {
-    fn lifetimes(&self) -> &orch_blob_contract::lifetime::Lifetimes {
-        self.local.lifetimes()
-    }
-
-    async fn put_held(
+    async fn put(
         &self,
         hash: &Hash,
         size: Option<i64>,
         body: orch_blob_contract::store::ByteStream,
-        publication: &orch_blob_contract::lifetime::Publication,
     ) -> Result<orch_blob_contract::store::Stored, orch_blob_contract::store::BlobError> {
-        publication.check(self.lifetimes(), hash)?;
-        self.local.put_held(hash, size, body, publication).await
+        self.local.put(hash, size, body).await
     }
     async fn get(
         &self,
@@ -607,13 +601,8 @@ impl BlobStore for UnlockedStore {
     async fn size(&self, hash: &Hash) -> Result<Option<i64>, orch_blob_contract::store::BlobError> {
         self.local.size(hash).await
     }
-    async fn delete_held(
-        &self,
-        hash: &Hash,
-        retirement: &orch_blob_contract::lifetime::Retirement,
-    ) -> Result<bool, orch_blob_contract::store::BlobError> {
-        retirement.check(self.lifetimes(), hash)?;
-        self.local.delete_held(hash, retirement).await
+    async fn delete(&self, hash: &Hash) -> Result<bool, orch_blob_contract::store::BlobError> {
+        self.local.delete(hash).await
     }
 }
 

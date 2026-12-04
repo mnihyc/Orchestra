@@ -3,8 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import { ARRANGEMENTS, shippedLayout } from '@/features/workbench/Arrangements';
 import {
-  activate, activeContainer, allTabs, canMove, carryKept, close, expandSection,
-  findTab, findView, type Layout, LAYOUT_VERSION, leaveEmptyContainers, mainGroups,
+  activeContainer, allTabs, canMove, carryKept, close, expandSection,
+  findTab, findView, type Layout, LAYOUT_VERSION, mainGroups,
   makeGroup, move, normalize, open, parse, resizeBar, resizeSections,
   resizeSplit, selectContainer, serialize, setBarOpen, setKept, showSection,
   toggleBar, toggleMaximized,
@@ -21,20 +21,6 @@ import { registerInspectorViews } from '@/features/inspector/Inspector';
 beforeAll(() => { registerShippedViews(() => null); registerInspectorViews(); });
 const SIZES = { left: 280, right: 400, bottom: 240 };
 const thread = (): Layout => shippedLayout('thread', 'conversation', SIZES);
-
-it('selects the next conversation without replacing another pane or bar', () => {
-  const second = { id: 'second', view: 'page' };
-  const group = makeGroup([{ id: 'first', view: 'page' }, second]);
-  const other = makeGroup([{ id: 'beside', view: 'page' }]);
-  const before: Layout = { ...thread(), main: { kind: 'split', id: 'pair', direction: 'row', children: [group, other], sizes: [50, 50] } };
-  const after = activate(before, second.id);
-  expect(mainGroups(after.main)[0]?.active).toBe(second.id);
-  expect(mainGroups(after.main)[1]).toBe(other);
-  expect(after.left).toBe(before.left);
-  expect(after.right).toBe(before.right);
-  expect(after.bottom).toBe(before.bottom);
-  expect(activate(after, second.id)).toBe(after);
-});
 const workspace = (layout: Layout): Workspace => ({ arrangement: 'conversation', layout, focusedGroup: null, focusedTab: null,
   focusedMainGroup: null, focusedMainTab: null, activeContent: null, focusMode: false, closedTabs: [] });
 const tabOf = (layout: Layout, view: string): string => {
@@ -91,22 +77,6 @@ it('hides a section while retaining its order, expansion and resized share', () 
   const shown = showSection(hidden, chat, true);
   expect(findTab(shown, chat)?.section).toMatchObject({ hidden: false, open: false, size: 3 });
   expect(viewsOf(shown, 'right')).toEqual(viewsOf(before, 'right'));
-});
-
-it('moves a bar off a container left with no shown section, so a closed Ask leaves no empty tab (C1122)', () => {
-  const opened = open(thread(), 'ask', 'right');
-  const ask = tabOf(opened, 'ask');
-  const container = findTab(opened, ask)?.container?.name;
-  expect(opened.right.active).toBe(container);
-  const closed = close(opened, ask);
-  expect(findTab(closed, ask)?.section?.hidden ?? true).toBe(true);
-  const after = leaveEmptyContainers(closed);
-  const shown = activeContainer(after.right);
-  const leftEmpty = !after.right.open || (shown?.name !== container && shown?.sections.some((section) => !section.hidden) === true);
-  expect(leftEmpty).toBe(true);
-  // A bar that still shows something is left as it was.
-  const base = thread();
-  expect(leaveEmptyContainers(base)).toBe(base);
 });
 
 it('switches one activity container and toggles it closed and open', () => {

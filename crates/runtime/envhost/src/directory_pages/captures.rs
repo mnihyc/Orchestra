@@ -282,7 +282,6 @@ pub(super) fn copy_error(error: &HostError) -> HostError {
         HostError::ExecNotOffered(value) => HostError::ExecNotOffered(value.clone()),
         HostError::McpImportDisabled => HostError::McpImportDisabled,
         HostError::McpAddDisabled => HostError::McpAddDisabled,
-        HostError::CloneStalled(seconds) => HostError::CloneStalled(*seconds),
         HostError::Timeout(value) => HostError::Timeout(value.clone()),
         HostError::Busy(value) => HostError::Busy(value.clone()),
         HostError::Content(value) => HostError::Content(value.clone()),

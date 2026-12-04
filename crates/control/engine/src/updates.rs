@@ -842,14 +842,10 @@ impl Engine {
         ) && let Target::Provider(_) = target
         {
             provider_destination = Some(old.host_id);
-            let desired: Option<orch_provider_contract::pools::Target> =
-                get(conn, target.place(), keys::RUNTIME_HOST_ID)
-                    .await
-                    .map_err(EngineError::from)?;
-            if let Some(desired) = desired
-                .and_then(|target| target.single_host())
-                .filter(|desired| *desired != old.host_id)
-            {
+            let desired: Option<Id> = get(conn, target.place(), keys::RUNTIME_HOST_ID)
+                .await
+                .map_err(EngineError::from)?;
+            if let Some(desired) = desired.filter(|desired| *desired != old.host_id) {
                 let to = orch_db::queries::resources::hosting::host(conn, desired)
                     .await
                     .map_err(EngineError::from)?;
@@ -1416,7 +1412,6 @@ mod observation_tests {
     fn runtime(driver: &str, template: Id, hash: &Hash) -> envs::RuntimeFull {
         let now = Utc::now();
         envs::RuntimeFull {
-            loss_missing: false,
             kept_image: None,
             id: orch_types::new_id(),
             kind: "environment".to_owned(),

@@ -1,6 +1,6 @@
 /** Status observes shown views' facts; drawing chrome cannot open hidden data readers. */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useChangeHost } from '@/features/change/target';
 import { ChangeHost } from '@/features/change/ChangeHost';
@@ -15,8 +15,6 @@ import type * as Usage from '@/api/usage';
 import type * as Workspace from '@/api/workspace';
 import type * as Terminals from '@/api/terminals';
 import { ThreadStatusParts } from '@/features/workbench/StatusParts';
-import { StatusPlace } from '@/features/status-items/StatusPlace';
-import * as statusValues from '@/features/status-items/useValues';
 import { useWorkbench } from '@/features/workbench/store';
 import { makeGroup } from '@/features/workbench/layout';
 import { contentThreadRead } from '@/realtime/threadScope';
@@ -27,24 +25,8 @@ import { i18n, setLocale } from '@/i18n';
 import { threadWriter } from '@/realtime/stores/thread';
 import { ACME } from '../doubles/fixtures';
 import { World } from '../doubles/world';
-import { placeEnvironment } from '../unit/start-fixtures';
 import { choiceCap } from '../unit/resource-facts-fixtures';
 import { show } from './support';
-
-it('builds status choices on demand and leaves an empty status place without thread data readers', async () => {
-  useWorkbench.setState({ statusItems: [] });
-  const values = vi.spyOn(statusValues, 'useStatusValues');
-  const words = vi.spyOn(i18n, 't');
-  try {
-    show(<StatusPlace threadId={ACME.mainThread} place="header"><span>Thread heading</span></StatusPlace>);
-    expect(screen.getByText('Thread heading')).toBeVisible();
-    expect(values).not.toHaveBeenCalled();
-    expect(words.mock.calls.some(([key]) => key === 'statusItems.customize')).toBe(false);
-    fireEvent.contextMenu(screen.getByText('Thread heading'));
-    expect(await screen.findByRole('menuitem', { name: i18n.t('statusItems.customize') })).toBeVisible();
-    expect(values).not.toHaveBeenCalled();
-  } finally { values.mockRestore(); words.mockRestore(); }
-});
 
 const calls = vi.hoisted(() => ({ read: vi.fn((): Promise<never> => Promise.reject(new Error('A closed panel must not read'))),
   places: vi.fn<() => Promise<Place[]>>().mockResolvedValue([]), plan: vi.fn<typeof Forks.planFork>().mockRejectedValue(new Error('The controlled plan was refused')) }));
@@ -86,7 +68,7 @@ vi.mock('@/api/forks', async (load) => {
   return { ...actual, planFork: calls.plan, placesQuery: (...args: Parameters<typeof Forks.placesQuery>) => ({ ...actual.placesQuery(...args), queryFn: calls.places }) };
 });
 
-afterEach(async () => { vi.unstubAllGlobals(); threadWriter.evict(ACME.mainThread); threadWriter.evict(read); useWorkbench.setState(previousWorkbench); useChangeHost.setState({ current: null, open: false }); calls.read.mockClear(); calls.places.mockClear(); calls.plan.mockClear(); vi.useRealTimers(); await setLocale('en'); });
+afterEach(async () => { threadWriter.evict(ACME.mainThread); threadWriter.evict(read); useWorkbench.setState(previousWorkbench); useChangeHost.setState({ current: null, open: false }); calls.read.mockClear(); calls.places.mockClear(); calls.plan.mockClear(); vi.useRealTimers(); await setLocale('en'); });
 
 function showBlockedStatus(blocked: Thread['blocked'], caps: CapStatus[] = []) {
   const world = new World(), person = world.people.get('ada'), row = world.places.rowOf(ACME.mainThread);
@@ -174,21 +156,4 @@ it('opens the same location field through the directory command entrance', async
   expect(useChangeHost.getState().open).toBe(true);
   await waitFor(() => expect(calls.plan).toHaveBeenCalled());
   expect(calls.plan.mock.calls.at(-1)?.[1]).toMatchObject({ directory: 'apps/native' });
-});
-
-for (const entrance of ['bar', 'command'] as const) it.each([400, 1440])(`shows the environment name above its host in the thread ${entrance} picker at %ipx`, async (width) => {
-  vi.stubGlobal('innerWidth', width);
-  const bar = showBlockedStatus(null);
-  const place = placeEnvironment('shared', { host: { id: 'build', name: 'Build host', address: 'build.example' } });
-  calls.places.mockResolvedValueOnce([place]);
-  if (entrance === 'command') {
-    bar.unmount();
-    act(() => openWhere(native));
-    show(<ChangeHost />);
-  } else {
-    await userEvent.click(screen.getByRole('combobox', { name: i18n.t('start.where.title') }));
-  }
-  const option = await screen.findByRole('option', { name: place.environment.name });
-  expect(option).toHaveAccessibleDescription(/Build host/u);
-  expect(option.compareDocumentPosition(screen.getByText('Build host')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

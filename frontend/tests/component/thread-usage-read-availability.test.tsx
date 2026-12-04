@@ -20,7 +20,7 @@ vi.mock('@/features/resources/providers/PlanPanel', () => ({ PlanPanel: () => <s
 vi.mock('@/features/usage/context/ThreadComposition', () => ({ ThreadComposition: () => null }));
 vi.mock('@/features/usage/ThreadUsage', () => ({ meteringOf: () => undefined }));
 vi.mock('@/features/usage/Limits', () => ({ Limits: () => null }));
-vi.mock('@/features/usage/ProviderHealth', () => ({ useProviderHealth: () => undefined }));
+vi.mock('@/features/usage/PerformancePlaces', () => ({ useProviderHealth: () => undefined }));
 const thread = { id: 'thread', created_at: '2026-11-01T00:00:00Z', name: 'Thread', blocked: null,
   binding: { provider: { id: 'provider', name: 'Known provider', status: 'ready' } }, access: { permissions: [] } } as unknown as Thread;
 beforeEach(() => { read.mockReset().mockResolvedValue(planProvider()); named.provider = planProvider({ id: 'provider' }); });

@@ -155,8 +155,8 @@ export function cancelRead(query: Query): Promise<void> {
 }
 
 /** Query cancellation must go through its owner: merely throwing a silent error leaves its fetch busy. */
-export async function queryRead<T>(cache: QueryClient, hash: string, read: () => T | Promise<T>, reader = ''): Promise<T> {
-  const owner = cache.getQueryCache().get(hash);
+export async function queryRead<T>(cache: QueryClient, key: QueryKey, read: () => T | Promise<T>, reader = ''): Promise<T> {
+  const owner = cache.getQueryCache().find({ queryKey: key, exact: true });
   const flight = owner?.promise;
   if (owner !== undefined) beginReadAttempt(owner, flight, reader);
   const cut = owner === undefined ? undefined : { promise: flight, before: owner.state };
@@ -165,7 +165,7 @@ export async function queryRead<T>(cache: QueryClient, hash: string, read: () =>
   const guardedCommit = () => typeof owner?.options.structuralSharing === 'function' && admittedCommits.has(owner.options.structuralSharing);
   const nativeFailure = () => owner?.state.data === undefined && owner?.state.status === 'error' ? owner.state.error : null;
   const retire = async () => {
-    if (owner !== undefined && owner.promise === flight && cache.getQueryCache().get(hash) === owner) await cancelRead(owner);
+    if (owner !== undefined && owner.promise === flight && cache.getQueryCache().find({ queryKey: key, exact: true }) === owner) await cancelRead(owner);
   };
   try {
     const answer = await read();

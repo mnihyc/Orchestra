@@ -1,5 +1,4 @@
 /** A short setting-source link uses the served identity and the existing exact-setting destination. */
-import { PathLink } from '@/shell/TrailLink';
 import { READ_NOW } from '@/api/freshness';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -59,7 +58,7 @@ export function SourceSettingLink({ source, def, target, fallback, locked = fals
   const href = sourceSettingHref(linkSource, def, target, address) ?? (defaultToSystem && defaultTarget === undefined && source.scope === 'default' ? `/admin/settings?setting=${encodeURIComponent(def.key)}` : null);
   const label = text ?? ((defaultToSystem || defaultTarget !== undefined) && source.scope === 'default' ? t('settings.editor.from.default')
     : t(locked ? 'settings.compact.lockedOn' : inherited ? 'settings.compact.inheritedFrom' : 'settings.compact.setOn', { place }));
-  if (href !== null) return <PathLink href={href} className="focus-inset min-w-0 rounded-md wrap-anywhere text-accent-text underline underline-offset-2">{label}</PathLink>;
+  if (href !== null) return <a href={href} className="focus-inset min-w-0 rounded-md wrap-anywhere text-accent-text underline underline-offset-2">{label}</a>;
   return visibleOrg ? <Button role="link" variant="ghost" size="sm" pending={resolve.isPending} className="h-auto min-h-6 min-w-0 max-w-full px-0 text-xs text-accent-text underline underline-offset-2"
     onClick={() => resolve.mutate({ version: version.current, at: location.href, source: linkSource, def, target })}><span className="min-w-0 text-left wrap-anywhere whitespace-normal">{label}</span></Button> : <span>{label}</span>;
 }

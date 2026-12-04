@@ -712,7 +712,6 @@ impl Capabilities {
 #[serde(rename_all = "snake_case")]
 pub enum AutoApprovalState {
     NotProven,
-    NeedsHost,
     Failed,
     Passed,
     Unavailable,
@@ -726,12 +725,6 @@ pub struct AutoApprovalCheck {
     pub state: AutoApprovalState,
     /// Whether a kept build has the program's Auto case available to run.
     pub check_available: bool,
-    /// The physical machine selected for a check of this build.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine_id: Option<orch_types::Id>,
-    /// Checksum of the candidate build on the selected platform.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sha256: Option<String>,
 }
 
 /// Everything an adapter declares about its harness.
@@ -777,10 +770,6 @@ pub struct AgentDescriptor {
     /// What its own sandbox can enforce; `["open"]` is none.
     #[serde(default)]
     pub sandbox_modes: Vec<SandboxMode>,
-    /// Why its own sandbox enforces no more than `sandbox_modes` where it runs, in one sentence, when the program
-    /// can confine its commands elsewhere: what a person reads before running with Open.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sandbox_reason: Option<String>,
     /// How a side conversation can read without acting, as verified on this build and configuration; empty
     /// where nothing is verified, and a side conversation is then refused with why.
     #[serde(default)]

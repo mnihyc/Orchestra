@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 
 import { threadContextQuery } from '@/api/context';
 import { programNameIn } from '@/features/resources/programNames';
-import { useProviderHealth } from '@/features/usage/ProviderHealth';
+import { useProviderHealth } from '@/features/usage/PerformancePlaces';
 import { parametersQuery } from '@/api/threads';
 import {
   countKey,

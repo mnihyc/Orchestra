@@ -129,7 +129,7 @@ export function sizeRows(parameters: ModelParameters, locale: string): PickRow[]
 /** A speed or an access program that the thread cannot use, as the control it would be, dimmed. */
 export function WithheldChip({ thread, entry, what, control, rows, settings, open, onOpenChange }: { thread: Thread; entry: WithheldParameter; settings?: readonly ResolvedSetting[] | undefined; open?: boolean; onOpenChange?: (open: boolean) => void; what: string; control: 'speed' | 'access'; rows: readonly PickRow[] }) {
   const { t } = useTranslation();
-  return <ChoiceChip what={what} showSubject={control === 'access'} value={rows.find((row) => row.checked === true)?.name ?? ''} control={control} open={open} onOpenChange={onOpenChange} className="opacity-60"
+  return <ChoiceChip what={what} value={rows.find((row) => row.checked === true)?.name ?? ''} control={control} open={open} onOpenChange={onOpenChange} className="opacity-60"
     reason={withheldWords(entry, thread.binding?.agent.name ?? '', t)}
     groups={[{ id: control, label: null, rows }]} above={<WithheldNote thread={thread} entry={entry} settings={settings} />} onChoose={() => undefined} />;
 }

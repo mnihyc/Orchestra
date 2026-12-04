@@ -36,24 +36,6 @@ vi.mock('@/realtime/live', async (load) => ({ ...await load<typeof Live>(), useT
 vi.mock('@/features/navigation/placeLabels', async (loadOriginal) => ({ ...await loadOriginal<object>(), useNodeLabel: (_id: string | undefined, title: string) => title }));
 vi.mock('@tanstack/react-router', async (load) => ({ ...await load<typeof Router>(), useParams: () => ({ threadId: ACME.mainThread }), useRouterState: () => ({ pathname: `/thread/${ACME.mainThread}`, search: {} }) }));
 function Caption() { return <output aria-label="Frame title">{useCurrentHeading()?.title}</output>; }
-
-it('keeps a reader of the current place still when only the screen caption changes', () => {
-  const renderPlace = vi.fn();
-  function Place() {
-    const at = useCurrentHeading(true, (heading) => ({ nodeId: heading.nodeId }));
-    renderPlace();
-    return <output>{at?.nodeId}</output>;
-  }
-  function Publisher({ id, title }: { id: string; title: string }) { useRouteHeading({ nodeId: id, title }); return null; }
-  const place = <Place />;
-  const view = show(<><Publisher id="place-a" title="Idle" />{place}</>);
-  expect(screen.getByText('place-a')).toBeVisible();
-  renderPlace.mockClear();
-  view.rerender(<><Publisher id="place-a" title="Running" />{place}</>);
-  expect(renderPlace).not.toHaveBeenCalled();
-  view.rerender(<><Publisher id="place-b" title="Running" />{place}</>);
-  expect(screen.getByText('place-b')).toBeVisible();
-});
 afterEach(() => { cleanup(); clearScreenHeading(); threadWriter.evict(ACME.mainThread); useWorkbench.getState().leave(); vi.clearAllMocks(); });
 
 function ResourceFrame({ route }: { route: ScreenHeading }) {

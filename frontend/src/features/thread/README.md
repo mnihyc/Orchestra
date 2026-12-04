@@ -46,7 +46,7 @@ and the History view.
 - `UsageView.tsx`: This thread's single ledger, permitted provider observations and applicable caps view.
 - `turnLink.ts`: Numbered turn links accept only a positive safe ordinal supplied by the ledger.
 - `BlockedBanner.tsx`: Actionable preflight failure reasons; for a limit that is reached, the limit prompt.
-- `EnvironmentStartRecovery.tsx`: One failed-setup reason with native Retry and the ordinary environment change plan; keeps the first input, allows an alternative during a slow retry and fences old refusals by thread/environment identity. The timeline omits the repeated environment failure while this banner is shown. Component, browser and fake-route regressions cover it.
+- `EnvironmentStartRecovery.tsx`: One failed-setup reason with native Retry and the ordinary environment change plan; keeps the first input, allows an alternative during a slow retry and fences old refusals by thread/environment identity. The timeline omits the repeated environment failure while this banner is shown. P1 component/browser and fake-route regressions are authored, unrun; the native file-job generation fix and proof belong to w-ev.
 - `LockBanner.tsx`: The switch, move or update that holds the thread: its percentage, its phase and the way back to its wizard.
 - `ConnectionBanner.tsx`: Connection freshness, a slow link said as such, and new-build notice.
 - `SubscriptionBell.tsx`: Inherited or explicit notification level.

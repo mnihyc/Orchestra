@@ -30,7 +30,6 @@ fn directory(plan: &Plan) -> Option<&str> {
 fn write(plan: &Plan, edit: &WorkspaceFileEdit) -> Option<FsWrite> {
     let root = directory(plan)?.trim_end_matches('/');
     Some(FsWrite {
-        access: orch_link_contract::commands::FsAccess::roots(),
         work: None,
         environment_id: plan.environment,
         path: if root.is_empty() {

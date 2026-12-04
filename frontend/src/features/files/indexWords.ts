@@ -1,6 +1,6 @@
 /** Shared words for the actual reported Live index state. */
 import type { TFunction } from 'i18next';
-import type { DirEntryKind, EnvironmentIndexReason } from '@/generated/api-types';
+import type { EnvironmentIndexReason } from '@/generated/api-types';
 import { record } from '@/features/resources/UnitCommands';
 
 /** The Files panel's reason for a live tree, with an honest fallback for an older connector. */
@@ -47,14 +47,4 @@ export function exclusionProblem(t: TFunction, facts: unknown): string | null {
     default: reason = t('files.exclusions.unreadable');
   }
   return t('files.exclusions.problem', { where, reason });
-}
-
-/** The native reason attached to a listed name whose contents could not be read. */
-export function entryReadProblem(t: TFunction, kind: DirEntryKind): string | undefined {
-  switch (kind) {
-    case 'permission_denied': return t('files.tree.permissionDenied');
-    case 'vanished': return t('files.tree.vanished');
-    case 'unreadable': return t('files.tree.unreadable');
-    default: return undefined;
-  }
 }

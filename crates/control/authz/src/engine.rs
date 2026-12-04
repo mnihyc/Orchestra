@@ -298,12 +298,7 @@ impl Graph {
         }
         let sources = orch_db::queries::environment_facts::ownership_sources(conn, &ids).await?;
         let source_ids: Vec<Id> = sources.iter().map(|(_, _, id)| *id).collect();
-        let resources = match sources.as_slice() {
-            [(_, kind, _)] => {
-                crate::resources::read_kind_into(conn, self, &source_ids, kind).await?
-            }
-            _ => crate::resources::read_into(conn, self, &source_ids).await?,
-        };
+        let resources = crate::resources::read_into(conn, self, &source_ids).await?;
         self.environment_sources
             .extend(ids.into_iter().map(|id| (id, None)));
         for (environment, kind, id) in sources {
@@ -576,7 +571,7 @@ pub struct Store {
 }
 
 impl Store {
-    /// Reads the selected permission rows and their entries in one statement.
+    /// Reads the rows of `permissions` on the pages `pages`: two statements.
     /// A row that is not stored is not here, and follows. A row of a
     /// permission the catalogue does not have cannot be asked about and is
     /// left out.
@@ -594,12 +589,11 @@ impl Store {
             .map(|permission| permission.as_str().to_owned())
             .collect();
         let mut store = Self::default();
-        let (rows, entries) = access::page_rows_and_entries(conn, &keys, &words).await?;
-        for stored in &rows {
-            store.put_row(stored)?;
+        for stored in access::stored_rows(conn, &keys, &words).await? {
+            store.put_row(&stored)?;
         }
-        for entry in &entries {
-            store.put_entry(entry)?;
+        for entry in access::entries(conn, &keys, &words).await? {
+            store.put_entry(&entry)?;
         }
         crate::read_facts::remember_stored(conn, pages, permissions, &store);
         Ok(store)
@@ -778,46 +772,12 @@ pub async fn conversation_reader_grants(
     Ok(grants)
 }
 
-/// Actual owners and inherited grant identities for a resource permission and its higher levels.
-/// This is consequence metadata from the ordinary page chains, never a new admission.
-pub async fn resource_permission_grants(
-    conn: &mut Conn,
-    object: orch_access_contract::decisions::ObjectRef,
-    permission: Permission,
-    now: Time,
-) -> Result<Vec<Entry>, Error> {
-    let (graph, _, site) = crate::resources::site(conn, object).await?;
-    let mut pages = vec![site.page()];
-    pages.extend(site.chain.iter().copied().map(PageRef::defaults_of));
-    let mut permissions = vec![permission];
-    permissions.extend(permission.held_through());
-    let store = Store::load(conn, &pages, &permissions).await?;
-    let mut grants = Vec::new();
-    for row in access::owner_entries(conn, &[site.page().key()]).await? {
-        let entry = entry_of(&row)?;
-        if entry.counts(now) {
-            grants.push(entry);
-        }
-    }
-    for permission in permissions {
-        grants.extend(
-            store
-                .chain(&graph, &site, permission)
-                .holders(now)
-                .into_iter()
-                .map(|named| named.entry.clone()),
-        );
-    }
-    Ok(grants)
-}
-
 /// What was read to decide about some sites for one person.
 #[derive(Debug)]
 pub struct Frame<'p, S = Principal> {
     principal: &'p S,
     policy: Policy,
     graph: Graph,
-    acting_parents: HashMap<Id, Site>,
     store: Store,
     owners: HashMap<Id, Vec<Entry>>,
     roles: HashMap<Id, Option<roles::Held>>,
@@ -953,19 +913,16 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
         .await
     }
 
-    pub(crate) fn load_prepared<'a>(
-        conn: &'a mut Conn,
+    async fn load_prepared(
+        conn: &mut Conn,
         principal: &'p S,
         policy: Policy,
         graph: Graph,
-        targets: (&'a [Site], &'a [PageRef], &'a [Holder]),
-        permissions: &'a [Permission],
-        participation: Option<&'a [Site]>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Self, Error>> + Send + 'a>>
-    where
-        'p: 'a,
-    {
-        // The ordinary baseline can itself load a frame. Erase its future at the shared heap boundary.
+        targets: (&[Site], &[PageRef], &[Holder]),
+        permissions: &[Permission],
+        participation: Option<&[Site]>,
+    ) -> Result<Self, Error> {
+        // The public frame facades and giver preparation share one heap boundary.
         Box::pin(Self::prepare_frame(
             conn,
             principal,
@@ -975,6 +932,7 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
             permissions,
             participation,
         ))
+        .await
     }
 
     async fn prepare_frame(
@@ -1005,28 +963,6 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
         graph.extend(conn, &roots).await?;
         let mut expanded = sites.to_vec();
         let mut seen: HashSet<_> = sites.iter().map(|site| (site.kind, site.id)).collect();
-        // A side is addressed and scoped as itself. Its parent has the access page
-        // for reading the conversation, driving it and answering its approvals.
-        let sides: Vec<_> = sites
-            .iter()
-            .filter(|site| site.kind == ObjectKind::Thread)
-            .filter_map(|site| {
-                let parent = graph.get(site.id)?.parent?;
-                (graph.get(parent)?.kind == NodeKind::Thread).then_some(site.id)
-            })
-            .collect();
-        let mut acting_parents = HashMap::new();
-        if !sides.is_empty() {
-            for (side, parent) in
-                orch_db::queries::threads::acting_side_parents(conn, &sides).await?
-            {
-                let parent = graph.site_of(parent).ok_or(Error::NotFound(parent))?;
-                if seen.insert((parent.kind, parent.id)) {
-                    expanded.push(parent.clone());
-                }
-                acting_parents.insert(side, parent);
-            }
-        }
         for root in roots {
             if let Some(site) = graph.site_of(root)
                 && seen.insert((site.kind, site.id))
@@ -1134,7 +1070,6 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
             principal,
             policy,
             graph,
-            acting_parents,
             store,
             owners,
             roles: HashMap::new(),
@@ -1162,7 +1097,7 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
             // off rather than subtracting Through::Admin from an already elevated answer.
             // This is one batched frame, never one query for every listed object.
             let ordinary = principal.ordinary(conn).await?;
-            let baseline = Frame::load_prepared(
+            let baseline = Box::pin(Frame::load_prepared(
                 conn,
                 &ordinary,
                 policy,
@@ -1170,7 +1105,7 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
                 (sites, extra, requested_holders),
                 permissions,
                 participation,
-            )
+            ))
             .await?;
             frame.ordinary_held = Some(
                 sites
@@ -1615,10 +1550,7 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
 
     fn ask_inspection(&self, site: &Site) -> Option<Site> {
         let boundary = self.ask_boundary(site)?;
-        if !boundary.inspectable
-            || boundary.person == self.principal.user()
-            || !self.ask_root_available(boundary)
-        {
+        if boundary.person == self.principal.user() || !self.ask_root_available(boundary) {
             return None;
         }
         let root = self.graph.site_of(boundary.root)?;
@@ -2087,30 +2019,10 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
         self.account_ways(site, permission)
     }
 
-    fn acting_parent(&self, site: &Site) -> Option<&Site> {
-        if site.kind == ObjectKind::Thread {
-            self.acting_parents.get(&site.id)
-        } else {
-            None
-        }
-    }
-
-    fn acting_conversation_page(&self, site: &Site, permission: Permission) -> Option<&Site> {
-        match permission {
-            Permission::ThreadView | Permission::ThreadInteract | Permission::ThreadManage => {
-                self.acting_parent(site)
-            }
-            _ => None,
-        }
-    }
-
     /// The existing account decision, before endpoint credential narrowing. Only fixed
     /// internal dependencies of an independently admitted operation may use this factor.
     #[must_use]
     pub(crate) fn account_ways(&self, site: &Site, permission: Permission) -> Vec<Through> {
-        let site = self
-            .acting_conversation_page(site, permission)
-            .unwrap_or(site);
         if !self.ask_allows(site, permission) {
             return Vec::new();
         }
@@ -2140,9 +2052,6 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
     /// read.
     #[must_use]
     pub fn effective(&self, site: &Site) -> Vec<Held> {
-        if self.acting_parent(site).is_some() {
-            return self.effective_for(site, &site.kind.permissions().collect::<Vec<_>>(), false);
-        }
         let mut held =
             decisions::effective(site.kind, &self.standing(site), site.is_archived(), |row| {
                 self.named(site, row)
@@ -2176,9 +2085,6 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
     /// A hierarchy query chooses this projection only after checking that actual row and membership.
     #[must_use]
     pub fn effective_owned(&self, site: &Site) -> Vec<Held> {
-        if self.acting_parent(site).is_some() {
-            return self.effective(site);
-        }
         let mut standing = self.standing(site);
         standing.owner = true;
         let held = decisions::effective(site.kind, &standing, site.is_archived(), |row| {
@@ -2203,18 +2109,6 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
                     && (!site.is_archived() || permission.when_archived() != WhenArchived::Withheld)
             })
             .collect();
-        if self.acting_parent(site).is_some() {
-            return wanted
-                .into_iter()
-                .filter_map(|permission| {
-                    let through = self.account_ways(site, permission);
-                    (!through.is_empty()).then_some(Held {
-                        permission,
-                        through,
-                    })
-                })
-                .collect();
-        }
         let mut standing = self.standing(site);
         if owned {
             standing.owner = true;
@@ -2268,9 +2162,6 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
         {
             return false;
         }
-        if self.acting_conversation_page(site, permission).is_some() {
-            return !self.account_ways(site, permission).is_empty();
-        }
         if !decisions::holds(permission, standing, |_| Vec::new()).is_empty() {
             return true;
         }
@@ -2308,7 +2199,6 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
     /// the View row to have been read.
     #[must_use]
     pub fn restricted(&self, site: &Site) -> bool {
-        let site = self.acting_parent(site).unwrap_or(site);
         let Some(root) = site.root else {
             return false;
         };
@@ -2324,7 +2214,6 @@ impl<'p, S: FrameSubject> Frame<'p, S> {
     /// and is passed over by whatever reaches what follows it. Needs the View row to have been read.
     #[must_use]
     pub fn restricted_below(&self, site: &Site, place: Id) -> bool {
-        let site = self.acting_parent(site).unwrap_or(site);
         site.kind
             .node()
             .and_then(|node| NodePermission::View.on(node))
@@ -2350,7 +2239,6 @@ pub const fn view_permission(kind: ObjectKind) -> Permission {
         ObjectKind::McpServer => Permission::McpView,
         ObjectKind::Mount => Permission::MountView,
         ObjectKind::Skill => Permission::SkillView,
-        ObjectKind::Pool => Permission::PoolView,
     }
 }
 

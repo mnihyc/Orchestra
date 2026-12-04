@@ -33,4 +33,4 @@ While background work runs, another person's input can use the same session. Ove
 
 The compact model control keeps the selected effort beside the model even in a narrow pane. The binding control names the current provider and opens the usual switch plan when you may change it. Add files or readable file/document references through +; choosing them does not send the draft.
 
-The composer keeps approval mode, tool access and Plan nearby. Waiting approvals need an explicit answer; Escape does not deny one. Thread state icons remain consistent in navigation and cards. See [restoring files](restore-files-before-a-message.md) and [approvals](how-approvals-work.md).
+The composer keeps approval mode, sandbox and Plan nearby. Waiting approvals need an explicit answer; Escape does not deny one. Thread state icons remain consistent in navigation and cards. See [restoring files](restore-files-before-a-message.md) and [approvals](how-approvals-work.md).

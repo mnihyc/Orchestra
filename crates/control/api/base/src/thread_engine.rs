@@ -124,10 +124,6 @@ fn stage_of(state: &str) -> Stage {
 
 #[async_trait]
 impl Commands for DispatchCommands {
-    fn machine_connected(&self, machine: Id) -> bool {
-        self.dispatcher.machine_connected(machine)
-    }
-
     async fn retained_return_source(
         &self,
         id: Id,
@@ -179,13 +175,11 @@ impl Commands for DispatchCommands {
         if command.kind == orch_link_contract::commands::CommandKind::SessionOpen {
             let body = serde_json::from_value(command.body)
                 .map_err(|error| CommandsError::Body(error.to_string()))?;
-            // The machine's refusal is how the rebind ended, as for any command it answers: the start
-            // opens the session anew from it, and an outage of the link stays an error.
             return self
                 .dispatcher
                 .observe_transport(command.machine, &body)
                 .await
-                .map(|answer| answer.map_or_else(Outcome::Failed, Outcome::Succeeded))
+                .map(Outcome::Succeeded)
                 .map_err(commands_error);
         }
         if command.kind == orch_link_contract::commands::CommandKind::SessionNativeActions {
@@ -229,8 +223,6 @@ impl Commands for DispatchCommands {
         before: Option<orch_engine::commands::BeforeCommand<'_>>,
     ) -> Result<(), CommandsError> {
         let stored = StoredCommand {
-            content_transit: command.content_transit,
-            native_target: command.native_target.clone(),
             authority: command.authority,
             id: Some(command.id),
             machine: command.machine,

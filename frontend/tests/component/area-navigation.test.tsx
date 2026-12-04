@@ -8,8 +8,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AnchorHTMLAttributes, ReactNode } from 'react';
 import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
-import { LiveThreadStateIcon } from '@/features/workbench/ThreadIcon';
-import { client } from '@/api/client';
 import { Sidebar } from '@/features/navigation/Sidebar';
 import { navigationRoot } from '@/features/navigation/currentOrg';
 import { AreaSections } from '@/features/navigation/AreaSections';
@@ -87,8 +85,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       const nav = screen.getByRole('navigation', { name: i18n.t('views.navigation.title') });
       expect(within(nav).getByRole('button', { name: i18n.t('navigation.projects') })).toBeVisible();
       expect(screen.queryByRole('navigation', { name: label })).not.toBeInTheDocument();
-      // The order of the tree is named once both of its parts have arrived; the remembered org is followed before that.
-      expect(world.tree.mock.calls.some(([id]) => id === remembered.id)).toBe(true);
+      expect(world.tree).toHaveBeenCalledWith(remembered.id,expect.any(String));
       expect(world.tree.mock.calls.every(([id]) => id === remembered.id)).toBe(true);
       view.unmount();
     }
@@ -146,7 +143,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
     expect(nav.querySelector(`[data-section-id="${scope.current}"]`)).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('navigation', { name: i18n.t('views.navigation.title') })).toBeVisible();
-    expect(world.tree.mock.calls.some(([id]) => id === remembered.id)).toBe(true);
+    expect(world.tree).toHaveBeenCalledWith(remembered.id,expect.any(String));
     const draft = screen.getByRole('textbox', { name: 'Retained setting draft' });
     await user.type(draft, 'Unsaved words');
     await user.click(screen.getByRole('button', { name: 'Toggle navigation' }));
@@ -187,33 +184,4 @@ it('reveals a deep address after its held path read meets the first root answer 
   await waitFor(()=>expect(useTreeStore.getState().byOrg.get(root.id)?.nodes.has(leaf.id)).toBe(true));
   expect(await screen.findByRole('treeitem',{name:new RegExp(leaf.name)})).toBeVisible();
   expect(useTreeStore.getState().byOrg.get(root.id)?.nodes.get(folder.id)?.name).toBe('Web current');
-});
-
-it('shares one addressed path between the visible thread tab and navigation across the first root answer', async () => {
-  const session = client.session.getState();
-  client.session.setState({ status: 'signed_in', userId: person.id });
-  const root = treeNode({ id: remembered.id, kind: 'org', parent_id: null, name: remembered.name });
-  const parent = treeNode({ id: topic.id, kind: 'topic', parent_id: root.id, name: topic.name });
-  const leaf = treeNode({ id: 'visible-thread', kind: 'thread', parent_id: parent.id, name: 'Selected thread' });
-  world.path = `/thread/${leaf.id}`;
-  let answer!: (page: NodesApi.TreeReply) => void;
-  const pending = new Promise<NodesApi.TreeReply>((resolve) => { answer = resolve; });
-  const page = { nodes: [root, parent, leaf], hidden: [], seq: 10, since: null, complete: true, feed: hierarchyFeed() };
-  world.pages.mockImplementation((_root, selection) => selection.path_to ? pending : Promise.resolve(page));
-  function Address() {
-    useScreenHeading({ title: leaf.name, nodeId: leaf.id, path: [root, parent, leaf].map(({id, name, kind}) => ({id, name, kind, redacted: false})) });
-    return <><LiveThreadStateIcon display={null} threadId={leaf.id} rootId={root.id} /><Sidebar /></>;
-  }
-  const paths = () => world.pages.mock.calls.filter(([, selection]) => selection.path_to === leaf.id);
-  try {
-    const view = draw(<Address />);
-    await waitFor(() => expect(paths().length).toBeGreaterThan(0));
-    act(() => treeWriter.branch(root.id, root.id, [parent], 10, [], [root]));
-    // The thread opening already supplied the readable parent identities.
-    await waitFor(() => expect(world.pages.mock.calls.some(([, selection]) => selection.parent_id === parent.id)).toBe(true));
-    await act(async () => { answer(page); await pending; });
-    await waitFor(() => expect(useTreeStore.getState().byOrg.get(root.id)?.nodes.get(leaf.id)?.name).toBe(leaf.name));
-    expect(paths()).toHaveLength(1);
-    view.unmount();
-  } finally { client.session.setState(session); }
 });

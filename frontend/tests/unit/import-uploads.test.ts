@@ -26,7 +26,7 @@ describe('an import upload', () => {
     const begin = vi.fn((source: File) => Promise.resolve({ upload_id: source.name, chunk_bytes: 1024, policy, expires_at: '2999-01-01T00:00:00Z' }));
     const put = vi.fn((id: string, offset: number, bytes: Blob) => {
       if (id === 'two.md' && failure) { failure = false; return Promise.reject(new Error('Connection lost')); }
-      return Promise.resolve({ received: offset + bytes.size, expires_at: '2999-01-01T00:00:00Z' });
+      return Promise.resolve(offset + bytes.size);
     });
     const complete = vi.fn((id: string) => Promise.resolve({ blob: id, name: id, media_type: 'text/plain', size: id === first.name ? first.size : second.size }));
     const transport: UploadTransport = { begin, status, put, complete };
@@ -51,7 +51,7 @@ describe('an import upload', () => {
     const transport: UploadTransport = {
       status,
       begin: (source) => Promise.resolve({ upload_id: source.name, chunk_bytes: 1024, policy, expires_at: '2999-01-01T00:00:00Z' }),
-      put: (id, offset, bytes, signal) => id === 'one.md' ? Promise.resolve({ received: offset + bytes.size, expires_at: '2999-01-01T00:00:00Z' }) : new Promise<{ received: number; expires_at: string }>((_resolve, reject) => {
+      put: (id, offset, bytes, signal) => id === 'one.md' ? Promise.resolve(offset + bytes.size) : new Promise<number>((_resolve, reject) => {
           signal.addEventListener('abort', () => reject(signal.reason instanceof Error ? signal.reason : new DOMException('Upload cancelled', 'AbortError')), { once: true });
           begun();
         }),

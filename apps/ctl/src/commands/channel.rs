@@ -331,7 +331,7 @@ async fn test(
     };
     let surroundings = Surroundings {
         system_name: deployment.config.system.name.clone(),
-        address_seed: deployment.config.system.address_seed(),
+        public_url: deployment.config.system.public_url.clone(),
     };
     let tools = Toolbox {
         master: &master,

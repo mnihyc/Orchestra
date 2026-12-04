@@ -128,13 +128,13 @@ it.each(['en', 'zh-CN'] as const)('shows the recorded agent schedule end and rem
   show(<QueryClientProvider client={held}><ThreadSchedules thread={thread()} /></QueryClientProvider>);
   const table = within(await screen.findByRole('table', { name: i18n.t('agentSchedules.title') }));
   expect(table.getByText(locale === 'en' ? '2 / 125 runs · 123 left' : '已运行 2 / 125 次 · 剩余 123 次')).toBeVisible();
-  expect(table.getByText(i18n.t('agentSchedules.runs', { count: 125, done: formatNumber(2, locale), total: formatNumber(125, locale), remaining: formatNumber(123, locale) }))).toBeVisible();
+  expect(table.getByText(i18n.t('agentSchedules.runs', { done: formatNumber(2, locale), total: formatNumber(125, locale), remaining: formatNumber(123, locale) }))).toBeVisible();
   expect(table.getByText(formatDateTime(until, { locale: useAppearance.getState().locale, timeZone: useAppearance.getState().timeZone }))).toBeVisible();
   for (const state of ['paused', 'finished', 'deleted'] as const) {
     await act(async () => { held.setQueryData(key, [{ ...saved, state, next_run_at: null }]); await Promise.resolve(); });
     await waitFor(() => {
       expect(table.getByText(i18n.t(`agentSchedules.states.${state}`))).toBeVisible();
-      expect(table.getByText(i18n.t('agentSchedules.runs', { count: 125, done: formatNumber(2, locale), total: formatNumber(125, locale), remaining: formatNumber(state === 'paused' ? 123 : 0, locale) }))).toBeVisible();
+      expect(table.getByText(i18n.t('agentSchedules.runs', { done: formatNumber(2, locale), total: formatNumber(125, locale), remaining: formatNumber(state === 'paused' ? 123 : 0, locale) }))).toBeVisible();
     });
   }
   expect(wire.get).not.toHaveBeenCalled();

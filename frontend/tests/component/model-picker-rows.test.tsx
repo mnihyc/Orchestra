@@ -119,22 +119,6 @@ it.each(['en', 'zh-CN'] as const)('offers agent models without embedding, image,
   } finally { view.unmount(); cache.clear(); }
 });
 
-it.each(['en', 'zh-CN'] as const)('offers named chat models and marks only an unrecognized model as unknown in %s', async (locale) => {
-  await setLocale(locale);
-  const models = ['anthropic/claude-haiku-5.5', 'text-embedding-3-small', 'lab/my-reranker', 'lab/unclassified'].map((model_name) => ({
-    ...options[0]!, model_name, display_name: model_name, parameters: {},
-  }));
-  const current = models[0]!.model_name;
-  serve(models, {}, current, null);
-  server.binding = bindingOptions({ providers: [bindingProvider(native.binding!.provider.id, { models })] });
-  show(<ModelEffort thread={native} open="model" />);
-  const menu = within(await screen.findByRole('menu', { name: i18n.t('composer.model.chip') }));
-  const unknown = await menu.findByRole('menuitemradio', { name: 'lab/unclassified' });
-  expect(menu.getAllByRole('menuitemradio')).toHaveLength(2);
-  expect(menu.getByRole('menuitemradio', { name: current })).not.toHaveTextContent(i18n.t('modelPicker.purposeUnknown'));
-  expect(unknown).toHaveTextContent(i18n.t('modelPicker.purposeUnknown'));
-});
-
 it.each(['en', 'zh-CN'] as const)('opens personal recent models first and filters a short list from the first key in %s', async (locale) => {
   await setLocale(locale);
   const previous = client.session.getState();
@@ -444,7 +428,6 @@ for (const locale of ['en', 'zh-CN'] as const) it(`shows the single access progr
   show(<ModelEffort thread={native} />);
   const control = await screen.findByRole('button', { name: i18n.t('composer.chip.value', { what: i18n.t('composer.model.access.title'), value: i18n.t('composer.model.access.names.daybreakBlue') }) });
   expect(control).toBeDisabled();
-  expect(control).toHaveTextContent(i18n.t('composer.chip.value', { what: i18n.t('composer.model.access.title'), value: i18n.t('composer.model.access.names.daybreakBlue') }));
   expect(control).toHaveAttribute('aria-description', i18n.t('providerOptions.fixedByProvider'));
   await user.click(control);
   expect(server.choices).not.toHaveBeenCalled();

@@ -10,7 +10,6 @@ import { useMutation } from '@tanstack/react-query';
 import { Megaphone, Pencil, Settings2, Share, Target } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { i18n } from '@/i18n';
 
 import { continuationOutcomeUnknown, createPromptVersion } from '@/api/continuations';
 import { selectThreadContinuation } from '@/api/threadRead';
@@ -159,10 +158,8 @@ function HumanMessage({ item, named, recording }: { item: UserItem; named: boole
     },
   });
   const mine = context.inspection === undefined && summary !== undefined && summary.author?.id === context.meId;
-  // The reason in the reader's language; the server's English detail only for a reason without words here yet.
-  const editKey = `messageVersions.unavailable.${summary?.edit.reason ?? 'access_required'}`;
-  const unavailable = summary?.edit.available === true ? null
-    : i18n.exists(editKey) ? (t as (key: string) => string)(editKey) : summary?.edit.detail ?? t('messageVersions.unavailable.access_required');
+  const unavailable = summary?.edit.available === true ? null : summary?.edit.detail
+    ?? t(`messageVersions.unavailable.${summary?.edit.reason ?? 'access_required'}`);
   const retryOnly = edit.variables !== undefined && continuationOutcomeUnknown(edit.error);
   const begin = () => { if (!mine || unavailable !== null) return; setPreparationError(null); edit.reset(); setEditing(true); };
   const author = item.author;

@@ -25,7 +25,7 @@ export const detailMachine: Machine = { ...unplacedGrouping(), revision: 1, ...d
   providers: [], agents: [], environments: [], environment_sandboxes: [], access: detailAccess,
   facts: { diagnostic_canary: 'diagnostic-canary', hostname: 'build-system' } };
 
-export const detailHost: Host = { bundled_with_server: false, ...unjudgedProvenance(), id: 'host', name: 'Build host', address: 'workshop.builder', home: detailHome, org_id: 'team', owner: ADA,
+export const detailHost: Host = { ...unjudgedProvenance(), id: 'host', name: 'Build host', address: 'workshop.builder', home: detailHome, org_id: 'team', owner: ADA,
   machine: detailMachineRef, capacity: { cpu_millis: 8000, memory_mb: 16384, disk_gb: 200 }, declared: { cpu_millis: 1000, memory_mb: 2048, disk_gb: 20 },
   labels: ['linux'], running: { environment: 1, provider: 1 }, mine: 1, schedulable: true, revision: 1, access: detailAccess,
   drivers: [{ name: 'sample', title: 'Example driver', creates: ['environment', 'provider'], runtime_classes: [] }], storages: [],
@@ -58,4 +58,4 @@ export const detailUnitProvider: Provider = planProvider({ id: 'unit-provider', 
   runtime_support: { lifecycle: 'unit', commands_after_start: null, after_up: false },
   runtime: { state: 'running', host: { id: detailHost.id, name: detailHost.name, address: detailHost.address }, driver: 'sample',
     template: { id: detailTemplate.id, name: detailTemplate.name, owner: detailTemplate.owner }, generation: 2,
-    network: detailEnvironment.network, updates: [], update_required: false, last_active_at: null, idle_stop_at: null, renew_at: null, job: null, detail: null } });
+    network: detailEnvironment.network, updates: [], update_required: false, last_active_at: null, idle_stop_at: null, renew_at: null, job: null } });

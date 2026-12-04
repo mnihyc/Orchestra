@@ -7,7 +7,6 @@
 
 mod auto_classifier;
 mod auto_review;
-mod confinement;
 pub mod elicitation;
 
 use std::collections::BTreeMap;
@@ -217,7 +216,6 @@ async fn observe(
 fn session(fixture: &Fixture<'_>, check: &NativeCheck, protocol: &str) -> SessionSpec {
     let directory = fixture.workspace.display().to_string();
     SessionSpec {
-        opening_id: orch_types::new_id(),
         opening_command: None,
         settings: SessionSettings {
             output_capture_bytes: 67_108_864,
@@ -704,11 +702,6 @@ async fn exercise(
         return Ok(None);
     }
     let mut spec = session(fixture, &check, &protocol);
-    if name == "confinement.no_tools" {
-        spec.settings.side_reading = Some(orch_agent_contract::descriptor::SideReading::NoTools);
-        spec.settings.background_wake = false;
-        spec.settings.raw_events = true;
-    }
     if name == "sandbox" {
         spec.settings.sandbox_mode = SandboxMode::ReadOnly;
         if started
@@ -744,9 +737,6 @@ async fn exercise(
     // conversation where it is made is checked by taking it over in the home it is in, and in a copy of the home.
     let exports = started.descriptor.capabilities.export_native;
     match name {
-        "confinement.no_tools" => {
-            confinement::exercise(adapter, fixture, &mut events, &spec).await?;
-        }
         "native_import" if !exports => {
             native_takeover(
                 adapter,

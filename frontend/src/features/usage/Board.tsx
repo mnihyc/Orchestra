@@ -17,7 +17,7 @@ import { EmptyState } from '@/ui/EmptyState';
 import { useStore } from 'zustand';
 
 import { client } from '@/api/client';
-import { usageQuery } from '@/api/usage';
+import { usageQuery, type UsageParams } from '@/api/usage';
 import type { UsageAnalytics, UsageFigures } from '@/generated/api-types';
 import { creditsState, decimal, ESTIMATE_MARK, formatCredits, isEmpty, measureOf } from '@/features/usage/figures';
 import { keyId, keyLabel } from '@/features/usage/keys';
@@ -33,7 +33,6 @@ import { UserChip } from '@/ui/UserChip';
 import { UsageVisibility } from './Visibility';
 import { serviceUnitsWords } from './services';
 import { BOARD_PERIODS, DEFAULT_PERIOD, OTHER_WAYS, PEOPLE_ASKED, boardSpan, type BoardPeriod, type OtherWay } from './boardParameters';
-import { useWeeklyUsageParams } from './useBoardParams';
 export { BOARD_PERIODS, boardSpan, type BoardPeriod } from './boardParameters';
 
 /** How many people the board lists before "Show all". */
@@ -106,6 +105,21 @@ export interface UsageBoardProps {
   nodeId: string;
   name: string;
   className?: string;
+}
+
+/** The overview and its native board use identical restored controls and bounds. */
+export function useUsageBoardParams(nodeId: string): UsageParams {
+  const [now] = useState(Date.now);
+  // Read to ask for what the screen shows, whichever screen it is: no control of the board is here to put its choice into the address.
+  const [period] = useListChoice<BoardPeriod>('usage-board', 'period', DEFAULT_PERIOD, 'address', false);
+  const [other] = useListChoice<OtherWay>('usage-board', 'other', 'model', 'address', false);
+  return { scope: `node:${nodeId}`, ...boardSpan(period, now), breakdowns: ['person', other], limit: PEOPLE_ASKED, filters: {} };
+}
+
+/** The compact overview and its native opening share the same weekly totals request. */
+export function useWeeklyUsageParams(nodeId: string): UsageParams {
+  const [now] = useState(Date.now);
+  return { scope: `node:${nodeId}`, ...boardSpan('week', now), breakdowns: [], filters: {} };
 }
 
 export function UsageBoard({ nodeId, name, className }: UsageBoardProps) {

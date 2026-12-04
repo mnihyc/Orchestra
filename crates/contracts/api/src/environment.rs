@@ -235,17 +235,6 @@ pub struct Amounts {
     pub disk_gb: i64,
 }
 
-/// Aggregate room observed on the machine or host that backs a placement choice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct PlaceRoom {
-    /// Unused processor time in thousandths of one logical CPU, when measured.
-    pub cpu_free_millis: Option<u64>,
-    /// Available memory, in bytes, when measured.
-    pub memory_free_bytes: Option<u64>,
-    /// When the source observed the load.
-    pub observed_at: Time,
-}
-
 /// What is in use on a host, as measured.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PlaceUsed {
@@ -351,106 +340,9 @@ pub struct PlanHostBlocker {
     pub message: String,
 }
 
-/// The scheduler's actual inputs and consequence, captured before a host is selected.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct PlacementCalculation {
-    /// When this calculation was captured.
-    pub captured_at: Time,
-    /// Existing units' declared needs before runtime overhead.
-    pub declared_totals: Amounts,
-    /// The exact totals used by this scheduler's capacity tests.
-    pub applied_totals: Amounts,
-    /// Runtime overhead, kept distinct from unit needs and measured usage.
-    pub runtime_overhead: PlacementRuntimeOverhead,
-    /// Reported host capacities; missing members are named by sources.capacity_unreported.
-    pub capacities: Amounts,
-    /// When this capacity report was received; absent when not reported.
-    pub capacities_as_of: Option<Time>,
-    /// The memory tests' effective settings and incoming need.
-    pub thresholds: PlacementThresholds,
-    /// Whether a full or undersized host warns or blocks.
-    pub consequence: WhenFull,
-    /// Actual declaration/setting layers used for these values.
-    pub sources: PlacementCalculationSources,
-    /// Isolation resolved from the same selected driver, runtime and template.
-    pub isolation: Option<orch_driver_contract::isolation::RuntimeIsolation>,
-}
-
-/// Memory additional to the unit's declared resources, without assuming unknown means zero.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct PlacementRuntimeOverhead {
-    /// Additional memory actually included for existing units.
-    pub existing_memory_mb: i64,
-    /// The selected class's additional memory for the incoming unit, when declared.
-    pub incoming_memory_mb: Option<i64>,
-    /// Whether this scheduler included incoming overhead in its room test.
-    pub incoming_included: bool,
-    /// The selected class's overhead provenance.
-    pub source: orch_driver_contract::isolation::RuntimeAssumptionSource,
-}
-
-/// The actual memory threshold and incoming declaration used by the scheduler.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct PlacementThresholds {
-    /// Fullness percentage resolved for this calculation.
-    pub full_percent: i64,
-    /// The incoming unit's memory need used by the room test.
-    pub incoming_memory_mb: i64,
-}
-
-/// Layers, rather than concealed resource names or machine policy, behind a calculation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct PlacementCalculationSources {
-    /// One source per incoming CPU, memory and disk need.
-    pub needs: std::collections::BTreeMap<String, PlacementNeedSource>,
-    /// Capacity members absent from the actual report; absence never becomes measured zero.
-    pub capacity_unreported: Vec<String>,
-    /// The revision of the actual template read by this calculation.
-    pub template_revision: i64,
-    /// Fullness is the system's hosts.full_percent setting.
-    pub full_percent: PlacementSettingSource,
-    /// A host's explicit answer, otherwise the system's hosts.when_full setting.
-    pub consequence: PlacementSettingSource,
-}
-
-/// The branch of the normal needs resolver that supplied a resource value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PlacementNeedSource {
-    /// Explicit or inherited env.needs/runtime.needs.
-    ResolvedNeeds,
-    /// The template's needs member.
-    TemplateNeeds,
-    /// Effective resource limits, including the template's ceilings.
-    ResolvedResources,
-    /// The template's resource declaration.
-    TemplateResources,
-    /// No value was declared; the calculation used its existing zero fallback.
-    NotReported,
-}
-
-/// The authority level at which the existing setting was resolved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PlacementSettingSource {
-    /// The system setting, including its declared default.
-    System,
-    /// The host's explicit when-full choice.
-    Host,
-}
-
 /// A host an environment could be placed on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PlaceHost {
-    /// Running primary threads across this host's current environments.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub running_threads: Option<i64>,
-    /// Most recently measured room on this choice's visible placement source.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub room: Option<PlaceRoom>,
-    /// Scheduler inputs captured for this proposal, never reconstructed for an old result.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub calculation: Option<Box<PlacementCalculation>>,
     /// Stored home, protected origin and the native placement verdict.
     #[serde(default, flatten)]
     pub grouping: crate::resource_groups::ResourceGrouping,
@@ -518,12 +410,6 @@ pub enum EnvironmentReason {
 /// An existing environment the caller manages, as a place to run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PlaceEnvironment {
-    /// Most recently measured room on this choice's visible placement source.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub room: Option<PlaceRoom>,
-    /// Capacity reported for a visible connected machine hosting this directory.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub capacity: Option<MachineCapacity>,
     /// Stored home, protected origin and the native placement verdict.
     #[serde(default, flatten)]
     pub grouping: crate::resource_groups::ResourceGrouping,
@@ -586,6 +472,15 @@ pub struct ExecOffer {
     pub reason: Option<String>,
 }
 
+/// A manager's recorded consent for the current version of one machine program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EnvironmentProgramApproval {
+    /// The person who allowed this program version.
+    pub by: crate::users::UserRef,
+    /// When the environment manager allowed it.
+    pub at: Time,
+}
+
 /// An executor supplied by a confirmed program on the connected machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct EnvironmentMachineProgram {
@@ -596,7 +491,7 @@ pub struct EnvironmentMachineProgram {
     /// Its current probed version, or unknown.
     pub version: String,
     /// Consent matching this exact path and version, including a historical writer's reference.
-    pub approval: Option<crate::machine_programs::ExecutionApproval>,
+    pub approval: Option<EnvironmentProgramApproval>,
 }
 
 /// What an environment's exec node offers.
@@ -681,6 +576,14 @@ pub enum McpDefinitionSource {
     Orch,
 }
 
+/// A thread's current native connection observations, or the environment's unscoped discoveries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EnvironmentMcpGetQuery {
+    /// Read this thread's selected native segment; requires its View and its current environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<Id>,
+}
+
 /// Whether the tree of an environment is indexed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -741,9 +644,6 @@ pub struct EnvironmentSupportBrowser {
 /// What an environment has to serve a display.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct EnvironmentSupportVnc {
-    /// The machine can share its current local desktop.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub desktop: Option<bool>,
     /// Programs found there that serve a display Orch can open.
     pub servers: Vec<EnvironmentSupportProgram>,
     /// The window manager that is started on a display Orch opens, where there is one.
@@ -776,7 +676,6 @@ impl EnvironmentSupport {
                 sandbox: None,
             },
             vnc: EnvironmentSupportVnc {
-                desktop: None,
                 servers: Vec::new(),
                 window_manager: None,
             },
@@ -974,24 +873,6 @@ pub enum EnvironmentIndexReason {
     Unreadable,
 }
 
-/// Reads an environment, optionally selecting a page of its visible bound threads.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EnvironmentGetQuery {
-    /// Apply the environment's current restoration authority.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub inspect_deleted: Option<bool>,
-    /// Words in the visible bound-thread, topic, owner or directory text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads_q: Option<String>,
-    /// Entries in the requested bound-thread page; ordinary reads keep the complete set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads_limit: Option<u32>,
-    /// The preceding bound-thread page's continuation for this reader and query.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads_cursor: Option<String>,
-}
-
 /// An environment. It belongs to a person, who may let others manage it; the threads that
 /// somebody who manages it put there share its files, processes and network, each from a
 /// directory of its own.
@@ -1049,9 +930,6 @@ pub struct Environment {
     pub config_trust: Vec<crate::trust::ConfigTrust>,
     /// The threads bound to it that the caller may view.
     pub threads: Vec<EnvironmentThread>,
-    /// Continuation of an explicitly requested bound-thread page, absent for an ordinary complete read or its final page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threads_next_cursor: Option<String>,
     /// How many more threads are bound to it than the caller may view.
     pub threads_hidden: i64,
     /// How many people reach into it now: through one of its doors, or through an agent there that
@@ -1306,51 +1184,6 @@ pub struct McpImportRight {
     pub reason: Option<McpImportReason>,
 }
 
-/// Which native environment catalogue this page continues.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum EnvironmentMcpCollection {
-    /// The configured server connections.
-    Servers,
-    /// The server definitions discovered by the native programs.
-    Found,
-}
-
-/// Search and continue one environment's MCP catalogue.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EnvironmentMcpGetQuery {
-    /// Read this thread's selected native segment; requires its View and its current environment.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread_id: Option<Id>,
-    /// Servers by default, or discovered definitions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub collection: Option<EnvironmentMcpCollection>,
-    /// Words in the admitted visible name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub q: Option<String>,
-    /// Requested page size; any positive u32, defaulting to fifty.
-    #[serde(
-        default,
-        deserialize_with = "crate::common::query_u32",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub limit: Option<u32>,
-    /// The continuation returned for this collection and search.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-}
-impl EnvironmentMcpGetQuery {
-    /// Shared native search and continuation.
-    pub fn collection(&self) -> crate::common::CollectionQuery {
-        crate::common::CollectionQuery {
-            q: self.q.clone(),
-            limit: self.limit,
-            cursor: self.cursor.clone(),
-        }
-    }
-}
-
 /// A program's current connection, including one whose static configuration was not reported.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct McpConnection {
@@ -1370,8 +1203,6 @@ pub struct EnvironmentMcp {
     /// Current scoped program connections, including those without a static importable definition.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<McpConnection>,
-    /// Continuation of the selected catalogue, or null after its last row.
-    pub next_cursor: Option<String>,
     /// The servers switched on for it.
     pub servers: Vec<EnvironmentMcpServer>,
     /// When a change here reaches a thread that is at work.
@@ -2172,21 +2003,9 @@ pub struct EnvironmentMovePreflightBody {
     pub fingerprint_request_id: Option<Id>,
 }
 
-/// The latest machine capacity figures available to a placement reader.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct MachineCapacity {
-    pub cpus: Option<i64>,
-    pub memory_bytes: Option<i64>,
-    pub data_volume_bytes: Option<i64>,
-    pub capacity_refresh_secs: Option<u64>,
-}
-
 /// A machine offering directory lifecycles, with its own policy and declared data-making support.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MoveMachine {
-    /// Numbers from the current Machine facts, when the caller can read them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub capacity: Option<MachineCapacity>,
     /// Stored home and the same native directory-placement judgement.
     #[serde(default, flatten)]
     pub grouping: crate::resource_groups::ResourceGrouping,
@@ -2465,9 +2284,6 @@ pub struct DeletedEnvironment {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NodeDeletedEnvironmentListQuery {
-    /// Words in the kept environment's visible name, matched before paging.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub q: Option<String>,
     /// Also include environments whose home lies below this place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub under: Option<bool>,
@@ -2713,7 +2529,7 @@ crate::endpoints! {
     EnvironmentCreate: POST "/environments", Rule("what creating an environment needs in its home"), none, json NewEnvironment, json EnvironmentCreateResponse, 201,
         operation Op::receipt(&Op::facets(&crate::environment_sources::CREATE_FACETS));
     /// Reads an environment.
-    EnvironmentGet: GET "/environments/{id}", Rule("any permission on the environment, or node.view on a thread bound to it"), query EnvironmentGetQuery, none, json Environment, 200,
+    EnvironmentGet: GET "/environments/{id}", Rule("any permission on the environment, or node.view on a thread bound to it"), query crate::nodes::DeletedInspectionQuery, none, json Environment, 200,
         operation Op::variants(&[
             Variant {
                 name: "read",

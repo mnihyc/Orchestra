@@ -21,7 +21,6 @@ import { treeWriter } from '@/realtime/stores/tree';
 import { clearViewOpenings } from '@/features/workbench/viewOpening';
 import { registerView } from '@/features/workbench/views';
 import { workspaceEntries } from '@/features/workbench/workspaceActions';
-import * as tabChoices from '@/features/workbench/Tabs';
 import { i18n } from '@/i18n';
 import { Route as ThreadRoute } from '@/routes/thread/$threadId/index';
 import { Route as OrgRoute } from '@/routes/org/$slug/index';
@@ -203,23 +202,6 @@ function runPalette(id: string): void {
   if (command === undefined) throw new Error(`No registered workspace command ${id}`);
   command.run('here');
 }
-
-it('builds move destinations only for the tab whose menu the reader opens', async () => {
-  const tabs = Array.from({ length: 10 }, (_, i) => page(address(`thread-${i}`)));
-  const selected = tabs[0]!;
-  seed(tabs, selected.id);
-  const choices = vi.spyOn(tabChoices, 'tabEntries');
-  try {
-    const frame = draw(requiredHref(selected));
-    await settled(frame, requiredHref(selected));
-    const tab = document.getElementById(`tab-${selected.id}`)!;
-    expect(tab).toBeVisible();
-    expect(choices.mock.calls.length).toBe(0);
-    fireEvent.keyDown(tab, { key: 'F10', shiftKey: true });
-    expect(await screen.findByRole('menuitem', { name: i18n.t('workbench.tab.pin') })).toBeVisible();
-    expect(new Set(choices.mock.calls.map(([, id]) => id))).toEqual(new Set([selected.id]));
-  } finally { choices.mockRestore(); }
-});
 
 it('adds the org to a browser title when another known department has the same name', async () => {
   // Frame identity comes from its authorized native read, not the synthetic feature body.

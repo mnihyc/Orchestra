@@ -37,19 +37,18 @@ fn system_rule(operation: &str) -> Value {
 
 async fn key(world: &World, owner: Id, rules: Vec<Value>) -> String {
     use orch_access_contract::key_scope::KeyScope;
-    use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+    use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
     use orch_db::queries::identity::{NewApiToken, create_api_token_scoped};
     let scope: KeyScope = serde_json::from_value(json!({"rules":rules})).unwrap();
     assert!(scope.validate().is_empty());
     let scope = serde_json::to_value(scope).unwrap();
-    let issued_key_id = new_id();
-    let secret = new_api_token(issued_key_id);
+    let secret = new_token(API_TOKEN_PREFIX);
     let hash = token_hash(&secret);
     let now = world.now();
     create_api_token_scoped(
         &mut *world.conn().await,
         &NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: owner,
             name: "Permission reader control",
             token_hash: &hash,
@@ -152,7 +151,6 @@ async fn scoped_manage_inspects_private_node_and_document_without_granting_conte
             .call(PermissionPeopleList, &[&object, &id])
             .token(&token)
             .query(&PermissionPeopleListQuery {
-                q: None,
                 holder: "admins".into(),
                 limit: None,
                 cursor: None,

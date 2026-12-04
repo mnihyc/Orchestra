@@ -3,8 +3,7 @@
  * Everything the agent did between a person's message and its answer, and the sentences it said between
  * the steps, is one group. Once the turn is over it is one line, drawn as a thin rule with its label, "Worked for 1m 31s ·
  * 29 commands · 3 files edited", which opens to the steps in place; while the turn is at it, the group is open as a
- * preview of the latest steps in a box of a bounded height that follows its own end. In a sub-agent's own conversation the
- * steps stand open and whole, since that is what it is opened for. A turn that failed or was stopped
+ * preview of the latest steps in a box of a bounded height that follows its own end. A turn that failed or was stopped
  * says so on the line of the work it ended in; a step that failed and was got past does not. What a person chose to open
  * or close holds while the screen is open.
  */
@@ -134,10 +133,7 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
   const items = useThreadPart(threadId, useShallow((view) => ids.map((id) => view.items.get(id))));
   const turn = useConversationTurn(turnId);
   const agent = useThreadPart(threadId, (view) => conversation?.stream === undefined ? changedAgent(view, turn) : null);
-  // A sub-agent's own conversation is opened to see its work: its steps stand open there, whole, as they come.
-  const own = conversation?.stream !== undefined;
-  const open = ui.steps.get(rowKey) ?? (live || own);
-  const bounded = live && !own;
+  const open = ui.steps.get(rowKey) ?? live;
 
   // The preview of a turn that is at it follows its own end until its reader scrolls up in it.
   const box = useRef<HTMLDivElement>(null);
@@ -146,7 +142,7 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
   useEffect(() => {
     const element = box.current;
     const inner = list.current;
-    if (!bounded || !open || element === null || inner === null) return;
+    if (!live || !open || element === null || inner === null) return;
     const follow = () => {
       if (following.current) element.scrollTop = element.scrollHeight;
     };
@@ -155,7 +151,7 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
     const watch = new ResizeObserver(follow);
     watch.observe(inner);
     return () => watch.disconnect();
-  }, [bounded, open, ids.length]);
+  }, [live, open, ids.length]);
 
   // How long it worked: the turn's own working time where this is all its work, else from the first step to the last.
   const present = items.flatMap((item) => item === undefined ? [] : [item]);
@@ -167,8 +163,8 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
   const time = took >= 1000 ? formatSpan(took, format) : null;
   const ending = last && turn !== undefined && isOver(turn) ? turn.state : null;
 
-  const head = conversation?.ending === 'recorded' ? t('timeline.step.recordedRunning') : conversation?.ending === 'lost' ? t('backgroundWake.states.lost') : live ? t('timeline.group.steps')
-    : ending === 'failed' && turn?.error?.code !== 'turn_lost' ? (time === null ? t('timeline.group.failed') : t('timeline.group.failedAfter', { time }))
+  const head = conversation?.ending === 'recorded' ? t('timeline.step.recordedRunning') : conversation?.ending === 'lost' ? t('backgroundWake.states.lost') : live ? t('timeline.group.working')
+    : ending === 'failed' ? (time === null ? t('timeline.group.failed') : t('timeline.group.failedAfter', { time }))
       : ending === 'interrupted' ? (time === null ? t('timeline.group.stopped') : t('timeline.group.stoppedAfter', { time }))
         : time === null ? t('timeline.group.worked') : t('timeline.group.workedFor', { time });
   const stopper = ending === 'interrupted' ? turn?.interrupted_by ?? null : null;
@@ -197,12 +193,12 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
         <div
           id={body}
           ref={box}
-          tabIndex={bounded ? 0 : undefined}
-          onScroll={bounded ? (event) => {
+          tabIndex={live ? 0 : undefined}
+          onScroll={live ? (event) => {
             const element = event.currentTarget;
             following.current = element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOWING_SLACK_PX;
           } : undefined}
-          className={bounded ? 'max-h-(--work-preview-height) overflow-y-auto overscroll-contain' : undefined}
+          className={live ? 'max-h-(--work-preview-height) overflow-y-auto overscroll-contain' : undefined}
         >
           <ol ref={list} role="list" className="flex list-none flex-col gap-1">
             {ids.map((id) => <li key={id} className="min-w-0"><ItemRow id={id} quiet /></li>)}

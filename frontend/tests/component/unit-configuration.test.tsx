@@ -80,10 +80,10 @@ it.each(['environment','provider'] as const)('shows the declared resource settin
   const key=pool==='environment'?'env.resources':'runtime.resources';
   server.rows=[setting(key,{memory_mb:64})];
   draw({pool,lifecycle:'attach',placement:'connected',resourceSupport:{cpu:'enforced',memory:'reported',pids:'none',disk:'reported'}});
-  const values=await screen.findByRole('list',{name:'Container configuration'});
+  const values=await screen.findByRole('list',{name:'Unit configuration'});
   const declared=visibleSetting(values,key);
   expect(declared).toHaveTextContent('64');
-  expect(within(declared).queryByText('Next attachment')).not.toBeInTheDocument();
+  expect(within(declared).getByText('Next attachment')).toBeVisible();
   const facts=screen.getByRole('region',{name:'Resource controls'});
   expect(within(facts).getByText('CPU').closest('div')).toHaveTextContent('Enforced');
   expect(within(facts).getByText('Memory').closest('div')).toHaveTextContent('Declared');
@@ -91,16 +91,16 @@ it.each(['environment','provider'] as const)('shows the declared resource settin
   expect(within(facts).getByText('Disk').closest('div')).toHaveTextContent('Declared');
 });
 
-it('shows each applicable value with its actual ancestor', async () => {
+it('shows each applicable value with its actual ancestor and when it takes effect', async () => {
   server.rows = [setting('env.variables', { PATH_HINT: 'literal' }, { source: { scope: 'org', node: { id: 'org', kind: 'org', name: 'Acme', redacted: false } } }),
     setting('env.storage', { workspace: 'fast' }), setting('env.after_up', {}), setting('runtime.renew_days', 7),
     ...['idle', 'active', 'recent', 'refused'].map((kind) => setting(`providers.facts_${kind}_minutes`, 5))];
   draw();
-  const values = await screen.findByRole('list', { name: 'Container configuration' });
+  const values = await screen.findByRole('list', { name: 'Unit configuration' });
   const variables = visibleSetting(values,'env.variables');
   expect(variables).toHaveTextContent('literal');
   expect(variables).toHaveTextContent('Acme');
-  expect(variables).not.toHaveTextContent('Next attachment');
+  expect(variables).toHaveTextContent('Next attachment');
   const storage=await screen.findByRole('region',{name:'Storage'});
   await waitFor(()=>expect(storage).toHaveTextContent('fast'));
   const commands=screen.getByRole('region',{name:'Commands after start'});
@@ -143,7 +143,7 @@ it('requires provider ownership even when the setting is served writable to a ma
   draw({ pool: 'provider' });
   const commands = await screen.findByRole('region', { name: 'Commands after start' });
   expect(within(commands).getByText(i18n.t('unitConfiguration.credentialWarning'),{exact:true})).toBeVisible();
-  expect(within(commands).getByText("Only this provider's owners can change these commands. Ask one of them to make the change.")).toBeInTheDocument();
+  expect(within(commands).getByText("Only this provider's owners can change these commands.")).toBeInTheDocument();
   expect(within(commands).getByText('warm')).toBeInTheDocument();
   expect(within(commands).queryByRole('textbox')).not.toBeInTheDocument();
   expect(within(commands).queryByRole('button', { name: 'Save commands' })).not.toBeInTheDocument();
@@ -154,12 +154,12 @@ it('requires provider ownership even when the setting is served writable to a ma
 it.each(['managed','connected'] as const)('offers provider variables, sealed-secret names and commands by attach facts for %s display placement',async (placement)=>{
   server.rows=[setting('runtime.variables',{}),setting('runtime.secret_names',[]),setting('runtime.after_up',{}),setting('runtime.template_id',null),setting('runtime.host_id',null)];
   draw({pool:'provider',placement,lifecycle:'attach',owns:true,commands:{supported:true,reason:null},afterUp:false});
-  const values=await screen.findByRole('list',{name:'Container configuration'});
+  const values=await screen.findByRole('list',{name:'Unit configuration'});
   const variables=visibleSetting(values,'runtime.variables');
   const secrets=visibleSetting(values,'runtime.secret_names');
   for(const key of ['runtime.template_id','runtime.host_id'])expect(values.querySelector(`[data-setting="${key}"]`)).toBeNull();
-  expect(within(variables).queryByText('Next attachment')).not.toBeInTheDocument();
-  expect(within(secrets).queryByText('Next attachment')).not.toBeInTheDocument();
+  expect(within(variables).getByText('Next attachment')).toBeVisible();
+  expect(within(secrets).getByText('Next attachment')).toBeVisible();
   const commands=await screen.findByRole('region',{name:'Commands after start'});
   expect(within(commands).getByRole('button',{name:'Save commands'})).toBeInTheDocument();
   expect(screen.getByText(i18n.t('unitConfiguration.commandsPolicyOff'),{exact:true})).toBeVisible();
@@ -212,7 +212,7 @@ it('offers common environment values and commands on a directory without offerin
   server.rows = [setting('env.after_up',{}),setting('env.template_id','template'),setting('env.host_id','host'),setting('env.resources',{memory_mb:64}),
     setting('network.allowed_hosts',[]),setting('env.variables',{}),setting('env.secret_names',[]),setting('workspace.index','full')];
   draw({ placement: 'connected',lifecycle:'attach',commands:{supported:true,reason:null},afterUp:false });
-  const values = await screen.findByRole('list', { name: 'Container configuration' });
+  const values = await screen.findByRole('list', { name: 'Unit configuration' });
   for(const key of ['env.variables','env.secret_names','workspace.index','env.resources'])visibleSetting(values,key);
   for (const key of ['env.template_id', 'env.host_id', 'network.allowed_hosts']) expect(values.querySelector(`[data-setting="${key}"]`)).toBeNull();
   expect(screen.getByRole('region', { name: 'Commands after start' })).toBeInTheDocument();
@@ -224,7 +224,7 @@ it('reads common provider settings for a directory runtime without inventing a u
   draw({ pool: 'provider', placement: 'connected',lifecycle:'attach' });
   const storage=await screen.findByRole('region',{name:'Storage'});
   await waitFor(()=>expect(storage).toHaveTextContent('fast'));
-  const values=screen.getByRole('list',{name:'Container configuration'});
+  const values=screen.getByRole('list',{name:'Unit configuration'});
   expect(values.querySelector('[data-setting="runtime.template_id"]')).toBeNull();
   expect(storage.querySelectorAll('[data-setting]')).toHaveLength(1);
   expect(screen.queryByRole('button', { name: 'Add command' })).not.toBeInTheDocument();

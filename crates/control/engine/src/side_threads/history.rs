@@ -218,7 +218,7 @@ pub(crate) async fn authorize_recovery(
     side: &threads::ThreadRow,
     recipient: &threads::SegmentRow,
     now: chrono::DateTime<chrono::Utc>,
-) -> Result<cuts::Cut, EngineError> {
+) -> Result<(), EngineError> {
     let original = cuts::cut(conn, side.node_id)
         .await?
         .filter(|cut| {
@@ -296,8 +296,7 @@ pub(crate) async fn authorize_recovery(
                 EngineError::unreadable("The retained recovery conversation is unavailable.")
             })?;
     }
-    authorize_source_grant(engine, conn, side, &original, &auth, now).await?;
-    Ok(original)
+    authorize_source_grant(engine, conn, side, &original, &auth, now).await
 }
 
 /// A durable successful creation can precede SessionOpened/engine publication.
@@ -621,8 +620,6 @@ pub(crate) async fn saved(
     link::insert_command(
         &mut tx,
         &link::NewCommand {
-            content_transit: false,
-            native_target: None,
             id: command.id,
             machine_id: command.machine,
             kind: command.kind.as_str(),
@@ -768,8 +765,6 @@ pub(crate) async fn save_first_turn(
     link::insert_command(
         &mut tx,
         &link::NewCommand {
-            content_transit: false,
-            native_target: None,
             id: command.id,
             machine_id: command.machine,
             kind: command.kind.as_str(),
@@ -1002,8 +997,6 @@ async fn verify_child(
         link::insert_command(
             &mut tx,
             &link::NewCommand {
-                content_transit: false,
-                native_target: None,
                 id: read.id,
                 machine_id: read.machine,
                 kind: read.kind.as_str(),
@@ -1285,8 +1278,6 @@ pub(crate) async fn reap_closed(engine: &Engine) -> Result<(), EngineError> {
             link::insert_command(
                 &mut tx,
                 &link::NewCommand {
-                    content_transit: false,
-                    native_target: None,
                     id: fence,
                     machine_id: command.machine,
                     kind: CommandKind::MachineProbe.as_str(),

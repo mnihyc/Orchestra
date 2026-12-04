@@ -9,12 +9,11 @@ import type { Chooser, State } from '@/features/composer/modelState';
 import { Button } from '@/ui/Button';
 import { Popover } from '@/ui/Popover';
 
-export function ModelParameterChoice({ state, writable, chooser = null, reason, open, onOpenChange, below, showSubject = false, showFixed = false, onChoose }: {
+export function ModelParameterChoice({ state, writable, chooser = null, reason, open, onOpenChange, below, showFixed = false, onChoose }: {
   state: State; writable: boolean; chooser?: Chooser | null; reason?: string | undefined;
   open?: boolean; onOpenChange?: (open: boolean) => void; below?: ReactNode;
   /** A parameter form also shows a fixed speed; the composer's compact row keeps a fixed access program readable. */
   showFixed?: boolean;
-  showSubject?: boolean;
   onChoose: (value: string | number | null) => void;
 }) {
   const { t } = useTranslation();
@@ -42,7 +41,7 @@ export function ModelParameterChoice({ state, writable, chooser = null, reason, 
       </Popover>
     </span>;
   }
-  return <ChoiceChip what={what} value={value} showSubject={showSubject} reason={explanation} open={open} onOpenChange={onOpenChange} control={state.kind} disabled={choices.length < 2}
+  return <ChoiceChip what={what} value={value} reason={explanation} open={open} onOpenChange={onOpenChange} control={state.kind} disabled={choices.length < 2}
     groups={[{ id: state.kind, label: null, rows }]} below={below}
     onChoose={(row, close) => { choose(row.id === NONE ? null : row.id); close(); }} />;
 }

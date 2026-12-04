@@ -16,19 +16,6 @@ describe('the complete shipped help', () => {
     return text;
   };
 
-  it.each(['en', 'zh-CN'] as const)('explains a missing session file beside its screen label and gives sub-agent limits once in %s', (language) => {
-    const article = body('state-reference', language);
-    const settings = body('settings-and-usage', language);
-    const english = language === 'en';
-    expect(article).toContain(english
-      ? '[Session files removed](#state:NativeHistoryState.removed) | The program confirmed that its session files are gone. You can still read the conversation in Orch.'
-      : '[会话文件已移除](#state:NativeHistoryState.removed) | 程序已确认会话文件不在了。仍可在 Orch 中阅读对话。');
-    const section = settings.split(english ? '## Sub-agents' : '## 子智能体')[1]?.split('\n## ')[0] ?? '';
-    expect(section.match(english ? /defaults to 8/g : /默认是 8 个/g)).toHaveLength(1);
-    expect(section.match(english ? /defaults to 1/g : /默认是 1 层/g)).toHaveLength(1);
-    expect(section).not.toMatch(/agents\.subagent|1 to 64|1 到 64/u);
-  });
-
   it('qualifies directory support and external requests on the installation entry page', () => {
     const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8');
     expect(readme).toContain('directory environments require a Linux connector');
@@ -60,7 +47,7 @@ describe('the complete shipped help', () => {
     const add = body('add-a-provider', language);
     for (const text of language === 'en'
       ? ['Web search, cache lifetimes, reasoning modes, capacity tiers and request options need separate configuration', 'Larger contexts remain a per-thread choice', 'enter a window before saving']
-      : ['网页搜索、缓存时长、推理模式、容量档位和请求选项需要单独配置', '更大的上下文仍由每个会话选择', '保存前填写窗口大小']) expect(provider).toContain(text);
+      : ['网页搜索、缓存时长、推理模式、容量档位和请求选项需要单独配置', '更大的上下文仍由每个线程选择', '保存前填写窗口大小']) expect(provider).toContain(text);
     expect(add).toContain(language === 'en' ? 'an explicitly declared build' : '明确指定的构建');
     expect(add).toContain(language === 'en' ? 'Managed provider containers have no local policy to configure' : '受管提供方容器没有可编辑的本机策略');
   });
@@ -72,19 +59,19 @@ describe('the complete shipped help', () => {
   });
 
   it.each(['en', 'zh-CN'] as const)('describes separate conversations, continued summaries and workspace files in visible terms in %s', (language) => {
-    expect(body('running-thread-views', language)).toContain(language === 'en' ? 'A side thread has its own conversation' : '侧会话有自己的对话');
+    expect(body('running-thread-views', language)).toContain(language === 'en' ? 'A side thread has its own conversation' : '侧线程有自己的对话');
     expect(body('summaries', language)).toContain(language === 'en' ? 'Search reads existing summaries' : '搜索读取已有摘要');
     expect(body('settings-reference', language)).not.toContain(language === 'en' ? 'Working files storage' : '工作文件的存储');
   });
   it('ships cleanup and zero guidance with the real headings used in both languages', () => {
     const cleanup = content.guide.articles.find((article) => article.id === 'storage-cleanup');
-    expect(cleanup?.headings.map((heading) => heading.id)).toEqual(['unused-caches','kept-data','unused-releases','uninstall','storage-report','clean-up-kept-items','copy-mount-data','delete-a-mount','server-files']);
-    expect(cleanup?.translations?.['zh-CN']?.headings.map((heading) => heading.id)).toEqual(['unused-caches','kept-data','unused-releases','uninstall','storage-report','clean-up-kept-items','copy-mount-data','delete-a-mount','server-files']);
+    expect(cleanup?.headings.map((heading) => heading.id)).toEqual(['unused-caches','kept-data','unused-releases','uninstall','storage-report','clean-up-kept-items','server-files']);
+    expect(cleanup?.translations?.['zh-CN']?.headings.map((heading) => heading.id)).toEqual(['unused-caches','kept-data','unused-releases','uninstall','storage-report','clean-up-kept-items','server-files']);
     const numbers = content.guide.articles.find((article) => article.id === 'numeric-settings');
     expect(numbers?.headings[0]?.id).toBe('zero-values');
     expect(numbers?.translations?.['zh-CN']?.headings[0]?.id).toBe('zero-values');
     expect(numbers?.translations?.['zh-CN']?.headings[0]?.text).toBe('零值');
-    expect(cleanup?.translations?.['zh-CN']?.headings.map((heading)=>heading.text)).toEqual(['未使用缓存','保留的数据','未使用发布','卸载','存储报告','清理保留内容','复制挂载数据','删除挂载','服务器文件']);
+    expect(cleanup?.translations?.['zh-CN']?.headings.map((heading)=>heading.text)).toEqual(['未使用缓存','保留的数据','未使用发布','卸载','存储报告','清理保留内容','服务器文件']);
   });
   it('has all targets, links, screen routes, both languages and control-linked decision guides', () => {
     const failures=checkHelpContent(content);

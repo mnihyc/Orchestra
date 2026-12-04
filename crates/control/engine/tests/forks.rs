@@ -88,9 +88,6 @@ struct Rig {
     exports: Arc<Mutex<Vec<Command>>>,
     /// The file commands the machine was given (`fs.snapshot` and `fs.materialize`), in order.
     files: Arc<Mutex<Vec<Command>>>,
-    /// The lists a unit was asked to write, read when it was asked: the copy's own content goes from the
-    /// server when the fork ends, so what a list named cannot be read afterwards.
-    written_lists: Arc<Mutex<Vec<(Hash, orch_engine::manifest::Manifest)>>>,
     native: Arc<Mutex<confirmed_source::NativePeer>>,
     open_refusals: Arc<Mutex<std::collections::VecDeque<CommandError>>>,
 }
@@ -228,7 +225,6 @@ impl Rig {
                     .find(|(agent, _)| *agent == start.agent_id)
                     .map_or_else(common::descriptor, |(_, descriptor)| descriptor.clone());
                 Ok(CommandResult::AgentStart(AgentStartResult {
-                    home: None,
                     reused: false,
                     harness_version: "1.0.0".to_owned(),
                     descriptor: serde_json::from_value(descriptor).unwrap(),
@@ -303,7 +299,6 @@ impl Rig {
             other_provider,
             exports,
             files,
-            written_lists: Arc::new(Mutex::new(Vec::new())),
             native,
             open_refusals: Arc::new(Mutex::new(std::collections::VecDeque::new())),
         };
@@ -502,7 +497,6 @@ async fn a_checked_native_import_failure_is_named_and_carry_uses_neutral_without
         rig.other_agent,
         rig.world.machine_id,
         &orch_db::queries::resources::thread_engine::HarnessReport {
-            home: None,
             status: "online",
             detail: None,
             version: Some("1.0.0"),
@@ -1379,7 +1373,6 @@ async fn a_switch_to_a_profile_whose_option_holds_back_a_turns_end_past_the_time
             }
             assert!(start.agent_id == first || start.agent_id == second);
             Ok(CommandResult::AgentStart(AgentStartResult {
-                home: None,
                 reused: false,
                 harness_version: "1.0.0".to_owned(),
                 descriptor: serde_json::from_value(descriptor).unwrap(),
@@ -2294,7 +2287,7 @@ async fn fork_into_a_new_environment(
             ..ForkTo::default()
         }),
         environment: Some(ForkEnvironment::New {
-            new: Box::new(ForkNewEnvironment {
+            new: ForkNewEnvironment {
                 name: Some(name.to_owned()),
                 template_id: Some(template),
                 files: Some(FileSelection::Selection {
@@ -2302,7 +2295,7 @@ async fn fork_into_a_new_environment(
                     exclude: None,
                 }),
                 ..ForkNewEnvironment::default()
-            }),
+            },
         }),
         ..rig.fork()
     };
@@ -2318,20 +2311,8 @@ async fn fork_into_a_new_environment(
     let seen: Arc<Mutex<Vec<Command>>> = Arc::new(Mutex::new(Vec::new()));
     for kind in [CommandKind::FsMaterialize, CommandKind::FsRemove] {
         let (kept, answer) = (Arc::clone(&seen), answer.clone());
-        let (lists, engine) = (Arc::clone(&rig.written_lists), rig.world.engine().clone());
         unit.added.machine.handler.on(kind, move |command| {
             kept.lock().unwrap().push(command.clone());
-            if let Command::FsMaterialize(write) = command
-                && tokio::runtime::Handle::current().runtime_flavor()
-                    == tokio::runtime::RuntimeFlavor::MultiThread
-            {
-                let (hash, engine) = (write.manifest_blob, engine.clone());
-                if let Ok(list) = tokio::task::block_in_place(|| {
-                    tokio::runtime::Handle::current().block_on(engine.read_manifest(&hash))
-                }) {
-                    lists.lock().unwrap().push((hash, list));
-                }
-            }
             match command {
                 Command::FsMaterialize(body) => answer.clone().map(|()| {
                     CommandResult::FsMaterialize(
@@ -2512,28 +2493,22 @@ async fn selected_files_into_a_new_environment(alias: bool, live: bool) {
         })
         .collect();
     assert!(!copied.is_empty());
-    {
-        let lists = rig.written_lists.lock().unwrap();
-        for hash in copied {
-            let (_, manifest) = lists
+    for hash in copied {
+        let manifest = rig.world.engine().read_manifest(&hash).await.unwrap();
+        assert_eq!(manifest.header().root, "/workspace/web");
+        assert_eq!(
+            manifest
+                .entries()
                 .iter()
-                .find(|(read, _)| *read == hash)
-                .expect("the list the unit was asked to write was read when it was asked");
-            assert_eq!(manifest.header().root, "/workspace/web");
-            assert_eq!(
-                manifest
-                    .entries()
-                    .iter()
-                    .map(|entry| (entry.path.as_str(), entry.size, entry.hash))
-                    .collect::<Vec<_>>(),
-                [
-                    ("src/a.txt", 10, Some(Hash::of(b"source-a0\n"))),
-                    ("src/b.txt", 10, Some(Hash::of(b"source-b0\n"))),
-                    ("src/c.txt", 10, Some(Hash::of(b"source-c0\n"))),
-                ],
-                "the selected bytes retain their paths below the thread directory"
-            );
-        }
+                .map(|entry| (entry.path.as_str(), entry.size, entry.hash))
+                .collect::<Vec<_>>(),
+            [
+                ("src/a.txt", 10, Some(Hash::of(b"source-a0\n"))),
+                ("src/b.txt", 10, Some(Hash::of(b"source-b0\n"))),
+                ("src/c.txt", 10, Some(Hash::of(b"source-c0\n"))),
+            ],
+            "the selected bytes retain their paths below the thread directory"
+        );
     }
     let source_environment: Id = rig
         .world
@@ -2648,7 +2623,7 @@ async fn a_switch_to_another_environment_keeps_the_session_moves_the_files_and_s
         let mut conn = rig.world.pool.acquire().await.unwrap();
         let changed = sqlx::query(
             "UPDATE environments SET template_id = $2,
-                    config = config || jsonb_build_object('env.host_id', jsonb_build_object('type','single','resource',jsonb_build_object('kind','host','id',$3::text)))
+                    config = config || jsonb_build_object('env.host_id', $3::text)
               WHERE id = $1 AND deleted_at IS NULL",
         )
         .bind(rig.world.environment)
@@ -3524,7 +3499,7 @@ fn shared_batch_request(
     ForkBatchPreflightBody {
         thread_ids: Some(sources),
         environment: Some(ForkEnvironment::New {
-            new: Box::new(ForkNewEnvironment {
+            new: ForkNewEnvironment {
                 name: Some(name.to_owned()),
                 template_id: Some(template),
                 files: Some(FileSelection::Selection {
@@ -3532,7 +3507,7 @@ fn shared_batch_request(
                     exclude: None,
                 }),
                 ..Default::default()
-            }),
+            },
         }),
         ..Default::default()
     }
@@ -4478,11 +4453,7 @@ impl Remembering {
         });
         for kind in [CommandKind::TurnStart, CommandKind::TurnStartFenced] {
             handler.on(kind, {
-                let (harness, machine, pool) = (
-                    Arc::clone(&harness),
-                    Arc::clone(&rig.world.machine),
-                    rig.world.pool.clone(),
-                );
+                let (harness, machine) = (Arc::clone(&harness), Arc::clone(&rig.world.machine));
                 move |command| {
                     let start = match command {
                         Command::TurnStart(start) => start,
@@ -4504,47 +4475,23 @@ impl Remembering {
                     };
                     let (thread, turn, machine) =
                         (start.thread_id, start.turn_id, Arc::clone(&machine));
-                    let pool = pool.clone();
                     tokio::spawn(async move {
-                        let opening = orch_testkit::doubles::sessions::first_turn_opening(
-                            pool.pool(),
-                            thread,
-                            segment,
-                            turn,
-                        )
-                        .await
-                        .expect("the original turn command is readable")
-                        .expect("the remembered answer has its own admitted opening");
                         let stream = Stream::Session {
                             thread_id: thread,
                             segment_id: segment,
                         };
+                        machine.publish(&stream, &common::turn_began(turn)).await;
                         machine
-                            .publish_from(Some(opening), &stream, &common::turn_began(turn))
+                            .publish(&stream, &common::message_began(turn, "m"))
                             .await;
                         machine
-                            .publish_from(Some(opening), &stream, &common::message_began(turn, "m"))
+                            .publish(&stream, &common::message_grew("m", 0, &reply))
                             .await;
                         machine
-                            .publish_from(
-                                Some(opening),
-                                &stream,
-                                &common::message_grew("m", 0, &reply),
-                            )
+                            .publish(&stream, &common::message_done("m", &reply))
                             .await;
                         machine
-                            .publish_from(
-                                Some(opening),
-                                &stream,
-                                &common::message_done("m", &reply),
-                            )
-                            .await;
-                        machine
-                            .publish_from(
-                                Some(opening),
-                                &stream,
-                                &common::turn_ended(turn, TurnOutcome::Completed),
-                            )
+                            .publish(&stream, &common::turn_ended(turn, TurnOutcome::Completed))
                             .await;
                     });
                     Ok(if kind == CommandKind::TurnStart {

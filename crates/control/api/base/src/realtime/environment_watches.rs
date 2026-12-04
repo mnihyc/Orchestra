@@ -651,21 +651,7 @@ impl Sources {
             return Ok(());
         }
         let (feed, data) = match eph.kind.as_str() {
-            "stats.sample" => {
-                let report: orch_link_contract::events::EnvironmentSample =
-                    serde_json::from_value(eph.body).map_err(Fail::other)?;
-                if self
-                    .online
-                    .get(&id)
-                    .is_none_or(|(_, _, generation)| i64::from(*generation) != report.generation)
-                {
-                    return Ok(());
-                }
-                (
-                    Feed::EnvStats(id),
-                    serde_json::to_value(report.sample).map_err(Fail::other)?,
-                )
-            }
+            "stats.sample" => (Feed::EnvStats(id), eph.body),
             "procs.snapshot" => (Feed::EnvProcs(id), eph.body),
             "terminals.snapshot" => {
                 let _: orch_link_contract::commands::PtyStatusResult =

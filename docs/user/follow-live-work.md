@@ -8,8 +8,6 @@ summary: Follow counts and transfers, cancel running work and arrange your statu
 
 # Follow progress and arrange status items
 
-This page shows how to follow counts and transfers, cancel work that is running, and arrange the status items you see.
-
 ## Read progress
 
 A plan can count files and bytes in the background. Counting shows what it

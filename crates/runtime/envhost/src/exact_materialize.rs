@@ -35,7 +35,7 @@ struct Journal {
     request: Hash,
     generation: i64,
     parent_device: u64,
-    parent_inode: crate::platform::FileNumber,
+    parent_inode: u64,
     ignore_fingerprint: Hash,
     stage: Option<Stage>,
     result: Option<FsDirectoryCopyResult>,
@@ -46,12 +46,11 @@ struct Journal {
 struct Stage {
     name: String,
     device: u64,
-    inode: crate::platform::FileNumber,
+    inode: u64,
 }
 
 fn conditional_request(request: &FsMaterializeIfAbsent) -> FsMaterialize {
     FsMaterialize {
-        access: orch_link_contract::commands::FsAccess::roots(),
         work: request.work.clone(),
         environment_id: request.environment_id,
         job_id: Some(request.job_id),
@@ -833,12 +832,6 @@ mod tests {
             target_root: request.target_root.clone(),
         }
     }
-    #[test]
-    fn a_conditional_directory_copy_uses_only_the_environment_roots() {
-        let (_temp, _files, _states, _blobs, _parsed, request) = fixture(&[]);
-        assert_eq!(conditional_request(&conditional(&request)), request);
-    }
-
     struct NeverRead;
     #[async_trait::async_trait]
     impl BlobSource for NeverRead {

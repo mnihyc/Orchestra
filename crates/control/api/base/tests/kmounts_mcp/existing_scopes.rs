@@ -45,7 +45,9 @@ async fn key(world: &World, user: Id, rules: Vec<Json>) -> Key {
     let scope: KeyScope = serde_json::from_value(json!({"rules":rules})).unwrap();
     assert!(scope.validate().is_empty());
     let id = new_id();
-    let secret = orch_api_core::middleware::authentication::new_api_token(id);
+    let secret = orch_api_core::middleware::authentication::new_token(
+        orch_api_core::middleware::authentication::API_TOKEN_PREFIX,
+    );
     identity::create_api_token_scoped(
         &mut *world.conn().await,
         &identity::NewApiToken {

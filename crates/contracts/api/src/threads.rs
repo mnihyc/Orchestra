@@ -463,9 +463,6 @@ impl BuiltinThreadProgram {
 /// thread holds no access of its own; whoever acts on it uses what they themselves hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadBinding {
-    /// Actual accepted-session skill state, absent when no outcome was captured.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_skills: Option<crate::skills::SessionSkillsSummary>,
     /// The active admitted failover, kept apart from the person's configured choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_route: Option<Box<ThreadCallRoute>>,
@@ -722,9 +719,6 @@ pub struct ThreadCosts {
 /// How many side threads a thread has open and may have, and how one reads here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadSides {
-    /// Whether the bound agent can start an ordinary independent session here.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub acting: bool,
     /// How many are open.
     pub open: i64,
     /// How many it may have.
@@ -733,16 +727,14 @@ pub struct ThreadSides {
     pub allowed: bool,
     /// How an aside here reads without acting, as the thread's harness verified it; `null` where none can.
     pub mode: Option<SideReading>,
-    /// Why the read-only kind is unavailable, when the profile reports no reading mode.
+    /// Why an aside cannot start here; `null` where it can.
     pub reason: Option<String>,
 }
 
-/// The access mode of a side conversation.
+/// How a side conversation reads and never acts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SideReading {
-    /// An independent session with the ordinary tools and approval policy of the place.
-    Acting,
     /// The harness's own enforced read-only mode.
     ReadOnly,
     /// Every permission request declined before any effect, with only verified reading admitted.
@@ -958,7 +950,7 @@ pub struct Thread {
     pub side_from_turn: Option<i64>,
     /// Only on a thread that is not itself a side thread: its side threads.
     pub sides: Option<ThreadSides>,
-    /// The side session’s access mode. Ordinary threads have no side access mode.
+    /// For a side thread: how it reads without acting; `null` on every other thread.
     pub side_reading: Option<SideReading>,
     /// What a starting thread is waiting for.
     pub starting_step: Option<StartingStep>,
@@ -2180,7 +2172,7 @@ pub struct MarkerHarnessChanged {
     pub reported_at: Time,
 }
 
-/// One compact record of a retry or continuation: a rule's, or a person's own from the recovery's controls.
+/// One compact record of an automatic retry or continuation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MarkerCallRecovery {
     /// Retry, continue or failover.
@@ -2194,11 +2186,8 @@ pub struct MarkerCallRecovery {
     /// The recorded step's attempt limit; absent in older history and steps without a limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<u32>,
-    /// This line was caused by a configured rule; false for a person's own Continue or Retry.
+    /// This line was caused by a configured rule.
     pub automatic: bool,
-    /// The person who pressed Continue or Retry, where the line is theirs rather than a rule's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub by: Option<UserRef>,
     /// The input whose author still answers for the work.
     pub input_id: Id,
     /// The configured destination's routing name, present for a failover.
@@ -4320,9 +4309,6 @@ pub struct ThreadOutlinePage {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadOutlineGetQuery {
-    /// Comma-separated OutlineKind values, selected before the output page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kinds: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuation_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4339,7 +4325,7 @@ pub struct ThreadOutlineGetQuery {
     /// A bounded neighborhood around this positive turn number; exclusive with before/around.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<i64>,
-    /// Source points; THREAD_SYNC_DEFAULT_LIMIT when omitted, any positive u32 when supplied.
+    /// Source points, default THREAD_SYNC_DEFAULT_LIMIT and at most THREAD_SYNC_MAX_LIMIT.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
     /// A compact list selection; omission reads ordinary conversation points.
@@ -4357,9 +4343,6 @@ pub struct ThreadOutlineGetQuery {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadHistoryListQuery {
-    /// Literal words in projected segment agent/provider names or the turn's model, state and ordinal.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub q: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuation_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4370,7 +4353,7 @@ pub struct ThreadHistoryListQuery {
     /// Permanent ordinals older than this cursor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<i32>,
-    /// Rows; ITEMS_DEFAULT_LIMIT when omitted, any positive u32 when supplied.
+    /// Rows, default ITEMS_DEFAULT_LIMIT and at most ITEMS_MAX_LIMIT.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
 }
@@ -4486,12 +4469,6 @@ pub struct ThreadItemOutputGetQuery {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadRawListQuery {
-    /// Literal words in the payload after its current masking.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub q: Option<String>,
-    /// Only frames going in this direction, before the output page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub direction: Option<RawDirection>,
     /// Read-only scope for the requested segment's visible history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuation_id: Option<Id>,
@@ -4597,9 +4574,6 @@ pub struct RawRetention {
 /// Raw events.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadRawListReply {
-    /// Continue below this native event number, including an empty search-progress page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_before: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projection: Option<ThreadContinuationProjection>,
     /// The events.
@@ -4832,8 +4806,8 @@ pub struct ThreadInputUpdateBody {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadInterruptBody {
-    /// The turn last seen by the caller. Stop targets the work currently running or preparing.
-    /// When that turn just ended, its pending queue can still be held.
+    /// The turn. Left out, the Stop is of the start of the thread's next turn: the thread is recording the
+    /// files of its directory or writing the message's files, and there is no turn to name yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<Id>,
 }
@@ -4881,7 +4855,7 @@ pub struct ThreadStop {
 /// An image or a file that was uploaded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct UploadedBlob {
-    /// Its verified content hash, computed by the receiving destination.
+    /// Its hash, which the server computed.
     pub blob: Hash,
     /// Its size in bytes.
     pub size: i64,
@@ -4889,9 +4863,6 @@ pub struct UploadedBlob {
     pub media_type: String,
     /// Its name.
     pub name: String,
-    /// The native upload session when these bytes are staged at a workspace destination rather than retained by the API.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relay: Option<Id>,
 }
 
 /// Which existing upload source owns the metadata and bytes.
@@ -4983,42 +4954,6 @@ pub struct UploadSessionCreateBody {
     /// Its type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_type: Option<String>,
-    /// An explicit workspace destination; omission creates an ordinary retained private upload.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub to: Option<UploadDestination>,
-}
-
-/// The selected workspace path, bound to its actual location when the upload is admitted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct UploadDestination {
-    /// The logical environment whose current Files authority is required.
-    pub environment_id: Id,
-    /// The initial workspace-relative destination, including the file name.
-    pub path: String,
-    /// The thread beside which the person is working; this grants no environment authority.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread: Option<Id>,
-}
-
-/// A verified upload, or the native verification still running under its own captured deadline.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
-pub enum UploadSessionCompletion {
-    /// The receiving destination verified the complete content.
-    Ready { file: UploadedBlob },
-    /// Full-file checking continues; asking again never resends a completed piece.
-    Verifying { retry_after_ms: u64 },
-}
-impl UploadSessionCompletion {
-    /// Takes the actual completed file; pending verification is never a file receipt.
-    #[must_use]
-    pub fn into_file(self) -> Option<UploadedBlob> {
-        match self {
-            Self::Ready { file } => Some(file),
-            Self::Verifying { .. } => None,
-        }
-    }
 }
 
 /// An upload in pieces that was begun.
@@ -5030,7 +4965,7 @@ pub struct UploadSessionCreateReply {
     pub chunk_bytes: i64,
     /// Sizing and shared-window policy accepted when this upload began.
     pub policy: orch_settings_contract::transfers::TransferPolicy,
-    /// When this upload becomes idle long enough to expire; acknowledged progress renews it.
+    /// When the session ends.
     pub expires_at: Time,
 }
 
@@ -5042,13 +4977,11 @@ pub struct UploadSessionPutQuery {
     pub offset: i64,
 }
 
-/// The durable prefix acknowledged by the selected receiving carrier.
+/// How much of an upload the server holds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct UploadSessionPutReply {
     /// The bytes received so far.
     pub received: i64,
-    /// The idle lease actually retained after this acknowledged prefix.
-    pub expires_at: Time,
 }
 
 /// A durable half-open interval: bytes from start through start + len, excluding the end.
@@ -5162,9 +5095,6 @@ pub enum SideState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadSideCreateBody {
-    /// Start an acting session. Without this choice the side requires a verified read-only mode.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub acting: bool,
     /// The message, which is queued in it as its first input.
     pub content: Vec<ContentPart>,
     /// A value of the client's own that makes sending it again safe.
@@ -5621,7 +5551,7 @@ crate::endpoints! {
     ThreadQueueResume: POST "/threads/{id}/queue/resume", Permission("thread.interact"), none, json ThreadQueueResumeBody, json ThreadQueue, 200,
         operation Op::returning(Write, &[Object(K::Thread)], Target::PermissionObject);
     /// Lists the caller's unfinished sessions and completed custody without their own attachments.
-    MeUploadList: GET "/me/uploads", User, query crate::common::CollectionQuery, none, json crate::common::Page<UploadInventoryItem>, 200,
+    MeUploadList: GET "/me/uploads", User, query crate::common::PageQuery, none, json crate::common::Page<UploadInventoryItem>, 200,
         operation Op::facets(&crate::upload_sources::OWN_LIST_FACETS);
     /// Opens one completed upload through this browser session's current system administration.
     AdminUploadContentGet: GET "/admin/uploads/{id}/content", Session, query UploadBlobGetQuery, none, raw, 200,
@@ -5631,25 +5561,16 @@ crate::endpoints! {
         operation Op::receipt(&Op::single(Write, &[Identity(I::Upload)], Target::CurrentAccount));
     /// Begins an upload in pieces.
     UploadSessionCreate: POST "/uploads/sessions", User, none, json UploadSessionCreateBody, json UploadSessionCreateReply, 200,
-        operation Op::receipt(&Op::facets(&[
-            Facet::required(Write, &[Identity(I::Upload)], Target::CurrentAccount),
-            Facet::required(Write, &[Object(K::Environment)], Target::ResolvedCollection("upload_environments")),
-        ]));
+        operation Op::receipt(&Op::single(Write, &[Identity(I::Upload)], Target::CurrentAccount));
     /// Reads durable intervals, accepted policy and a retained completion receipt of an owned upload.
     UploadSessionGet: GET "/uploads/sessions/{upload_id}", Rule("the person who began the upload"), none, none, json UploadSessionStatus, 200,
         operation Op::single(Read, &[Identity(I::Upload)], Target::Path("upload_id"));
     /// Sends one piece at any offset; identical overlapping bytes are safe to repeat.
     UploadSessionPut: PUT "/uploads/sessions/{upload_id}", Rule("the person who began the upload"), query UploadSessionPutQuery, bytes, json UploadSessionPutReply, 200,
-        operation Op::receipt(&Op::facets(&[
-            Facet::required(Write, &[Identity(I::Upload)], Target::Path("upload_id")),
-            Facet::required(Write, &[Object(K::Environment)], Target::ResolvedCollection("upload_environments")),
-        ]));
+        operation Op::receipt(&Op::single(Write, &[Identity(I::Upload)], Target::Path("upload_id")));
     /// Ends an upload in pieces; the server computes the hash.
-    UploadSessionComplete: POST "/uploads/sessions/{upload_id}/complete", Rule("the person who began the upload"), none, none, json UploadSessionCompletion, 200,
-        operation Op::facets(&[
-            Facet::required(Write, &[Identity(I::Upload)], Target::Path("upload_id")),
-            Facet::required(Write, &[Object(K::Environment)], Target::ResolvedCollection("upload_environments")),
-        ]);
+    UploadSessionComplete: POST "/uploads/sessions/{upload_id}/complete", Rule("the person who began the upload"), none, none, json UploadedBlob, 200,
+        operation Op::single(Write, &[Identity(I::Upload)], Target::Path("upload_id"));
     /// Cancels an unfinished upload owned by the caller and discards its partial bytes.
     UploadSessionDelete: DELETE "/uploads/sessions/{upload_id}", Rule("the person who began the upload"), none, none, none, 204,
         operation Op::single(Write, &[Identity(I::Upload)], Target::Path("upload_id"));

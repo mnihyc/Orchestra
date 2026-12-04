@@ -28,8 +28,6 @@ export interface PickRow {
   place?: string | undefined;
   /** The muted second line. */
   detail?: ReactNode;
-  /** A recovery act beside a disabled choice. */
-  action?: ReactNode;
   /** More words the search reads. */
   keywords?: string | undefined;
   checked?: boolean;
@@ -143,7 +141,6 @@ export function PickList({ label, searchLabel, groups, onChoose, above, below, e
           {(headers || group.always === true) && group.label !== null && group.label !== '' && <li role="presentation" data-pick-group={group.id} className="px-2 pt-1 text-xs font-medium text-text-subtle">{group.label}</li>}
           {group.rows.map((row) => <li key={row.id} role="none" className="flex w-full flex-col">
             <Row row={row} tabStop={row.id === stop} onFocused={() => setFocusKey(row.id)} onChoose={() => onChoose(row)} />
-            {row.action}
           </li>)}
         </Fragment>)}
       </ul>}
@@ -156,10 +153,8 @@ export interface ChoiceChipProps extends Omit<PickListProps, 'label' | 'classNam
   onChoose: (row: PickRow, close: () => void) => void;
   /** What the control chooses ("Model", "Effort"): its name for the list and, with the value, for the button. */
   what: string;
-  /** The current choice. */
+  /** What is chosen now: the only words on the button. */
   value: string;
-  /** Show the subject beside values such as “None” that need their context. */
-  showSubject?: boolean;
   /** Another name for the button's tooltip, such as the full value of a cut one. */
   title?: string;
   /** The control cannot be used, and says why on hover and focus. */
@@ -175,8 +170,8 @@ export interface ChoiceChipProps extends Omit<PickListProps, 'label' | 'classNam
   className?: string;
 }
 
-/** A control that shows its current choice and opens its list. */
-export function ChoiceChip({ what, value, showSubject = false, title, reason, disabled = false, open, onOpenChange, side = 'top', ariaLabel, control, className, onChoose, ...list }: ChoiceChipProps) {
+/** A control that shows its value alone and opens its list. */
+export function ChoiceChip({ what, value, title, reason, disabled = false, open, onOpenChange, side = 'top', ariaLabel, control, className, onChoose, ...list }: ChoiceChipProps) {
   const { t } = useTranslation();
   const compact = useCompactControls();
   const [own, setOwn] = useState(false);
@@ -185,7 +180,7 @@ export function ChoiceChip({ what, value, showSubject = false, title, reason, di
   const name = t('composer.chip.value', { what, value });
   const trigger = <Button size="sm" variant="ghost" bounded disabled={disabled} reason={reason ?? title} aria-label={ariaLabel ?? name}
     className={cx('min-w-0 max-w-(--chip-width)', compact ? 'gap-1 px-1 text-xs' : 'gap-2 px-2 text-sm', className)}>
-    <span className="min-w-0 truncate">{showSubject ? name : value === '' ? t('composer.chip.unset') : value}</span>
+    <span className="min-w-0 truncate">{value === '' ? t('composer.chip.unset') : value}</span>
     <ChevronDown aria-hidden className={cx('size-4 shrink-0', compact && 'hidden')} />
   </Button>;
   return <span className="inline-flex min-w-0 max-w-full" data-composer-chip={control}>

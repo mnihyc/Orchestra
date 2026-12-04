@@ -158,23 +158,6 @@ function fileTab(): Tab {
   return tab;
 }
 
-it('shows why each unavailable name cannot open alongside a readable file', async () => {
-  calls.list.mockImplementation((_door: Workspace.Door, path: string) => Promise.resolve({
-    ...listing(path), entries: [
-      { ...entry('web/locked', 'file'), type: 'permission_denied' },
-      { ...entry('web/gone', 'file'), type: 'vanished' },
-      entry('web/open.txt', 'file'),
-    ],
-  }));
-  draw();
-  const tree = await screen.findByRole('tree', {}, { timeout: TREE_WAIT_MS });
-  expect(await within(tree).findByRole('treeitem', { name: /locked.*permission denied/i })).toBeVisible();
-  expect(within(tree).getByRole('treeitem', { name: /gone.*no longer here/i })).toBeVisible();
-  const readable = within(tree).getByRole('treeitem', { name: /open.txt/ });
-  fireEvent.click(readable);
-  expect(fileTab()).toBeDefined();
-});
-
 // The complete trip through the held native admissions shares the first tree's observation budget.
 it('the actual Board thread-to-file-to-thread transition retains expansion, selection and scroll through a held E/T admission without another tree read', async () => {
   const drawn = draw(), { tree, src, app } = await expanded();

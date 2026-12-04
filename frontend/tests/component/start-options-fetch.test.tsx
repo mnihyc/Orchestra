@@ -53,7 +53,7 @@ function Form({ at = 'topic', known, initial = NO_PICKS, audience }: { at?: stri
     <span data-failed>{state.failed === null ? '' : 'failed'}</span>
     <button onClick={() => setPicks((held) => ({ ...held, environment: 'e2' }))}>Choose e2</button>
     <button onClick={() => setPicks((held) => ({ ...held, model: 'm2', effort: 'low' }))}>Choose model</button>
-    <button onClick={() => setPicks((held) => ({ ...held, environment: 'new', newEnvironment: { template_id: 'alternate', host_id: { type: 'single', resource: { kind: 'host', id: 'quiet' } } } }))}>Choose template</button>
+    <button onClick={() => setPicks((held) => ({ ...held, environment: 'new', newEnvironment: { template_id: 'alternate', host_id: 'quiet' } }))}>Choose template</button>
     <button onClick={() => setPicks((held) => ({ ...held, newEnvironment: { template_id: 'alternate', host_id: null } }))}>Choose scheduler</button>
     <button onClick={state.retry}>Retry</button>
   </section>;

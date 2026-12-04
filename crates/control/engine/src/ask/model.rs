@@ -4,7 +4,7 @@ use orch_access_contract::permissions::ProviderUsePurpose;
 use orch_api_contract::ask::{AskModel, AskModelIdentity};
 use orch_authz::Principal;
 use orch_db::{Conn, DbError, queries::resources::thread_engine as resources};
-use orch_provider_contract::{capabilities::OfferingRef, models::ModelParameters};
+use orch_provider_contract::models::ModelParameters;
 use orch_settings::Place;
 use orch_types::{Id, Json, Time};
 use serde_json::json;
@@ -26,7 +26,7 @@ pub enum Error {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     /// The stable name of the reason.
-    pub reason: String,
+    pub reason: &'static str,
     /// The sentence for the person.
     pub message: String,
 }
@@ -37,9 +37,9 @@ impl std::fmt::Display for Refusal {
 }
 
 impl Error {
-    fn denied(reason: impl Into<String>, message: impl std::fmt::Display) -> Self {
+    fn denied(reason: &'static str, message: impl std::fmt::Display) -> Self {
         Self::Denied(Refusal {
-            reason: reason.into(),
+            reason,
             message: message.to_string(),
         })
     }
@@ -52,13 +52,10 @@ impl Error {
 pub struct Selection {
     /// Original explicit options, before declared request defaults are filled.
     pub selection: AskModel,
-    /// Validated account and model taken from the selected backend.
-    pub offering: OfferingRef,
     /// Exact model and resolved request options.
     pub model: AskModel,
     /// Actual declared dialogue interface.
-    pub protocol: Option<String>,
-    pub structured_output: Option<bool>,
+    pub protocol: String,
     /// The model's actual request constraints.
     pub parameters: orch_provider_contract::models::ModelParameters,
     /// Current payer selected by the root's policy.
@@ -70,39 +67,38 @@ pub struct Selection {
 pub struct Chosen {
     /// Original explicit options, retained for preference rather than execution.
     pub selection: AskModel,
-    /// Validated account and model taken from the selected backend.
-    pub offering: OfferingRef,
     /// Exact model and resolved request options.
     pub model: AskModel,
     /// Actual declared dialogue interface.
-    pub protocol: Option<String>,
-    pub structured_output: Option<bool>,
+    pub protocol: String,
     /// The model's actual request constraints.
     pub parameters: orch_provider_contract::models::ModelParameters,
     /// Current payer selected by the root's policy.
     pub payer: Id,
     /// Actual online credential keeper.
-    pub machine: Option<Id>,
+    pub machine: Id,
 }
 impl Selection {
     /// Called after the cap gate, preserving the interactive refusal order.
     pub async fn online(self, conn: &mut Conn) -> Result<Chosen, Error> {
-        let machine = if self.protocol.is_some() {
-            let keeper=self.keeper.ok_or_else(|| Error::denied("no_keeper","This provider has no machine that keeps its key. Ask whoever manages it to set one."))?;
-            if !orch_db::queries::resources::machine(conn, keeper)
-                .await?
-                .is_some_and(|machine| machine.online)
-            {
-                return Err(Error::denied(
-                    "keeper_offline",
-                    "The machine that keeps this provider's key is offline. Try again shortly or choose another model.",
-                ));
-            }
-            Some(keeper)
-        } else {
-            None
-        };
-        if self.protocol.is_some() && self.offline {
+        let machine = self
+            .keeper
+            .ok_or_else(|| {
+                Error::denied(
+                    "no_keeper",
+                    "This provider has no machine that keeps its key. Ask whoever manages it to set one.",
+                )
+            })?;
+        if !orch_db::queries::resources::machine(conn, machine)
+            .await?
+            .is_some_and(|machine| machine.online)
+        {
+            return Err(Error::denied(
+                "keeper_offline",
+                "The machine that keeps this provider's key is offline. Try again shortly or choose another model.",
+            ));
+        }
+        if self.offline {
             return Err(Error::denied(
                 "provider_unavailable",
                 "This model's provider is not available. Choose another model or ask whoever manages the provider.",
@@ -110,10 +106,8 @@ impl Selection {
         }
         Ok(Chosen {
             selection: self.selection,
-            offering: self.offering,
             model: self.model,
             protocol: self.protocol,
-            structured_output: self.structured_output,
             parameters: self.parameters,
             payer: self.payer,
             machine,
@@ -143,7 +137,7 @@ pub async fn select(
     conn: &mut Conn,
     principal: &Principal,
     root: Id,
-    model: AskModel,
+    mut model: AskModel,
     now: Time,
 ) -> Result<Selection, Error> {
     let configured =
@@ -153,58 +147,15 @@ pub async fn select(
             .unwrap_or_default();
     if !configured
         .iter()
-        .any(|identity| identity.backend == model.backend)
+        .any(|identity| identity.provider_id == model.provider_id && identity.model == model.model)
     {
         return Err(Error::denied(
             "not_in_list",
             "This model is not on this organization's Ask list. Choose one of the listed models.",
         ));
     }
-    select_offering(conn, principal, root, model, now).await
-}
-
-/// Report the availability of an entry already read from the resolved policy.
-/// This preview yields no admitted selection or authority to run work.
-pub async fn preview_configured(
-    conn: &mut Conn,
-    principal: &Principal,
-    root: Id,
-    entry: &AskModelIdentity,
-    now: Time,
-) -> Result<(), Error> {
-    select_offering(conn, principal, root, entry.clone().into(), now)
-        .await
-        .map(|_| ())
-}
-
-async fn select_offering(
-    conn: &mut Conn,
-    principal: &Principal,
-    root: Id,
-    mut model: AskModel,
-    now: Time,
-) -> Result<Selection, Error> {
     let selection = model.clone();
-    model
-        .backend
-        .validate()
-        .map_err(|reason| Error::denied("invalid_backend", reason))?;
-    let offering = model
-        .backend
-        .offering
-        .clone()
-        .ok_or_else(|| Error::denied("model_unavailable", "Choose an Ask model offering."))?;
-    let program = match model.backend.route.as_str() {
-        orch_api_contract::ask::API_ROUTE => false,
-        orch_api_contract::ask::PROGRAM_ROUTE => true,
-        _ => {
-            return Err(Error::denied(
-                "generation_unsupported",
-                "This route has no installed Ask executor.",
-            ));
-        }
-    };
-    let found = resources::model(conn, offering.provider, &offering.offering)
+    let found = resources::model(conn, model.provider_id, &model.model)
         .await?
         .filter(|found| found.enabled)
         .ok_or_else(|| {
@@ -213,12 +164,15 @@ async fn select_offering(
                 "This model is switched off. Choose another model.",
             )
         })?;
-    let provider = resources::provider(conn, offering.provider)
+    let provider = resources::provider(conn, model.provider_id)
         .await?
         .filter(|provider| {
-            (if program {provider.kind == "subscription"} else {provider.kind=="api"})
+            provider.kind == "api"
                 && provider.deleted_at.is_none()
-                && (program || !matches!(provider.status.as_str(),"disabled" | "error" | "needs_setup"))
+                && !matches!(
+                    provider.status.as_str(),
+                    "disabled" | "error" | "needs_setup"
+                )
         })
         .ok_or_else(|| {
             Error::denied(
@@ -226,80 +180,40 @@ async fn select_offering(
                 "This model's provider is not available. Choose another model or ask whoever manages the provider.",
             )
         })?;
-    let protocol = if program {
-        None
-    } else {
-        Some(
-            provider
-                .protocols
-                .iter()
-                .find(|protocol| orch_model_contract::generation::supported(protocol))
-                .cloned()
-                .ok_or_else(|| {
-                    Error::denied(
-                        "no_interface",
-                        "This model's provider offers no way to hold a conversation. Choose another model.",
-                    )
-                })?,
-        )
-    };
-    let (parameters, purpose) = orch_provider_contract::models::composed_model_with_purpose(
-        &found.model_name,
+    let protocol = provider
+        .protocols
+        .iter()
+        .find(|protocol| orch_model_contract::generation::supported(protocol))
+        .cloned()
+        .ok_or_else(|| {
+            Error::denied(
+                "no_interface",
+                "This model's provider offers no way to hold a conversation. Choose another model.",
+            )
+        })?;
+    let parameters = orch_provider_contract::models::composed_model_parameters(
         &found.parameters,
         &found.groups,
         &found.option_layers,
         None,
     )
     .map_err(EngineError::unreadable)?;
-    if !purpose.supports_purpose(orch_provider_contract::models::ModelPurpose::Generation) {
-        return Err(Error::denied(
-            "generation_unsupported",
-            crate::models::NotAllowed::GenerationUnsupported.describe(&offering.offering),
-        ));
-    }
-    let (params, default_effort) = if let Some(protocol) = &protocol {
-        let defaults = resources::provider_request_defaults(conn, provider.id, protocol).await?;
-        let resolve = |params: &Json| {
-            orch_model_contract::parameters::resolve(protocol, &parameters, &defaults, params)
-                .map_err(|message| Error::denied("options_refused", message))
-        };
-        let chosen = resolve(&without_web_search(
-            protocol,
-            &parameters,
-            model.params.clone(),
-        ))?;
-        let defaults = resolve(&json!({}))?;
-        let effort = orch_provider_contract::calls::requested_effort(&defaults)
-            .map_err(|message| Error::denied("options_refused", message))?
-            .map(str::to_owned);
-        (chosen, effort)
-    } else {
-        let mut params = model.params.clone().unwrap_or_else(|| json!({}));
-        if !params.is_object() {
-            return Err(Error::denied(
-                "options_refused",
-                "Program model parameters must be an object.",
-            ));
-        }
-        let effort = orch_provider_contract::calls::requested_effort(&params)
-            .map_err(|message| Error::denied("options_refused", message))?;
-        if parameters.effort_is_gone(effort) {
-            return Err(Error::denied(
-                "options_refused",
-                "The selected model does not offer this effort.",
-            ));
-        }
-        if let Some(effort) = parameters.effort_for(effort) {
-            params["effort"] = json!(effort);
-        }
-        (params, parameters.default_effort.clone())
-    };
+    let defaults = resources::provider_request_defaults(conn, provider.id, &protocol).await?;
+    let params = orch_model_contract::parameters::resolve(
+        &protocol,
+        &parameters,
+        &defaults,
+        &without_web_search(&protocol, &parameters, model.params.clone()),
+    )
+    .map_err(|message| Error::denied("options_refused", message))?;
     let effective = crate::resolved::load(conn, root)
         .await
         .map_err(Error::native)?;
-    if effective.models_allowed.as_ref().is_some_and(|patterns| {
-        !crate::models::allowed_by(patterns, &offering.offering, &found.groups)
-    }) {
+    if effective
+        .models_allowed
+        .as_ref()
+        .is_some_and(|patterns| !crate::models::allowed_by(patterns, &model.model, &found.groups))
+    {
         return Err(Error::denied(
             "model_not_allowed",
             "This organization's policy does not allow this model. Choose another model.",
@@ -364,14 +278,20 @@ async fn select_offering(
             "You may not use this model's provider for Ask in this organization. Ask whoever manages it to let you.",
         ));
     }
-    if default_effort.as_deref().is_some_and(|effort| {
-        !person_use.allows_for(
-            &orch_authz::options::Wanted {
-                effort: Some(effort),
-                ..Default::default()
-            },
-            ProviderUsePurpose::Ask,
-        )
+    let default_params =
+        orch_model_contract::parameters::resolve(&protocol, &parameters, &defaults, &json!({}));
+    if !default_params.as_ref().is_ok_and(|params| {
+        orch_provider_contract::calls::requested_effort(params).is_ok_and(|effort| {
+            effort.is_none_or(|effort| {
+                person_use.allows_for(
+                    &orch_authz::options::Wanted {
+                        effort: Some(effort),
+                        ..orch_authz::options::Wanted::default()
+                    },
+                    ProviderUsePurpose::Ask,
+                )
+            })
+        })
     }) {
         return Err(Error::denied(
             "identity_not_usable",
@@ -382,7 +302,7 @@ async fn select_offering(
         .map_err(|message| Error::denied("options_refused", message))?;
     let wanted = orch_authz::options::Wanted {
         purpose: orch_access_contract::permissions::UsagePurpose::Ask,
-        model: Some((&offering.offering, &found.groups)),
+        model: Some((&model.model, &found.groups)),
         effort,
         ..orch_authz::options::Wanted::default()
     };
@@ -417,168 +337,14 @@ async fn select_offering(
             "The person who pays for Ask here does not have Ask access with this model and effort. Choose another.",
         ));
     }
-    let structured_output = if program {
-        program_availability(conn, root, &model.backend).await?;
-        let agent = resources::agent(
-            conn,
-            provider
-                .agent_id
-                .ok_or_else(|| Error::denied("program_missing", "This sign-in has no program."))?,
-        )
-        .await?
-        .ok_or_else(|| Error::denied("program_unavailable", "This program is unavailable."))?;
-        let descriptor = crate::harnesses::descriptor_of(&agent)?.ok_or_else(|| {
-            Error::denied(
-                "program_unreported",
-                "The program has not reported its capabilities.",
-            )
-        })?;
-        Some(super::dialogue::structured_output(&descriptor))
-    } else {
-        None
-    };
     model.params = Some(params);
     Ok(Selection {
         selection,
         model,
-        offering,
         protocol,
         parameters,
         payer,
-        structured_output,
         keeper: provider.key_machine_id.or(provider.machine_id),
         offline: provider.status == "offline",
-    })
-}
-
-/// The same installed program declaration, source codec, custody and explicit placement
-/// are checked for model selection and paid execution. Listing a choice starts no work.
-pub async fn program_availability(
-    conn: &mut Conn,
-    root: Id,
-    backend: &orch_provider_contract::capabilities::BackendRef,
-) -> Result<(), Error> {
-    use crate::tools::capability_service::delegation;
-    if let Err(failure) = delegation::backend_state(
-        conn,
-        &orch_provider_contract::builtins::BuiltinSources::default(),
-        "ask",
-        backend,
-    )
-    .await?
-    {
-        return Err(Error::denied(
-            failure
-                .reason
-                .unwrap_or_else(|| "program_execution_unavailable".into()),
-            failure.message,
-        ));
-    }
-    let placement = orch_provider_contract::capabilities::ProgramPlacement::read(&backend.config)
-        .map_err(|message| Error::denied("placement_unavailable", message))?;
-    delegation::placement::Placement::configured(conn, root, None, &placement)
-        .await
-        .map_err(|error| match error {
-            EngineError::Unreadable(message) => Error::denied("placement_unavailable", message),
-            other => Error::Native(other),
-        })?;
-    Ok(())
-}
-
-/// Policy editing can describe an offering before its root selects it or a helper
-/// placement is filled in. The accepted turn still has to pass both people's current Use.
-pub async fn inspect_backend(
-    conn: &mut Conn,
-    principal: &Principal,
-    place: Option<Id>,
-    backend: &orch_provider_contract::capabilities::BackendRef,
-) -> Result<orch_provider_contract::capabilities::Availability, EngineError> {
-    use orch_provider_contract::capabilities::Availability;
-    let denied = |reason: &str| Availability {
-        allowed: false,
-        reason: Some(reason.into()),
-        ..Default::default()
-    };
-    let Some(offering) = &backend.offering else {
-        return Ok(denied("offering_not_selected"));
-    };
-    let Some(provider) = resources::provider(conn, offering.provider)
-        .await?
-        .filter(|p| p.deleted_at.is_none())
-    else {
-        return Ok(denied("provider_missing"));
-    };
-    let policies = crate::access::resource_policies(conn, provider.id).await?;
-    let orch_authz::usable::Usable::Yes(grant) =
-        orch_authz::usable::usable(conn, principal, provider.id, place, &policies).await?
-    else {
-        return Ok(denied("current_authority_refused"));
-    };
-    let Some(model) = resources::model(conn, provider.id, &offering.offering)
-        .await?
-        .filter(|row| row.enabled)
-    else {
-        return Ok(denied("model_unavailable"));
-    };
-    let (_, purpose) = orch_provider_contract::models::composed_model_with_purpose(
-        &model.model_name,
-        &model.parameters,
-        &model.groups,
-        &model.option_layers,
-        None,
-    )?;
-    if !purpose.supports_purpose(orch_provider_contract::models::ModelPurpose::Generation) {
-        return Ok(denied("generation_unsupported"));
-    }
-    if !grant.allows_for(
-        &orch_authz::options::Wanted {
-            model: Some((&offering.offering, &model.groups)),
-            ..Default::default()
-        },
-        ProviderUsePurpose::Ask,
-    ) {
-        return Ok(denied("current_authority_refused"));
-    }
-    if let Some(place) = place {
-        let settings = crate::resolved::load(conn, place).await?;
-        if settings.models_allowed.as_ref().is_some_and(|rules| {
-            !crate::models::allowed_by(rules, &offering.offering, &model.groups)
-        }) || crate::provider_policy::forbidden(conn, place, provider.id)
-            .await?
-            .is_some()
-        {
-            return Ok(denied("excluded_by_policy"));
-        }
-    }
-    match backend.route.as_str() {
-        orch_api_contract::ask::API_ROUTE
-            if provider.kind == "api"
-                && crate::providers::request_status_available(&provider.status)
-                && provider
-                    .protocols
-                    .iter()
-                    .any(|protocol| orch_model_contract::generation::supported(protocol)) => {}
-        orch_api_contract::ask::PROGRAM_ROUTE => {
-            if let Err(failure) = crate::tools::capability_service::delegation::backend_state(
-                conn,
-                &orch_provider_contract::builtins::BuiltinSources::default(),
-                "ask",
-                backend,
-            )
-            .await?
-            {
-                return Ok(denied(
-                    failure
-                        .reason
-                        .as_deref()
-                        .unwrap_or("program_execution_unavailable"),
-                ));
-            }
-        }
-        _ => return Ok(denied("generation_unsupported")),
-    }
-    Ok(Availability {
-        allowed: true,
-        ..Default::default()
     })
 }

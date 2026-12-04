@@ -576,7 +576,6 @@ async fn a_page_reads_each_threads_queue_approvals_read_position_and_stop_from_o
             (1_i64, "pending", true),
             (2, "pending", false),
             (3, "cancelled", true),
-            (4, "delivering", true),
         ] {
             sqlx::query("INSERT INTO thread_inputs(id,thread_id,author_id,source,content,delivery,state,queue_held,position,seq_updated,continuation_id) SELECT $1,node_id,$3,'user','[]','queue',$4,$5,$6,0,active_continuation_id FROM threads WHERE node_id=$2")
                 .bind(if position == 1 { stopped_input } else { new_id() }).bind(id).bind(s.ada.id()).bind(state).bind(held).bind(position)
@@ -675,26 +674,6 @@ async fn a_page_reads_each_threads_queue_approvals_read_position_and_stop_from_o
             "running and child messages cannot replace the latest completed main message"
         );
     }
-    let url = "https://example.org/team/project/pull/7";
-    let candidates = [
-        (json!({"text":url,"data":{"text":"ignored"}}), Some(url)),
-        (json!({"text":false,"data":{"text":url}}), Some(url)),
-        (json!({"text":"","data":{"text":url}}), None),
-        (json!({"data":{"text":[url]}}), None),
-        (json!({"text":"Plain answer","other":url}), None),
-    ];
-    for (id, (payload, _)) in ids.iter().zip(&candidates) {
-        sqlx::query("UPDATE items SET payload=$2 WHERE thread_id=$1 AND seq_created=1")
-            .bind(id)
-            .bind(payload)
-            .execute(&mut *conn)
-            .await
-            .unwrap();
-    }
-    let activity = threads::activity_many(&mut conn, &ids, None).await.unwrap();
-    for (id, (_, expected)) in ids.iter().zip(candidates) {
-        assert_eq!(activity[id].answer_link_text.as_deref(), expected);
-    }
     for id in &ids {
         let actual = &batch[id];
         assert_eq!(
@@ -748,44 +727,6 @@ async fn a_page_reads_each_threads_queue_approvals_read_position_and_stop_from_o
     }
     assert!(nobody.values().all(|value| value.last_read_seq.is_none()));
     let now = orch_types::Time::new(s.rig.world.now());
-    // Compare the opening's activity with the ordinary batch, including both Stop states,
-    // links, and held deliveries that still affect display but have already left the queue.
-    let reader = s.cai.id();
-    let another = s.bea.id();
-    let mut opening = s.rig.db.begin_opening_snapshot().await.unwrap();
-    let selected = [ids[0], ids[1]];
-    let expected = threads::activity_many(&mut conn, &selected, Some(reader))
-        .await
-        .unwrap();
-    orch_authz::read_facts::scope(&mut opening, move |conn| {
-        Box::pin(async move {
-            for id in selected {
-                threads::thread(conn, id).await.unwrap().unwrap();
-                let (status, queries) = Statements::measure(
-                    orch_db::queries::source::thread_display_facts(conn, &[id], Some(reader), now),
-                )
-                .await;
-                assert!(status.unwrap()[0].held_inputs > expected[&id].held_inputs);
-                assert_eq!(queries, 1);
-                let (actual, queries) =
-                    Statements::measure(threads::activity_many(conn, &[id], Some(reader))).await;
-                assert_eq!(actual.unwrap()[&id], expected[&id]);
-                assert_eq!(
-                    queries, 0,
-                    "the first screen already read this thread's activity"
-                );
-                let (other, queries) =
-                    Statements::measure(threads::activity_many(conn, &[id], Some(another))).await;
-                assert_eq!(other.unwrap()[&id].last_read_seq, Some(0));
-                assert_eq!(
-                    queries, 1,
-                    "each reader gets their own continuation position"
-                );
-            }
-        })
-    })
-    .await;
-    opening.rollback().await.unwrap();
     let parts = orch_engine::views::thread_parts_many(&mut conn, &ids, Some(s.cai.id()), now)
         .await
         .unwrap();
@@ -839,7 +780,6 @@ async fn a_topic_page_keeps_each_threads_complete_native_projection_and_current_
         s.on.agent,
         s.rig.machine_id,
         &orch_db::queries::resources::thread_engine::HarnessReport {
-            home: None,
             status: "online",
             detail: None,
             version: Some("1.0.0"),

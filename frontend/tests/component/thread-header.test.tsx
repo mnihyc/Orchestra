@@ -45,11 +45,7 @@ vi.mock('@/api/threads', async (importOriginal) => ({ ...await importOriginal<ty
 vi.mock('@/features/access/AccessDialog', async (loadOriginal) => ({ ...await loadOriginal<object>(), openAccess: calls.share }));
 vi.mock('@/features/navigation/favorites', async (loadOriginal) => ({ ...await loadOriginal<object>(), StarButton: () => <button>{calls.starred ? 'Unstar' : 'Star'}</button> }));
 vi.mock('@/features/thread/SubscriptionBell', () => ({ SubscriptionBell: () => <button>Notifications</button> }));
-const menuReads = vi.hoisted(() => vi.fn());
-vi.mock('@/features/navigation/NodeMenu', async (loadOriginal) => ({ ...await loadOriginal<object>(), useNodeMenu: () => {
-  menuReads();
-  return [calls.starred ? 'Unstar' : 'Star', 'Export', 'Archive', 'Delete'].map((label) => ({ id: label.toLowerCase(), label, onSelect: vi.fn() }));
-} }));
+vi.mock('@/features/navigation/NodeMenu', async (loadOriginal) => ({ ...await loadOriginal<object>(), useNodeMenu: () => [calls.starred ? 'Unstar' : 'Star', 'Export', 'Archive', 'Delete'].map((label) => ({ id: label.toLowerCase(), label, onSelect: vi.fn() })) }));
 vi.mock('@/features/thread/forkNow', () => ({ useForkNow: () => ({ pending: false, start: calls.fork }) }));
 vi.mock('@/api/forks', async (original) => ({ ...await original<object>(), planFork: () => Promise.resolve({
   access: { summary: { custom: false, from: null, interact: [], manage: [], view: [] } },
@@ -61,7 +57,7 @@ vi.mock('@/api/forks', async (original) => ({ ...await original<object>(), planF
 vi.mock('@/features/change/target', async (loadOriginal) => ({ ...await loadOriginal<object>(), openChange: calls.change }));
 vi.mock('@/features/side-threads/ask', () => ({ openSideAsk: calls.ask }));
 vi.mock('@/features/side-threads/SideChips', () => ({ SideThreadList: () => <p>Open side threads</p> }));
-vi.mock('@/features/thread-move/MoveToTopic', () => ({ MoveToTopic: () => <div role="dialog" aria-label={i18n.t('threadMove.title')} /> }));
+vi.mock('@/features/thread-move/MoveToTopic', () => ({ MoveToTopic: () => null }));
 vi.mock('@/features/start/SetUpThread', () => ({ SetUpThread: ({ thread, onClose }: { thread: Thread; onClose: () => void }) => <div role="dialog" aria-label={`Setup ${thread.name}`}><button onClick={onClose}>Close setup</button></div> }));
 vi.mock('@/features/timeline/FindInConversation', () => ({ openFind: calls.find }));
 vi.mock('@/features/inbox/away/Catchup', () => ({ CatchupRequest: () => null }));
@@ -187,14 +183,6 @@ for (const change of ['view opening', 'reader authority', 'thread target', 'forb
   } finally { act(() => client.session.setState(before)); }
 });
 
-it('prepares the thread’s node actions when the person opens its menu', async () => {
-  const { header, thread } = draw();
-  expect(menuReads).not.toHaveBeenCalled();
-  await userEvent.click(within(header).getByRole('button', { name: actionName('actions', thread.name) }));
-  expect(menuReads).toHaveBeenCalled();
-  expect(screen.getByRole('menuitem', { name: 'Star' })).toBeVisible();
-});
-
 it('registers one current background action for the existing finder and View menu', async () => {
   const user = userEvent.setup(), { thread } = draw();
   const command = commandsNow().find((entry) => entry.id === 'thread.running');
@@ -236,7 +224,7 @@ describe('a thread header', () => {
     const setup = within(notes).getByRole('button', { name: t('thread.header.chooseAgentProvider') });
     if (via === 'pointer') await user.click(setup);
     else { act(() => setup.focus()); await user.keyboard('{Enter}'); }
-    expect(await screen.findByRole('dialog', { name: 'Setup Repair login' })).toBeVisible();
+    expect(screen.getByRole('dialog', { name: 'Setup Repair login' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Close setup' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -550,7 +538,6 @@ it.each(['en', 'zh-CN'] as const)('binds recorded tasks, one scoped wake setting
   const { notes } = draw({ background: backgroundWake({ tasks: [task] }) });
   expect(within(notes).getByText('Build web')).toBeVisible();
   await userEvent.click(within(notes).getByRole('button', { name: i18n.t('backgroundWake.settingOn') }));
-  expect(await screen.findByText('One scoped setting')).toBeVisible();
   expect(calls.settings.mock.lastCall?.[0]).toMatchObject({ target: { kind: 'node', id: 'thread-1' }, only: ['threads.background_wake'], scope: 'thread' });
   await userEvent.click(within(screen.getByRole('dialog', { name: i18n.t('backgroundWake.settingTitle') })).getByRole('button', { name: i18n.t('common.close') }));
   await userEvent.click(within(notes).getByRole('button', { name: i18n.t('backgroundWake.endNamed', { name: task.label }) }));
@@ -652,14 +639,6 @@ it.each(['en', 'zh-CN'] as const)('keeps all reading modes operable through More
   expect(screen.getByRole('menuitemradio', { name: i18n.t('thread.viewModes.diagnostics') })).toBeVisible();
   await userEvent.click(screen.getByRole('menuitemradio', { name: i18n.t('thread.viewModes.verbose') }));
   expect(reading.setDetail).toHaveBeenCalledExactlyOnceWith('verbose');
-});
-
-it.each(['en', 'zh-CN'] as const)('opens the topic chooser directly beside Duplicate from the thread menu in %s', async (locale) => {
-  await setLocale(locale);
-  const { header, thread } = draw();
-  await userEvent.click(within(header).getByRole('button', { name: actionName('actions', thread.name) }));
-  await userEvent.click(screen.getByRole('menuitem', { name: i18n.t('threadMove.menu') }));
-  expect(await screen.findByRole('dialog', { name: i18n.t('threadMove.title') })).toBeVisible();
 });
 
 it.each(['en', 'zh-CN'] as const)('opens the native move to another org from the existing compact menu in %s', async (locale) => {

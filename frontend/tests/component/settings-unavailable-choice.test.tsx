@@ -25,8 +25,8 @@ afterEach(async () => { cleanup(); await setLocale('en'); });
 for (const locale of ['en', 'zh-CN'] as const) it(`keeps an unverified or failed Auto setting visible with its check reason (${locale})`, async () => {
   await setLocale(locale);
   for (const [reason, english, chinese] of [
-    ['auto_not_proven', 'Auto approval check has not passed on this machine.', '此机器上的自动审批检查尚未通过。'],
-    ['auto_check_failed', 'Auto approval check failed on this machine.', '此机器上的自动审批检查失败。'],
+    ['auto_not_proven', 'Not proven on this machine yet.', '尚未在此机器上验证。'],
+    ['auto_check_failed', 'Failed its check on this machine.', '未通过此机器上的检查。'],
   ] as const) {
     const changed = vi.fn<(value: unknown) => void>();
     const view = show(<Form schema={unavailableSchema(reason)} start="auto" label={LABEL[locale]} onChange={changed} />);

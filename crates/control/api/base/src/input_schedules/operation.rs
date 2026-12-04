@@ -67,19 +67,13 @@ pub(super) async fn subject(
     conn: &mut Conn,
     row: &rows::ScheduleRow,
 ) -> ApiResult<KeyResolvedTarget> {
-    subject_in_topic(targets::node(conn, row.topic_id).await?, row.id)
-}
-
-pub(super) fn subject_in_topic(
-    mut target: KeyResolvedTarget,
-    schedule: Id,
-) -> ApiResult<KeyResolvedTarget> {
+    let mut target = targets::node(conn, row.topic_id).await?;
     if target.object.kind != KeyTargetKind::Object(ObjectKind::Topic) {
         return Err(ApiError::not_found());
     }
     target.object = KeyObjectRef {
         kind: SCHEDULE,
-        id: Some(schedule),
+        id: Some(row.id),
     };
     Ok(target)
 }

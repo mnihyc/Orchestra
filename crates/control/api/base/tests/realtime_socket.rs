@@ -878,18 +878,10 @@ async fn a_sub_that_reuses_a_number_takes_the_place_of_the_subscription_without_
     assert_eq!(again["id"], 1);
     assert_eq!(rig.server.realtime.subscriptions(), 1);
     assert!(client.is_quiet_for(Duration::from_millis(300)).await);
-    // The same number for another feed takes its place too. Making the thread is news for the person's
-    // own feed, which that feed may still carry under this number before the answer; nothing after it.
+    // The same number for another feed takes its place too.
     let thread = rig.thread("Elsewhere").await;
     client.sub(1, &format!("thread:{thread}"), None).await;
-    let mut heard = client.until("subscribed").await;
-    let moved = heard.pop().unwrap();
-    assert!(
-        heard
-            .iter()
-            .all(|frame| frame["op"] == "event" && frame["feed"] == "user"),
-        "only the person's own news may come before the answer: {heard:?}"
-    );
+    let moved = client.expect("subscribed").await;
     assert_eq!(moved["feed"], format!("thread:{thread}"));
     client.expect("presence").await;
     assert_eq!(rig.server.realtime.subscriptions(), 1);

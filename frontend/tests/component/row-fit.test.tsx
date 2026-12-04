@@ -1,9 +1,8 @@
 /** A row of acts that never wraps: what does not fit is hidden (not moved), the last first, and comes back when there is room. */
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { Activity, useRef } from 'react';
+import { useRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useRowFit } from '@/features/thread/rowFit';
-import { HEADER_FOLDS } from '@/features/thread/Header';
 
 const observers: (() => void)[] = [];
 let width: PropertyDescriptor | undefined;
@@ -44,22 +43,6 @@ function Row({ room, items }: { room: number; items: Record<string, number> }) {
 const ITEMS = { changes: 20, find: 30, view: 40 };
 const shown = () => ['changes', 'find', 'view'].filter((id) => screen.getByTestId('row').querySelector(`[data-fold="${id}"]`)?.hasAttribute('hidden') === false);
 
-it('restores the last fit on a kept tab and measures its current width with the browser’s resize delivery', () => {
-  const frame = (visible: boolean, room: number) => <Activity mode={visible ? 'visible' : 'hidden'}><Row room={room} items={ITEMS} /></Activity>;
-  const view = render(frame(true, 100));
-  expect(shown()).toEqual(['changes', 'find']);
-  const item = screen.getByTestId('row').querySelector<HTMLElement>('[data-fold="find"]')!;
-  view.rerender(frame(false, 100));
-  const measure = vi.spyOn(item, 'getBoundingClientRect');
-  try {
-    view.rerender(frame(true, 160));
-    expect(measure).not.toHaveBeenCalled();
-    act(() => observers.at(-1)?.());
-    expect(shown()).toEqual(['changes', 'find', 'view']);
-    expect(measure).toHaveBeenCalled();
-  } finally { measure.mockRestore(); }
-});
-
 it('hides the last act first when the row is too narrow for all of them', () => {
   render(<Row room={100} items={ITEMS} />);
   // 100 less the 30 that always stays leaves 70 for 20 + 30 + 40.
@@ -88,20 +71,6 @@ it('brings a hidden act back when the row grows, with the width it had when it w
   expect(shown()).toEqual(['changes', 'find', 'view']);
 });
 
-it('keeps the fitted header while a control updates inside its existing box', async () => {
-  render(<Row room={100} items={ITEMS} />);
-  const item = screen.getByTestId('row').querySelector<HTMLElement>('[data-fold="find"]')!;
-  const measure = vi.spyOn(item, 'getBoundingClientRect');
-  try {
-    await act(async () => { item.append(document.createElement('span')); await Promise.resolve(); });
-    expect(measure).not.toHaveBeenCalled();
-    item.setAttribute('data-width', '90');
-    act(() => { for (const observe of observers) observe(); });
-    expect(measure).toHaveBeenCalled();
-    expect(shown()).toEqual(['changes']);
-  } finally { measure.mockRestore(); }
-});
-
 const DYNAMIC = ['changes', 'agents', 'find', 'view'] as const;
 function GrowingRow({ agents }: { agents: boolean }) {
   const row = useRef<HTMLDivElement>(null);
@@ -122,11 +91,4 @@ it('fits the first Agents control without a pane resize and moves focus to More 
   await waitFor(() => expect(find).toHaveAttribute('hidden'));
   expect(screen.getByRole('button', { name: 'agents' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'More' })).toHaveFocus();
-});
-
-it('keeps the agents of a thread in its header row longest, and lets the other acts leave first, as the row narrows', () => {
-  const widths: Record<(typeof HEADER_FOLDS)[number], number> = { agents: 90, 'messages-nav': 60, messages: 32, changes: 80, find: 30, view: 90, help: 28 };
-  render(<Row room={160} items={Object.fromEntries(HEADER_FOLDS.map((id) => [id, widths[id]]))} />);
-  const standing = HEADER_FOLDS.filter((id) => screen.getByTestId('row').querySelector(`[data-fold="${id}"]`)?.hasAttribute('hidden') === false);
-  expect(standing).toEqual(['agents']);
 });

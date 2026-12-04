@@ -36,7 +36,7 @@ import { Hint } from '@/features/help/Hint';
 import { LibraryCounts, libraryQuery } from '@/features/resources/Library';
 import { SkillRefusal } from './Refusal';
 import { AddVersion } from './SkillDialog';
-import { ApplicationTip } from '@/features/storage/Impact';
+import { ApplicationPreview, useApplicationImpact } from '@/features/storage/Impact';
 
 
 /** Where a version came from, in a few words. */
@@ -64,7 +64,9 @@ export function SkillScreen({ id, tab, onTab }: { id: string; tab?: SkillTab; on
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [switching,setSwitching]=useState<boolean|null>(null);
+  const application=useApplicationImpact({object:{kind:'skill',id},model_id:null},switching!==null||removing);
   const showPublication=shown==='overview'&&query.data?.origin!==undefined&&query.data.origin!==null&&holds(query.data.access,'skill.manage');
+  const publication=useApplicationImpact({object:{kind:'skill',id},model_id:null},showPublication,{skill_publication:true});
   const kept = (skill: Skill) => cache.setQueryData(skillKey(id), skill);
   const reimport = useMutation({ mutationFn: () => reimportSkill(id), onSuccess: () => { void cache.invalidateQueries({ queryKey: skillKey(id) }); void cache.invalidateQueries({ queryKey: skillVersionsKey(id) }); } });
   const toggle = useMutation({ mutationFn: (enabled: boolean) => updateSkill(id, { enabled, expected_revision: query.data?.revision ?? 0 }), onSuccess: (value)=>{kept(value);setSwitching(null);} });
@@ -96,17 +98,17 @@ export function SkillScreen({ id, tab, onTab }: { id: string; tab?: SkillTab; on
       <Facts compact label={t('resourceDetails.overview')} rows={facts} />
     </Section>
     {(skill.origin !== null || reimport.data !== undefined || reimport.error !== null || toggle.error !== null) && <div className="flex flex-wrap items-center gap-2">
-      {skill.origin !== null && <Button admin={admin} icon={<RefreshCw aria-hidden />} blocked={!manage} reason={manage ? undefined : t('resources.act.manageRequired')} pending={reimport.isPending} onClick={() => { if (manage) reimport.mutate(); }}>{t('resourceDetails.skill.reimport')}</Button>}
-      {showPublication&&<ApplicationTip target={{object:{kind:'skill',id},model_id:null}} publication/>}
+      {skill.origin !== null && <Button admin={admin} icon={<RefreshCw aria-hidden />} blocked={!manage||!publication.ready} reason={manage ? undefined : t('resources.act.manageRequired')} pending={reimport.isPending} onClick={() => { if (manage&&publication.ready) reimport.mutate(); }}>{t('resourceDetails.skill.reimport')}</Button>}
+      {showPublication&&<ApplicationPreview read={publication.read}/>}
       {reimport.data !== undefined && !reimport.data.made && <span role="status" className="text-sm text-text-muted">{t('resourceDetails.skill.upToDate')}</span>}
       {reimport.error !== null && <SkillRefusal error={reimport.error} />}
       {toggle.error !== null && <ErrorAlert error={toggle.error} />}
     </div>}
     {latest !== null && <VersionFiles skillId={id} versionId={latest.id} />}
   </>;
-  return <Page><PageHeader compactResource facts={[t(skill.enabled ? 'resourceDetails.on' : 'resourceDetails.off')]} adminAccess={skill.access.admin_access} ownership={skill} opening={{ kind: 'skill', id: skill.id }} back={back} title={skill.name} lead={skill.description}
+  return <Page><PageHeader adminAccess={skill.access.admin_access} ownership={skill} opening={{ kind: 'skill', id: skill.id }} back={back} title={skill.name} lead={skill.description}
     mark={<PlaceMark><GraduationCap aria-hidden /></PlaceMark>}
-    help={<Hint id="skills" popover />} actions={<HeadingActs admin={admin} name={skill.name} primary={add} edit={null} menu={menu} />} />
+    actions={<><Hint id="skills" popover /><HeadingActs admin={admin} name={skill.name} primary={add} edit={null} menu={menu} /></>} />
     <Tabs label={t('resourceDetails.layout.tabs')} value={shown} onValueChange={onTab ?? setLocalTab} panelClassName="pt-4" tabs={[
       { value: 'overview', label: t('resourceDetails.overview'), panel: overview },
       { value: 'versions', label: t('resourceDetails.skill.versions'), panel: <Versions skill={skill} /> },
@@ -118,11 +120,11 @@ export function SkillScreen({ id, tab, onTab }: { id: string; tab?: SkillTab; on
     <ConfirmDialog admin={admin} open={switching!==null} onOpenChange={(open)=>{if(!open)setSwitching(null);}}
       title={t(switching===true?'resourceImpact.enableTitle':'resourceImpact.disableTitle',{name:skill.name})}
       confirmLabel={t(switching===true?'resources.act.enable':'resources.act.disable')} danger={switching===false}
-      pending={toggle.isPending} error={toggle.error} onConfirm={()=>{if(switching!==null)toggle.mutate(switching);}}>
-      <ApplicationTip target={{object:{kind:'skill',id},model_id:null}} kind={switching===true?'enable':'disable'} />
+      pending={toggle.isPending} disabled={!application.ready} error={toggle.error} onConfirm={()=>{if(switching!==null)toggle.mutate(switching);}}>
+      <ApplicationPreview read={application.read} kind={switching===true?'enable':'disable'}/>
     </ConfirmDialog>
     <ConfirmDialog admin={admin} open={removing} onOpenChange={setRemoving} title={t('resourceDetails.removeTitle', { name: skill.name })} confirmLabel={t('resourceDetails.remove')} danger
-      pending={remove.isPending} error={remove.error} onConfirm={() => remove.mutate()}><span className="flex min-w-0 flex-col gap-2"><span>{t('resourceDetails.skill.removeHelp')}</span><ApplicationTip target={{object:{kind:'skill',id},model_id:null}} kind="delete" /></span></ConfirmDialog>
+      pending={remove.isPending} disabled={!application.ready} error={remove.error} onConfirm={() => remove.mutate()}><span className="flex min-w-0 flex-col gap-2"><span>{t('resourceDetails.skill.removeHelp')}</span><ApplicationPreview read={application.read} kind="delete"/></span></ConfirmDialog>
   </Page>;
 }
 

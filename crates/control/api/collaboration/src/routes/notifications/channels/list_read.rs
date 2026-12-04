@@ -197,7 +197,7 @@ impl native::Selected for Channels {
     type Source = Source;
     type Query = NotificationChannelListQuery;
     type Value = Selected;
-    type Reply = Vec<(chrono::DateTime<chrono::Utc>, NotificationChannel)>;
+    type Reply = Vec<NotificationChannel>;
     const DECLARATION: &'static Declaration<Source> = &sources::CHANNEL_LIST_AVAILABLE;
     fn declaration(_query: &Self::Query, value: &Selected) -> &'static Declaration<Source> {
         value.intent.declaration()
@@ -320,13 +320,7 @@ impl native::Selected for Channels {
     ) -> BoxFuture<'a, ApiResult<Self::Reply>> {
         Box::pin(async move {
             value.intent.require(ctx, conn, principal).await?;
-            Ok(value
-                .views
-                .rows
-                .iter()
-                .zip(value.views.render())
-                .map(|(native, shown)| (native.row.created_at, shown))
-                .collect())
+            Ok(value.views.render())
         })
     }
     fn check_opened<'a>(

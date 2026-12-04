@@ -8,7 +8,7 @@ The schema fixture covers the request-boundary notification surface and its refe
 
 `retry.jsonl` is a constructed protocol case: a normalized 429 failure followed by a fresh attempt. It contains fixed ids and no account state; the observer test asserts the two outcomes and the restarted timing.
 
-`web-search.jsonl` is a constructed provider-side search case on the pinned event surface. One token update covers the text before and after search, so search does not open a second request. The supplied Codex captures contain no web search; a capture from a real Codex run would replace this constructed case.
+`web-search.jsonl` is a constructed provider-side search case on the pinned event surface. One token update covers the text before and after search, so search does not open a second request. The supplied Codex captures contain no web search; a native capture remains an integrator validation case.
 
 ## Hosted web search remains unproved
 

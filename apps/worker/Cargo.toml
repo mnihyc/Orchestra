@@ -15,7 +15,6 @@ clap.workspace = true
 orch-build-info.workspace = true
 orch-config.workspace = true
 orch-db.workspace = true
-orch-notifier-contract.workspace = true
 orch-notifier-email.workspace = true
 orch-notifier-push.workspace = true
 orch-notifier-telegram.workspace = true
@@ -32,6 +31,7 @@ orch-build-support.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
+orch-notifier-contract.workspace = true
 tempfile.workspace = true
 tower.workspace = true
 

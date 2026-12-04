@@ -56,7 +56,7 @@ function Composer({ node }: { node: Topic | Project }) {
   const [keepChosen, setKeepChosen] = useState<string | null | undefined>(undefined);
   const [changing, setChanging] = useState(false);
   const { setupObservation, options, resolved, loading, failed, refreshing, retry } = useStartOptions(node.id, picks, QUICK_SETUP, true, undefined,
-    node.kind === 'topic' ? node.default_environment_id : undefined, true);
+    node.kind === 'topic' ? node.default_environment_id : undefined);
   const setupFacts = useSetupChoiceFacts(options, resolved, setupObservation);
   const viewers = useViewerDefault(node.id, options);
   // This same options failure is already rendered once beneath the composer.
@@ -102,8 +102,7 @@ function Composer({ node }: { node: Topic | Project }) {
   const why = ready ? null : loading || refreshing || checkingScopes ? t('start.quick.checking') : failed !== null ? t('start.quick.failed') : !viewers.ready ? t('startImplicit.checkingViewerDefault') : resolved?.missing[0] !== undefined ? t('start.quick.missingWhy') : null;
   const kindKey = node.kind === 'topic' ? 'topic' : 'project';
   return (
-    // The starter stands beside the place's content: the place is shown while its choices are still being checked.
-    <section aria-label={t(`start.quick.label.${kindKey}`)} className="flex flex-col gap-2" data-quick-start data-after-content>
+    <section aria-label={t(`start.quick.label.${kindKey}`)} className="flex flex-col gap-2" data-quick-start>
       <form
         className="flex items-end gap-2"
         onSubmit={(event) => {

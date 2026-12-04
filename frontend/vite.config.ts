@@ -6,15 +6,13 @@
  * An optional ORCH_DEV_GATEWAY carries /link/ through the same origin in development and preview,
  * verifying its HTTPS certificate against ORCH_DEV_GATEWAY_CA, with an optional TLS server name.
  */
-import { readdirSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import tailwindcss from '@tailwindcss/vite';
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
-import { firstWavePlugin, threadShellWorkerPlugin } from './build/first-wave';
+import { firstWavePlugin } from './build/first-wave';
 import { staticChunkGroup } from './build/frame-chunks';
 import { assetFileName, inlineAsset } from './build/fonts';
 import { vocabularyPlugin } from './build/vocabulary';
@@ -23,37 +21,14 @@ import { releaseNoticesPlugin } from './build/release-notices';
 import { servingProxyConfig } from './build/serving-proxy';
 
 const upstreams = servingProxyConfig(process.env);
-const vocabulary = vocabularyPlugin();
 
 export default defineConfig({
   plugins: [
-    vocabulary,
+    vocabularyPlugin(),
     helpContentPlugin(),
     releaseNoticesPlugin(),
     // The frame is known before the verified reader selects the first vocabulary.
     firstWavePlugin(),
-    {
-      name: 'preview-built-assets',
-      configurePreviewServer(server) {
-        // Match the shipped edge for files in this build. HTML and API responses keep their own policy.
-        const paths = new Set<string>();
-        const output = resolve(server.config.root, server.config.build.outDir);
-        for (const directory of ['assets', 'fonts']) {
-          const entries = readdirSync(resolve(output, directory), { recursive: true, withFileTypes: true });
-          for (const entry of entries) {
-            if (entry.isFile()) paths.add('/' + relative(output, join(entry.parentPath, entry.name)).split(sep).join('/'));
-          }
-        }
-        server.middlewares.use((request, response, next) => {
-          const path = request.url?.split('?', 1)[0];
-          if ((request.method === 'GET' || request.method === 'HEAD') && path !== undefined && paths.has(path)) {
-            response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          }
-          next();
-        });
-      },
-    },
-    threadShellWorkerPlugin(vocabulary.api.loginWordParts),
     // The route tree is generated from the files under `src/routes`; every route is its own chunk.
     tanstackRouter({
       target: 'react',

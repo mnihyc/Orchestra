@@ -77,19 +77,3 @@ it('shows the access program on as shipped, and saves a place switching it off w
   await user.click(screen.getByRole('button', { name: i18n.t('common.save') }));
   await waitFor(() => expect(putSetting).toHaveBeenCalledExactlyOnceWith(target, features.key, { value: { 'codex.cyber_access': false }, expectedRevision: null }));
 });
-
-it('offers no On for a feature a place above switched off, and names the place that holds it', async () => {
-  const project = { scope: 'project', node: { id: 'project', kind: 'project', name: 'Web', redacted: false } } as const;
-  server.definitions.mockResolvedValue([{ ...features, merge: 'map_stricter' }]);
-  const above = { 'codex.cyber_access': false };
-  server.values.mockResolvedValue([{ key: features.key, value: above, own: null, source: project, locked_by: null, writable: true,
-    parts: [{ source: project, value: above, locked: false, ignored: false }], inherited: { value: above, source: project } }]);
-  const user = userEvent.setup();
-  draw();
-  await user.click(await screen.findByRole('button', { name: i18n.t('settings.compact.editValue', { name: features.title }) }));
-  const access = await screen.findByRole('switch', { name: 'Codex: Access program' });
-  expect(access).not.toBeChecked();
-  expect(access).toBeDisabled();
-  expect(screen.getByText(i18n.t('settings.compact.heldAbove', { value: i18n.t('settings.editor.words.off'), place: 'Web' }))).toBeInTheDocument();
-  expect(putSetting).not.toHaveBeenCalled();
-});

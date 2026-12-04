@@ -233,7 +233,6 @@ impl Engine {
             .background_provider_use(
                 &mut tx,
                 &ProviderUse {
-                    pool: None,
                     purpose: orch_access_contract::permissions::UsagePurpose::Embeddings,
                     person: writer,
                     node: org,

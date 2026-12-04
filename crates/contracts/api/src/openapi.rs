@@ -223,7 +223,7 @@ fn render(
         "paths": paths,
         "components": {
             "schemas": definitions,
-            "securitySchemes": { "bearer": { "type": "http", "scheme": "bearer", "description": if keys { "An account API key of the form opat_<key id>_<secret><checksum>. The ID is the listed lowercase hyphenated UUID. The secret is 32 random bytes in unpadded base64url. The final six characters encode CRC32/ISO-HDLC over all preceding ASCII bytes, most significant digit first and zero-padded, using 0-9, A-Z, a-z." } else { "A browser access token on the browser HTTP surface." } } },
+            "securitySchemes": { "bearer": { "type": "http", "scheme": "bearer", "description": if keys { "An account API key (opat_)." } else { "A browser access token on the browser HTTP surface." } } },
         },
     })
 }

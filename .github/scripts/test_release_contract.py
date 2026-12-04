@@ -1,16 +1,12 @@
 """Candidate records pin every schema file and the real transport/platform declarations."""
 
-import hashlib
 import json
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from release_contract import (
-    ledger, read_file_sets, record_file_sets, require_source, schema, seal_schema, source_contract, file_sets_contract,
-)
+from release_contract import ledger, require_source, schema, seal_schema, source_contract
 
 HEAD = "a" * 40
 TAG = "v1.2.3"
@@ -18,11 +14,6 @@ ROOT = Path(__file__).resolve().parents[2]
 EDGE_FILES = ["deploy/frontend.sh", "deploy/compose.frontend-https.yml",
               "crates/control/api/base/src/certificates/transport.rs",
               "crates/control/api/base/src/registry.rs", "apps/api/src/composition.rs"]
-FILE_SETS = "format 1\ngeneration 1\nminimum 1\nset main compose.yml nginx.conf\n"
-
-
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
 
 
 class SourceContractTests(unittest.TestCase):
@@ -48,9 +39,6 @@ class SourceContractTests(unittest.TestCase):
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text((ROOT / relative).read_text())
-        (root / "deploy/compose.yml").write_text("name: orch\n")
-        (root / "deploy/update.sh").write_text("#!/usr/bin/env bash\n")
-        (root / "deploy/FILE_SETS").write_text(FILE_SETS)
         target = root / "crates/tooling/xtask/src/release/connectors.rs"
         target.parent.mkdir(parents=True)
         target.write_text((ROOT / "crates/tooling/xtask/src/release/connectors.rs").read_text())
@@ -188,114 +176,6 @@ class SourceContractTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "HTTPS"):
                         source_contract(root, HEAD, TAG)
                     path.write_text(original)
-
-
-class DeploymentFilesTests(unittest.TestCase):
-    def tree(self, root, table=FILE_SETS):
-        (root / "deploy").mkdir(parents=True, exist_ok=True)
-        (root / "deploy/nginx.conf").write_text("events {}\n")
-        (root / "deploy/compose.yml").write_text("name: orch\n")
-        (root / "deploy/update.sh").write_text("#!/usr/bin/env bash\n")
-        (root / "deploy/config").mkdir(exist_ok=True)
-        (root / "deploy/config/orch.toml").write_text("version = 1\n")
-        (root / "deploy/FILE_SETS").write_text(table)
-
-    def rows(self, tag, generation, nginx="events {}\n", compose="name: orch\n", updater="#!/usr/bin/env bash\n"):
-        return "".join(f"file {tag} {generation} {sha(data.encode())} {path}\n" for path, data in
-                       [("compose.yml", compose), ("nginx.conf", nginx), ("update.sh", updater)])
-
-    def test_a_table_is_read_as_the_updater_reads_it_and_what_it_would_refuse_is_refused(self):
-        table = read_file_sets(FILE_SETS + self.rows("v0.1.2", 1))
-        self.assertEqual((table["generation"], table["minimum"], table["main"]), (1, 1, ["compose.yml", "nginx.conf"]))
-        self.assertEqual(len(table["rows"]), 3)
-        for bad, said in [
-            ("generation 1\nminimum 1\nset main a\n", "format 1"),
-            (FILE_SETS.replace("minimum 1", "minimum 2"), "minimum generation above"),
-            (FILE_SETS + "file v0.1.2 1 nothex nginx.conf\n", "cannot be read"),
-            (FILE_SETS + "surprise 1\n", "cannot be read"),
-        ]:
-            with self.assertRaisesRegex(ValueError, said):
-                read_file_sets(bad)
-
-    def test_a_candidate_has_a_table_whose_main_set_exists_and_an_updater(self):
-        with tempfile.TemporaryDirectory() as name:
-            root = Path(name)
-            self.tree(root)
-            self.assertEqual(file_sets_contract(root, TAG)["generation"], 1)
-            (root / "deploy/compose.yml").unlink()
-            with self.assertRaisesRegex(ValueError, "compose.yml in the main set"):
-                file_sets_contract(root, TAG)
-            (root / "deploy/compose.yml").write_text("name: orch\n")
-            (root / "deploy/FILE_SETS").unlink()
-            with self.assertRaisesRegex(ValueError, "no deploy/FILE_SETS"):
-                file_sets_contract(root, TAG)
-
-    def test_the_release_checks_only_files_inside_its_deployment_bundle(self):
-        with tempfile.TemporaryDirectory() as name:
-            root = Path(name)
-            self.tree(root)
-            (root / "other").write_text("outside the deployment")
-            for member in ("../other", "config/orch.toml"):
-                (root / "deploy/FILE_SETS").write_text(FILE_SETS.replace("compose.yml", member))
-                with self.subTest(member=member), self.assertRaisesRegex(ValueError, "main set"):
-                    file_sets_contract(root, TAG)
-
-    def test_a_release_that_changes_the_main_set_raises_the_generation_and_one_that_does_not_keeps_it(self):
-        with tempfile.TemporaryDirectory() as name:
-            root = Path(name)
-            self.tree(root, FILE_SETS + self.rows("v0.1.2", 1))
-            self.assertEqual(file_sets_contract(root, TAG)["generation"], 1)
-            (root / "deploy/nginx.conf").write_text("events {}\n# a route\n")
-            with self.assertRaisesRegex(ValueError, "generation must be raised"):
-                file_sets_contract(root, TAG)
-            (root / "deploy/FILE_SETS").write_text(FILE_SETS.replace("generation 1", "generation 2") + self.rows("v0.1.2", 1))
-            self.assertEqual(file_sets_contract(root, TAG)["generation"], 2)
-            (root / "deploy/nginx.conf").write_text("events {}\n")
-            with self.assertRaisesRegex(ValueError, "is generation 1, and deploy/FILE_SETS says 2"):
-                file_sets_contract(root, TAG)
-
-    def test_a_release_does_not_carry_its_own_rows_before_it_is_made(self):
-        with tempfile.TemporaryDirectory() as name:
-            root = Path(name)
-            self.tree(root, FILE_SETS + self.rows(TAG, 1))
-            with self.assertRaisesRegex(ValueError, "already has rows"):
-                file_sets_contract(root, TAG)
-
-    def test_the_notes_give_the_updaters_digest_from_the_release_after_v0_1_3_and_it_has_to_be_right(self):
-        with tempfile.TemporaryDirectory() as name:
-            root = Path(name)
-            self.tree(root)
-            digest = sha(b"#!/usr/bin/env bash\n")
-            notes = root / ".github/release-notes"
-            notes.mkdir(parents=True)
-            self.assertEqual(file_sets_contract(root, TAG)["update_sh_sha256"], digest)
-            (notes / f"{TAG}.md").write_text("# Orch\n")
-            with self.assertRaisesRegex(ValueError, "must give the SHA-256"):
-                file_sets_contract(root, TAG)
-            (notes / f"{TAG}.md").write_text("# Orch\n\nupdate.sh SHA-256: " + "0" * 64 + "\n")
-            with self.assertRaisesRegex(ValueError, "not deploy/update.sh's"):
-                file_sets_contract(root, TAG)
-            (notes / f"{TAG}.md").write_text(f"# Orch\n\nupdate.sh SHA-256: {digest}\n")
-            self.assertEqual(file_sets_contract(root, TAG)["generation"], 1)
-            (notes / "v0.1.3.md").write_text("# Orch v0.1.3\n")
-            self.assertEqual(file_sets_contract(root, "v0.1.3")["generation"], 1)
-
-    def test_a_published_release_adds_its_files_to_the_table_from_git(self):
-        with tempfile.TemporaryDirectory() as name:
-            root = Path(name)
-            self.tree(root)
-            for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "files"],
-                         ["tag", "v0.1.4"]):
-                subprocess.run(["git", "-C", str(root), *args], check=True)
-            packed = (FILE_SETS + self.rows("v0.1.4", 1)).encode()
-            (root / "deploy/FILE_SETS").write_text(FILE_SETS.replace("generation 1", "generation 2"))
-            self.assertEqual(record_file_sets(root, "v0.1.4", "v0.1.4"), 4)
-            table = read_file_sets((root / "deploy/FILE_SETS").read_text())
-            self.assertEqual({row[3] for row in table["rows"]}, {"compose.yml", "nginx.conf", "update.sh", "FILE_SETS"})
-            self.assertIn(("v0.1.4", 1, sha(packed), "FILE_SETS"), table["rows"])
-            self.assertNotIn("orch.toml", (root / "deploy/FILE_SETS").read_text())
-            with self.assertRaisesRegex(ValueError, "already"):
-                record_file_sets(root, "v0.1.4", "v0.1.4")
 
 
 if __name__ == "__main__":

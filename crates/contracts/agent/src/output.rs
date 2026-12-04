@@ -22,26 +22,12 @@ pub fn tail(text: &str, limit: u64) -> &str {
 #[derive(Debug, Clone)]
 pub struct OutputStore {
     directory: PathBuf,
-    native_paths: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 impl OutputStore {
     /// Stores immutable files below this native cache directory.
     #[must_use]
     pub fn new(directory: PathBuf) -> Self {
-        Self {
-            directory,
-            native_paths: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
-        }
-    }
-    /// Disallow reading native paths named by the program when only frozen work is admitted.
-    pub fn deny_native_paths(&self) {
-        self.native_paths
-            .store(false, std::sync::atomic::Ordering::Release);
-    }
-    /// Whether paths reported by the program may supply result bytes.
-    #[must_use]
-    pub fn native_paths_allowed(&self) -> bool {
-        self.native_paths.load(std::sync::atomic::Ordering::Acquire)
+        Self { directory }
     }
     /// Directory whose hash-named files the connector uploads.
     #[must_use]

@@ -97,7 +97,6 @@ export function pageCanReadBeforeShell(tab: Tab): boolean {
   const location = contentLocation(tab);
   if (location?.view !== 'page') return false;
   const target = parsePageAddress(location.href);
-  if (target?.route === '/admin/$section/' && target.params.section === 'storage') return true;
   return target !== null && target.route !== '/' && target.route !== '/workbench/' && !target.pathname.startsWith('/admin')
     && !target.pathname.startsWith('/settings') && target.search.tab !== 'settings' && !target.pathname.includes('/settings');
 }
