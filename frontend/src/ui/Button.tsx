@@ -38,6 +38,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   blocked?: boolean;
   /** The action's explanation, including why it is unavailable, on hover, focus and touch. */
   reason?: string | undefined;
+  /** A further line of the tooltip, under the reason; the button's description (`aria-description`) is the reason alone. */
+  reasonMore?: string | undefined;
   /** Takes the whole width of what it stands in. */
   block?: boolean;
   /** A narrow cell may cut the words of the button: the wrapper that carries its reason stays within what the button stands in. */
@@ -100,6 +102,7 @@ export function Button({
   pending = false,
   blocked = false,
   reason,
+  reasonMore,
   block = false,
   bounded = false,
   asChild = false,
@@ -117,7 +120,7 @@ export function Button({
   const words = children ?? (act === undefined ? null : actionName(act));
   const classes = cx(buttonClasses({ variant, size, block, disabled: disabled || blocked, pending }), className);
   const explain = (content: ReactNode) => reason === undefined ? content
-    : <Tooltip content={reason}><span className={cx('inline-flex', block && 'w-full', bounded && 'min-w-0 max-w-full')} tabIndex={disabled ? 0 : undefined}>{content}</span></Tooltip>;
+    : <Tooltip content={reasonMore === undefined || reasonMore === '' ? reason : <>{reason}<span className="block">{reasonMore}</span></>}><span className={cx('inline-flex', block && 'w-full', bounded && 'min-w-0 max-w-full')} tabIndex={disabled ? 0 : undefined}>{content}</span></Tooltip>;
 
   const press = (event: MouseEvent<HTMLButtonElement>) => {
     if (disabled || pending || blocked || event.defaultPrevented) { event.preventDefault(); return; }

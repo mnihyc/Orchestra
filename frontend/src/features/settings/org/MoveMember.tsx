@@ -14,6 +14,7 @@ import { moveMember, previewMemberMove } from '@/api/directory';
 import { INVITED_ROLES } from '@/features/org/Invite';
 import type { Member, MemberMovePlan, Org, Role, TreeNode } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
+import { useTreeBelow } from '@/realtime/live';
 import { useOrgTree } from '@/realtime/stores/tree';
 import { Button } from '@/ui/Button';
 import { Dialog } from '@/ui/Dialog';
@@ -95,6 +96,8 @@ export interface MoveMemberProps {
 export function MoveMember({ org, member, onClose }: MoveMemberProps) {
   const { t } = useTranslation();
   const tree = useOrgTree(org.org_id);
+  // Every org of the root org is a place to choose, whether or not the left bar has its branch open.
+  const below = useTreeBelow(org.org_id, org.org_id, { kind: 'org' });
   const places = useMemo(() => orgPlaces(tree.nodes, t('settings.place.separator')), [tree.nodes, t]);
   const [to, setTo] = useState('');
   const [role, setRole] = useState<Role | null>(null);
@@ -155,6 +158,7 @@ export function MoveMember({ org, member, onClose }: MoveMemberProps) {
               ...(place.id === member.domain.id ? { description: t('settings.members.move.here') } : {}),
             }))}
           />
+          {below.error !== null && !below.loaded && <ErrorAlert error={below.error} />}
           <Select
             label={t('settings.members.move.role')}
             value={chosenRole}
