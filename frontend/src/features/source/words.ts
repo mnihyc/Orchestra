@@ -6,7 +6,7 @@
 import type { TFunction } from 'i18next';
 
 import { ApiError } from '@/api/client';
-import type { DirectoryWork, RestorePlan, ReviewComment, Snapshot, SourceInfo, Thread, ThreadAttention, ThreadLink, Turn } from '@/generated/api-types';
+import type { DirectoryWork, RestorePlan, ReviewComment, Snapshot, Thread, ThreadAttention, ThreadLink, Turn } from '@/generated/api-types';
 import { denial } from '@/lib/permissions';
 import { graphemeCount } from '@/lib/grapheme';
 import { fencedCode } from '@/lib/fencedCode';
@@ -19,7 +19,6 @@ export function sourceFailure(t: TFunction, reason: string): string {
     case 'workspace.remote_write_disabled':
     case 'policy.remote_write_disabled':
       return t('source.prepare.writeDisabled');
-    case 'clone_stalled': return t('source.prepare.cloneUnresponsive');
     case 'timeout': return t('source.prepare.reasons.timeout');
     case 'busy': return t('source.prepare.reasons.busy');
     case 'not_found': return t('source.prepare.reasons.notFound');
@@ -36,18 +35,6 @@ export function sourceFailure(t: TFunction, reason: string): string {
     case 'unsupported': return t('source.prepare.reasons.unsupported');
     default: return t('source.prepare.failureReason');
   }
-}
-
-/** The address is already restricted to the thread's visible source. Show only its host on failure. */
-export function preparationFailure(t: TFunction, source: SourceInfo): string {
-  const idle = source.job?.clone?.idle_seconds;
-  if (source.reason === 'clone_stalled' && idle !== undefined && source.repository_url !== null) {
-    let remote: string;
-    try { remote = new URL(source.repository_url).host; }
-    catch { remote = source.repository_url.split(':')[0]?.split('@').at(-1) ?? ''; }
-    return t('source.prepare.cloneStalled', { remote: remote || t('source.prepare.unknownRepository'), seconds: idle });
-  }
-  return sourceFailure(t, source.reason ?? 'workspace.source_failed');
 }
 
 /** Whether a recorded state is one a whole directory can be put back to: complete, nothing missing. */

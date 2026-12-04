@@ -42,9 +42,7 @@ export type Row =
   /** Where what an adopted session held before Orch took it in begins: the heading of those items. */
   | { kind: 'before'; key: string }
   /** How the thread began: it was created, its source prepared, its agent started; drawn as one line that opens into those lines. */
-  | { kind: 'start'; key: string; ids: readonly string[] }
-  /** A person's message whose turn ended before its agent took it (the start failed): drawn where that turn begins, so that it is never lost. */
-  | { kind: 'unsent'; key: string; inputId: string };
+  | { kind: 'start'; key: string; ids: readonly string[] };
 
 export interface RowOptions {
   detail: WorkDetail;
@@ -174,15 +172,6 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
     if (item.kind === 'user_message' && entry.inputItemId === undefined) entry.inputItemId = item.id;
   });
 
-  // A turn that ended before its agent took its message has no message of its own: the message is drawn from the input it was for.
-  const spokenTurns = new Set<string>();
-  for (const id of order) { const item = items.get(id); if (item?.kind === 'user_message' && item.turn_id !== null) spokenTurns.add(item.turn_id); }
-  const unsent = new Map<string, string>();
-  for (const turn of turns.values()) {
-    const input = view.inputs.get(turn.input_id);
-    if (isOver(turn) && !spokenTurns.has(turn.id) && input?.state === 'failed' && input.turn_id === turn.id && input.source === 'user') unsent.set(turn.id, input.id);
-  }
-
   // Explicit commentary stays work after a turn ends. Unmarked programs contribute only their last trailing message as the answer.
   const { answers, visible: replies } = classifyAgentMessages({ ...view, order });
   const members = new Set<string>();
@@ -294,12 +283,6 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
     if (item === undefined) return;
     const preceding = sideBefore.get(index);
     if (preceding !== undefined) { flushMarkers(); push(...preceding); }
-    const lost = item.turn_id === null ? undefined : unsent.get(item.turn_id);
-    if (lost !== undefined && item.turn_id !== null) {
-      unsent.delete(item.turn_id);
-      flushMarkers();
-      push({ kind: 'unsent', key: `unsent:${lost}`, inputId: lost });
-    }
     // What stays out of the reading (the harness's own state, an answer said twice) leaves no line, no divider and no heading.
     const requested = options.revealed?.has(id) === true;
     const hidden = (hiddenIds.has(id) || contentSources.has(id)) && !requested;
@@ -449,8 +432,6 @@ export function estimateRow(row: Row, items: ReadonlyMap<string, Item>): number 
       return 56;
     case 'start':
       return 32;
-    case 'unsent':
-      return 80;
     case 'side':
       // A folded aside is an ordinary control row; open lanes are measured by the list.
       return 36;

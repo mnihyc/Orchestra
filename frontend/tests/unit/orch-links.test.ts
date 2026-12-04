@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { queryClient } from '@/api/query';
 import { placeOfAddress } from '@/features/chat/markup';
 import { referenceOfAddress } from '@/features/people/references';
+import { carriedLinks } from '@/features/sharing/linkPlan';
 import { parseContentAddress } from '@/features/workbench/contentAddress';
 import { resolveArticleLink } from '@/help/links';
 import { droppedReference } from '@/lib/drop';
@@ -32,6 +33,7 @@ it.each([location.origin, metadata.public_url, ...metadata.alternate_urls, 'http
   expect(linkedObject(href)).toEqual({ kind: 'document', id: ID });
   expect(referenceOfAddress(href)).toEqual({ kind: 'document', id: ID, block: BLOCK });
   expect(placeOfAddress(href, location.origin)).toEqual({ kind: 'doc', id: ID, path: `/doc/${ID}?block=${BLOCK}#section` });
+  expect(carriedLinks([{ type: 'text', text: `[Plan](${href})` }])).toMatchObject([{ kind: 'document', id: ID, label: 'Plan' }]);
   expect(parseContentAddress(href)).toMatchObject({ view: 'page', href: `/doc/${ID}?block=${BLOCK}#section` });
   expect(resolveArticleLink(`${origin}/help/first-steps#read`)).toEqual({ article: 'first-steps', heading: 'read' });
   const transfer = { getData: (type: string) => type === 'text/uri-list' ? href : '' } as Pick<DataTransfer, 'getData'>;
@@ -48,6 +50,7 @@ it.each([
   expect(linkedObject(href)).toBeNull();
   expect(referenceOfAddress(href)).toBeNull();
   expect(placeOfAddress(href, location.origin)).toBeNull();
+  expect(carriedLinks([{ type: 'text', text: `[Plan](${href})` }])).toEqual([]);
   expect(parseContentAddress(href)).toBeNull();
 });
 

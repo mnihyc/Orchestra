@@ -310,7 +310,6 @@ pub fn machine_facts(
         capacity_refresh_secs: None,
         discovered_harnesses: None,
         searched_harness_kinds: None,
-        program_checks: Vec::new(),
         // Local configuration can name a program before it is installed. Report only files
         // actually found; an adapter's successful descriptor probe establishes its capabilities.
         harnesses: draft

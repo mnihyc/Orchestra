@@ -180,26 +180,6 @@ it('operator-owned files offer their exact copyable command without an API erase
   written.mockRestore();
 });
 
-it('searches a large retained plan without narrowing what its confirmation executes', async () => {
-  const preview = plan(), base = preview.items[0];
-  if (base === undefined) throw new Error('The fixture contains a cleanup choice.');
-  preview.items = Array.from({ length: 13 }, (_, index) => ({ ...base, record: {
-    ...base.record, id: `export-${index}`, kind: 'export' as const, name: `Reviewed export ${index}`, resource: null, facts: null,
-  } }));
-  calls.plan.mockResolvedValue(preview);
-  const user = userEvent.setup();
-  show(<Cleanup request={request} onClose={vi.fn()} />);
-  const search = await screen.findByRole('searchbox', { name: i18n.t('ui.collection.find', { name: i18n.t('storage.cleanup.plan') }) });
-  await user.click(search); await user.paste('Reviewed export 12');
-  expect(screen.getByText('Reviewed export 12')).toBeVisible();
-  expect(screen.queryByText('Reviewed export 0')).toBeNull();
-  await user.click(screen.getByRole('button', { name: i18n.t('storage.clean') }));
-  await waitFor(() => expect(calls.start).toHaveBeenCalledExactlyOnceWith({
-    plan_id: preview.id, confirmation_name: null, notify: false,
-    choices: preview.items.map((item) => ({ id: item.record.id, choice: item.selected })),
-  }));
-});
-
 function planWithPlaces(): CleanupPlan {
   return { ...plan(), items: [], other_people: 1, effects: {
     subject: { kind: 'resource', object: { kind: 'mount', id: 'mount' } }, as_of: now, uses: null, dependents_complete: true,

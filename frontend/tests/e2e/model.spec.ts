@@ -582,12 +582,12 @@ test('a speed, an access program and a context are chosen for the thread, each s
   await expect(speed.locator('[data-runs-with="speed"]')).toHaveText('Standard · as this model starts');
   await speed.getByRole('radio', { name: 'Fast', exact: true }).hover();
   await expect(page.locator('[data-tooltip-content]').filter({ hasText: 'Fast: quicker answers, counted at twice the rate here' })).toBeVisible();
-  await expect(speed.getByText('Takes effect from the next turn.')).not.toBeVisible();
+  await expect(speed.getByText('Takes effect from the next turn.')).toBeVisible();
   const access = card(page).getByRole('region', { name: 'Access' });
   await expect(access.locator('[data-runs-with="access"]')).toHaveText('None · as this model starts');
   const context = card(page).getByRole('region', { name: 'Context' });
   await expect(context.locator('[data-runs-with="context"]')).toHaveText('1M · as this model starts');
-  await expect(context.getByText('Takes effect in a new session.')).not.toBeVisible();
+  await expect(context.getByText('Takes effect in a new session.')).toBeVisible();
   // Where the conversation is shortened is in the adapter's words, and nobody sets it.
   await expect(context.getByText(/Codex shortens the conversation before it reaches that size/)).toBeVisible();
 

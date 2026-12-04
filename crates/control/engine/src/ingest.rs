@@ -512,8 +512,6 @@ async fn write_user_message(
         )
         .await?
         && recovery.context["input_id"] == json!(input.id)
-        // A Continue that a person asked for from the recovery's controls is theirs, not a rule's.
-        && recovery.context["manual_input"] != json!(input.id)
     {
         payload["automatic"] = json!({"rule_id":recovery.rule["id"],"kind":recovery.failure["code"],"attempt":recovery.action.as_ref().and_then(|action|action.get("attempt"))});
     }

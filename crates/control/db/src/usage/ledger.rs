@@ -1567,10 +1567,6 @@ pub async fn status_credits_many(
         #[sqlx(flatten)]
         value: ThreadCredits,
     }
-    if let &[(thread, turn)] = requested {
-        let credits = status_credits(conn, thread, turn).await?;
-        return Ok(std::collections::BTreeMap::from([(thread, credits)]));
-    }
     let requested = requested
         .iter()
         .copied()

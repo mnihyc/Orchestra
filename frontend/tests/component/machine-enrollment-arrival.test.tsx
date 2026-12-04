@@ -10,8 +10,6 @@ import { createHostToken, createMachineToken, hostKey, hostsQuery, machineKey, m
 import type * as ResourcesApi from '@/api/resources';
 import { applyChanges, resourceChanges, userEventChanges } from '@/api/acts';
 import type * as EnrollmentApi from '@/api/enrollment';
-import { enrollmentProgressKey } from '@/api/enrollment';
-import { setResourceFollowing } from '@/realtime/resourceFollowing';
 import { type ResourceRows, resourceRows } from '@/api/listed';
 import type { HomePickerProps } from '@/features/resources/HomePicker';
 import { AddMachineDialog } from '@/features/resources/machines/Enrollment';
@@ -250,22 +248,6 @@ it('reads seldom while the live connection is up, and recovers only the current 
   expect(live.machines).not.toHaveBeenCalled(); expect(live.hosts).not.toHaveBeenCalled();
 });
 
-it('reads its progress again as soon as the person\'s feed joins again, so a lost enrollment notice does not wait for the next re-read', async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  const { client } = openEnrollment();
-  await issueCommand();
-  await waitFor(() => expect(live.progress).toHaveBeenCalledExactlyOnceWith(RECEIPT));
-  // The enrollment resets the person's feed; the notice sent on the old subscription never reaches the page.
-  const enrolled = machine('lost-notice', false);
-  live.progress.mockResolvedValue({ receipt: RECEIPT, machine: enrolled, host: null });
-  await receive(() => { tellUserEvent('rejoined', {}); });
-  await waitFor(() => expect(screen.getByText(i18n.t('machines.add.arrived', { name: enrolled.name }))).toBeVisible());
-  expect(live.progress).toHaveBeenCalledTimes(2);
-  await receive(() => changedMachine(client, { ...enrolled, online: true }));
-  await waitFor(() => expect(live.navigate).toHaveBeenCalledExactlyOnceWith({ to: '/resources/machines/$id', params: { id: enrolled.id }, search: { tab: 'programs' } }));
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-});
-
 it.each(['en', 'zh-CN'] as const)('opens the machine from a later read when no live event ever arrives and the connection is down (%s)', async (language) => {
   await setLocale(language);
   readAgainFollows(() => false);
@@ -348,39 +330,4 @@ for (const kind of ['connector', 'node'] as const) it.each(['en', 'zh-CN'] as co
   await issueCommand(kind === 'node' ? 'INSTALL_NODE' : 'INSTALL_CONNECTOR', " --name 'Compute bench'");
   if (kind === 'node') expect(createHostToken).toHaveBeenCalledWith(expect.objectContaining({ name_hint: 'Compute bench' }), expect.any(String));
   else expect(createMachineToken).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ name_hint: 'Compute bench' }));
-});
-
-it('moves on from the notice that its followed machine is online, without reading again, and a slower read cannot take it back', async () => {
-  const { client } = openEnrollment();
-  await issueCommand();
-  await waitFor(() => expect(live.progress).toHaveBeenCalledExactlyOnceWith(RECEIPT));
-  // The read after the feed joined again answers before the machine's session: enrolled, not yet online.
-  const enrolled = machine('followed-machine', false);
-  live.progress.mockResolvedValue({ receipt: RECEIPT, machine: enrolled, host: null });
-  await receive(() => { tellUserEvent('rejoined', {}); });
-  await waitFor(() => expect(screen.getByText(i18n.t('machines.add.arrived', { name: enrolled.name }))).toBeVisible());
-  // The page behind the dialog follows the new machine's own feed by now.
-  setResourceFollowing('machine', enrolled.id, true);
-  // A read that is still out answers late, from before the session.
-  let late: (progress: EnrollmentProgress) => void = () => undefined;
-  live.progress.mockImplementation(() => new Promise<EnrollmentProgress>((resolve) => { late = resolve; }));
-  const reads = live.progress.mock.calls.length;
-  try {
-    await receive(() => announceMachine(client, { ...enrolled, online: true }));
-    await waitFor(() => expect(live.navigate).toHaveBeenCalledExactlyOnceWith({ to: '/resources/machines/$id', params: { id: enrolled.id }, search: { tab: 'programs' } }));
-    expect(live.progress).toHaveBeenCalledTimes(reads);
-    // An answer from before the session never takes the machine back offline.
-    await receive(() => { late({ receipt: RECEIPT, machine: enrolled, host: null }); });
-    expect(client.getQueryData<EnrollmentProgress>(enrollmentProgressKey(RECEIPT))?.machine?.online).toBe(true);
-    expect(live.navigate).toHaveBeenCalledTimes(1);
-  } finally { setResourceFollowing('machine', enrolled.id, false); }
-});
-
-it('keeps a machine it has seen online when a read from before its session answers offline', async () => {
-  const { client } = openEnrollment();
-  await issueCommand();
-  const enrolled = machine('kept-online', false);
-  client.setQueryData(enrollmentProgressKey(RECEIPT), { receipt: RECEIPT, machine: { ...enrolled, online: true }, host: null });
-  client.setQueryData(enrollmentProgressKey(RECEIPT), { receipt: RECEIPT, machine: enrolled, host: null });
-  expect(client.getQueryData<EnrollmentProgress>(enrollmentProgressKey(RECEIPT))?.machine?.online).toBe(true);
 });

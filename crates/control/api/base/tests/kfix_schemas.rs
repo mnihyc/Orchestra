@@ -126,16 +126,18 @@ async fn a_nested_template_saves_and_an_invalid_update_changes_neither_name_revi
     );
     let mut unknown = body(c.acme, json!({}));
     unknown.driver = "never-reported".into();
-    let unreported = world
-        .app
-        .call(TemplateCreate, &[])
-        .token(&c.admin.token)
-        .body(&unknown)
-        .send()
-        .await
-        .problem();
-    assert_eq!(unreported.code, ErrorCode::RequestInvalid);
-    assert_eq!(unreported.extra["errors"][0]["path"], "driver");
+    assert_eq!(
+        world
+            .app
+            .call(TemplateCreate, &[])
+            .token(&c.admin.token)
+            .body(&unknown)
+            .send()
+            .await
+            .problem()
+            .code,
+        ErrorCode::SourceOffline
+    );
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM env_templates WHERE name IN ('Validated','Provider')",
     )

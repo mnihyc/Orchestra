@@ -82,9 +82,6 @@ CREATE TABLE jobs (
 
 CREATE INDEX jobs_active_command_idx ON jobs USING btree ((((plan -> 'active_command'::text) ->> 'id'::text))) WHERE (state = ANY (ARRAY['queued'::text, 'running'::text]));
 
--- A command's owners, whatever their state, by the commands their plans name (`job_command_references`).
-CREATE INDEX jobs_command_references_idx ON jobs USING gin (job_command_references(plan));
-
 CREATE INDEX jobs_active_environment_idx ON jobs USING btree (environment_id) WHERE ((environment_id IS NOT NULL) AND (state = ANY (ARRAY['queued'::text, 'running'::text])));
 
 CREATE INDEX jobs_batch_idx ON jobs USING btree (batch_id) WHERE (batch_id IS NOT NULL);

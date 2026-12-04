@@ -83,7 +83,6 @@ pub fn mount(registry: &mut Registry) {
 fn job_ref(job: &JobRow) -> JobRef {
     let (progress, _) = orch_engine::jobs::runner::read_progress(job);
     JobRef {
-        clone: None,
         id: job.id,
         kind: job.kind.clone(),
         state: match job.state.as_str() {

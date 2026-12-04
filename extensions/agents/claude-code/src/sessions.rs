@@ -79,20 +79,9 @@ pub struct HarnessSetup {
     pub inherited: BTreeMap<String, String>,
     /// Whether this adapter runs as the administrator, where the harness refuses to bypass permissions.
     pub as_root: bool,
-    /// What the harness's shell sandbox does where it runs, as last found there; a session asks for the sandbox
-    /// that starts there.
-    pub sandbox: std::sync::Arc<std::sync::Mutex<crate::sandbox::SandboxSupport>>,
 }
 
 impl HarnessSetup {
-    /// What the harness's shell sandbox does where it runs, as last found there.
-    pub(crate) fn sandbox(&self) -> crate::sandbox::SandboxSupport {
-        self.sandbox
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
     /// The configured native home, or the same native default used for transcript discovery.
     pub(crate) fn files_home(&self) -> Option<PathBuf> {
         self.home.clone().or_else(|| {
@@ -738,8 +727,7 @@ pub fn settings_json(setup: &HarnessSetup, spec: &SessionSpec, turn: &TurnSettin
             settings.insert("autoMemoryEnabled".to_owned(), json!(true));
             settings.insert("autoMemoryDirectory".to_owned(), json!(memory.directory));
         }
-        if let Some(Json::Object(sandbox)) =
-            sandbox_settings(turn.approval_mode, turn.sandbox_mode, &setup.sandbox())
+        if let Some(Json::Object(sandbox)) = sandbox_settings(turn.approval_mode, turn.sandbox_mode)
         {
             settings.extend(sandbox);
         }
@@ -1352,7 +1340,6 @@ mod tests {
             config: ProfileConfig::default(),
             inherited: BTreeMap::from([("PATH".to_owned(), "/usr/bin".to_owned())]),
             as_root: false,
-            sandbox: Default::default(),
         }
     }
 
@@ -2068,22 +2055,6 @@ mod tests {
             serde_json::from_str(&after(&launch.args, "--settings").unwrap()).unwrap();
         assert_eq!(settings["sandbox"]["enabled"], true);
         assert_eq!(settings["sandbox"]["autoAllowBashIfSandboxed"], true);
-        assert!(
-            settings["sandbox"]
-                .get("enableWeakerNestedSandbox")
-                .is_none()
-        );
-        // What was found where the harness runs reaches the next process of every session of that start.
-        let setup = setup();
-        *setup.sandbox.lock().unwrap() = crate::sandbox::SandboxSupport {
-            workspace: true,
-            weaker_nested: true,
-            reason: None,
-        };
-        let launch = built(&setup, &spec(), &turn(), &Origin::New);
-        let settings: Json =
-            serde_json::from_str(&after(&launch.args, "--settings").unwrap()).unwrap();
-        assert_eq!(settings["sandbox"]["enableWeakerNestedSandbox"], true);
     }
 
     #[test]

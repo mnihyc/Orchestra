@@ -21,7 +21,6 @@ import { ThreadStateIcon } from '@/ui/ThreadState';
 import { ORCH_REFERENCE } from '@/lib/drop';
 import { EnvironmentDot } from '@/ui/EnvironmentDot';
 import { FileLink } from '@/features/files/FileLink';
-import { useThreadRow } from '@/realtime/stores/thread';
 import { FileChip as SharedFileChip } from '@/features/files/FileChip';
 import { referenceSource } from '@/features/files/source';
 import type { ChipPresentation } from './chipSizes';
@@ -162,12 +161,7 @@ export function SharedPathChip({ threadId, path, code = false, fallback }: { thr
   const sharedNumber = parted?.[2] === ':' ? undefined : number;
   const directory = shared.slice(0, shared.lastIndexOf('/') + 1);
   const parent = directory===''?'.':directory;
-  // A path in the thread's own directory, or in Orch's `.orch` there, is a file of its workspace: no place of the shared tree
-  // is under it, so it is not asked about (the answer would be "not found" for each).
-  const cwd = useThreadRow(threadId)?.cwd ?? '';
-  const workspace = /^(?:\.\/)?\.orch(?:\/|$)/.test(shared) || cwd !== '' && (shared === cwd || shared.startsWith(cwd.endsWith('/') ? cwd : `${cwd}/`));
-  const query = useQuery({ ...sharedTreeQuery(threadId, parent), retry: false, enabled: !workspace });
-  if (workspace) return <FileLink threadId={threadId} path={bare} line={number ?? null}>{fallback ?? (code ? <code className="rounded-sm bg-bg-muted px-1 font-mono text-sm">{path}</code> : <span>{path}</span>)}</FileLink>;
+  const query = useQuery({ ...sharedTreeQuery(threadId, parent), retry: false });
   const entry = query.isSuccess ? query.data.entries.find((one) => !one.redacted && one.readable && (one.path === shared || one.path.replace(/\/$/, '') === shared.replace(/\/$/, ''))) : undefined;
   const named = entry?.name ?? null;
   const kind = entry === undefined || named === null ? null : chipOfEntry(entry.kind);

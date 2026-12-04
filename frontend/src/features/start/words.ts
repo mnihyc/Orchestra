@@ -8,7 +8,7 @@ import { providerSetupWords } from '@/features/resources/providers/state';
 import type { TFunction } from 'i18next';
 
 import { ApiError } from '@/api/client';
-import type { Arrangement, Isolation, PlaceEnvironment } from '@/generated/api-types';
+import type { Arrangement, Isolation } from '@/generated/api-types';
 import { i18n } from '@/i18n';
 import { hasErrorCode } from '@/i18n/errors';
 import { offeredChoice } from '@/i18n/choices';
@@ -33,15 +33,6 @@ export function reasonWords(code: string): string {
 /** The same default-environment reason in the picker, inline setup and missing-choice line. */
 export function environmentReasonWords(code: string, t: TFunction): string {
   return code === 'closed' ? t('start.where.closed') : reasonWords(code);
-}
-
-/** Why an existing environment cannot take a thread, in the pickers that move one: the server's `offline` stands for every
- * environment on no reachable machine, so one that failed, was lost or was removed is said by its own state. */
-export function environmentPlaceWhy(place: Pick<PlaceEnvironment, 'reasons' | 'environment'>, t: TFunction): string {
-  if (place.reasons.length === 0) return t('uniformMoves.unavailable');
-  const status = place.environment.status;
-  return place.reasons.map((reason) => reason === 'offline' && (status === 'failed' || status === 'lost' || status === 'removed')
-    ? t(`environments.status.${status}`) : t(`change.where.envReason.${reason}`)).join(t('startFlow.separator'));
 }
 
 /** The safe name and actual reason in the environment choice's existing source slot. */

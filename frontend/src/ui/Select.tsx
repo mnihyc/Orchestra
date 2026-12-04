@@ -222,8 +222,7 @@ function SelectField<Value extends string>({
               sideOffset={4}
               collisionPadding={8} {...floatingAttachment}
               className={cx(
-                // At least as wide as its field, as the pickers' lists are; never wider than the screen.
-                'relative z-(--layer-dropdown) [--floating-width:max(var(--menu-max-width),var(--radix-select-trigger-width))] min-w-[min(var(--radix-select-trigger-width),calc(100dvw-var(--spacing-4)))] animate-rise-in overflow-hidden text-base text-text',
+                'relative z-(--layer-dropdown) [--floating-width:var(--menu-max-width)] min-w-[min(var(--radix-select-trigger-width),var(--menu-max-width),calc(100dvw-var(--spacing-4)))] animate-rise-in overflow-hidden text-base text-text',
                 floatingClasses,
                 cardClasses,
               )}

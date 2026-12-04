@@ -86,7 +86,7 @@ pub async fn cancel_delivery(
 /// A Stop admitted by a runtime control phase is delivered and settled by that phase.
 pub async fn controls(conn: &mut Conn, limit: i64) -> Result<Vec<CommandRow>, DbError> {
     Ok(sqlx::query_as(
-        "SELECT id,machine_id,kind,body,serial_key,tool_session->'native_target' AS native_target,content_transit,key_phase,state,result,error,attempts,deadline_at,authority_until,created_at,updated_at
+        "SELECT id,machine_id,kind,body,serial_key,content_transit,key_phase,state,result,error,attempts,deadline_at,authority_until,created_at,updated_at
          FROM commands c WHERE state IN ('queued','sent','accepted')
           AND (kind IN ('turn.interrupt','lease.close','session.close','session.close.fenced','session.continuation.close','provider.stop','env.detach','mcp.forget')
             OR (kind='node.runtime.stop' AND NOT EXISTS(SELECT 1 FROM runtime_control_phases p WHERE p.id=c.id))
@@ -106,7 +106,7 @@ pub async fn busy_registration_detaches(
     now: DateTime<Utc>,
     limit: i64,
 ) -> Result<Vec<CommandRow>, DbError> {
-    Ok(sqlx::query_as("SELECT c.id,c.machine_id,c.kind,c.body,c.serial_key,c.tool_session->'native_target' AS native_target,c.content_transit,c.state,c.key_phase,c.result,c.error,c.attempts,
+    Ok(sqlx::query_as("SELECT c.id,c.machine_id,c.kind,c.body,c.serial_key,c.state,c.key_phase,c.result,c.error,c.attempts,
         c.deadline_at,c.authority_until,c.created_at,c.updated_at FROM commands c JOIN environments e ON e.id::text=c.body->>'environment_id'
         WHERE c.kind='env.detach' AND c.state='failed' AND c.error @> '{\"code\":\"busy\",\"retryable\":true}'::jsonb
         AND c.error#>>'{details,retry_command}' IS NULL AND c.updated_at<=$1 AND c.deadline_at>$2

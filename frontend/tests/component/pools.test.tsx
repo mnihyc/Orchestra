@@ -1,6 +1,6 @@
 /** A pool's written members can be inspected without disclosing or replacing unread members. */
 import { queryOptions } from '@tanstack/react-query';
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type * as PoolsApi from '@/api/pools';
@@ -133,81 +133,4 @@ it('reads an accepted duplicate again without copying hidden or unloaded rules i
   expect(calls.duplicate).toHaveBeenCalledTimes(1);
   expect(calls.duplicate.mock.calls[0]?.[1]).toEqual({expected_revision:pool.revision,home_id:'home',name:pool.name,access:'only_me'});
   expect(calls.readback).toHaveBeenCalledTimes(2);
-});
-
-// The typed client's POST spans every route: its spy is taken through a plain shape, or the type check gives up.
-type Writes = Record<'POST' | 'PUT' | 'PATCH' | 'DELETE', (...args: unknown[]) => Promise<unknown>>;
-const writes = api as unknown as Writes;
-
-it('closes New pool and opens the pool once the server accepts it, without an accepted-without-content notice', async () => {
-  const { createPool } = await vi.importActual<typeof PoolsApi>('@/api/pools');
-  const request = vi.spyOn(writes, 'POST').mockResolvedValue({
-    data: { projection: 'receipt', id: 'new-pool', revision: 1 },
-    response: new Response(null, { status: 201 }),
-  });
-  calls.put.mockReset().mockImplementationOnce(createPool);
-  calls.readback.mockReset().mockResolvedValue({ ...pool, id: 'new-pool' });
-  const close = vi.fn(), created = vi.fn();
-  try {
-    show(<PoolDialog initial={{ kind: 'host', home: { id: 'home', name: 'Target home' } }} onClose={close} onCreated={created} />);
-    await userEvent.type(screen.getByLabelText(i18n.t('pools.name')), 'Build pool');
-    await userEvent.click(screen.getByRole('button', { name: i18n.t('pools.create') }));
-    await waitFor(() => expect(created).toHaveBeenCalledExactlyOnceWith('new-pool'));
-    expect(close).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledTimes(1);
-    expect(calls.readback).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(i18n.t('ui.receipt.accepted'))).not.toBeInTheDocument();
-  } finally {
-    request.mockRestore();
-  }
-});
-
-it('takes every accepted pool change as its receipt rather than as a change whose content was not returned', async () => {
-  const actual = await vi.importActual<typeof PoolsApi>('@/api/pools');
-  const receipt = { projection: 'receipt' as const, id: pool.id, revision: pool.revision + 1 };
-  const answer = { data: receipt, response: new Response(null, { status: 200 }) };
-  const requests = [vi.spyOn(writes, 'POST').mockResolvedValue(answer), vi.spyOn(writes, 'PUT').mockResolvedValue(answer),
-    vi.spyOn(writes, 'PATCH').mockResolvedValue(answer), vi.spyOn(writes, 'DELETE').mockResolvedValue(answer)];
-  try {
-    await expect(actual.createPool({ home_id: 'home', name: 'Build pool', description: '', access: 'only_me',
-      definition: { kind: 'host', enabled: false, policy: null, lend_members: false, config: {}, members: [] } }, 'create-key')).resolves.toEqual(receipt);
-    await expect(actual.duplicatePool(pool.id, { expected_revision: pool.revision, home_id: 'home', name: 'Copy', access: 'only_me' }, 'copy-key')).resolves.toEqual(receipt);
-    await expect(actual.updatePool(pool.id, { expected_revision: pool.revision, name: pool.name, description: '', enabled: true, policy: null, lend_members: false, config: null })).resolves.toEqual(receipt);
-    await expect(actual.putPoolMemberMetadata(pool.id, 'row', { expected_revision: pool.revision, enabled: true, priority: null, weight: null, position: 0 })).resolves.toEqual(receipt);
-    await expect(actual.removePoolMember(pool.id, 'row', pool.revision)).resolves.toEqual(receipt);
-    await expect(actual.recoverPool(pool.id, pool.revision, 'recover-key')).resolves.toEqual(receipt);
-    await expect(actual.putPoolLending('entry', { scope: { kind: 'member', object: { kind: 'host', id: 'host' } }, expected_revision: null,
-      matcher: { kind: 'pool', pool_id: pool.id }, options: {}, show_names: false, enabled: true, expires_at: null })).resolves.toEqual(receipt);
-  } finally {
-    for (const request of requests) request.mockRestore();
-  }
-});
-
-it('names each member by the provider it takes from, with Remove in view and every act in its menu', async () => {
-  calls.page.mockReturnValue({ items: [
-    { id: 'all', position: 0, enabled: true, priority: null, weight: null, rule: { type: 'provider_models', provider_id: 'peer', group: null }, label: 'Peer example', reason: null },
-    { id: 'fast', position: 1, enabled: false, priority: 2, weight: '3', rule: { type: 'provider_models', provider_id: 'peer', group: 'fast' }, label: 'Peer example', reason: null },
-    { id: 'one', position: 2, enabled: true, priority: null, weight: null, label: 'Peer example', reason: null,
-      rule: { type: 'single', resource: { kind: 'model', backend: { route: 'generation.model', offering: { provider: 'peer', offering: 'fake-small' }, config: {} } } } },
-  ], next: null });
-  show(<PoolMembers pool={{ ...pool, kind: 'model' }} />);
-  const table = await screen.findByRole('table', { name: i18n.t('pools.members') });
-  const rows = within(table).getAllByRole('row').slice(1);
-  expect(rows).toHaveLength(3);
-  expect(rows[0]).toHaveTextContent('Peer example');
-  expect(rows[0]).toHaveTextContent(i18n.t('pools.allModels'));
-  expect(rows[1]).toHaveTextContent(i18n.t('pools.groupModels', { name: 'fast' }));
-  expect(rows[2]).toHaveTextContent('fake-small');
-  expect(rows[2]).toHaveTextContent('Peer example');
-  expect(within(table).queryByText(i18n.t('pools.rules.provider_models'))).not.toBeInTheDocument();
-  // Remove stays in view as each row's icon act; Edit and Remove are the row's menu, not a pair of wide buttons.
-  for (const row of rows) expect(within(row).getByRole('button', { name: i18n.t('pools.removeMember') })).toBeVisible();
-  expect(screen.queryByRole('button', { name: i18n.t('pools.editAct') })).not.toBeInTheDocument();
-  await userEvent.click(within(rows[0]!).getByRole('button', { name: i18n.t('pools.removeMember') }));
-  await waitFor(() => expect(calls.put).toHaveBeenCalledWith('p', 'all', 2));
-  await userEvent.click(within(rows[1]!).getByRole('button', { name: i18n.t('operation.actions') }));
-  await userEvent.click(await screen.findByRole('menuitem', { name: i18n.t('pools.removeMember') }));
-  await waitFor(() => expect(calls.put).toHaveBeenCalledWith('p', 'fast', 2));
-  // No paging controls while every member is on the one page.
-  expect(screen.queryByRole('button', { name: i18n.t('documentFolders.next') })).not.toBeInTheDocument();
 });

@@ -57,7 +57,6 @@ pub mod host_ports;
 pub mod host_publish;
 pub mod https;
 pub mod installation;
-pub mod interface_probe;
 pub mod key_facts;
 pub mod leases;
 pub mod ledger;

@@ -161,8 +161,7 @@ async fn import_metadata_and_file_pages_keep_native_bodies_own_operations_and_li
     let first = page(files(&o, &reader.secret, import.id, &query).await);
     assert_eq!(first, native);
     assert_eq!(first.items, vec![import.files[0].clone()]);
-    // The cursor is the list's own opaque continuation; the next page is read with it.
-    assert!(first.next_cursor.is_some());
+    assert_eq!(first.next_cursor.as_deref(), Some("1"));
     let second = page(
         files(
             &o,
@@ -445,21 +444,4 @@ async fn import_file_publication_keeps_original_saved_names_and_live_key_after_a
             }
         );
     }
-}
-
-#[tokio::test]
-async fn import_source_name_search_finds_a_later_file_before_a_small_page() {
-    let (o, import) = scene().await;
-    let reply =
-        o.s.rig
-            .world
-            .app
-            .call(ImportFileList, &[&import.id])
-            .token(&o.s.ada.token)
-            .query(&json!({"q":"second-source","limit":1}))
-            .send_bytes()
-            .await;
-    let page = page(reply);
-    assert_eq!(page.items, vec!["second-source.md"]);
-    assert!(page.next_cursor.is_none());
 }

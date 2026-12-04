@@ -107,9 +107,6 @@ export function useTreeOrder(orgId: string | null, shown = true) {
     },
   });
 
-  // The tree is read in the order the server keeps for its reader. Until both of what that order is made of have arrived here
-  // there is nothing to compare, so the rows already read in that order are not asked for again; a later change is.
-  const known = state.data !== undefined && (settings.data !== undefined || settings.isError);
-  const revision=useMemo(()=>known?JSON.stringify([orgId===null?null:choiceOf(state.data,orgId),orgDefault]):undefined,[known,orgId,state.data,orgDefault]);
+  const revision=useMemo(()=>JSON.stringify([orgId===null?null:choiceOf(state.data,orgId),orgDefault]),[orgId,state.data,orgDefault]);
   return { choice, order, revision,orgDefault: orgDefault ?? {by:tree.ordering?.by??SHIPPED_ORDER.by}, choose, saveForEveryone };
 }

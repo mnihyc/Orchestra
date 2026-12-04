@@ -636,8 +636,6 @@ error_codes! {
     OfflinePeer = "offline_peer";
     /// It took longer than it may.
     Timeout = "timeout";
-    /// The repository transfer made no progress during its idle allowance.
-    CloneStalled = "clone_stalled";
     /// The machine itself failed.
     Internal = "internal";
 }
@@ -984,21 +982,12 @@ pub struct MachineProgramsRequest {
     pub request: MachineProgramsCommand,
     /// The recorded manager for ConfirmHarness; every other act carries none.
     pub confirmation: Option<orch_agent_programs::confirmation::Confirmation>,
-    /// The system's deadline for a program to print its interface, in seconds: CheckHarness carries it, every other
-    /// act none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub interface_timeout_secs: Option<u32>,
 }
 
 impl MachineProgramsRequest {
-    /// Confirmation attribution accompanies only an actual program confirmation, and a deadline exactly a check.
+    /// Confirmation attribution accompanies only an actual program confirmation.
     #[must_use]
     pub fn coherent(&self) -> bool {
-        if self.interface_timeout_secs.is_some()
-            != matches!(&self.request, MachineProgramsCommand::CheckHarness { .. })
-        {
-            return false;
-        }
         match &self.request {
             MachineProgramsCommand::ConfirmHarness { .. } => self
                 .confirmation

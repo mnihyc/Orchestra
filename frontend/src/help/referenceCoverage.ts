@@ -46,7 +46,7 @@ const unlabelledStates = new Set([
   'FetchStatus.ready', 'FetchStatus.fetching',
   'HumanCheckEdgeState.allows',
   'NativeCatalogState.ready', 'NativeCatalogState.not_ready', 'NativeCatalogState.unsupported', 'NativeCatalogState.failed',
-  'ShortcutTargetState.open', 'SourceState.ready', 'TerminalListState.open', 'TerminalListState.closed', 'TerminalState.opening',
+  'SourceState.ready', 'TerminalListState.open', 'TerminalListState.closed', 'TerminalState.opening',
 ]);
 
 /** No count, vendor list or sample fixture can make a newly declared member disappear from coverage. */

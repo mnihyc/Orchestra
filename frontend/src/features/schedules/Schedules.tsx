@@ -1,11 +1,10 @@
-import { useCollectionSearch } from '@/lib/collectionSearch';
-import { CollectionSearch } from '@/ui/CollectionSearch';
-import { Pagination } from '@/ui/Pagination';
-import { useScheduleListing } from './Listing';
 /** One schedule presentation and cancellation act for the timeline and the thread's list. */
+import { useQuery } from '@tanstack/react-query';
 import { CalendarClock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { InputSchedule } from '@/api/inputSchedules';
+import { useStore } from 'zustand';
+import { client } from '@/api/client';
+import { topicSchedulesQuery, type InputSchedule } from '@/api/inputSchedules';
 import { ThreadPanel } from '@/features/inspector/ThreadPanel';
 import { SettingsEditor } from '@/features/settings/Editor';
 import { useViewShown } from '@/features/workbench/viewOpening';
@@ -23,7 +22,7 @@ import { Table } from '@/ui/Table';
 import { UserChip } from '@/ui/UserChip';
 import { HumanScheduleActions, ScheduleHistory } from './HumanSchedules';
 import { ScheduleModes } from './Editor';
-import { isAgentSchedule } from './facts';
+import { belongsToThread, isAgentSchedule } from './facts';
 import { ScheduleRunOutcome } from './RunOutcome';
 import { ScheduleTime, useScheduleControl } from './ScheduleControls';
 
@@ -38,22 +37,26 @@ function ScheduleOutcome({ row }: { row: InputSchedule }) {
   </div>;
 }
 
+function useSchedules(topic: string, enabled: boolean) {
+  // Retire an already cached projection on reader changes, as well as fencing in-flight responses.
+  useStore(client.session, (state) => JSON.stringify([state.userId, state.readerVersion]));
+  return useQuery({ ...topicSchedulesQuery(topic), enabled });
+}
 
 /** People's and agent-authored entries share their actual destination, state and ordinary cancellation route. */
-function ThreadScheduleRows({ thread, readOnly = false }: { thread: Thread; readOnly?: boolean }) {
+export function ThreadSchedules({ thread, readOnly = false }: { thread: Thread; readOnly?: boolean }) {
   const { t } = useTranslation();
   const format = useFormatContext();
-  const { query, pages, paged, rows, held, search } = useScheduleListing(thread.topic_id, thread.id, !readOnly);
+  const query = useSchedules(thread.topic_id, !readOnly);
   const control = useScheduleControl(thread, readOnly);
   if (readOnly) return <p role="status" className="p-3 text-sm text-text-muted">{t('composer.row.readOnly')}</p>;
+  const rows = (query.data ?? []).filter((row) => belongsToThread(row, thread.id));
   return <div className="flex min-w-0 flex-col gap-4 p-3">
     <section className="min-w-0">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-medium">{t('agentSchedules.title')}</h2>
         <Button size="sm" variant="ghost" pending={query.isRefetching} onClick={() => void query.refetch()}>{t('common.refresh')}</Button></div>
-      <CollectionSearch name={t('agentSchedules.title')} {...search} />
-      {query.isError && (!paged || !pages.isFetchNextPageError) ? <ErrorState compact error={query.error} onRetry={() => void query.refetch()} /> : query.data === undefined ? <SkeletonRows rows={4} />
-        : rows.length === 0 ? <EmptyState compact title={t('agentSchedules.empty')} /> : null}
-      {held.rows.length > 0 && <Table label={t('agentSchedules.title')} rows={held.rows} retainKeys={held.active} virtual rowClassName={(row) => held.visible.has(row.id) ? undefined : 'hidden'} className={rows.length === 0 ? 'hidden' : undefined} rowKey={(row) => row.id}
+      {query.isError ? <ErrorState compact error={query.error} onRetry={() => void query.refetch()} /> : query.data === undefined ? <SkeletonRows rows={4} />
+        : rows.length === 0 ? <EmptyState compact title={t('agentSchedules.empty')} /> : <Table label={t('agentSchedules.title')} rows={rows} rowKey={(row) => row.id}
           columns={[
             { id: 'name', header: t('agentSchedules.name'), grow: true, cell: (row, shown) => <div className="flex min-w-0 flex-col gap-1"><span className="truncate" title={row.name}>{row.name}</span>
               <div className="flex min-w-0 flex-wrap items-center gap-1 text-sm text-text-muted">{isAgentSchedule(row, thread.id) && <span>{t('agentSchedules.agentFor')}</span>}<UserChip user={row.author} /></div>
@@ -65,17 +68,11 @@ function ThreadScheduleRows({ thread, readOnly = false }: { thread: Thread; read
             </div> },
             { id: 'next', header: t('agentSchedules.next'), from: 'sm', cell: (row) => <ScheduleTime at={row.next_run_at} /> },
             { id: 'state', header: t('agentSchedules.state'), from: 'md', cell: (row) => <ScheduleOutcome row={row} /> },
-            { id: 'cancel', header: t('common.cancel'), hideHeader: true, align: 'end', cell: (row) => <HumanScheduleActions row={row} topic={thread.topic_id} thread={thread} controller={control(row.author.id).allowed} keep={held.keep} /> },
+            { id: 'cancel', header: t('common.cancel'), hideHeader: true, align: 'end', cell: (row) => <HumanScheduleActions row={row} topic={thread.topic_id} thread={thread} controller={control(row.author.id).allowed} /> },
           ]} />}
-      <Pagination hasMore={paged && pages.hasNextPage} loading={pages.isFetchingNextPage} error={paged && pages.isFetchNextPageError ? pages.error : null} onMore={() => void pages.fetchNextPage()} />
     </section>
     <SettingsEditor target={{ kind: 'node', id: thread.id }} scope="thread" place={{ kind: 'thread', name: thread.name, owner: thread.owner, access: thread.access }} only={AGENT_SCHEDULE_SETTINGS} compact />
   </div>;
-}
-
-export function ThreadSchedules(props: { thread: Thread; readOnly?: boolean }) {
-  const { scope } = useCollectionSearch('thread-schedules:' + props.thread.id);
-  return <ThreadScheduleRows key={scope} {...props} />;
 }
 
 function CurrentSchedules({ thread }: { thread: Thread }) {

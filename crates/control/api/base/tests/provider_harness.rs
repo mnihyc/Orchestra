@@ -800,103 +800,13 @@ fn the_harness_holds(s: &Scene, native: &'static [&'static str]) {
 }
 
 async fn sessions(s: &Scene, by: &Who) -> orch_api_core::testing::Reply<Vec<NativeSession>> {
-    let reply = s
-        .rig
+    s.rig
         .world
         .app
         .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
         .token(&by.token)
         .send()
-        .await;
-    orch_api_core::testing::Reply {
-        status: reply.status,
-        headers: reply.headers,
-        raw: reply.raw,
-        body: reply.body.map(|page| page.items),
-    }
-}
-
-#[tokio::test]
-async fn a_thousand_native_sessions_are_searched_and_paged_from_one_captured_discovery() {
-    use orch_api_contract::resources::NativeSessionListQuery;
-    let s = Scene::new().await;
-    declare_session_reader(&s).await;
-    s.rig.machine.handler.on(CommandKind::AgentDiscoverSessions, |_| Ok(CommandResult::AgentDiscoverSessions(AgentDiscoverSessionsResult {
-        sessions: serde_json::from_value(json!((0..1_001).map(|id| json!({"native_session_ref":format!("native-{id:04}"),"title":format!("Session {id:04}"),"cwd":"/work","updated_at":"2026-10-12T08:00:00.000Z"})).collect::<Vec<_>>())).unwrap(),
-    })));
-    let first = s
-        .rig
-        .world
-        .app
-        .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
-        .token(&s.ada.token)
-        .query(&NativeSessionListQuery {
-            limit: Some(37),
-            ..Default::default()
-        })
-        .send()
         .await
-        .ok();
-    assert_eq!(first.items.len(), 37);
-    let found = s
-        .rig
-        .world
-        .app
-        .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
-        .token(&s.ada.token)
-        .query(&NativeSessionListQuery {
-            source: Some(first.source),
-            q: Some("Session 1000".into()),
-            ..Default::default()
-        })
-        .send()
-        .await
-        .ok();
-    assert_eq!(found.items.len(), 1);
-    assert_eq!(found.items[0].title.as_deref(), Some("Session 1000"));
-    let foreign = s
-        .rig
-        .world
-        .app
-        .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
-        .token(&s.eve.token)
-        .query(&NativeSessionListQuery {
-            source: Some(first.source),
-            ..Default::default()
-        })
-        .send()
-        .await
-        .problem();
-    assert_eq!(foreign.code, ErrorCode::RequestInvalid);
-    let mut seen: std::collections::HashSet<_> = first
-        .items
-        .into_iter()
-        .map(|row| row.native_session_ref)
-        .collect();
-    let mut cursor = first.next_cursor;
-    while cursor.is_some() {
-        let page = s
-            .rig
-            .world
-            .app
-            .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
-            .token(&s.ada.token)
-            .query(&NativeSessionListQuery {
-                source: Some(first.source),
-                cursor,
-                limit: Some(137),
-                ..Default::default()
-            })
-            .send()
-            .await
-            .ok();
-        for row in page.items {
-            assert!(seen.insert(row.native_session_ref));
-        }
-        cursor = page.next_cursor;
-    }
-    assert_eq!(seen.len(), 1_001);
-    assert_eq!(s.rig.commands.issued_of("agent.discover_sessions"), 1);
 }
 
 #[tokio::test]
@@ -945,8 +855,7 @@ async fn a_subscription_offers_its_models_after_its_signed_in_harness_can_start_
         .token(&s.ada.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].model_name, MODEL);
     assert!(the_provider(&s).await.models.is_empty());

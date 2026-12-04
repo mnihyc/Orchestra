@@ -125,6 +125,36 @@ pub(super) async fn mount_audience(
     Ok(people)
 }
 
+pub(super) async fn notify_mount_change(
+    ctx: &Ctx,
+    conn: &mut Conn,
+    principal: &Principal,
+    mount: &orch_db::queries::resources::mounts::MountRow,
+    people: Vec<OperationRecipient>,
+) -> ApiResult<()> {
+    let operation = NotificationOperation {
+        actor: principal.user(),
+        id: orch_types::new_id(),
+        kind: if mount.enabled {
+            "mount_enable"
+        } else {
+            "mount_disable"
+        }
+        .into(),
+        name: mount.name.clone(),
+        notify: true,
+        path: format!("/resources/mounts/{}", mount.id),
+        subject: Some(("mount".into(), mount.id)),
+        recipients: people,
+    };
+    notifications::attach_operation(conn, &[], &operation, ctx.now)
+        .await
+        .map_err(ApiError::internal)?;
+    notifications::notify_operation(conn, &operation, "done", ctx.now)
+        .await
+        .map_err(ApiError::internal)
+}
+
 fn merge(people: &mut Vec<OperationRecipient>, extra: Vec<OperationRecipient>) {
     let mut all = people
         .drain(..)
@@ -339,39 +369,27 @@ pub(super) async fn attach_model(
     conn: &mut Conn,
     principal: &Principal,
     change: ModelChange<'_>,
-    target: &FactTarget,
+    people: Vec<OperationRecipient>,
 ) -> ApiResult<()> {
-    super::lifecycle_notifications::optional(conn, async |conn| {
-        let people = if change.notify {
-            let raw = orch_engine::resource_facts::target_dependents(
-                conn,
-                target,
-                orch_types::Time::new(ctx.now),
-            )
-            .await
-            .map_err(ApiError::internal)?;
-            model_audience(conn, principal, change.provider, &raw).await?
+    let operation = NotificationOperation {
+        actor: principal.user(),
+        id: change.job,
+        kind: if change.deleted {
+            "provider_model_delete"
         } else {
-            Vec::new()
-        };
-        let operation = NotificationOperation {
-            actor: principal.user(),
-            id: change.job,
-            kind: if change.deleted {
-                "provider_model_delete"
-            } else {
-                "provider_model_disable"
-            }
-            .into(),
-            name: change.name.into(),
-            notify: change.notify,
-            path: format!("/resources/providers/{}?tab=models", change.provider),
-            subject: Some(("provider".into(), change.provider)),
-            recipients: people,
-        };
-        super::lifecycle_notifications::deliver(ctx, conn, &[change.job], &operation, "running")
-            .await
-    })
-    .await?;
-    Ok(())
+            "provider_model_disable"
+        }
+        .into(),
+        name: change.name.into(),
+        notify: change.notify,
+        path: format!("/resources/providers/{}?tab=models", change.provider),
+        subject: Some(("provider".into(), change.provider)),
+        recipients: people,
+    };
+    notifications::attach_operation(conn, &[change.job], &operation, ctx.now)
+        .await
+        .map_err(ApiError::internal)?;
+    notifications::notify_operation(conn, &operation, "running", ctx.now)
+        .await
+        .map_err(ApiError::internal)
 }

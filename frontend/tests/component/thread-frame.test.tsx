@@ -36,12 +36,10 @@ vi.mock('@/features/composer/QueueTray', () => ({ QueueTray: ({ queued, sending 
 vi.mock('@/features/timeline/SubagentLane', () => ({ SubagentConversation: ({ itemId }: { itemId: string }) => <><p>{`The own conversation of ${itemId}`}</p><Markdown text="[Child app](http://localhost:43210)" /></> }));
 vi.mock('@/features/schedules/PendingAgentSchedules', () => ({ PendingAgentSchedules: () => null }));
 vi.mock('@/features/thread/ConnectionBanner', () => ({ ConnectionBanner: () => null }));
-// The two notices say who they are, so that the strip's order is seen; what each one draws is the case of its own file.
-vi.mock('@/features/thread/BlockedBanner', () => ({ BlockedBanner: ({ thread }: { thread: Thread }) => thread.blocked === null ? null : <p>{`Blocked: ${thread.blocked.reason}`}</p> }));
+vi.mock('@/features/thread/BlockedBanner', () => ({ BlockedBanner: () => null }));
 vi.mock('@/features/thread/LockBanner', () => ({ LockBanner: () => null }));
 vi.mock('@/features/thread/ContinuationNotice', () => ({ ContinuationNotice: () => null }));
-vi.mock('@/features/source/Preparation', () => ({ SourcePreparation: ({ thread }: { thread: Thread }) => thread.source === null || thread.source.state === 'ready' ? null
-  : thread.source.state === 'failed' ? <button type="button">Prepare again</button> : <p>{`Preparing the source, attempt ${thread.source.job?.id ?? 'none'}`}</p> }));
+vi.mock('@/features/source/Preparation', () => ({ SourcePreparation: () => null }));
 vi.mock('@/features/source/Review', () => ({ ReviewTray: () => null }));
 vi.mock('@/features/gateways/ThreadGatewayStatus', () => ({ ThreadGatewayStatus: () => null }));
 vi.mock('@/features/timeline/FindInConversation', () => ({ FindInConversation: () => null }));
@@ -109,29 +107,6 @@ it('opens an idle conversation without preparing absent notices and follows a ne
   act(() => threadWriter.apply(native.id, { thread: { ...idle, seq: blocked.seq + 2 } }, read));
   expect(notice('lock')).toBeNull();
   expect(screen.getByText('The conversation')).toBeVisible();
-});
-
-it.each(['unsupported', 'clone_stalled', 'internal'])('puts a failed source with its Prepare again in front, and its next attempt in its place once accepted (%s)', (reason) => {
-  const source: NonNullable<Thread['source']> = { kind: 'repository', directory: 'checkout', repository_url: 'https://origin.example/team/repo.git',
-    branch: null, head: null, state: 'failed', reason, job: { id: 'first-attempt', kind: 'workspace_prepare', state: 'failed', percent: 5, phase: 'apply' } };
-  const failed: Thread = { ...native, seq: native.seq + 1, state: 'blocked', lock: null, goal: null, source,
-    blocked: { reason: 'source_failed', detail: null, sandbox: null } };
-  const read = threadWriter.reset(native.id, { thread: failed, projection: projection() }, false, captureThreadRead(native.id));
-  if (read === null) throw new Error('The blocked conversation needs an admitted live opening');
-  const view = draw(1440);
-  const strip = view.container.querySelector('[data-passive-strip]');
-  const notice = (id: string) => strip?.querySelector(`[data-passive="${id}"]`);
-  // The one notice in front is the source's, with its act: no second notice repeats the reason, and nothing waits behind "Show 1 more".
-  expect(notice('blocked')).toContainElement(screen.getByRole('button', { name: 'Prepare again' }));
-  expect(notice('source')).toBeNull();
-  expect(screen.queryByText('Blocked: source_failed')).toBeNull();
-  expect(screen.queryByRole('button', { name: /^Show \d+ more$/ })).toBeNull();
-  // Prepare again was accepted: the thread is no longer blocked and the new attempt stands where the failure stood.
-  act(() => threadWriter.apply(native.id, { thread: { ...failed, seq: failed.seq + 1, state: 'starting', blocked: null,
-    source: { ...source, state: 'preparing', reason: null, job: { id: 'second-attempt', kind: 'workspace_prepare', state: 'running', percent: 0, phase: 'apply' } } } }, read));
-  expect(notice('blocked')).toBeNull();
-  expect(notice('source')).toHaveTextContent('Preparing the source, attempt second-attempt');
-  expect(screen.queryByRole('button', { name: 'Prepare again' })).toBeNull();
 });
 
 it('draws the lines that tell of the thread at the top of the part that scrolls, not in the head', () => {

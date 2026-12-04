@@ -196,7 +196,6 @@ pub(super) async fn exact_builds(
     let shipped =
         json!(crate::harness_checks::shipped::manifest(&payload_dir(&ctx.app.config)).await);
     let selection = BuildSelection {
-        patterns: &[],
         kind,
         shipped: &shipped,
         trust_mirror: crate::harness_channels::trusts_mirror(conn).await?,
@@ -621,7 +620,6 @@ async fn get(ctx: Ctx, (): (), (): ()) -> ApiResult<ProgramDetail> {
     let expected = expected(&programs, kind);
     let shipped_json = json!(shipped);
     let selection = BuildSelection {
-        patterns: &[],
         kind,
         shipped: &shipped_json,
         trust_mirror: trust,
@@ -719,21 +717,12 @@ async fn builds(
 ) -> ApiResult<Page<HarnessBuild>> {
     admin_of(&ctx)?;
     let kind = ctx.param("kind")?;
-    let scope = json!({"list":"builds","kind":kind,"os":query.os,"arch":query.arch,"status":query.status,"q":query.q.as_deref().unwrap_or("").trim()});
+    let scope =
+        json!({"list":"builds","kind":kind,"os":query.os,"arch":query.arch,"status":query.status});
     let mut conn = ctx.app.db.acquire().await?;
     let now = rows::snapshot(&mut conn).await?;
     let mut cursor = decode(query.cursor.as_deref(), scope, now)?;
-    let size = usize::try_from(
-        query
-            .limit
-            .unwrap_or(orch_api_contract::common::DEFAULT_LIMIT),
-    )
-    .map_err(ApiError::internal)?;
-    if size == 0 {
-        return Err(ApiError::invalid("limit", "must be greater than zero"));
-    }
-    let patterns =
-        orch_db::queries::search::Query::parse(query.q.as_deref().unwrap_or("")).like_patterns();
+    let size = page_size(query.limit);
     let row = rows::page(&mut conn, &builtin_manifests(), "", "", now, 1, Some(kind))
         .await?
         .pop()
@@ -748,7 +737,6 @@ async fn builds(
     let arch = query.arch.and_then(|v| word(json!(v)));
     let status = query.status.and_then(|v| word(json!(v)));
     let selection = BuildSelection {
-        patterns: &patterns,
         kind,
         shipped: &shipped,
         trust_mirror: crate::harness_channels::trusts_mirror(&mut conn).await?,

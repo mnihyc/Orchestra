@@ -394,8 +394,7 @@ pub fn resource_table(kind: &str) -> Option<&'static str> {
     })
 }
 
-/// Current identity facts: with the rows locked until the transaction ends ([`lock_identity`],
-/// [`lock_identity_for_write`]), or as one statement's snapshot holds them ([`read_identity`]).
+/// Current identity facts, with the rows locked until the transaction ends.
 #[derive(Debug, sqlx::FromRow)]
 pub struct Identity {
     /// The exact session's mode; always false for an API token.
@@ -433,29 +432,15 @@ pub async fn opening_session(
     .await?)
 }
 
-/// Locks the user and credential for a read that must wait for a change of that credential being
-/// made (a request's read, a socket's sign-in), returning no revoked credential; the caller checks
-/// expiration with its clock. Watches no epoch. A row lock gives the transaction an id and writes to
-/// the log, so its commit waits for the database's disk.
+/// Locks the user and credential for a read (a frame's projection), returning no revoked
+/// credential; the caller checks expiration with its clock. Watches no epoch: a read commits nothing.
 pub async fn lock_identity(
     conn: &mut Conn,
     user: Id,
     credential: Credential<'_>,
     authority_change: bool,
 ) -> Result<Option<Identity>, DbError> {
-    identity_in(conn, user, credential, authority_change, None, true).await
-}
-
-/// The same identity as [`lock_identity`], read in this statement's snapshot without locking a row:
-/// for a socket's check before it sends a frame, which writes nothing and so commits without
-/// waiting for the database's disk. A change of the credential committed after the snapshot is seen
-/// by the next check; the commit that makes it also announces it to the sockets.
-pub async fn read_identity(
-    conn: &mut Conn,
-    user: Id,
-    credential: Credential<'_>,
-) -> Result<Option<Identity>, DbError> {
-    identity_in(conn, user, credential, false, None, false).await
+    identity_in(conn, user, credential, authority_change, None).await
 }
 
 /// Locks the user and credential of a write in one statement that also reads the authorization
@@ -468,7 +453,7 @@ pub async fn lock_identity_for_write(
     authority_change: bool,
     place: Place,
 ) -> Result<Option<Identity>, DbError> {
-    identity_in(conn, user, credential, authority_change, Some(place), true).await
+    identity_in(conn, user, credential, authority_change, Some(place)).await
 }
 
 async fn identity_in(
@@ -477,7 +462,6 @@ async fn identity_in(
     credential: Credential<'_>,
     authority_change: bool,
     place: Option<Place>,
-    locked: bool,
 ) -> Result<Option<Identity>, DbError> {
     // PostgreSQL's row-lock conflict-table lines:
     // SHARE conflicts with NO KEY UPDATE and UPDATE; SHARE and KEY SHARE coexist.
@@ -526,7 +510,7 @@ async fn identity_in(
     } else {
         "KEY SHARE"
     };
-    let (identity, locks, id, hash) = match credential {
+    let (identity, id, hash) = match credential {
         Credential::Session { id, hash } => (
             "SELECT u.*, s.as_admin, NULL::text[] AS scopes, NULL::jsonb AS operation_scope, NULL::uuid AS node_id,
                     LEAST(a.expires_at, s.expires_at) AS expires_at
@@ -534,8 +518,8 @@ async fn identity_in(
                JOIN sessions s ON s.user_id = u.id
                JOIN access_tokens a ON a.session_id = s.id
               WHERE u.id = $1 AND s.id = $2 AND a.token_hash = $3
-                AND s.revoked_at IS NULL",
-            "FOR {user_lock} OF u FOR KEY SHARE OF s FOR SHARE OF a",
+                AND s.revoked_at IS NULL
+              FOR {user_lock} OF u FOR KEY SHARE OF s FOR SHARE OF a",
             id,
             hash,
         ),
@@ -544,8 +528,8 @@ async fn identity_in(
                FROM marked CROSS JOIN users u
                JOIN api_tokens t ON t.user_id = u.id
               WHERE u.id = $1 AND t.id = $2 AND t.token_hash = $3
-                AND t.revoked_at IS NULL",
-            "FOR {user_lock} OF u FOR SHARE OF t",
+                AND t.revoked_at IS NULL
+              FOR {user_lock} OF u FOR SHARE OF t",
             id,
             hash,
         ),
@@ -559,19 +543,14 @@ async fn identity_in(
             _ => "read",
         }
     };
-    let locks = if locked {
-        locks.replace("{user_lock}", user_lock)
-    } else {
-        String::new()
-    };
+    let identity = identity.replace("{user_lock}", user_lock);
     // Only the fixed statements above are composed, never request text.
     let query = sqlx::AssertSqlSafe(format!(
         "WITH watched AS MATERIALIZED ({watched}), marked AS MATERIALIZED (
              SELECT set_config('orch.guard_epoch',
                  CASE WHEN current_setting('orch.guard_epoch', true) IN ('write','birth','personal')
                       THEN current_setting('orch.guard_epoch', true) ELSE '{mode}' END, true) FROM watched
-         ) {identity}
-              {locks}"
+         ) {identity}"
     ));
     let place = place.unwrap_or_default();
     let identity: Option<Identity> = sqlx::query_as(query)

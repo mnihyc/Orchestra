@@ -272,7 +272,6 @@ pub fn descriptor(version: &str) -> AgentDescriptor {
             SandboxMode::Workspace,
             SandboxMode::Open,
         ],
-        sandbox_reason: None,
         // A side conversation's reading boundary is offered only once its conformance cases have proved it
         // on the pinned build and loaded configuration; the app server accepting a read-only selection
         // proves no boundary. Until then an aside is refused with why, never opened with writable tools.

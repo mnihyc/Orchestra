@@ -17,7 +17,6 @@ import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 
 import { api, done, ok, repeatable } from '@/api/client';
 import { cachedRow } from '@/api/cache';
-import { collectionQuery, readAllPages } from '@/api/collection';
 import { queryClient, type ReadOptions } from '@/api/query';
 import { type ResourceRows, resourceRows } from '@/api/listed';
 import type {
@@ -48,8 +47,6 @@ import type {
   ProviderFactsOverridesSetBody,
   ProviderListScope,
   ProviderModel,
-  ProviderModelPage,
-  ModelSuggestionPage,
   ProviderModelUpdateBody,
   ProviderSetup,
   ProviderSourcesSetBody,
@@ -68,19 +65,6 @@ import type {
 } from '@/generated/api-types';
 
 /** How many rows a page of a list that pages asks for: what a screen shows before "Show more". */
-type MachineChild = 'agents' | 'providers' | 'environments';
-export const machineChildrenQuery = <Kind extends MachineChild>(id: string, collection: Kind, q: string, version = '') => collectionQuery<{ items: Machine[Kind][number][]; next_cursor: string | null }>(['machine-children', id, collection, version], q,
-  async (query, signal) => {
-    const reply = await ok(api.GET('/machines/{id}', { params: { path: { id }, query: { ...query, collection } }, signal }));
-    return { items: reply[collection], next_cursor: reply.next_cursor ?? null };
-  });
-type HostChild = 'kept_data' | 'kept_layers';
-export const hostChildrenQuery = <Kind extends HostChild>(id: string, collection: Kind, q: string, version = '') => collectionQuery<{ items: NonNullable<Host[Kind]>[number][]; next_cursor: string | null }>(['host-children', id, collection, version], q,
-  async (query, signal) => {
-    const reply = await ok(api.GET('/hosts/{id}', { params: { path: { id }, query: { ...query, collection } }, signal }));
-    return { items: reply[collection] ?? [], next_cursor: reply.next_cursor ?? null };
-  });
-
 export const RESOURCE_PAGE_SIZE = 50;
 
 // ---------------------------------------------------------------- keys
@@ -251,9 +235,7 @@ export const providerModelsQuery = (id: string) =>
 
 /** Read declared models without lending another reader's historical cache to a proposal. */
 export function readProviderModels(id:string,signal:AbortSignal):Promise<ProviderModel[]> {
-  return readAllPages((cursor) => ok(api.GET('/providers/{id}/models', {
-    params: { path: { id }, query: { limit: RESOURCE_PAGE_SIZE, ...(cursor === null ? {} : { cursor }) } }, signal,
-  })), signal);
+  return ok(api.GET('/providers/{id}/models',{params:{path:{id}},signal}));
 }
 /** Resolve only the named catalogue entry through the same policy that creates it. */
 export const providerModelDefaultsQuery = (id: string, modelName: string) => queryOptions({
@@ -276,14 +258,14 @@ export const providerFactsModelsQuery = (id: string, at: string | null) =>
   });
 
 /** The threads bound to a provider that the caller may view, a page at a time. */
-export const providerThreadsQuery = (id: string, q = '') =>
+export const providerThreadsQuery = (id: string) =>
   infiniteQueryOptions({
-    queryKey: [...providerThreadsKey(id), q],
+    queryKey: providerThreadsKey(id),
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }): Promise<ProviderThreadListReply> =>
       ok(
         api.GET('/providers/{id}/threads', {
-          params: { path: { id }, query: { limit: RESOURCE_PAGE_SIZE, ...(q === '' ? {} : { q }), ...(pageParam === null ? {} : { cursor: pageParam }) } },
+          params: { path: { id }, query: { limit: RESOURCE_PAGE_SIZE, ...(pageParam === null ? {} : { cursor: pageParam }) } },
           signal,
         }),
       ),
@@ -343,25 +325,6 @@ export function restartHarness(providerId: string, agentId: string): Promise<Pro
     api.POST('/providers/{id}/harnesses/{agent_id}/restart', { params: { path: { id: providerId, agent_id: agentId } } }),
   );
 }
-
-/** Model rows page independently of the provider's complete setup metadata. */
-export const providerModelsPageQuery = (id: string, q: string) => infiniteQueryOptions({
-  queryKey: ['provider-model-pages', id, q] as const,
-  initialPageParam: null as string | null,
-  queryFn: ({ pageParam, signal }): Promise<ProviderModelPage> => ok(api.GET('/providers/{id}/models', {
-    params: { path: { id }, query: { limit: RESOURCE_PAGE_SIZE, ...(q === '' ? {} : { q }), ...(pageParam === null ? {} : { cursor: pageParam }) } }, signal,
-  })),
-  getNextPageParam: (page) => page.next_cursor,
-});
-
-export const providerSuggestionsPageQuery = (id: string, q: string, observedAt: string | null) => infiniteQueryOptions({
-  queryKey: ['provider-suggestion-pages', id, q, observedAt] as const,
-  initialPageParam: null as string | null,
-  queryFn: ({ pageParam, signal }): Promise<ModelSuggestionPage> => ok(api.GET('/providers/{id}/models/suggestions', {
-    params: { path: { id }, query: { unlisted: true, limit: RESOURCE_PAGE_SIZE, ...(q === '' ? {} : { q }), ...(pageParam === null ? {} : { cursor: pageParam }) } }, signal,
-  })),
-  getNextPageParam: (page) => page.next_cursor,
-});
 
 export interface NewModel {
   model_name: string;
@@ -485,10 +448,11 @@ export function updateHost(id: string, body: HostUpdateBody): Promise<Host> {
 }
 
 /** Everything that runs on a host, whoever's it is, for those who manage the host. */
-export const hostRuntimesQuery = (id: string) => queryOptions({ queryKey: hostRuntimesKey(id),
-  queryFn: ({ signal }): Promise<Runtime[]> => readAllPages((cursor) => ok(api.GET('/hosts/{id}/runtimes', { params: { path: { id }, query: cursor === null ? {} : { cursor } }, signal })), signal) });
-export const hostRuntimesPageQuery = (id: string, q: string) => collectionQuery(hostRuntimesKey(id), q,
-  (query, signal) => ok(api.GET('/hosts/{id}/runtimes', { params: { path: { id }, query }, signal })));
+export const hostRuntimesQuery = (id: string) =>
+  queryOptions({
+    queryKey: hostRuntimesKey(id),
+    queryFn: ({ signal }): Promise<Runtime[]> => ok(api.GET('/hosts/{id}/runtimes', { params: { path: { id } }, signal })),
+  });
 
 /** Stops a unit on a host, interrupting the turns that run in it only when asked to; by force it is settled although its host does not confirm. */
 export function stopHostRuntime(hostId: string, runtimeId: string, interrupt: boolean, force = false): Promise<HostRuntimeStopResponse> {

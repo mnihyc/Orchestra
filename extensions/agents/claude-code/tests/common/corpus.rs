@@ -438,7 +438,6 @@ impl Actor {
                 home.path().to_str().unwrap().into(),
             )]),
             as_root: false,
-            sandbox: Default::default(),
         };
         let (sink, events) = EventSink::channel();
         let (handle, settler) = conversation::start_with_settler(

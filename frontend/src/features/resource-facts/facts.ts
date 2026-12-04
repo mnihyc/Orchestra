@@ -9,7 +9,6 @@ import { privateProvider } from '@/features/resources/providers/plan';
 import { choiceObservation, speedText } from '@/features/usage/performance';
 import { reportedHarnessName } from '@/features/resources/agents/descriptor';
 import { programNameIn } from '@/features/resources/programNames';
-import { placementStorage } from '@/features/resources/hosts/words';
 import type { Agent, CapStatus, Environment, Host, HostRef, MachineRef, McpServer, McpState, ModelParameters, Mount, PlaceHost, Provider, ProviderRuntimeRow, ProviderChoiceUsage, ResourceSample, Pool, Skill, Template } from '@/generated/api-types';
 import { formatBytes, formatNumber } from '@/lib/format';
 import { formatSpan, formatTimeOfDay, type TimeContext } from '@/lib/time';
@@ -139,10 +138,9 @@ export function hostHint(subject: Extract<ResourceSubject, { kind: 'host' }>, co
   const memoryWords = memoryTotal === null || capacity === undefined ? null : memory === undefined || memory === null
     ? t('resourceFacts.memoryTotal', { total: memoryTotal })
     : t('resourceFacts.memoryFree', { free: formatBytes(Math.max(0, capacity.memory_mb - memory) * MEMORY_BYTES_PER_MB, locale), total: memoryTotal });
-  // The disk is the storage the environment's volumes would go to, as the host page shows it: not the node's own data volume.
-  const storage = place === undefined ? undefined : placementStorage(place.storages);
-  const diskWords = storage === undefined || storage.capacity_gb <= 0 ? null
-    : t('resourceFacts.diskFree', { free: formatNumber(Math.max(0, storage.free_gb), locale), total: formatNumber(storage.capacity_gb, locale) });
+  const disk = place?.used.disk_gb;
+  const diskWords = capacity === undefined || capacity.disk_gb <= 0 || disk === undefined || disk === null ? null
+    : t('resourceFacts.diskFree', { free: formatNumber(Math.max(0, capacity.disk_gb - disk), locale), total: formatNumber(capacity.disk_gb, locale) });
   return hint([
     count === undefined ? null : t('resourceFacts.running', { count, value: formatNumber(count, locale) }),
     memoryWords,

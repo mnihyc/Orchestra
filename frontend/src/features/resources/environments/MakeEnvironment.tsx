@@ -18,7 +18,7 @@ import { borrowsData, DataSourcesEditor, madeDataSources } from '@/features/reso
 import { NewAccess } from '@/features/resources/NewAccess';
 import { HomePicker } from '@/features/resources/HomePicker';
 import { Hint } from '@/features/help/Hint';
-import type { NodeKind, Environment, NewEnvironmentAccess, NewResourceAccess } from '@/generated/api-types';
+import type { Environment, NewEnvironmentAccess, NewResourceAccess } from '@/generated/api-types';
 import { useActKey, useForm } from '@/lib/forms';
 import { Button } from '@/ui/Button';
 import { Dialog } from '@/ui/Dialog';
@@ -29,7 +29,6 @@ import { hostChoice, hostUnavailable, templateChoice, templateUnavailable } from
 import { RuntimeChoice, defaultRuntime, runtimeOffer } from '@/features/resources/isolation/RuntimeChoice';
 import { classNamed, useIsolationWords } from '@/features/resources/isolation/runtimes';
 import { SkeletonRows } from '@/ui/Skeleton';
-import { planHostBlockers } from '@/ui/PlanHostBlockers';
 import { toast } from '@/ui/Toast';
 import { TemporaryChoice } from './Temporary';
 
@@ -39,7 +38,7 @@ const MOST_ROOM = '\u0000most-room';
 export interface MakeEnvironmentProps {
   onClose: () => void;
   /** The place the environment is made for, which gives it its settings; left out, it is made in the person's own place and its page is opened. */
-  home?: { id: string; name: string;kind?: NodeKind };
+  home?: { id: string; name: string };
   /** Presets from the template and host pages never silently fall back to another resource. */
   templateId?: string;
   hostId?: string;
@@ -84,8 +83,6 @@ export function MakeEnvironmentDialog({ onClose, home, templateId, hostId, forTh
   const poolId = form.values.host_id.startsWith(HOST_POOL_PREFIX) ? form.values.host_id.slice(HOST_POOL_PREFIX.length) : undefined;
   const selectedPool = useQuery({ ...poolQuery(poolId ?? ''), enabled: poolId !== undefined, retry:false });
   const pool = pools.rows.find((row) => row.id === poolId) ?? selectedPool.data;
-  // "Automatic" stays a choice the server decides; with no listed host this person may use for the template, the field says it will not work.
-  const noneOpen = hosts.isSuccess && open.length === 0 && poolId === undefined;
   const hostAvailable = form.values.host_id === MOST_ROOM || (poolId !== undefined ? pool?.enabled === true && pool.policy !== null : host !== null && open.some((entry) => entry.id === host.id));
 
   const make = useMutation({
@@ -115,12 +112,6 @@ export function MakeEnvironmentDialog({ onClose, home, templateId, hostId, forTh
     element?.focus();
   }, [make.error, placed]);
   const unplaced = make.error instanceof ApiError && make.error.faults().some((fault) => !Object.hasOwn(form.values, fault.path));
-  // The person may use no host: none is listed to them (a host is its owner's, the system's own host included), or the server
-  // names none that blocked it. Said in the dialog with the two ways on, not as blockers to look at that are not there; once
-  // refused, the refusal says it in the field's place.
-  const noneShared = hosts.isSuccess && individualHosts.length === 0 && poolId === undefined;
-  const noHostRefused = make.error instanceof ApiError && make.error.is('plan.blocked') && make.error.problem.reason === 'no_host' && planHostBlockers(make.error).length === 0;
-  const noneWords = t(noneShared ? 'environments.make.noHostShared' : 'environments.make.noHost');
 
   const waitingForHost = hosts.isPending && poolId === undefined && form.values.host_id !== MOST_ROOM;
 
@@ -143,7 +134,7 @@ export function MakeEnvironmentDialog({ onClose, home, templateId, hostId, forTh
     >
       <form ref={formElement} id="make-environment" className="flex flex-col gap-4 py-2" noValidate onSubmit={form.submit((values) => templateAvailable && hostAvailable && make.mutate(values.name))}>
         <Input label={t('environments.make.name')} {...form.field('name')} autoComplete="off" />
-        {make.error !== null && (!placed || unplaced) && <div ref={errorElement} tabIndex={-1}><ErrorAlert error={make.error} {...(noHostRefused ? { message: t('environments.make.noHostShared') } : {})} /></div>}
+        {make.error !== null && (!placed || unplaced) && <div ref={errorElement} tabIndex={-1}><ErrorAlert error={make.error} /></div>}
         {templates.isPending ? (
           <SkeletonRows read={templates} rows={3} />
         ) : templates.isError ? (
@@ -180,14 +171,15 @@ export function MakeEnvironmentDialog({ onClose, home, templateId, hostId, forTh
             <ResourcePickerLookup pickerKey="resources.environments.MakeEnvironment.environments.make.host"
               label={t('environments.make.host')}
               help={<Hint id="env-host" />}
+              hint={hosts.isSuccess && open.length === 0 && poolId === undefined ? t('environments.make.noHost') : undefined}
               initialActiveValue={form.values.host_id}
               displayValue={form.values.host_id === MOST_ROOM ? t('choiceCatalog.placement.automatic.name') : poolId !== undefined ? pool?.name ?? t('resourceGroups.selectionUnavailable') : host?.name ?? t(waitingForHost ? 'common.loading' : 'environments.make.hostUnavailable')}
               query={hostTyped} onQueryChange={setHostTyped} open={hostOpen} onOpenChange={(open) => { setHostOpen(open); if (!open) setHostTyped(''); }}
-              error={form.field('host_id').error ?? (noneOpen && form.values.host_id === MOST_ROOM ? noHostRefused ? undefined : noneWords : !hostAvailable && !waitingForHost ? t('environments.make.hostUnavailable') : undefined)}
+              error={form.field('host_id').error ?? (!hostAvailable && !waitingForHost ? t('environments.make.hostUnavailable') : undefined)}
               disabled={make.isPending}
               onSelect={(option) => { form.set('host_id', option.value); setHostOpen(false); setHostTyped(''); setDataSources(madeDataSources()); setRuntime(''); }}
               groups={[{ id:'hosts', label:'', options:[
-                { value: MOST_ROOM, ...choiceOption(t, 'placement.automatic'), text:t('choiceCatalog.placement.automatic.name'), description: noneOpen ? noneWords : t('environments.make.mostRoom') },
+                { value: MOST_ROOM, ...choiceOption(t, 'placement.automatic'), text:t('choiceCatalog.placement.automatic.name'), description: t('environments.make.mostRoom') },
                 ...individualHosts.map((entry) => ({ ...hostChoice(entry, t, 'environment', template?.driver), value:entry.id, label:entry.name, text:entry.name })),
               ] }, { id:'pools', label:t('screens.pools.title'), options:pools.options }]}
               footer={<>{hosts.isPending && <SkeletonRows read={hosts} rows={1} />}{pools.footer}</>}

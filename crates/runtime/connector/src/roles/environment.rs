@@ -27,7 +27,6 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::future::BoxFuture;
 use orch_api_contract::workspace::JobProgress as HostJobProgress;
 use orch_driver_contract::runtime::ToolRef;
 use orch_envhost::environment::{
@@ -994,42 +993,6 @@ impl EnvironmentRole {
         .map_err(display_error)
     }
 
-    /// A repository clone, with the bytes and objects it receives on its job's progress. On the heap too: Git's
-    /// progress reader is in this future, and inline in the table of commands it would grow the frame that every
-    /// other command is polled in.
-    fn git_prepare(
-        &self,
-        id: Id,
-        body: orch_link_contract::source::GitPrepare,
-    ) -> BoxFuture<'_, Result<orch_api_contract::source::SourceInfo, CommandError>> {
-        Box::pin(async move {
-            if let Some(result) = self.host.git_prepare_completed(&body)? {
-                return Ok(result);
-            }
-            let sealed = body
-                .credential
-                .clone()
-                .map(|credential| BTreeMap::from([("repository".to_owned(), credential)]))
-                .unwrap_or_default();
-            let opened = self.unseal(id, &sealed)?;
-            let (progress, publisher) = self.job_progress(
-                id,
-                body.environment_id,
-                body.work.as_ref().map(|work| work.job_id),
-                None,
-            );
-            let outcome = orch_envhost::snapshot::with_transfer_progress(
-                Arc::new(progress.clone()),
-                self.host
-                    .git_prepare(&body, opened.get("repository").map(String::as_str)),
-            )
-            .await;
-            drop(progress);
-            let _ = publisher.await;
-            Ok(outcome?)
-        })
-    }
-
     /// Progress that goes out on the environment's stream for a job, and the task that puts it there.
     fn job_progress(
         &self,
@@ -1183,24 +1146,11 @@ impl EnvironmentRole {
         }
     }
 
-    /// One command of the role, on the heap. The future of this table of commands is the largest of its arms, and the
-    /// role's wrappers (its cancellation, a relayed command's stop, the trait object) each hold their inner future by
-    /// value: inline, an unoptimised build carried several copies of it on the worker stack that polls every
-    /// environment command, and a directory's attach, the deepest of them, overflowed the connector's 2 MiB worker.
-    fn carry_out(
-        &self,
-        id: Id,
-        command: Command,
-        deadline: Option<orch_api_contract::workspace::JobWorkDeadline>,
-    ) -> BoxFuture<'_, Result<CommandResult, CommandError>> {
-        Box::pin(self.carry_out_inline(id, command, deadline))
-    }
-
     #[allow(
         clippy::too_many_lines,
         reason = "one arm for each command of the role is the clearest form of the table"
     )]
-    async fn carry_out_inline(
+    async fn carry_out(
         &self,
         id: Id,
         command: Command,
@@ -1754,7 +1704,20 @@ impl EnvironmentRole {
                 CommandResult::GitStatus(self.host.git_status(&body).await?)
             }
             Command::GitPrepare(body) => {
-                CommandResult::GitPrepare(self.git_prepare(id, body).await?)
+                let result = if let Some(result) = self.host.git_prepare_completed(&body)? {
+                    result
+                } else {
+                    let sealed = body
+                        .credential
+                        .clone()
+                        .map(|credential| BTreeMap::from([("repository".to_owned(), credential)]))
+                        .unwrap_or_default();
+                    let opened = self.unseal(id, &sealed)?;
+                    self.host
+                        .git_prepare(&body, opened.get("repository").map(String::as_str))
+                        .await?
+                };
+                CommandResult::GitPrepare(result)
             }
             Command::GitCommit(body) => {
                 CommandResult::GitCommit(self.host.git_commit(&body).await?)

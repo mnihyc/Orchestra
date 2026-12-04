@@ -41,8 +41,7 @@ export function sameFailure(a: FailureIdentity, b: FailureIdentity): boolean {
 function automatic(view: ThreadView, turn: Turn): boolean {
   for (const item of view.items.values()) {
     if (item.kind === 'user_message' && item.payload.input_id === turn.input_id && item.payload.automatic !== null && item.payload.automatic !== undefined) return true;
-    // A person's own Continue begins a turn of theirs, not another attempt of the rule's.
-    if (item.kind === 'marker' && item.payload.marker === 'call_recovery' && item.payload.data.automatic && item.payload.data.input_id === turn.input_id) return true;
+    if (item.kind === 'marker' && item.payload.marker === 'call_recovery' && item.payload.data.input_id === turn.input_id) return true;
   }
   return false;
 }
@@ -66,34 +65,11 @@ export function failureGroup(view: ThreadView, turn: Turn): { owner: string; att
   return { owner: turns[last]?.id ?? turn.id, attempts: Math.max(1, attempts) };
 }
 
-/**
- * What an agent program reported of its own failure, in a turn that failed because the program could not finish its work:
- * the same failure in the program's words, which the turn's one failure line carries below its sentence. A notice the
- * program raised beside it (a server that did not start, a setting it changed) stays a failure of its own.
- */
-function programWords(turn: Turn | undefined, item: Item): boolean {
-  return item.kind === 'error' && turn?.state === 'failed' && item.turn_id === turn.id
-    && turn.error?.code === 'harness_error' && !isHarnessNotice(item.payload) && item.payload.code !== 'storage.data';
-}
-
-/** The program's own words for a failed turn, once each, in the order it said them. */
-export function turnFailureWords(view: ThreadView, turn: Turn): string[] {
-  const words: string[] = [];
-  for (const id of view.order) {
-    const item = view.items.get(id);
-    if (item?.kind !== 'error' || !programWords(turn, item)) continue;
-    const said = item.payload.message.trim();
-    if (said !== '' && said !== turn.error?.message.trim() && !words.includes(said)) words.push(said);
-  }
-  return words;
-}
-
 /** Native duplicates stay in the history store; their terminal footer or last identical row renders them. */
 export function hiddenFailureItem(view: ThreadView, item: Item): boolean {
   if (item.kind !== 'error' || item.turn_id === null) return false;
   const turn = view.turns.get(item.turn_id);
   if (turn?.state === 'failed' && turn.error !== null && sameFailure(turn.error, item.payload)) return true;
-  if (programWords(turn, item)) return true;
   for (let at = view.order.length - 1; at >= 0; at--) {
     const other = view.items.get(view.order[at] ?? '');
     if (other?.kind === 'error' && other.turn_id === item.turn_id && failureKey(other.payload) === failureKey(item.payload)) return other.id !== item.id;

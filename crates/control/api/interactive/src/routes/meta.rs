@@ -272,30 +272,6 @@ pub(crate) async fn on_connection(
                 .unwrap_or_default(),
             progress_delay_ms: setting(&snapshot, keys::INTERFACE_PROGRESS_DELAY_MS)?
                 .unwrap_or_default(),
-            catch_up_above_items_source: Some(orch_api_contract::settings::SettingSource {
-                scope: match snapshot
-                    .resolve(
-                        registry::get(keys::INTERFACE_CATCH_UP_ABOVE_ITEMS).ok_or_else(|| {
-                            ApiError::internal("catch-up default is not registered")
-                        })?,
-                    )
-                    .source
-                    .scope
-                {
-                    orch_settings_contract::provenance::SourceScope::Default => {
-                        orch_api_contract::settings::SettingScope::Default
-                    }
-                    orch_settings_contract::provenance::SourceScope::System => {
-                        orch_api_contract::settings::SettingScope::System
-                    }
-                    _ => {
-                        return Err(ApiError::internal(
-                            "catch-up default has a non-system source",
-                        ));
-                    }
-                },
-                node: None,
-            }),
             read_freshness_ms: setting(&snapshot, keys::INTERFACE_READ_FRESHNESS_MS)?
                 .unwrap_or_default(),
             connection_quality: setting(&snapshot, keys::INTERFACE_CONNECTION_QUALITY)?

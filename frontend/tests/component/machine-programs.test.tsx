@@ -144,7 +144,7 @@ it('lets a viewer find one registered program in a long list without another rea
   const entries=Array.from({length:12},(_,index)=>({...program('agent'),name:`entry-${index}`,descriptor:{harness:{name:`Program ${index}`}}}));
   read.mockResolvedValue({...snapshot(),can_manage:false,entries});
   const user=userEvent.setup();show(<MachineProgramsTab machine={machine}/>);
-  await user.type(await screen.findByRole('searchbox',{name:i18n.t('ui.collection.find',{name:i18n.t('machinePrograms.title')})}),'entry-11');
+  await user.type(await screen.findByRole('textbox',{name:i18n.t('programList.search')}),'entry-11');
   expect(screen.getByText('Program 11')).toBeVisible();
   expect(screen.queryByText('Program 0')).not.toBeInTheDocument();
   expect(write).not.toHaveBeenCalled();expect(read).toHaveBeenCalledTimes(1);

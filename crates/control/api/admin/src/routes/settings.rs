@@ -238,7 +238,6 @@ fn merge_of(merge: registry::Merge) -> api::SettingMerge {
         registry::Merge::All => api::SettingMerge::All,
         registry::Merge::Any => api::SettingMerge::Any,
         registry::Merge::Stricter => api::SettingMerge::Stricter,
-        registry::Merge::MapStricter => api::SettingMerge::MapStricter,
     }
 }
 
@@ -660,9 +659,6 @@ pub(crate) async fn write_failed(
         // These native failure operands contain existing content. Their sparse form keeps
         // the same failure without invoking the rich current-value/reference renderer.
         match &error {
-            WriteError::Ceiling { .. } => {
-                return invalid("value", "exceeds the inherited maximum");
-            }
             WriteError::Stale { .. } => {
                 return ApiError::new(
                     ErrorCode::ConflictStaleRevision,
@@ -706,17 +702,6 @@ pub(crate) async fn write_failed(
                 .collect(),
         )
         .into(),
-        WriteError::Ceiling { current } => {
-            let setting = match shown_read_only(conn, principal, *current).await {
-                Ok(setting) => setting,
-                Err(error) => return error,
-            };
-            let refusal = invalid("value", "exceeds the inherited maximum");
-            match setting.inherited {
-                Some(ceiling) => refusal.with("ceiling", ceiling),
-                None => refusal,
-            }
-        }
         WriteError::SideThread => thread_is_side(conn, node).await,
         WriteError::Locked { by } => locked(conn, by.node).await,
         WriteError::Lock(refusal) => ApiError::new(

@@ -323,39 +323,6 @@ fn attach_body(environment_id: orch_types::Id, root: &std::path::Path) -> EnvAtt
     }
 }
 
-/// The connector program polls every command on one of Tokio's workers with the default stack of 2 MiB (the tests'
-/// own threads have a larger one): a directory attaches there in an unoptimised build too, whatever the futures of the
-/// role's other commands, a repository clone among them, hold.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_directory_attaches_on_the_worker_stack_of_the_connector_program() {
-    const CONNECTOR_WORKER_STACK: usize = 2 * 1024 * 1024;
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .thread_stack_size(CONNECTOR_WORKER_STACK)
-        .enable_all()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let mut rig = EnvRig::new();
-        let workspace = rig.directory("worker-stack");
-        std::fs::write(workspace.join("kept.txt"), "kept").unwrap();
-        rig.start().await;
-        rig.succeed(&attach_body(rig.environment, &workspace)).await;
-        assert!(
-            rig.connector
-                .as_ref()
-                .unwrap()
-                .environment_role()
-                .unwrap()
-                .host()
-                .environment(rig.environment)
-                .is_ok(),
-            "the directory is attached"
-        );
-        rig.stop().await;
-    });
-}
-
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_path_outside_the_workspace_is_refused_whatever_the_command() {

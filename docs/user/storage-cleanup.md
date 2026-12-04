@@ -96,7 +96,7 @@ Choose **Copy data** from a mount's menu, one of its **Locations**, or its row i
 
 The plan counts the source and any destination data. Where data already exists, **Replace** keeps it separately before copying, and **Keep both** creates a new location and keeps the previous one. A borrowed or busy location cannot be replaced. Neither choice removes the source. Changed locations or data-making capabilities require a new review.
 
-**Copy data** accepts a durable job with the usual progress and outcome. Close it while it runs; reopen Copy data to see your latest copy. Cancellation waits for the native work to stop, then restores what it can and reports any data kept. The destination becomes the mount's current location only after copying succeeds.
+**Notify** is explicit and groups each recipient's notice once. **Copy data** accepts a durable job with the usual progress and outcome. Close it while it runs; reopen Copy data to see your latest copy. Cancellation waits for the native work to stop, then restores what it can and reports any data kept. The destination becomes the mount's current location only after copying succeeds.
 
 ## Delete a mount
 

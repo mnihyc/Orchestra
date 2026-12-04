@@ -74,8 +74,8 @@ pub struct Holds {
     pub permissions: HashSet<Permission>,
     pub system_admin: bool,
     /// For a thread that is in an environment: that environment, and whether
-    /// the caller manages it. Where a thread starts in it is its environment's
-    /// to decide, not the thread's.
+    /// the caller manages it. Where a thread starts and how far its commands
+    /// are confined are its environment's to decide, not the thread's.
     pub environment: Option<(Id, bool)>,
 }
 

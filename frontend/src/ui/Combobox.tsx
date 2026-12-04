@@ -272,16 +272,6 @@ function ComboboxField<Value extends string>({
     return () => { live = false; observer?.disconnect(); };
   }, [open, covered, contentVersion, hasFooter, hasControls, current, query, groups, revealCurrent]);
 
-  // Finishing or restarting a page can remove its focused footer action.
-  useLayoutEffect(()=>{
-    const popup=content.current;
-    if(!open||covered||!footerFocus.current||popup===null)return;
-    const foot=popup.querySelector('[data-combobox-footer]');
-    if(foot?.contains(popup.ownerDocument.activeElement))return;
-    restoringInput.current=true;input.current?.focus();restoringInput.current=false;
-    footerFocus.current=false;
-  },[open,covered,footer,contentVersion]);
-
   // The side and the height follow the room for the content the popup has now, not the content it opened with.
   const { place, attach: attachRoom } = useLayerRoom({ shown: open && !covered, anchor, watch: groups, gap: POPUP_GAP, rows: minRows });
   const attachPopup = useCallback((node: HTMLDivElement | null) => { attachContent(node); attachRoom(node); }, [attachContent, attachRoom]);
@@ -477,8 +467,7 @@ function ComboboxField<Value extends string>({
                 else footerFocus.current = false;
               }}
               className={cx(
-                // At least as wide as its field, as a quick pick is, so that a row of a wide field does not wrap over lines; never wider than the screen.
-                'relative z-(--layer-dropdown) [--floating-width:max(var(--menu-max-width),var(--radix-popper-anchor-width))] w-(--floating-width) min-w-[min(var(--radix-popper-anchor-width),calc(100dvw-var(--spacing-4)))] animate-rise-in p-1 text-base text-text',
+                'relative z-(--layer-dropdown) [--floating-width:var(--menu-max-width)] w-(--menu-max-width) min-w-[min(var(--radix-popper-anchor-width),var(--menu-max-width),calc(100dvw-var(--spacing-4)))] animate-rise-in p-1 text-base text-text',
                 floatingClasses,
                 hasFooter ? 'flex flex-col overflow-hidden' : 'overflow-y-auto',
                 cardClasses,
@@ -505,8 +494,7 @@ function ComboboxField<Value extends string>({
                       style={rowActions ? { gridTemplateRows: `repeat(${options.length * tracks}, auto)` } : undefined}>
                       <div {...(list ? { role: 'listbox', 'aria-label': typeof label !== 'string' ? group.label : offered.length === 1 || group.label === '' ? label : `${label} · ${group.label}`, 'aria-busy': loading || undefined } : {})}
                         className={rowActions ? cx('grid min-w-0 grid-cols-subgrid grid-rows-subgrid', stacked ? 'col-start-1' : 'col-span-2') : undefined}
-                        /* A definite column: auto-placed, the list would skip the accessories' cells and start after them. */
-                        style={rowActions ? { gridRow: `1 / span ${options.length * tracks}`, gridColumn: stacked ? '1' : '1 / span 2' } : undefined}>
+                        style={rowActions ? { gridRow: `1 / span ${options.length * tracks}` } : undefined}>
                         {options.map((option, position) => {
                           const mine = (starts[at] ?? 0) + position;
                           const off = loading || option.disabled === true || typeof option.disabled === 'string';

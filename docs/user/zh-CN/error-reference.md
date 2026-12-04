@@ -14,7 +14,6 @@ summary: Orch 显示的每个错误的含义，以及下一步该做什么。
 
 | 参考标识 | 含义 |
 | --- | --- |
-| `error:clone_stalled` | 仓库传输超过空闲时限仍无进展。会话显示远端名称并提供重试。 |
 | `error:turn_lost` | Orch 无法重新连接到已受理的轮次。结束时间为 Orch 确认失联的时间，程序最终结果未知。请先检查工作，再选择重试或继续。 |
 | `error:public_address.busy` | 另一个公共地址更改仍在准备，当前地址继续生效。 |
 | `error:public_address.unverified` | 无法验证此浏览器来源地址，当前地址继续生效。 |

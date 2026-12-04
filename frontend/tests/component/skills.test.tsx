@@ -8,7 +8,6 @@ import type * as Router from '@tanstack/react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/client';
 import type * as SkillsApi from '@/api/skills';
-import { AddSkill } from '@/features/resources/skills/SkillDialog';
 import { SkillScreen } from '@/features/resources/skills/Skill';
 import { SkillsSettingChoice, SkillsSummary } from '@/features/settings/SkillsChoice';
 import type { FactTarget, ResourceAccess, ResourceImpact, ResourceImpactQuery, Skill, SkillDraft, SkillVersion, SkillVersionInfo } from '@/generated/api-types';
@@ -88,41 +87,37 @@ it.each(['en', 'zh-CN'] as const)('shows the latest version, where it came from 
   expect(screen.getByRole('button', { name: i18n.t('resourceDetails.skill.reimport') })).toBeVisible();
 });
 
-it.each(['en','zh-CN'] as const)('can inspect the native next-turn count when switching a skill off (%s)',async(locale)=>{
+it.each(['en','zh-CN'] as const)('reviews the native next-turn count before switching a skill off (%s)',async(locale)=>{
   await setLocale(locale); calls.update.mockResolvedValue({...skill,enabled:false});
   draw(<SkillScreen id="skill"/>);
   await userEvent.click(await screen.findByRole('switch',{name:i18n.t('resourceDetails.on')}));
   expect(calls.update).not.toHaveBeenCalled();
   const dialog=await screen.findByRole('alertdialog');
-  expect(calls.impact).not.toHaveBeenCalled();
-  await userEvent.click(within(dialog).getByRole('button',{name:i18n.t('resourceImpact.showUses')}));
   expect(await within(dialog).findByText(locale==='en'?'Before the next turn · 3 threads':'下一轮开始前 · 3 个线程')).toBeVisible();
   await userEvent.click(within(dialog).getByRole('button',{name:i18n.t('resources.act.disable')}));
   await waitFor(()=>expect(calls.update).toHaveBeenCalledExactlyOnceWith(skill.id,{enabled:false,expected_revision:skill.revision}));
 });
 
-it.each(['en','zh-CN'] as const)('opens the dependency list only on request when publishing or importing (%s)',async(locale)=>{
+it.each(['en','zh-CN'] as const)('shows the native Latest-only reach before publishing a draft or importing a further version (%s)',async(locale)=>{
   await setLocale(locale);
   draw(<SkillScreen id="skill" tab="draft"/>);
   await screen.findByRole('textbox',{name:'SKILL.md'});
-  expect(calls.impact).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole('button',{name:i18n.t('resourceImpact.showUses')}));
   expect(await screen.findByText(locale==='en'?'Before the next turn · 3 threads':'下一轮开始前 · 3 个线程')).toBeVisible();
   expect(calls.publish).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole('button',{name:i18n.t('resourceDetails.skill.upload')}));
   const dialog=await screen.findByRole('dialog');
-  await userEvent.click(within(dialog).getByRole('button',{name:i18n.t('resourceImpact.showUses')}));
   expect(await within(dialog).findByText(locale==='en'?'Before the next turn · 3 threads':'下一轮开始前 · 3 个线程')).toBeVisible();
   expect(calls.impact).toHaveBeenCalledWith({object:{kind:'skill',id:'skill'},model_id:null},{skill_publication:true});
 });
 
-it('lets the actor publish while dependency details are unavailable',async()=>{
+it('keeps publishing unavailable after a failed count and retries that publication read',async()=>{
   calls.impact.mockRejectedValueOnce(new ApiError({type:'about:blank',code:'internal',title:'Failed',status:503,detail:'Publication impact unavailable',request_id:'impact'},null));
   draw(<SkillScreen id="skill" tab="draft"/>);
-  await userEvent.click(await screen.findByRole('button',{name:i18n.t('resourceImpact.showUses')}));
   await screen.findByRole('alert');
   const publish=screen.getByRole('button',{name:i18n.t('resourceDetails.skill.draft.publish')});
-  expect(publish).toBeEnabled();
+  expect(publish).toBeDisabled();
+  await userEvent.click(publish);
+  expect(calls.publish).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole('button',{name:i18n.t('common.tryAgain')}));
   await screen.findByText('Before the next turn · 3 threads');
   expect(publish).toBeEnabled();
@@ -145,7 +140,7 @@ it('updates from where the skill came from and says when nothing changed', async
   calls.reimport.mockResolvedValue({ version: second, made: false });
   const user = userEvent.setup();
   draw(<SkillScreen id="skill" />);
-  expect(calls.impact).not.toHaveBeenCalled();
+  await screen.findByText('Before the next turn · 3 threads');
   await user.click(await screen.findByRole('button', { name: i18n.t('resourceDetails.skill.reimport') }));
   expect(await screen.findByText(i18n.t('resourceDetails.skill.upToDate'))).toBeVisible();
   expect(calls.reimport).toHaveBeenCalledExactlyOnceWith('skill');
@@ -183,7 +178,7 @@ it('says why a draft is refused and what the refusal is about', async () => {
   const user = userEvent.setup();
   draw(<SkillScreen id="skill" tab="draft" />);
   await screen.findByRole('textbox', { name: 'SKILL.md' });
-  expect(calls.impact).not.toHaveBeenCalled();
+  await screen.findByText('Before the next turn · 3 threads');
   await user.click(screen.getByRole('button', { name: i18n.t('resourceDetails.skill.draft.publish') }));
   const alert = await screen.findByRole('alert');
   expect(within(alert).getByText('The front matter gives no description')).toBeVisible();
@@ -213,19 +208,4 @@ it.each(['en', 'zh-CN'] as const)('switches a skill on at its latest version, pi
 
   await user.click(screen.getByRole('button', { name: i18n.t('settings.skills.remove', { name: 'report-writer' }) }));
   expect(changes.at(-1)).toEqual({ other: 'latest' });
-});
-
-
-it('puts a skill name first and identifies the manifest source until a new name is authored', async () => {
-  show(<AddSkill onClose={vi.fn()} />);
-  const source = screen.getByRole('radiogroup', { name: i18n.t('resourceDetails.skill.form.from') });
-  let name = screen.getByRole('textbox', { name: i18n.t('resources.edit.name') });
-  expect(name).toHaveAttribute('readonly');
-  expect(name).toHaveAttribute('placeholder', i18n.t('resourceDetails.skill.form.sourceName'));
-  expect(name.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-  await userEvent.click(screen.getByRole('radio', { name: i18n.t('resourceDetails.skill.form.new') }));
-  name = screen.getByRole('textbox', { name: i18n.t('resources.edit.name') });
-  expect(name).not.toHaveAttribute('readonly');
-  await userEvent.type(name, 'report-writer');
-  expect(name).toHaveValue('report-writer');
 });

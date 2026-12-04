@@ -254,50 +254,26 @@ async fn readable_provider_fact(
             std::slice::from_ref(&fact),
         )
         .map_err(source_error)?
+        || !orch_authz::resources::check(
+            conn,
+            principal,
+            ObjectRef {
+                kind: ObjectKind::Provider,
+                id,
+            },
+            Permission::ProviderView,
+            orch_authz::Policy::default(),
+        )
+        .await
+        .map_err(source_error)?
+        .is_allowed()
     {
         return Ok(None);
     }
-    // A read's views name the same provider for their producers and routes: its View is decided once in the read.
-    let viewable = match orch_engine::summaries::once::provider_view(principal.caller(), id) {
-        Some(viewable) => viewable,
-        None => {
-            let viewable = orch_authz::resources::check(
-                conn,
-                principal,
-                ObjectRef {
-                    kind: ObjectKind::Provider,
-                    id,
-                },
-                Permission::ProviderView,
-                orch_authz::Policy::default(),
-            )
-            .await
-            .map_err(source_error)?
-            .is_allowed();
-            orch_engine::summaries::once::keep_provider_view(principal.caller(), id, viewable);
-            viewable
-        }
-    };
-    Ok(viewable.then_some(fact))
+    Ok(Some(fact))
 }
 
-/// A view asks of its place's model for its producer, its route and its proposal: one read judges each choice once.
 async fn read_view(
-    ctx: &Ctx,
-    conn: &mut Conn,
-    caller: &Caller,
-    target: SummaryTarget,
-    wanted: Option<SummaryChatRange>,
-    plan: &Prepared,
-    slots: [usize; 3],
-) -> ApiResult<View> {
-    orch_engine::summaries::once::deciding(read_view_judged(
-        ctx, conn, caller, target, wanted, plan, slots,
-    ))
-    .await
-}
-
-async fn read_view_judged(
     ctx: &Ctx,
     conn: &mut Conn,
     caller: &Caller,
@@ -334,9 +310,7 @@ async fn read_view_judged(
     let checked =
         cache_read::guard(conn, &principal, target, plan, wanted, cache, slots[1]).await?;
     let cache = checked.cache;
-    let paragraph_inputs = checked.inputs.clone();
     let mut inputs = checked.inputs;
-    let mut proposal_inputs = Vec::new();
     let inspecting = checked.inspecting;
     let fresh = if let Some(cache) = &cache {
         let cursor = if matches!(target, SummaryTarget::ChatTitle { .. }) {
@@ -496,7 +470,6 @@ async fn read_view_judged(
                             inputs.push(fact.clone());
                         }
                     }
-                    proposal_inputs.clone_from(&selected.material.inputs);
                     let mut model = SummaryProducerView {
                         kind: "model".into(),
                         title: display,
@@ -653,8 +626,6 @@ async fn read_view_judged(
     Ok(View {
         identity,
         inputs,
-        paragraph_inputs,
-        proposal_inputs,
         providers,
         snapshot,
         policy: policy.fingerprint,
@@ -759,148 +730,6 @@ fn same_sources(old: &View, fresh: &View) -> bool {
         );
     }
     held
-}
-
-/// The summary source an input's fact names, as the sources identify it.
-fn source_of(input: &KeyResolvedTarget) -> Option<SummaryTarget> {
-    let id = input.object.id?;
-    match input.object.kind {
-        KeyTargetKind::Object(ObjectKind::Thread) => Some(SummaryTarget::Thread { id }),
-        KeyTargetKind::Object(ObjectKind::Topic) => Some(SummaryTarget::Topic { id }),
-        KeyTargetKind::Object(ObjectKind::Document) => Some(SummaryTarget::Document { id }),
-        KeyTargetKind::Identity(KeyIdentityKind::Chat) => Some(SummaryTarget::Chat { id }),
-        _ => None,
-    }
-}
-
-/// [`same_sources`] asked of what the view names, without making the view again: its target is where it was (the
-/// same identity and root), bound by the operation and disclosed to the reader, and readable when the view was a
-/// reading; every input is where it was, bound and viewable, its stored paragraph's inputs readable when the view
-/// was a reading and its proposal's inputs readable as a model's input is; every provider it names is still one the
-/// reader may view. Its default model, route, proposal and freshness are not read again: what moved about the summary
-/// while it was read changes nothing about who may read what it was made from.
-pub(crate) async fn sources_held(
-    conn: &mut Conn,
-    caller: &Caller,
-    principal: &Principal,
-    plan: &Prepared,
-    view: &View,
-    slots: [usize; 3],
-) -> ApiResult<bool> {
-    let target = view.identity.target();
-    let Ok(identity) = sources::identify(conn, target).await else {
-        return Ok(false);
-    };
-    if identity.fact() != view.identity.fact()
-        || !plan
-            .permits_binding(
-                caller,
-                slots[0],
-                identity.fact().object.kind,
-                std::slice::from_ref(identity.fact()),
-            )
-            .map_err(source_error)?
-    {
-        return Ok(false);
-    }
-    if !sources::viewable(conn, principal, target)
-        .await
-        .map_err(source_error)?
-    {
-        return Ok(false);
-    }
-    let root = orch_db::queries::hierarchy::node(conn, identity.place())
-        .await?
-        .map(|node| node.org_id);
-    if root != Some(view.snapshot.root_org_id) {
-        return Ok(false);
-    }
-    let reading = !view.snapshot.inspecting;
-    if reading
-        && !sources::readable(conn, principal, target)
-            .await
-            .map_err(source_error)?
-    {
-        return Ok(false);
-    }
-    for input in &view.inputs {
-        let Some(source) = source_of(input) else {
-            return Ok(false);
-        };
-        let Ok(current) = sources::identify(conn, source).await else {
-            return Ok(false);
-        };
-        if current.fact() != input
-            || !plan
-                .permits_binding(
-                    principal.caller(),
-                    slots[1],
-                    input.object.kind,
-                    std::slice::from_ref(input),
-                )
-                .map_err(source_error)?
-            || !sources::viewable(conn, principal, source)
-                .await
-                .map_err(source_error)?
-        {
-            return Ok(false);
-        }
-        let read = (reading && view.paragraph_inputs.contains(input))
-            || view.proposal_inputs.contains(input);
-        if read
-            && !sources::readable(conn, principal, source)
-                .await
-                .map_err(source_error)?
-        {
-            return Ok(false);
-        }
-    }
-    for provider in &view.providers {
-        let Some(id) = provider.object.id else {
-            return Ok(false);
-        };
-        if readable_provider_fact(conn, principal, plan, id, slots[2])
-            .await?
-            .as_ref()
-            != Some(provider)
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// The same question answered by making the view again and asking [`same_sources`] of the two, as the openings
-/// did before they checked sources directly. The comparison case calls this beside [`sources_held`].
-pub(crate) async fn sources_held_by_rebuilding(
-    ctx: &Ctx,
-    conn: &mut Conn,
-    caller: &Caller,
-    plan: &Prepared,
-    view: &View,
-    wanted: Option<SummaryChatRange>,
-    slots: [usize; 3],
-) -> ApiResult<bool> {
-    let target = view.identity.target();
-    let Ok(identity) = sources::identify(conn, target).await else {
-        return Ok(false);
-    };
-    if !plan
-        .permits_binding(
-            caller,
-            slots[0],
-            identity.fact().object.kind,
-            std::slice::from_ref(identity.fact()),
-        )
-        .map_err(source_error)?
-    {
-        return Ok(false);
-    }
-    match read_view(ctx, conn, caller, target, wanted, plan, slots).await {
-        Ok(fresh) => Ok(same_sources(view, &fresh)),
-        Err(error) if matches!(error.problem.status, 403 | 404 | 410) => Ok(false),
-        Err(error) => Err(error),
-    }
 }
 
 struct Reader;

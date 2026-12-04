@@ -73,11 +73,6 @@ pub fn protocols() -> Protocols {
         .with(ProtocolEntry::new(OpenAiEmbeddings, "/v1", |names| {
             OpenAiEmbeddings.models_response(names)
         }))
-        .with(ProtocolEntry::new(
-            orch_protocol_google_interactions::GoogleInteractions,
-            "/v1beta",
-            |names| orch_protocol_google_interactions::GoogleInteractions.models_response(names),
-        ))
         .with(ProtocolEntry::new(AnthropicMessages, "", |names| {
             AnthropicMessages.models_response(names)
         }))

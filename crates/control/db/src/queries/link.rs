@@ -119,8 +119,6 @@ pub struct CommandRow {
     /// Its protected serial queue identity, for a command that uses one.
     #[sqlx(try_from = "crate::storage::OptionalText")]
     pub serial_key: Option<String>,
-    /// Immutable physical target captured at admission and sent on each delivery.
-    pub native_target: Option<sqlx::types::Json<orch_link_contract::commands::NativeTarget>>,
     /// Content uploaded for this command belongs only to its transfer until another owner adopts it.
     pub content_transit: bool,
     /// Where it stands: `queued`, `sent`, `accepted`, `succeeded`,
@@ -164,7 +162,7 @@ impl CommandRow {
 /// The columns of a command, in the order [`CommandRow`] has them.
 macro_rules! command_columns {
     () => {
-        "id, machine_id, kind, body, serial_key, tool_session->'native_target' AS native_target, content_transit, key_phase, state, result, error, attempts, deadline_at, authority_until, created_at, updated_at"
+        "id, machine_id, kind, body, serial_key, content_transit, key_phase, state, result, error, attempts, deadline_at, authority_until, created_at, updated_at"
     };
 }
 

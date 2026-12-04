@@ -5,8 +5,8 @@
 //! where it can be written now (no lock above, no stale revision; that part
 //! is [`crate::write`]). Whether the caller **may** write is not asked here:
 //! the access engine decides, and this says what to ask it ([`Needs`]): the
-//! permission, and the object it is held on, which for the key about where
-//! a thread runs in its environment is that environment.
+//! permission, and the object it is held on, which for the two keys about
+//! where a thread runs is its environment.
 //!
 //! The own values of an environment and of a provider's runtime are written
 //! with the environment and the provider, not with a setting; the

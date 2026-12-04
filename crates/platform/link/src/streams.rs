@@ -832,18 +832,6 @@ impl Delivery {
             plan: self.plan.clone(),
         }
     }
-
-    /// A view that applies only `events` of this delivery (none of them empty, all of them its own); the original
-    /// delivery is acknowledged and its cursor stored, with the reports left out refused.
-    #[must_use]
-    pub fn only(&self, events: Vec<DeliveredEvent>) -> Self {
-        Self {
-            stream: self.stream,
-            events,
-            last_seq: self.last_seq,
-            plan: self.plan.clone(),
-        }
-    }
 }
 
 /// What the system does with a frame of events.

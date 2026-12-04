@@ -90,10 +90,8 @@ describe('host and environment hints', () => {
     expect(hostHint({ kind: 'host', host: { ...host, machine: { ...host.machine, online: false }, offline_since: '2026-10-25T14:03:00Z' } }, context())).toEqual({ text: 'Offline since 14:03', warning: true });
   });
   it('says what a host has free of what it has, measured, and never what its environments declare they need', () => {
-    // The node's own data volume (100 GB, 8 used) is not where environment volumes go: its default storage is.
-    const place = hostPlace('h1', 'Build host', { declared: { cpu_millis: 9000, memory_mb: 99_999, disk_gb: 999 },
-      storages: [{ name: 'default', default: true, capacity_gb: 249, free_gb: 31, private_views: false }] });
-    expect(hostHint({ kind: 'host', host: place.host, place }, context())).toEqual({ text: '1 running · 7 GiB free of 8 GiB memory · 31 of 249 GB disk free', warning: false });
+    const place = hostPlace('h1', 'Build host', { declared: { cpu_millis: 9000, memory_mb: 99_999, disk_gb: 999 } });
+    expect(hostHint({ kind: 'host', host: place.host, place }, context())).toEqual({ text: '1 running · 7 GiB free of 8 GiB memory · 92 of 100 GB disk free', warning: false });
     const untold = hostPlace('h1', 'Build host', { used: { cpu_percent: null, memory_mb: null, disk_gb: null } });
     expect(hostHint({ kind: 'host', host: untold.host, place: untold }, context()).text).toBe('1 running · 8 GiB memory');
     expect(hostHint({ kind: 'host', host: place.host, place }, context()).text).not.toMatch(/declared|%/u);

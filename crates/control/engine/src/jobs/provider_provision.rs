@@ -533,7 +533,12 @@ async fn candidates_scoped(
             lacks.push("the provider's owner may not use the template");
         }
         let descriptor = host.drivers.get(&template.driver);
-        let makes = crate::places::driver_makes(&host.drivers, &template.driver, &template.kind);
+        let makes = descriptor.is_some_and(|descriptor| {
+            descriptor
+                .get("spec_schemas")
+                .and_then(Json::as_object)
+                .is_none_or(|pools| pools.contains_key(&template.kind))
+        });
         if !makes {
             lacks.push("its driver cannot make this template");
         } else if let Some(descriptor) = descriptor {

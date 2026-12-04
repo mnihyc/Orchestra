@@ -43,7 +43,7 @@ impl GoogleUsage {
         if value["event_type"] == "interaction.completed"
             || matches!(
                 resource.get("status").and_then(Json::as_str),
-                Some("completed" | "requires_action" | "incomplete" | "requires_continuation")
+                Some("completed" | "requires_action" | "incomplete")
             )
         {
             self.facts.completed = true;
@@ -94,7 +94,7 @@ impl GoogleUsage {
             tokens: TokenUsage {
                 input_tokens: input,
                 output_tokens: output,
-                total_tokens: count("total_tokens").unwrap_or_else(|| input.saturating_add(output)),
+                total_tokens: input.saturating_add(output),
                 cached_input_tokens: count("total_cached_tokens")
                     .unwrap_or(previous.tokens.cached_input_tokens),
                 reasoning_tokens: reasoning,
