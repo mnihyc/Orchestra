@@ -564,13 +564,13 @@ pub struct Api {
     pub app: App,
     pub port: u16,
     pub applier: Arc<RecordingApplier>,
-    /// A controlled pause on nonzero download ranges of a selected upload.
+    /// A controlled pause after the first real download piece of a selected upload.
     pub download: Arc<DownloadGate>,
     stop: CancellationToken,
     task: Option<JoinHandle<std::io::Result<()>>>,
 }
 
-/// Holds later ranges of one real native download while its first piece can finish.
+/// Holds later ranges of one real native download, after its first piece was written.
 pub struct DownloadGate {
     hash: Mutex<Option<orch_types::Hash>>,
     entered: tokio::sync::Semaphore,
@@ -593,7 +593,7 @@ impl DownloadGate {
         *selected = Some(hash);
     }
 
-    /// Waits until the source has a nonzero range parked.
+    /// Waits for a range after a completed first piece, using the lab's original patience.
     pub async fn entered(&self) {
         tokio::time::timeout(PATIENCE, self.entered.acquire())
             .await
@@ -883,7 +883,6 @@ async fn start_api(
     link.start().await.unwrap();
     let app: App = Arc::new(AppState {
         builtin_sources: Default::default(),
-        metrics_listener_failed: Default::default(),
         host_ports: Default::default(),
         db: db.clone(),
         config: Arc::clone(config),
@@ -1504,8 +1503,7 @@ impl<'a> Fleet<'a> {
             "resources": {}, "roles": ["environment"], "gateway_url": gateway_url,
             "enroll_token": { "$secret": secret },
             "ca_cert": self.world.secrets.ca_certificate().pem(),
-            "tools": [], "volumes": volumes, "mounts": [],
-            "env": { "ORCH_RUNTIME_ID": unit.runtime_id.to_string() },
+            "tools": [], "volumes": volumes, "mounts": [], "env": {},
             "labels": {
                 "orch.system": self.lab.system, "orch.runtime_id": unit.runtime_id,
                 "orch.kind": "environment", "orch.test": self.lab.token

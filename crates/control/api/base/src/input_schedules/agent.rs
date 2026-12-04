@@ -56,20 +56,6 @@ fn origin(row: &rows::ScheduleRow) -> ApiResult<Option<Definition>> {
     if raw.is_array() {
         return Ok(None);
     }
-    Ok(Some(definition(
-        raw,
-        row.author_id,
-        row.native_action.is_some(),
-        &row.target,
-    )?))
-}
-
-fn definition(
-    raw: &Json,
-    author: Id,
-    has_native_action: bool,
-    target: &Json,
-) -> ApiResult<Definition> {
     let origin: Definition = serde_json::from_value(raw.clone()).map_err(|_| {
         ApiError::new(
             ErrorCode::AuthInvalidToken,
@@ -77,13 +63,13 @@ fn definition(
         )
     })?;
     if origin.kind != "agent"
-        || origin.for_user != author
+        || origin.for_user != row.author_id
         || origin.schedule.agent_id.is_nil()
         || origin.schedule.source_turn_id.is_nil()
         || origin.schedule.max_runs < 1
         || origin.schedule.runs < 0
-        || has_native_action
-        || decode::<InputScheduleTarget>(target.clone())?
+        || row.native_action.is_some()
+        || target(row)?
             != (InputScheduleTarget::Thread {
                 thread_id: origin.schedule.thread_id,
             })
@@ -93,16 +79,7 @@ fn definition(
             "the native schedule changed its source or destination",
         ));
     }
-    Ok(origin)
-}
-
-pub(super) fn pending_metadata(
-    raw: &Json,
-    author: Id,
-    has_native_action: bool,
-    target: &Json,
-) -> ApiResult<AgentInputSchedule> {
-    Ok(definition(raw, author, has_native_action, target)?.schedule)
+    Ok(Some(origin))
 }
 
 pub(super) fn metadata(row: &rows::ScheduleRow) -> ApiResult<Option<AgentInputSchedule>> {
@@ -254,7 +231,7 @@ fn refusal(error: ApiError) -> Refusal {
     let code = match error.code() {
         ErrorCode::NotFound => Code::NotFound,
         ErrorCode::AuthzDenied | ErrorCode::AuthSuspended => Code::Disabled,
-        ErrorCode::ConflictStaleRevision | ErrorCode::ConflictConcurrentChange => Code::Changed,
+        ErrorCode::ConflictStaleRevision => Code::Changed,
         ErrorCode::Internal => Code::Unsupported,
         _ => Code::Invalid,
     };
@@ -365,11 +342,11 @@ async fn dispatch(app: &App, call: &CallContext) -> ApiResult<Json> {
                 ));
             }
             let limit = args.limit.unwrap_or(20);
-            if limit < 1 {
-                return Err(ApiError::invalid("limit", "use a positive row count"));
+            if !(1..=orch_engine::tools::definitions::PAGE_MAX).contains(&limit) {
+                return Err(ApiError::invalid("limit", "use 1 through 200"));
             }
             let selected:Vec<rows::ScheduleRow>=sqlx::query_as("SELECT * FROM input_schedules WHERE topic_id=$1 AND target->>'kind'='thread' AND target->>'thread_id'=$2 AND definition_authority->>'kind'='agent' AND deleted_at IS NULL AND ($3::uuid IS NULL OR id>$3) ORDER BY id LIMIT $4")
-                .bind(thread.topic_id).bind(thread.node_id.to_string()).bind(args.cursor).bind(limit.saturating_add(1)).fetch_all(&mut *tx).await.map_err(DbError::from)?;
+                .bind(thread.topic_id).bind(thread.node_id.to_string()).bind(args.cursor).bind(limit+1).fetch_all(&mut *tx).await.map_err(DbError::from)?;
             let mut items = Vec::new();
             let mut bytes = 0_usize;
             for row in selected.iter().take(usize::try_from(limit).unwrap_or(0)) {
@@ -379,7 +356,7 @@ async fn dispatch(app: &App, call: &CallContext) -> ApiResult<Json> {
                     .len();
                 // The existing complete-read budget bounds a page, never the schedule's lifetime/count.
                 if bytes.saturating_add(size)
-                    > orch_agent_contract::tool_answers::max_bytes(&call.arguments)
+                    > usize::try_from(orch_engine::tools::definitions::READ_BYTES_MAX).unwrap_or(0)
                 {
                     break;
                 }

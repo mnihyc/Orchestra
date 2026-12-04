@@ -34,7 +34,7 @@ import { cx } from '@/ui/cx';
 import { type Missing, type Picks, type Resolved, settingsToKeep } from './choices';
 import type { StartOptions } from '@/api/start';
 import { RequestDefault } from './RequestDefault';
-import { agentWhy, arrangementWhy, providerWhy, unusableEnvironmentWords } from './words';
+import { agentWhy, arrangementWhy, providerWhy } from './words';
 import { ProgramReport } from './ProgramReport';
 import { StartAgentChoice, StartModelChoice } from './ModelChoice';
 
@@ -134,9 +134,7 @@ export function MissingDefault({ place, node, options, resolved, picks, onPick, 
       case 'model':
         return first.none ? t('start.missing.modelNone', { provider: providerName }) : t('start.missing.model', { place: place.name });
       case 'environment':
-        return resolved.environmentNote?.kind === 'unusable'
-          ? `${unusableEnvironmentWords(resolved.environmentNote, t)} · ${t('start.where.noFreshShort')}`
-          : t('start.missing.environment');
+        return t('start.missing.environment');
       case 'arrangement':
         return t('start.missing.arrangement', { agent: resolved.agent?.entry.agent.name ?? '', provider: providerName, why: first.first === null ? t('start.arrangement.unknownShort') : arrangementWhy(first.first.entry, t) });
     }
@@ -185,7 +183,7 @@ export function MissingDefault({ place, node, options, resolved, picks, onPick, 
     <div className={cx('flex flex-col gap-3 rounded-lg border px-3 py-3 text-sm text-text', stuck ? 'border-warning/40 bg-warning-subtle' : 'border-border bg-bg-subtle')} data-missing-default role="group" aria-label={t('start.missing.label')}>
       <p className="flex items-start gap-2" role="status">
         {waiting ? <LoaderCircle className="mt-0.5 animate-spin text-text-subtle" aria-hidden /> : stuck ? <TriangleAlert className="mt-0.5 text-warning" aria-hidden /> : <Info className="mt-0.5 text-info" aria-hidden />}
-        <span className="min-w-0 wrap-anywhere">{sentence}</span>
+        <span>{sentence}</span>
       </p>
 
       {failedProgram?.entry.program_report?.status === 'error' && chosenProvider !== null && <details>
@@ -197,7 +195,7 @@ export function MissingDefault({ place, node, options, resolved, picks, onPick, 
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
             {(choice.kind === 'provider' || choice.kind === 'model' || picks.provider !== null || picks.model !== null) && (
-              <StartModelChoice options={options} resolved={resolved} names={providerNames} disabled={missingProviderContext}
+              <StartModelChoice options={options} resolved={resolved} names={providerNames} disabled={options.defaults.locked || missingProviderContext}
                 onPick={(patch, notice) => { setAgentNotice(notice); onPick(patch); }} />
             )}
             {chosenProvider !== null && resolved.agents.some((row) => row.startable) && (choice.kind === 'agent' || picks.agent !== null) && (

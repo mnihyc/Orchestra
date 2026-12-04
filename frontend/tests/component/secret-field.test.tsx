@@ -68,28 +68,3 @@ it('draws the admin key of a declared form the same way: set, in dots, with Repl
   show(<Form set={false} />);
   expect(screen.getByLabelText(/^Admin key/)).toHaveValue('');
 });
-
-
-it.each(['secret_text', 'secret_map'] as const)('lets a saved %s be removed, kept, or replaced from its declared form', async (type) => {
-  const user = userEvent.setup(), acted = vi.fn();
-  const field = { ...adminKey, type };
-  function Form() {
-    const [values, setValues] = useState<FormValues>({ admin_key: type === 'secret_map' ? {} : '' });
-    const [removed, setRemoved] = useState<string[]>([]);
-    return <FieldForm fields={[field]} values={values} secretsSet={['admin_key']} secretsRemoved={removed}
-      onSecretAct={(name, act) => { acted(name, act); setRemoved(act === 'remove' ? [name] : []); }}
-      onChange={(name, value) => setValues((before) => ({ ...before, [name]: value }))} />;
-  }
-  show(<Form />);
-  expect(screen.getByLabelText(/^Admin key/)).toHaveValue(SECRET_DOTS);
-  await user.click(screen.getByRole('button', { name: i18n.t('settingsEditors.secret.remove') }));
-  expect(acted).toHaveBeenLastCalledWith('admin_key', 'remove');
-  expect(screen.getByText(i18n.t('settingsEditors.secret.removed'))).toBeVisible();
-  await user.click(screen.getByRole('button', { name: i18n.t('settingsEditors.secret.keepSaved') }));
-  expect(acted).toHaveBeenLastCalledWith('admin_key', 'keep');
-  expect(screen.getByLabelText(/^Admin key/)).toHaveValue(SECRET_DOTS);
-  await user.click(screen.getByRole('button', { name: i18n.t('settingsEditors.secret.replace') }));
-  expect(screen.queryByText(i18n.t('settingsEditors.secret.set'))).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: i18n.t('settingsEditors.secret.keep') }));
-  expect(screen.getByLabelText(/^Admin key/)).toHaveValue(SECRET_DOTS);
-});

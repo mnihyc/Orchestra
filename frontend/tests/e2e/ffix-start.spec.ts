@@ -371,7 +371,7 @@ test('a new environment is made from the dialog, chosen, and the thread is start
   await make.getByRole('combobox', { name: 'Host' }).click();
   const closed = page.getByRole('option', { name: /build-host/ });
   await expect(closed).toBeDisabled();
-  await expect(closed).toContainText('Not accepting new environments');
+  await expect(closed).toContainText('Not accepting new units');
   await page.keyboard.press('Escape');
 
   await make.getByRole('textbox', { name: 'Name' }).fill('Scratch');

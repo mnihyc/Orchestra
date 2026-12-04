@@ -9,8 +9,6 @@ summary: Open work, inspect cards and menus, and read long values without changi
 
 # Reading views and details
 
-This page shows how screens, cards, menus, long names and compact settings behave, so that you know where to look and what each control does.
-
 ## Opening a screen
 
 Open a thread or a resource by its name. Its first screen shows the information you may read.

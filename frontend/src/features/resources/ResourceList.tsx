@@ -9,7 +9,6 @@ import { ListSharing } from './SharingSummary';
  * loading it is drawn as rows, when it could not be loaded it says so with a way to try again, and when
  * it is empty it says why and offers the one act that fills it.
  */
-import { carryDeviceChoice } from '@/lib/viewChoiceFacts';
 import { linkTo } from '@/lib/links';
 import { copyText } from '@/ui/clipboard';
 import { useListChoice } from '@/lib/listState';
@@ -30,15 +29,11 @@ import { createContext, type ReactNode, useContext, useEffect, useRef, useState 
 import { useTranslation } from 'react-i18next';
 
 import { meQuery } from '@/api/auth';
-import { useReadRecovery } from '@/api/reads';
-import { useViewShown } from '@/features/workbench/viewOpening';
-import { type EverythingFilter, type ResourceFilter } from '@/api/everything';
+import { everythingQuery, type EverythingFilter, type ResourceFilter } from '@/api/everything';
 import type { ResourceListRow, EverythingScope, EverythingSort, ProviderListScope, ResourceFacts } from '@/generated/api-types';
-import { inventoryQuery } from '@/features/resources/inventoryRead';
 import { INVENTORY_KINDS } from '@/features/resources/inventory';
 
-import { BulkBar, type ListActs, type RowActs, RowMenuCell, RowPrimaryCell, adminRow, rowMenuEntries } from '@/features/resources/acts';
-import { AllBox, type PickingClick, RowBox, useRowSelection } from '@/ui/RowSelection';
+import { AllBox, BulkBar, type ListActs, type RowActs, RowBox, RowMenuCell, RowPrimaryCell, useSelection, adminRow, rowMenuEntries } from '@/features/resources/acts';
 import { ResourceNav } from '@/features/resources/ResourceNav';
 import { ResourceListControls } from '@/features/resources/ListControls';
 import { ResourceOwner, type ResourceOwnership } from '@/features/resources/ResourceOwner';
@@ -49,7 +44,6 @@ import { EmptyState } from '@/ui/EmptyState';
 import { AsAdminMark, adminAccessOf } from '@/ui/AsAdminMark';
 import { adminSpec } from '@/ui/AdminAct';
 import { ErrorState } from '@/ui/ErrorState';
-import { ReadFeedback } from '@/ui/ReadFeedback';
 import { Input } from '@/ui/Input';
 import { FilterBar } from '@/ui/FilterBar';
 import { Button } from '@/ui/Button';
@@ -63,7 +57,6 @@ export interface ListLoad {
   isError: boolean;
   error: unknown;
   isRefetching: boolean;
-  isFetchNextPageError?: boolean;
   refetch: () => unknown;
 }
 
@@ -147,7 +140,7 @@ export function ResourceList<Row extends ResourceRow>({ readRow, filter: resourc
   const { t } = useTranslation();
   const { scope } = useContext(ListScope);
   const me = useQuery(meQuery);
-  const sorting = ['name', 'owner', 'created', 'last_activity', ...(props.kind === 'mounts' || props.kind === 'machines' || props.kind === 'pools' ? [] : ['use'] as const), ...(props.kind === 'hosts' ? ['load', 'running'] as const : [])] as const;
+  const sorting = ['name', 'owner', 'created', 'last_activity', ...(props.kind === 'mounts' || props.kind === 'machines' ? [] : ['use'] as const), ...(props.kind === 'hosts' ? ['load', 'running'] as const : [])] as const;
   const [participating, setParticipating] = useListChoice(`resources.${props.kind}`, 'participating', false);
   const [keptSort, setSort] = useListChoice<EverythingSort>(`resources.${props.kind}`, 'sort', 'name');
   const [keptDirection, setDirection] = useListChoice<EverythingFilter['direction']>(`resources.${props.kind}`, 'direction', 'asc');
@@ -158,13 +151,18 @@ export function ResourceList<Row extends ResourceRow>({ readRow, filter: resourc
   const [keptView, chooseView] = useListChoice<ProviderListScope>(`resources.${props.kind}`, 'view', resource?.view ?? defaultView);
   const offered: ProviderListScope[] = ['mine', 'managed', 'usable', 'viewable', ...(viewed?.access.administers === true ? ['all' as const] : [])];
   const view = offered.includes(keptView) ? keptView : defaultView;
+  useEffect(()=>{
+    if(keptView!==view&&(keptView!=='all'||orgLoad.isSuccess))chooseView(view);
+    if(keptSort!==sort)setSort(sort);
+    if(keptDirection!==direction)setDirection(direction);
+  },[keptView,view,orgLoad.isSuccess,chooseView,keptSort,sort,setSort,keptDirection,direction,setDirection]);
   const wider = offered.slice(offered.indexOf(view)+1).find((value):value is Exclude<ProviderListScope,'mine'>=>value!=='mine');
   const text = useDebounced(props.text.trim());
-  const options = inventoryQuery(me.data?.id ?? '', props.kind, { scope, q: text, sort, direction, participating },
-    { ...resource, view, ...(view === 'all' && viewed !== null ? {home:viewed.id} : {}) });
+  const filter: EverythingFilter = { scope, kinds: [INVENTORY_KINDS[props.kind]], q: text,
+    owner: null, createdFrom: '', createdTo: '', sort, direction, participating,
+    resource: { ...resource, view, ...(view === 'all' && viewed !== null ? {home:viewed.id} : {}), rows: true } };
+  const options = everythingQuery(me.data?.id ?? '', 'resources', filter, props.kind === 'mcp' ? 'mcp-servers' : props.kind);
   const load = useInfiniteQuery({ ...options, enabled: me.data !== undefined && (keptView!=='all'||orgLoad.isSuccess) });
-  const shown = useViewShown();
-  useReadRecovery(load, shown && me.data !== undefined && (keptView !== 'all' || orgLoad.isSuccess), options.queryKey);
   const rows = (load.data?.pages.flatMap((page) => page.items) ?? []).flatMap((item) => {
     if (item.resource_row === undefined || item.resource_row === null) return [];
     const row = readRow(item.resource_row);
@@ -175,9 +173,8 @@ export function ResourceList<Row extends ResourceRow>({ readRow, filter: resourc
   const hasSorting = sort !== 'name' || direction !== 'asc';
   const library = new Map((load.data?.pages.flatMap((page) => page.items) ?? []).flatMap((row) => row.library === null || row.library === undefined ? [] : [[row.id, {facts:row.library,threads:row.library_threads}] as const]));
   const grouping = new Map((load.data?.pages.flatMap((page) => page.items) ?? []).map((item) => [item.id, resourceGroupMeta(item, item.resource_row?.value)]));
-  const sharingFailed = load.isError && !load.isFetchNextPageError;
-  const homes = new Map((sharingFailed ? [] : load.data?.pages.flatMap((page) => page.items) ?? []).flatMap((row) => (row.sharing === null || row.sharing === undefined) ? [] : [[row.sharing.home_id, row.sharing] as const]));
-  return <ListSharing value={{ homes, read: { ...load, isError: sharingFailed }, identity: options.queryKey, retry: (retry) => load.refetch(retry) }}><ResourceListFrame {...props} library={library} grouping={grouping}
+  const homes = new Map((load.isError ? [] : load.data?.pages.flatMap((page) => page.items) ?? []).flatMap((row) => (row.sharing === null || row.sharing === undefined) ? [] : [[row.sharing.home_id, row.sharing] as const]));
+  return <ListSharing value={{ homes, retry: () => load.refetch() }}><ResourceListFrame {...props} library={library} grouping={grouping}
     emptyView={t(`library.empty.${view}`)} widerView={wider === undefined ? undefined : t(`library.widen.${wider}`)} widen={wider === undefined ? undefined : () => chooseView(wider)}
     viewControl={<Select size="sm" hideLabel label={t('library.show')} value={view} onValueChange={chooseView}
       fieldClassName="min-w-0 max-w-[45%] shrink-0" className="max-w-full"
@@ -187,7 +184,7 @@ export function ResourceList<Row extends ResourceRow>({ readRow, filter: resourc
     all={rows} rows={rows} load={me.isError ? me : keptView==='all'&&orgLoad.isError?orgLoad:load} participating={participating} onParticipation={setParticipating} hasFilters={hasFilters}
     filtersActive={filtersActive}
     filters={props.filters} hasSorting={hasSorting}
-    sorting={<><Select size="sm" label={t('everything.sortBy')} value={sort} onValueChange={carryDeviceChoice((value: EverythingSort) => { if (sorting.some((one) => one === value)) { setSort(value); if (value === 'use' && sort !== 'use') setDirection('desc'); } }, setSort)}
+    sorting={<><Select size="sm" label={t('everything.sortBy')} value={sort} onValueChange={(value) => { if (sorting.some((one) => one === value)) { setSort(value); if (value === 'use' && sort !== 'use') setDirection('desc'); } }}
       options={sorting.map((value) => ({ value, name: t(`inventoryChoices.everything.columns.${value}.name`), description: t(`inventoryChoices.everything.columns.${value}.description`) }))} />
       <Select size="sm" label={t('everything.direction')} value={direction} onValueChange={setDirection} options={(['asc', 'desc'] as const).map((value) => ({ value,
         name: t(`inventoryChoices.everything.directions.${value}.name`), description: t(`inventoryChoices.everything.directions.${value}.description`) }))} /></>}
@@ -265,11 +262,10 @@ export function ResourceListFrame<Row extends ResourceRow>({
     </div>; } });
   const participating = suppliedParticipation ?? false;
   const setParticipating = (value: boolean) => onParticipation?.(value);
-  if (onParticipation !== undefined) carryDeviceChoice(setParticipating, onParticipation);
   const rows = matches;
-  const permission = kind === 'machines' ? ['machine.manage', 'host.manage'] : `${kind === 'mcp' ? 'mcp' : ({ providers: 'provider', agents: 'agent', environments: 'environment', templates: 'template', hosts: 'host', mounts: 'mount', skills: 'skill', pools: 'pool' } as const)[kind]}.manage`;
+  const permission = kind === 'machines' ? ['machine.manage', 'host.manage'] : `${kind === 'mcp' ? 'mcp' : ({ providers: 'provider', agents: 'agent', environments: 'environment', templates: 'template', hosts: 'host', mounts: 'mount', skills: 'skill' } as const)[kind]}.manage`;
   const cleanup = useResourceCleanup();
-  const objectKind = ({providers:'provider',agents:'agent',environments:'environment',templates:'template',hosts:'host',mounts:'mount',mcp:'mcp_server',skills:'skill',pools:'pool',machines:'machine'} as const)[kind];
+  const objectKind = ({providers:'provider',agents:'agent',environments:'environment',templates:'template',hosts:'host',mounts:'mount',mcp:'mcp_server',skills:'skill',machines:'machine'} as const)[kind];
   const retainsStorage = kind !== 'agents' && kind !== 'mcp';
   const actsOf = (row: Row) => {
     if (acts === undefined) return undefined;
@@ -284,9 +280,7 @@ export function ResourceListFrame<Row extends ResourceRow>({
   useResourceHeading(kind, Icon, undefined, undefined, !embedded);
   const kept = JSON.stringify(search);
   useEffect(() => { if (!embedded) rememberList(kind, JSON.parse(kept) as Record<string, string>); }, [kind, kept, embedded]);
-  // Picking follows the rows as they stand on the screen: grouped by home, collapsed groups left out, so that a Shift
-  // range is the rows between the two a person clicked.
-  const selection = useRowSelection(mode === 'none' ? rows : groups.flatMap((group) => collapsed.includes(group.id) ? [] : group.rows), rowKey);
+  const selection = useSelection(rows, rowKey);
   const bulk = acts?.bulk ?? [];
   // Selection is part of every resource list. A read-only selection can still be counted and cleared;
   // only acts all selected rows permit are offered by BulkBar.
@@ -304,7 +298,7 @@ export function ResourceListFrame<Row extends ResourceRow>({
                   id: 'select',
                   header: <AllBox checked={selection.all} onChange={selection.toggleAll} />,
                   className: 'w-px',
-                  cell: (row: Row) => <RowBox name={acts.name(row)} checked={selection.isTicked(row)} onChange={(on, range) => selection.toggle(row, on, range)} />,
+                  cell: (row: Row) => <RowBox name={acts.name(row)} checked={selection.isTicked(row)} onChange={(on) => selection.toggle(row, on)} />,
                 },
               ]),
           ...columns,
@@ -347,9 +341,6 @@ export function ResourceListFrame<Row extends ResourceRow>({
       </FilterBar>
       {ticking && selection.selected.length > 0 && <BulkBar rows={selection.selected} acts={bulk} onClear={selection.clear} permission={permission} />}
       {notice}
-      {load.isError && all.length > 0 && load.isFetchNextPageError !== true
-        && (mode === 'none' || !groups.some((group) => group.home !== undefined && group.home.kind !== 'thread'))
-        && <ReadFeedback read={{ ...load, isFetching: load.isRefetching }} />}
       {load.isPending ? (
         <SkeletonRows read={load} rows={4} />
       ) : load.isError && all.length === 0 ? (
@@ -372,8 +363,7 @@ export function ResourceListFrame<Row extends ResourceRow>({
             rows:collapsed.includes(group.id) ? [] : group.rows}))}
           rowKey={rowKey}
           {...(rowClassName === undefined ? {} : { rowClassName })}
-          {...(acts === undefined ? {} : { onRowClick: (row: Row, event: PickingClick) => { selection.click(row, event); },
-            rowMenu: { label: (row: Row) => t('resources.act.menuOf', { name: acts.menuName?.(row) ?? acts.name(row) }), entries: (row: Row) => rowMenuEntries(actsOf(row) ?? acts.of(row)), keys: (row: Row) => acts.of(row).keys } })}
+          {...(acts === undefined ? {} : { rowMenu: { label: (row: Row) => t('resources.act.menuOf', { name: acts.menuName?.(row) ?? acts.name(row) }), entries: (row: Row) => rowMenuEntries(actsOf(row) ?? acts.of(row)), keys: (row: Row) => acts.of(row).keys } })}
         />
       )}
       {pagination}

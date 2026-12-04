@@ -62,7 +62,7 @@ function Ui({ read: target, name, lane = false }: { read: ThreadReadRef; name: s
 function OwnedUi({ name, lane }: { name: string; lane: boolean }) {
   const ui = useThreadUi(PARENT), view = useThreadView(PARENT);
   const started = [...view.items.values()].find((item) => item.kind === 'marker' && item.payload.marker === 'side_started');
-  const context: TimelineContext = { threadId: PARENT, threadName: parent.name, detail: 'normal', layout: 'one',
+  const context: TimelineContext = { threadId: PARENT, threadName: parent.name, detail: 'steps', recent: new Set(), layout: 'one',
     setLayout: () => undefined, meId: parent.owner.id, canInteract: true, canManage: false, live: true, lit: null, selection: NOT_PICKING };
   return <section data-testid={name} data-open={String(ui.steps.get(sideLaneKey(SIDE)) === true)} data-focus={ui.sideFocus?.id ?? ''}>
     {lane && started?.kind === 'marker' && started.payload.marker === 'side_started'

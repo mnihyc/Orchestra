@@ -972,7 +972,6 @@ impl Engine {
             return Err(LossError::Stale);
         }
         let operation = crate::notifications::NotificationOperation {
-            actor: principal.user(),
             id: body.preflight_id,
             kind: "lost".into(),
             name: inventory.name.clone(),

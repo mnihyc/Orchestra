@@ -398,8 +398,6 @@ impl QueryAuthority {
             .background_provider_use(
                 conn,
                 &ProviderUse {
-                    pool: None,
-                    purpose: orch_access_contract::permissions::UsagePurpose::Embeddings,
                     person: self.work.writer,
                     node: self.work.read.org,
                     provider: self.work.generation.provider,

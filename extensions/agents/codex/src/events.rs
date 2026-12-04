@@ -25,18 +25,18 @@ mod tool_images;
 mod turn_diff;
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use orch_agent_contract::discovery::{RecordBuilder, RecordedEntry};
 use orch_agent_contract::events::UsageRequest;
 use orch_agent_contract::events::{
     AgentMessagePayload, AgentMessagePhase, BlobRef, CommandAction, DeltaField, ErrorPayload,
     FILE_CHANGE_DIFF_MAX_BYTES, FileChange, FileChangeKind, ItemCompleted, ItemContent, ItemDelta,
-    ItemStarted, ItemStatus, ItemUpdated, MAIN_STREAM, MarkerPayload, OrchTool, OutputRef,
-    PlanPayload, PlanStep, PlanStepStatus, RawCall, RawFrame, ReasoningPayload, SessionEvent,
-    SessionLost, SessionTitle, SubagentState, TokenUsage, ToolCallPayload, ToolPayload,
-    TurnCompleted, TurnError, TurnOutcome, TurnPhase, TurnPhaseKind, TurnStarted, UsageUpdated,
-    WebAction, WebSearchResult, count_diff_lines, sub_stream, turn_error,
+    ItemStarted, ItemStatus, ItemUpdated, MAIN_STREAM, MarkerPayload, OUTPUT_MAX_BYTES, OrchTool,
+    OutputRef, PlanPayload, PlanStep, PlanStepStatus, RawCall, RawFrame, ReasoningPayload,
+    SessionEvent, SessionLost, SessionTitle, SubagentState, TokenUsage, ToolCallPayload,
+    ToolPayload, TurnCompleted, TurnError, TurnOutcome, TurnPhase, TurnPhaseKind, TurnStarted,
+    UsageUpdated, WebAction, WebSearchResult, count_diff_lines, sub_stream, turn_error,
 };
 use orch_agent_contract::events::{ContextShortening, ModelTokens, StreamTokens, TurnUsageReport};
 use orch_agent_contract::loopback::ORCH_SERVER;
@@ -49,8 +49,59 @@ use crate::failure::{self, Notes, Patience, Windows};
 /// The longest line shown as the title of a tool call, in characters.
 pub const TITLE_MAX_CHARS: usize = 160;
 
-pub use orch_agent_contract::output::OutputStore;
-use orch_agent_contract::output::{self, OutputCapture};
+/// How much of the beginning and of the end of a command's output is kept when it is longer than
+/// [`OUTPUT_MAX_BYTES`]: the middle is dropped, and a line in its place says how much.
+const OUTPUT_KEPT_EACH_END_BYTES: usize = 32 * 1024 * 1024;
+
+// ---------------------------------------------------------------------------------------------------------
+// Files that hold a long output
+
+/// Where the whole of a long output is kept, as a file named by its hash, for the connector to upload.
+#[derive(Debug, Clone)]
+pub struct OutputStore {
+    directory: PathBuf,
+}
+
+impl OutputStore {
+    /// A store that keeps its files in `directory`.
+    #[must_use]
+    pub fn new(directory: PathBuf) -> Self {
+        Self { directory }
+    }
+
+    /// The directory the files are in.
+    #[must_use]
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    /// Keeps `bytes` and names them by their hash. A file that is there already is left as it is.
+    pub fn put(&self, bytes: &[u8]) -> std::io::Result<BlobRef> {
+        use std::io::Write;
+
+        let hash = Hash::of(bytes);
+        let path = self.directory.join(hash.to_string());
+        std::fs::create_dir_all(&self.directory)?;
+        let mut file = tempfile::NamedTempFile::new_in(&self.directory)?;
+        file.write_all(bytes)?;
+        file.as_file().sync_all()?;
+        match file.persist_noclobber(&path) {
+            Ok(_) => {}
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if std::fs::read(&path)? != bytes {
+                    return Err(std::io::Error::other(
+                        "retained output does not match its hash",
+                    ));
+                }
+            }
+            Err(error) => return Err(error.error),
+        }
+        Ok(BlobRef {
+            hash,
+            size: i64::try_from(bytes.len()).unwrap_or(i64::MAX),
+        })
+    }
+}
 
 /// What the mapper needs of the world around it.
 pub struct Context<'a> {
@@ -227,6 +278,29 @@ fn command_actions(item: &Json) -> Vec<CommandAction> {
         .unwrap_or_default()
 }
 
+/// A text longer than [`OUTPUT_MAX_BYTES`] without its middle, with a line in its place that says how much
+/// was left out.
+fn cap_middle(output: &str) -> std::borrow::Cow<'_, str> {
+    let limit = usize::try_from(OUTPUT_MAX_BYTES).unwrap_or(usize::MAX);
+    if output.len() <= limit {
+        return std::borrow::Cow::Borrowed(output);
+    }
+    let mut head = OUTPUT_KEPT_EACH_END_BYTES;
+    while !output.is_char_boundary(head) {
+        head -= 1;
+    }
+    let mut tail = output.len() - OUTPUT_KEPT_EACH_END_BYTES;
+    while !output.is_char_boundary(tail) {
+        tail += 1;
+    }
+    std::borrow::Cow::Owned(format!(
+        "{}\n[… {} bytes left out of the middle …]\n{}",
+        &output[..head],
+        tail - head,
+        &output[tail..]
+    ))
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // File changes
 
@@ -392,10 +466,6 @@ pub fn native_settings_snapshot(asked: &Json) -> BTreeMap<String, Json> {
 /// What the mapper is told about the session it follows.
 #[derive(Debug, Clone)]
 pub struct MapperConfig {
-    /// The physical opening that owns every asynchronous lifecycle report.
-    pub opening_id: Id,
-    /// The resolved session allowance for retained native output.
-    pub output_capture_bytes: u64,
     /// The thread of Orch.
     pub thread_id: ThreadId,
     /// The segment of the thread.
@@ -455,7 +525,6 @@ struct OpenItem {
     summary_parts: i64,
     phase: Option<AgentMessagePhase>,
     output: OutputRef,
-    capture: Option<OutputCapture>,
     output_bytes: i64,
     background: bool,
     /// The call as it was last reported, for a tool: what an item that is cut short is completed with.
@@ -479,7 +548,6 @@ impl OpenItem {
             summary_parts: 0,
             phase: None,
             output: OutputRef::default(),
-            capture: None,
             output_bytes: 0,
             background: false,
             call: None,
@@ -518,11 +586,9 @@ struct ViewOrigin {
 pub struct Mapper {
     background_control: bool,
     observation_epoch: Id,
-    opening_command: Option<Id>,
     unrecognized_sequence: u64,
     warning_sequence: u64,
     native_settings: native_settings::NativeSettings,
-    mcp_definitions: BTreeMap<String, &'static str>,
     hook_runs: HashMap<(String, String), hooks::HookRun>,
     completed_reviews: std::collections::HashSet<(String, String)>,
     requests: crate::performance::Requests,
@@ -632,23 +698,15 @@ impl TurnState {
 }
 
 impl Mapper {
-    /// The retention allowance accepted by this native session.
-    #[must_use]
-    pub const fn output_capture_bytes(&self) -> u64 {
-        self.config.output_capture_bytes
-    }
-
     /// A mapper for the session `config` describes.
     #[must_use]
     pub fn new(config: MapperConfig) -> Self {
         Self {
             background_control: false,
             observation_epoch: orch_types::new_id(),
-            opening_command: None,
             unrecognized_sequence: 0,
             warning_sequence: 0,
             native_settings: native_settings::NativeSettings::default(),
-            mcp_definitions: BTreeMap::new(),
             hook_runs: HashMap::new(),
             completed_reviews: std::collections::HashSet::new(),
             requests: crate::performance::Requests::default(),
@@ -881,43 +939,6 @@ impl Mapper {
         events
     }
 
-    /// Retains only the supplied definition sources, without a command, address or secret.
-    #[must_use]
-    pub fn with_mcp_definitions(
-        mut self,
-        native: std::collections::BTreeSet<String>,
-        supplied: &[String],
-    ) -> Self {
-        self.mcp_definitions = native.into_iter().map(|name| (name, "native")).collect();
-        self.mcp_definitions
-            .extend(supplied.iter().map(|name| (name.clone(), "orch")));
-        self
-    }
-
-    /// Associates native configuration with the command whose real launch selected it.
-    #[must_use]
-    pub fn with_opening_command(mut self, command: Option<Id>) -> Self {
-        self.opening_command = command;
-        self
-    }
-
-    /// Each opening identifies its configuration even when no server has reported a state yet.
-    pub fn mcp_configuration(&mut self, at: Time) -> Vec<SessionEvent> {
-        let mut out = Vec::new();
-        let value = json!({"epoch":self.observation_epoch,"opening_command":self.opening_command,"servers":self.mcp_definitions.iter().map(|(name, source)|json!({"name":name,"definition_source":source})).collect::<Vec<_>>()});
-        if let Some((serial, data)) = self.native_settings.state(
-            &self.config.native_thread,
-            "mcp_configuration",
-            None,
-            value,
-            None,
-            at,
-        ) {
-            self.emit_harness_change(serial, MAIN_STREAM, None, data, None, &mut out);
-        }
-        out
-    }
-
     /// Snapshot only native configuration fields, never input, instructions or transport credentials.
     #[must_use]
     pub fn with_expected_native_settings(mut self, asked: BTreeMap<String, Json>) -> Self {
@@ -1129,7 +1150,7 @@ impl Mapper {
                 return;
             }
             let words = params.get("error").and_then(Json::as_str);
-            let value = json!({"status":status,"message":words,"failure_reason":params.get("failureReason").and_then(Json::as_str),"definition_source":self.mcp_definitions.get(name).copied().unwrap_or("native"),"epoch":self.observation_epoch});
+            let value = json!({"status":status,"message":words,"failure_reason":params.get("failureReason").and_then(Json::as_str)});
             let error = (status == "failed").then(|| ErrorPayload {
                 details: None,
                 window: None,
@@ -1188,9 +1209,6 @@ impl Mapper {
             self.pending_turn = None;
             // Unloaded is not evidence that native tools or child processes ended.
             out.push(SessionEvent::SessionLost(SessionLost {
-                expected: false,
-                opening_id: self.config.opening_id,
-                uncertain: false,
                 reason: "Codex closed the session while a turn was running.".into(),
             }));
         }
@@ -1321,12 +1339,6 @@ impl Mapper {
     #[must_use]
     pub fn last_failure_row(&self) -> Option<&'static str> {
         self.last_failure_row
-    }
-
-    /// The physical opening of this mapper, retained by a replay before it starts asynchronous reads.
-    #[must_use]
-    pub fn opening_id(&self) -> Id {
-        self.config.opening_id
     }
 
     /// The thread of Orch.
@@ -1605,7 +1617,7 @@ impl Mapper {
             }
             "item/reasoning/textDelta" => self.text_delta(params, DeltaField::Summary, &mut out),
             "item/reasoning/summaryPartAdded" => self.summary_part(params, &mut out),
-            "item/commandExecution/outputDelta" => self.output_delta(params, &mut out, ctx),
+            "item/commandExecution/outputDelta" => self.output_delta(params, &mut out),
             "item/fileChange/patchUpdated" => self.patch_updated(params, &mut out),
             "turn/plan/updated" => self.plan_updated(params, &mut out),
             "turn/diff/updated" => self.turn_diff_updated(params, &mut out, ctx),
@@ -1640,7 +1652,7 @@ impl Mapper {
         out
     }
 
-    pub(crate) fn observe_request(
+    fn observe_request(
         &mut self,
         method: &str,
         params: &Json,
@@ -1783,6 +1795,16 @@ impl Mapper {
         );
         if self.background_records.get(&key) == Some(&task) {
             return;
+        }
+        if !self.background_records.contains_key(&key)
+            && self.background_records.len() >= orch_agent_contract::background::SNAPSHOT_COMMANDS
+        {
+            self.background_records.retain(|_, task| {
+                task.state == orch_agent_contract::background::BackgroundTaskState::Running
+            });
+            if self.background_records.len() >= orch_agent_contract::background::SNAPSHOT_COMMANDS {
+                return;
+            }
         }
         self.background_records.insert(key, task.clone());
         self.background_changes.push(task);
@@ -2285,7 +2307,6 @@ impl Mapper {
         if self.pending_starts.remove(id).is_some() {
             return;
         }
-        let mut captured_blob = None;
         let payload = match item.kind {
             ItemKind::AgentMessage => serde_json::to_value(AgentMessagePayload {
                 text: item.text,
@@ -2300,19 +2321,8 @@ impl Mapper {
             ItemKind::Command | ItemKind::Tool | ItemKind::UserInput => match item.call.take() {
                 Some(mut call) => {
                     if let ToolPayload::Command { output, .. } = &mut call.tool {
-                        let retained = match item.capture.as_ref().map(OutputCapture::finish) {
-                            Some(Ok((output, blob))) => {
-                                captured_blob = blob;
-                                output
-                            }
-                            Some(Err(error)) => {
-                                tracing::warn!(%error,"native output capture is unavailable");
-                                item.output.clone()
-                            }
-                            None => item.output.clone(),
-                        };
-                        *output = retained.clone();
-                        call.raw.output = Some(retained);
+                        *output = item.output.clone();
+                        call.raw.output = Some(item.output);
                     }
                     serde_json::to_value(call)
                 }
@@ -2324,7 +2334,7 @@ impl Mapper {
             native_ref: id.to_owned(),
             status,
             payload,
-            output_blob: captured_blob,
+            output_blob: None,
         }));
     }
 
@@ -3009,24 +3019,18 @@ impl Mapper {
         }
     }
 
-    fn output_delta(&mut self, params: &Json, out: &mut Vec<SessionEvent>, ctx: &Context<'_>) {
+    fn output_delta(&mut self, params: &Json, out: &mut Vec<SessionEvent>) {
         let id = text(params, "itemId");
         let delta = text(params, "delta");
         if delta.is_empty() {
             return;
         }
-        let allowance = self.config.output_capture_bytes;
         let Some(item) = self.items.get_mut(id) else {
             return;
         };
         let offset = item.output_bytes;
         item.output_bytes += count_bytes(delta);
-        item.output.inline_limit =
-            Some(allowance.min(orch_agent_contract::events::OUTPUT_INLINE_MAX_BYTES as u64));
         item.output.push(delta);
-        item.capture
-            .get_or_insert_with(|| OutputCapture::new(ctx.outputs.clone(), allowance))
-            .push(delta);
         out.push(SessionEvent::ItemDelta(ItemDelta::output(
             id,
             offset,
@@ -3780,39 +3784,31 @@ impl Mapper {
         let kind = text(item, "type");
         let directory = &self.config.directory;
         let mut blob = None;
-        let keep = |body: &str, total: i64, blob: &mut Option<BlobRef>| -> OutputRef {
-            match ctx
-                .outputs
-                .retain(body, total, self.config.output_capture_bytes)
-            {
-                Ok((output, kept)) => {
-                    if let Some(kept) = kept {
+        let keep = |body: &str, blob: &mut Option<BlobRef>| -> OutputRef {
+            let capped = cap_middle(body);
+            let mut output = OutputRef::of(&capped);
+            if output.truncated {
+                match ctx.outputs.put(capped.as_bytes()) {
+                    Ok(kept) => {
+                        output = output.with_blob(kept.hash);
                         blob.get_or_insert(kept);
                     }
-                    output
-                }
-                Err(error) => {
-                    tracing::warn!(%error,"native output capture is unavailable");
-                    output::inline(output::tail(body, self.config.output_capture_bytes), total)
+                    Err(error) => {
+                        tracing::warn!(%error, "the whole of a long output could not be kept");
+                    }
                 }
             }
+            output
         };
         let (tool, title, input, result, is_error) = match kind {
             "commandExecution" => {
                 let command = text(item, "command");
                 let shown = display_command(command);
                 let status = text(item, "status");
-                let aggregate = item.get("aggregatedOutput").and_then(Json::as_str);
-                let captured = open
-                    .and_then(|open| open.capture.as_ref())
-                    .filter(|capture| {
-                        aggregate.is_none_or(|body| capture.total() > count_bytes(body))
-                    });
-                let output = match (captured, aggregate, open) {
-                    (Some(capture), _, _) => keep(&capture.text(), capture.total(), &mut blob),
-                    (_, Some(body), _) => keep(body, count_bytes(body), &mut blob),
-                    (_, None, Some(open)) => open.output.clone(),
-                    (_, None, None) => keep("", 0, &mut blob),
+                let output = match (item.get("aggregatedOutput").and_then(Json::as_str), open) {
+                    (Some(body), _) => keep(body, &mut blob),
+                    (None, Some(open)) => open.output.clone(),
+                    (None, None) => OutputRef::default(),
                 };
                 let exit_code = whole(item, "exitCode");
                 let tool = ToolPayload::Command {
@@ -3870,7 +3866,6 @@ impl Mapper {
                     Some(tool) => ToolPayload::Orch {
                         tool,
                         arguments: arguments.clone(),
-                        rate_limit: orch_agent_contract::events::tool_rate_limit(result.as_ref()),
                         result: result.clone(),
                     },
                     None => ToolPayload::Mcp {
@@ -3884,16 +3879,8 @@ impl Mapper {
                 let input = json!({ "server": server, "tool": tool_name, "arguments": arguments });
                 let output = original_result
                     .map(|result| {
-                        tool_images::raw_result(
-                            result,
-                            ctx,
-                            &mut blob,
-                            self.config.output_capture_bytes,
-                        )
-                        .unwrap_or_else(|| {
-                            let text = result.to_string();
-                            keep(&text, count_bytes(&text), &mut blob)
-                        })
+                        tool_images::raw_result(result, ctx, &mut blob)
+                            .unwrap_or_else(|| keep(&result.to_string(), &mut blob))
                     })
                     .or_else(|| error.as_deref().map(OutputRef::of));
                 let failed = error.is_some() || text(item, "status") == "failed";
@@ -3949,10 +3936,9 @@ impl Mapper {
                     })
                     .collect();
                 let input = json!({ "query": item.get("query"), "action": raw_action });
-                let output = found.filter(|value| !value.is_null()).map(|value| {
-                    let text = value.to_string();
-                    keep(&text, count_bytes(&text), &mut blob)
-                });
+                let output = found
+                    .filter(|value| !value.is_null())
+                    .map(|value| keep(&value.to_string(), &mut blob));
                 let failed = text(item, "status") == "failed";
                 let title = match &action {
                     Some(WebAction::OpenPage { url }) => url.as_deref().map_or_else(
@@ -4103,10 +4089,9 @@ impl Mapper {
                     .filter(|items| !items.is_null())
                     .cloned();
                 let failed = item.get("success").and_then(Json::as_bool) == Some(false);
-                let output = result.as_ref().map(|result| {
-                    let text = result.to_string();
-                    keep(&text, count_bytes(&text), &mut blob)
-                });
+                let output = result
+                    .as_ref()
+                    .map(|result| keep(&result.to_string(), &mut blob));
                 (
                     ToolPayload::Other {
                         name: kind.to_owned(),
@@ -4141,17 +4126,12 @@ impl Mapper {
                 )
             }
         };
-        let input = input.to_string();
         let raw = RawCall {
             name: kind.to_owned(),
-            input: keep(&input, count_bytes(&input), &mut blob),
+            input: keep(&input.to_string(), &mut blob),
             output: result,
             is_error,
         };
-        let blob = blob.filter(|blob| {
-            raw.output.as_ref().is_some_and(|output| output.blob == Some(blob.hash))
-                || matches!(&tool, ToolPayload::Command { output, .. } if output.blob == Some(blob.hash))
-        });
         Some((
             ToolCallPayload {
                 tool,
@@ -4192,9 +4172,6 @@ impl Mapper {
         self.turn = None;
         self.pending_turn = None;
         out.push(SessionEvent::SessionLost(SessionLost {
-            expected: false,
-            opening_id: self.config.opening_id,
-            uncertain: false,
             reason: reason.to_owned(),
         }));
         out
@@ -4216,85 +4193,7 @@ fn child_state(status: &str) -> Option<SubagentState> {
 /// A raw frame of the harness's protocol, for the session's diagnostics.
 #[must_use]
 pub fn raw_frame(direction: &str, payload: &Json) -> SessionEvent {
-    use orch_agent_contract::events::NativeTraceText;
-    let method = payload
-        .get("method")
-        .and_then(Json::as_str)
-        .unwrap_or_default();
-    let item = payload
-        .pointer("/params/itemId")
-        .and_then(Json::as_str)
-        .or_else(|| payload.pointer("/params/item/id").and_then(Json::as_str));
-    let field = match method {
-        "item/agentMessage/delta" | "item/plan/delta" => Some("text"),
-        "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => Some("summary"),
-        "item/commandExecution/outputDelta" => Some("output"),
-        _ => None,
-    };
-    let mut spans = Vec::new();
-    if let (Some(item), Some(field)) = (item, field) {
-        spans.push(NativeTraceText {
-            start: false,
-            stream: format!("{item}:{field}"),
-            pointer: Some("/params/delta".into()),
-            end: false,
-        });
-    }
-    if matches!(method, "item/started" | "item/completed")
-        && let Some(item) = item
-    {
-        for (field, path) in [
-            ("text", "/params/item/text"),
-            ("summary", "/params/item/summary"),
-            ("output", "/params/item/aggregatedOutput"),
-        ] {
-            let pointer = payload
-                .pointer(path)
-                .and_then(Json::as_str)
-                .map(|_| path.to_owned());
-            spans.push(NativeTraceText {
-                start: method == "item/started" || pointer.is_some(),
-                stream: format!("{item}:{field}"),
-                pointer,
-                end: method == "item/completed",
-            });
-        }
-    }
-    let opaque_initial_summary = method == "item/started"
-        && payload
-            .pointer("/params/item/summary")
-            .and_then(Json::as_array)
-            .is_some_and(|items| !items.is_empty());
-    let complete = !opaque_initial_summary
-        && (direction == "out"
-            || payload.get("id").is_some() && method.is_empty()
-            || field.is_some()
-            || matches!(
-                method,
-                "item/started"
-                    | "item/completed"
-                    | "turn/started"
-                    | "turn/completed"
-                    | "thread/started"
-                    | "thread/closed"
-                    | "thread/name/updated"
-                    | "thread/status/changed"
-                    | "thread/settings/updated"
-                    | "thread/tokenUsage/updated"
-                    | "turn/plan/updated"
-                    | "turn/diff/updated"
-                    | "model/rerouted"
-                    | "error"
-                    | "warning"
-                    | "thread/compacted"
-                    | "item/fileChange/patchUpdated"
-                    | "item/reasoning/summaryPartAdded"
-                    | "hook/started"
-                    | "hook/completed"
-            ));
     SessionEvent::RawFrame(RawFrame {
-        text: spans,
-        text_complete: complete,
         direction: direction.to_owned(),
         payload: payload.clone(),
     })
@@ -4481,7 +4380,7 @@ fn generated_image_blob(
 /// The picture a tool item points to, kept as a blob of its own, with the type its name says. `None` when
 /// the file is not on this machine or is not a picture of a kind the mapper knows.
 fn image_blob(path: &str, outputs: &OutputStore) -> Option<(Hash, String)> {
-    if path.is_empty() || !outputs.native_paths_allowed() {
+    if path.is_empty() {
         return None;
     }
     let media_type = match Path::new(path)
@@ -4757,18 +4656,6 @@ mod tests {
     const THREAD: &str = "thr_main";
     const TURN: &str = "turn_1";
 
-    #[test]
-    fn an_isolated_native_image_path_never_reads_a_file_on_the_connector() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("private.png");
-        std::fs::write(&path, b"private connector bytes").unwrap();
-        let outputs = OutputStore::new(dir.path().join("outputs"));
-        assert!(image_blob(path.to_str().unwrap(), &outputs).is_some());
-        outputs.deny_native_paths();
-        assert!(image_blob(path.to_str().unwrap(), &outputs).is_none());
-        assert!(generated_image_blob(&json!({"savedPath":path,"result":""}), &outputs).is_none());
-    }
-
     fn id(n: u8) -> Id {
         format!("0199abcd-1234-7000-8000-0000000000{n:02}")
             .parse()
@@ -4788,8 +4675,6 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             Self {
                 mapper: Mapper::new(MapperConfig {
-                    opening_id: orch_types::new_id(),
-                    output_capture_bytes: 67_108_864,
                     thread_id: id(1),
                     segment_id: id(2),
                     native_thread: THREAD.into(),
@@ -4948,33 +4833,6 @@ mod tests {
     }
 
     #[test]
-    fn retained_tool_input_keeps_its_own_reference_without_becoming_an_output_attachment() {
-        let mut rig = Rig::new();
-        rig.begin();
-        let arguments = json!({"text":"input only ".repeat(4_000)});
-        let events = rig.item_completed(json!({"type":"dynamicToolCall","id":"input-only","tool":"outline","arguments":arguments,"contentItems":null,"success":true,"status":"completed"}));
-        let completed = events
-            .iter()
-            .find_map(|event| match event {
-                SessionEvent::ItemCompleted(item) => Some(item),
-                _ => None,
-            })
-            .expect("completed");
-        let call: ToolCallPayload = serde_json::from_value(completed.payload.clone()).unwrap();
-        let input = call.raw.input.blob.expect("the complete input is retained");
-        assert!(call.raw.output.is_none());
-        assert!(
-            completed.output_blob.is_none(),
-            "an input is not an output attachment"
-        );
-        let held: Json = serde_json::from_slice(
-            &std::fs::read(rig.outputs.directory().join(input.to_string())).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(held["arguments"], arguments);
-    }
-
-    #[test]
     fn mcp_image_results_keep_their_tool_origin_bytes_and_replay_identity()
     -> Result<(), Box<dyn std::error::Error>> {
         use base64::Engine as _;
@@ -5092,8 +4950,6 @@ mod tests {
         let replayed = replay(
             &[json!({"id":TURN, "status":"completed", "items":[item]})],
             MapperConfig {
-                opening_id: orch_types::new_id(),
-                output_capture_bytes: 67_108_864,
                 thread_id: id(1),
                 segment_id: id(2),
                 native_thread: THREAD.into(),
@@ -5906,119 +5762,6 @@ mod tests {
     }
 
     #[test]
-    fn streamed_command_output_is_retained_whole_when_completion_omits_aggregated_output() {
-        let mut rig = Rig::new();
-        rig.begin();
-        rig.item_started(command(
-            "c1",
-            "inProgress",
-            json!("1"),
-            Json::Null,
-            Json::Null,
-        ));
-        let whole = format!("{}END", "ordinary output\n".repeat(5_000));
-        for part in whole.as_bytes().chunks(4_096) {
-            rig.feed("item/commandExecution/outputDelta",json!({"threadId":THREAD,"turnId":TURN,"itemId":"c1","delta":std::str::from_utf8(part).unwrap()}));
-        }
-        let done = rig.item_completed(command("c1", "completed", json!("1"), Json::Null, json!(0)));
-        let SessionEvent::ItemCompleted(item) = &done[0] else {
-            panic!("completed")
-        };
-        let blob = item
-            .output_blob
-            .as_ref()
-            .expect("every captured byte survives beyond the inline tail");
-        assert_eq!(
-            std::fs::read(rig.outputs.directory().join(blob.hash.to_string())).unwrap(),
-            whole.as_bytes()
-        );
-    }
-
-    #[test]
-    fn shorter_completion_output_does_not_erase_bytes_already_captured_from_native_deltas() {
-        let whole = format!("{}END", "ordinary output\n".repeat(5_000));
-        for summary in ["", "END"] {
-            let mut rig = Rig::new();
-            rig.begin();
-            rig.item_started(command(
-                "c1",
-                "inProgress",
-                json!("1"),
-                Json::Null,
-                Json::Null,
-            ));
-            for part in whole.as_bytes().chunks(4_096) {
-                rig.feed("item/commandExecution/outputDelta",json!({"threadId":THREAD,"turnId":TURN,"itemId":"c1","delta":std::str::from_utf8(part).unwrap()}));
-            }
-            let done = rig.item_completed(command(
-                "c1",
-                "completed",
-                json!("1"),
-                json!(summary),
-                json!(0),
-            ));
-            let SessionEvent::ItemCompleted(item) = &done[0] else {
-                panic!("completed")
-            };
-            let call: ToolCallPayload = serde_json::from_value(item.payload.clone()).unwrap();
-            let ToolPayload::Command { output, .. } = call.tool else {
-                panic!("command")
-            };
-            assert_eq!(output.total_len, i64::try_from(whole.len()).unwrap());
-            let blob = item
-                .output_blob
-                .as_ref()
-                .expect("captured output survives a short final summary");
-            assert_eq!(
-                std::fs::read(rig.outputs.directory().join(blob.hash.to_string())).unwrap(),
-                whole.as_bytes()
-            );
-        }
-    }
-
-    #[test]
-    fn retained_output_keeps_its_original_count_and_honors_an_allowance_above_the_shipped_default()
-    {
-        let default = orch_agent_contract::output::DEFAULT_CAPTURE_BYTES;
-        let whole = "x".repeat(usize::try_from(default).unwrap() + 8_192);
-        for allowance in [default, default + 16_384] {
-            let mut rig = Rig::new();
-            rig.mapper.config.output_capture_bytes = allowance;
-            rig.begin();
-            let done = rig.item_completed(command(
-                "c1",
-                "completed",
-                json!("1"),
-                json!(whole),
-                json!(0),
-            ));
-            let item = done
-                .iter()
-                .find_map(|event| match event {
-                    SessionEvent::ItemCompleted(item) => Some(item),
-                    _ => None,
-                })
-                .expect("completed");
-            let call: ToolCallPayload = serde_json::from_value(item.payload.clone()).unwrap();
-            let ToolPayload::Command { output, .. } = call.tool else {
-                panic!("command")
-            };
-            let expected = orch_agent_contract::output::tail(&whole, allowance);
-            assert_eq!(output.total_len, i64::try_from(whole.len()).unwrap());
-            let blob = item.output_blob.as_ref().unwrap();
-            assert_eq!(blob.size, i64::try_from(expected.len()).unwrap());
-            assert_eq!(
-                output.retained.unwrap().offset,
-                output.total_len - blob.size
-            );
-            assert_eq!(
-                std::fs::read(rig.outputs.directory().join(blob.hash.to_string())).unwrap(),
-                expected.as_bytes()
-            );
-        }
-    }
-
-    #[test]
     fn a_long_output_keeps_its_end_inline_and_the_whole_in_a_file_named_by_its_hash() {
         let mut rig = Rig::new();
         rig.begin();
@@ -6532,56 +6275,6 @@ mod tests {
             )
             .is_empty()
         );
-    }
-
-    #[test]
-    fn native_server_reports_say_which_definition_the_local_program_uses() {
-        let mut rig = Rig::new();
-        rig.mapper = rig.mapper.with_mcp_definitions(
-            ["docs".to_owned()].into_iter().collect(),
-            &["extra".to_owned()],
-        );
-        rig.begin();
-        let events = rig.feed(
-            "mcpServer/startupStatus/updated",
-            json!({"threadId":THREAD,"name":"docs","status":"ready"}),
-        );
-        assert!(events.iter().any(|event| matches!(event, SessionEvent::ItemCompleted(item) if item.payload["data"]["value"]["definition_source"]=="native")));
-        let events = rig.feed(
-            "mcpServer/startupStatus/updated",
-            json!({"threadId":THREAD,"name":"extra","status":"ready"}),
-        );
-        assert!(events.iter().any(|event| matches!(event, SessionEvent::ItemCompleted(item) if item.payload["data"]["value"]["definition_source"]=="orch")));
-    }
-
-    #[test]
-    fn a_connection_report_belongs_to_the_configuration_of_its_actual_opening() {
-        let mut rig = Rig::new();
-        let opening = orch_types::new_id();
-        rig.mapper = rig.mapper.with_opening_command(Some(opening));
-        rig.mapper = rig.mapper.with_mcp_definitions(
-            ["docs".to_owned()].into_iter().collect(),
-            &["orch".to_owned()],
-        );
-        let setup = rig.mapper.mcp_configuration(rig.clock.time());
-        assert!(setup.iter().any(|event|matches!(event,SessionEvent::ItemCompleted(item) if item.payload["data"]["value"]["opening_command"]==json!(opening))));
-        let epoch = setup
-            .iter()
-            .find_map(|event| match event {
-                SessionEvent::ItemCompleted(item)
-                    if item.payload["data"]["change"] == "mcp_configuration" =>
-                {
-                    Some(item.payload["data"]["value"]["epoch"].clone())
-                }
-                _ => None,
-            })
-            .expect("the actual opening names its MCP configuration");
-        rig.begin();
-        let events = rig.feed(
-            "mcpServer/startupStatus/updated",
-            json!({"threadId":THREAD,"name":"orch","status":"ready"}),
-        );
-        assert!(events.iter().any(|event| matches!(event,SessionEvent::ItemCompleted(item) if item.payload["data"]["value"]["epoch"]==epoch && item.payload["data"]["value"]["definition_source"]=="orch")));
     }
 
     #[test]
@@ -7671,8 +7364,6 @@ mod tests {
                 command("c1", "completed", json!("9"), json!("ok\n"), json!(0)),
             ] })];
         let config = MapperConfig {
-            opening_id: orch_types::new_id(),
-            output_capture_bytes: 67_108_864,
             thread_id: id(1),
             segment_id: id(2),
             native_thread: THREAD.into(),
@@ -7707,8 +7398,6 @@ mod tests {
             replay(
                 &running,
                 MapperConfig {
-                    opening_id: orch_types::new_id(),
-                    output_capture_bytes: 67_108_864,
                     thread_id: id(1),
                     segment_id: id(2),
                     native_thread: THREAD.into(),
@@ -7734,8 +7423,6 @@ mod tests {
             })
             .collect();
         let config = MapperConfig {
-            opening_id: orch_types::new_id(),
-            output_capture_bytes: 67_108_864,
             thread_id: id(1),
             segment_id: id(2),
             native_thread: THREAD.into(),
@@ -7784,8 +7471,6 @@ mod tests {
         ];
         let source_before = serde_json::to_vec(&turns).unwrap();
         let config = MapperConfig {
-            opening_id: orch_types::new_id(),
-            output_capture_bytes: 67_108_864,
             thread_id: id(1),
             segment_id: id(2),
             native_thread: THREAD.into(),
@@ -7893,8 +7578,6 @@ mod tests {
             windows: None,
         };
         let config = MapperConfig {
-            opening_id: orch_types::new_id(),
-            output_capture_bytes: 67_108_864,
             thread_id: id(1),
             segment_id: id(2),
             native_thread: THREAD.into(),

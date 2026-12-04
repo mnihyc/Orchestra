@@ -4,12 +4,11 @@
  * what the pointer reads when it rests on the button, with the shortcut beside it when there is one.
  */
 import { LoaderCircle } from 'lucide-react';
-import { memo, useCallback, useLayoutEffect, useRef, type ButtonHTMLAttributes, type MouseEvent, type ReactNode, type Ref } from 'react';
+import type { ButtonHTMLAttributes, MouseEvent, ReactNode, Ref } from 'react';
 
 import { ActionIcon, actionForLabel, type ActionId } from '@/ui/actions';
 import { cx } from '@/ui/cx';
-import { ControlLabel } from '@/ui/Tooltip';
-import { useReadProgress } from '@/lib/useReadProgress';
+import { Tooltip } from '@/ui/Tooltip';
 
 export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label' | 'children'> {
   /** What the button does, in words. */
@@ -44,11 +43,11 @@ const LOOKS = {
 };
 
 /** An explicit state/value description stays complete after the tooltip's Slot merges its own id. */
-function IconButtonFace({ ownerDescription, children, ref, type = 'button', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { ownerDescription?: string | undefined; ref?: Ref<HTMLButtonElement> }) {
-  return <button {...props} type={type} ref={ref} aria-describedby={ownerDescription ?? props['aria-describedby']}>{children}</button>;
+function IconButtonFace({ ownerDescription, children, ref, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { ownerDescription?: string | undefined; ref?: Ref<HTMLButtonElement> }) {
+  return <button {...props} ref={ref} aria-describedby={ownerDescription ?? props['aria-describedby']}>{children}</button>;
 }
 
-const IconButtonControl = memo(function IconButtonControl({
+export function IconButton({
   label,
   action,
   icon,
@@ -66,8 +65,7 @@ const IconButtonControl = memo(function IconButtonControl({
   ref,
   ...rest
 }: IconButtonProps) {
-  const slow = useReadProgress(pending);
-  const act = action;
+  const act = action ?? actionForLabel(label);
   const look = LOOKS[variant];
   const press = (event: MouseEvent<HTMLButtonElement>) => {
     if (pending || blocked) {
@@ -99,19 +97,10 @@ const IconButtonControl = memo(function IconButtonControl({
         onClick={press}
         {...rest}
       >
-        {slow ? <LoaderCircle className="animate-spin" aria-hidden /> : act === undefined ? icon : <ActionIcon action={act} />}
+        {pending ? <LoaderCircle className="animate-spin" aria-hidden /> : act === undefined ? icon : <ActionIcon action={act} />}
       </IconButtonFace>
   );
-  return <ControlLabel content={reason ?? label} shortcut={shortcut} side={side}>
+  return <Tooltip content={reason ?? label} shortcut={shortcut} side={side}>
     {disabled ? <span className="inline-flex" tabIndex={0}>{face}</span> : face}
-  </ControlLabel>;
-});
-
-export function IconButton({ label, action, icon, onClick, ...props }: IconButtonProps) {
-  const act = action ?? actionForLabel(label);
-  const latest = useRef(onClick);
-  useLayoutEffect(() => { latest.current = onClick; }, [onClick]);
-  const press = useCallback((event: MouseEvent<HTMLButtonElement>) => latest.current?.(event), []);
-  // Choosing another tab can supply a new callback while the button, its icon and its tooltip stay the same.
-  return <IconButtonControl {...props} label={label} {...(act === undefined ? { icon } : { action: act })} onClick={press} />;
+  </Tooltip>;
 }

@@ -91,8 +91,6 @@ pub struct SessionRecord {
     pub workspace_configuration: Option<orch_agent_contract::session::WorkspaceConfiguration>,
     /// A once-per-revision explanation of the pinned resume instruction limitation.
     pub instructions_notice: Option<String>,
-    /// Local native instruction files and the session spec needed only when their bytes change.
-    pub(crate) instruction_reload: Option<crate::sessions::InstructionReload>,
     /// The attached mounts.
     pub mounts: Vec<MountGrant>,
     /// Where the tools are carried out, if that is not where the harness is.
@@ -200,7 +198,7 @@ struct ResultProbe {
 }
 
 /// The sessions that want their raw frames reported, by the harness's thread id.
-pub type RawTable = Arc<Mutex<HashMap<String, (ThreadId, Id, Id)>>>;
+pub type RawTable = Arc<Mutex<HashMap<String, (ThreadId, Id)>>>;
 
 #[derive(Clone)]
 enum Delivery {
@@ -216,7 +214,6 @@ pub struct Shared {
     event_batch: Mutex<VecDeque<Delivery>>,
     clock: Arc<dyn Clock>,
     outputs: OutputStore,
-    program_io: Mutex<Option<Arc<dyn orch_agent_contract::program_work::ProgramIo>>>,
     rpc: Rpc,
     unloads: Mutex<HashMap<String, Vec<tokio::sync::oneshot::Sender<()>>>>,
     /// The native threads this process has loaded and not acknowledged unloading: a process started after
@@ -243,8 +240,6 @@ pub struct Shared {
     result_probe: Mutex<Option<ResultProbe>>,
     /// The sign-in that runs, and what is known of who is signed in.
     pub login: LoginTracker,
-    copied_token: Mutex<Option<crate::copied_token::Token>>,
-    copied_requests: Mutex<Vec<RequestId>>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -311,18 +306,13 @@ pub fn raw_tap(sink: EventSink, table: RawTable) -> FrameTap {
                 .get("params")
                 .and_then(thread_of)
                 .and_then(|thread| lock(&table).get(thread).copied());
-            let Some((thread_id, segment_id, opening_id)) = target else {
+            let Some((thread_id, segment_id)) = target else {
                 let sink = sink.clone();
                 return Box::pin(async move { !sink.is_closed() });
             };
             let event = raw_frame(direction.name(), frame);
             let sink = sink.clone();
-            Box::pin(async move {
-                sink.for_opening(opening_id)
-                    .session(thread_id, segment_id, event)
-                    .await
-                    .is_ok()
-            })
+            Box::pin(async move { sink.session(thread_id, segment_id, event).await.is_ok() })
         },
     )
 }
@@ -420,7 +410,6 @@ impl Shared {
             event_batch: Mutex::new(VecDeque::new()),
             clock,
             outputs,
-            program_io: Mutex::new(None),
             rpc,
             state: Mutex::new(State::default()),
             end_changed: tokio::sync::Notify::new(),
@@ -439,122 +428,9 @@ impl Shared {
             native_result_wait,
             native_result_buffer_bytes,
             login: LoginTracker::default(),
-            copied_token: Mutex::new(None),
-            copied_requests: Mutex::new(Vec::new()),
             #[cfg(test)]
             result_probe: Mutex::new(None),
         })
-    }
-
-    pub(crate) fn has_current_copy(&self) -> bool {
-        lock(&self.copied_token)
-            .as_ref()
-            .is_some_and(|token| token.expires > self.clock.time())
-    }
-
-    pub(crate) async fn require_current_copy(&self, thread: ThreadId) -> Result<(), AdapterError> {
-        let expired = {
-            lock(&self.copied_token)
-                .as_ref()
-                .is_some_and(|token| token.expires <= self.clock.time())
-        };
-        if !expired {
-            return Ok(());
-        }
-        let _gate = self.event_gate.lock().await;
-        if let Some(record) = lock(&self.state).sessions.get(&thread) {
-            self.emit_session(
-                &record.mapper,
-                SessionEvent::CredentialNeeded(orch_agent_contract::events::CredentialNeeded {
-                    reason: orch_agent_contract::credentials::CredentialNeed::Expiring,
-                }),
-            );
-        }
-        self.flush_events().await;
-        Err(AdapterError::CredentialUnusable(
-            "The session needs a current access-token copy.".into(),
-        ))
-    }
-
-    /// A native refresh is answered only with the replacement accepted under the current lease.
-    pub(crate) async fn install_copy(
-        &self,
-        token: crate::copied_token::Token,
-    ) -> Result<(), AdapterError> {
-        if token.expires <= self.clock.time() {
-            return Err(AdapterError::CredentialUnusable(
-                "The replacement access token has expired.".into(),
-            ));
-        }
-        let needs_login = { lock(&self.copied_requests).is_empty() };
-        if needs_login {
-            self.rpc
-                .call("account/login/start", token.login())
-                .await
-                .map_err(|_| {
-                    AdapterError::CredentialUnusable(
-                        "The native program could not accept the access token.".into(),
-                    )
-                })?;
-        }
-        let _gate = self.event_gate.lock().await;
-        let answer = token.response();
-        *lock(&self.copied_token) = Some(token);
-        let waiting = std::mem::take(&mut *lock(&self.copied_requests));
-        for id in waiting {
-            self.queue_reply(&id, answer.clone()).map_err(|_| {
-                AdapterError::HarnessUnavailable("The native token request has closed.".into())
-            })?;
-        }
-        if !self.flush_events().await {
-            return Err(AdapterError::HarnessUnavailable(
-                "The native token reply could not be delivered.".into(),
-            ));
-        }
-        Ok(())
-    }
-
-    pub(crate) async fn forget_copy(&self) {
-        let _gate = self.event_gate.lock().await;
-        *lock(&self.copied_token) = None;
-        let waiting = std::mem::take(&mut *lock(&self.copied_requests));
-        for id in waiting {
-            let _ = self.queue_rejection(&id, METHOD_NOT_FOUND, "The sign-in ended.");
-        }
-        self.flush_events().await;
-    }
-
-    fn request_copy(&self, id: RequestId, params: &Json) {
-        let owns = lock(&self.copied_token).as_ref().is_some_and(|current| {
-            params
-                .get("previousAccountId")
-                .and_then(Json::as_str)
-                .is_none_or(|account| account == current.account.as_str())
-        });
-        let state = lock(&self.state);
-        if !owns || state.sessions.is_empty() {
-            let _ = self.queue_rejection(
-                &id,
-                METHOD_NOT_FOUND,
-                "This session has no copied sign-in to renew.",
-            );
-            return;
-        }
-        let mut waiting = lock(&self.copied_requests);
-        let first = waiting.is_empty();
-        if !waiting.contains(&id) {
-            waiting.push(id);
-        }
-        if first {
-            for record in state.sessions.values() {
-                self.emit_session(
-                    &record.mapper,
-                    SessionEvent::CredentialNeeded(orch_agent_contract::events::CredentialNeeded {
-                        reason: orch_agent_contract::credentials::CredentialNeed::Rejected,
-                    }),
-                );
-            }
-        }
     }
 
     /// The connection to the harness.
@@ -577,11 +453,6 @@ impl Shared {
     #[must_use]
     pub fn outputs(&self) -> &OutputStore {
         &self.outputs
-    }
-
-    pub(crate) fn set_program_io(&self, io: Arc<dyn orch_agent_contract::program_work::ProgramIo>) {
-        self.outputs.deny_native_paths();
-        *lock(&self.program_io) = Some(io);
     }
 
     /// Where the adapter reports.
@@ -632,7 +503,6 @@ impl Shared {
     #[must_use]
     pub fn status(&self, state: HarnessState, detail: Option<String>) -> HarnessStatus {
         HarnessStatus {
-            home: None,
             status: state,
             detail,
             harness_version: Some(self.version.clone()),
@@ -670,11 +540,6 @@ impl Shared {
         opened: SessionEvent,
         sources: crate::viewed_images::Sources,
     ) {
-        let sources = if lock(&self.program_io).is_some() {
-            sources.isolated()
-        } else {
-            sources
-        };
         let _gate = self.event_gate.lock().await;
         self.flush_events().await;
         let thread = record.mapper.thread_id();
@@ -711,38 +576,6 @@ impl Shared {
     }
     /// Maps and delivers one bounded operation outside the state lock.
     pub async fn on_notification(self: &Arc<Self>, method: &str, params: &Json) {
-        let unit = lock(&self.program_io).clone();
-        let mut prepared = None;
-        if let Some(io) = unit {
-            if !crate::program_work::image_notice(method, params) {
-                // Keep the ordinary request meter's timing and counters, without mapping
-                // unrelated native items into history or the connector's output store.
-                let _gate = self.event_gate.lock().await;
-                if let Some(owner) = self.owner_of(params) {
-                    let mut state = lock(&self.state);
-                    if let Some(record) = state.sessions.get_mut(&owner) {
-                        record
-                            .mapper
-                            .observe_request(method, params, self.clock.time(), &[]);
-                        self.emit_mapped(&mut record.mapper, Vec::new());
-                    }
-                }
-                self.flush_events().await;
-                return;
-            }
-            let mut frame = params.clone();
-            // Item notifications carry each verified picture. End frames may also echo
-            // a complete native transcript, which has no place in an image result.
-            if let Some(turn) = frame.get_mut("turn").and_then(Json::as_object_mut) {
-                turn.remove("items");
-            }
-            if let Some(thread) = frame.get_mut("thread").and_then(Json::as_object_mut) {
-                thread.remove("turns");
-            }
-            crate::program_work::prepare_image(io.as_ref(), method, &mut frame).await;
-            prepared = Some(frame);
-        }
-        let params = prepared.as_ref().unwrap_or(params);
         let _gate = self.event_gate.lock().await;
         self.flush_events().await;
         if method == "warning" && thread_of(params).is_none() {
@@ -1230,20 +1063,6 @@ impl Shared {
 
     /// Maps and delivers one bounded operation outside the state lock.
     pub async fn on_request(self: &Arc<Self>, id: RequestId, method: &str, params: &Json) {
-        if lock(&self.program_io).is_some() {
-            if let Err(error) = self
-                .rpc
-                .respond_error(
-                    &id,
-                    METHOD_NOT_FOUND,
-                    "This capability unit has no connector tools.",
-                )
-                .await
-            {
-                self.rpc.fail_connection(&error.to_string());
-            }
-            return;
-        }
         let _gate = self.event_gate.lock().await;
         self.flush_events().await;
         self.dispatch(
@@ -1266,7 +1085,7 @@ impl Shared {
         self.flush_events().await;
         let sole = {
             let state = lock(&self.state);
-            (state.sessions.len() == 1 && lock(&self.program_io).is_none())
+            (state.sessions.len() == 1)
                 .then(|| state.sessions.keys().next().copied())
                 .flatten()
         };
@@ -1372,7 +1191,6 @@ impl Shared {
 
     fn emit_session(&self, mapper: &Mapper, event: SessionEvent) {
         self.stage_event(AdapterEvent::Session {
-            native_opening_id: Some(mapper.opening_id()),
             thread_id: mapper.thread_id(),
             segment_id: mapper.segment_id(),
             event,
@@ -1385,7 +1203,6 @@ impl Shared {
             for (turn_id, request) in requests.take().unwrap_or_default() {
                 self.stage_event(AdapterEvent::ModelRequest(Box::new(
                     orch_agent_contract::requests::ModelRequestReport {
-                        native_opening_id: Some(mapper.opening_id()),
                         thread_id: mapper.thread_id(),
                         segment_id: mapper.segment_id(),
                         turn_id,
@@ -1447,16 +1264,13 @@ impl Shared {
         state.result_gates.remove(&thread);
         if let Some(earlier) = state.sessions.remove(&thread) {
             state.by_native.retain(|_, owner| *owner != thread);
-            lock(&self.raw).retain(|_, (owner, _, _)| *owner != thread);
+            lock(&self.raw).retain(|_, (owner, _)| *owner != thread);
             drop(earlier);
         }
         state.by_native.insert(native.clone(), thread);
         lock(&self.loaded).insert(native.clone());
         if raw_events {
-            lock(&self.raw).insert(
-                native.clone(),
-                (thread, segment, record.mapper.opening_id()),
-            );
+            lock(&self.raw).insert(native.clone(), (thread, segment));
         }
         let resumed = matches!(&opened,SessionEvent::SessionOpened(opened) if opened.resumed)
             && state.unexpectedly_closed.remove(
@@ -1467,7 +1281,6 @@ impl Shared {
                 },
             );
         self.stage_event(AdapterEvent::Session {
-            native_opening_id: Some(record.mapper.opening_id()),
             thread_id: thread,
             segment_id: segment,
             event: opened,
@@ -1486,7 +1299,7 @@ impl Shared {
         state.image_sources.remove(&thread);
         state.result_gates.remove(&thread);
         state.by_native.retain(|_, owner| *owner != thread);
-        lock(&self.raw).retain(|_, (owner, _, _)| *owner != thread);
+        lock(&self.raw).retain(|_, (owner, _)| *owner != thread);
         for (reference, asked) in record.approvals.drain() {
             if !asked.pending.answered && !asked.pending.closed {
                 self.refuse(&asked, &reference, &record.mapper);
@@ -1676,11 +1489,7 @@ impl Shared {
         });
         let adopted = method == "thread/started" && record.mapper.follows(thread);
         let children: Vec<String> = record.mapper.child_threads().map(str::to_owned).collect();
-        let raw_target = (
-            record.mapper.thread_id(),
-            record.mapper.segment_id(),
-            record.mapper.opening_id(),
-        );
+        let raw_target = (record.mapper.thread_id(), record.mapper.segment_id());
         self.emit_mapped(&mut record.mapper, events);
         if let Some(metadata) = image_source
             && let Some(source) = state.image_sources.get_mut(&owner)
@@ -1769,7 +1578,8 @@ impl Shared {
         thread: ThreadId,
     ) -> Result<orch_agent_contract::background::NativeBackground, AdapterError> {
         use orch_agent_contract::background::{
-            BackgroundPlace, BackgroundState, NativeBackground, NativeBackgroundCommand,
+            BackgroundPlace, BackgroundState, COMMAND_PREVIEW_BYTES, NativeBackground,
+            NativeBackgroundCommand, SNAPSHOT_COMMANDS,
         };
         let (native, place) = self.with_session(thread, |record| {
             (
@@ -1801,12 +1611,20 @@ impl Shared {
             Err(error) => return Err(crate::map_rpc(error)),
         };
         let mut items = Vec::new();
-        for terminal in terminals {
+        for terminal in terminals.into_iter().take(SNAPSHOT_COMMANDS) {
             let turn_id = self.with_session(thread, |record| {
                 record.mapper.command_turn(&terminal.item_id)
             })?;
-            let command = terminal.command;
-            let command_truncated = false;
+            let mut command = terminal.command;
+            let command_truncated = command.as_mut().is_some_and(|text| {
+                let mut end = text.len().min(COMMAND_PREVIEW_BYTES);
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                let shortened = end < text.len();
+                text.truncate(end);
+                shortened
+            });
             items.push(NativeBackgroundCommand {
                 id: command_identity(&native, &terminal.item_id, &terminal.process_id),
                 native_item_ref: Some(terminal.item_id),
@@ -1924,6 +1742,10 @@ impl Shared {
                 )
                 .await?;
             items.extend(page.data);
+            if items.len() > orch_agent_contract::background::SNAPSHOT_COMMANDS {
+                items.truncate(orch_agent_contract::background::SNAPSHOT_COMMANDS);
+                return Ok((items, false));
+            }
             cursor = page.next_cursor;
             let Some(next) = &cursor else {
                 return Ok((items, true));
@@ -2051,10 +1873,6 @@ impl Shared {
 
     /// Handles a request of the harness, which waits for an answer.
     fn stage_on_request(&self, id: RequestId, method: &str, params: &Json, at: Time) {
-        if method == "account/chatgptAuthTokens/refresh" {
-            self.request_copy(id, params);
-            return;
-        }
         let thread = thread_of(params).map(str::to_owned);
         let mut state = lock(&self.state);
         let owner = thread
@@ -2294,7 +2112,6 @@ impl Shared {
         lock(&self.state).result_gates.clear();
         lock(&self.raw).clear();
         self.stage_event(AdapterEvent::Status(HarnessStatus {
-            home: None,
             status: if stopping {
                 HarnessState::Offline
             } else {
@@ -2481,11 +2298,9 @@ mod tests {
         for (number, native) in [(1, "slow"), (2, "other")] {
             let thread = Id::from_u128(number);
             let mut mapper = Mapper::new(crate::events::MapperConfig {
-                opening_id: orch_types::new_id(),
                 thread_id: thread,
                 segment_id: Id::from_u128(number + 10),
                 native_thread: native.into(),
-                output_capture_bytes: orch_agent_contract::output::DEFAULT_CAPTURE_BYTES,
                 directory: "/workspace".into(),
             })
             .with_native_web_results(true)
@@ -2503,7 +2318,6 @@ mod tests {
                     instruction_root_marker: false,
                     workspace_configuration: None,
                     instructions_notice: None,
-                    instruction_reload: None,
                     mounts: Vec::new(),
                     remote: None,
                     approvals: HashMap::new(),
@@ -2728,11 +2542,9 @@ mod tests {
             thread,
             SessionRecord {
                 mapper: Mapper::new(crate::events::MapperConfig {
-                    opening_id: orch_types::new_id(),
                     thread_id: thread,
                     segment_id: segment,
                     native_thread: "native".into(),
-                    output_capture_bytes: orch_agent_contract::output::DEFAULT_CAPTURE_BYTES,
                     directory: "/workspace".into(),
                 }),
                 directory: "/workspace".into(),
@@ -2741,7 +2553,6 @@ mod tests {
                 instruction_root_marker: false,
                 workspace_configuration: None,
                 instructions_notice: None,
-                instruction_reload: None,
                 mounts: Vec::new(),
                 remote: None,
                 approvals: HashMap::new(),

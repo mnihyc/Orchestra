@@ -21,11 +21,11 @@ function kind(name: string, parameters: unknown[]): HarnessKindInfo {
   const harness = harnessName(name);
   return { kind: name, title: harness.name, builds: [], program: null, harness, descriptor: agentDescriptor(harness.name, { kind: name, parameters: parameters as AgentDescriptor['parameters'] }) };
 }
-const codex = () => { const declared = kind('codex', [parameter('cyber_access_program', 'Access program', ACCESS, 'codex.cyber_access'), parameter('reasoning_summary', 'Reasoning summary', 'How much it says.')]); declared.descriptor = Object.assign({}, declared.descriptor, { features: { 'codex.cyber_access': true } }); return declared; };
+const codex = () => kind('codex', [parameter('cyber_access_program', 'Access program', ACCESS, 'codex.cyber_access'), parameter('reasoning_summary', 'Reasoning summary', 'How much it says.')]);
 
-function Draft({ initial = {}, inherited = {}, changed }: { initial?: unknown; inherited?: unknown; changed?: (value: unknown) => void }) {
+function Draft({ initial = {}, defaults = { 'codex.cyber_access': true }, inherited = {}, changed }: { initial?: unknown; defaults?: unknown; inherited?: unknown; changed?: (value: unknown) => void }) {
   const [value, setValue] = useState<unknown>(initial);
-  return <AgentFeaturesChoice shape={{ type: 'json' }} label="Agent features" value={value} inherited={inherited}
+  return <AgentFeaturesChoice shape={{ type: 'json' }} label="Agent features" value={value} defaults={defaults} inherited={inherited}
     onChange={(next) => { setValue(next); changed?.(next); }} />;
 }
 
@@ -36,9 +36,7 @@ it('says the first sentence of what a parameter does, whole', () => {
 });
 
 it('names a feature by the program and the parameter that carry it, one entry for a feature however many name it', () => {
-  const shared = kind('claude-code', [parameter('program', 'Access program', 'Another program.', 'codex.cyber_access'), parameter('plan', 'Plan', 'Plans first.', 'plans')]);
-  shared.descriptor = Object.assign({}, shared.descriptor, { features: { 'codex.cyber_access': true } });
-  const offers = featureOffers([codex(), shared], 'en', (name) => harnessName(name).name);
+  const offers = featureOffers([codex(), kind('claude-code', [parameter('program', 'Access program', 'Another program.', 'codex.cyber_access'), parameter('plan', 'Plan', 'Plans first.', 'plans')])], 'en', (name) => harnessName(name).name);
   // In the order of their names.
   expect(offers.map((offer) => offer.feature)).toEqual(['plans', 'codex.cyber_access']);
   expect(offers[0]?.name).toBe('Claude Code: Plan');
@@ -97,7 +95,7 @@ it('shows a stored feature that no installed program names, with a way to remove
 
 it('says so where no installed program has a feature to switch', async () => {
   state.kinds = [kind('claude-code', [parameter('plan', 'Plan', 'Plans first.')])];
-  show(<Draft />);
+  show(<Draft defaults={{}} />);
   expect(await screen.findByText('No installed agent program has a feature to switch.')).toBeInTheDocument();
   expect(screen.queryByRole('switch')).not.toBeInTheDocument();
 });
@@ -108,18 +106,5 @@ it('summarises the value by the program and the parameter, and says where nothin
   expect(await screen.findByText('Codex: Access program (On)')).toBeInTheDocument();
   unmount();
   show(<AgentFeaturesSummary value={{}} />);
-  expect(screen.getByText('Program default')).toBeInTheDocument();
-});
-
-it('reads a second program’s shipped feature and its source from the declaration with empty shared defaults', async () => {
-  const second = kind('fake', [parameter('tools', 'Extra tools', 'Additional tools.', 'fake.extra_controls')]);
-  second.descriptor = Object.assign({}, second.descriptor, { features: { 'fake.extra_controls': true } });
-  state.kinds = [second];
-  const changed = vi.fn();
-  show(<Draft changed={changed} />);
-  const feature = await screen.findByRole('switch', { name: /Extra tools/ });
-  expect(feature).toBeChecked();
-  expect(screen.getByText('Program default')).toBeVisible();
-  await userEvent.click(feature);
-  expect(changed).toHaveBeenLastCalledWith({ 'fake.extra_controls': false });
+  expect(screen.getByText('No feature is set')).toBeInTheDocument();
 });

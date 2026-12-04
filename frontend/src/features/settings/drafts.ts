@@ -1,14 +1,14 @@
 /** The structured values (objects and lists) being edited as a draft, which nothing but their own Save or Discard may write or drop.
  *
- * Each row owns one hold in its workbench instance. Activity may pause the row's effects, but only saving, discarding or removing its view releases that hold.
+ * Each open draft holds itself here while it differs from what is saved. The workbench reads the count to mark its view as having unsaved changes, so that
+ * closing the view, reloading the page or changing section asks once; the same hold lets that one question save or discard every draft.
  */
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect } from 'react';
 import { create } from 'zustand';
 
 import { useWorkbench } from '@/features/workbench/store';
 import { useViewSaveGuard } from '@/features/workbench/CloseViews';
 import { useViewInstance } from '@/features/workbench/instance';
-import { allTabs } from '@/features/workbench/layout';
 
 export interface DraftHold {
   /** Writes the draft; whether it was written. */
@@ -17,82 +17,48 @@ export interface DraftHold {
   discard: () => void;
 }
 
-const holds = new Map<symbol, { view: string | undefined; draft: DraftHold }>();
-const useHeld = create<{ counts: ReadonlyMap<string | undefined, number> }>(() => ({ counts: new Map() }));
-const marked = new Set<string>();
+const holds = new Map<string, DraftHold>();
+const useHeld = create<{ count: number }>(() => ({ count: 0 }));
 
-function publish(): void {
-  const counts = new Map<string | undefined, number>();
-  for (const { view } of holds.values()) counts.set(view, (counts.get(view) ?? 0) + 1);
-  useHeld.setState({ counts });
-  for (const view of new Set([...marked, ...counts.keys()])) {
-    if (view === undefined) continue;
-    const dirty = counts.has(view);
-    if (dirty) marked.add(view); else marked.delete(view);
-    useWorkbench.getState().setUnsaved(view, dirty);
-  }
-}
-
-function release(id: symbol): void {
-  if (holds.delete(id)) publish();
-}
-
-/** How many drafts this view holds, including its paused sections and pages. */
+/** How many drafts are open and unsaved. */
 export function useUnsavedDrafts(): number {
-  const view = useViewInstance()?.id;
-  return useHeld((state) => state.counts.get(view) ?? 0);
+  return useHeld((state) => state.count);
 }
 
-/** Distinct row identities keep two editors of the same setting independent. */
-export function useHoldDraft(holding: boolean, draft: DraftHold): void {
-  const view = useViewInstance()?.id;
-  const [id] = useState(() => Symbol('setting draft'));
-  const latest = useRef(draft);
-  useLayoutEffect(() => { latest.current = draft; });
-  useEffect(() => {
-    if (holding) {
-      holds.set(id, { view, draft: { save: () => latest.current.save(), discard: () => latest.current.discard() } });
-      publish();
-    } else release(id);
-    return () => {
-      // Hiding a kept view or one of its pages pauses effects without ending draft ownership.
-      if (view === undefined || !allTabs(useWorkbench.getState().layout).some((tab) => tab.id === view)) release(id);
-    };
-  }, [id, view, holding]);
-  useDraftGuard();
+/** Holds one draft until it is released; the returned function lets go of it. */
+export function holdDraft(id: string, hold: DraftHold): () => void {
+  holds.set(id, hold);
+  useHeld.setState({ count: holds.size });
+  return () => {
+    if (holds.get(id) !== hold) return;
+    holds.delete(id);
+    useHeld.setState({ count: holds.size });
+  };
 }
 
-/** The workbench's existing loss question acts only on drafts owned by the affected view. */
+async function saveAll(): Promise<boolean> {
+  const results = await Promise.all([...holds.values()].map((hold) => hold.save()));
+  return results.every(Boolean);
+}
+
+function discardAll(): void {
+  for (const hold of [...holds.values()]) hold.discard();
+}
+
+/** The one question every open draft shares. */
+const GUARD = { save: saveAll, discard: discardAll };
+
+/** Marks the view this editor stands in as having unsaved changes while any draft is held, and answers the question closing it asks. */
 export function useDraftGuard(): void {
-  const view = useViewInstance()?.id;
-  const guard = useMemo(() => ({
-    save: async () => {
-      let saved = true;
-      for (const [id, held] of [...holds]) {
-        if (held.view !== view) continue;
-        if (await held.draft.save()) { if (holds.get(id) === held) release(id); }
-        else saved = false;
-      }
-      return saved;
-    },
-    discard: () => {
-      for (const [id, held] of [...holds]) {
-        if (held.view !== view) continue;
-        held.draft.discard();
-        if (holds.get(id) === held) release(id);
-      }
-    },
-  }), [view]);
-  useViewSaveGuard(view, guard);
+  const instance = useViewInstance()?.id;
+  const unsaved = useUnsavedDrafts() > 0;
+  useEffect(() => {
+    if (instance === undefined) return;
+    useWorkbench.getState().setUnsaved(instance, unsaved);
+    return () => useWorkbench.getState().setUnsaved(instance, false);
+  }, [instance, unsaved]);
+  useViewSaveGuard(instance, GUARD);
 }
-
-useWorkbench.subscribe((next, before) => {
-  if (next.layout === before.layout) return;
-  const live = new Set(allTabs(next.layout).map((tab) => tab.id));
-  let removed = false;
-  for (const [id, held] of holds) if (held.view !== undefined && !live.has(held.view)) { holds.delete(id); removed = true; }
-  if (removed) publish();
-});
 
 /** What the server said was wrong with a draft, by the member each is about (`thread.min_interval_secs`); the row supplies it to the editor of its value. */
 export const DraftFaults = createContext<readonly { path: string; message: string }[]>([]);

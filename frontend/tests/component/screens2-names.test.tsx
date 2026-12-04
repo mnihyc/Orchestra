@@ -12,13 +12,13 @@ import { show } from './support';
 const fixture = vi.hoisted(() => ({
   policy: { allowed: ['place', 'host', 'link'], publish: { incoming_address: 'build.example.test', listen: 'all', ranges: [{ from: 41000, to: 41015 }] }, limits: null },
 }));
-vi.mock('@/features/access/AccessDialog', async (loadOriginal) => ({ ...await loadOriginal<object>(), openAccess: vi.fn() }));
-vi.mock('@/features/help/open', async (loadOriginal) => ({ ...await loadOriginal<object>(), useHelpOpener: () => vi.fn() }));
-vi.mock('@/api/access', async (loadOriginal) => ({ ...await loadOriginal<object>(), permissionsQuery: {
+vi.mock('@/features/access/AccessDialog', () => ({ openAccess: vi.fn() }));
+vi.mock('@/features/help/open', () => ({ useHelpOpener: () => vi.fn() }));
+vi.mock('@/api/access', () => ({ permissionsQuery: {
   queryKey: ['screen-names-permissions'],
   queryFn: () => Promise.resolve({ permissions: [{ name: 'future.use', label: 'Use report viewer' }] }),
 } }));
-vi.mock('@/api/resources', async (loadOriginal) => ({ ...await loadOriginal<object>(),
+vi.mock('@/api/resources', () => ({
   machinePolicyQuery: () => ({ queryKey: ['screen-names-policy'], queryFn: () => Promise.resolve({ machine: { id: 'machine', name: 'Build machine', online: true, platform_os: 'linux', placement: 'connected' }, command: 'orch-node policy', reported_at: null, keys: [{
     key: 'ports', value: fixture.policy, bounds: 'machine', writable: false, delegated: false,
     definition: { key: 'ports', title: 'Ports', meaning: 'The machine port ceiling.', sections: ['node'], delegable: true,

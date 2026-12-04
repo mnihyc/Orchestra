@@ -30,14 +30,15 @@ function HiddenHistory({ snapshot }: { snapshot: ThreadSync }) {
     preferences.setHideHistory(true);
     return () => preferences.setHideHistory(false);
   }, [preferences.setHideHistory]);
-  return <div data-notice-detail={preferences.detail}><StoredTimeline snapshot={snapshot} /></div>;
+  return <div data-notice-detail={preferences.detail} data-notice-live={preferences.liveTools}><StoredTimeline snapshot={snapshot} /></div>;
 }
 
-for (const locale of ['en', 'zh-CN'] as const) for (const mode of ['normal', 'verbose', 'diagnostics'] as const)
+for (const locale of ['en', 'zh-CN'] as const) for (const mode of ['focused', 'full', 'live'] as const)
   it(`keeps native warnings and unreadable-diff notices outside folded work in ${locale}/${mode}`, async () => {
     await setLocale(locale);
+    const detail = mode === 'focused' ? 'summary' : 'steps', live = mode === 'live';
     const source = snapshot(), done = turn('notice-turn', { ordinal: 1, state: 'completed', inputId: 'notice-input' });
-    reader.state = { timeline: { threads: { [source.thread.id]: { work_detail: mode } } } };
+    reader.state = { timeline: { threads: { [source.thread.id]: { work_detail: detail, live_tools: live, diagnostics: false } } } };
     const message = 'The selected model changed. <script>plain text</script>';
     const report = (id: string, change: string, value: unknown) => marker(id, { marker: 'harness_changed', data: {
       program: 'Codex', change, subject: null, previous: { state: 'unsupported' }, expected: { state: 'unsupported' }, value,
@@ -51,10 +52,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const mode of ['normal', 've
     const warning = await screen.findByText(i18n.t('harnessChanges.warning', { program: 'Codex', message }));
     const unreadable = await screen.findByText(i18n.t('harnessChanges.diffUnreadable', { program: 'Codex' }));
     await waitFor(() => {
-      expect(view.container.querySelector('[data-notice-detail]')).toHaveAttribute('data-notice-detail', mode);
+      expect(view.container.querySelector('[data-notice-detail]')).toHaveAttribute('data-notice-detail', detail);
+      expect(view.container.querySelector('[data-notice-live]')).toHaveAttribute('data-notice-live', String(live));
       expect(warning).toBeVisible(); expect(unreadable).toBeVisible();
     });
-    expect(warning.closest('[data-work]')).toBeNull(); expect(unreadable.closest('[data-work]')).toBeNull();
+    expect(warning.closest('[data-fold]')).toBeNull(); expect(unreadable.closest('[data-fold]')).toBeNull();
     expect(view.container.querySelector('script')).toBeNull();
   });
 

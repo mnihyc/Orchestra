@@ -69,13 +69,13 @@ export function RuntimeConfiguration({ provider }: { provider: Provider }) {
   const names = settings.data?.find((setting) => setting.key === 'runtime.secret_names')?.value;
   const support=provider.runtime_support;
   const home=settings.data?.find((setting)=>setting.key==='runtime.home');
-  return <Section id="provider-runtime-config" title={t('providerRuntime.configure')} action={recovering ? <Hint popover id="loss-providers" /> : undefined}>
+  return <Section id="provider-runtime-config" title={t('providerRuntime.configure')} action={recovering ? <Hint popover id="loss-providers" /> : undefined} lead={t(support?.lifecycle === 'unit' ? 'providerRuntime.reviewHelp' : 'providerRuntime.directHelp')}>
     <ProviderGuideLink guide="commands-after-start" />
     {home !== undefined && <ProviderHome key={`${provider.id}:${home.own?.revision ?? 0}`} provider={provider} setting={home} />}
     <UnitConfiguration pool="provider" id={provider.id} placement={provider.placement} owns={owns}
       lifecycle={recovering?'unit':support?.lifecycle ?? null} resourceSupport={support?.resource_limits} commands={support?.commands_after_start ?? null} afterUp={support?.after_up ?? null}
       templateId={provider.runtime?.template.id ?? (typeof own['runtime.template_id'] === 'string' ? own['runtime.template_id'] : undefined)}
-      jobId={provider.runtime?.job?.id} failureDetail={provider.status_detail}
+      jobId={provider.runtime?.job?.id} failureDetail={provider.status_detail} runtime={provider.runtime_changes}
       place={{ name: provider.name, owner: provider.owner, access: provider.access, kind: null }} />
     {(provider.runtime !== null || recovering) && manages && <Button pending={preview.isPending} onClick={() => { apply.reset(); preview.mutate(); }}>{t(recovering?'loss.recreate':'providerRuntime.review')}</Button>}
     {provider.runtime !== null && !recovering && manages && <Checkbox label={t('environmentData.moveCopy')} checked={copyDirectories} disabled={preview.isPending || apply.isPending} onCheckedChange={(checked) => { setCopyDirectories(checked); setReview(null); }} />}

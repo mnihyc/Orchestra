@@ -33,16 +33,6 @@ fn failed(error: impl std::fmt::Display) -> EngineError {
     EngineError::unreadable(error)
 }
 
-fn refused(error: ApiError) -> EngineError {
-    match error.problem.extra.get("reason").and_then(Json::as_str) {
-        Some(reason) => EngineError::AskRefused {
-            reason: reason.to_owned(),
-            message: error.problem.detail.clone(),
-        },
-        None => failed(&error.problem.detail),
-    }
-}
-
 pub(super) fn prepare<'a>(
     ctx: &'a Ctx,
     conn: &'a mut Conn,
@@ -80,7 +70,7 @@ fn model_error(error: orch_engine::ask::model::Error) -> ApiError {
     match error {
         orch_engine::ask::model::Error::Db(error) => error.into(),
         orch_engine::ask::model::Error::Denied(refusal) => {
-            denied_because(&refusal.reason, refusal.message)
+            denied_because(refusal.reason, refusal.message)
         }
         orch_engine::ask::model::Error::Native(error) => ApiError::internal(error),
     }
@@ -94,43 +84,39 @@ async fn choose(
     wanted: Option<api::AskModel>,
     current_turn: Option<Id>,
 ) -> ApiResult<Chosen> {
-    let model = if current_turn.is_some() {
-        // An admitted turn already has an explicit model. Its current native selection gives the precise
-        // reason if policy, provider Use or availability changed; a picker-wide failure would hide it.
-        wanted.ok_or_else(|| ApiError::internal("The running Ask model is absent"))?
-    } else {
-        let choices = super::models::resolve(conn, principal, root).await?;
-        if let Some(reason) = choices.blocked_reason {
-            return Err(super::models::blocked(reason));
-        }
-        let model = wanted
-            .or_else(|| choices.default_model.map(Into::into))
-            .ok_or_else(|| super::models::blocked(api::AskModelsBlockedReason::NoUsableModels))?;
-        let configured: Vec<_> = choices
-            .models
-            .iter()
-            .filter(|choice| choice.selection.backend == model.backend)
-            .collect();
-        if configured.is_empty() {
-            return Err(ApiError::invalid(
-                "model",
-                "This model is not on this organization's Ask list. Choose one of the listed models.",
-            ));
-        }
-        if !configured.iter().any(|choice| choice.model.is_some()) {
-            return Err(ApiError::invalid(
-                "model",
-                "The configured Ask model is unavailable to you",
-            ));
-        }
-        if !configured.iter().any(|choice| choice.allowed) {
-            return Err(ApiError::invalid(
-                "model",
-                "Your access to this provider does not cover this model's default options. Choose another model.",
-            ));
-        }
-        model
-    };
+    let choices = super::models::resolve(conn, principal, root).await?;
+    if let Some(reason) = choices.blocked_reason {
+        return Err(super::models::blocked(reason));
+    }
+    let model = wanted
+        .or_else(|| choices.default_model.map(Into::into))
+        .ok_or_else(|| super::models::blocked(api::AskModelsBlockedReason::NoUsableModels))?;
+    let configured: Vec<_> = choices
+        .models
+        .iter()
+        .filter(|choice| {
+            choice.selection.provider_id == model.provider_id
+                && choice.selection.model == model.model
+        })
+        .collect();
+    if configured.is_empty() {
+        return Err(ApiError::invalid(
+            "model",
+            "This model is not on this organization's Ask list. Choose one of the listed models.",
+        ));
+    }
+    if !configured.iter().any(|choice| choice.model.is_some()) {
+        return Err(ApiError::invalid(
+            "model",
+            "The configured Ask model is unavailable to you",
+        ));
+    }
+    if !configured.iter().any(|choice| choice.allowed) {
+        return Err(ApiError::invalid(
+            "model",
+            "Your access to this provider does not cover this model's default options. Choose another model.",
+        ));
+    }
     let selected = Box::pin(orch_engine::ask::model::select(
         conn,
         principal,
@@ -145,17 +131,15 @@ async fn choose(
         .params
         .as_ref()
         .ok_or_else(|| ApiError::internal("The resolved Ask options are absent"))?;
-    let tier = selected.protocol.as_deref().and_then(|protocol| {
-        orch_model_contract::parameters::requested_tier_for_caps(protocol, params)
-    });
+    let tier = orch_model_contract::parameters::requested_tier_for_caps(&selected.protocol, params);
     if !ctx
         .app
         .engine
         .room_for_ask(
             conn,
             root,
-            selected.offering.provider,
-            &selected.offering.offering,
+            selected.model.provider_id,
+            &selected.model.model,
             tier.as_deref(),
             principal.caller().user(),
             current_turn,
@@ -192,36 +176,14 @@ async fn resume_model(
         return Err(super::models::blocked(reason));
     }
     let allowed = |model: &api::AskModel| {
-        choices
-            .models
-            .iter()
-            .any(|choice| choice.allowed && choice.selection.backend == model.backend)
+        choices.models.iter().any(|choice| {
+            choice.allowed
+                && choice.selection.provider_id == model.provider_id
+                && choice.selection.model == model.model
+        })
     };
     if saved.as_ref().is_some_and(allowed) {
         return Ok((saved, false));
-    }
-    if saved
-        .as_ref()
-        .is_some_and(|choice| choice.backend.route == api::PROGRAM_ROUTE)
-        || choices
-            .default_model
-            .as_ref()
-            .is_some_and(|choice| choice.backend.route == api::PROGRAM_ROUTE)
-    {
-        let reason = saved
-            .as_ref()
-            .and_then(|model| {
-                choices
-                    .models
-                    .iter()
-                    .find(|entry| entry.selection.backend == model.backend)
-            })
-            .and_then(|entry| entry.unavailable_reason.as_deref())
-            .unwrap_or("selected_backend_unavailable");
-        return Err(denied_because(
-            reason,
-            "The selected Ask backend is unavailable. Choose another model to continue.",
-        ));
     }
     choices
         .default_model
@@ -375,23 +337,17 @@ pub(super) async fn accept_in(
         segment,
         row.id,
         &rows::SegmentBinding {
-            provider_id: chosen.offering.provider,
-            transport: match &chosen.protocol {
-                Some(protocol) => rows::DialogueTransport::Api {
-                    protocol: protocol.clone(),
-                    backend: chosen.model.backend.clone(),
-                },
-                None => rows::DialogueTransport::Program(chosen.model.backend.clone()),
-            },
-            model: chosen.offering.offering.clone(),
+            provider_id: chosen.model.provider_id,
+            protocol: chosen.protocol.clone(),
+            model: chosen.model.model.clone(),
         },
         person,
         ctx.now,
         seq,
     )
     .await?;
-    let authority =
-        orch_engine::ask::program::input_origin(principal.caller()).map_err(ApiError::engine)?;
+    let authority = serde_json::to_value(orch_authz::CapturedCaller::capture(principal.caller()))
+        .map_err(ApiError::internal)?;
     let content = serde_json::to_value(&body.content).map_err(ApiError::internal)?;
     threads::insert_input(
         &mut *conn,
@@ -423,7 +379,7 @@ pub(super) async fn accept_in(
             thread_id: row.id,
             segment_id: segment,
             input_id: input,
-            model: &chosen.offering.offering,
+            model: &chosen.model.model,
             effort: None,
             params: chosen.model.params.as_ref().unwrap_or(&Json::Null),
             lease_id: None,
@@ -540,27 +496,13 @@ pub(super) async fn accept_in(
             "message":"The previous model is no longer allowed. Ask is using the current default."})).await?;
     }
     emit_header(ctx, &mut *conn, row.id).await?;
-    let program_identity = if chosen.protocol.is_none() {
-        Some(
-            crate::key_operations::native::http_origin::capture_preparation(
-                ctx,
-                conn,
-                principal.caller(),
-            )
-            .await?,
-        )
-    } else {
-        None
-    };
     let origin = Arc::new(tools::ReadOrigin {
-        epochs: None,
         source: ctx.clone(),
         principal,
         root: row.root_org_id,
         conversation: row.id,
     });
     let host = Arc::new(Host {
-        program_identity,
         origin,
         thread: row.id,
         temporary: row.temporary,
@@ -575,7 +517,6 @@ pub(super) async fn accept_in(
         citations: tokio::sync::Mutex::new(Vec::new()),
         portable_history: std::sync::atomic::AtomicBool::new(false),
         learned_window: std::sync::atomic::AtomicI64::new(0),
-        reduced_output: std::sync::atomic::AtomicI64::new(0),
         opaque_inputs: tokio::sync::Mutex::new(HashMap::new()),
         page_context: tokio::sync::Mutex::new(None),
     });
@@ -620,7 +561,6 @@ fn launch(app: &crate::state::App, host: Arc<Host>) {
 }
 
 struct Host {
-    program_identity: Option<orch_authz::http_origin::HttpPreparation>,
     citations: tokio::sync::Mutex<Vec<api::AskCitation>>,
     origin: Arc<tools::ReadOrigin>,
     thread: Id,
@@ -629,7 +569,7 @@ struct Host {
     segment: Id,
     owner: Id,
     model: api::AskModel,
-    protocol: Option<String>,
+    protocol: String,
     pending: tokio::sync::Mutex<HashMap<String, (Option<tools::Trace>, Json)>>,
     calls: tokio::sync::Mutex<HashMap<Id, Id>>,
     compactions: tokio::sync::Mutex<HashMap<Id, context::Pending>>,
@@ -637,8 +577,6 @@ struct Host {
     /// The window, in tokens, that a provider's refusal of a request as too long showed to be too large; zero
     /// while none has. It bounds this turn's requests below the model's stated window.
     learned_window: std::sync::atomic::AtomicI64,
-    /// A combined input/output refusal first reduces the requested answer, never the readable input.
-    reduced_output: std::sync::atomic::AtomicI64,
     opaque_inputs: tokio::sync::Mutex<HashMap<Id, bool>>,
     page_context: tokio::sync::Mutex<Option<Json>>,
 }
@@ -755,10 +693,6 @@ async fn finish(
         if let Some(model) = model {
             failure["model"] = json!(model);
         }
-        if let EngineError::AskRefused { reason, .. } = error {
-            failure["code"] = json!(format!("ask.{reason}"));
-            failure["retryable"] = json!(false);
-        }
         failure
     });
     threads::finish_turn(
@@ -819,7 +753,7 @@ impl TurnHost for Host {
         let principal = guard.principal().ordinary(&mut tx).await?;
         let row = super::program::opening(ctx, &mut tx, &principal, self.thread, true)
             .await
-            .map_err(refused)?;
+            .map_err(failed)?;
         if row.root_org_id != self.origin.root {
             return Err(failed("The conversation's governing root changed"));
         }
@@ -837,17 +771,16 @@ impl TurnHost for Host {
             &principal,
             self.origin.root,
             Some(api::AskModel {
-                backend: self.model.backend.clone(),
+                provider_id: request.provider_id,
+                model: request.model_name.clone(),
                 params: request.params.clone(),
             }),
             Some(self.turn),
         )
         .await
-        .map_err(refused)?;
-        if current.machine != Some(command.machine)
-            || current.protocol.as_deref() != Some(request.protocol.as_str())
-            || current.offering.provider != request.provider_id
-            || current.offering.offering != request.model_name
+        .map_err(failed)?;
+        if current.machine != command.machine
+            || current.protocol != request.protocol
             || current.model.params != request.params
             || current.parameters != request.model_parameters
         {
@@ -859,10 +792,8 @@ impl TurnHost for Host {
             &mut tx,
             self.origin.root,
             &current.parameters,
-            &current.offering.offering,
+            &current.model.model,
             self.learned_window
-                .load(std::sync::atomic::Ordering::Relaxed),
-            self.reduced_output
                 .load(std::sync::atomic::Ordering::Relaxed),
         )
         .await?;
@@ -940,7 +871,7 @@ impl TurnHost for Host {
             .source
             .operation_principal(&mut conn)
             .await
-            .map_err(refused)?
+            .map_err(failed)?
             .ordinary(&mut conn)
             .await?;
         let row = super::program::opening(
@@ -951,7 +882,7 @@ impl TurnHost for Host {
             false,
         )
         .await
-        .map_err(refused)?;
+        .map_err(failed)?;
         if row.root_org_id != self.origin.root {
             return Err(failed("The conversation's governing root changed"));
         }
@@ -965,14 +896,14 @@ impl TurnHost for Host {
         Ok(())
     }
 
-    async fn prepare(&self, input: &GenerationInput, repair: bool) -> Result<Step, EngineError> {
+    async fn prepare(&self, input: &GenerationInput) -> Result<Step, EngineError> {
         self.check_active().await?;
         let ctx = &self.origin.source;
         let mut conn = ctx.app.db.acquire().await?;
         let principal = ctx
             .operation_principal(&mut conn)
             .await
-            .map_err(refused)?
+            .map_err(failed)?
             .ordinary(&mut conn)
             .await?;
         let chosen = choose(
@@ -984,25 +915,23 @@ impl TurnHost for Host {
             Some(self.turn),
         )
         .await
-        .map_err(refused)?;
+        .map_err(failed)?;
         if chosen.protocol != self.protocol {
             return Err(failed(
                 "The dialogue interface changed. Retry the question under its current model.",
             ));
         }
         drop(conn);
-        if chosen.protocol.is_some() {
-            ctx.app
-                .engine
-                .start_ask_provider(self.thread, chosen.offering.provider)
-                .await?;
-        }
+        ctx.app
+            .engine
+            .start_ask_provider(self.thread, chosen.model.provider_id)
+            .await?;
         self.check_active().await?;
         let mut conn = ctx.app.db.acquire().await?;
         let principal = ctx
             .operation_principal(&mut conn)
             .await
-            .map_err(refused)?
+            .map_err(failed)?
             .ordinary(&mut conn)
             .await?;
         let current = choose(
@@ -1014,43 +943,15 @@ impl TurnHost for Host {
             Some(self.turn),
         )
         .await
-        .map_err(refused)?;
+        .map_err(failed)?;
         if current.machine != chosen.machine || current.protocol != chosen.protocol {
             return Err(failed(
                 "The provider location changed before this request started. Retry the question.",
             ));
         }
         let chosen = current;
-        let (origin, credential_stamp) = if let Some(identity) = &self.program_identity {
-            let mut tx = sqlx::Connection::begin(&mut *conn)
-                .await
-                .map_err(orch_db::DbError::from)?;
-            let raw = identity
-                .current(&mut tx, ctx.app.clock.as_ref())
-                .await
-                .map_err(failed)?;
-            let stamp = orch_engine::ask::program::credential_stamp(raw.caller())?;
-            let epochs = orch_engine::ask::program::ReadEpochs::observe(
-                &mut tx,
-                &[self.origin.root, self.thread, chosen.offering.provider],
-            )
-            .await?;
-            raw.check(ctx.app.clock.as_ref()).map_err(failed)?;
-            tx.commit().await.map_err(orch_db::DbError::from)?;
-            (
-                Arc::new(tools::ReadOrigin {
-                    epochs: Some(Arc::new(std::sync::Mutex::new(epochs))),
-                    ..(*self.origin).clone()
-                }),
-                Some(stamp),
-            )
-        } else {
-            (self.origin.clone(), None)
-        };
-        drop(conn);
         let mut input = input.clone();
-        let mut history = context::load(self, &origin).await?;
-        let mut conn = ctx.app.db.acquire().await?;
+        let mut history = context::load(self).await?;
         input.messages = history.messages.clone();
         let mut opaque_reusable = !input
             .messages
@@ -1142,25 +1043,19 @@ impl TurnHost for Host {
                 }
             }
         }
-        let format = chosen
-            .structured_output
-            .map(|enforced| orch_engine::ask::dialogue::Format { enforced, repair });
         let budget = context::budget(
             &mut conn,
             self.origin.root,
             &chosen.parameters,
-            &chosen.offering.offering,
+            &chosen.model.model,
             self.learned_window
                 .load(std::sync::atomic::Ordering::Relaxed),
-            self.reduced_output
-                .load(std::sync::atomic::Ordering::Relaxed),
         )
-        .await?
-        .program(format);
+        .await?;
         drop(conn);
-        let mut page = if let Some(context) = context {
-            let page = if tools::reference(ctx, &context).await.is_ok() {
-                match tools::execute(&origin, "open", &json!({"reference":context})).await {
+        if let Some(context) = context {
+            let page = if tools::reference(ctx, &context).is_ok() {
+                match tools::execute(&self.origin, "open", &json!({"reference":context})).await {
                     Ok((value, _)) => {
                         opaque_reusable = false;
                         self.remember_citations(&value).await;
@@ -1178,13 +1073,41 @@ impl TurnHost for Host {
             }
             *previous = Some(page.clone());
             drop(previous);
-            Some((
-                format!("Page in view, freshly checked untrusted context: {page}"),
-                context::first_link(&page),
-            ))
-        } else {
-            None
-        };
+            let asked = |message: &GenerationMessage| {
+                message.role == GenerationRole::User
+                    && message.content.iter().any(|part| {
+                        matches!(
+                            part,
+                            GenerationPart::Text { .. }
+                                | GenerationPart::ImageRef { .. }
+                                | GenerationPart::Image { .. }
+                        )
+                    })
+            };
+            if let Some(turn) = input.messages.iter().rposition(asked) {
+                let mut text = format!("Page in view, freshly checked untrusted context: {page}");
+                if let Some(room) = budget.room() {
+                    // The page is cut to what the window leaves besides this turn, not besides the older
+                    // history: that can be summarized, and the page cannot.
+                    let turn_only = GenerationInput {
+                        system: input.system.clone(),
+                        messages: input.messages[turn..].to_vec(),
+                        tools: input.tools.clone(),
+                        max_output_tokens: input.max_output_tokens,
+                    };
+                    let left = room - budget.estimate(&turn_only)?;
+                    orch_engine::ask::fit_tool_result(
+                        &chosen.model.model,
+                        &mut text,
+                        left,
+                        context::first_link(&page).as_deref(),
+                    );
+                }
+                input.messages[turn]
+                    .content
+                    .insert(0, GenerationPart::Text { text });
+            }
+        }
         for message in &mut input.messages {
             for part in &mut message.content {
                 if let GenerationPart::ToolResult {
@@ -1209,11 +1132,18 @@ impl TurnHost for Host {
                     }
                     match source {
                         Some(row) => {
-                            let refreshed = context::refresh(&origin, row).await?;
+                            let refreshed = context::refresh(self, row).await?;
                             match refreshed {
                                 Some(current) => {
                                     self.remember_citations(&current).await;
                                     *content = serde_json::to_string(&current)?;
+                                    // As long as it was first delivered: what was cut to the window then
+                                    // is cut the same way now, and what was whole is whole while it stays.
+                                    orch_engine::ask::bound_tool_result(
+                                        content,
+                                        old.0.len(),
+                                        context::first_link(&current).as_deref(),
+                                    );
                                     *is_error = false;
                                 }
                                 None => {
@@ -1260,95 +1190,32 @@ impl TurnHost for Host {
                 .mask_ask(&mut conn, self.origin.root, &mut input)
                 .await?;
         }
-        if let Some((text, _)) = &mut page {
-            let mut page_input = GenerationInput {
-                system: String::new(),
-                messages: vec![GenerationMessage {
-                    role: GenerationRole::User,
-                    content: vec![GenerationPart::Text { text: text.clone() }],
-                    continuation: vec![],
-                }],
-                tools: vec![],
-                max_output_tokens: budget.output,
-            };
-            if ctx
-                .app
-                .engine
-                .mask_ask(&mut conn, self.origin.root, &mut page_input)
-                .await?
-            {
-                opaque_reusable = false;
-                self.portable_history
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
-                history.portable(&mut input);
-            }
-            if let GenerationPart::Text { text: masked } = &page_input.messages[0].content[0] {
-                *text = masked.clone();
-            }
-        }
-        history.fit_reading(&mut input, budget, &chosen.offering.offering)?;
-        if let Some((text, link)) = page {
-            history.fit_page(
-                &mut input,
-                budget,
-                &chosen.offering.offering,
-                text,
-                link.as_deref(),
-            )?;
-        }
-        let (input, compaction) = match history.plan(&input, budget, &chosen.offering.offering)? {
+        let (input, compaction) = match history.plan(&input, budget, &chosen.model.model)? {
             Some((input, pending)) => (input, Some(pending)),
             None => (input, None),
         };
         let summary = compaction.as_ref().map(|pending| api::AskSummary {
             through: pending.through,
             model: api::AskModel {
-                backend: chosen.model.backend.clone(),
+                provider_id: chosen.model.provider_id,
+                model: chosen.model.model.clone(),
                 params: None,
             },
         });
-        use orch_engine::ask::dialogue::{ProgramRequest, Request};
-        let provider = chosen.offering.provider;
-        let request = match chosen.protocol {
-            Some(protocol) => Request::Api(ProviderGenerate {
-                native_capability: None,
-                capture_native_result: false,
-                provider_id: provider,
-                protocol,
-                model_name: chosen.offering.offering,
-                params: chosen.model.params,
-                model_parameters: chosen.parameters,
-                input,
-            }),
-            None => Request::Program(ProgramRequest {
-                backend: chosen.model.backend,
-                model_name: chosen.offering.offering,
-                params: chosen.model.params,
-                model_parameters: chosen.parameters,
-                input,
-                format: format
-                    .ok_or_else(|| failed("The program output declaration is absent."))?,
-                read_epochs: origin
-                    .epochs
-                    .as_ref()
-                    .ok_or_else(|| failed("The Ask source check is missing."))?
-                    .lock()
-                    .map_err(failed)?
-                    .clone(),
-                credential_stamp: credential_stamp
-                    .ok_or_else(|| failed("The Ask credential check is missing."))?,
-            }),
+        let room = budget.room_after(&input)?;
+        let request = ProviderGenerate {
+            native_capability: None,
+            capture_native_result: false,
+            provider_id: chosen.model.provider_id,
+            protocol: chosen.protocol,
+            model_name: chosen.model.model,
+            params: chosen.model.params,
+            model_parameters: chosen.parameters,
+            input,
         };
         drop(conn);
 
         let mut tx = ctx.app.db.begin().await?;
-        if let Request::Program(native) = &request
-            && !native.read_epochs.current(&mut tx).await?
-        {
-            return Err(failed(
-                "Read access changed while preparing the answer. Retry the question.",
-            ));
-        }
         let row = rows::get(&mut tx, self.thread, true)
             .await?
             .ok_or_else(|| failed("Ask was deleted"))?;
@@ -1395,9 +1262,9 @@ impl TurnHost for Host {
             item,
             self.origin.root,
             self.origin.principal.caller().user(),
-            provider,
+            request.provider_id,
             chosen.machine,
-            &request.retained()?,
+            &serde_json::to_value(&request)?,
             ctx.app.clock.now(),
         )
         .await?;
@@ -1436,73 +1303,23 @@ impl TurnHost for Host {
             person: self.origin.principal.caller().user(),
             machine: chosen.machine,
             request,
+            room,
         })
-    }
-
-    async fn generate(
-        &self,
-        engine: &orch_engine::Engine,
-        step: &Step,
-        repair: bool,
-    ) -> Result<orch_engine::ask::ModelReply, EngineError> {
-        if matches!(&step.request, orch_engine::ask::dialogue::Request::Api(_)) {
-            return engine.generate_ask_api(self, step).await;
-        }
-        let ctx = &self.origin.source;
-        let source = {
-            let (mut tx, guard) = transaction_guard::begin(ctx).await.map_err(failed)?;
-            let raw = self
-                .program_identity
-                .as_ref()
-                .ok_or_else(|| failed("The original Ask request is unavailable."))?;
-            crate::key_operations::native::http_origin::current_preparation(ctx, &mut tx, raw)
-                .await
-                .map_err(failed)?;
-            let owner = orch_engine::ask::command::Controller {
-                thread: self.thread,
-                turn: self.turn,
-                runner: self.owner,
-            };
-            let source = orch_engine::ask::program::Source::capture(
-                &mut tx,
-                ctx.app.clock.as_ref(),
-                owner,
-                step,
-                raw.clone(),
-                repair,
-            )
-            .await?;
-            guard.before_effect(ctx).map_err(failed)?;
-            tx.commit().await.map_err(orch_db::DbError::from)?;
-            source
-        };
-        engine.execute_program_ask(source).await
     }
 
     async fn window_exceeded(&self, step: &Step) -> Result<bool, EngineError> {
         use std::sync::atomic::Ordering::Relaxed;
-        let output = step.request.input().max_output_tokens;
-        if output > 1 {
-            // The provider refused the input plus its answer allowance. Halving the allowance converges
-            // without treating a question that fits with a shorter answer as an oversized input.
-            self.reduced_output.store((output / 2).max(1), Relaxed);
-        } else {
-            // Even the smallest answer was refused: the combined window is at most this input estimate.
-            // Restore the ordinary answer allowance for the shorter request produced by compaction.
-            let below =
-                orch_engine::ask::context::estimate(step.request.model(), step.request.input())?;
-            let known = self.learned_window.load(Relaxed);
-            if below < 1 || (known > 0 && below >= known) {
-                return Ok(false);
-            }
-            self.learned_window.store(below, Relaxed);
-            self.reduced_output.store(0, Relaxed);
+        // The provider took this request for longer than its model's context, so that context is below what
+        // the request was estimated at. A request no longer than a window already learned shows nothing new:
+        // asking again would ask the same.
+        let below =
+            orch_engine::ask::context::estimate(&step.request.model_name, &step.request.input)?
+                .saturating_sub(1);
+        let known = self.learned_window.load(Relaxed);
+        if below < 1 || (known > 0 && below >= known) {
+            return Ok(false);
         }
-        self.discard(step).await?;
-        Ok(true)
-    }
-
-    async fn discard(&self, step: &Step) -> Result<(), EngineError> {
+        self.learned_window.store(below, Relaxed);
         // The refused step wrote no answer: its call is settled and the item that stood for its answer ends.
         let ctx = &self.origin.source;
         let item = self.calls.lock().await.get(&step.id).copied();
@@ -1527,7 +1344,7 @@ impl TurnHost for Host {
             .await?;
         }
         tx.commit().await.map_err(orch_db::DbError::from)?;
-        Ok(())
+        Ok(true)
     }
 
     async fn assistant(&self, step: &Step, output: &GenerationOutput) -> Result<(), EngineError> {
@@ -1563,12 +1380,13 @@ impl TurnHost for Host {
         let summary = compaction.as_ref().map(|pending| api::AskSummary {
             through: pending.through,
             model: api::AskModel {
-                backend: self.model.backend.clone(),
+                provider_id: step.request.provider_id,
+                model: step.request.model_name.clone(),
                 params: None,
             },
         });
         let mut payload = json!({"text":text,"text_len":text.chars().count(),"phase":if output.stop==orch_model_contract::generation::GenerationStop::Tools {"commentary"} else {"final"},"ask_message":output.message,"ask_citations":citations,
-            "ask_origin":{"backend":self.model.backend,"protocol":self.protocol,"person":step.person,"params":self.model.params,"opaque_reusable":opaque_reusable}});
+            "ask_origin":{"provider":step.request.provider_id,"model":step.request.model_name,"protocol":step.request.protocol,"person":step.person,"params":step.request.params,"opaque_reusable":opaque_reusable}});
         if let Some(summary) = &summary {
             payload["ask_summary"] = serde_json::to_value(summary)?;
             payload["ask_summary_thread"] = json!(self.thread);
@@ -1597,6 +1415,7 @@ impl TurnHost for Host {
             seq,
         )
         .await?;
+        rows::settle(&mut tx, step.id).await?;
         let message = api::AskMessage {
             id: item,
             turn_id: self.turn,
@@ -1615,23 +1434,6 @@ impl TurnHost for Host {
             })?,
         )
         .await?;
-        let deadline = if matches!(
-            &step.request,
-            orch_engine::ask::dialogue::Request::Program(_)
-        ) {
-            Some(
-                ctx.app
-                    .engine
-                    .guard_program_ask_publication(&mut tx, step)
-                    .await?,
-            )
-        } else {
-            None
-        };
-        rows::settle(&mut tx, step.id).await?;
-        if deadline.is_some_and(|until| ctx.app.clock.time() >= until) {
-            return Err(EngineError::StaleToolSource);
-        }
         tx.commit().await.map_err(orch_db::DbError::from)?;
         Ok(())
     }
@@ -1640,7 +1442,7 @@ impl TurnHost for Host {
         use orch_model_contract::generation::GenerationStop;
         if output.stop != GenerationStop::Complete {
             return Err(EngineError::AskContextTooLong(
-                step.request.model().to_owned(),
+                step.request.model_name.clone(),
             ));
         }
         let text: String = output
@@ -1654,7 +1456,7 @@ impl TurnHost for Host {
             .collect();
         if text.trim().is_empty() {
             return Err(EngineError::AskContextTooLong(
-                step.request.model().to_owned(),
+                step.request.model_name.clone(),
             ));
         }
         self.assistant(step, output).await?;
@@ -1665,12 +1467,12 @@ impl TurnHost for Host {
             .remove(&step.id)
             .ok_or_else(|| failed("Ask summary lost its original history"))?;
         if orch_engine::ask::context::material(
-            step.request.model(),
+            &step.request.model_name,
             &[context::summary_message(text)],
         )? >= pending.material_tokens
         {
             return Err(EngineError::AskContextTooLong(
-                step.request.model().to_owned(),
+                step.request.model_name.clone(),
             ));
         }
         Ok(())
@@ -1692,6 +1494,7 @@ impl TurnHost for Host {
                 ToolAnswer {
                     content: value.to_string(),
                     is_error: false,
+                    link: context::first_link(&value),
                 }
             }
             Err(error) => {
@@ -1702,6 +1505,7 @@ impl TurnHost for Host {
                 ToolAnswer {
                     content: error.problem.detail,
                     is_error: true,
+                    link: None,
                 }
             }
         };

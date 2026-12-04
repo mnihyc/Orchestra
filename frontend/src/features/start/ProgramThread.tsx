@@ -1,5 +1,4 @@
 /** The ordinary topic creator can start a declared no-environment program. */
-import { backendIdentity } from '@/features/settings/capabilityBackendValue';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -36,7 +35,7 @@ export function ProgramThread({ parent, open, draft, onClose, onNative, prepare 
   const key = useActKey();
   const listing = models.data;
   const selected = model ?? listing?.default_model ?? null;
-  const allowed = selected !== null && listing?.blocked_reason === null && listing.models.some((option) => option.allowed && backendIdentity(option.selection.backend) === backendIdentity(selected.backend));
+  const allowed = selected !== null && listing?.blocked_reason === null && listing.models.some((option) => option.allowed && option.selection.provider_id === selected.provider_id && option.selection.model === selected.model);
   const requiresModel = message.trim() !== '' || model !== null;
   const question = message.trim();
   const body: CreateThread = {

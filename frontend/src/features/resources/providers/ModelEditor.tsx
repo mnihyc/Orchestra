@@ -13,7 +13,7 @@ import { EmptyState } from '@/ui/EmptyState';
 import { choiceOption, offeredChoice } from '@/i18n/choices';
 import { ModelReport } from './ModelReport';
 
-import { createModel, providerFactsModelsQuery, providerModelDefaultsQuery, updateModel } from '@/api/resources';
+import { providerFactsModelsQuery, createModel, updateModel } from '@/api/resources';
 import { Hint } from '@/features/help/Hint';
 import { ArticleGuideLink } from '@/features/help/ArticleGuideLink';
 import { searchModesFor } from '@/features/models/webSearch';
@@ -23,26 +23,23 @@ import { type EntryForm, effortsOf, type Faults, faultsOf, formOf, hasLargest, p
 import { ModelLimits } from '@/features/resources/providers/Caps';
 import { GroupsField, groupsOf } from '@/features/resources/providers/Groups';
 import { useHarnessTitle } from '@/features/resources/harnesses';
-import type { ModelParameters, ModelPurposeInfo, Provider, ProviderModel, ServiceTier } from '@/generated/api-types';
+import type { ModelParameters, Provider, ProviderModel, ServiceTier } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
 import { formatNumber } from '@/lib/format';
 import { Button } from '@/ui/Button';
 import { adminSpec } from '@/ui/AdminAct';
 import { Checkbox } from '@/ui/Checkbox';
 import { Dialog } from '@/ui/Dialog';
-import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
+import { ErrorAlert } from '@/ui/ErrorState';
 import { Input } from '@/ui/Input';
 import { RadioGroup } from '@/ui/RadioGroup';
 import { Select } from '@/ui/Select';
 import { Switch } from '@/ui/Switch';
 import { toast } from '@/ui/Toast';
 import { OptionSchemaEditor } from '@/features/models/OptionSchemaEditor';
-import { MODEL_PURPOSES, automaticPurposes, endpointPurposes } from '@/features/models/purpose';
-import { ResourceDetails } from '@/features/resources/DetailSections';
 
 /** The value of a choice that stands for "none": a select cannot hold an empty value. */
 const NONE = '\u0000none';
-type EntryEdits = Omit<Partial<EntryForm>, 'rate'> & { rate?: Partial<EntryForm['rate']> };
 
 const shownName = (model: Pick<ProviderModel, 'display_name' | 'model_name'>): string => (model.display_name === '' ? model.model_name : model.display_name);
 
@@ -167,8 +164,6 @@ function Step({ step, index, onChange, onRemove, disabled }: { step: StepForm; i
 export interface EntryFieldsProps {
   /** What the entry had: above all, what the source offered. */
   base: ModelParameters;
-  modelName?: string;
-  purposeInfo?: ModelPurposeInfo | null | undefined;
   form: EntryForm;
   onChange: (form: EntryForm) => void;
   faults: Faults;
@@ -179,20 +174,20 @@ export interface EntryFieldsProps {
   limits?: ReactNode;
   /** What the provider's catalogue and the endpoint report of the model, which fills what is left empty: the window, and its efforts. */
   reported?: { window: number | null; efforts: readonly string[] };
+  /** The window is required and nothing was written: shown at the field once a save was tried. */
+  windowMissing?: boolean;
   provider: Pick<Provider, 'kind' | 'harness_kind'> & Partial<Pick<Provider, 'protocols' | 'model_groups_max'>>;
 }
 
 /** The fields that say what a model can be run with here: the same in the dialog that adds a model and in its row editor. */
-export function EntryFields({ base, modelName, purposeInfo, form, onChange, faults, disabled, otherGroups, limits, reported, provider }: EntryFieldsProps) {
+export function EntryFields({ base, form, onChange, faults, disabled, otherGroups, limits, reported, windowMissing = false, provider }: EntryFieldsProps) {
   const { t } = useTranslation();
   const locale = useAppearance((state) => state.locale);
   const harnessTitle = useHarnessTitle();
   const source = provider.harness_kind === null ? t('models.editor.theEndpoint') : harnessTitle(provider.harness_kind);
   const efforts = effortsOf(form);
-  const window = readTokens(form.window) ?? reported?.window ?? null;
+  const window = readTokens(form.window);
   const largest = readTokens(form.largest);
-  const reachable = purposeInfo === undefined || purposeInfo === null ? endpointPurposes(provider.protocols) : purposeInfo.reachable;
-  const followedPurposes = automaticPurposes(modelName, base, reachable);
   const offeredLargest = base.offered?.context_max ?? null;
   const offeredTiers = base.offered?.service_tiers ?? [];
   const offeredPrograms = base.offered?.access_programs ?? [];
@@ -246,17 +241,6 @@ export function EntryFields({ base, modelName, purposeInfo, form, onChange, faul
           options={[{value:'disabled',...choiceOption(t, 'webSearch.disabled')}, ...form.searchModes.filter((mode) => mode !== 'disabled').map((mode) => ({value:mode,...(offeredChoice(t, 'webSearch', mode) ?? choiceOption(t, 'dynamic.value', {name:mode,context:t('webSearch.title')}))}))]} />
       </Part>}
 
-      <ResourceDetails label={t('modelPicker.purpose')}>
-        {() => <div className="flex min-w-0 flex-col gap-2">
-          <Switch presentation="compact" label={t('modelPicker.overridePurpose')} disabled={disabled} checked={form.purposes !== null}
-            onCheckedChange={(on) => onChange({ ...form, purposes: on ? [...(followedPurposes ?? [])] : null })} />
-          {form.purposes === null && followedPurposes === null && <span className="text-sm text-text-muted">{t('modelPicker.purposeUnknown')}</span>}
-          {MODEL_PURPOSES.map((purpose) => <Checkbox key={purpose} presentation="compact" label={t(`modelPicker.purposes.${purpose}`)} description={t(`modelPicker.purposeDescriptions.${purpose}`)}
-            checked={(form.purposes ?? followedPurposes ?? []).includes(purpose)} disabled={disabled || form.purposes === null}
-            onCheckedChange={(on) => onChange({ ...form, purposes: on ? [...(form.purposes ?? []), purpose] : (form.purposes ?? []).filter((value) => value !== purpose) })} />)}
-        </div>}
-      </ResourceDetails>
-
       <Part title={t('models.editor.efforts.title')}>
         <Input help={<Hint id="model-efforts" />} label={t('providers.models.effortsLabel')} optional hint={t('models.editor.efforts.hint')} placeholder={noneOr(reported?.efforts.join(', '))} value={form.efforts} disabled={disabled} error={faults.efforts} onChange={(event) => onChange({ ...form, efforts: event.target.value })} autoComplete="off" />
         <Select
@@ -268,8 +252,7 @@ export function EntryFields({ base, modelName, purposeInfo, form, onChange, faul
           onValueChange={(next) => onChange({ ...form, defaultEffort: next === NONE ? '' : next })}
           options={[{ value: NONE, ...choiceOption(t, 'modelStart.none'), description: t('providers.models.noDefault') }, ...efforts.map((effort) => ({ value: effort, ...(offeredChoice(t, 'effort', effort) ?? choiceOption(t, 'dynamic.value', { name: effort, context: t('models.editor.efforts.title') })) }))]}
         />
-        <Checkbox label={t('providers.models.imagesLabel')} checked={form.images ?? 'indeterminate'}
-          tooltip={form.images === null ? t('models.editor.imagesUnknown') : undefined} disabled={disabled} onCheckedChange={(on) => onChange({ ...form, images: on })} />
+        <Checkbox label={t('providers.models.imagesLabel')} checked={form.images} disabled={disabled} onCheckedChange={(on) => onChange({ ...form, images: on })} />
       </Part>
 
       <Switches
@@ -315,13 +298,13 @@ export function EntryFields({ base, modelName, purposeInfo, form, onChange, faul
       <Part title={t('models.editor.context.title')} lead={<>{t('models.editor.context.lead')} <Hint id="model-context" /></>}>
         <Input
           label={t('models.editor.context.window')}
-          optional
+          optional={reported?.window !== null}
           hint={t('models.editor.context.windowHint')}
           placeholder={reported?.window === undefined || reported.window === null ? undefined : t('models.editor.fromCatalogue', { value: formatNumber(reported.window, locale) })}
           inputMode="numeric"
           value={form.window}
           disabled={disabled}
-          error={faults.window}
+          error={faults.window ?? (windowMissing ? t('models.fault.windowRequired') : undefined)}
           onChange={(event) => onChange({ ...form, window: event.target.value })}
           autoComplete="off"
         />
@@ -384,8 +367,10 @@ export function EntryFields({ base, modelName, purposeInfo, form, onChange, faul
         {step !== null && largest !== null && largest > step && <p className="text-sm text-text-muted">{t('models.editor.context.step', { size: formatContext(step, locale) })}</p>}
       </Part>
       <p className="text-sm text-text-muted">{t('models.editor.switchedOn')}</p>
-      <OptionSchemaEditor value={form.requestOptions} protocols={provider.protocols ?? []} disabled={disabled} error={faults.requestOptions} onChange={(requestOptions) => onChange({ ...form, requestOptions })}
-        guide={<ArticleGuideLink article="provider-details" heading="request-options" title={t('models.groups.optionsGuide')} />} />
+      <Part title={t('providerOptions.schemaTitle')}>
+        <div className="flex justify-end"><ArticleGuideLink article="provider-details" heading="request-options" title={t('models.groups.optionsGuide')} /></div>
+        <OptionSchemaEditor value={form.requestOptions} protocols={provider.protocols ?? []} disabled={disabled} error={faults.requestOptions} onChange={(requestOptions) => onChange({ ...form, requestOptions })} />
+      </Part>
 
       <Part title={t('models.groups.title')}>
         <GroupsField groups={form.groups} offered={otherGroups} maximum={provider.model_groups_max ?? undefined} error={faults.groups} disabled={disabled} onChange={(groups) => onChange({ ...form, groups })} />
@@ -440,47 +425,33 @@ export function EntryFields({ base, modelName, purposeInfo, form, onChange, faul
 }
 
 /** What the model's row editor opens with while it is being filled in. */
-function useEntryForm(initial: () => EntryForm, maximumGroups?: number, existingGroups: readonly string[] = [], catalogue?: ModelParameters, held?: ModelParameters) {
+function useEntryForm(initial: () => EntryForm, maximumGroups?: number, existingGroups: readonly string[] = []) {
   const { t } = useTranslation();
   const locale = useAppearance((state) => state.locale);
   const [form, setForm] = useState<EntryForm>(initial);
-  const windowFallback = reportedWindow(catalogue, held, readTokens(form.largest));
-  const faults = faultsOf(form, t, locale, maximumGroups, existingGroups, windowFallback);
-  return { form, setForm, faults, windowFallback, wrong: Object.keys(faults).length > 0 };
+  const faults = faultsOf(form, t, locale, maximumGroups, existingGroups);
+  return { form, setForm, faults, wrong: Object.keys(faults).length > 0 };
 }
 
 /** Adds a model: the routing name first, then the name people see, then what it can be run with. */
 export function AddModelDialog({ provider, onClose }: { provider: Provider; onClose: () => void }) {
   const { t } = useTranslation();
+  const { form, setForm, faults, wrong } = useEntryForm(() => formOf({}), provider.model_groups_max ?? undefined);
   const [routing, setRouting] = useState('');
   const [display, setDisplay] = useState('');
   const [shown, setShown] = useState(false);
+  // A name the provider's catalogue lists is added with what the catalogue says of it; what it does not say is written here.
   const observed = useQuery(providerFactsModelsQuery(provider.id, provider.facts.field_times.models ?? null));
   const catalogue = (observed.data ?? []).find((suggestion) => suggestion.model_name === routing.trim())?.parameters;
-  const defaults = useQuery({ ...providerModelDefaultsQuery(provider.id, routing.trim()), enabled: catalogue !== undefined });
-  const base = defaults.data ?? {};
-  const [edits, setEdits] = useState<EntryEdits>({});
-  // Explicit field edits survive a late answer or a refreshed catalogue; untouched fields follow its defaults.
-  const initial = formOf(base);
-  const form: EntryForm = { ...initial, ...edits, rate: { ...initial.rate, ...edits.rate } };
-  const setForm = (next: EntryForm) => setEdits((previous) => {
-    const rate = Object.fromEntries(Object.entries(next.rate).filter(([key, value]) => value !== form.rate[key as keyof EntryForm['rate']]));
-    return { ...previous, ...Object.fromEntries(
-      (Object.keys(next) as (keyof EntryForm)[]).filter((key) => key !== 'rate' && JSON.stringify(next[key]) !== JSON.stringify(form[key])).map((key) => [key, next[key]]),
-    ), ...(Object.keys(rate).length === 0 ? {} : { rate: { ...previous.rate, ...rate } }) };
-  });
-  const locale = useAppearance((state) => state.locale);
-  const windowFallback = reportedWindow(catalogue, base, readTokens(form.largest));
-  const faults = faultsOf(form, t, locale, provider.model_groups_max ?? undefined, [], windowFallback);
-  const wrong = Object.keys(faults).length > 0;
-  const reported = { window: windowFallback, efforts: catalogue?.efforts ?? [] };
+  const reported = { window: reportedWindow(catalogue), efforts: catalogue?.efforts ?? [] };
+  const needsWindow = form.window.trim() === '' && reported.window === null;
   const add = useMutation({
     mutationFn: () => {
-      const parameters = parametersOf(form, base, windowFallback);
+      const parameters = parametersOf(form, {});
       return createModel(provider.id, {
         model_name: routing.trim(),
         ...(display.trim() === '' ? {} : { display_name: display.trim() }),
-        parameters,
+        ...(Object.keys(parameters).length === 0 ? {} : { parameters }),
         ...(form.groups.length === 0 ? {} : { groups: form.groups }),
       });
     },
@@ -492,7 +463,7 @@ export function AddModelDialog({ provider, onClose }: { provider: Provider; onCl
   const refused = refusedAt(add.error);
   const submit = () => {
     setShown(true);
-    if (routing.trim() === '' || wrong || defaults.isLoading) return;
+    if (routing.trim() === '' || wrong || needsWindow) return;
     add.mutate();
   };
   const routingFault = shown && routing.trim() === '' ? t('providers.models.routingEmpty') : refused.faults.routing;
@@ -509,7 +480,7 @@ export function AddModelDialog({ provider, onClose }: { provider: Provider; onCl
           <Button disabled={add.isPending} onClick={onClose}>
             {t('common.cancel')}
           </Button>
-          <Button admin={adminSpec(provider, 'provider.manage')} variant="primary" pending={add.isPending} disabled={defaults.isLoading} onClick={submit}>
+          <Button admin={adminSpec(provider, 'provider.manage')} variant="primary" pending={add.isPending} onClick={submit}>
             {t('providers.models.addSubmit')}
           </Button>
         </>
@@ -523,12 +494,10 @@ export function AddModelDialog({ provider, onClose }: { provider: Provider; onCl
           submit();
         }}
       >
-        <Input label={t('providers.models.displayName')} optional hint={t('providers.models.displayHint')} placeholder={routing.trim() === '' ? t('models.editor.none') : routing.trim()} error={refused.faults.display} value={display} disabled={add.isPending} onChange={(event) => setDisplay(event.target.value)} autoComplete="off" />
         <Input label={t('providers.models.routingName')} hint={t('providers.models.routingHint')} mono value={routing} error={routingFault} disabled={add.isPending} onChange={(event) => setRouting(event.target.value)} autoComplete="off" />
-        {defaults.error !== null && <ErrorState compact error={defaults.error} onRetry={() => void defaults.refetch()} retrying={defaults.isFetching} />}
+        <Input label={t('providers.models.displayName')} optional hint={t('providers.models.displayHint')} placeholder={routing.trim() === '' ? t('models.editor.none') : routing.trim()} error={refused.faults.display} value={display} disabled={add.isPending} onChange={(event) => setDisplay(event.target.value)} autoComplete="off" />
         <EntryFields
-          base={base}
-          modelName={routing}
+          base={{}}
           form={form}
           onChange={(next) => {
             if (add.isError) add.reset();
@@ -538,6 +507,7 @@ export function AddModelDialog({ provider, onClose }: { provider: Provider; onCl
           disabled={add.isPending}
           otherGroups={groupsOf(provider.models).map((group) => group.name)}
           reported={reported}
+          windowMissing={shown && needsWindow}
           provider={provider}
         />
         {observed.isError && <ErrorAlert error={observed.error} action={<Button onClick={() => { void observed.refetch(); }}>{t('common.tryAgain')}</Button>} />}
@@ -548,21 +518,22 @@ export function AddModelDialog({ provider, onClose }: { provider: Provider; onCl
 }
 
 /** The row editor of a model: what it can be run with here, saved as the entry it is. */
-export function ModelEditorDialog({ provider, model: initialModel, onClose, proposedGroup }: { provider: Provider; model: ProviderModel; onClose: () => void; proposedGroup?: string }) {
+export function ModelEditorDialog({ provider, model, onClose, proposedGroup }: { provider: Provider; model: ProviderModel; onClose: () => void; proposedGroup?: string }) {
   const { t } = useTranslation();
-  const [model] = useState(initialModel);
-  const observed = useQuery(providerFactsModelsQuery(provider.id, provider.facts.field_times.models ?? null));
-  const catalogue = (observed.data ?? []).find((suggestion) => suggestion.model_name === model.model_name)?.parameters;
-  const { form, setForm, faults, wrong, windowFallback } = useEntryForm(() => formOf(model.parameters, proposedGroup === undefined || model.groups.includes(proposedGroup) ? model.groups : [...model.groups, proposedGroup]), provider.model_groups_max ?? undefined, model.groups, catalogue, model.parameters);
+  const { form, setForm, faults, wrong } = useEntryForm(() => formOf(model.parameters, proposedGroup === undefined || model.groups.includes(proposedGroup) ? model.groups : [...model.groups, proposedGroup]), provider.model_groups_max ?? undefined, model.groups);
   const save = useMutation({
-    mutationFn: () => updateModel(provider.id, model.id, { expected: { parameters: model.parameters, groups: model.groups }, parameters: parametersOf(form, model.parameters, windowFallback), groups: form.groups }),
+    mutationFn: () => updateModel(provider.id, model.id, { parameters: parametersOf(form, model.parameters), groups: form.groups }),
     onSuccess: () => {
       toast({ tone: 'success', title: t('providers.models.saved', { name: shownName(model) }) });
       onClose();
     },
   });
   const refused = refusedAt(save.error);
-  const reported = { window: windowFallback, efforts: catalogue?.efforts ?? [] };
+  const observed = useQuery(providerFactsModelsQuery(provider.id, provider.facts.field_times.models ?? null));
+  const catalogue = (observed.data ?? []).find((suggestion) => suggestion.model_name === model.model_name)?.parameters;
+  const reported = { window: reportedWindow(catalogue, model.parameters), efforts: catalogue?.efforts ?? [] };
+  const needsWindow = form.window.trim() === '' && reported.window === null;
+  const [tried, setTried] = useState(false);
   return (
     <Dialog
       open
@@ -576,7 +547,7 @@ export function ModelEditorDialog({ provider, model: initialModel, onClose, prop
           <Button disabled={save.isPending} onClick={onClose}>
             {t('common.cancel')}
           </Button>
-          <Button admin={adminSpec(provider, 'provider.manage')} variant="primary" pending={save.isPending} blocked={wrong} onClick={() => save.mutate()}>
+          <Button admin={adminSpec(provider, 'provider.manage')} variant="primary" pending={save.isPending} blocked={wrong} onClick={() => { if (needsWindow) setTried(true); else save.mutate(); }}>
             {t('providers.models.save')}
           </Button>
         </>
@@ -585,8 +556,6 @@ export function ModelEditorDialog({ provider, model: initialModel, onClose, prop
       <div className="flex flex-col gap-4 py-2">
         <EntryFields
           base={model.parameters}
-          modelName={model.model_name}
-          purposeInfo={model.purpose}
           form={form}
           onChange={(next) => {
             if (save.isError) save.reset();
@@ -597,6 +566,7 @@ export function ModelEditorDialog({ provider, model: initialModel, onClose, prop
           otherGroups={groupsOf(provider.models).map((group) => group.name)}
           limits={<ModelLimits provider={provider} model={model} />}
           reported={reported}
+          windowMissing={tried && needsWindow}
           provider={provider}
         />
         {observed.isError && <ErrorAlert error={observed.error} action={<Button onClick={() => { void observed.refetch(); }}>{t('common.tryAgain')}</Button>} />}

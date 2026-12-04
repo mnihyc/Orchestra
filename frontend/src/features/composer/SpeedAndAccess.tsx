@@ -17,7 +17,7 @@ import type { Rate } from '@/generated/api-types';
 import type { TranslationKey } from '@/i18n';
 import { ResourceChip } from '@/features/resource-facts/ResourceFacts';
 import { SegmentedControl } from '@/ui/SegmentedControl';
-import { ResourcePicker } from '@/ui/ResourcePicker';
+import { Select } from '@/ui/Select';
 
 /** The frame of one choice: a rule above it, except for the first. */
 export const SECTION = 'flex flex-col gap-2 border-t border-border pt-3 first:border-t-0 first:pt-0';
@@ -35,6 +35,7 @@ export function fromWords(state: State, chooser: Chooser | null, t: TFunction): 
 }
 
 /** When a change of a parameter takes effect, as its adapter declares it. */
+export const appliesWords = (state: Pick<State, 'apply'>, t: TFunction): string => t(`composer.model.applies.${state.apply}`);
 
 /** The head of one choice: its name, and what the thread runs with now and where that comes from. */
 export function ChoiceHead({ title, value, state, chooser, help }: { title: string; value: string; state: State; chooser: Chooser | null; help?: ReactNode }) {
@@ -127,6 +128,7 @@ export function SpeedChoice({ state, writable, pending = false, chooser, rate, o
       <SegmentedControl label={t('composer.model.speed.title')} size="sm" value={state.force ?? NONE} onValueChange={(next) => onChoose(next === NONE ? null : next)} segments={segments} pending={pending} />
       {startLabel !== null && <p className="text-xs text-text-muted">{t('composer.model.speed.startsWith', { label: startLabel })}</p>}
       <LockedLine state={state} />
+      <p className="text-xs text-text-subtle">{appliesWords(state, t)}</p>
     </section>
   );
 }
@@ -148,8 +150,7 @@ export function AccessChoice({ state, writable, chooser, onChoose, performance, 
   return (
     <section aria-label={t('composer.model.access.title')} data-section="access" className={SECTION}>
       <ChoiceHead title={t('composer.model.access.title')} value={inForce} state={state} chooser={chooser} />
-      <ResourcePicker
-        pickerKey="composer.access"
+      <Select
         open={open}
         onOpenChange={setOpen}
         label={t('composer.model.access.title')}
@@ -163,6 +164,7 @@ export function AccessChoice({ state, writable, chooser, onChoose, performance, 
       {startLabel !== null && <p className="text-xs text-text-muted">{t('composer.model.access.startsWith', { label: startLabel })}</p>}
       <p className="text-xs text-text-muted">{state.force === null ? t('composer.model.access.lineNone') : t('composer.model.access.line', { label: inForce })}</p>
       <LockedLine state={state} />
+      <p className="text-xs text-text-subtle">{appliesWords(state, t)}</p>
     </section>
   );
 }

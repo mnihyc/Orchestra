@@ -9,19 +9,19 @@ import { ApiError } from '@/api/client';
 import { TopicBoard } from '@/features/project/TopicBoard';
 import { openNodeDialog } from '@/features/navigation/NodeDialogs';
 import type { Problem, Topic, UserRef } from '@/generated/api-types';
-import { toast, toastActs } from '@/ui/Toast';
+import { toast } from '@/ui/Toast';
 import { TooltipProvider } from '@/ui/Tooltip';
 
-vi.mock('@/features/navigation/NodeMenu', async (loadOriginal) => {
+vi.mock('@/features/navigation/NodeMenu', async () => {
   const { create } = await import('zustand');
-  return { ...await loadOriginal<object>(),
+  return {
     NodeMenuButton: () => null,
     useIsPending: () => false,
     usePendingPlaces: create<{ ids: ReadonlySet<string> }>(() => ({ ids: new Set() })),
   };
 });
-vi.mock('@/features/navigation/NodeDialogs', async (loadOriginal) => ({ ...await loadOriginal<object>(), openNodeDialog: vi.fn() }));
-vi.mock('@/features/navigation/places', async (loadOriginal) => ({ ...await loadOriginal<object>(),
+vi.mock('@/features/navigation/NodeDialogs', () => ({ openNodeDialog: vi.fn() }));
+vi.mock('@/features/navigation/places', () => ({
   PlaceLink: ({ children }: { children: ReactNode }) => <a href="#topic">{children}</a>,
   placeOfNode: (node: Topic) => node,
 }));
@@ -29,7 +29,7 @@ vi.mock('@/features/org/ProjectCards', () => ({ AttentionChips: () => null }));
 vi.mock('@/features/project/TopicList', () => ({ TopicTags: () => null, topicAttention: () => ({}), lastActivityOf: () => null }));
 vi.mock('@/features/navigation/refresh', () => ({ invalidatePlaces: () => Promise.resolve() }));
 vi.mock('@/ui/RelativeTime', () => ({ RelativeTime: () => null }));
-vi.mock('@/ui/Toast', async (loadOriginal) => ({ ...await loadOriginal<object>(), toast: vi.fn() }));
+vi.mock('@/ui/Toast', () => ({ toast: vi.fn() }));
 
 /** jsdom has no layout: two cards sit in the bottom fifth of a scrolling page with a footer below. */
 const PAGE = new DOMRect(0, 0, 800, 600);
@@ -179,10 +179,10 @@ describe('a board above more page content', () => {
     fireEvent.pointerUp(document);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(within(idle).getByRole('link', { name: 'Upgrade deps' })).toBeVisible();
-    const [details] = toastActs(vi.mocked(toast).mock.calls.at(-1)?.[0].action);
-    expect(details?.label).toBe('Details');
+    const notice = vi.mocked(toast).mock.calls.at(-1)?.[0];
+    expect(notice?.action?.label).toBe('Details');
     finish();
-    await act(async () => { details?.run(); await vi.advanceTimersByTimeAsync(1); });
+    await act(async () => { notice?.action?.run(); await vi.advanceTimersByTimeAsync(1); });
     expect(openNodeDialog).toHaveBeenCalledExactlyOnceWith({ type: 'error', title: 'Upgrade deps could not be changed', error });
   });
 });

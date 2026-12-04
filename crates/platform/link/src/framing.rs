@@ -26,8 +26,6 @@
 use crate::ports::{Datagram, UdpBudget};
 use async_trait::async_trait;
 use bytes::Bytes;
-use orch_link_contract::backplane::{BackplaneFrame, Down, DownFrame, Up, UpFrame};
-use orch_link_contract::commands::CommandKind;
 use orch_link_contract::frames::{self, DataFrame, Frame, FrameError, PartFrame, Text};
 use orch_link_contract::ports::PortDatagram;
 use orch_link_contract::session::MachineFactsRates;
@@ -39,7 +37,7 @@ use std::net::IpAddr;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -108,11 +106,6 @@ pub trait MessageSink: Send {
 
     /// Sends one message, returning when the transport has taken it.
     async fn send(&mut self, message: Message) -> Result<(), TransportError>;
-
-    /// A transport heartbeat, where the transport has one of its own.
-    async fn ping(&mut self) -> Result<(), TransportError> {
-        Ok(())
-    }
 
     /// Ends the connection politely.
     async fn close(&mut self);
@@ -410,10 +403,10 @@ impl From<SessionOver> for Refused {
 /// goes through the bulk queue as well while the message is there.
 #[derive(Debug, Clone)]
 pub struct Outgoing {
-    control: mpsc::UnboundedSender<Queued>,
-    events: mpsc::UnboundedSender<Queued>,
+    control: mpsc::UnboundedSender<Message>,
+    events: mpsc::UnboundedSender<Message>,
     bulk: mpsc::UnboundedSender<Bulk>,
-    data: mpsc::UnboundedSender<Queued>,
+    data: mpsc::UnboundedSender<Message>,
     datagrams: mpsc::UnboundedSender<Datagram>,
     order: Arc<Order>,
     frame_bytes: usize,
@@ -425,22 +418,14 @@ pub struct Outgoing {
 /// The queues the writer takes from.
 #[derive(Debug)]
 pub struct Queues {
-    control: mpsc::UnboundedReceiver<Queued>,
-    events: mpsc::UnboundedReceiver<Queued>,
+    control: mpsc::UnboundedReceiver<Message>,
+    events: mpsc::UnboundedReceiver<Message>,
     bulk: mpsc::UnboundedReceiver<Bulk>,
-    data: mpsc::UnboundedReceiver<Queued>,
+    data: mpsc::UnboundedReceiver<Message>,
     datagrams: mpsc::UnboundedReceiver<Datagram>,
     order: Arc<Order>,
     #[cfg(feature = "test-observers")]
     observed: [Arc<crate::test_observers::QueueGauge>; 5],
-}
-
-/// A whole frame and, when requested, a receipt completed only after the transport takes it.
-#[derive(Debug)]
-struct Queued {
-    message: Message,
-    sent: Option<oneshot::Sender<()>>,
-    keep_alive: bool,
 }
 
 #[cfg(feature = "test-observers")]
@@ -463,16 +448,16 @@ struct Order {
     /// The number the next message cut in parts is given.
     next_message: AtomicU32,
     /// For each domain of order, how many frames wait in the bulk queue.
-    waiting: Mutex<HashMap<Domain, usize>>,
+    waiting: Mutex<HashMap<String, usize>>,
 }
 
 impl Order {
-    fn waiting(&self) -> MutexGuard<'_, HashMap<Domain, usize>> {
+    fn waiting(&self) -> MutexGuard<'_, HashMap<String, usize>> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A frame of `domain` was written from the bulk queue.
-    fn finished(&self, domain: Option<&Domain>) {
+    fn finished(&self, domain: Option<&str>) {
         let Some(domain) = domain else {
             return;
         };
@@ -490,27 +475,18 @@ impl Order {
     }
 }
 
-/// Separate namespaces keep a command key from colliding with an event stream name.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum Domain {
-    Events(String),
-    Reports(String),
-    Commands(String),
-    BackplaneCommands(orch_types::Id, String),
-    BackplaneEvents(orch_types::Id, orch_types::Id, String),
-    BackplaneReports(orch_types::Id, orch_types::Id, String),
-}
+/// The domain of order of the commands that go to a machine.
+const COMMANDS_DOMAIN: &str = "\u{0}commands";
 
 /// What a frame has to keep its order with, when some of the frames of that
 /// kind are too large for a frame and take a queue of their own: the events of
-/// one stream arrive in the order they were sent, and commands keep the order
-/// of their serial key. Commands without a key may run independently.
-fn domain_of(frame: &Frame) -> Option<Domain> {
+/// one stream arrive in the order they were sent, and so do commands.
+fn domain_of(frame: &Frame) -> Option<String> {
     match frame {
-        Frame::Ev(event) => Some(Domain::Events(event.stream.clone())),
-        Frame::Evb(batch) => Some(Domain::Events(batch.stream.clone())),
-        Frame::Eph(report) => Some(Domain::Reports(report.stream.clone())),
-        Frame::Cmd(cmd) => cmd.key.clone().map(Domain::Commands),
+        Frame::Ev(event) => Some(event.stream.clone()),
+        Frame::Evb(batch) => Some(batch.stream.clone()),
+        Frame::Eph(report) => Some(format!("eph:{}", report.stream)),
+        Frame::Cmd(_) => Some(COMMANDS_DOMAIN.to_owned()),
         _ => None,
     }
 }
@@ -520,11 +496,10 @@ fn domain_of(frame: &Frame) -> Option<Domain> {
 struct Bulk {
     body: BulkBody,
     /// What it keeps its order with.
-    domain: Option<Domain>,
+    domain: Option<String>,
     /// How many frames of the events queue were queued before it: it is not
     /// written before the writer has written that many.
     not_before: u64,
-    sent: Option<oneshot::Sender<()>>,
 }
 
 #[derive(Debug)]
@@ -533,61 +508,7 @@ enum BulkBody {
     Whole(Message),
     /// The text of a frame that does not, which is cut in parts as it is
     /// written.
-    Large(TextParts),
-}
-
-/// The existing parts encoder, also used by the authenticated API/gateway backplane.
-#[derive(Debug)]
-pub struct TextParts {
-    message: u32,
-    text: Bytes,
-    sent: usize,
-    paged: bool,
-}
-
-impl TextParts {
-    /// A logical text value, sent in order without allocating a second full copy of its bytes.
-    #[must_use]
-    pub fn new(message: u32, text: String, paged: bool) -> Self {
-        Self {
-            message,
-            text: Bytes::from(text),
-            sent: 0,
-            paged,
-        }
-    }
-
-    /// One bounded piece, or none after the logical value is complete.
-    pub fn next_part(
-        &mut self,
-        frame_bytes: usize,
-        payload_bytes: usize,
-    ) -> Result<Option<Bytes>, FrameError> {
-        if self.sent == self.text.len() {
-            return Ok(None);
-        }
-        let room = if self.paged {
-            PartFrame::max_paged_payload(frame_bytes)
-        } else {
-            PartFrame::max_payload(frame_bytes)
-        };
-        let end = self
-            .sent
-            .saturating_add(payload_bytes.min(room).max(1))
-            .min(self.text.len());
-        let part = PartFrame {
-            message: self.message,
-            paged: self.paged,
-            offset: u64::try_from(self.sent)
-                .map_err(|_| FrameError::Part("needs a wider offset than the representation"))?,
-            total: u64::try_from(self.text.len())
-                .map_err(|_| FrameError::Part("needs a wider length than the representation"))?,
-            payload: self.text.slice(self.sent..end),
-        };
-        let bytes = part.encode(frame_bytes)?;
-        self.sent = end;
-        Ok(Some(bytes))
-    }
+    Large { message: u32, text: Bytes },
 }
 
 #[cfg(feature = "test-observers")]
@@ -595,7 +516,7 @@ impl Bulk {
     fn observed_bytes(&self) -> usize {
         match &self.body {
             BulkBody::Whole(message) => message.len(),
-            BulkBody::Large(parts) => parts.text.len(),
+            BulkBody::Large { text, .. } => text.len(),
         }
     }
 }
@@ -603,16 +524,6 @@ impl Bulk {
 /// A set of queues, for a writer, that carries messages of up to the limits.
 #[must_use]
 pub fn queues(limits: Limits) -> (Outgoing, Queues) {
-    bounded_queues(limits.frame_bytes(), limits.message_bytes())
-}
-
-/// The same priority and ordering queues, with room for the backplane's envelope.
-#[must_use]
-pub fn backplane_queues(limits: Limits) -> (Outgoing, Queues) {
-    bounded_queues(limits.frame_bytes(), limits.backplane_bytes())
-}
-
-fn bounded_queues(frame_bytes: usize, message_bytes: usize) -> (Outgoing, Queues) {
     let (control_tx, control) = mpsc::unbounded_channel();
     let (events_tx, events) = mpsc::unbounded_channel();
     let (bulk_tx, bulk) = mpsc::unbounded_channel();
@@ -636,8 +547,8 @@ fn bounded_queues(frame_bytes: usize, message_bytes: usize) -> (Outgoing, Queues
             data: data_tx,
             datagrams: datagram_tx,
             order: Arc::clone(&order),
-            frame_bytes,
-            message_bytes,
+            frame_bytes: limits.frame_bytes(),
+            message_bytes: limits.message_bytes(),
             #[cfg(feature = "test-observers")]
             observed: observed.clone(),
         },
@@ -671,87 +582,6 @@ fn refusal(error: FrameError) -> Refused {
 }
 
 impl Outgoing {
-    /// A backplane value follows the same serial-key order, scoped to its machine.
-    pub fn backplane(&self, frame: &BackplaneFrame) -> Result<oneshot::Receiver<()>, Refused> {
-        let paged = frame.is_paged();
-        let text = frames::encode(
-            frame,
-            if paged {
-                usize::MAX
-            } else {
-                self.message_bytes
-            },
-        )
-        .map_err(refusal)?;
-        let domain = match frame {
-            BackplaneFrame::Down(Down {
-                machine_id,
-                frame: DownFrame::Cmd(cmd),
-            }) => cmd
-                .key
-                .clone()
-                .map(|key| Domain::BackplaneCommands(*machine_id, key)),
-            BackplaneFrame::Up(Up {
-                machine_id,
-                session_id,
-                frame,
-                ..
-            }) => match frame {
-                UpFrame::Ev(event) => Some(Domain::BackplaneEvents(
-                    *machine_id,
-                    *session_id,
-                    event.stream.clone(),
-                )),
-                UpFrame::Evb(batch) => Some(Domain::BackplaneEvents(
-                    *machine_id,
-                    *session_id,
-                    batch.stream.clone(),
-                )),
-                UpFrame::Eph(report) => Some(Domain::BackplaneReports(
-                    *machine_id,
-                    *session_id,
-                    report.stream.clone(),
-                )),
-                _ => None,
-            },
-            _ => None,
-        };
-        let (sent, receipt) = oneshot::channel();
-        if matches!(
-            frame,
-            BackplaneFrame::TunEof(_) | BackplaneFrame::TunClose(_) | BackplaneFrame::TunText(_)
-        ) {
-            // Terminal data and its ordered end share the FIFO lane; command controls remain independent.
-            self.queue_text(&self.data, 2, text, domain, Some(sent))?;
-        } else {
-            self.queue_text(&self.control, 0, text, domain, Some(sent))?;
-        }
-        Ok(receipt)
-    }
-
-    /// A socket heartbeat goes through the control lane without becoming a protocol text frame.
-    pub fn keep_alive(&self) -> Result<(), SessionOver> {
-        #[cfg(feature = "test-observers")]
-        self.observed[0].enqueue(Some(0));
-        self.control
-            .send(Queued {
-                message: Message::Text(String::new()),
-                sent: None,
-                keep_alive: true,
-            })
-            .map_err(|_| {
-                #[cfg(feature = "test-observers")]
-                self.observed[0].failed_enqueue(Some(0));
-                SessionOver
-            })
-    }
-
-    /// Raw backplane data retains a receipt for its actual write and any datagram lease.
-    pub fn data_bytes_sent(&self, bytes: Bytes) -> Result<oneshot::Receiver<()>, SessionOver> {
-        let (sent, receipt) = oneshot::channel();
-        self.send_to(&self.data, 2, Message::Binary(bytes), Some(sent))?;
-        Ok(receipt)
-    }
     /// Queues a leased UDP packet without waiting or consuming stream credit.
     pub fn datagram(&self, packet: Datagram) -> Result<(), SessionOver> {
         #[cfg(feature = "test-observers")]
@@ -768,50 +598,35 @@ impl Outgoing {
     /// Queues a control frame: it goes before anything else. A frame that does
     /// not fit a frame goes in parts, in its turn among the others.
     pub fn control(&self, frame: &Frame) -> Result<(), Refused> {
-        let paged = matches!(frame, Frame::Cmd(cmd) if cmd.kind.parse::<CommandKind>().is_ok_and(CommandKind::is_paged));
-        self.queue(&self.control, 0, frame, None, paged)
-    }
-
-    /// Sends the result of a kind whose logical value can span message allowances.
-    pub fn control_paged(&self, frame: &Frame) -> Result<(), Refused> {
-        self.queue(&self.control, 0, frame, None, true)
-    }
-
-    /// Queues a control frame with a receipt for its complete transport write.
-    /// Dropping the writer without finishing the message drops the receipt too.
-    pub fn control_sent(&self, frame: &Frame) -> Result<oneshot::Receiver<()>, Refused> {
-        let (sent, receipt) = oneshot::channel();
-        let paged = matches!(frame, Frame::Cmd(cmd) if cmd.kind.parse::<CommandKind>().is_ok_and(CommandKind::is_paged));
-        self.queue(&self.control, 0, frame, Some(sent), paged)?;
-        Ok(receipt)
+        self.queue(&self.control, 0, frame)
     }
 
     /// Queues a frame of events.
     pub fn events(&self, frame: &Frame) -> Result<(), Refused> {
-        self.queue(&self.events, 1, frame, None, false)
+        self.queue(&self.events, 1, frame)
     }
 
     /// Queues a frame of tunnel data.
     pub fn data(&self, frame: &DataFrame) -> Result<(), Refused> {
         let bytes = frame.encode(self.frame_bytes).map_err(refusal)?;
-        self.send_to(&self.data, 2, Message::Binary(bytes), None)
+        self.send_to(&self.data, 2, Message::Binary(bytes))
             .map_err(Refused::from)
     }
 
     /// Queues a text frame that has to arrive in order with the data before
     /// it: the end of a stream, a clean close.
     pub fn ordered(&self, frame: &Frame) -> Result<(), Refused> {
-        self.queue(&self.data, 2, frame, None, false)
+        self.queue(&self.data, 2, frame)
     }
 
     /// Queues a binary frame that is already written.
     pub fn data_bytes(&self, bytes: Bytes) -> Result<(), SessionOver> {
-        self.send_to(&self.data, 2, Message::Binary(bytes), None)
+        self.send_to(&self.data, 2, Message::Binary(bytes))
     }
 
     /// Queues text that is already written, as a control frame.
     pub fn control_text(&self, text: String) -> Result<(), SessionOver> {
-        self.send_to(&self.control, 0, Message::Text(text), None)
+        self.send_to(&self.control, 0, Message::Text(text))
     }
 
     /// The most bytes of a message this session carries.
@@ -824,37 +639,16 @@ impl Outgoing {
     /// has to stay behind one that is, in the bulk queue.
     fn queue(
         &self,
-        queue: &mpsc::UnboundedSender<Queued>,
+        queue: &mpsc::UnboundedSender<Message>,
         lane: usize,
         frame: &Frame,
-        sent: Option<oneshot::Sender<()>>,
-        paged: bool,
     ) -> Result<(), Refused> {
-        let text = frames::encode(
-            frame,
-            if paged {
-                usize::MAX
-            } else {
-                self.message_bytes
-            },
-        )
-        .map_err(refusal)?;
+        let text = frames::encode(frame, self.message_bytes).map_err(refusal)?;
         let domain = domain_of(frame);
-        self.queue_text(queue, lane, text, domain, sent)
-    }
-
-    fn queue_text(
-        &self,
-        queue: &mpsc::UnboundedSender<Queued>,
-        lane: usize,
-        text: String,
-        domain: Option<Domain>,
-        sent: Option<oneshot::Sender<()>>,
-    ) -> Result<(), Refused> {
         if lane == 0 && domain.is_none() && text.len() <= self.frame_bytes {
             // The ordinary case: an acknowledgement, a ping, a small answer.
             return self
-                .send_to(queue, lane, Message::Text(text), sent)
+                .send_to(queue, lane, Message::Text(text))
                 .map_err(Refused::from);
         }
         let mut waiting = self.order.waiting();
@@ -867,16 +661,14 @@ impl Outgoing {
                 self.order.queued.fetch_add(1, Ordering::SeqCst);
             }
             return self
-                .send_to(queue, lane, Message::Text(text), sent)
+                .send_to(queue, lane, Message::Text(text))
                 .map_err(Refused::from);
         }
         let body = if large {
-            let wide = text.len() > self.message_bytes;
-            BulkBody::Large(TextParts::new(
-                self.order.next_message.fetch_add(1, Ordering::Relaxed),
-                text,
-                wide,
-            ))
+            BulkBody::Large {
+                message: self.order.next_message.fetch_add(1, Ordering::Relaxed),
+                text: Bytes::from(text),
+            }
         } else {
             BulkBody::Whole(Message::Text(text))
         };
@@ -889,7 +681,6 @@ impl Outgoing {
             body,
             domain: domain.clone(),
             not_before,
-            sent,
         };
         #[cfg(feature = "test-observers")]
         let bytes = Some(item.observed_bytes());
@@ -908,26 +699,19 @@ impl Outgoing {
 
     fn send_to(
         &self,
-        queue: &mpsc::UnboundedSender<Queued>,
+        queue: &mpsc::UnboundedSender<Message>,
         _lane: usize,
         message: Message,
-        sent: Option<oneshot::Sender<()>>,
     ) -> Result<(), SessionOver> {
         #[cfg(feature = "test-observers")]
         let bytes = Some(message.len());
         #[cfg(feature = "test-observers")]
         self.observed[_lane].enqueue(bytes);
-        queue
-            .send(Queued {
-                message,
-                sent,
-                keep_alive: false,
-            })
-            .map_err(|_| {
-                #[cfg(feature = "test-observers")]
-                self.observed[_lane].failed_enqueue(bytes);
-                SessionOver
-            })
+        queue.send(message).map_err(|_| {
+            #[cfg(feature = "test-observers")]
+            self.observed[_lane].failed_enqueue(bytes);
+            SessionOver
+        })
     }
 
     /// Whether the writer is gone.
@@ -940,9 +724,10 @@ impl Outgoing {
 /// A message of the bulk queue that the writer has begun.
 struct Active {
     body: BulkBody,
-    domain: Option<Domain>,
+    domain: Option<String>,
     not_before: u64,
-    receipt: Option<oneshot::Sender<()>>,
+    /// How many bytes of a large message are written.
+    sent: usize,
     #[cfg(feature = "test-observers")]
     flight: crate::test_observers::Flight,
 }
@@ -959,18 +744,25 @@ impl Active {
                 std::mem::replace(message, Message::Text(String::new())),
                 true,
             )),
-            BulkBody::Large(parts) => {
-                let room = if parts.paged {
-                    PartFrame::max_paged_payload(frame_bytes)
-                } else {
-                    PartFrame::max_payload(frame_bytes)
-                }
-                .max(1);
+            BulkBody::Large { message, text } => {
+                let room = PartFrame::max_payload(frame_bytes).max(1);
                 let piece = meter.data_frame_bytes(room).clamp(1, room);
-                let bytes = parts
-                    .next_part(frame_bytes, piece)?
-                    .ok_or(FrameError::Empty)?;
-                Ok((Message::Binary(bytes), parts.sent == parts.text.len()))
+                let end = self.sent.saturating_add(piece).min(text.len());
+                let offset = u32::try_from(self.sent)
+                    .map_err(|_| FrameError::Part("is larger than a message may be"))?;
+                let total = u32::try_from(text.len())
+                    .map_err(|_| FrameError::Part("is larger than a message may be"))?;
+                let part = PartFrame {
+                    message: *message,
+                    offset,
+                    total,
+                    payload: text.slice(self.sent..end),
+                };
+                self.sent = end;
+                Ok((
+                    Message::Binary(part.encode(frame_bytes)?),
+                    end >= text.len(),
+                ))
             }
         }
     }
@@ -979,7 +771,7 @@ impl Active {
 /// What the writer chose to do next.
 enum Picked {
     /// Write a message of a queue.
-    Message(Queued, usize),
+    Message(Message, usize),
     /// Write a leased UDP packet.
     Packet(Message, Datagram),
     /// Take the next message of the bulk queue in hand.
@@ -1070,20 +862,9 @@ pub async fn write_loop(
             }
         };
         let mut last_part = false;
-        let (message, packet, lane, receipt) = match picked {
-            Picked::Message(queued, _lane) if queued.keep_alive => {
-                #[cfg(feature = "test-observers")]
-                let observed_send = queues.observed[_lane].selected(Some(0));
-                if let Err(error) = sink.ping().await {
-                    result = Err(error);
-                    break 'writing;
-                }
-                #[cfg(feature = "test-observers")]
-                observed_send.complete();
-                continue;
-            }
-            Picked::Message(queued, lane) => (queued.message, None, lane, queued.sent),
-            Picked::Packet(message, packet) => (message, Some(packet), 3, None),
+        let (message, packet, lane) = match picked {
+            Picked::Message(message, lane) => (message, None, lane),
+            Picked::Packet(message, packet) => (message, Some(packet), 3),
             Picked::Begin(next) => {
                 #[cfg(feature = "test-observers")]
                 let flight = queues.observed[4].selected(Some(next.observed_bytes()));
@@ -1091,7 +872,7 @@ pub async fn write_loop(
                     body: next.body,
                     domain: next.domain,
                     not_before: next.not_before,
-                    receipt: next.sent,
+                    sent: 0,
                     #[cfg(feature = "test-observers")]
                     flight,
                 });
@@ -1104,7 +885,7 @@ pub async fn write_loop(
                 match current.next(&meter, frame_bytes) {
                     Ok((message, last)) => {
                         last_part = last;
-                        (message, None, 4, None)
+                        (message, None, 4)
                     }
                     Err(error) => {
                         tracing::error!(%error, "a part of a large message could not be written");
@@ -1126,9 +907,6 @@ pub async fn write_loop(
         if let Some(packet) = packet {
             packet.delivered();
         }
-        if let Some(receipt) = receipt {
-            let _ = receipt.send(());
-        }
         meter.observe_sent(bytes, Instant::now());
         #[cfg(feature = "test-observers")]
         if let Some(observed_send) = observed_send {
@@ -1145,10 +923,7 @@ pub async fn write_loop(
             4 => {
                 bulk_turn = false;
                 if last_part && let Some(done) = active.take() {
-                    queues.order.finished(done.domain.as_ref());
-                    if let Some(receipt) = done.receipt {
-                        let _ = receipt.send(());
-                    }
+                    queues.order.finished(done.domain.as_deref());
                     #[cfg(feature = "test-observers")]
                     done.flight.complete();
                 }
@@ -1157,20 +932,12 @@ pub async fn write_loop(
         }
     }
     if result.is_ok() {
-        while let Ok(queued) = queues.control.try_recv() {
+        while let Ok(message) = queues.control.try_recv() {
             #[cfg(feature = "test-observers")]
-            let observed_send = queues.observed[0].selected(Some(queued.message.len()));
-            let sent = if queued.keep_alive {
-                sink.ping().await
-            } else {
-                sink.send(queued.message).await
-            };
-            if let Err(error) = sent {
+            let observed_send = queues.observed[0].selected(Some(message.len()));
+            if let Err(error) = sink.send(message).await {
                 result = Err(error);
                 break;
-            }
-            if let Some(receipt) = queued.sent {
-                let _ = receipt.send(());
             }
             #[cfg(feature = "test-observers")]
             observed_send.complete();
@@ -1185,7 +952,6 @@ pub async fn write_loop(
 struct Assembly {
     /// The number its sender gave it.
     message: u32,
-    paged: bool,
     /// How many bytes it is to have.
     total: usize,
     /// What has come of it.
@@ -1204,38 +970,20 @@ fn take_part(
     limits: Limits,
     now: Instant,
 ) -> Result<Option<String>, FrameError> {
-    take_part_bounded(
-        open,
-        bytes,
-        limits.frame_bytes(),
-        limits.message_bytes(),
-        now,
-    )
-}
-
-fn take_part_bounded(
-    open: &mut Option<Assembly>,
-    bytes: Bytes,
-    frame_bytes: usize,
-    message_bytes: usize,
-    now: Instant,
-) -> Result<Option<String>, FrameError> {
-    let part = PartFrame::decode(bytes, frame_bytes)?;
-    let total = usize::try_from(part.total)
-        .map_err(|_| FrameError::Part("does not fit the receiver's address space"))?;
+    let part = PartFrame::decode(bytes, limits.frame_bytes())?;
+    let total = usize::try_from(part.total).unwrap_or(usize::MAX);
     if open.is_none() {
         if part.offset != 0 {
             return Err(FrameError::Part("does not begin its message"));
         }
-        if !part.paged && total > message_bytes {
+        if total > limits.message_bytes() {
             return Err(FrameError::TooLarge {
                 bytes: total,
-                max: message_bytes,
+                max: limits.message_bytes(),
             });
         }
         *open = Some(Assembly {
             message: part.message,
-            paged: part.paged,
             total,
             text: Vec::with_capacity(part.payload.len()),
             last_part: now,
@@ -1249,7 +997,7 @@ fn take_part_bounded(
             "begins while another message is still open",
         ));
     }
-    if part.message != current.message || total != current.total || part.paged != current.paged {
+    if part.message != current.message || total != current.total {
         return Err(FrameError::Part(
             "belongs to another message than the open one",
         ));
@@ -1268,46 +1016,6 @@ fn take_part_bounded(
     String::from_utf8(done.text)
         .map(Some)
         .map_err(|_| FrameError::Part("is not text"))
-}
-
-/// Per-connection reassembly shared by machine sessions and their authenticated backplane.
-#[derive(Debug, Default)]
-pub struct MessageAssembly {
-    open: Option<Assembly>,
-}
-
-impl MessageAssembly {
-    /// Adds one part; a complete UTF-8 logical value is returned exactly once.
-    pub fn take(
-        &mut self,
-        bytes: Bytes,
-        limits: Limits,
-        now: Instant,
-    ) -> Result<Option<String>, FrameError> {
-        take_part(&mut self.open, bytes, limits, now)
-    }
-
-    /// The authenticated wrapper has its own envelope allowance, while parts still fit a frame.
-    pub fn take_backplane(
-        &mut self,
-        bytes: Bytes,
-        limits: Limits,
-        now: Instant,
-    ) -> Result<Option<String>, FrameError> {
-        take_part_bounded(
-            &mut self.open,
-            bytes,
-            limits.frame_bytes(),
-            limits.backplane_bytes(),
-            now,
-        )
-    }
-
-    /// A partial value keeps its own deadline even while other traffic continues.
-    #[must_use]
-    pub fn deadline(&self, wait: Duration) -> Option<Instant> {
-        self.open.as_ref().map(|open| open.last_part + wait)
-    }
 }
 
 /// What came off the connection.
@@ -1420,24 +1128,10 @@ pub async fn read_loop(
                     Err(error) => Inbound::Broken(error),
                 }
             }
-            Message::Binary(bytes)
-                if bytes.first().is_some_and(|kind| PartFrame::is_kind(*kind)) =>
-            {
+            Message::Binary(bytes) if bytes.first() == Some(&PartFrame::KIND) => {
                 match take_part(&mut open, bytes, limits, Instant::now()) {
-                    Ok(Some(text)) => match frames::decode::<Frame>(&text, usize::MAX) {
-                        Ok(Text::Known(frame)) => {
-                            let paged = matches!(&frame, Frame::CmdRes(_))
-                                || matches!(&frame,
-                                Frame::Cmd(cmd) if cmd.kind.parse::<CommandKind>().is_ok_and(CommandKind::is_paged));
-                            if text.len() > max_message_bytes && !paged {
-                                Inbound::Broken(FrameError::TooLarge {
-                                    bytes: text.len(),
-                                    max: max_message_bytes,
-                                })
-                            } else {
-                                Inbound::Frame(Box::new(frame))
-                            }
-                        }
+                    Ok(Some(text)) => match frames::decode::<Frame>(&text, max_message_bytes) {
+                        Ok(Text::Known(frame)) => Inbound::Frame(Box::new(frame)),
                         Ok(Text::Unknown(kind)) => Inbound::Unknown(kind),
                         Err(error) => Inbound::Broken(error),
                     },
@@ -1474,65 +1168,6 @@ pub async fn send_frame(
 mod measurement_presence_tests {
     use super::*;
     use serde_json::json;
-
-    #[tokio::test]
-    async fn large_control_records_keep_their_bytes_on_each_priority_without_exceeding_frame_size()
-    {
-        use orch_link_contract::commands::CmdRes;
-        for lane in 0..3 {
-            let (left, right) = memory_pair(PeerInfo::default(), PeerInfo::default());
-            let limits = Limits {
-                max_frame_bytes: 512,
-                ..Limits::default()
-            };
-            let (outgoing, queues) = queues(limits);
-            let meter = Arc::new(LinkMeter::default());
-            let ended = CancellationToken::new();
-            let writer = tokio::spawn(write_loop(
-                left.sink,
-                queues,
-                Arc::clone(&meter),
-                limits.frame_bytes(),
-                ended.clone(),
-            ));
-            let (inbound, mut received) = mpsc::unbounded_channel();
-            let reader = tokio::spawn(read_loop(
-                right.source,
-                inbound,
-                limits,
-                Arc::clone(&meter),
-                Duration::from_secs(30),
-            ));
-            let frame = Frame::from(
-                CmdRes::ok(
-                    orch_types::new_id(),
-                    &json!({"catalogue": "模型🙂".repeat(10_000)}),
-                )
-                .unwrap(),
-            );
-            let queued = match lane {
-                0 => outgoing.control(&frame),
-                1 => outgoing.events(&frame),
-                _ => outgoing.ordered(&frame),
-            };
-            assert!(
-                queued.is_ok(),
-                "logical records may exceed one physical frame"
-            );
-            let item = tokio::time::timeout(Duration::from_secs(5), received.recv())
-                .await
-                .unwrap()
-                .unwrap();
-            let Inbound::Frame(actual) = item else {
-                panic!("the whole control record should arrive: {item:?}");
-            };
-            assert_eq!(*actual, frame);
-            drop(outgoing);
-            ended.cancel();
-            writer.await.unwrap().unwrap();
-            reader.await.unwrap();
-        }
-    }
 
     #[test]
     fn facts_keep_absence_zero_and_independent_direction_samples() {
@@ -1696,13 +1331,11 @@ mod large_message_tests {
         for message in messages {
             match message {
                 Message::Text(text) => frames.push(known(text, limits.frame_bytes())),
-                Message::Binary(bytes)
-                    if bytes.first().is_some_and(|kind| PartFrame::is_kind(*kind)) =>
-                {
+                Message::Binary(bytes) if bytes.first() == Some(&PartFrame::KIND) => {
                     if let Some(text) =
                         take_part(&mut open, bytes.clone(), limits, Instant::now()).unwrap()
                     {
-                        frames.push(known(&text, usize::MAX));
+                        frames.push(known(&text, limits.message_bytes()));
                     }
                 }
                 Message::Binary(_) => {}
@@ -1716,11 +1349,7 @@ mod large_message_tests {
             .iter()
             .map(|message| match message {
                 Message::Text(_) => "text",
-                Message::Binary(bytes)
-                    if bytes.first().is_some_and(|kind| PartFrame::is_kind(*kind)) =>
-                {
-                    "part"
-                }
+                Message::Binary(bytes) if bytes.first() == Some(&PartFrame::KIND) => "part",
                 Message::Binary(_) => "data",
             })
             .collect()
@@ -1784,159 +1413,6 @@ mod large_message_tests {
             "every part fits a frame"
         );
         assert_eq!(rig.delivered(), vec![big]);
-    }
-
-    #[tokio::test]
-    async fn a_transport_receipt_waits_for_the_last_part_of_its_message() {
-        let rig = rig(small_frames());
-        let big = reply(40_000);
-        let mut receipt = rig.out.control_sent(&big).unwrap();
-        rig.write_until(2).await;
-        assert!(matches!(
-            receipt.try_recv(),
-            Err(oneshot::error::TryRecvError::Empty)
-        ));
-        assert!(
-            rig.delivered().is_empty(),
-            "only the first parts were written"
-        );
-        rig.write_all().await;
-        receipt.await.unwrap();
-        assert_eq!(rig.delivered(), vec![big]);
-    }
-
-    #[tokio::test]
-    async fn small_replies_finish_while_two_large_replies_are_still_incomplete() {
-        let rig = rig(small_frames());
-        let first = reply(60_000);
-        let second = reply(90_000);
-        rig.out.control(&first).unwrap();
-        rig.out.control(&second).unwrap();
-        rig.write_until(2).await;
-        rig.out.control(&reply(1)).unwrap();
-        rig.write_until(3).await;
-        assert_eq!(
-            rig.delivered(),
-            vec![reply(1)],
-            "neither large reply is complete"
-        );
-        rig.write_all().await;
-        assert_eq!(rig.delivered(), vec![reply(1), first, second]);
-    }
-
-    #[tokio::test]
-    async fn a_backplane_tunnel_end_follows_every_queued_byte_before_its_receipt_completes() {
-        let rig = rig(small_frames());
-        let machine = orch_types::new_id();
-        let data = orch_link_contract::backplane::BackplaneData {
-            machine_id: machine,
-            channel: 7,
-            offset: 0,
-            payload: Bytes::from_static(b"the complete output"),
-        }
-        .encode()
-        .unwrap();
-        let bytes_sent = rig.out.data_bytes_sent(data.clone()).unwrap();
-        let eof = rig
-            .out
-            .backplane(&BackplaneFrame::TunEof(
-                orch_link_contract::backplane::TunEof {
-                    machine_id: machine,
-                    channel: 7,
-                },
-            ))
-            .unwrap();
-        let close = rig
-            .out
-            .backplane(&BackplaneFrame::TunClose(
-                orch_link_contract::backplane::TunClose {
-                    machine_id: machine,
-                    channel: 7,
-                    code: orch_link_contract::tunnels::CloseCode::Ok,
-                    detail: String::new(),
-                },
-            ))
-            .unwrap();
-        rig.write_until(3).await;
-        let written = rig.written();
-        let Message::Binary(actual) = &written[0] else {
-            panic!("all queued bytes precede the ordered end")
-        };
-        assert_eq!(actual, &data);
-        bytes_sent.await.unwrap();
-        eof.await.unwrap();
-        close.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn backplane_pages_keep_each_machines_command_key_in_order_while_other_controls_pass() {
-        let rig = rig(small_frames());
-        let machine = orch_types::new_id();
-        let other_machine = orch_types::new_id();
-        let Frame::Cmd(mut large) = orch_testkit::doubles::link::large_messages::example(
-            CommandKind::ProviderComplete,
-            rig.limits.message_bytes() + 1,
-        ) else {
-            panic!("a command")
-        };
-        large.key = Some("machine".into());
-        let mut same_key = large.clone();
-        same_key.id = orch_types::new_id();
-        same_key.body["input"] = json!("small");
-        let mut independent = same_key.clone();
-        independent.id = orch_types::new_id();
-        let wrap = |machine_id, cmd| {
-            BackplaneFrame::Down(Down {
-                machine_id,
-                frame: DownFrame::Cmd(cmd),
-            })
-        };
-        let first = large.id;
-        let second = same_key.id;
-        let third = independent.id;
-        drop(rig.out.backplane(&wrap(machine, large)).unwrap());
-        rig.write_until(2).await;
-        drop(rig.out.backplane(&wrap(machine, same_key)).unwrap());
-        drop(
-            rig.out
-                .backplane(&wrap(other_machine, independent))
-                .unwrap(),
-        );
-        rig.write_until(3).await;
-        let written = rig.written();
-        let Message::Text(text) = &written[2] else {
-            panic!("the independent control is next")
-        };
-        let Text::Known(BackplaneFrame::Down(Down {
-            frame: DownFrame::Cmd(cmd),
-            ..
-        })) = frames::decode::<BackplaneFrame>(text, usize::MAX).unwrap()
-        else {
-            panic!("a command")
-        };
-        assert_eq!(cmd.id, third);
-        rig.write_all().await;
-        let mut assembly = MessageAssembly::default();
-        let mut order = Vec::new();
-        for message in rig.written() {
-            let text = match message {
-                Message::Text(text) => Some(text),
-                Message::Binary(bytes) => assembly
-                    .take_backplane(bytes, rig.limits, Instant::now())
-                    .unwrap(),
-            };
-            if let Some(text) = text {
-                let Text::Known(BackplaneFrame::Down(Down {
-                    frame: DownFrame::Cmd(cmd),
-                    ..
-                })) = frames::decode::<BackplaneFrame>(&text, usize::MAX).unwrap()
-                else {
-                    panic!("a command")
-                };
-                order.push(cmd.id);
-            }
-        }
-        assert_eq!(order, [third, first, second]);
     }
 
     #[tokio::test]
@@ -2054,10 +1530,9 @@ mod large_message_tests {
         let bytes = Bytes::from(text.clone());
         let part = |message: u32, offset: usize, end: usize, total: usize| {
             PartFrame {
-                paged: false,
                 message,
-                offset: u64::try_from(offset).unwrap(),
-                total: u64::try_from(total).unwrap(),
+                offset: u32::try_from(offset).unwrap(),
+                total: u32::try_from(total).unwrap(),
                 payload: bytes.slice(offset..end),
             }
             .encode(limits.frame_bytes())
@@ -2120,10 +1595,9 @@ mod large_message_tests {
         );
         let mut open = None;
         let huge = PartFrame {
-            paged: false,
             message: 1,
             offset: 0,
-            total: u64::try_from(limits.message_bytes() + 1).unwrap(),
+            total: u32::try_from(limits.message_bytes() + 1).unwrap(),
             payload: Bytes::from_static(b"{"),
         }
         .encode(limits.frame_bytes())
@@ -2151,11 +1625,10 @@ mod large_message_tests {
         ));
         let text = serde_json::to_string(&reply(20_000)).unwrap();
         let bytes = Bytes::from(text);
-        let total = u64::try_from(bytes.len()).unwrap();
+        let total = u32::try_from(bytes.len()).unwrap();
         let begun = Instant::now();
         feed.send(Message::Binary(
             PartFrame {
-                paged: false,
                 message: 1,
                 offset: 0,
                 total,
@@ -2177,7 +1650,7 @@ mod large_message_tests {
             matches!(
                 ended,
                 Some(Inbound::Broken(FrameError::Unfinished { received: 4_000, total: wanted }))
-                    if wanted == total
+                    if wanted == u64::from(total)
             ),
             "{ended:?}"
         );

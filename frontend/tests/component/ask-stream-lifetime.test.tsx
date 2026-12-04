@@ -117,12 +117,3 @@ for (const locale of ['en', 'zh-CN'] as const) it(`tells a person what to do whe
   expect(screen.getByTestId('notice')).toHaveTextContent(t('ask.turnTooLong', { model: 'Chosen model' }));
   expect(screen.getByTestId('notice')).not.toHaveTextContent('Server fallback');
 });
-
-for (const locale of ['en', 'zh-CN'] as const) it(`gives a running question its specific refusal in ${locale}`, async () => {
-  await setLocale(locale); const t = i18n.getFixedT(locale);
-  render(probe()); await waitFor(() => expect(calls.stream).toHaveBeenCalledOnce());
-  await deliver({ kind: 'error', code: 'ask.keeper_offline', message: 'authz.denied: English fallback' }, ASK_ID, 7);
-  expect(screen.getByTestId('notice')).toHaveTextContent(t('errors.ask.keeper_offline'));
-  expect(screen.getByTestId('notice')).not.toHaveTextContent('authz.denied:');
-  expect(screen.getByTestId('notice')).not.toHaveTextContent('English fallback');
-});

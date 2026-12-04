@@ -17,7 +17,9 @@ use orch_api_contract::{
     resources::{MachinePolicyUpdate, MachinePolicyUpdateBody},
 };
 use orch_api_core::{
-    middleware::authentication::token_hash, testing::RawReply, thread_access::AuthzAccess,
+    middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash},
+    testing::RawReply,
+    thread_access::AuthzAccess,
 };
 use orch_db::queries::{
     identity::{self, NewApiToken},
@@ -40,10 +42,9 @@ fn rule(operation: &str, kind: &str, id: Id, actions: &[&str]) -> Json {
 async fn key(world: &World, user: Id, rules: Vec<Json>) -> Key {
     let scope: KeyScope = serde_json::from_value(json!({"rules":rules})).unwrap();
     assert!(scope.validate().is_empty());
-    let issued_key_id = new_id();
     let key = Key {
-        id: issued_key_id,
-        secret: orch_api_core::middleware::authentication::new_api_token(issued_key_id),
+        id: new_id(),
+        secret: new_token(API_TOKEN_PREFIX),
     };
     identity::create_api_token_scoped(
         &mut *world.conn().await,
@@ -292,14 +293,6 @@ async fn a_units_policy_is_saved_on_its_host(kind: &str) {
     let reply = accepted(reply);
     assert_eq!(reply["machine"]["id"], json!(unit));
     assert_eq!(reply["machine_view"]["id"], json!(unit));
-    assert_eq!(reply["limits"]["unit_context"], true);
-    let applicable = reply["limits"]["applicable_keys"].as_array().unwrap();
-    let governing = applicable
-        .iter()
-        .find(|entry| entry["key"] == "update.auto")
-        .unwrap();
-    assert_eq!(governing["governing_resource"], "machine");
-    assert_eq!(governing["authority_source"], "delegated");
     assert_eq!(
         reply["keys"]
             .as_array()

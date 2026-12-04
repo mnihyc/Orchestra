@@ -11,14 +11,13 @@ mod places;
 mod resources;
 mod support;
 
-use orch_api_contract::common::{CollectionQuery, ErrorCode};
+use orch_api_contract::common::ErrorCode;
 use orch_api_contract::resources::{
     CreateProvider, ModelParameters, ModelSource, ModelSuggestion, Provider, ProviderCreate,
     ProviderFactsModelsGet, ProviderGet, ProviderModel, ProviderModelCreate,
     ProviderModelCreateBody, ProviderModelDelete, ProviderModelList, ProviderModelSuggestionAccept,
-    ProviderModelSuggestionAcceptBody, ProviderModelSuggestionList,
-    ProviderModelSuggestionListQuery, ProviderModelUpdate, ProviderModelUpdateBody, ProviderStatus,
-    ServiceTier, Upstream,
+    ProviderModelSuggestionAcceptBody, ProviderModelSuggestionList, ProviderModelUpdate,
+    ProviderModelUpdateBody, ProviderStatus, ServiceTier, Upstream,
 };
 use orch_api_core::routes::resources::sealing::install_master_key;
 use orch_db::secrets::MasterKey;
@@ -47,7 +46,7 @@ async fn provider(world: &World, by: &Who, home: Id, key_machine: Option<Id>) ->
         .call(ProviderCreate, &[])
         .token(&by.token)
         .body(&CreateProvider::Api {
-            runtime_location: None,
+            runtime_machine_id: None,
             name: "Team key".to_owned(),
             home_id: home,
             access: None,
@@ -137,8 +136,7 @@ async fn models_are_added_listed_changed_and_removed_by_whoever_manages_the_prov
         .token(&c.viewer.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert_eq!(
         listed
             .iter()
@@ -219,8 +217,7 @@ async fn models_are_added_listed_changed_and_removed_by_whoever_manages_the_prov
         .token(&c.boss.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert_eq!(left.len(), 1);
     let gone = world
         .app
@@ -297,26 +294,11 @@ async fn two_models_of_one_provider_never_go_by_one_routing_name_or_show_under_o
     // What the endpoint last reported on offer stays when a manager writes what is enabled.
     sqlx::query("UPDATE provider_models SET parameters = jsonb_build_object('offered', jsonb_build_object('access_programs', jsonb_build_array('early'))) WHERE id = $1")
         .bind(first.id).execute(&world.db.pool).await.unwrap();
-    let current = world
-        .app
-        .call(ProviderModelList, &[&id])
-        .token(&c.boss.token)
-        .send()
-        .await
-        .ok()
-        .items
-        .into_iter()
-        .find(|model| model.id == first.id)
-        .unwrap();
     let changed = world
         .app
         .call(ProviderModelUpdate, &[&id, &first.id])
         .token(&c.boss.token)
         .body(&ProviderModelUpdateBody {
-            expected: Some(orch_api_contract::resources::ProviderModelState {
-                parameters: current.parameters.clone(),
-                groups: current.groups.clone(),
-            }),
             parameters: Some(ModelParameters {
                 access_programs: Some(vec!["early".into()]),
                 ..ModelParameters::default()
@@ -433,25 +415,8 @@ async fn a_program_source_lists_models_before_any_is_enabled_and_acceptance_retu
         .token(&c.boss.token)
         .send()
         .await
-        .ok()
-        .items;
-    native.await.unwrap();
-    // No second native response is supplied: filtered continuations read the accepted catalogue.
-    let cached = world
-        .app
-        .call(ProviderModelSuggestionList, &[&id])
-        .token(&c.boss.token)
-        .query(&ProviderModelSuggestionListQuery {
-            q: Some("GPU Large".into()),
-            limit: Some(1),
-            ..Default::default()
-        })
-        .send()
-        .await
         .ok();
-    assert_eq!(cached.items.len(), 1);
-    assert_eq!(cached.items[0].model_name, "gpu-large");
-
+    native.await.unwrap();
     assert_eq!(
         suggestions
             .iter()
@@ -544,8 +509,7 @@ async fn discovery_asks_the_machine_that_holds_the_key_and_adds_nothing_by_itsel
         .token(&c.boss.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     machine_says.await.unwrap();
     assert_eq!(
         listed
@@ -561,8 +525,7 @@ async fn discovery_asks_the_machine_that_holds_the_key_and_adds_nothing_by_itsel
         .token(&c.boss.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert!(
         none.is_empty(),
         "suggestions never change the allowlist by themselves"
@@ -627,8 +590,7 @@ async fn a_provider_on_a_key_the_server_holds_is_started_on_its_machine_before_t
         .token(&c.boss.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     machine_says.await.unwrap();
     assert_eq!(
         listed
@@ -687,8 +649,7 @@ async fn accepting_two_reported_names_that_collide_refuses_the_batch_without_los
         .token(&c.boss.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert!(
         saved.is_empty(),
         "a collision rolls back the whole batch instead of blanking a reported name"
@@ -792,8 +753,7 @@ async fn accepted_suggestions_are_added_with_what_they_offer_switched_on() {
         .token(&c.boss.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     for expected in &added {
         let persisted = saved.iter().find(|model| model.id == expected.id).unwrap();
         assert_eq!(
@@ -836,104 +796,6 @@ async fn accepted_suggestions_are_added_with_what_they_offer_switched_on() {
     machine_says.await.unwrap();
     assert!(again.added.is_empty());
     assert_eq!(again.provider.models.len(), 2);
-}
-
-#[tokio::test]
-async fn model_names_are_searched_and_paged_on_the_server_beyond_a_thousand_entries() {
-    let world = world().await;
-    let c = company(&world).await;
-    let id = provider(&world, &c.boss, c.acme, None).await.base.id;
-    sqlx::query(
-        "INSERT INTO provider_models(id,provider_id,model_name,display_name,source,created_by)
-        SELECT gen_random_uuid(),$1,'model-'||n::text,'Model '||lpad(n::text,4,'0'),'manual',$2
-        FROM generate_series(0,1000) AS n",
-    )
-    .bind(id)
-    .bind(c.boss.id())
-    .execute(&world.db.pool)
-    .await
-    .unwrap();
-    let found = world
-        .app
-        .call(ProviderModelList, &[&id])
-        .token(&c.boss.token)
-        .query(&CollectionQuery {
-            q: Some("Model 1000".into()),
-            limit: Some(37),
-            cursor: None,
-        })
-        .send()
-        .await
-        .ok();
-    assert_eq!(found.items.len(), 1);
-    assert_eq!(found.items[0].model_name, "model-1000");
-    assert!(found.next_cursor.is_none());
-    let mut cursor = None;
-    let mut seen = std::collections::HashSet::new();
-    loop {
-        let page = world
-            .app
-            .call(ProviderModelList, &[&id])
-            .token(&c.boss.token)
-            .query(&CollectionQuery {
-                q: None,
-                limit: Some(137),
-                cursor,
-            })
-            .send()
-            .await
-            .ok();
-        assert!(page.items.len() <= 137);
-        for item in page.items {
-            assert!(seen.insert(item.id));
-        }
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
-    assert_eq!(seen.len(), 1001);
-}
-
-#[tokio::test]
-async fn model_choices_publish_the_same_declared_option_forms_that_threads_edit() {
-    let world = world().await;
-    let c = company(&world).await;
-    let id = provider(&world, &c.boss, c.acme, None).await.base.id;
-    let parameters: ModelParameters = serde_json::from_value(json!({
-        "request_options": {"openai-responses": {
-            "type":"object", "additionalProperties":false,
-            "properties":{"temperature":{"type":"number","minimum":0,"maximum":1}}
-        }}
-    }))
-    .unwrap();
-    let _ = world
-        .app
-        .call(ProviderModelCreate, &[&id])
-        .token(&c.boss.token)
-        .body(&ProviderModelCreateBody {
-            model_name: "declared-model".to_owned(),
-            display_name: None,
-            parameters: Some(parameters),
-            groups: None,
-        })
-        .send()
-        .await
-        .ok();
-    let listed = world
-        .app
-        .call(ProviderModelList, &[&id])
-        .token(&c.boss.token)
-        .send()
-        .await
-        .ok();
-    let shown = serde_json::to_value(listed.items).unwrap();
-    let form = &shown[0]["parameter_forms"]["openai-responses"];
-    assert_eq!(form["properties"]["temperature"]["minimum"], json!(0));
-    assert_eq!(form["properties"]["temperature"]["maximum"], json!(1));
-    assert_eq!(form["additionalProperties"], json!(false));
-    assert!(form["properties"].get("model").is_none());
-    assert!(shown[0]["parameter_forms"].get("native").is_none());
 }
 
 /// What the upstream of a provider lists: 96 models, each with the option schemas a vendor's list carries,

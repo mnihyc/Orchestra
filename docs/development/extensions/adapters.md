@@ -257,13 +257,3 @@ changed:
 - Requests whose window cannot be decided (a side call, a shortening of the conversation, ambiguous sums, a message the
   program was still writing when it was lost) are not rows: the growth that holds them counted them once, in the remainder
   of its turn. What is lost is the line of the request, and, for a background sub-agent, the attribution to its origin.
-
-
-## Shipped feature states
-
-An agent descriptor declares optional features in `features`, a map from the program's feature IDs
-to booleans, for example `{"example.extra_tools": true}`. A parameter's `feature` references one
-of those IDs. The program's declaration supplies the shipped state; explicit `agent.features`
-settings are laid over it, including `false`. No program name belongs in the shared settings default.
-The same resolution governs native session options, parameter offers, recovery candidates and
-place-default forms. The settings switches show the declared state and the source of an override.

@@ -10,7 +10,6 @@ import { QueryClient } from '@tanstack/react-query';
 import { mcpKey, mountKey, mcpQuery, mountQuery } from '@/api/resource-tools';
 
 import type * as ClientApi from '@/api/client';
-import { ApiError } from '@/api/client';
 import { ResourceNames } from '@/features/resources/ResourceNames';
 import type { EverythingRow, HiddenItem, McpServer, Mount } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
@@ -34,7 +33,7 @@ function inventory(value: HiddenItem | McpServer | Mount): EverythingRow {
     resource: 'target' in value ? { kind: 'mount', value } : { kind: 'mcp_server', value }, owner: value.owner });
 }
 
-vi.mock('@/api/auth', async (loadOriginal) => ({ ...await loadOriginal<object>(), meQuery: { queryKey: ['resource-names-reader'], initialData: () => me(1, 'reader', 'Reader'), queryFn: () => Promise.resolve(me(1, 'reader', 'Reader')) } }));
+vi.mock('@/api/auth', () => ({ meQuery: { queryKey: ['resource-names-reader'], initialData: () => me(1, 'reader', 'Reader'), queryFn: () => Promise.resolve(me(1, 'reader', 'Reader')) } }));
 
 vi.mock('@/api/client', async (original) => ({
   ...await original<typeof ClientApi>(),
@@ -47,7 +46,7 @@ vi.mock('@tanstack/react-router', async (loadRouter) => ({ ...await loadRouter<t
 }));
 vi.mock('@/features/resources/trail', () => ({ useResourceHeading: vi.fn(), rememberList: vi.fn() }));
 vi.mock('@/features/resources/ResourceNav', () => ({ ResourceNav: () => <nav aria-label="Resources" /> }));
-vi.mock('@/features/access/AccessDialog', async (loadOriginal) => ({ ...await loadOriginal<object>(), openAccess }));
+vi.mock('@/features/access/AccessDialog', () => ({ openAccess }));
 vi.mock('@/features/resources/mcp/Edit', () => ({
   EditMcp: () => <div role="dialog" aria-label="MCP editor" />,
 }));
@@ -95,36 +94,6 @@ function readable(kind: 'mcp' | 'mounts'): McpServer | Mount {
     ? { ...base, machine: null, environment: null, imported: null, spec: { transport: 'stdio', command: ['mcp-example'] } }
     : { ...base, target: '/mnt/data', read_only: true, default_fate: 'as_is', locations: [], locations_hidden: 0, kept: [] };
 }
-
-it.each(['mcp', 'mounts'] as const)('keeps a known refused %s detail out of its cached editor and retries that read', async (kind) => {
-  const row = readable(kind);
-  row.access.permissions.push(kind === 'mcp' ? 'mcp.manage' : 'mount.manage');
-  served = [row];
-  const key = kind === 'mcp' ? mcpKey(row.id) : mountKey(row.id);
-  const detailPath = kind === 'mcp' ? '/mcp-servers/{id}' : '/mounts/{id}';
-  const refusal = new ApiError({ type: 'orch:error:authz.denied', code: 'authz.denied', title: '', detail: '', status: 403, request_id: '' }, null);
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  cache.setQueryData(key, row);
-  const held = cache.getQueryCache().find({ queryKey: key, exact: true });
-  if (held === undefined) throw new Error('The current cached detail is required');
-  held.setState({ status: 'error', error: refusal, fetchStatus: 'idle' });
-  const ordinary = read.getMockImplementation();
-  if (ordinary === undefined) throw new Error('The ordinary native reader is required');
-  let refused = true;
-  read.mockImplementation((path, options) => path === detailPath && refused ? Promise.reject(refusal) : ordinary(path, options));
-  const view = show(<ResourceNames kind={kind} />, cache);
-  try {
-    const table = await screen.findByRole('table');
-    await userEvent.click(within(table).getByRole('button', { name: i18n.t('resources.act.of', { act: i18n.t('resources.act.editButton'), name: row.name }) }));
-    expect(screen.queryByRole('dialog', { name: kind === 'mcp' ? 'MCP editor' : 'Mount editor' })).not.toBeInTheDocument();
-    const failure = await screen.findByRole('dialog', { name: row.name });
-    await within(failure).findByRole('alert');
-    refused = false;
-    await userEvent.click(within(failure).getByRole('button', { name: i18n.t('common.tryAgain') }));
-    expect(await screen.findByRole('dialog', { name: kind === 'mcp' ? 'MCP editor' : 'Mount editor' })).toBeVisible();
-    expect(read.mock.calls.some(([path]) => path === detailPath)).toBe(true);
-  } finally { view.unmount(); cache.clear(); }
-});
 
 it.each(['mcp', 'mounts'] as const)('waits for details as new as the selected %s row before mounting its editor', async (kind) => {
   const row = readable(kind);

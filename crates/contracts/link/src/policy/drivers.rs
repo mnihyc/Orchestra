@@ -44,10 +44,12 @@ pub struct MachineDrivers {
     /// Driver identifiers or `*`; this never registers an external program.
     pub allowed: Vec<String>,
     /// Image source, capability and runtime limits, independent of implementation.
+    #[serde(alias = "docker")]
     pub images: ImageRules,
     /// Local account, template and launch-program limits.
+    #[serde(alias = "host")]
     pub processes: ProcessRules,
-    /// Driver connection/configuration values. A connection change needs a node restart.
+    /// Locally imported driver connection/configuration values. A connection change needs a node restart.
     pub configurations: BTreeMap<String, Json>,
 }
 
@@ -289,22 +291,6 @@ impl MachineDrivers {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn driver_policy_reads_only_its_canonical_image_and_process_fields() {
-        for value in [
-            serde_json::json!({"docker":{}}),
-            serde_json::json!({"host":{}}),
-        ] {
-            assert!(serde_json::from_value::<super::MachineDrivers>(value).is_err());
-        }
-        assert!(
-            serde_json::from_value::<super::MachineDrivers>(
-                serde_json::json!({"images":{},"processes":{}})
-            )
-            .is_ok()
-        );
-    }
-
     use super::*;
     use serde_json::json;
     #[test]
@@ -389,9 +375,9 @@ mod tests {
     }
 
     #[test]
-    fn canonical_machine_rules_keep_their_restrictions_when_written_and_read() {
-        let current = json!({"allowed":["docker"],"images":{"images":["allowed:1"],"builds":false},"processes":{"accounts":["agent"]}});
-        let policy: MachineDrivers = serde_json::from_value(current).unwrap();
+    fn existing_machine_rules_read_without_losing_restrictions_and_write_neutral_names() {
+        let old = json!({"allowed":["docker"],"docker":{"images":["allowed:1"],"builds":false},"host":{"accounts":["agent"]}});
+        let policy: MachineDrivers = serde_json::from_value(old).unwrap();
         assert_eq!(policy.images.images, ["allowed:1"]);
         assert!(!policy.images.builds);
         assert_eq!(policy.processes.accounts, ["agent"]);

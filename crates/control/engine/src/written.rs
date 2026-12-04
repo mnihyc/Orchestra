@@ -768,24 +768,6 @@ pub fn marker_words(marker: &MarkerPayload) -> String {
         })
     };
     let words = match marker {
-        M::SessionReopened(m) => {
-            use orch_api_contract::threads::SessionReopenReason;
-            format!(
-                "Session opened again: {}",
-                match m.reason {
-                    SessionReopenReason::Unknown =>
-                        "the prior session was no longer known to be open",
-                    SessionReopenReason::Instructions => "instructions changed",
-                    SessionReopenReason::Limits => "sub-agent limits changed",
-                    SessionReopenReason::Configuration => "session settings changed",
-                    SessionReopenReason::Mcp => "MCP servers changed",
-                    SessionReopenReason::Tools => "available tools changed",
-                    SessionReopenReason::Skills => "skills changed",
-                    SessionReopenReason::ProgramReloads => "the program reloaded its directory",
-                    SessionReopenReason::SideHistory => "the parent history changed",
-                }
-            )
-        }
         M::HarnessChanged(m) => {
             let subject = m
                 .subject
@@ -1687,22 +1669,22 @@ async fn read_conversation_piece(
     let turn_rows = selected::turns_between(conn, thread, view, low, high).await?;
     let turn_ids: Vec<Id> = turn_rows.iter().map(|turn| turn.id).collect();
     let item_rows = selected::items_of_turns(conn, thread, view, &turn_ids).await?;
+    // The lines of the history that belong to no turn go with the turn that follows them.
+    let after = if low > 1 {
+        selected::turn_high(conn, thread, view, low - 1)
+            .await?
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let up_to = if high == last {
+        i64::MAX
+    } else {
+        selected::turn_high(conn, thread, view, high)
+            .await?
+            .unwrap_or(i64::MAX)
+    };
     let loose = if detail == Detail::Full {
-        // The lines of the history that belong to no turn go with the turn that follows them.
-        let after = if low > 1 {
-            selected::turn_high(conn, thread, view, low - 1)
-                .await?
-                .unwrap_or(0)
-        } else {
-            0
-        };
-        let up_to = if high == last {
-            i64::MAX
-        } else {
-            selected::turn_high(conn, thread, view, high)
-                .await?
-                .unwrap_or(i64::MAX)
-        };
         let mut loose =
             selected::items_between(conn, thread, view, after, up_to, Some("main")).await?;
         loose.retain(|row| row.turn_id.is_none() && row.kind != "reasoning");
@@ -2330,28 +2312,6 @@ pub async fn chat_records_with_names(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_session_reopening_is_named_in_written_history() {
-        use orch_api_contract::threads::{MarkerSessionReopened, SessionReopenReason};
-        for reason in [
-            SessionReopenReason::Unknown,
-            SessionReopenReason::Instructions,
-            SessionReopenReason::Limits,
-            SessionReopenReason::Configuration,
-            SessionReopenReason::Mcp,
-            SessionReopenReason::Tools,
-            SessionReopenReason::Skills,
-            SessionReopenReason::ProgramReloads,
-            SessionReopenReason::SideHistory,
-        ] {
-            let marker = super::MarkerPayload::SessionReopened(MarkerSessionReopened {
-                reason,
-                outcome: None,
-            });
-            assert!(super::marker_words(&marker).starts_with("Session opened again: "));
-        }
-    }
-
     use super::*;
     use orch_types::new_id;
     use serde_json::json;

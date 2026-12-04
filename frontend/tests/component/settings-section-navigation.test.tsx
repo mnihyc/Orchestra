@@ -31,11 +31,11 @@ vi.mock('@/api/auth', async (original) => ({ ...await original<typeof Auth>(), m
 vi.mock('@/api/nodes', async (original) => ({ ...await original<typeof Nodes>(), orgBySlugQuery: () => ({
   queryKey: ['section-nav-org'], initialData: () => department, queryFn: () => Promise.resolve(department), staleTime: Infinity,
 }) }));
-vi.mock('@/features/access/AdminMode', async (loadOriginal) => ({ ...await loadOriginal<object>(), useAdminMode: () => ({ data: { available: true, as_admin: true }, isPending: false, isError: false }) }));
+vi.mock('@/features/access/AdminMode', () => ({ useAdminMode: () => ({ data: { available: true, as_admin: true }, isPending: false, isError: false }) }));
 vi.mock('@/realtime/live', async (original) => ({ ...await original<typeof Live>(), useOrgTreeFeed: () => undefined }));
 vi.mock('@/shell/screen', async (original) => ({ ...await original<typeof Screen>(), useScreenHeading: () => undefined }));
-vi.mock('@/shell/org', async (loadOriginal) => ({ ...await loadOriginal<object>(), selectOrg: () => undefined }));
-vi.mock('@/features/navigation/OrgSwitcher', async (loadOriginal) => ({ ...await loadOriginal<object>(), orgInitial: () => 'R', orgColor: () => 0 }));
+vi.mock('@/shell/org', () => ({ selectOrg: () => undefined }));
+vi.mock('@/features/navigation/OrgSwitcher', () => ({ orgInitial: () => 'R', orgColor: () => 0 }));
 vi.mock('@/features/settings/org/General', () => ({ General: () => <p data-section-body>General content</p> }));
 vi.mock('@/features/admin/Overview', () => ({ Overview: () => <p data-section-body>Overview content</p> }));
 vi.mock('@tanstack/react-router', async (original) => ({ ...await original<typeof Router>(),

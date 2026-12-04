@@ -71,8 +71,6 @@ struct Handler {
 
 fn fallback() -> FsRecordResult {
     FsRecordResult {
-        indexing: None,
-
         state: RecordState::Unavailable,
         tree_ref: None,
         repository_head: None,
@@ -191,11 +189,9 @@ fn record(rig: &Rig, id: Id, environment: Id) -> TestResult<Cmd> {
         &SerialKey::Environment(environment),
         Time::new(rig.now.get() + chrono::Duration::hours(6)),
         &FsRecord {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: environment,
             snapshot_id: new_id(),
             directory: String::new(),
-            wait_for_indexing: true,
             kind: RecordKind::Turn,
             record_days: 1,
             max_bytes: 1024,
@@ -553,78 +549,5 @@ async fn a_command_whose_write_down_stalls_past_its_deadline_still_runs_when_the
         "time lost before a command starts is not the command's own: {result:?}"
     );
     assert_eq!(lock(&runs).as_slice(), &[stalled]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_accepted_command_keeps_its_queue_time_credit_across_a_connector_restart() -> TestResult
-{
-    let directory = tempfile::tempdir()?;
-    let now: Time = "2026-10-16T00:00:00Z".parse()?;
-    let clock = ManualClock::new(now.get());
-    let thread = new_id();
-    let id = new_id();
-    let cmd = Cmd::new(
-        id,
-        &SerialKey::Thread(thread),
-        Time::new(now.get() + chrono::Duration::seconds(5)),
-        &SessionClose { thread_id: thread },
-    )?;
-    let journal = Journal::open(directory.path(), Duration::from_secs(86_400), now)?;
-    journal
-        .stage_accept(&cmd, now)
-        .ok_or("acceptance absent")?
-        .write()?;
-    drop(journal);
-    clock.advance(chrono::Duration::seconds(90));
-    let server = CommandServer::new(
-        Journal::open(
-            directory.path(),
-            Duration::from_secs(86_400),
-            Time::new(clock.now()),
-        )?,
-        Arc::new(clock),
-        ServerOptions {
-            roles: vec![Role::Agent],
-            connected: true,
-        },
-    );
-    let runs = Arc::new(Mutex::new(Vec::new()));
-    server.serve(Arc::new(Closes(Arc::clone(&runs))));
-    server.on_cmd(cmd).await;
-    assert!(
-        settled(&server, id).await?.outcome.is_ok(),
-        "the accepted command keeps the allowance it had before the restart"
-    );
-    assert_eq!(lock(&runs).as_slice(), &[id]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_recording_reports_its_key_released_while_its_upload_is_still_waiting() -> TestResult {
-    let first = new_id();
-    let rig = rig(first, Ending::Correct, false, None)?;
-    rig.server.on_cmd(record(&rig, first, new_id())?).await;
-    rig.handler.capture.entered().await?;
-    assert_eq!(
-        lock(&rig.server.inner.state)
-            .in_hand
-            .get(&first)
-            .ok_or("command absent")?
-            .key_phase,
-        orch_link_contract::commands::CommandKeyPhase::Running
-    );
-    rig.handler.capture.release();
-    rig.handler.upload.entered().await?;
-    assert_eq!(
-        lock(&rig.server.inner.state)
-            .in_hand
-            .get(&first)
-            .ok_or("command absent")?
-            .key_phase,
-        orch_link_contract::commands::CommandKeyPhase::Released
-    );
-    rig.handler.upload.release();
-    assert!(settled(&rig.server, first).await?.outcome.is_ok());
     Ok(())
 }

@@ -14,7 +14,7 @@ mod support;
 use orch_api_contract::common::ErrorCode;
 use orch_api_contract::resources::{
     CreateProvider, ModelParameters, ModelSource, Provider, ProviderCreate, ProviderModelCreate,
-    ProviderModelCreateBody, ProviderModelList, ProviderModelState, ProviderModelSuggestionAccept,
+    ProviderModelCreateBody, ProviderModelList, ProviderModelSuggestionAccept,
     ProviderModelSuggestionAcceptBody, ProviderModelUpdate, ProviderModelUpdateBody,
     ProviderModelWriteResponse, ServiceTier, Upstream,
 };
@@ -37,7 +37,7 @@ async fn provider(world: &World, by: &Who, home: Id, key_machine: Option<Id>) ->
         .call(ProviderCreate, &[])
         .token(&by.token)
         .body(&CreateProvider::Api {
-            runtime_location: None,
+            runtime_machine_id: None,
             name: "Team key".to_owned(),
             home_id: home,
             access: None,
@@ -165,8 +165,7 @@ async fn an_entry_is_written_with_what_the_model_can_be_run_with_and_the_groups_
         .token(&c.boss.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert_eq!(listed, std::slice::from_ref(&made));
 
     // Groups are changed as a whole, without touching what the model can be run with, and the other way round.
@@ -175,10 +174,6 @@ async fn an_entry_is_written_with_what_the_model_can_be_run_with_and_the_groups_
         .call(ProviderModelUpdate, &[&id, &made.id])
         .token(&c.boss.token)
         .body(&ProviderModelUpdateBody {
-            expected: Some(ProviderModelState {
-                parameters: made.parameters.clone(),
-                groups: made.groups.clone(),
-            }),
             groups: Some(words(&["small"])),
             ..ProviderModelUpdateBody::default()
         })
@@ -199,10 +194,6 @@ async fn an_entry_is_written_with_what_the_model_can_be_run_with_and_the_groups_
         .call(ProviderModelUpdate, &[&id, &made.id])
         .token(&c.boss.token)
         .body(&ProviderModelUpdateBody {
-            expected: Some(ProviderModelState {
-                parameters: regrouped.parameters.clone(),
-                groups: regrouped.groups.clone(),
-            }),
             parameters: Some(narrowed.clone()),
             ..ProviderModelUpdateBody::default()
         })
@@ -218,10 +209,6 @@ async fn an_entry_is_written_with_what_the_model_can_be_run_with_and_the_groups_
         .call(ProviderModelUpdate, &[&id, &made.id])
         .token(&c.boss.token)
         .body(&ProviderModelUpdateBody {
-            expected: Some(ProviderModelState {
-                parameters: rewritten.parameters.clone(),
-                groups: rewritten.groups.clone(),
-            }),
             groups: Some(Vec::new()),
             ..ProviderModelUpdateBody::default()
         })
@@ -237,94 +224,6 @@ async fn an_entry_is_written_with_what_the_model_can_be_run_with_and_the_groups_
         .await
         .problem();
     assert_eq!(missing_permissions(&refused), ["provider.manage"]);
-}
-
-#[tokio::test]
-async fn a_name_only_embedding_entry_stays_out_of_turns_until_a_manager_changes_its_purpose() {
-    use orch_api_contract::resources::ModelPurpose::{Embedding, Generation};
-    let world = world().await;
-    let c = company(&world).await;
-    let id = provider(&world, &c.boss, c.acme, None).await.base.id;
-    let entry = create(&world, &c.boss, id, "text-embedding-3-small", None, None)
-        .await
-        .ok()
-        .into_full()
-        .unwrap();
-    let purpose = entry.purpose.as_ref().unwrap();
-    assert_eq!(purpose.declared.as_deref(), Some([Embedding].as_slice()));
-    assert!(!purpose.supports_purpose(Generation));
-    assert_eq!(
-        entry.parameters.purposes, None,
-        "a name does not write a manager override"
-    );
-    for (override_value, expected) in [(Some(vec![Generation]), Generation), (None, Embedding)] {
-        let saved = world
-            .app
-            .call(ProviderModelUpdate, &[&id, &entry.id])
-            .token(&c.boss.token)
-            .body(&ProviderModelUpdateBody {
-                parameters: Some(ModelParameters {
-                    purposes: override_value,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            })
-            .send()
-            .await
-            .ok()
-            .into_full()
-            .unwrap();
-        let purpose = saved.purpose.unwrap();
-        assert_eq!(purpose.declared.as_deref(), Some([expected].as_slice()));
-        assert_eq!(purpose.supports_purpose(Generation), expected == Generation);
-    }
-}
-
-#[tokio::test]
-async fn endpoint_purpose_facts_do_not_rewrite_an_entry_or_make_its_guarded_editor_stale() {
-    let world = world().await;
-    let c = company(&world).await;
-    let id = provider(&world, &c.boss, c.acme, None).await.base.id;
-    sqlx::query("UPDATE providers SET upstreams=$2, protocols=ARRAY['openai-embeddings'] WHERE id=$1")
-        .bind(id).bind(json!([{"protocol":"openai-embeddings","base_url":"https://models.example.invalid/v1","options":{}}])).execute(&mut *world.conn().await).await.unwrap();
-    let made = create(
-        &world,
-        &c.boss,
-        id,
-        "local-vectors",
-        Some(ModelParameters::default()),
-        None,
-    )
-    .await
-    .ok()
-    .into_full()
-    .unwrap();
-    assert_eq!(
-        made.parameters,
-        ModelParameters::default(),
-        "read-only endpoint facts never become a manager's parameters"
-    );
-    let purpose = made.purpose.as_ref().unwrap();
-    assert!(purpose.supports_purpose(orch_api_contract::resources::ModelPurpose::Embedding));
-    assert!(!purpose.supports_purpose(orch_api_contract::resources::ModelPurpose::Generation));
-    let changed = world
-        .app
-        .call(ProviderModelUpdate, &[&id, &made.id])
-        .token(&c.boss.token)
-        .body(&ProviderModelUpdateBody {
-            expected: Some(ProviderModelState {
-                parameters: made.parameters,
-                groups: made.groups,
-            }),
-            display_name: Some("Local vectors".into()),
-            ..Default::default()
-        })
-        .send()
-        .await
-        .ok()
-        .into_full()
-        .unwrap();
-    assert_eq!(changed.display_name, "Local vectors");
 }
 
 /// The problem that came of a body, with the member it names.
@@ -436,8 +335,7 @@ async fn an_entry_that_does_not_hold_together_is_refused_at_the_member_and_nothi
         .token(&c.boss.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert!(none.is_empty(), "nothing was written by any of them");
 
     // The same refusals when an entry is changed, and the entry stays as it was.
@@ -452,10 +350,6 @@ async fn an_entry_that_does_not_hold_together_is_refused_at_the_member_and_nothi
             .call(ProviderModelUpdate, &[&id, &made.id])
             .token(&c.boss.token)
             .body(&ProviderModelUpdateBody {
-                expected: Some(ProviderModelState {
-                    parameters: made.parameters.clone(),
-                    groups: made.groups.clone(),
-                }),
                 parameters,
                 groups,
                 ..ProviderModelUpdateBody::default()
@@ -481,8 +375,7 @@ async fn an_entry_that_does_not_hold_together_is_refused_at_the_member_and_nothi
         .token(&c.boss.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert_eq!(still[0].parameters, everything());
     // Taking the start away first, then the speed, is the way.
     let ok = change(
@@ -516,182 +409,6 @@ fn discovered() -> serde_json::Value {
         { "model_name": "gpt-6-same", "display_name": "gpt-6-same", "listed": true,
           "parameters": { "context_window": 272000, "offered": { "context_max": 272000 } } }
     ] })
-}
-
-#[tokio::test]
-async fn clearing_a_models_window_and_efforts_saves_the_catalogue_facts_without_reopening_extras() {
-    let world = world().await;
-    let c = company(&world).await;
-    let machine = machine_forwarding_to(&world, c.boss.id(), &["https://api.example.com/v1"]).await;
-    let id = provider(&world, &c.boss, c.acme, Some(machine))
-        .await
-        .base
-        .id;
-    online(&world, machine).await;
-    let added = accept_discovered(&world, &c, machine, id, &["gpt-6-sol"]).await;
-    let saved = world
-        .app
-        .call(ProviderModelUpdate, &[&id, &added[0].id])
-        .token(&c.boss.token)
-        .body(&ProviderModelUpdateBody {
-            expected: Some(ProviderModelState {
-                parameters: added[0].parameters.clone(),
-                groups: added[0].groups.clone(),
-            }),
-            parameters: Some(ModelParameters::default()),
-            ..ProviderModelUpdateBody::default()
-        })
-        .send()
-        .await
-        .ok()
-        .into_full()
-        .unwrap();
-    assert_eq!(saved.parameters.context_window, Some(272_000));
-    assert_eq!(saved.parameters.efforts, Some(words(&["low", "high"])));
-    assert_eq!(
-        saved.parameters.default_effort, None,
-        "the default choice was cleared"
-    );
-    assert_eq!(saved.parameters.service_tiers, None);
-    assert_eq!(saved.parameters.access_programs, None);
-    assert_eq!(saved.parameters.context_max, None);
-    assert_eq!(
-        saved.parameters.offered.as_ref().unwrap().context_max,
-        Some(1_000_000)
-    );
-    let reread = world
-        .app
-        .call(ProviderModelList, &[&id])
-        .token(&c.boss.token)
-        .send()
-        .await
-        .ok();
-    assert!(reread.next_cursor.is_none());
-    assert_eq!(reread.items, vec![saved]);
-}
-
-#[tokio::test]
-async fn adding_a_model_saves_the_defaults_shown_and_keeps_cleared_optional_choices_off() {
-    use orch_api_contract::resources::{ProviderModelDefaultsGet, ProviderModelDefaultsQuery};
-    let world = world().await;
-    let c = company(&world).await;
-    let id = provider(&world, &c.boss, c.acme, None).await.base.id;
-    let mut facts = json!({ "models": discovered()["suggestions"].clone() });
-    facts["models"][0]["parameters"]["input_images"] = json!(true);
-    sqlx::query("UPDATE providers SET facts=$2 WHERE id=$1")
-        .bind(id)
-        .bind(facts)
-        .execute(&mut *world.conn().await)
-        .await
-        .unwrap();
-    let preview = world
-        .app
-        .call(ProviderModelDefaultsGet, &[&id])
-        .token(&c.boss.token)
-        .query(&ProviderModelDefaultsQuery {
-            model_name: "gpt-6-sol".into(),
-        })
-        .send()
-        .await
-        .ok();
-    assert_eq!(preview.context_window, Some(272_000));
-    assert_eq!(preview.efforts, Some(words(&["low", "high"])));
-    assert_eq!(preview.default_effort.as_deref(), Some("low"));
-    assert_eq!(preview.input_images, Some(true));
-    assert_eq!(preview.service_tiers, Some(vec![fast()]));
-    let added = create(
-        &world,
-        &c.boss,
-        id,
-        "gpt-6-sol",
-        Some(preview.clone()),
-        None,
-    )
-    .await
-    .ok()
-    .into_full()
-    .unwrap();
-    assert_eq!(
-        added.parameters, preview,
-        "the complete form is saved as shown"
-    );
-    let cleared = create(
-        &world,
-        &c.boss,
-        id,
-        "gpt-6-luna",
-        Some(ModelParameters::default()),
-        None,
-    )
-    .await
-    .ok()
-    .into_full()
-    .unwrap();
-    assert_eq!(cleared.parameters.context_window, Some(272_000));
-    assert!(cleared.parameters.context_max.is_none());
-    assert!(cleared.parameters.default_service_tier.is_none());
-    assert!(cleared.parameters.service_tiers.is_none());
-    assert!(cleared.parameters.access_programs.is_none());
-    let unknown = world
-        .app
-        .call(ProviderModelDefaultsGet, &[&id])
-        .token(&c.boss.token)
-        .query(&ProviderModelDefaultsQuery {
-            model_name: "unlisted".into(),
-        })
-        .send()
-        .await
-        .ok();
-    assert_eq!(
-        unknown,
-        ModelParameters::default(),
-        "unknown facts are not invented"
-    );
-}
-
-#[tokio::test]
-async fn an_explicit_context_maximum_stays_authoritative_when_the_catalogue_window_is_larger() {
-    let world = world().await;
-    let c = company(&world).await;
-    let machine = machine_forwarding_to(&world, c.boss.id(), &["https://api.example.com/v1"]).await;
-    let id = provider(&world, &c.boss, c.acme, Some(machine))
-        .await
-        .base
-        .id;
-    online(&world, machine).await;
-    accept_discovered(&world, &c, machine, id, &["gpt-6-sol"]).await;
-    let saved = create(
-        &world,
-        &c.boss,
-        id,
-        "gpt-6-luna",
-        Some(ModelParameters {
-            context_max: Some(128_000),
-            ..ModelParameters::default()
-        }),
-        None,
-    )
-    .await
-    .ok()
-    .into_full()
-    .unwrap();
-    assert_eq!(saved.parameters.context_max, Some(128_000));
-    assert_eq!(
-        saved.parameters.context_window, None,
-        "an incompatible catalogue window is left unknown"
-    );
-    assert_eq!(saved.parameters.default_context, None);
-    let reread = world
-        .app
-        .call(ProviderModelList, &[&id])
-        .token(&c.boss.token)
-        .send()
-        .await
-        .ok();
-    assert_eq!(
-        reread.items.iter().find(|model| model.id == saved.id),
-        Some(&saved)
-    );
 }
 
 /// Provider `id`'s models, accepted by name from what `discovered()` says its source lists.
@@ -799,10 +516,6 @@ async fn accepting_a_suggestion_switches_on_what_it_offers_and_a_thread_still_st
         .call(ProviderModelUpdate, &[&id, &sol.id])
         .token(&c.boss.token)
         .body(&ProviderModelUpdateBody {
-            expected: Some(ProviderModelState {
-                parameters: sol.parameters.clone(),
-                groups: sol.groups.clone(),
-            }),
             parameters: Some(ModelParameters {
                 service_tiers: None,
                 ..sol.parameters.clone()
@@ -938,114 +651,4 @@ async fn a_model_added_by_a_name_the_catalogue_lists_has_what_the_catalogue_says
         ModelParameters::default(),
         "a name nobody lists is added as it is written"
     );
-}
-
-#[tokio::test]
-async fn an_older_metadata_editor_cannot_restore_a_removed_paid_program_or_larger_context() {
-    use orch_api_contract::resources::ProviderModelState;
-    let world = world().await;
-    let c = company(&world).await;
-    let provider = provider(&world, &c.boss, c.acme, None).await.base.id;
-    let original = create(
-        &world,
-        &c.boss,
-        provider,
-        "reviewed-model",
-        Some(everything()),
-        None,
-    )
-    .await
-    .ok()
-    .into_full()
-    .unwrap();
-    let narrow = ModelParameters {
-        access_programs: None,
-        default_access_program: None,
-        context_max: Some(500_000),
-        ..original.parameters.clone()
-    };
-    let changed = world
-        .app
-        .call(ProviderModelUpdate, &[&provider, &original.id])
-        .token(&c.boss.token)
-        .body(&ProviderModelUpdateBody {
-            expected: Some(ProviderModelState {
-                parameters: original.parameters.clone(),
-                groups: original.groups.clone(),
-            }),
-            parameters: Some(narrow.clone()),
-            ..ProviderModelUpdateBody::default()
-        })
-        .send()
-        .await
-        .ok()
-        .into_full()
-        .unwrap();
-    let stale = world
-        .app
-        .call(ProviderModelUpdate, &[&provider, &original.id])
-        .token(&c.boss.token)
-        .body(&ProviderModelUpdateBody {
-            expected: Some(ProviderModelState {
-                parameters: original.parameters.clone(),
-                groups: original.groups.clone(),
-            }),
-            parameters: Some(original.parameters.clone()),
-            groups: Some(words(&["metadata"])),
-            ..ProviderModelUpdateBody::default()
-        })
-        .send()
-        .await
-        .problem();
-    assert_eq!(stale.code, ErrorCode::ConflictStaleRevision);
-    let after = world
-        .app
-        .call(ProviderModelList, &[&provider])
-        .token(&c.boss.token)
-        .send()
-        .await
-        .ok();
-    assert!(after.next_cursor.is_none());
-    assert_eq!(after.items, vec![changed]);
-    assert_eq!(after.items[0].parameters, narrow);
-    assert_eq!(after.items[0].groups, original.groups);
-}
-
-#[tokio::test]
-async fn an_explicit_whole_model_replacement_does_not_require_reading_a_draft_baseline() {
-    let world = world().await;
-    let c = company(&world).await;
-    let provider = provider(&world, &c.boss, c.acme, None).await.base.id;
-    let original = create(
-        &world,
-        &c.boss,
-        provider,
-        "explicit-model",
-        Some(everything()),
-        None,
-    )
-    .await
-    .ok()
-    .into_full()
-    .unwrap();
-    let replacement = ModelParameters {
-        access_programs: None,
-        default_access_program: None,
-        ..original.parameters.clone()
-    };
-    let changed = world
-        .app
-        .call(ProviderModelUpdate, &[&provider, &original.id])
-        .token(&c.boss.token)
-        .body(&ProviderModelUpdateBody {
-            parameters: Some(replacement.clone()),
-            expected: None,
-            ..ProviderModelUpdateBody::default()
-        })
-        .send()
-        .await
-        .ok()
-        .into_full()
-        .unwrap();
-    assert_eq!(changed.parameters, replacement);
 }

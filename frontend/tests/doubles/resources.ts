@@ -10,15 +10,9 @@ import { unjudgedProvenance, unplacedGrouping } from './resource-grouping.ts';
 import { randomUUID } from 'node:crypto';
 import { seedPlan,planReply,type PlanSeed } from './plan-usage.ts';
 import { readFileSync } from 'node:fs';
-import type { ModelPurpose, ModelPurposeInfo } from '../../src/generated/api-types.ts';
-
-import protocolPurposeDeclarations from '../../../shared/protocol-options.json' with { type: 'json' };
-const protocolPurposeKinds: Record<string, { kind?: string }> = protocolPurposeDeclarations.protocols;
-const knownModelPurposes: readonly string[] = ['generation', 'embedding', 'image_generation', 'transcription', 'speech_generation', 'rerank', 'decision'];
 import type { StartOptions } from '../../src/api/start';
 
 import type {
-  ThreadProvider,
   EverythingResource,
   ActivityGroup,
   ResourceImpact,
@@ -470,7 +464,7 @@ export interface ThreadBinding {
  */
 export interface BindingGround {
   node: { id: string; kind: 'topic' | 'project' };
-  defaults: { provider: string | null; agent: string | null; model: string | null; effort: string | null; locks: { provider: boolean; agent: boolean; model: boolean; effort: boolean } };
+  defaults: { provider: string | null; agent: string | null; model: string | null; effort: string | null; locked: boolean };
   prefer: ArrangementType[];
   allowed: ArrangementType[] | null;
   environmentDefault: 'shared' | 'fresh';
@@ -924,19 +918,7 @@ export class Resources {
 
   /** The models a provider lists. */
   modelsOf(providerId: string): ProviderModel[] {
-    const record = this.providers.find((record) => record.id === providerId);
-    if (record === undefined) return [];
-    for (const model of record.models) model.purpose = this.modelPurposeInfo(record, model);
-    return record.models;
-  }
-
-  private modelPurposeInfo(provider: ProviderRecord, model: ModelRecord): ModelPurposeInfo {
-    const kinds = provider.upstreams.map((endpoint) => protocolPurposeKinds[endpoint.protocol]?.kind);
-    const reachable = kinds.length === 0 || kinds.some((kind) => kind === undefined || !knownModelPurposes.includes(kind))
-      ? null : [...new Set(kinds)] as ModelPurpose[];
-    const declared = model.parameters.purposes ?? model.parameters.offered?.purposes
-      ?? (reachable !== null && !reachable.includes('generation') ? reachable : null);
-    return { declared, reachable };
+    return this.providers.find((record) => record.id === providerId)?.models ?? [];
   }
 
   /** The parameters the agent declares, as its adapter reports them (a thread's page lists those that reach a thread). */
@@ -1174,7 +1156,7 @@ export class Resources {
 
   private machinePrograms(person:Person|null,record:MachineRecord):MachinePrograms {
     const roles=record.roles ?? ['environment','agent','provider'];
-    return {approvals:[],entries:record.programs ?? [],config_file:this.installation(record).config_file,can_manage:record.owner===person?.me.username,
+    return {entries:record.programs ?? [],config_file:this.installation(record).config_file,can_manage:record.owner===person?.me.username,
       capabilities:(['agent','provider_source'] as const).map((kind)=>{
         const key=kind==='agent'?'agent.programs':'provider.programs';
         const supported=kind==='agent'?roles.includes('agent'):roles.includes('agent') || roles.includes('provider');
@@ -1252,7 +1234,7 @@ export class Resources {
       access:{permissions:['machine.view','machine.use','machine.manage','access.own','access.manage'],admin_only:[],administers:false,admin_access:null,participating:true,through:[{kind:'owner'}]},
       installation:this.installation(record),
       environment_sandboxes: [],
-      software_update: this.componentUpdates.get(record.id) ?? {automatic:false,running_version:record.connector,recommended_version:record.connector,behind:false,status:'current',detail:null,command:'orch-connector update'},
+      software_update: this.componentUpdates.get(record.id) ?? {running_version:record.connector,recommended_version:record.connector,behind:false,status:'current',detail:null,command:'orch-connector update'},
       id: record.id,
       name: record.name,
       online: record.online && record.status === 'active',
@@ -1477,8 +1459,6 @@ export class Resources {
     const host = this.hosts.find((candidate) => candidate.id === record.host);
     const template = this.templates.find((candidate) => candidate.id === record.template);
     const bound = this.threadsIn(record.id);
-    const lifetime = record.config?.['env.lifetime'];
-    const keep = record.config?.['env.removed_keep_days'];
     const visible = bound.filter((entry) => this.unseenThread?.(entry.thread) !== true && (record.owner === person.me.username || person.me.is_system_admin || record.uses.includes(person.me.username)));
     return {
       id: record.id,
@@ -1526,8 +1506,6 @@ export class Resources {
       manifest_at: null,
       last_activity_at: LATER_AT,
       idle_stop_at: null,
-      idle_stop_deferred: false,
-      removal_keep_days: record.template === null ? null : lifetime === 'temporary' || lifetime === 'thread' ? 0 : typeof keep === 'number' ? keep : 7,
       unused_since: null,
       remove_at: record.removeAt,
       remove_reason: record.removeAt === null ? null : 'request',
@@ -1543,9 +1521,9 @@ export class Resources {
     const running = stored.filter((environment) => environment.status !== 'removed').length;
     const access = this.held(person, 'host', record.owner, record.uses, record.manages);
     const keptData = access.permissions.includes('host.manage') ? this.world.trace.hostKeptData(person, record.id) : [];
-    return { bundled_with_server: false,
+    return {
       offline_since: record.online === false ? record.offlineSince ?? null : null,
-      software_update: this.componentUpdates.get(record.id) ?? {automatic:false,running_version:'0.1.0',recommended_version:'0.1.0',behind:false,status:'current',detail:null,command:'orch-node update'},
+      software_update: this.componentUpdates.get(record.id) ?? {running_version:'0.1.0',recommended_version:'0.1.0',behind:false,status:'current',detail:null,command:'orch-node update'},
       id: record.id,
       name: record.name,
       address: record.home === null ? `system.${record.name}` : `acme.${record.owner ?? 'ada'}.${record.name}`,
@@ -1663,17 +1641,6 @@ export class Resources {
   providerForFacts(person: Person, id: string): Provider | undefined {
     try { return this.provider(person, this.findProvider(person, id)); }
     catch (error) { if (error instanceof Refusal && error.answer.status === 404) return undefined; throw error; }
-  }
-
-  /** The provider form a thread and its live feed share; the provider page reads its own full form. */
-  providerForThread(person: Person, id: string): ThreadProvider | undefined {
-    const row = this.providerForFacts(person, id);
-    if (row === undefined) return undefined;
-    return { id: row.id, name: row.name, address: row.address, kind: row.kind, status: row.status,
-      harness_kind: row.harness_kind, harness: row.harness, placement: row.placement,
-      facts: { ...row.facts, spend: [], available_resets: null, extra_usage: null }, facts_state: row.facts_state,
-      models_count: row.models_count, running_threads: row.running_threads, access: row.access,
-      choice_usage: row.choice_usage === null || row.choice_usage === undefined ? row.choice_usage : { ...row.choice_usage, performance: [] } };
   }
 
   private mustManageProvider(person: Person, record: ProviderRecord): void {
@@ -1957,7 +1924,6 @@ export class Resources {
         { name: 'OpenAI', note: null, docs_url: null, upstreams: [{ protocol: 'openai-responses', base_url: 'https://api.openai.com/v1', options: {} }], credential_hints: [{ prefix: 'fixture-model-', role: 'model' }, { prefix: 'fixture-admin-', role: 'admin', field: 'admin_key' }] },
         { name: 'Anthropic', note: null, docs_url: null, upstreams: [{ protocol: 'anthropic-messages', base_url: 'https://api.anthropic.com', options: {} }] },
         { name: 'OpenRouter', note: null, docs_url: null, upstreams: [{ protocol: 'openai-chat', base_url: 'https://openrouter.ai/api/v1', options: {} }] },
-        { name: 'Google Gemini', note: null, docs_url: null, upstreams: [{ protocol: 'google-interactions', base_url: 'https://generativelanguage.googleapis.com/v1beta', options: {} }, { protocol: 'openai-chat', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', options: {} }] },
         { name: 'DeepSeek', note: 'Serves both formats on the same key.', docs_url: null, upstreams: [{ protocol: 'openai-responses', base_url: 'https://api.deepseek.com', options: {} }, { protocol: 'anthropic-messages', base_url: 'https://api.deepseek.com/anthropic', options: {} }] },
       ],
       protocols: [
@@ -1989,10 +1955,8 @@ export class Resources {
     for (const [index, upstream] of upstreams.entries()) {
       if (!upstream.base_url.startsWith('https://')) this.invalid(`upstreams[${index}].base_url`, 'the address must be https');
     }
-    const location=isRecord(body.runtime_location)?body.runtime_location:{};
-    const connectionEnvironment=location.kind==='environment'?this.findEnvironment(asText(location.environment_id)):undefined;
-    const runtimeMachine=connectionEnvironment?.machine ?? (location.kind==='machine'?asText(location.machine_id):'');
-    const selectedKeeper=asText(body.keeper_machine_id);
+    const runtimeMachine=asText(body.runtime_machine_id);
+    const selectedKeeper=asText(body.keeper_machine_id ?? body.key_machine_id);
     if (agent?.machine!==undefined && agent.machine!==null && selectedKeeper!=='' && selectedKeeper!==agent.machine) this.invalid('keeper_machine_id','this native profile is registered on another machine');
     const keyMachine = selectedKeeper===''?agent?.machine ?? runtimeMachine:selectedKeeper;
     const secrets = isRecord(body.secrets) ? Object.keys(body.secrets) : [];
@@ -2127,7 +2091,7 @@ export class Resources {
 
   private models(person: Person, record: ProviderRecord, method: string, rest: string, body: Record<string, unknown>): Answer | null {
     let found: RegExpExecArray | null;
-    if (method === 'GET' && rest === '') return { status: 200, body: this.modelsOf(record.id) };
+    if (method === 'GET' && rest === '') return { status: 200, body: record.models };
     if (method === 'POST' && rest === '') {
       this.mustManageProvider(person, record);
       const routing = asText(body.model_name).trim();
@@ -2142,7 +2106,7 @@ export class Resources {
       const model: ModelRecord = { ...MODEL_ESTIMATE, id: this.next(KIND.model), model_name: routing, display_name: display, enabled: true, source: 'manual', groups: [...new Set(groups)], parameters };
       record.models.push(model);
       this.recomputeStatus(record);
-      return { status: 200, body: { ...model, purpose: this.modelPurposeInfo(record, model) } };
+      return { status: 200, body: model };
     }
     if (method === 'GET' && rest === '/suggestions') {
       this.mustManageProvider(person, record);
@@ -2160,7 +2124,7 @@ export class Resources {
       });
       record.models.push(...added);
       this.recomputeStatus(record);
-      return { status: 200, body: {added:added.map((model) => ({ ...model, purpose: this.modelPurposeInfo(record, model) })),provider:this.provider(person,record)} };
+      return { status: 200, body: {added,provider:this.provider(person,record)} };
     }
     if ((found = /^\/([^/]+)$/.exec(rest))) {
       const model = record.models.find((candidate) => candidate.id === found?.[1]);
@@ -2185,7 +2149,7 @@ export class Resources {
         model.parameters = parameters.offered === undefined && model.parameters.offered !== undefined ? { ...parameters, offered: model.parameters.offered } : parameters;
         model.groups = [...new Set(groups)];
         this.recomputeStatus(record);
-        return { status: 200, body: { ...model, purpose: this.modelPurposeInfo(record, model) } };
+        return { status: 200, body: model };
       }
     }
     return null;
@@ -2398,14 +2362,14 @@ export class Resources {
           provider: this.providerRef(candidate),
           usable: reason === null,
           reason,
-          models: this.modelsOf(candidate.id).map((model): ModelOption => ({ ...MODEL_ESTIMATE, ...(model.purpose === undefined ? {} : { purpose: model.purpose }), allowed: model.enabled, display_name: model.display_name, model_name: model.model_name, parameters: model.parameters, reason: model.enabled ? null : 'disabled' })),
+          models: candidate.models.map((model): ModelOption => ({ ...MODEL_ESTIMATE, allowed: model.enabled, display_name: model.display_name, model_name: model.model_name, parameters: model.parameters, reason: model.enabled ? null : 'disabled' })),
           agents: this.agentsFor(person, candidate, judged?.id ?? null, ground.prefer, ground.allowed),
         };
       });
     const mayMake = this.mayMake(person);
     return {
       viewer_default:this.world.settings.viewerDefault(person,ground.node.id),
-      defaults: { provider_id: ground.defaults.provider, agent_id: ground.defaults.agent, model_name: ground.defaults.model, effort: ground.defaults.effort, locks: ground.defaults.locks },
+      defaults: { provider_id: ground.defaults.provider, agent_id: ground.defaults.agent, model_name: ground.defaults.model, effort: ground.defaults.effort, locked: ground.defaults.locked },
       providers,
       environments: this.environmentsFor(person, ground),
       environment_default: ground.environmentDefault,
@@ -2521,7 +2485,7 @@ export class Resources {
     };
     const names=visible(ids);
     const target={object:{kind:kind as 'provider'|'agent'|'environment',id},model_id:modelId};
-    return {target,name:model===null||model===undefined?value.name:model.display_name||model.model_name,stopping:false,applications:[],application_complete:true,
+    return {target,name:model===null||model===undefined?value.name:model.display_name||model.model_name,stopping:false,
       facts:{subject:{kind:'resource',object:target.object},as_of:new Date().toISOString(),dependents_complete:true,uses:null,dependents:ids.length===0?[]:[{relation:'binding',count:ids.length,visible:names,hidden:ids.length-names.length,until:null}]},
       activity:{running:group(running),waiting:group(waiting),stopped:{count:0,threads:0,visible:[],hidden:0,since:null}}};
   }
@@ -2542,11 +2506,12 @@ export class Resources {
     if (method === 'POST' && updateRoute !== null) {
       const id = updateRoute[2] ?? '';
       const node = updateRoute[1] === 'hosts';
-      if (!node) this.findMachine(person,id);
+      const machine = node ? undefined : this.findMachine(person,id);
       if (node) this.mustManageHost(person,this.findHost(id));
       const held = this.componentUpdates.get(id);
       if (held === undefined) throw new Refusal(409,'conflict.exists','No update is available.');
-      const next:ComponentUpdate = {...held,automatic:false,status:'updating',detail:null};
+      const disabled = machine?.policy['update.auto'] === false;
+      const next:ComponentUpdate = {...held,status:disabled?'refused':'updating',detail:disabled?`update.auto is off on this machine. Run \`${held.command}\` on the machine to update it locally.`:null};
       this.componentUpdates.set(id,next);
       this.world.users.tellAll({what:'resources',kind:node?'host':'machine',id});
       return {status:200,body:next};
@@ -2665,7 +2630,7 @@ export class Resources {
     }
     if ((found = /^POST \/machines\/([^/]+)\/providers$/.exec(route))) {
       const machine = this.findMachine(person, found[1] ?? '');
-      return {status:200,body:this.makeProvider(person,{...body,runtime_location:{kind:'machine',machine_id:machine.id},keeper_machine_id:machine.id})};
+      return {status:200,body:this.makeProvider(person,{...body,runtime_machine_id:machine.id,keeper_machine_id:machine.id})};
     }
     if ((found = /^POST \/machines\/([^/]+)\/environments$/.exec(route))) {
       const machine = this.findMachine(person, found[1] ?? '');
@@ -2724,16 +2689,6 @@ export class Resources {
       this.mustManageProvider(person,record);this.revisionOk(body,record.revision);
       this.chooseSources(person,record,body);record.revision+=1;
       return {status:200,body:this.provider(person,record)};
-    }
-    if ((found = /^GET \/providers\/([^/]+)\/models\/defaults$/.exec(route))) {
-      const record = this.findProvider(person, found[1] ?? '');
-      this.mustManageProvider(person, record);
-      const listed = record.facts.models?.find((model) => model.model_name === query.get('model_name'))?.parameters ?? {};
-      const { default_service_tier: _tier, default_access_program: _program, default_context: _context, default_web_search: _search,
-        default_reasoning_mode: _reasoning, default_capacity_tier: _capacity, request_options: _options, ...parameters } = structuredClone(listed);
-      const offered = acceptedEntry(listed).offered;
-      return { status: 200, body: { ...parameters, ...offered, ...(offered === undefined ? {} : { offered }),
-        ...(offered?.context_max === undefined ? {} : { default_context: parameters.context_window ?? offered.context_max }) } };
     }
     if ((found = /^GET \/providers\/([^/]+)\/facts\/models$/.exec(route))) {
       // The list the upstream gave is read apart from the provider's view.
@@ -2960,11 +2915,7 @@ export class Resources {
     }
     if ((found = /^GET \/environments\/([^/]+)\/mcp$/.exec(route))) {
       const record = this.findEnvironment(found[1] ?? '');
-      const reply = this.mcpServers.get(record.id) ?? { next_cursor: null, servers: [], applies: 'next_turn', found: [], import: { allowed: false, reason: 'policy' } };
-      const q = (query.get('q') ?? '').toLowerCase(), part = query.get('collection') === 'found' ? 'found' : 'servers';
-      const rows = part === 'found' ? reply.found.filter((row) => [row.name, row.source, row.directory ?? ''].join(' ').toLowerCase().includes(q)) : reply.servers.filter((row) => row.server.name.toLowerCase().includes(q));
-      const start = Number(query.get('cursor') ?? 0), limit = Number(query.get('limit') ?? 50);
-      return { status: 200, body: { ...reply, [part]: rows.slice(start, start + limit), next_cursor: start + limit < rows.length ? String(start + limit) : null } };
+      return { status: 200, body: this.mcpServers.get(record.id) ?? { servers: [], applies: 'next_turn', found: [], import: { allowed: false, reason: 'policy' } } };
     }
     if ((found = /^POST \/environments\/([^/]+)\/mcp\/servers\/([^/]+)\/restart$/.exec(route))) {
       const record = this.findEnvironment(found[1] ?? '');
@@ -3030,10 +2981,7 @@ export class Resources {
     if ((found = /^GET \/hosts\/([^/]+)\/runtimes$/.exec(route))) {
       const record = this.findHost(found[1] ?? '');
       this.mustManageHost(person, record);
-      const q = (query.get('q') ?? '').toLowerCase();
-      const rows = this.runtimes.filter((runtime) => runtime.host === record.id).map((runtime) => this.runtime(runtime)).filter((runtime) => [runtime.environment?.name ?? '', runtime.provider?.name ?? '', runtime.driver, runtime.state].join(' ').toLowerCase().includes(q));
-      const start = Number(query.get('cursor') ?? 0), limit = Number(query.get('limit') ?? 50);
-      return { status: 200, body: { items: rows.slice(start, start + limit), next_cursor: start + limit < rows.length ? String(start + limit) : null } };
+      return { status: 200, body: this.runtimes.filter((runtime) => runtime.host === record.id).map((runtime) => this.runtime(runtime)) };
     }
     if ((found = /^POST \/hosts\/([^/]+)\/runtimes\/([^/]+)\/stop$/.exec(route))) {
       const record = this.findHost(found[1] ?? '');
@@ -3363,7 +3311,7 @@ export class Resources {
         const reconnect = body.reconnect === true;
         const running = reconnect ? recommended : [asText(body.running), machine?.connector, previous?.running_version].find((version) => typeof version === 'string' && version !== '') ?? '0.1.0';
         if (machine !== undefined) {machine.connector=running;machine.online=true;}
-        const next:ComponentUpdate = {automatic:false,running_version:running,recommended_version:recommended,behind:running!==recommended,status:'current',detail:null,command:host===undefined?'orch-connector update':'orch-node update'};
+        const next:ComponentUpdate = {running_version:running,recommended_version:recommended,behind:running!==recommended,status:'current',detail:null,command:host===undefined?'orch-connector update':'orch-node update'};
         this.componentUpdates.set(id,next);
         this.world.users.tellAll({what:'resources',kind:host===undefined?'machine':'host',id});
         return {status:200,body:{id,...next}};

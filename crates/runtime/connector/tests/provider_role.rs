@@ -6,8 +6,6 @@
 )]
 
 mod common;
-#[path = "provider_role/gemini.rs"]
-mod gemini;
 #[path = "provider_role/native_capability.rs"]
 mod native_capability;
 #[path = "provider_role/service.rs"]
@@ -30,28 +28,6 @@ use orch_link_contract::commands::{
 use orch_testkit::doubles::model::Verdict;
 use orch_types::new_id;
 use serde_json::json;
-
-#[tokio::test]
-async fn a_connection_service_declares_its_directory_runtime_without_needing_an_agent_program() {
-    let mut service = ProviderRig::build(common::model::Options::default(), |rig, _| {
-        rig.roles = vec![orch_link_contract::session::Role::Provider];
-    })
-    .await;
-    let rig = &mut service.rig;
-    let descriptor = rig
-        .connector
-        .as_ref()
-        .unwrap()
-        .facts()
-        .provider_runtime_descriptor
-        .unwrap();
-    assert_eq!(
-        descriptor.lifecycle,
-        orch_driver_contract::descriptor::Lifecycle::Attach
-    );
-    assert!(rig.connector.as_ref().unwrap().hosting().is_none());
-    rig.kill().await;
-}
 
 fn failed_with(progress: &Progress, code: &str) -> bool {
     matches!(progress, Progress::Failed(error) if error.code == code)
@@ -576,8 +552,6 @@ async fn the_models_of_an_api_provider_are_listed_from_its_endpoints_and_its_sta
         .succeed(
             &key,
             &ProviderDiscoverModels {
-                max_report_bytes: orch_link_contract::commands::UpstreamPolicy::default()
-                    .whole_bytes,
                 provider_id,
                 models: None,
             },
@@ -633,8 +607,6 @@ async fn the_models_of_an_api_provider_are_listed_from_its_endpoints_and_its_sta
         .succeed(
             &key,
             &ProviderDiscoverModels {
-                max_report_bytes: orch_link_contract::commands::UpstreamPolicy::default()
-                    .whole_bytes,
                 provider_id,
                 models: None,
             },
@@ -668,8 +640,6 @@ async fn discovery_follows_the_second_models_page_and_returns_every_model_once()
         .succeed(
             &p.provider_key(),
             &ProviderDiscoverModels {
-                max_report_bytes: orch_link_contract::commands::UpstreamPolicy::default()
-                    .whole_bytes,
                 provider_id: p.rig.provider,
                 models: None,
             },
@@ -729,8 +699,6 @@ async fn a_models_list_larger_than_a_frame_of_the_link_reaches_the_system_whole(
         .succeed(
             &p.provider_key(),
             &ProviderDiscoverModels {
-                max_report_bytes: orch_link_contract::commands::UpstreamPolicy::default()
-                    .whole_bytes,
                 provider_id: p.rig.provider,
                 models: None,
             },
@@ -794,8 +762,6 @@ async fn discovery_refuses_cycles_foreign_next_links_and_catalogues_beyond_its_p
             .send(
                 &p.provider_key(),
                 &ProviderDiscoverModels {
-                    max_report_bytes: orch_link_contract::commands::UpstreamPolicy::default()
-                        .whole_bytes,
                     provider_id: p.rig.provider,
                     models: None,
                 },
@@ -927,8 +893,6 @@ async fn a_machine_that_is_both_answers_for_a_provider_from_whichever_holds_it()
             .fail(
                 &provider_key(nobody),
                 &ProviderDiscoverModels {
-                    max_report_bytes: orch_link_contract::commands::UpstreamPolicy::default()
-                        .whole_bytes,
                     provider_id: nobody,
                     models: None,
                 }

@@ -241,10 +241,7 @@ impl Fake {
     pub fn spec(&self, mode: SessionMode) -> SessionSpec {
         let directory = self.work_path();
         SessionSpec {
-            opening_id: orch_types::new_id(),
-            opening_command: None,
             settings: SessionSettings {
-                output_capture_bytes: 67_108_864,
                 native_model: None,
                 agent_id: self.agent,
                 thread_id: new_id(),

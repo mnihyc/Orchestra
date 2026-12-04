@@ -70,17 +70,6 @@ pub(super) async fn send_as(
     client: &str,
     text: String,
 ) -> AskReceipt {
-    send_with_patience(s, who, id, client, text, super::rig::PATIENCE).await
-}
-
-async fn send_with_patience(
-    s: &Scene,
-    who: &places::Who,
-    id: Id,
-    client: &str,
-    text: String,
-    patience: std::time::Duration,
-) -> AskReceipt {
     let receipt = s
         .rig
         .world
@@ -96,7 +85,7 @@ async fn send_with_patience(
         .send()
         .await
         .ok();
-    super::rig::eventually_within("the Ask turn settles", patience, || async {
+    eventually("the Ask turn settles", || async {
         sqlx::query_scalar::<_, bool>("SELECT ask_state='ready' FROM threads WHERE node_id=$1")
             .bind(id)
             .fetch_one(s.rig.db.pool())
@@ -155,14 +144,8 @@ async fn a_short_history_is_complete_and_a_smaller_ask_window_compacts_once_then
     assert_eq!(summaries.len(), 1);
     let summary = summaries[0];
     let metadata = summary.summary.as_ref().unwrap();
-    assert_eq!(
-        metadata.model.backend.offering.as_ref().unwrap().provider,
-        provider
-    );
-    assert_eq!(
-        metadata.model.backend.offering.as_ref().unwrap().offering,
-        MODEL
-    );
+    assert_eq!(metadata.model.provider_id, provider);
+    assert_eq!(metadata.model.model, MODEL);
     assert!(summary.complete && summary.role == AskRole::Assistant);
     assert!(summary.content.iter().any(|part| matches!(part, ContentPart::Text { text } if text.contains("original project details"))));
     assert_eq!(
@@ -725,310 +708,6 @@ async fn a_topic_opened_by_reference_reaches_the_next_step_as_it_was_first_given
 }
 
 #[tokio::test]
-async fn a_conversation_started_on_a_page_keeps_its_reads_for_the_next_question() {
-    // EN browser: topic > Ask > let the answer open, search and read > ask what those sources said;
-    // every step and the follow-up still receive the checked exchanges, within the model's window.
-    // 中文浏览器：话题 > Ask > 回答打开、搜索并读取来源 > 追问这些来源说了什么；
-    // 每一步及后续问题仍在模型窗口内收到已核验的工具交互。
-    let s = Scene::new().await;
-    configured_provider(&s).await;
-    let topic = s.tree.topic.base.id;
-    let reads = [
-        (
-            "opened-topic",
-            "open",
-            json!({"reference":format!("topic:{topic}")}),
-        ),
-        (
-            "searched-topic",
-            "search",
-            json!({"query":s.tree.topic.base.name,"place":topic}),
-        ),
-        (
-            "read-topic",
-            "read",
-            json!({"operation":"NodeGet.read","parameters":{"path":{"id":topic}}}),
-        ),
-    ];
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let kept = seen.clone();
-    s.rig
-        .machine
-        .handler
-        .on(CommandKind::ProviderGenerate, move |command| {
-            let Command::ProviderGenerate(request) = command else {
-                panic!("generation")
-            };
-            let mut kept = kept.lock().unwrap();
-            let index = kept.len();
-            kept.push(request.clone());
-            let content = match index {
-                0 => reads
-                    .iter()
-                    .map(|(id, name, arguments)| GenerationPart::ToolCall {
-                        id: (*id).into(),
-                        name: (*name).into(),
-                        arguments: arguments.clone(),
-                    })
-                    .collect(),
-                1 => vec![GenerationPart::ToolCall {
-                    id: "catalogue".into(),
-                    name: "find_operation".into(),
-                    arguments: json!({"query":"NodeGet"}),
-                }],
-                _ => vec![GenerationPart::Text {
-                    text: "The topic sources are still available for the next question.".into(),
-                }],
-            };
-            Ok(CommandResult::ProviderGenerate(ProviderGenerateResult {
-                native_result_blob: None,
-                output: GenerationOutput {
-                    native_result: Json::Null,
-                    message: GenerationMessage {
-                        role: GenerationRole::Assistant,
-                        content,
-                        continuation: vec![],
-                    },
-                    stop: if index < 2 {
-                        GenerationStop::Tools
-                    } else {
-                        GenerationStop::Complete
-                    },
-                },
-                usage: Default::default(),
-                timing: Default::default(),
-                request_ref: None,
-            }))
-        });
-    let made = create(&s, &s.ada, None).await;
-    for (client, question) in [
-        (
-            "read-from-page",
-            "Open, search and read this topic, then find its read operation.",
-        ),
-        (
-            "refer-to-reads",
-            "What did the sources you opened, searched and read for my previous question say?",
-        ),
-    ] {
-        let receipt = send_as(&s, &s.ada, made.conversation_id, client, question.into()).await;
-        let error: Option<Json> = sqlx::query_scalar("SELECT error FROM turns WHERE id=$1")
-            .bind(receipt.turn_id.unwrap())
-            .fetch_one(s.rig.db.pool())
-            .await
-            .unwrap();
-        assert_eq!(error, None, "each question is answered");
-    }
-    let calls = seen.lock().unwrap().clone();
-    assert_eq!(
-        calls.len(),
-        4,
-        "two reads, an answer and a follow-up answer"
-    );
-    for (step, request) in calls.iter().enumerate().skip(1) {
-        assert!(has_text(request, "Page in view"));
-        let expected = if step == 1 { 3 } else { 4 };
-        let results: Vec<_> = request
-            .input
-            .messages
-            .iter()
-            .flat_map(|message| &message.content)
-            .filter_map(|part| match part {
-                GenerationPart::ToolResult {
-                    call_id,
-                    content,
-                    is_error,
-                    witness,
-                } => Some((call_id, content, is_error, witness)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(results.len(), expected, "step {step} keeps each result");
-        for (id, content, is_error, witness) in results {
-            assert!(!is_error, "step {step}, {id}: {content}");
-            assert!(witness.is_some(), "{id} retains its source identity");
-            assert!(request.input.messages.iter().flat_map(|message| &message.content).any(
-                |part| matches!(part, GenerationPart::ToolCall { id: call, .. } if call == id)
-            ), "step {step} keeps the request paired with {id}");
-            if matches!(id.as_str(), "opened-topic" | "read-topic") {
-                assert!(content.contains(&topic.to_string()), "{id}: {content}");
-            }
-        }
-        let budget = orch_engine::ask::context::Budget::new(
-            &request.model_parameters,
-            &request.model_name,
-            None,
-            request.input.max_output_tokens,
-        );
-        assert!(budget.fits(&request.input).unwrap(), "step {step} fits");
-    }
-}
-
-#[tokio::test]
-async fn a_page_keeps_its_current_tool_thinking_and_rechecks_sources_for_the_follow_up() {
-    // EN browser: topic > Ask > open the topic > follow up. This turn keeps its tool thinking;
-    // the later question receives the readable source without hidden earlier source state.
-    // 中文浏览器：话题 > Ask > 打开话题 > 追问；当前轮次保留工具推理，
-    // 后续问题取得可读来源，不重放此前来源的隐藏状态。
-    let s = Scene::new().await;
-    configured_provider(&s).await;
-    let topic = s.tree.topic.base.id;
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let kept = seen.clone();
-    s.rig
-        .machine
-        .handler
-        .on(CommandKind::ProviderGenerate, move |command| {
-            let Command::ProviderGenerate(request) = command else {
-                panic!("generation")
-            };
-            let mut kept = kept.lock().unwrap();
-            let first = kept.is_empty();
-            kept.push(request.clone());
-            let CommandResult::ProviderGenerate(mut answer) = simple_answer() else {
-                unreachable!()
-            };
-            answer.output.message.continuation = vec![json!({"opaque":"synthetic-page-thinking"})];
-            if first {
-                answer.output.message.content = vec![GenerationPart::ToolCall {
-                    id: "page-topic".into(),
-                    name: "open".into(),
-                    arguments: json!({"reference":format!("topic:{topic}")}),
-                }];
-                answer.output.stop = GenerationStop::Tools;
-            }
-            Ok(CommandResult::ProviderGenerate(answer))
-        });
-    let made = create(&s, &s.ada, None).await;
-    send_as(
-        &s,
-        &s.ada,
-        made.conversation_id,
-        "open-page",
-        "Open this topic.".into(),
-    )
-    .await;
-    send_as(
-        &s,
-        &s.ada,
-        made.conversation_id,
-        "follow-page",
-        "What did you just open?".into(),
-    )
-    .await;
-    let calls = seen.lock().unwrap().clone();
-    assert_eq!(calls.len(), 3, "a read, its answer and a follow-up answer");
-    assert!(
-        calls[1]
-            .input
-            .messages
-            .iter()
-            .any(|message| !message.continuation.is_empty()),
-        "the current tool round trip keeps its own thinking"
-    );
-    assert!(calls[1].input.messages.iter().flat_map(|message| &message.content).any(|part|
-        matches!(part, GenerationPart::ToolResult { content, is_error: false, .. } if content.contains(&topic.to_string()))
-    ), "the current round trip keeps its checked tool result");
-    assert!(
-        calls[2]
-            .input
-            .messages
-            .iter()
-            .all(|message| message.continuation.is_empty()),
-        "the follow-up cannot replay hidden earlier source material"
-    );
-    assert!(
-        has_text(&calls[2], &topic.to_string()),
-        "the refreshed readable source still reaches the follow-up"
-    );
-}
-
-#[tokio::test]
-async fn a_page_that_fills_the_window_gives_room_back_to_a_completed_read() {
-    let s = Scene::new().await;
-    configured_provider(&s).await;
-    let question = "Find the reader for this absent operation.";
-    let measured = recorder(&s);
-    let probe = create(&s, &s.ada, None).await;
-    send_as(
-        &s,
-        &s.ada,
-        probe.conversation_id,
-        "measure-page",
-        question.into(),
-    )
-    .await;
-    let used =
-        orch_engine::ask::context::estimate(MODEL, &measured.lock().unwrap()[0].input).unwrap();
-    setting(&s, "ask.context_tokens", json!(window_leaving(used))).await;
-    let requests = Arc::new(Mutex::new(Vec::<ProviderGenerate>::new()));
-    let seen = requests.clone();
-    s.rig
-        .machine
-        .handler
-        .on(CommandKind::ProviderGenerate, move |command| {
-            let Command::ProviderGenerate(request) = command else {
-                panic!("generation")
-            };
-            let mut seen = seen.lock().unwrap();
-            let first = seen.is_empty();
-            seen.push(request.clone());
-            let CommandResult::ProviderGenerate(mut answer) = simple_answer() else {
-                unreachable!()
-            };
-            if first {
-                answer.output.message.content = vec![GenerationPart::ToolCall {
-                    id: "absent-reader".into(),
-                    name: "find_operation".into(),
-                    arguments: json!({"query":"NoSuchReadOperation"}),
-                }];
-                answer.output.stop = GenerationStop::Tools;
-            }
-            Ok(CommandResult::ProviderGenerate(answer))
-        });
-    let made = create(&s, &s.ada, None).await;
-    let receipt = send_as(
-        &s,
-        &s.ada,
-        made.conversation_id,
-        "read-with-page",
-        question.into(),
-    )
-    .await;
-    let error: Option<Json> = sqlx::query_scalar("SELECT error FROM turns WHERE id=$1")
-        .bind(receipt.turn_id.unwrap())
-        .fetch_one(s.rig.db.pool())
-        .await
-        .unwrap();
-    assert_eq!(
-        error, None,
-        "the optional page yields room for the completed read"
-    );
-    let calls = requests.lock().unwrap();
-    assert_eq!(calls.len(), 2);
-    let given = calls[1]
-        .input
-        .messages
-        .iter()
-        .flat_map(|message| &message.content)
-        .find_map(|part| match part {
-            GenerationPart::ToolResult {
-                content,
-                is_error: false,
-                ..
-            } => Some(content),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(
-        serde_json::from_str::<Json>(given).unwrap(),
-        json!({"operations":[],"citations":[]}),
-        "the whole small result reaches the model instead of just a shortening line"
-    );
-    assert!(orch_engine::ask::context::estimate(MODEL, &calls[1].input).unwrap() <= used);
-}
-
-#[tokio::test]
 async fn a_question_whose_reading_leaves_no_room_is_refused_with_what_a_person_can_do() {
     // EN browser: Ask > a question whose answer reads the guide, in a window that holds the question and
     // hardly more > the reason says that the question and what it read are too long for the model, and
@@ -1071,90 +750,12 @@ async fn a_question_whose_reading_leaves_no_room_is_refused_with_what_a_person_c
 }
 
 #[tokio::test]
-async fn an_unknown_window_reduces_the_answer_allowance_without_refusing_a_question_that_fits() {
-    use orch_link_contract::commands::{CommandError, ErrorCode};
-    let s = Scene::new().await;
-    let provider = configured_provider(&s).await;
-    sqlx::query(
-        "UPDATE provider_models SET parameters='{}' WHERE provider_id=$1 AND model_name=$2",
-    )
-    .bind(provider)
-    .bind(MODEL)
-    .execute(s.rig.db.pool())
-    .await
-    .unwrap();
-    let measured = recorder(&s);
-    let probe = create_unseeded(&s, &s.cai).await;
-    let question = "Answer this short question.";
-    send(&s, probe.conversation_id, "measure", question.into()).await;
-    let prompt =
-        orch_engine::ask::context::estimate(MODEL, &measured.lock().unwrap()[0].input).unwrap();
-    setting(&s, "ask.max_output_tokens", json!(prompt * 2)).await;
-    // Halving a positive i64 answer allowance takes at most its number of value bits.
-    setting(&s, "ask.max_steps", json!(i64::BITS)).await;
-    let requests = Arc::new(Mutex::new(Vec::<ProviderGenerate>::new()));
-    let seen = requests.clone();
-    let actual_window = Arc::new(Mutex::new(None));
-    let enforced = actual_window.clone();
-    s.rig
-        .machine
-        .handler
-        .on(CommandKind::ProviderGenerate, move |command| {
-            let Command::ProviderGenerate(request) = command else {
-                panic!("generation")
-            };
-            let input = orch_engine::ask::context::estimate(MODEL, &request.input).unwrap();
-            let mut window = enforced.lock().unwrap();
-            let window = *window.get_or_insert(input * 2);
-            seen.lock().unwrap().push(request.clone());
-            if input + request.input.max_output_tokens > window {
-                return Err(CommandError::new(
-                    ErrorCode::Internal,
-                    "The request and answer exceed the model window",
-                )
-                .with_details(
-                    json!({"failure":{"code":"context_overflow","status":400,"retryable":false}}),
-                ));
-            }
-            Ok(simple_answer())
-        });
-    let made = create_unseeded(&s, &s.cai).await;
-    let receipt = send(&s, made.conversation_id, "answer-fits", question.into()).await;
-    let error: Option<Json> = sqlx::query_scalar("SELECT error FROM turns WHERE id=$1")
-        .bind(receipt.turn_id.unwrap())
-        .fetch_one(s.rig.db.pool())
-        .await
-        .unwrap();
-    assert_eq!(
-        error, None,
-        "the question fits once the answer allowance is reduced"
-    );
-    let calls = requests.lock().unwrap();
-    assert!(
-        calls.len() > 1,
-        "the actual combined window refuses the initial allowance"
-    );
-    let last = calls.last().unwrap();
-    assert!(
-        !last.input.tools.is_empty(),
-        "no earlier history needs a summary"
-    );
-    assert!(
-        orch_engine::ask::context::estimate(MODEL, &last.input).unwrap()
-            + last.input.max_output_tokens
-            <= actual_window.lock().unwrap().unwrap()
-    );
-    assert!(has_text(last, question), "the original question is intact");
-}
-
-#[tokio::test]
 async fn a_providers_context_too_long_answer_compacts_the_conversation_once_and_the_question_is_answered()
  {
     // EN browser: a model whose window is not recorded > a long question, then another > the provider
     // says the second is too long > earlier messages are summarized and the answer comes.
     // 中文浏览器：未记录窗口的模型 > 先后发送两个长问题 > 提供方说第二个过长 > 较早消息被归纳，回答照常给出。
     use orch_link_contract::commands::{CommandError, ErrorCode};
-    use orch_settings_contract::registry::{self, keys};
     let s = Scene::new().await;
     let provider = configured_provider(&s).await;
     sqlx::query(
@@ -1176,13 +777,8 @@ async fn a_providers_context_too_long_answer_compacts_the_conversation_once_and_
             };
             let mut seen = seen.lock().unwrap();
             seen.push(request.clone());
-            // The provider enforces one actual window on every request, including retries and summaries.
-            let window = orch_engine::ask::context::estimate(MODEL, &seen[0].input).unwrap()
-                + seen[0].input.max_output_tokens;
-            if orch_engine::ask::context::estimate(MODEL, &request.input).unwrap()
-                + request.input.max_output_tokens
-                > window
-            {
+            let call = seen.len();
+            if call == 2 {
                 return Err(CommandError::new(
                     ErrorCode::Internal,
                     "the generation upstream answered 400",
@@ -1217,27 +813,7 @@ async fn a_providers_context_too_long_answer_compacts_the_conversation_once_and_
     let made = create_unseeded(&s, &s.cai).await;
     let long = format!("earliest project detail {}", "x".repeat(40_000));
     send(&s, made.conversation_id, "first", long.clone()).await;
-    let steps = u32::try_from(
-        registry::get(keys::ASK_MAX_STEPS)
-            .unwrap()
-            .default_value()
-            .unwrap()
-            .as_u64()
-            .unwrap(),
-    )
-    .unwrap();
-    // Discovering this window can use the whole shipped step budget. Each native exchange gets the
-    // fixture's usual patience; the product's step limit and the provider's real window remain unchanged.
-    let patience = super::rig::PATIENCE.checked_mul(steps).unwrap();
-    let second = send_with_patience(
-        &s,
-        &s.cai,
-        made.conversation_id,
-        "second",
-        long.clone(),
-        patience,
-    )
-    .await;
+    let second = send(&s, made.conversation_id, "second", long.clone()).await;
     let error: Option<Json> = sqlx::query_scalar("SELECT error FROM turns WHERE id=$1")
         .bind(second.turn_id.unwrap())
         .fetch_one(s.rig.db.pool())
@@ -1245,18 +821,18 @@ async fn a_providers_context_too_long_answer_compacts_the_conversation_once_and_
         .unwrap();
     assert_eq!(error, None, "the second question is answered");
     let calls = requests.lock().unwrap().clone();
-    assert!(
-        calls.len() <= usize::try_from(steps).unwrap() + 1,
-        "the first answer and all overflow retries stay within the shipped per-question step budget"
+    assert_eq!(
+        calls.len(),
+        4,
+        "the question, the refusal, the summary, the answer"
     );
-    let summary = calls
-        .iter()
-        .find(|call| call.input.tools.is_empty())
-        .unwrap();
-    assert!(has_text(summary, &long));
-    let answer = calls.last().unwrap();
-    assert!(has_text(answer, "Earlier messages summarized"));
-    let asked = answer
+    assert!(
+        calls[2].input.tools.is_empty(),
+        "the third request summarizes"
+    );
+    assert!(has_text(&calls[2], &long));
+    assert!(has_text(&calls[3], "Earlier messages summarized"));
+    let asked = calls[3]
         .input
         .messages
         .iter()

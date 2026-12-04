@@ -15,9 +15,7 @@
 use orch_access_contract::decisions::{MissingAccess, MissingOptions, ObjectRef};
 use orch_access_contract::pages::PageKind;
 use orch_access_contract::pages::{Entry, Holder, PageChange, RowChange};
-use orch_access_contract::permissions::{
-    NodePermission, Options, Permission, Profile, ProviderUse,
-};
+use orch_access_contract::permissions::{NodePermission, Permission, Profile, ProviderUse};
 use orch_access_contract::roles::{NodeKind, Role};
 use orch_db::Conn;
 use orch_types::Id;
@@ -72,15 +70,13 @@ fn lets_run(
     groups: &[String],
     effort: Option<&str>,
 ) -> bool {
-    if !permission.has_provider_options() {
+    if permission != Permission::ProviderUse {
         return true;
     }
-    let Ok(read) = options::read(permission, entry) else {
-        return false;
-    };
-    let granted = options::of_provider(&read);
-    granted.allows_purpose(orch_access_contract::permissions::ProviderUsePurpose::Work)
-        && model.is_none_or(|model| options::allows_model(&granted, model, groups))
+    let granted: ProviderUse = options::read(permission, entry)
+        .map(|read| options::of_provider(&read))
+        .unwrap_or_default();
+    model.is_none_or(|model| options::allows_model(&granted, model, groups))
         && effort.is_none_or(|effort| granted.allows_effort(effort))
 }
 
@@ -307,9 +303,6 @@ pub async fn of_thread(
         owner: resource.first_owner,
         permission: Permission::ProviderUse,
         options: Some(MissingOptions {
-            purposes: Some(vec![
-                orch_access_contract::permissions::ProviderUsePurpose::Work,
-            ]),
             services: None,
             models: Some(vec![model.to_owned()]),
             efforts: effort.map(|effort| vec![effort.to_owned()]),
@@ -366,7 +359,7 @@ fn can_give(
     {
         return false;
     }
-    if !permission.has_provider_options() {
+    if permission != Permission::ProviderUse {
         return true;
     }
     let Ok(Ok(grant)) = usable::access(frame, resource, site, None, false) else {
@@ -375,13 +368,11 @@ fn can_give(
     // The people have it when one single entry of theirs has the model and the effort together.
     grant.each.iter().any(|allowance| {
         let options = &allowance.provider;
-        options.allows_purpose(orch_access_contract::permissions::ProviderUsePurpose::Work)
-            && model.map_or(options.models.is_none(), |model| {
-                options::allows_model(options, model, groups)
-            })
-            && effort.map_or(options.efforts.is_none(), |effort| {
-                options.allows_effort(effort)
-            })
+        model.map_or(options.models.is_none(), |model| {
+            options::allows_model(options, model, groups)
+        }) && effort.map_or(options.efforts.is_none(), |effort| {
+            options.allows_effort(effort)
+        })
     })
 }
 
@@ -492,14 +483,13 @@ async fn of_place_resolved(
                 name: resource.name.clone(),
                 owner: resource.first_owner,
                 permission: *permission,
-                options: (*permission == Permission::ProviderUse).then(|| MissingOptions {
-                    purposes: Some(vec![
-                        orch_access_contract::permissions::ProviderUsePurpose::Work,
-                    ]),
-                    services: None,
-                    models: model.map(|model| vec![model.to_owned()]),
-                    efforts: effort.map(|effort| vec![effort.to_owned()]),
-                    r#where: None,
+                options: (*permission == Permission::ProviderUse && model.is_some()).then(|| {
+                    MissingOptions {
+                        services: None,
+                        models: model.map(|model| vec![model.to_owned()]),
+                        efforts: effort.map(|effort| vec![effort.to_owned()]),
+                        r#where: None,
+                    }
                 }),
                 open,
                 through,
@@ -621,15 +611,7 @@ pub async fn offer(
             add: Some(vec![orch_access_contract::pages::EntryAdd {
                 holder,
                 options: dependency.options.as_ref().map(|wanted| {
-                    Options::ProviderUse(ProviderUse {
-                        purposes: wanted.purposes.clone(),
-                        models: wanted.models.clone(),
-                        services: wanted.services.clone(),
-                        efforts: wanted.efforts.clone(),
-                        r#where: wanted.r#where.clone(),
-                        ..ProviderUse::default()
-                    })
-                    .to_json()
+                    serde_json::json!({ "models": wanted.models, "efforts": wanted.efforts })
                 }),
                 expires_at: None,
                 note: None,

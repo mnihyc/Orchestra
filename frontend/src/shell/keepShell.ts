@@ -39,9 +39,7 @@ export function treeRows(tree: OrgTree, org: string, open: ReadonlySet<string>):
   const children = new Map<string, TreeNode[]>();
   for (const node of tree.nodes.values()) {
     if (node.deleted || node.archived || node.parent_id === null) continue;
-    const siblings = children.get(node.parent_id);
-    if (siblings === undefined) children.set(node.parent_id, [node]);
-    else siblings.push(node);
+    children.set(node.parent_id, [...(children.get(node.parent_id) ?? []), node]);
   }
   const rows: KeptRow[] = [];
   const visit = (parent: string, depth: number) => {

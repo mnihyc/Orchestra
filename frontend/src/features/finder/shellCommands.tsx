@@ -7,6 +7,7 @@
  * own menu, made commands: one list of acts, written once, with what the caller may not do switched off and
  * why.
  */
+import { screenBuilt } from '@/shell/availability';
 import { usePlaceLabel } from '@/features/navigation/placeLabels';
 import { useMutation } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
@@ -171,7 +172,7 @@ export function useGlobalCommands(): void {
   const me = useQuery(meQuery).data;
   const mode = useAdminMode();
   const { setMode, changing: changingMode } = useAdminModeWrite();
-  const heading = useCurrentHeading(true, ({ nodeId, path }) => ({ nodeId, path }));
+  const heading = useCurrentHeading();
   const context = useTreeNode(heading?.nodeId);
   const { path } = useNodePath(heading?.nodeId);
   const startAt = (heading?.path ?? path).findLast((part) => part.kind === 'topic' || part.kind === 'project')?.id ?? null;
@@ -207,7 +208,7 @@ export function useGlobalCommands(): void {
         ...(shortcut === undefined ? {} : { shortcut }),
         path: address,
         run: (how) => (how === 'tab' ? window.open(address, '_blank', 'noopener') : router.history.push(address)),
-        available: () => exists(pattern),
+        available: () => exists(pattern) && screenBuilt(address),
       });
 
     for (const where of SCREENS.filter((entry) => entry.section !== 'settings')) {
@@ -231,7 +232,7 @@ export function useGlobalCommands(): void {
     if (slug !== null) {
       leadsTo('go.messages', '/org/$slug/messages', pathOf({ to: '/org/$slug/messages', params: { slug } }), (t2) => t2('commands.goTo', { where: t2('screens.messages.title') }), MessagesSquare, keysOf('messages'));
       if (org !== undefined && !(context?.kind === 'org' && context.id === org.id)) {
-        for (const section of settingsDestinations({ ...org, kind: 'org' }, t)) leadsTo(`go.org-settings.${section.id}`, section.pattern, section.path, () => section.title, Settings, undefined, () => section.keywords);
+        for (const section of settingsDestinations({ ...org, kind: 'org' }, t)) leadsTo(`go.org-settings.${section.id}`, section.pattern, section.path, () => section.title, Settings);
       }
       leadsTo('go.org', '/org/$slug', pathOf({ to: '/org/$slug', params: { slug } }), () => t('commands.goTo', { where: org?.name ?? '' }), Building);
     }
@@ -390,7 +391,7 @@ export function PlaceCommands({ place, settingsPlace }: { place: PlaceRef; setti
     return settingsDestinations({ id: scopeId, kind: scopeKind, name: scopeName, flat, address }, t).map((target): Command => ({
         id: `go.place-settings.${target.id}`,
         kind: 'go', title: () => target.title,
-        keywords: (t) => [...words(t, 'commands.words.go'),...target.keywords],
+        keywords: (t) => words(t, 'commands.words.go'),
         icon: Settings,
         path: target.path,
         run: (how) => (how === 'tab' ? window.open(target.path, '_blank', 'noopener') : router.history.push(target.path)),
@@ -413,7 +414,7 @@ export function useFinderTreeFeed(rootOrg: string | null): void {
 /** Stands once in the shell: registers the commands that hold everywhere and those of the place in view. */
 export function ShellCommands() {
   useGlobalCommands();
-  const heading = useCurrentHeading(true, ({ nodeId, path }) => ({ nodeId, path }));
+  const heading = useCurrentHeading();
   const nodeId = heading?.nodeId;
   const { path } = useNodePath(nodeId);
   const root = (heading?.path ?? path)[0];

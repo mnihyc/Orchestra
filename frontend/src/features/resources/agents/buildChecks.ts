@@ -123,16 +123,3 @@ export function featureFallback(build: HarnessBuild, feature: string, t: TFuncti
   if (feature === 'import_neutral' && carry === 'handoff') return t('programVersions.fallback.handoffWithoutNative');
   return null;
 }
-
-const NO_CHECK_HOST = /^no host of (\S+) (\S+) outside a personal home is online to check it on/u;
-const SYSTEMS: readonly HarnessBuild['os'][] = ['linux', 'macos', 'windows'];
-
-/** A check that found no build host online says what to bring online, the same on every check surface. */
-export function checkErrorWords(error: string, t: TFunction): string {
-  const missing = NO_CHECK_HOST.exec(error);
-  const os = SYSTEMS.find((system) => system === missing?.[1]);
-  if (os !== undefined && missing?.[2] !== undefined) {
-    return t('programVersions.checkNeedsHost', { os: t(`admin.harnesses.systems.${os}`), arch: missing[2] });
-  }
-  return error;
-}

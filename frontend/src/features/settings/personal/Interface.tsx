@@ -6,11 +6,7 @@
  * places of panes, the tabs that were open) is listed with what it comes to and can be forgotten,
  * which changes nothing for the person on any other device.
  */
-import { forgetViewChoiceDeviceData, forgetViewChoiceKind, useDeviceChoiceFailures, viewChoiceKeyDetails } from '@/lib/viewChoices';
-import { deviceChoiceKind, VIEW_CHOICE_FIELDS as CHOICE_FIELDS, VIEW_CHOICE_KINDS as CHOICE_KINDS, type DeviceChoiceFailure } from '@/lib/viewChoiceFacts';
-import { DeviceChoiceFailureFacts } from '@/ui/DeviceChoiceFacts';
-import { StateLine } from '@/ui/StateLine';
-import { ScrollArea } from '@/ui/ScrollArea';
+import { forgetViewChoiceDeviceData, viewChoiceKeyDetails } from '@/lib/viewChoices';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { GraduationCap, HardDrive, Keyboard, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
@@ -24,7 +20,6 @@ import { meStateKey, meStateQuery, setMeState } from '@/api/personal';
 import { libraryReader, sameLibraryReader } from '@/api/resourceLibrary';
 import { readHelpState } from '@/features/help/Dismissed';
 import { forgetCommentDraftDeviceData } from '@/features/documents/commentDrafts';
-import { forgetViewerChoices } from '@/features/files/viewers';
 import { TUTORIALS as SHIPPED_TUTORIALS, tutorialOf } from '@/help/tutorials';
 import { useSaveKeys } from '@/features/help/KeyList';
 import { PersonalFrame } from '@/features/settings/PersonalFrame';
@@ -38,11 +33,8 @@ import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { Switch } from '@/ui/Switch';
-import { Input } from '@/ui/Input';
-import { READING_STATE_KEY, useInterfaceReading } from '@/lib/interfaceReading';
+import { linkSharingPreference } from '@/features/sharing/preference';
 import { Select } from '@/ui/Select';
-import { SegmentedControl } from '@/ui/SegmentedControl';
-import { CatchupFacts } from '@/features/settings/CatchupFacts';
 import { LINK_OPENINGS, useSidebarPreferences } from '@/features/navigation/preferences';
 
 /** The tutorials that ship, by the name each is kept under when it is finished. */
@@ -64,6 +56,8 @@ export type Tutorial = (typeof TUTORIALS)[number];
 
 /** The kinds of screen whose layout a device keeps. */
 /** Known storage fields are translated through these catalogue keys, never shown as implementation names. */
+const CHOICE_KINDS = ['global', 'org', 'project', 'topic', 'thread', 'document', 'page', 'resource-providers', 'resource-agents', 'resource-environments', 'resource-hosts', 'resource-machines', 'resource-templates', 'provider-endpoints', 'chat', 'help', 'search', 'approvals', 'ports', 'storage', 'trace', 'navigation', 'onboarding', 'links', 'import-review', 'import-report', 'usage'] as const;
+const CHOICE_FIELDS = ['tab', 'view', 'rightOpen', 'rightSize', 'mobileView', 'mobileTab', 'listOrigin', 'scope', 'advanced', 'endpointAdvanced', 'part', 'setup', 'filters'] as const;
 
 const SCREEN_KINDS: readonly ScreenKind[] = ['org', 'project', 'topic', 'thread', 'document', 'page'];
 
@@ -151,44 +145,14 @@ function HiddenBars() {
   </Section>;
 }
 
-function Reading() {
+function LinkSharing({ state }: { state: Record<string, unknown> }) {
   const { t } = useTranslation();
-  const reading = useInterfaceReading();
-  const write = useStateKey(READING_STATE_KEY);
-  const [recent, setRecent] = useState(String(reading.kept_closed_tabs));
-  const [delay, setDelay] = useState(String(reading.progress_delay_ms));
-  const [catchUpDraft, setCatchUpDraft] = useState<string | null | undefined>(undefined);
-  const catchUp = catchUpDraft === undefined ? reading.catch_up_above_items_own === null ? null : String(reading.catch_up_above_items_own) : catchUpDraft;
-  const catchUpInvalid = catchUp !== null && (catchUp.trim() === '' || !Number.isSafeInteger(Number(catchUp)) || Number(catchUp) < 0);
-  const save = () => {
-    const kept_closed_tabs = Number(recent), progress_delay_ms = Number(delay);
-    if (recent.trim() === '' || delay.trim() === '' || ![kept_closed_tabs, progress_delay_ms].every((value) => Number.isSafeInteger(value) && value >= 0)) return;
-    if (catchUpInvalid) return;
-    write.mutate((held) => {
-      const next: Record<string, unknown> = { ...(isRecord(held) ? held : {}), kept_closed_tabs, progress_delay_ms };
-      if (catchUpDraft !== undefined) {
-        if (catchUp === null) Reflect.deleteProperty(next, 'catch_up_above_items');
-        else next.catch_up_above_items = Number(catchUp);
-      }
-      return next;
-    }, { onSuccess: () => setCatchUpDraft((current) => current === catchUpDraft ? undefined : current) });
-  };
-  return <Section id="interface-reading" title={t('settings.interface.reading.title')}>
-    <div className="flex flex-wrap items-end gap-3">
-      <Input label={t('settings.interface.reading.recent')} type="number" min={0} step={1} value={recent} onChange={(event) => setRecent(event.target.value)} fieldClassName="w-44" />
-      <Input label={t('settings.interface.reading.delay')} type="number" min={0} step={1} value={delay} onChange={(event) => setDelay(event.target.value)} fieldClassName="w-44" />
-      <div className="flex min-w-0 flex-col gap-1">
-        <SegmentedControl size="sm" label={t('settings.compact.choiceFor', { name: t('settings.interface.reading.catchUp') })}
-          value={catchUp === null ? 'inherit' : 'here'} pending={write.isPending}
-          segments={[{ value: 'inherit', name: t('settings.compact.asSystem') }, { value: 'here', name: t('settings.compact.here') }]}
-          onValueChange={(mode) => setCatchUpDraft(mode === 'inherit' ? null : String(reading.catch_up_above_items ?? ''))}/>
-        <Input label={t('settings.interface.reading.catchUp')} type="number" min={0} step={1}
-          value={catchUp ?? (reading.catch_up_above_items_default === null ? '' : String(reading.catch_up_above_items_default))}
-          readOnly={catchUp === null} disabled={write.isPending} onChange={(event) => setCatchUpDraft(event.target.value)} fieldClassName="w-56"/>
-        <CatchupFacts/>
-      </div>
-      <Button size="sm" pending={write.isPending} blocked={catchUpInvalid} reason={catchUpInvalid ? t('settings.interface.reading.nonnegative') : undefined} onClick={save}>{t('common.save')}</Button>
-    </div>
+  const write = useStateKey('timeline');
+  const checked = linkSharingPreference(state);
+  return <Section id="interface-links" title={t('linkSharing.settingsTitle')}>
+    {checked === null ? <span className="text-sm text-text-muted">{t('linkSharing.unavailable')}</span>
+      : <Switch label={t('linkSharing.preference')} checked={checked} disabled={write.isPending}
+        onCheckedChange={(on) => write.mutate((held) => ({ ...(isRecord(held) ? held : {}), share_on_link: on }))} />}
     {write.error !== null && <ErrorAlert error={write.error} />}
   </Section>;
 }
@@ -326,8 +290,7 @@ export function deviceKeptGroups(userId: string | null, items: readonly KeptItem
   const groups = new Map<string, KeptGroup>();
   for (const item of items) {
     if (!item.key.startsWith(`orch.${userId}.`)) continue;
-    const parsed = item.key === `orch.${userId}.viewers` ? { kind: 'file-viewers', key: 'viewer' } : viewChoiceKeyDetails(userId, item.key);
-    const choice = parsed === null ? null : { ...parsed, kind: deviceChoiceKind(parsed.kind) };
+    const choice = viewChoiceKeyDetails(userId, item.key);
     const known = CHOICE_KINDS.some((kind) => kind === choice?.kind);
     const id = choice === null ? item.key : known ? `choices:${choice.kind}` : 'choices:other';
     const before = groups.get(id);
@@ -371,11 +334,11 @@ export function knownKept(name: string): (typeof KNOWN_KEPT)[number] | null {
 }
 
 /** What this browser keeps for the person, or nothing where the browser keeps nothing for the page. */
-function readKept(userId: string | null): { items: KeptItem[]; readable: boolean } {
+function readKept(userId: string | null): KeptItem[] {
   try {
-    return { items: userId === null ? [] : keptOnDevice(userId, localStorage), readable: true };
+    return userId === null ? [] : keptOnDevice(userId, localStorage);
   } catch {
-    return { items: [], readable: false };
+    return [];
   }
 }
 
@@ -385,32 +348,7 @@ function ThisDevice() {
 }
 function ThisPersonDevice({ userId }: { userId: string | null }) {
   const { t } = useTranslation();
-  const [inventory, setInventory] = useState(() => readKept(userId));
-  const items = inventory.items, failures = useDeviceChoiceFailures();
-  const groups: (Omit<KeptGroup, 'bytes'> & { failure?: DeviceChoiceFailure })[] = deviceKeptGroups(userId, items).map((item) => ({ ...item,
-    failure: failures.find((failure) => failure.kind === (item.choice === null ? null : deviceChoiceKind(item.choice.kind))),
-  }));
-  for (const failure of failures) {
-    if (groups.some((group) => group.failure?.kind === failure.kind)) continue;
-    groups.push({ id: `volatile:${failure.kind}`, key: '', keys: [], choice: { kind: failure.kind, key: null }, failure });
-  }
-  const [query, setQuery] = useState('');
-  const records = groups.map((item) => {
-    const what = userId === null ? null : kindOfKept(userId, item.key);
-    const known = what?.kind === 'other' ? knownKept(what.name) : null;
-    const choice = item.choice;
-    const scope = CHOICE_KINDS.find((kind) => kind === choice?.kind);
-    const key = CHOICE_FIELDS.find((key) => key === choice?.key);
-    const choiceName = choice === null ? null : scope === undefined ? t('craftChoiceNames.unknown')
-      : scope === 'page' || key === undefined ? t(`craftChoiceNames.kinds.${scope}`)
-      : t('craftChoiceNames.scope', { kind: t(`craftChoiceNames.kinds.${scope}`), choice: t(`craftChoiceNames.keys.${key}`) });
-    const itemName = what?.kind === 'comments' ? t('settings.interface.device.commentDrafts') : t('settings.interface.device.otherData');
-    const name = choiceName ?? (what?.kind === 'comments' ? itemName : what?.kind === 'layout' && isScreenKind(what.screen)
-      ? t('settings.interface.device.layout', { screen: t(`settings.interface.device.screens.${what.screen}`) })
-      : known !== null ? t(`settings.interface.device.names.${known}`) : itemName);
-    return { ...item, what, known, choiceName, itemName, name };
-  });
-  const visible = records.filter((item) => item.name.normalize('NFKC').toLocaleLowerCase().includes(query.normalize('NFKC').toLocaleLowerCase().trim()));
+  const [items, setItems] = useState<KeptItem[]>(() => readKept(userId));
   const [forgetting, setForgetting] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const forget = (keys: readonly string[], all = false): boolean => {
@@ -430,49 +368,51 @@ function ThisPersonDevice({ userId }: { userId: string | null }) {
     }
     forgetCommentDraftDeviceData(userId, all && !failed ? null : removed);
     forgetViewChoiceDeviceData(userId, all && !failed ? null : removed);
-    if (all && !failed || removed.includes(`orch.${userId}.viewers`)) forgetViewerChoices(userId);
-    setInventory(readKept(userId));
+    setItems(readKept(userId));
     return !failed;
   };
   return (
     <Section id="interface-device" title={t('settings.interface.device.title')} lead={t('settings.interface.device.lead')}>
-      {!inventory.readable && <StateLine compact message={t('clientFacts.device.unavailableRead')} />}
-      {groups.length === 0 ? (inventory.readable ? (
+      {items.length === 0 ? (
         <p className="flex items-center gap-3 text-sm text-text-muted">
           <HardDrive className="size-4 shrink-0 text-text-subtle" aria-hidden />
           {t('settings.interface.device.none')}
         </p>
-      ) : null) : (
+      ) : (
         <>
-          {groups.length > 10 && <Input type="search" label={t('settings.interface.device.find')} hideLabel placeholder={t('settings.interface.device.find')} value={query} onChange={(event) => setQuery(event.target.value)} />}
-          {visible.length === 0 && <StateLine compact message={t('ui.combobox.empty')} />}
-          <ScrollArea className="max-h-80"><ul className={`${boxClasses} divide-y divide-border`}>
-            {visible.map((item) => {
-              const { what, known, choiceName, itemName } = item;
+          <ul className={`${boxClasses} divide-y divide-border`}>
+            {deviceKeptGroups(userId, items).map((item) => {
+              const what = userId === null ? null : kindOfKept(userId, item.key);
+              const known = what?.kind === 'other' ? knownKept(what.name) : null;
+              const choice = item.choice;
+              const scope = CHOICE_KINDS.find((kind) => kind === choice?.kind);
+              const key = CHOICE_FIELDS.find((key) => key === choice?.key);
+              const choiceName = choice === null ? null : scope === undefined ? t('craftChoiceNames.unknown')
+                : scope === 'page' || key === undefined ? t(`craftChoiceNames.kinds.${scope}`)
+                : t('craftChoiceNames.scope', { kind: t(`craftChoiceNames.kinds.${scope}`), choice: t(`craftChoiceNames.keys.${key}`) });
+              const itemName = what?.kind === 'comments' ? t('settings.interface.device.commentDrafts') : what?.kind === 'other' ? what.name : item.key;
               return (
                 <li key={item.id} className="flex items-center gap-3 px-4 py-2">
                   <HardDrive className="size-4 shrink-0 text-text-subtle" aria-hidden />
-                  <div className="min-w-0 flex-1 text-base text-text">
-                    <span>{item.name}</span>
-                    {item.failure !== undefined && <DeviceChoiceFailureFacts failure={item.failure} />}
-                  </div>
-                  <Button action={what?.kind === 'layout' ? 'resetLayout' : known === 'org' ? 'clearOrg' : 'clearChoices'} aria-label={what?.kind === 'layout' ? actionName('resetLayout', what.screen) : known === 'org' ? actionName('clearOrg') : actionName('clearChoices', choiceName ?? itemName)} size="sm" variant="ghost" onClick={() => {
-                    if (forget(item.keys) && userId !== null && item.choice !== null) {
-                      if (item.choice.kind === 'file-viewers') forgetViewerChoices(userId);
-                      forgetViewChoiceKind(userId, deviceChoiceKind(item.choice.kind));
-                    }
-                  }}>
+                  <span className="min-w-0 flex-1 text-base text-text">
+                    {choiceName ?? (what?.kind === 'comments' ? itemName : what?.kind === 'layout'
+                      ? t('settings.interface.device.layout', { screen: isScreenKind(what.screen) ? t(`settings.interface.device.screens.${what.screen}`) : what.screen })
+                      : known !== null
+                        ? t(`settings.interface.device.names.${known}`)
+                        : t('settings.interface.device.other', { name: itemName }))}
+                  </span>
+                  <Button action={what?.kind === 'layout' ? 'resetLayout' : known === 'org' ? 'clearOrg' : 'clearChoices'} aria-label={what?.kind === 'layout' ? actionName('resetLayout', what.screen) : known === 'org' ? actionName('clearOrg') : actionName('clearChoices', choiceName ?? itemName)} size="sm" variant="ghost" onClick={() => { forget(item.keys); }}>
                     {what?.kind === 'layout' ? t('settings.interface.device.reset') : known === 'org' ? t('settings.interface.device.forget') : t('craftDevices.clear')}
                   </Button>
                 </li>
               );
             })}
-          </ul></ScrollArea>
-          {inventory.readable && <div>
+          </ul>
+          <div>
             <Button variant="danger-ghost" onClick={() => setForgetting(true)}>
               {t('settings.interface.device.forgetAll')}
             </Button>
-          </div>}
+          </div>
         </>
       )}
       {error !== null && <ErrorAlert error={error} />}
@@ -483,9 +423,7 @@ function ThisPersonDevice({ userId }: { userId: string | null }) {
         confirmLabel={t('settings.interface.device.forgetAllConfirm')}
         danger
         onConfirm={() => {
-          const current = readKept(userId);
-          if (!current.readable) { setInventory(current); return; }
-          if (forget(current.items.map((item) => item.key), true)) setForgetting(false);
+          if (forget(readKept(userId).map((item) => item.key), true)) setForgetting(false);
         }}
       >
         {t('settings.interface.device.forgetAllBody')}
@@ -514,9 +452,9 @@ export function InterfaceSettings() {
             </Section>
           )}
           <Keys />
+          <LinkSharing state={state.data} />
           <OpenLinks />
           <HiddenBars />
-          <Reading />
           <Viewers state={state.data} />
           <Tutorials state={state.data} />
           <ThisDevice />

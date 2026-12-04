@@ -13,14 +13,14 @@ use orch_types::{Clock, Id, Json, new_id};
 macro_rules! cache_columns {
     () => {
         "id,kind,node_id,document_id,chat_id,viewer_id,own_options,options_revision,options_updated_by,\
-         text,producer,result_facts,source_snapshot,source_refs,completed_request_id,completed_at,revision,\
+         text,producer,source_snapshot,source_refs,completed_request_id,completed_at,revision,\
          dirty_revision,completed_dirty_revision,created_at,updated_at"
     };
 }
 
 macro_rules! request_columns {
     () => {
-        "id,call_id,read_attempt,model_admitted_at,summary_id,origin,requested_by,paying_user,client_id,accepted_operation,arguments,accepted_source,prepared,attempt_facts,accepted_revision,\
+        "id,call_id,read_attempt,model_admitted_at,summary_id,origin,requested_by,paying_user,client_id,accepted_operation,arguments,accepted_source,prepared,accepted_revision,\
          options_revision,dirty_revision,state,lease_token,lease_until,problem,created_at,due_at,finished_at"
     };
 }
@@ -51,8 +51,6 @@ pub struct Cache {
     pub text: Option<String>,
     /// Private producer metadata, projected through current visibility later.
     pub producer: Option<Json>,
-    /// Captured output transformations/usage; read under the paragraph's current source governors.
-    pub result_facts: Option<Json>,
     /// Actual material/cursor/settings fingerprint at completion.
     pub source_snapshot: Option<Json>,
     /// Every governing source that must still be readable before exposing the paragraph.
@@ -104,8 +102,6 @@ pub struct Request {
     pub accepted_source: Json,
     /// Trusted producer's prepared source and route state; no credentials.
     pub prepared: Option<Json>,
-    /// Small actual attempt observations; their own prepared sources govern any public projection.
-    pub attempt_facts: Option<Json>,
     /// Monotonic acceptance order in this cache, independent of equal/wall-clock timestamps.
     pub accepted_revision: i64,
     /// Own-options version admitted for this work.
@@ -208,16 +204,6 @@ pub async fn ensure(
     .fetch_optional(conn).await?)
 }
 
-/// Keep the governing places stable through the source check. A child may still
-/// reference its parent by foreign key while the document tree scope is held.
-pub async fn lock_places(conn: &mut Conn, places: &[Id]) -> Result<(), DbError> {
-    sqlx::query("SELECT id FROM nodes WHERE id=ANY($1) ORDER BY id FOR NO KEY UPDATE")
-        .bind(places)
-        .fetch_all(conn)
-        .await?;
-    Ok(())
-}
-
 /// Individual options follow the existing document-tree scope prefix, then the ordinary
 /// thread/node/settings serialization footprint, before the document/cache writer. Call on
 /// the native writer's short action transaction; no lock is retained across model IO.
@@ -236,12 +222,16 @@ pub async fn lock_document_options(
     {
         threads::tools::lock_threads(conn, &[original.node_id]).await?;
     }
-    let nodes = hierarchy::with_ancestors(conn, &[original.node_id])
+    let mut nodes = hierarchy::with_ancestors(conn, &[original.node_id])
         .await?
         .into_iter()
         .map(|row| row.id)
         .collect::<Vec<_>>();
-    lock_places(conn, &nodes).await?;
+    nodes.sort_unstable();
+    nodes.dedup();
+    for node in &nodes {
+        hierarchy::lock(conn, *node).await?;
+    }
     sqlx::query("SELECT node_id,key FROM settings WHERE key=$1 AND (node_id=ANY($2) OR node_id IS NULL) ORDER BY node_id NULLS FIRST FOR UPDATE")
         .bind(orch_settings_contract::registry::keys::SUMMARY_TARGETS).bind(&nodes).fetch_all(&mut *conn).await?;
     let current = documents::lock(conn, document).await?;
@@ -500,7 +490,7 @@ pub async fn rebuild(
         .bind(current.call_id)
         .execute(&mut **tx)
         .await?;
-    let request:Request=sqlx::query_as(concat!("UPDATE resource_summary_requests SET call_id=$3,read_attempt=read_attempt+1,accepted_source=$4,prepared=NULL,attempt_facts=NULL,dirty_revision=$5,problem=NULL WHERE id=$1 AND lease_token=$2 RETURNING ",request_columns!()))
+    let request:Request=sqlx::query_as(concat!("UPDATE resource_summary_requests SET call_id=$3,read_attempt=read_attempt+1,accepted_source=$4,prepared=NULL,dirty_revision=$5,problem=NULL WHERE id=$1 AND lease_token=$2 RETURNING ",request_columns!()))
         .bind(current.id).bind(token).bind(new_id()).bind(source).bind(cache.dirty_revision).fetch_one(&mut **tx).await?;
     sqlx::query("UPDATE resource_summaries SET revision=revision+1,updated_at=$2 WHERE id=$1")
         .bind(cache.id)
@@ -615,7 +605,7 @@ pub async fn claim(
         "FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE resource_summary_requests r SET state='running',",
         "lease_token=$3,lease_until=$2 FROM next WHERE r.id=next.id RETURNING ",
         "r.id,r.call_id,r.read_attempt,r.model_admitted_at,r.summary_id,r.origin,r.requested_by,r.paying_user,r.client_id,r.accepted_operation,",
-        "r.arguments,r.accepted_source,r.prepared,r.attempt_facts,r.accepted_revision,r.options_revision,r.dirty_revision,r.state,r.lease_token,r.lease_until,",
+        "r.arguments,r.accepted_source,r.prepared,r.accepted_revision,r.options_revision,r.dirty_revision,r.state,r.lease_token,r.lease_until,",
         "r.problem,r.created_at,r.due_at,r.finished_at"
     )).bind(at).bind(until).bind(new_id()).fetch_optional(conn).await?)
 }
@@ -644,19 +634,6 @@ pub async fn prepare(
         == 1)
 }
 
-/// Retain a paid observation before its short publication check, under the original claim and call.
-/// A discarded answer keeps this receipt; recording it neither publishes text nor schedules work.
-pub async fn observe_attempt(
-    conn: &mut Conn,
-    request: Id,
-    token: Id,
-    call: Id,
-    facts: &Json,
-) -> Result<bool, DbError> {
-    Ok(sqlx::query("UPDATE resource_summary_requests SET attempt_facts=$4 WHERE id=$1 AND lease_token=$2 AND call_id=$3 AND state='running' AND prepared IS NOT NULL")
-        .bind(request).bind(token).bind(call).bind(facts).execute(conn).await?.rows_affected()==1)
-}
-
 /// A successful, already conformed producer output. Caller must retain every actual source
 /// reference, including restricted documents/chats, for current-read checks on later views.
 pub struct Paragraph<'a> {
@@ -664,8 +641,6 @@ pub struct Paragraph<'a> {
     pub text: &'a str,
     /// Private producer snapshot.
     pub producer: &'a Json,
-    /// Actual conformance/usage observations; None means no capture.
-    pub result_facts: Option<&'a Json>,
     /// Source/range/settings fingerprint.
     pub source_snapshot: &'a Json,
     /// Array of actual governing source references.
@@ -729,10 +704,10 @@ pub async fn finish(
         && cache.dirty_revision == work.dirty_revision;
     let (state, problem) = match outcome {
         Outcome::Paragraph(paragraph) if current && work.prepared.is_some() => {
-            sqlx::query("UPDATE resource_summaries SET text=$2,producer=$3,source_snapshot=$4,source_refs=$5,result_facts=$8,\
+            sqlx::query("UPDATE resource_summaries SET text=$2,producer=$3,source_snapshot=$4,source_refs=$5,\
                 completed_request_id=$6,completed_at=$7,completed_dirty_revision=dirty_revision WHERE id=$1")
                 .bind(summary).bind(paragraph.text).bind(paragraph.producer).bind(paragraph.source_snapshot)
-                .bind(paragraph.source_refs).bind(id).bind(at).bind(paragraph.result_facts).execute(&mut **tx).await?;
+                .bind(paragraph.source_refs).bind(id).bind(at).execute(&mut **tx).await?;
             ("done", None)
         }
         Outcome::Failed(problem) => ("failed", Some(problem)),
@@ -773,7 +748,7 @@ pub async fn topic_threads(
 ) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
         "SELECT t.node_id FROM threads t JOIN nodes n ON n.id=t.node_id \
-         WHERE $1=ANY(n.path) AND t.side_of IS NULL AND NOT delegated_execution_only(t.node_id) AND ($2::uuid IS NULL OR t.node_id>$2) \
+         WHERE $1=ANY(n.path) AND t.side_of IS NULL AND ($2::uuid IS NULL OR t.node_id>$2) \
          AND NOT EXISTS(SELECT 1 FROM nodes a WHERE a.id=ANY(n.path) AND (a.deleted_at IS NOT NULL OR a.archived_at IS NOT NULL)) \
          ORDER BY t.node_id LIMIT $3"
     ).bind(topic).bind(after).bind(limit).fetch_all(conn).await?)

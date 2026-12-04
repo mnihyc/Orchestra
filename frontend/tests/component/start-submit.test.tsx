@@ -1,9 +1,7 @@
 /** One atomic request keeps the named setup and cannot change a place default. */
-import type { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ReactNode } from 'react';
 import { ApiError, client } from '@/api/client';
 import { NewThreadDialog } from '@/features/start/BindingDialog';
 import type * as ResourcesApi from '@/api/resources';
@@ -18,14 +16,8 @@ import type { CreateThread, NewEnvironment, Template } from '@/generated/api-typ
 import { i18n, setLocale } from '@/i18n';
 import { agent, arrangement, host, options, provider } from '../unit/start-fixtures';
 import { CATALOGUE } from '../unit/general-access-fixtures';
-import { show as renderWithProviders, skipOverflowFallback } from './support';
-import { modelMemoryClient } from './model-memory';
-let shownCache: QueryClient;
-function show(ui: ReactNode) { shownCache = modelMemoryClient(); return renderWithProviders(ui, shownCache); }
+import { show } from './support';
 import { deferred } from './deferred';
-
-// These cases prove accepted choices and request bodies, without measuring clipped text.
-skipOverflowFallback();
 
 const io = vi.hoisted(() => ({
   environment: vi.fn<(body: NewEnvironment, key: string) => Promise<{ id: string; name: string }>>(),
@@ -98,21 +90,11 @@ it('binds a first thread’s explicit audience to its new topic, preserving late
 beforeEach(() => {
   vi.clearAllMocks(); localStorage.clear(); queryClient.clear();
   client.session.setState({ status: 'signed_in', userId: 'starter' });
-  modelMemoryClient(null, queryClient);
   io.environment.mockResolvedValue({ id: 'made', name: 'Main' });
   io.offered = options({ environments: [], environment_default: 'fresh' });
   io.preview.mockImplementation(() => io.offered === null ? Promise.reject(new Error('No preview')) : Promise.resolve(io.offered));
-  const acceptedStart = (topic: string, body: CreateThread) => {
-    const made = { id: 'thread', topic_id: topic, environment: { id: 'made', name: 'Main' } };
-    shownCache.setQueryData(['me-state'], { thread_setup: { place: topic, picks: { ...NO_PICKS,
-      provider: body.binding?.provider_id ?? null, agent: body.binding?.agent_id ?? null,
-      model: body.model ?? null, effort: body.effort ?? null, environment: made.environment.id,
-      arrangement: body.binding?.arrangement ?? null,
-    } } });
-    return Promise.resolve(made);
-  };
-  io.thread.mockImplementation((topic, body) => acceptedStart(topic, body));
-  io.topicThread.mockImplementation((_parent, body) => acceptedStart('new-topic', body));
+  io.thread.mockResolvedValue({ id: 'thread', topic_id: 'topic', environment: { id: 'made', name: 'Main' } });
+  io.topicThread.mockResolvedValue({ id: 'thread', topic_id: 'new-topic', environment: { id: 'made', name: 'Main' } });
   io.topic.mockResolvedValue({ id: 'topic', name: 'Login' });
   io.readPage.mockRejectedValue(new Error('Creation must not read or change a permission page after birth'));
 });
@@ -123,7 +105,7 @@ it.each([false, true])('checks the chosen template before creating in an implici
   const blocked = options({ environments: [], environment_default: 'fresh', hosts: explicit ? [] : [host('default', 'Default host')], providers: [provider('p1', { agents: [agent('a1', { reason: 'executor_missing' })] })] });
   io.offered = blocked;
   let pending = deferred<StartOptions>();
-  io.preview.mockImplementation((placement) => placement?.template_id === 'alternate' ? placement.host_id?.type === 'single' && placement.host_id.resource.kind === 'host' && placement.host_id.resource.id === 'quiet' ? Promise.resolve(ready) : pending.promise : Promise.resolve(blocked));
+  io.preview.mockImplementation((placement) => placement?.template_id === 'alternate' ? placement.host_id === 'quiet' ? Promise.resolve(ready) : pending.promise : Promise.resolve(blocked));
   const user = userEvent.setup();
   show(<NewThreadDialog parent={plan().place} open onClose={() => undefined} />);
   if (explicit) {
@@ -159,37 +141,12 @@ it.each([false, true])('checks the chosen template before creating in an implici
   await waitFor(() => expect(create).toBeEnabled());
   await user.click(create);
   await waitFor(() => expect(io.thread).toHaveBeenCalledOnce());
-  expect(io.thread.mock.calls[0]?.[1]).toMatchObject({ environment: { new: { template_id: 'alternate', host_id: explicit ? null : { type: 'single', resource: { kind: 'host', id: 'quiet' } } } }, binding: { agent_id: 'a1', arrangement: 'separated' } });
-});
-
-it.each(['en', 'zh-CN'] as const)('keeps the prepared arrangement refused after a template changes its eligibility until another is deliberately chosen (%s)', async (locale) => {
-  await setLocale(locale);
-  const offer = (open: boolean) => options({ environments: [], environment_default: 'fresh', providers: [provider('p1', { agents: [agent('a1', {
-    arrangements: [arrangement('separated', 1, open, open ? null : 'executor_missing'), arrangement('credential_shared', 2)],
-  })] })] });
-  io.offered = offer(true);
-  io.preview.mockImplementation((placement) => Promise.resolve(offer(placement?.template_id !== 'alternate')));
-  const choose = vi.fn<(config: CreateThread) => void>();
-  show(<NewThreadDialog parent={plan().place} open onClose={() => undefined} prepare={{ initial: { binding: { provider_id: 'p1', agent_id: 'a1', arrangement: 'separated' }, model: 'm1', environment: { new: {} } }, onChoose: choose }} />);
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole('combobox', { name: i18n.t('start.where.template') }));
-  await user.click(await screen.findByRole('option', { name: 'Agent ready' }));
-  const separated = await screen.findByRole('radio', { name: i18n.t('choiceCatalog.arrangement.separated.name') });
-  expect(separated).toBeChecked();
-  expect(separated).toHaveAttribute('aria-disabled', 'true');
-  const confirm = screen.getByRole('button', { name: i18n.t('sendLater.useSetup') });
-  expect(confirm).toBeDisabled();
-  expect(choose).not.toHaveBeenCalled();
-  expect(io.thread).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('radio', { name: i18n.t('choiceCatalog.arrangement.credential_shared.name') }));
-  await waitFor(() => expect(confirm).toBeEnabled());
-  await user.click(confirm);
-  expect(choose.mock.calls[0]?.[0]).toMatchObject({ binding: { arrangement: 'credential_shared' } });
+  expect(io.thread.mock.calls[0]?.[1]).toMatchObject({ environment: { new: { template_id: 'alternate', host_id: explicit ? null : 'quiet' } }, binding: { agent_id: 'a1', arrangement: 'separated' } });
 });
 
 it('keeps a prepared start on its chosen host and template when its setup is reopened', async () => {
   const choose = vi.fn<(config: CreateThread) => void>();
-  const creation = { host_id: { type: 'single' as const, resource: { kind: 'host' as const, id: 'quiet' } }, template_id: 'alternate', access: 'only_me' as const, files: { from_thread: 'source' } };
+  const creation = { host_id: 'quiet', template_id: 'alternate', access: 'only_me' as const, files: { from_thread: 'source' } };
   io.offered = options({ environments: [], environment_default: 'fresh', hosts: [host('quiet', 'Quiet host')] });
   const user = userEvent.setup();
   show(<NewThreadDialog parent={plan().place} open onClose={() => undefined} prepare={{ initial: { environment: { new: creation } }, onChoose: choose }} />);
@@ -303,7 +260,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
       expect(io.reads).not.toHaveBeenCalled();
       expect(io.environment).not.toHaveBeenCalled();
       // A later native answer updates the available setup, not the already accepted start.
-      const updated = options({ environments: [], environment_default: 'fresh', defaults: { provider_id: 'p2', agent_id: 'a2', model_name: 'm2', effort: null, locks: { provider: false, agent: false, model: false, effort: false } } });
+      const updated = options({ environments: [], environment_default: 'fresh', defaults: { provider_id: 'p2', agent_id: 'a2', model_name: 'm2', effort: null, locked: false } });
       view.rerender(<Starter selected={plan(updated)} />);
       act(() => { release(result); });
       await waitFor(() => expect(io.thread).toHaveBeenCalledOnce());

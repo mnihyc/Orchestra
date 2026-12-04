@@ -428,12 +428,9 @@ pub async fn serve_tls(
                 remote,
             };
             let service = TowerToHyperService::new(
-                // Wrap the shared service once per connection. Layering the router itself
-                // would allocate wrappers for every mounted endpoint on every handshake.
-                tower::ServiceBuilder::new()
-                    .layer(Extension(ConnectInfo(remote)))
+                router
                     .layer(Extension(peer))
-                    .service(router),
+                    .layer(Extension(ConnectInfo(remote))),
             );
             let connection = hyper::server::conn::http1::Builder::new()
                 .timer(TokioTimer::new())

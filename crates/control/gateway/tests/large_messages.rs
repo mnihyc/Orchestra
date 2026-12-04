@@ -9,19 +9,13 @@
 
 mod common;
 
-use common::{PATIENCE, World, eventually};
+use common::{PATIENCE, World};
 use orch_api_core::dispatch::CommandOutcome;
 use orch_link_contract::commands::{
-    Command, CommandError, CommandKind, CommandResult, ErrorCode, GitDiff, GitDiffResult, ProcList,
-    ProviderComplete, ProviderCompleteResult, SerialKey,
+    Command, CommandError, CommandKind, CommandResult, ErrorCode, GitDiff, GitDiffResult, SerialKey,
 };
 use orch_link_contract::enrollment::Trust;
-use orch_link_contract::frames::Frame;
-use orch_link_contract::session::Role;
-use orch_link_contract::version::Limits;
-use orch_testkit::doubles::link::large_messages::example;
 use orch_types::{Id, Time, new_id};
-use std::sync::Arc;
 
 const MIB: usize = 1_048_576;
 
@@ -40,7 +34,6 @@ fn answer_as_long_as_the_path_says(command: &Command) -> Result<CommandResult, C
         .and_then(|path| path.parse::<usize>().ok())
         .unwrap_or(0);
     Ok(CommandResult::GitDiff(GitDiffResult {
-        next_cursor: None,
         text: "d".repeat(size),
         truncated: false,
     }))
@@ -52,48 +45,9 @@ fn answer_with_the_length_of_the_path(command: &Command) -> Result<CommandResult
         return Err(CommandError::new(ErrorCode::Internal, "not a diff"));
     };
     Ok(CommandResult::GitDiff(GitDiffResult {
-        next_cursor: None,
         text: body.path.as_deref().map_or(0, str::len).to_string(),
         truncated: false,
     }))
-}
-
-async fn ready_completion(world: &World, machine: Id, body: &mut ProviderComplete) {
-    let mut conn = world.db.acquire().await.unwrap();
-    let home: Id = sqlx::query_scalar("SELECT personal_org_id FROM users WHERE id=$1")
-        .bind(world.user)
-        .fetch_one(&mut *conn)
-        .await
-        .unwrap();
-    let provider = orch_db::queries::resources::access_fixtures::insert_resource(
-        &mut conn,
-        "provider",
-        Some(world.user),
-        Some(home),
-        "Fixture provider",
-    )
-    .await
-    .unwrap();
-    sqlx::query(
-        "UPDATE providers SET machine_id=$2,protocols=ARRAY['openai-responses'] WHERE id=$1",
-    )
-    .bind(provider)
-    .bind(machine)
-    .execute(&mut *conn)
-    .await
-    .unwrap();
-    orch_db::queries::resources::access_fixtures::insert_model(
-        &mut conn,
-        provider,
-        &body.model_name,
-        &[],
-        true,
-        world.user,
-    )
-    .await
-    .unwrap();
-    body.provider_id = provider;
-    body.protocol = "openai-responses".into();
 }
 
 async fn ask(world: &World, machine: Id, path: String) -> Id {
@@ -108,9 +62,6 @@ async fn ask(world: &World, machine: Id, path: String) -> Id {
             &SerialKey::None,
             later(300),
             &GitDiff {
-                access: orch_link_contract::commands::FsAccess::roots(),
-                cursor: None,
-                max_bytes: None,
                 environment_id: new_id(),
                 path: Some(path),
                 staged: None,
@@ -229,205 +180,5 @@ async fn the_answer_of_a_machine_over_the_bound_fails_the_command_with_its_size_
         "{}",
         error.detail
     );
-    world.stop().await;
-}
-
-#[tokio::test]
-async fn lowering_the_message_limit_after_an_api_restart_renews_old_sessions_and_answers_commands()
-{
-    let mut world = World::start_with_config(axum::Router::new(), |_| {}).await;
-    let enrolled = world.enroll("alice-laptop").await;
-    let machine = world.start_machine(&enrolled, enrolled.endpoints(Trust::Pinned));
-    machine
-        .handler
-        .on(CommandKind::GitDiff, answer_as_long_as_the_path_says);
-    tokio::time::timeout(PATIENCE, machine.link.connected())
-        .await
-        .unwrap();
-    let first = ask(&world, machine.id, MIB.to_string()).await;
-    assert!(matches!(
-        outcome(&world, first).await,
-        CommandOutcome::Succeeded(_)
-    ));
-    let old_session = world.api.link.session_of(machine.id).unwrap();
-    let mut config = (*world.config).clone();
-    config.link.max_message_bytes = 512 * 1024;
-    world.config = Arc::new(config);
-    world.restart_api().await;
-    eventually(
-        "the retained machine to renegotiate the new message limit",
-        || {
-            let link = world.api.link.clone();
-            let machine = machine.id;
-            async move {
-                link.session_of(machine)
-                    .is_some_and(|session| session != old_session)
-            }
-        },
-    )
-    .await;
-    let large = ask(&world, machine.id, MIB.to_string()).await;
-    let CommandOutcome::Failed(error) = outcome(&world, large).await else {
-        panic!("the new limit was not applied to the machine's answer");
-    };
-    assert_eq!(error.code, "too_large");
-    assert!(error.detail.contains("524288"), "{}", error.detail);
-    assert_eq!(machine.handler.runs_of(large), 1);
-    let small = ask(&world, machine.id, "10".to_owned()).await;
-    let CommandOutcome::Succeeded(body) = outcome(&world, small).await else {
-        panic!("a small answer did not arrive after the limit change");
-    };
-    assert_eq!(body["text"].as_str().unwrap().len(), 10);
-    world.stop().await;
-}
-
-#[tokio::test]
-async fn a_model_request_past_one_message_reaches_the_machine_through_the_gateway() {
-    let mut world = World::start_with_config(axum::Router::new(), |config| {
-        config.link.max_message_bytes = 512 * 1024;
-    })
-    .await;
-    let enrolled = world.enroll("fixture-machine").await;
-    let machine = world.start_machine_as(
-        &enrolled,
-        enrolled.endpoints(Trust::Pinned),
-        vec![Role::Provider],
-    );
-    machine
-        .handler
-        .on(CommandKind::ProviderComplete, |command| {
-            let Command::ProviderComplete(body) = command else {
-                panic!("a completion")
-            };
-            Ok(CommandResult::ProviderComplete(ProviderCompleteResult {
-                text: body.input.len().to_string(),
-                timing: Default::default(),
-                usage: Default::default(),
-                request_ref: None,
-            }))
-        });
-    tokio::time::timeout(PATIENCE, machine.link.connected())
-        .await
-        .unwrap();
-    let size = Limits::default().message_bytes() + 1;
-    let Frame::Cmd(cmd) = example(CommandKind::ProviderComplete, size) else {
-        panic!("a request")
-    };
-    let Command::ProviderComplete(mut body) = cmd.command().unwrap() else {
-        panic!("a completion")
-    };
-    ready_completion(&world, machine.id, &mut body).await;
-    let id = new_id();
-    world
-        .api
-        .link
-        .dispatcher()
-        .issue_as(id, machine.id, &SerialKey::None, later(300), &body)
-        .await
-        .unwrap();
-    let CommandOutcome::Succeeded(body) = outcome(&world, id).await else {
-        panic!("the paged request did not succeed")
-    };
-    assert_eq!(body["text"], size.to_string());
-    assert_eq!(machine.handler.runs_of(id), 1);
-    world.stop().await;
-}
-
-#[tokio::test]
-async fn a_process_list_past_one_message_arrives_whole_and_survives_an_api_restart() {
-    let mut world = World::start_with_config(axum::Router::new(), |_| {}).await;
-    let enrolled = world.enroll("fixture-machine").await;
-    let machine = world.start_machine(&enrolled, enrolled.endpoints(Trust::Pinned));
-    machine.handler.on(CommandKind::ProcList, |_| {
-        let Frame::CmdRes(result) =
-            example(CommandKind::ProcList, Limits::default().message_bytes() + 1)
-        else {
-            panic!("a reply")
-        };
-        Ok(CommandResult::decode(CommandKind::ProcList, result.outcome.unwrap()).unwrap())
-    });
-    tokio::time::timeout(PATIENCE, machine.link.connected())
-        .await
-        .unwrap();
-    let id = new_id();
-    world
-        .api
-        .link
-        .dispatcher()
-        .issue_as(
-            id,
-            machine.id,
-            &SerialKey::None,
-            later(300),
-            &ProcList {
-                environment_id: new_id(),
-            },
-        )
-        .await
-        .unwrap();
-    let CommandOutcome::Succeeded(body) = outcome(&world, id).await else {
-        panic!("the paged answer did not succeed")
-    };
-    assert!(serde_json::to_vec(&body).unwrap().len() > Limits::default().message_bytes());
-    let first = serde_json::to_vec(&body).unwrap();
-    world.restart_api().await;
-    let CommandOutcome::Succeeded(body) = outcome(&world, id).await else {
-        panic!("the completed paged result was not durable")
-    };
-    assert_eq!(serde_json::to_vec(&body).unwrap(), first);
-    assert_eq!(machine.handler.runs_of(id), 1);
-    world.stop().await;
-}
-
-#[tokio::test]
-async fn a_model_text_reply_past_one_message_arrives_whole_and_is_durable_after_api_restart() {
-    let mut world = World::start_with_config(axum::Router::new(), |config| {
-        config.link.max_message_bytes = 512 * 1024
-    })
-    .await;
-    let enrolled = world.enroll("fixture-model-runtime").await;
-    let machine = world.start_machine_as(
-        &enrolled,
-        enrolled.endpoints(Trust::Pinned),
-        vec![Role::Provider],
-    );
-    let size = Limits::default().message_bytes() + 1;
-    machine.handler.on(CommandKind::ProviderComplete, move |_| {
-        Ok(CommandResult::ProviderComplete(ProviderCompleteResult {
-            text: "r".repeat(size),
-            timing: Default::default(),
-            usage: Default::default(),
-            request_ref: None,
-        }))
-    });
-    tokio::time::timeout(PATIENCE, machine.link.connected())
-        .await
-        .unwrap();
-    let Frame::Cmd(cmd) = example(CommandKind::ProviderComplete, 1) else {
-        panic!("completion request")
-    };
-    let Command::ProviderComplete(mut body) = cmd.command().unwrap() else {
-        panic!("completion")
-    };
-    body.max_output_tokens = i64::try_from(size).unwrap();
-    ready_completion(&world, machine.id, &mut body).await;
-    let id = new_id();
-    world
-        .api
-        .link
-        .dispatcher()
-        .issue_as(id, machine.id, &SerialKey::None, later(300), &body)
-        .await
-        .unwrap();
-    let CommandOutcome::Succeeded(reply) = outcome(&world, id).await else {
-        panic!("the model reply was not carried")
-    };
-    assert_eq!(reply["text"].as_str().unwrap().len(), size);
-    world.restart_api().await;
-    let CommandOutcome::Succeeded(reply) = outcome(&world, id).await else {
-        panic!("the model reply was not durable")
-    };
-    assert_eq!(reply["text"].as_str().unwrap().len(), size);
-    assert_eq!(machine.handler.runs_of(id), 1);
     world.stop().await;
 }

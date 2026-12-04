@@ -4,7 +4,7 @@ use super::*;
 use chrono::Duration;
 use orch_access_contract::key_scope::KeyScope;
 use orch_api_contract::threads::{UploadBlobGet, UploadBlobGetQuery};
-use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
 use orch_db::queries::identity;
 use orch_types::Json;
 use std::sync::{
@@ -24,12 +24,11 @@ fn rule(operation: &str, kind: &str, id: Id, resource: &str, action: &str) -> Js
 async fn key(room: &Room, actor: &Who, rules: Vec<Json>) -> String {
     let scope: KeyScope = serde_json::from_value(json!({"rules":rules})).unwrap();
     assert!(scope.validate().is_empty());
-    let issued_key_id = new_id();
-    let secret = new_api_token(issued_key_id);
+    let secret = new_token(API_TOKEN_PREFIX);
     identity::create_api_token_scoped(
         &mut *room.world.conn().await,
         &identity::NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: actor.id(),
             name: "Native chat file fixture",
             token_hash: &token_hash(&secret),
@@ -117,12 +116,11 @@ async fn chat_blob_read_binds_its_actual_chat_and_preserves_native_bytes_ranges_
         .await;
     assert_eq!(ranged.status, StatusCode::PARTIAL_CONTENT);
     assert_eq!(ranged.raw.as_ref(), &bytes[10..20]);
-    let issued_key_id = new_id();
-    let legacy = new_api_token(issued_key_id);
+    let legacy = new_token(API_TOKEN_PREFIX);
     identity::create_api_token(
         &mut *room.world.conn().await,
         &identity::NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: room.cai.id(),
             name: "Legacy native chat file",
             token_hash: &token_hash(&legacy),
@@ -280,19 +278,13 @@ struct OpenGate {
 }
 #[async_trait::async_trait]
 impl BlobStore for OpenGate {
-    fn lifetimes(&self) -> &orch_blob_contract::lifetime::Lifetimes {
-        self.inner.lifetimes()
-    }
-
-    async fn put_held(
+    async fn put(
         &self,
         hash: &Hash,
         size: Option<i64>,
         body: ByteStream,
-        publication: &orch_blob_contract::lifetime::Publication,
     ) -> Result<Stored, BlobError> {
-        publication.check(self.lifetimes(), hash)?;
-        self.inner.put_held(hash, size, body, publication).await
+        self.inner.put(hash, size, body).await
     }
     async fn get(&self, hash: &Hash, range: Option<ByteRange>) -> Result<BlobRead, BlobError> {
         let opened = self.inner.get(hash, range).await?;
@@ -313,13 +305,8 @@ impl BlobStore for OpenGate {
     async fn size(&self, hash: &Hash) -> Result<Option<i64>, BlobError> {
         self.inner.size(hash).await
     }
-    async fn delete_held(
-        &self,
-        hash: &Hash,
-        retirement: &orch_blob_contract::lifetime::Retirement,
-    ) -> Result<bool, BlobError> {
-        retirement.check(self.lifetimes(), hash)?;
-        self.inner.delete_held(hash, retirement).await
+    async fn delete(&self, hash: &Hash) -> Result<bool, BlobError> {
+        self.inner.delete(hash).await
     }
 }
 
@@ -345,7 +332,6 @@ fn gate_open(room: &mut Room, hash: Hash) -> Arc<OpenGate> {
         build: old.build,
         blobs: orch_api_core::blobs::Blobs::new(gate.clone(), gate.directory.path()),
         cache: orch_api_core::cache::Cache::new(&old.config),
-        metrics_listener_failed: old.metrics_listener_failed.clone(),
         host_ports: old.host_ports.clone(),
         builtin_sources: old.builtin_sources.clone(),
     });
@@ -467,9 +453,6 @@ async fn read_upload(room: &Room, token: &str, hash: Hash, name: &str) -> RawRep
         .call(UploadBlobGet, &[&hash])
         .token(token)
         .query(&UploadBlobGetQuery {
-            cursor: None,
-            q: None,
-            limit: None,
             name: name.to_owned(),
             archive: None,
             inside: None,
@@ -546,9 +529,6 @@ async fn upload_blob_read_binds_actual_account_custody_and_preserves_native_rang
         .call(UploadBlobGet, &[&stored.blob])
         .token(&token)
         .query(&UploadBlobGetQuery {
-            cursor: None,
-            q: None,
-            limit: None,
             name: stored.name.clone(),
             archive: None,
             inside: None,
@@ -615,12 +595,11 @@ async fn upload_blob_saved_source_needs_its_own_operation_read_and_current_nativ
             .status
             .is_success()
     );
-    let issued_key_id = new_id();
-    let legacy = new_api_token(issued_key_id);
+    let legacy = new_token(API_TOKEN_PREFIX);
     identity::create_api_token(
         &mut *room.world.conn().await,
         &identity::NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: room.cai.id(),
             name: "Legacy native upload reader",
             token_hash: &token_hash(&legacy),
@@ -772,9 +751,6 @@ async fn upload_blob_preview_and_archive_forms_keep_the_same_native_source_read(
         .await
         .ok();
     let preview = UploadBlobGetQuery {
-        cursor: None,
-        q: None,
-        limit: None,
         name: stored.name.clone(),
         archive: None,
         inside: None,
@@ -818,9 +794,6 @@ async fn upload_blob_preview_and_archive_forms_keep_the_same_native_source_read(
         .ok();
     for entry in [None, Some("doc.txt".to_owned())] {
         let archive = UploadBlobGetQuery {
-            cursor: None,
-            q: None,
-            limit: None,
             name: stored.name.clone(),
             archive: Some(true),
             inside: None,

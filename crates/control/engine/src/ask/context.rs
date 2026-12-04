@@ -15,7 +15,6 @@ pub struct Budget {
     /// The most tokens an answer may take, and so the room the request is fitted to leave.
     pub output: i64,
     family: Family,
-    program: Option<super::dialogue::Format>,
 }
 
 impl Budget {
@@ -46,14 +45,7 @@ impl Budget {
             window,
             output,
             family: crate::token_density::of(model),
-            program: None,
         }
-    }
-
-    /// Fit the structured program request with the same compaction and output allowance as API work.
-    pub fn program(mut self, format: Option<super::dialogue::Format>) -> Self {
-        self.program = format;
-        self
     }
 
     /// The tokens a request may take: the window less the answer's most. None where nothing bounds it.
@@ -67,7 +59,7 @@ impl Budget {
         let Some(room) = self.room() else {
             return Ok(None);
         };
-        Ok(Some(room - self.estimate(input)?))
+        Ok(Some(room - input_estimate(input, self.family)?))
     }
 
     /// Whether the request, a summary call included, takes no more than the room.
@@ -77,23 +69,7 @@ impl Budget {
 
     /// Framing/instructions for a bounded summary call, using this same model's density.
     pub fn estimate(self, input: &GenerationInput) -> Result<i64, EngineError> {
-        if let Some(format) = self.program {
-            let text = super::dialogue::prompt(input, format)?;
-            let mut tokens = context_fill::estimate_text(&text, self.family, TextKind::Structured)
-                .saturating_add(images(&input.messages, self.family));
-            if format.enforced {
-                let schema =
-                    serde_json::to_string(&super::dialogue::response_schema(&input.tools))?;
-                tokens = tokens.saturating_add(context_fill::estimate_text(
-                    &schema,
-                    self.family,
-                    TextKind::Structured,
-                ));
-            }
-            Ok(tokens)
-        } else {
-            input_estimate(input, self.family)
-        }
+        input_estimate(input, self.family)
     }
 
     /// One whole native message or prefix, including referenced image costs.

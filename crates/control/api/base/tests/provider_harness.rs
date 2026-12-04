@@ -353,10 +353,7 @@ fn the_machine_says(s: &Scene, status: &'static str, plan: &'static str) {
         });
 }
 
-async fn refresh(
-    s: &Scene,
-    by: &Who,
-) -> orch_api_core::testing::Reply<orch_api_contract::resources::ProviderRefreshReply> {
+async fn refresh(s: &Scene, by: &Who) -> orch_api_core::testing::Reply<Provider> {
     s.rig
         .world
         .app
@@ -800,178 +797,13 @@ fn the_harness_holds(s: &Scene, native: &'static [&'static str]) {
 }
 
 async fn sessions(s: &Scene, by: &Who) -> orch_api_core::testing::Reply<Vec<NativeSession>> {
-    let reply = s
-        .rig
+    s.rig
         .world
         .app
         .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
         .token(&by.token)
         .send()
-        .await;
-    orch_api_core::testing::Reply {
-        status: reply.status,
-        headers: reply.headers,
-        raw: reply.raw,
-        body: reply.body.map(|page| page.items),
-    }
-}
-
-#[tokio::test]
-async fn a_thousand_native_sessions_are_searched_and_paged_from_one_captured_discovery() {
-    use orch_api_contract::resources::NativeSessionListQuery;
-    let s = Scene::new().await;
-    declare_session_reader(&s).await;
-    s.rig.machine.handler.on(CommandKind::AgentDiscoverSessions, |_| Ok(CommandResult::AgentDiscoverSessions(AgentDiscoverSessionsResult {
-        sessions: serde_json::from_value(json!((0..1_001).map(|id| json!({"native_session_ref":format!("native-{id:04}"),"title":format!("Session {id:04}"),"cwd":"/work","updated_at":"2026-10-12T08:00:00.000Z"})).collect::<Vec<_>>())).unwrap(),
-    })));
-    let first = s
-        .rig
-        .world
-        .app
-        .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
-        .token(&s.ada.token)
-        .query(&NativeSessionListQuery {
-            limit: Some(37),
-            ..Default::default()
-        })
-        .send()
         .await
-        .ok();
-    assert_eq!(first.items.len(), 37);
-    let found = s
-        .rig
-        .world
-        .app
-        .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
-        .token(&s.ada.token)
-        .query(&NativeSessionListQuery {
-            source: Some(first.source),
-            q: Some("Session 1000".into()),
-            ..Default::default()
-        })
-        .send()
-        .await
-        .ok();
-    assert_eq!(found.items.len(), 1);
-    assert_eq!(found.items[0].title.as_deref(), Some("Session 1000"));
-    let foreign = s
-        .rig
-        .world
-        .app
-        .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
-        .token(&s.eve.token)
-        .query(&NativeSessionListQuery {
-            source: Some(first.source),
-            ..Default::default()
-        })
-        .send()
-        .await
-        .problem();
-    assert_eq!(foreign.code, ErrorCode::RequestInvalid);
-    let mut seen: std::collections::HashSet<_> = first
-        .items
-        .into_iter()
-        .map(|row| row.native_session_ref)
-        .collect();
-    let mut cursor = first.next_cursor;
-    while cursor.is_some() {
-        let page = s
-            .rig
-            .world
-            .app
-            .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
-            .token(&s.ada.token)
-            .query(&NativeSessionListQuery {
-                source: Some(first.source),
-                cursor,
-                limit: Some(137),
-                ..Default::default()
-            })
-            .send()
-            .await
-            .ok();
-        for row in page.items {
-            assert!(seen.insert(row.native_session_ref));
-        }
-        cursor = page.next_cursor;
-    }
-    assert_eq!(seen.len(), 1_001);
-    assert_eq!(s.rig.commands.issued_of("agent.discover_sessions"), 1);
-}
-
-#[tokio::test]
-async fn a_subscription_offers_its_models_after_its_signed_in_harness_can_start_again() {
-    use orch_api_contract::resources::{
-        ProviderModelSuggestionAccept, ProviderModelSuggestionAcceptBody,
-        ProviderModelSuggestionList,
-    };
-    use orch_link_contract::commands::{CommandError, ErrorCode as LinkError};
-
-    let s = Scene::without_supervisor().await;
-    let provider = s.on.provider;
-    sqlx::query("DELETE FROM provider_models WHERE provider_id=$1")
-        .bind(provider)
-        .execute(s.rig.db.pool())
-        .await
-        .unwrap();
-    sqlx::query("UPDATE providers SET status='needs_setup', key_machine_id=machine_id WHERE id=$1")
-        .bind(provider)
-        .execute(s.rig.db.pool())
-        .await
-        .unwrap();
-    forget_what_the_harness_is(&s).await;
-    s.rig.seen.refuse(
-        CommandKind::AgentStart,
-        CommandError::new(LinkError::Unsupported, "the harness could not start"),
-    );
-    the_machine_lists_a_model(&s, MODEL);
-    let refused = s
-        .rig
-        .world
-        .app
-        .call(ProviderModelSuggestionList, &[&provider])
-        .token(&s.ada.token)
-        .send()
-        .await;
-    assert_eq!(refused.problem().code, ErrorCode::ProviderUnavailable);
-    assert_eq!(started(&s), 1);
-    assert_eq!(model_lists_the_unit_was_asked_for(&s), 0);
-
-    let listed = s
-        .rig
-        .world
-        .app
-        .call(ProviderModelSuggestionList, &[&provider])
-        .token(&s.ada.token)
-        .send()
-        .await
-        .ok()
-        .items;
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].model_name, MODEL);
-    assert!(the_provider(&s).await.models.is_empty());
-
-    let accepted = s
-        .rig
-        .world
-        .app
-        .call(ProviderModelSuggestionAccept, &[&provider])
-        .token(&s.ada.token)
-        .body(&ProviderModelSuggestionAcceptBody {
-            model_names: vec![MODEL.into()],
-        })
-        .send()
-        .await
-        .ok()
-        .into_full()
-        .unwrap();
-    assert_eq!(accepted.provider.base.status, ProviderStatus::Ready);
-    assert!(accepted.added[0].enabled);
-    assert_eq!(
-        started(&s),
-        2,
-        "accepting the model reuses the running harness"
-    );
 }
 
 #[tokio::test]
@@ -1069,7 +901,6 @@ async fn declare_session_reader(s: &Scene) {
         .unwrap();
     s.rig.machine.handler.on(CommandKind::AgentStart, move |_| {
         Ok(CommandResult::AgentStart(AgentStartResult {
-            home: None,
             reused: false,
             harness_version: "1.0.0".into(),
             descriptor: serde_json::from_value(descriptor.clone()).unwrap(),
@@ -1196,7 +1027,6 @@ async fn the_conversations_a_harness_holds_are_listed_with_the_thread_that_adopt
     declares["capabilities"]["discover_sessions"] = json!(true);
     s.rig.machine.handler.on(CommandKind::AgentStart, move |_| {
         Ok(CommandResult::AgentStart(AgentStartResult {
-            home: None,
             reused: false,
             harness_version: "1.0.0".to_owned(),
             descriptor: serde_json::from_value(declares.clone()).unwrap(),
@@ -1281,7 +1111,7 @@ async fn inline_key_creation_commits_before_its_first_vendor_read_and_returns_cu
     });
     let secret = "inline-key-fixture-not-in-the-response";
     let body = json!({"kind":"api","name":"Read after accepting inline key","home_id":s.tree.org.base.id,
-        "runtime_location":{"kind":"machine","machine_id":s.rig.machine_id},"api_key":secret,
+        "runtime_machine_id":s.rig.machine_id,"api_key":secret,
         "upstreams":[{"protocol":"openai-responses","base_url":"https://model.example.test/v1","options":{}}]});
     let reply = s
         .rig
@@ -1432,41 +1262,14 @@ fn the_machine_lists_a_model(s: &Scene, name: &'static str) {
 }
 
 #[tokio::test]
-async fn a_refresh_waiting_for_observation_admission_answers_stored_and_finishes_after_release() {
-    let s = Scene::without_supervisor().await;
-    let mut trace = support::failure_trace::FailureTrace::new(
-        "provider refresh across held observation admission",
-        rig::PATIENCE,
-    );
-    // Learn the real harness before queuing observation work, so its initial
-    // attachment cannot compete with this read or the independent model read.
-    forget_what_the_harness_is(&s).await;
-    let _warm = s.thread().await;
-    let scene = &s;
-    rig::eventually("fixture observations have completed", || async move {
-        !the_facts_lease_stands(scene).await && !the_models_lease_stands(scene).await
-    })
-    .await;
-    s.rig.world.advance(chrono::Duration::seconds(1));
-    sqlx::query("UPDATE providers SET facts_requested_at=NULL WHERE id=$1")
-        .bind(s.on.provider)
-        .execute(s.rig.db.pool())
-        .await
-        .unwrap();
+async fn a_refresh_the_unit_is_slow_to_answer_gives_the_provider_as_stored_and_the_read_ends_by_itself()
+ {
+    let s = Scene::new().await;
     the_machine_says(&s, "ready", "slow-plan");
     the_machine_lists_a_model(&s, "late-model");
-    let previously_asked = looks_the_unit_was_asked_for(&s);
-    // The worker owns its observation lease before this UPDATE claim, and
-    // native-command deadlines begin afterward. Ordinary stored reads remain
-    // available while admission waits on this exact provider row.
-    let mut admission = s.rig.db.begin().await.unwrap();
-    let held: Id = sqlx::query_scalar("SELECT id FROM providers WHERE id=$1 FOR NO KEY UPDATE")
-        .bind(s.on.provider)
-        .fetch_one(&mut *admission)
-        .await
-        .unwrap();
-    assert_eq!(held, s.on.provider);
-    trace.mark("observation admission is held before native dispatch");
+    // The unit does not answer until the case lets it, longer than a request waits for it.
+    s.rig.machine.handler.hold(CommandKind::ProviderRefresh);
+    // A third of the engine's wait for a start (twenty seconds of sixty in a deployment; here of six): what a request may wait.
     let wait = rig::engine_config().start_timeout / 3;
     let began = Instant::now();
     let stored = refresh(&s, &s.ada).await.ok();
@@ -1475,69 +1278,53 @@ async fn a_refresh_waiting_for_observation_admission_answers_stored_and_finishes
         took >= wait,
         "the request waits for the read as long as it may: {took:?}"
     );
+    assert!(
+        took < wait * 3,
+        "and answers instead of waiting on: {took:?}"
+    );
     assert_ne!(
         stored.facts.plan.as_deref(),
         Some("slow-plan"),
-        "the response contains the stored facts while the observation waits"
+        "what it answers is what was stored: the unit has not said it yet"
     );
     assert!(
         the_facts_lease_stands(&s).await,
-        "the engine owns the queued read"
+        "the read is still being made"
     );
-    trace.mark("the first request answered with stored facts");
-    let again = tokio::time::timeout(rig::PATIENCE, refresh(&s, &s.ada))
-        .await
-        .expect("a coalesced refresh answers while admission is held")
-        .ok();
+    // A second refresh meanwhile answers at once with what is stored and does not ask the unit again.
+    let asked = Instant::now();
+    let again = refresh(&s, &s.ada).await.ok();
     assert!(
-        the_facts_lease_stands(&s).await,
-        "the first read is still held"
+        asked.elapsed() < wait,
+        "it answers at once: {:?}",
+        asked.elapsed()
     );
     assert_eq!(
         again.facts_at, stored.facts_at,
-        "both requests see the same stored observation"
+        "no read was made for it: the facts are of the same time"
     );
-    assert_eq!(
-        looks_the_unit_was_asked_for(&s),
-        previously_asked,
-        "neither request dispatches a second facts read past the held admission"
-    );
-    trace.mark("the coalesced request answered without another facts read");
-    admission.rollback().await.unwrap();
-    trace.mark("observation admission released");
-    let diagnostic = trace.recorder();
+    assert_eq!(looks_the_unit_was_asked_for(&s), 1);
+    // The unit answers: the read ends by itself, stores its facts and its models, and frees its lease.
+    s.rig.machine.handler.release();
+    let scene = &s;
     rig::eventually(
-        "the admitted read stores its facts and models and frees both leases",
-        || {
-            let diagnostic = diagnostic.clone();
-            async move {
-                let now = the_provider(scene).await;
-                let facts_held = the_facts_lease_stands(scene).await;
-                let models_held = the_models_lease_stands(scene).await;
-                let listed = the_listed_models(scene).await;
-                let models: Vec<_> = listed
+        "the held read ends and stores what it read",
+        || async move {
+            let now = the_provider(scene).await;
+            now.facts.plan.as_deref() == Some("slow-plan")
+                && the_listed_models(scene)
+                    .await
                     .iter()
-                    .map(|model| model.model_name.as_str())
-                    .collect();
-                diagnostic.mark(format!(
-                    "plan={:?} models={models:?} facts_held={facts_held} models_held={models_held}",
-                    now.facts.plan
-                ));
-                now.facts.plan.as_deref() == Some("slow-plan")
-                    && models.contains(&"late-model")
-                    && !facts_held
-                    && !models_held
-            }
+                    .any(|model| model.model_name == "late-model")
+                && !the_facts_lease_stands(scene).await
         },
     )
     .await;
-    assert_eq!(looks_the_unit_was_asked_for(&s), previously_asked + 1);
     assert_ne!(
         the_provider(&s).await.facts_at,
         stored.facts_at,
-        "the page can distinguish the completed observation"
+        "and the page can tell it from the stored answer"
     );
-    trace.finish();
 }
 
 #[tokio::test]
@@ -1546,23 +1333,17 @@ async fn a_refresh_whose_connection_is_dropped_mid_read_ends_in_the_same_state()
     the_machine_says(&s, "ready", "dropped-plan");
     the_machine_lists_a_model(&s, "dropped-model");
     s.rig.machine.handler.hold(CommandKind::ProviderRefresh);
-    // Drop the HTTP future only after the machine has actually received its
-    // held command. A fixed delay could cancel before admission on a busy runner.
-    let mut request = Box::pin(refresh(&s, &s.ada));
+    // The page gives up before the read has: its connection goes, and the request with it.
+    let gone = tokio::time::timeout(Duration::from_millis(500), refresh(&s, &s.ada)).await;
+    assert!(
+        gone.is_err(),
+        "the request was still waiting when it was dropped"
+    );
     let scene = &s;
-    let started = rig::eventually("the unit was asked once", || async move {
+    rig::eventually("the unit was asked once", || async move {
         looks_the_unit_was_asked_for(scene) == 1
-    });
-    tokio::pin!(started);
-    tokio::select! {
-        () = &mut started => {}
-        _reply = &mut request => {
-            // The request's own bounded wait may end before a busy runner
-            // dispatches the command; the engine still owns that same read.
-            started.await;
-        }
-    }
-    drop(request);
+    })
+    .await;
     s.rig.machine.handler.release();
     rig::eventually(
         "the read ends and stores what it read, with its lease freed",
@@ -1589,16 +1370,15 @@ async fn a_refresh_answers_when_the_facts_are_read_though_the_unit_never_answers
         .handler
         .hold(CommandKind::ProviderDiscoverModels);
     let before = the_provider(&s).await;
-    tokio::time::timeout(rig::PATIENCE, refresh(&s, &s.ada))
-        .await
-        .expect("refresh answers while the model list is held")
-        .ok();
-    // The request may return its stored snapshot if even the facts read met its
-    // deployment deadline. Observe the committed facts independently of CPU speed.
-    let answered = the_provider_when(&s, "facts are stored while models are held", |provider| {
-        provider.facts.plan.as_deref() == Some("quick-plan")
-    })
-    .await;
+    // What a request may wait: a third of the engine's wait for a start.
+    let wait = rig::engine_config().start_timeout / 3;
+    let began = Instant::now();
+    let answered = refresh(&s, &s.ada).await.ok();
+    let took = began.elapsed();
+    assert!(
+        took < wait,
+        "the request answers when the facts are read, not when the model list is: {took:?} of {wait:?}"
+    );
     assert_eq!(
         answered.facts.plan.as_deref(),
         Some("quick-plan"),
@@ -1634,113 +1414,4 @@ async fn a_refresh_answers_when_the_facts_are_read_though_the_unit_never_answers
         "a model read that gave up does not take back the facts"
     );
     s.rig.machine.handler.release();
-}
-
-#[tokio::test]
-async fn a_native_copy_names_its_reported_expiry_without_promising_a_fixed_duration() {
-    let s = Scene::new().await;
-    let mut descriptor = declared(&s).await;
-    descriptor["credentials"] = json!({"issues":[{"form":"native_account_access","custody":"shared","lifetime_secs":null,"expires":true}],"accepts":["native_account_access"]});
-    let mut conn = s.rig.world.conn().await;
-    sqlx::query("UPDATE agents SET descriptor=$2 WHERE id=$1")
-        .bind(s.on.agent)
-        .bind(descriptor)
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-    sqlx::query(
-        "UPDATE providers SET kind='subscription',agent_id=$2,harness_kind='fake' WHERE id=$1",
-    )
-    .bind(s.on.provider)
-    .bind(s.on.agent)
-    .execute(&mut *conn)
-    .await
-    .unwrap();
-    drop(conn);
-    let provider = s
-        .rig
-        .world
-        .app
-        .call(ProviderGet, &[&s.on.provider])
-        .token(&s.ada.token)
-        .send()
-        .await
-        .ok();
-    let form = provider
-        .arrangements
-        .into_iter()
-        .find(|row| row.kind == orch_api_contract::binding::ArrangementType::CredentialShared)
-        .unwrap()
-        .form
-        .unwrap();
-    assert!(form.expires);
-    assert_eq!(form.lifetime_secs, None);
-    assert_eq!(form.name, "native_account_access");
-}
-
-#[tokio::test]
-async fn a_missing_program_is_not_probed_and_an_installed_program_can_report_after_new_facts() {
-    let s = Scene::without_supervisor().await;
-    // Discovery pairs a subscription with its actual profile; a different
-    // profile has no provider here and would never exercise the discovery path.
-    let fresh = s.on.agent;
-    forget_what_the_harness_is(&s).await;
-    sqlx::query("UPDATE agents SET machine_id=$2 WHERE id=$1")
-        .bind(fresh)
-        .bind(s.rig.machine_id)
-        .execute(s.rig.db.pool())
-        .await
-        .unwrap();
-    sqlx::query(
-        "UPDATE machines SET facts=facts || jsonb_build_object(
-        'adapters',jsonb_build_array(jsonb_build_object('kind','fake','needs_binary',true)),
-        'harnesses','[]'::jsonb) WHERE id=$1",
-    )
-    .bind(s.rig.machine_id)
-    .execute(s.rig.db.pool())
-    .await
-    .unwrap();
-    sqlx::query("DELETE FROM harnesses WHERE agent_id=$1")
-        .bind(fresh)
-        .execute(s.rig.db.pool())
-        .await
-        .unwrap();
-    let before = started(&s);
-    s.rig
-        .engine
-        .discover_descriptors(s.rig.machine_id)
-        .await
-        .unwrap();
-    assert_eq!(
-        started(&s),
-        before,
-        "an absent program is an ordinary discovery result"
-    );
-    let tried: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM harnesses WHERE agent_id=$1)")
-            .bind(fresh)
-            .fetch_one(s.rig.db.pool())
-            .await
-            .unwrap();
-    assert!(!tried, "absence is not kept as a failed descriptor probe");
-    sqlx::query("UPDATE machines SET facts=jsonb_set(facts,'{harnesses}',$2) WHERE id=$1")
-        .bind(s.rig.machine_id)
-        .bind(json!([{"kind":"fake","path":"/bin/fake","version":"1.0.0","daemon":false}]))
-        .execute(s.rig.db.pool())
-        .await
-        .unwrap();
-    s.rig
-        .engine
-        .discover_descriptors(s.rig.machine_id)
-        .await
-        .unwrap();
-    let descriptor: Value = sqlx::query_scalar("SELECT descriptor FROM agents WHERE id=$1")
-        .bind(fresh)
-        .fetch_one(s.rig.db.pool())
-        .await
-        .unwrap();
-    assert_eq!(
-        descriptor["kind"], "fake",
-        "new facts permit normal discovery without a retry workaround"
-    );
 }

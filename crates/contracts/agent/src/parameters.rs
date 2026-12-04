@@ -23,25 +23,10 @@ use orch_types::Json;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use orch_api_contract::settings::{
-    ParameterRequirement, WithheldChoice, WithheldParameter, WithheldReason,
-};
+use orch_api_contract::settings::{WithheldChoice, WithheldParameter, WithheldReason};
 
 use crate::credentials::CredentialPath;
 use crate::descriptor::{Placement, ProviderKind};
-
-/// Each program supplies its own feature starts; an explicit place choice wins, including false.
-#[must_use]
-pub fn feature_values(
-    defaults: &BTreeMap<String, bool>,
-    settings: &BTreeMap<String, bool>,
-) -> BTreeMap<String, bool> {
-    defaults
-        .iter()
-        .chain(settings)
-        .map(|(key, value)| (key.clone(), *value))
-        .collect()
-}
 
 /// Where on a screen a parameter is put.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -271,8 +256,7 @@ pub enum Condition {
 
 /// Model entries and rates are the API's types, including their eligibility helpers.
 pub use orch_api_contract::resources::{
-    ModelOffered as Offered, ModelParameters, ModelPurpose, ModelReport, Rate,
-    RateAbove as RateStep, ServiceTier,
+    ModelOffered as Offered, ModelParameters, ModelReport, Rate, RateAbove as RateStep, ServiceTier,
 };
 
 /// What is known when it is asked whether a parameter exists for a thread.
@@ -291,117 +275,6 @@ pub struct Eligibility {
 }
 
 impl Condition {
-    /// Safe declaration facts, apart from the private values used to evaluate them.
-    fn requirement(&self, ctx: &Eligibility) -> ParameterRequirement {
-        use orch_api_contract::settings::{
-            ParameterModelFeature as Feature, ParameterModelList as List, ParameterPlacement,
-        };
-        match self {
-            Self::All(parts) => ParameterRequirement::All {
-                requirements: parts.iter().map(|part| part.requirement(ctx)).collect(),
-            },
-            Self::Any(parts) => ParameterRequirement::Any {
-                alternatives: parts.iter().map(|part| part.requirement(ctx)).collect(),
-            },
-            Self::Not(part) => ParameterRequirement::Not {
-                requirement: Box::new(part.requirement(ctx)),
-            },
-            Self::CredentialPath(path) => ParameterRequirement::CredentialPath {
-                actual: Some(match ctx.credential_path {
-                    CredentialPath::Native => orch_api_contract::binding::CredentialPath::Native,
-                    CredentialPath::Forwarded => {
-                        orch_api_contract::binding::CredentialPath::Forwarded
-                    }
-                    CredentialPath::Shared => orch_api_contract::binding::CredentialPath::Shared,
-                    CredentialPath::Handover => {
-                        orch_api_contract::binding::CredentialPath::Handover
-                    }
-                }),
-                path: match path {
-                    CredentialPath::Native => orch_api_contract::binding::CredentialPath::Native,
-                    CredentialPath::Forwarded => {
-                        orch_api_contract::binding::CredentialPath::Forwarded
-                    }
-                    CredentialPath::Shared => orch_api_contract::binding::CredentialPath::Shared,
-                    CredentialPath::Handover => {
-                        orch_api_contract::binding::CredentialPath::Handover
-                    }
-                },
-            },
-            Self::ProviderKind(kind) => ParameterRequirement::ProviderKind {
-                actual: Some(match ctx.provider_kind {
-                    ProviderKind::Api => orch_api_contract::resources::ProviderKind::Api,
-                    ProviderKind::Subscription => {
-                        orch_api_contract::resources::ProviderKind::Subscription
-                    }
-                }),
-                provider_kind: match kind {
-                    ProviderKind::Api => orch_api_contract::resources::ProviderKind::Api,
-                    ProviderKind::Subscription => {
-                        orch_api_contract::resources::ProviderKind::Subscription
-                    }
-                },
-            },
-            Self::EnvironmentPlacement(placement) => ParameterRequirement::Placement {
-                actual: Some(match ctx.environment_placement {
-                    Placement::Managed => ParameterPlacement::Managed,
-                    Placement::Connected => ParameterPlacement::Connected,
-                }),
-                placement: match placement {
-                    Placement::Managed => ParameterPlacement::Managed,
-                    Placement::Connected => ParameterPlacement::Connected,
-                },
-            },
-            Self::ModelHas(feature) => ParameterRequirement::ModelFeature {
-                feature: match feature {
-                    ModelFeature::WebSearch => Feature::WebSearch,
-                    ModelFeature::Efforts => Feature::Efforts,
-                    ModelFeature::ServiceTiers => Feature::ServiceTiers,
-                    ModelFeature::AccessPrograms => Feature::AccessPrograms,
-                    ModelFeature::InputImages => Feature::InputImages,
-                    ModelFeature::ContextMax => Feature::ContextMax,
-                },
-            },
-            Self::ModelIncludes(includes) => ParameterRequirement::ModelValue {
-                list: match includes.field {
-                    ModelField::Efforts => List::Efforts,
-                    ModelField::ServiceTiers => List::ServiceTiers,
-                    ModelField::AccessPrograms => List::AccessPrograms,
-                },
-                value: includes.value.clone(),
-            },
-            Self::HarnessVersion(range) => ParameterRequirement::ProgramVersion {
-                actual: ctx.harness_version.clone(),
-                range: range.clone(),
-            },
-        }
-    }
-
-    fn missing_requirement(&self, ctx: &Eligibility) -> ParameterRequirement {
-        match self {
-            Self::All(parts) => {
-                let missing: Vec<_> = parts
-                    .iter()
-                    .filter(|part| !part.holds(ctx))
-                    .map(|part| part.missing_requirement(ctx))
-                    .collect();
-                match missing.as_slice() {
-                    [one] => one.clone(),
-                    _ => ParameterRequirement::All {
-                        requirements: missing,
-                    },
-                }
-            }
-            Self::Any(parts) => ParameterRequirement::Any {
-                alternatives: parts
-                    .iter()
-                    .map(|part| part.missing_requirement(ctx))
-                    .collect(),
-            },
-            _ => self.requirement(ctx),
-        }
-    }
-
     /// Whether the condition holds for `ctx`. An empty `all` holds, an empty `any` does not; a range that
     /// is no semver range, or a harness whose version is not known, does not hold.
     #[must_use]
@@ -621,23 +494,6 @@ impl ParameterDef {
         (!self.is_shown(ctx, features)).then_some(WithheldReason::Provider)
     }
 
-    fn withheld_requirement(
-        &self,
-        ctx: &Eligibility,
-        features: &BTreeMap<String, bool>,
-    ) -> Option<ParameterRequirement> {
-        if !self.is_eligible(ctx) {
-            return self
-                .eligible_when
-                .as_ref()
-                .map(|condition| condition.missing_requirement(ctx));
-        }
-        if !self.is_enabled(features) {
-            return Some(ParameterRequirement::Feature);
-        }
-        (!self.is_shown(ctx, features)).then_some(ParameterRequirement::Provider)
-    }
-
     /// What it is in the thread's place that makes its condition fail: the first of the credential path,
     /// the kind of environment and the kind of provider whose other value would have satisfied it; any
     /// other part of the condition is named as such.
@@ -776,55 +632,7 @@ impl ParameterDef {
     /// Resolved metadata used by the same dropdowns and frozen controls as native dispatch.
     #[must_use]
     pub fn projection(&self, model: &ModelParameters) -> Json {
-        self.projected(
-            model,
-            serde_json::to_value(self).unwrap_or(Json::Null),
-            true,
-        )
-    }
-
-    /// Meaning needed by a recorded turn even after this parameter stops being eligible.
-    #[must_use]
-    pub fn recorded_projection(&self) -> Option<Json> {
-        let options = match &self.options {
-            Some(ParameterOptions::FromModel { from_model })
-                if matches!(
-                    from_model,
-                    ModelList::ServiceTiers | ModelList::AccessPrograms
-                ) =>
-            {
-                Some(from_model)
-            }
-            _ => None,
-        };
-        let range = self.range.filter(|range| {
-            matches!(
-                range.max,
-                RangeMax::FromModel {
-                    from_model: ModelLimit::ContextMax
-                }
-            )
-        });
-        if options.is_none() && range.is_none() {
-            return None;
-        }
-        let mut value = serde_json::json!({ "key": self.key });
-        if let Some(from_model) = options {
-            value["options"] = serde_json::json!({ "from_model": from_model });
-        }
-        if let Some(range) = range {
-            value["range"] = serde_json::json!(range);
-        }
-        Some(value)
-    }
-
-    /// A first-paint control resolves the same values and native restrictions without copying its help or form.
-    #[must_use]
-    pub fn compact_projection(&self, model: &ModelParameters) -> Option<Json> {
-        Some(self.projected(model, self.recorded_projection()?, false))
-    }
-
-    fn projected(&self, model: &ModelParameters, mut value: Json, detailed: bool) -> Json {
+        let mut value = serde_json::to_value(self).unwrap_or(Json::Null);
         let capability = self.capability_definition();
         if let Some((id, _)) = capability {
             value["capability"] = Json::String(id.to_owned());
@@ -850,18 +658,7 @@ impl ParameterDef {
             value["resolved_range"] = serde_json::json!({"min":min,"max":max});
         }
         if let Some(rule) = model.option_rule("native", &self.key) {
-            let mut constraint = if detailed {
-                rule.clone()
-            } else {
-                Json::Object(
-                    ["type", "const", "enum", "minimum", "maximum"]
-                        .into_iter()
-                        .filter_map(|key| {
-                            rule.get(key).map(|value| (key.to_owned(), value.clone()))
-                        })
-                        .collect(),
-                )
-            };
+            let mut constraint = rule.clone();
             if let Some(object) = constraint.as_object_mut() {
                 object.entry("type").or_insert_with(|| {
                     Json::String(
@@ -873,11 +670,9 @@ impl ParameterDef {
                         .to_owned(),
                     )
                 });
-                if detailed {
-                    object
-                        .entry("title")
-                        .or_insert_with(|| Json::String(self.title.clone()));
-                }
+                object
+                    .entry("title")
+                    .or_insert_with(|| Json::String(self.title.clone()));
                 object.insert(
                     "x-orch-source".to_owned(),
                     Json::String("provider".to_owned()),
@@ -1170,8 +965,6 @@ pub fn withheld(
                 choice,
                 key: None,
                 reason: WithheldReason::Agent,
-                requirement: Some(ParameterRequirement::Agent),
-                inapplicable_selected_value: None,
             });
             continue;
         };
@@ -1179,20 +972,10 @@ pub fn withheld(
             continue;
         }
         if let Some(reason) = first.withheld_reason(ctx, features) {
-            let alternatives: Vec<_> = declared
-                .iter()
-                .filter_map(|def| def.withheld_requirement(ctx, features))
-                .collect();
             withheld.push(WithheldParameter {
                 choice,
                 key: Some(first.key.clone()),
                 reason,
-                requirement: match alternatives.as_slice() {
-                    [] => None,
-                    [one] => Some(one.clone()),
-                    _ => Some(ParameterRequirement::Any { alternatives }),
-                },
-                inapplicable_selected_value: None,
             });
         }
     }
@@ -1348,23 +1131,6 @@ mod tests {
     }
 
     #[test]
-    fn compact_controls_keep_native_fixed_values_without_carrying_help() {
-        let ctx = context(json!({"service_tiers":[{"id":"fast","label":"Fast lane"}],
-            "request_options":{"native":{"type":"object","properties":{"service_tier":{
-                "const":"fast","description":"Unopened provider form help"}}}}}));
-        let mut tier = service_tier();
-        tier.description = "Unopened adapter help ".repeat(20_000);
-        let full = tier.projection(&ctx.model);
-        let compact = tier.compact_projection(&ctx.model).unwrap();
-        assert_eq!(compact["key"], "service_tier");
-        assert_eq!(compact["provider_constraint"]["const"], "fast");
-        assert_eq!(compact["resolved_options"][0]["label"], "Fast lane");
-        assert!(compact.get("description").is_none() && compact.get("title").is_none());
-        assert!(compact["provider_constraint"].get("description").is_none());
-        assert!(full["description"].as_str().unwrap().len() > 200_000);
-    }
-
-    #[test]
     fn provider_native_constraints_drive_both_resolution_and_projection() {
         let ctx = context(
             json!({"service_tiers":[{"id":"fast","label":"Fast"},{"id":"flex","label":"Flex"}],
@@ -1468,15 +1234,6 @@ mod tests {
         let program = |reason| WithheldParameter {
             choice: WithheldChoice::Access,
             key: Some("cyber_access_program".to_owned()),
-            requirement: Some(match &reason {
-                WithheldReason::Feature { .. } => ParameterRequirement::Feature,
-                WithheldReason::Access => ParameterRequirement::CredentialPath {
-                    path: orch_api_contract::binding::CredentialPath::Native,
-                    actual: Some(orch_api_contract::binding::CredentialPath::Shared),
-                },
-                _ => ParameterRequirement::Provider,
-            }),
-            inapplicable_selected_value: None,
             reason,
         };
         // The switch of the feature is off.
@@ -1499,9 +1256,7 @@ mod tests {
             [WithheldParameter {
                 choice: WithheldChoice::Access,
                 key: None,
-                reason: WithheldReason::Agent,
-                requirement: Some(ParameterRequirement::Agent),
-                inapplicable_selected_value: None,
+                reason: WithheldReason::Agent
             }]
         );
         // A program that is only on offer is not opened, so there is nothing to say of it.
@@ -1514,32 +1269,6 @@ mod tests {
                 .map(|one| one.choice)
                 .collect::<Vec<_>>(),
             [WithheldChoice::Speed, WithheldChoice::Context]
-        );
-    }
-
-    #[test]
-    fn a_withheld_choice_keeps_the_real_alternatives_instead_of_guessing_from_its_reason() {
-        let mut speed = service_tier();
-        speed.eligible_when = Some(Condition::Any(vec![
-            Condition::EnvironmentPlacement(Placement::Connected),
-            Condition::ProviderKind(ProviderKind::Api),
-        ]));
-        let ctx = context(json!({ "service_tiers": [{ "id": "fast", "label": "Fast" }] }));
-        let missing = withheld(std::slice::from_ref(&speed), &ctx, &BTreeMap::new());
-        assert_eq!(
-            serde_json::to_value(&missing).unwrap()[0]["requirement"],
-            json!({"kind":"any","alternatives":[
-                {"kind":"placement","placement":"connected","actual":"managed"},
-                {"kind":"provider_kind","provider_kind":"api","actual":"subscription"}
-            ]})
-        );
-        let mut connected = ctx.clone();
-        connected.environment_placement = Placement::Connected;
-        assert!(withheld(std::slice::from_ref(&speed), &connected, &BTreeMap::new()).is_empty());
-        speed.eligible_when = Some(Condition::CredentialPath(CredentialPath::Shared));
-        assert_eq!(
-            serde_json::to_value(withheld(&[speed], &ctx, &BTreeMap::new())).unwrap()[0]["requirement"],
-            json!({"kind":"credential_path","path":"shared","actual":"native"})
         );
     }
 

@@ -213,8 +213,11 @@ function SecretText({
   disabled,
   error,
   help,
+  saved = false,
 }: {
   help?: ReactNode;
+  /** A text is saved already: it shows as dots that are set, until it is replaced. */
+  saved?: boolean;
   field: FieldDeclaration;
   value: string;
   onChange: (value: string) => void;
@@ -225,7 +228,9 @@ function SecretText({
   const locale = useAppearance((state) => state.locale);
   const file = useRef<HTMLInputElement>(null);
   const id = useId();
+  const [replacing, setReplacing] = useState(false);
   const size = new TextEncoder().encode(value).length;
+  if (saved && value === '' && !replacing) return <SavedSecret label={field.label} optional={!field.required} help={help} error={error} disabled={disabled} onReplace={() => setReplacing(true)} />;
   const tooLarge = field.max_bytes !== null && size > field.max_bytes;
   if (value !== '') {
     return (
@@ -286,24 +291,6 @@ function SecretText({
       </div>
     </div>
   );
-}
-
-/** Text and map secrets share the same saved-value acts as an ordinary secret field. */
-function DeclaredSecret({ field, saved, removed, empty, disabled, help, error, onReset, onAct, children }: {
-  field: FieldDeclaration; saved: boolean; removed: boolean; empty: boolean; disabled: boolean;
-  help?: ReactNode; error: string | undefined; onReset: () => void;
-  onAct: FieldFormProps['onSecretAct']; children: ReactNode;
-}) {
-  const { t } = useTranslation();
-  const [replacing, setReplacing] = useState(false);
-  if (saved && !removed && empty && !replacing) return <SavedSecret label={field.label} optional={!field.required} help={help} error={error} disabled={disabled}
-    onReplace={() => setReplacing(true)} onRemove={onAct === undefined ? undefined : () => { setReplacing(false); onAct(field.name, 'remove'); }} />;
-  return <div className="flex min-w-0 flex-col gap-1">
-    {children}
-    {saved && !removed && <div><Button size="sm" variant="ghost" disabled={disabled} onClick={() => { onReset(); setReplacing(false); }}>{t('settingsEditors.secret.keep')}</Button></div>}
-    {removed && <div className="flex flex-wrap items-center gap-2 text-sm text-text-muted"><span>{t('settingsEditors.secret.removed')}</span>
-      {onAct !== undefined && <Button size="sm" variant="ghost" disabled={disabled} onClick={() => { onReset(); setReplacing(false); onAct(field.name, 'keep'); }}>{t('settingsEditors.secret.keepSaved')}</Button>}</div>}
-  </div>;
 }
 
 export function FieldForm({ fields, values, onChange, errors = {}, disabled = false, className, helpFor, secretsSet = [], secretsRemoved = [], onSecretAct }: FieldFormProps) {
@@ -374,17 +361,16 @@ export function FieldForm({ fields, values, onChange, errors = {}, disabled = fa
             );
           case 'secret_text':
             return (
-              <DeclaredSecret key={field.name} field={field} saved={secretsSet.includes(field.name)} removed={secretsRemoved.includes(field.name)}
-                empty={asText(value) === ''} disabled={disabled} help={aside} error={error} onAct={onSecretAct} onReset={() => onChange(field.name, '')}>
               <SecretText
+                key={field.name}
                 help={aside}
+                saved={secretsSet.includes(field.name) && !secretsRemoved.includes(field.name)}
                 field={field}
                 value={asText(value)}
                 disabled={disabled}
                 error={error}
                 onChange={(next) => onChange(field.name, next)}
               />
-              </DeclaredSecret>
             );
           case 'choice': {
             const choices = field.choices ?? [];
@@ -433,19 +419,15 @@ export function FieldForm({ fields, values, onChange, errors = {}, disabled = fa
                 onValueChange={(value) => onChange(field.name, value)}
               />
             );
-          case 'secret_map':
-            return <DeclaredSecret key={field.name} field={field} saved={secretsSet.includes(field.name)} removed={secretsRemoved.includes(field.name)}
-              empty={Object.keys(asMap(value)).length === 0} disabled={disabled} help={aside} error={error} onAct={onSecretAct} onReset={() => onChange(field.name, {})}>
-              <MapRows field={field} help={aside} value={asMap(value)} secret disabled={disabled} error={error} onChange={(next) => onChange(field.name, next)} />
-            </DeclaredSecret>;
           case 'map':
+          case 'secret_map':
             return (
               <MapRows
                 key={field.name}
                 help={aside}
                 field={field}
                 value={asMap(value)}
-                secret={false}
+                secret={field.type === 'secret_map'}
                 disabled={disabled}
                 error={error}
                 onChange={(next) => onChange(field.name, next)}

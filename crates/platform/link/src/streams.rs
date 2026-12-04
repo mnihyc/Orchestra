@@ -63,26 +63,9 @@ pub enum PublishError {
         /// The most a message may have.
         max: usize,
     },
-    /// The event has no wire representation.
-    #[error("the native event could not be encoded")]
-    Encoding,
     /// The spool failed.
     #[error("{0}")]
     Spool(#[from] SpoolError),
-}
-
-impl PublishError {
-    /// The producer should finish this record with a refusal.
-    #[must_use]
-    pub const fn is_permanent_refusal(&self) -> bool {
-        matches!(
-            self,
-            Self::RoleMissing(..)
-                | Self::WrongStream { .. }
-                | Self::Encoding
-                | Self::Spool(SpoolError::TooLarge { .. })
-        )
-    }
 }
 
 /// How a stream stands, for whoever feeds it.
@@ -101,8 +84,6 @@ pub struct Pressure {
 
 #[derive(Debug)]
 struct StreamState {
-    /// An uncertain torn tail may need a notice even if it had no assigned number yet.
-    damage_notice: Option<Seq>,
     outbox: Outbox,
     /// The number of the next event to put on the wire. Behind the last
     /// number given, it is a resend in progress.
@@ -136,7 +117,6 @@ pub struct StreamSender {
 
 fn entry_of(numbered: &Numbered) -> EvbEntry {
     EvbEntry {
-        native_opening_id: numbered.event.native_opening_id,
         seq: numbered.seq,
         at: numbered.event.at,
         kind: numbered.event.kind.clone(),
@@ -185,6 +165,13 @@ impl StreamSender {
             let state = sender.state_from_spool(&stream, now);
             sender.streams.insert(stream.clone(), state);
         }
+        for stream in &recovery.damaged {
+            if let Some(state) = sender.streams.get_mut(stream) {
+                // What was damaged may have been sent: the system is told that
+                // events may be gone, and resyncs.
+                state.reset_owed = Some((state.outbox.oldest(), ResetReason::SpoolLost));
+            }
+        }
         (sender, recovery)
     }
 
@@ -192,7 +179,6 @@ impl StreamSender {
         let next = self.spool.sent_through(stream) + 1;
         let outbox = Outbox::restored(next, self.spool.oldest(stream));
         StreamState {
-            damage_notice: self.spool.damage_floor(stream),
             next_to_wire: outbox.oldest(),
             unacknowledged_bytes: 0,
             reset_owed: None,
@@ -206,7 +192,6 @@ impl StreamSender {
     fn state(&mut self, stream: &str, now: Instant) -> &mut StreamState {
         if !self.streams.contains_key(stream) {
             let state = StreamState {
-                damage_notice: None,
                 outbox: Outbox::new(),
                 next_to_wire: 1,
                 unacknowledged_bytes: 0,
@@ -239,19 +224,6 @@ impl StreamSender {
         body: Json,
         now: Instant,
     ) -> Result<Vec<Frame>, PublishError> {
-        self.publish_from(None, stream, at, kind, body, now)
-    }
-
-    /// Publishes the producer captured before queueing without changing stream numbering.
-    pub fn publish_from(
-        &mut self,
-        native_opening_id: Option<orch_types::Id>,
-        stream: &Stream,
-        at: Time,
-        kind: &str,
-        body: Json,
-        now: Instant,
-    ) -> Result<Vec<Frame>, PublishError> {
         if let Some(role) = stream.family().source()
             && !self.roles.contains(&role)
         {
@@ -259,7 +231,6 @@ impl StreamSender {
         }
         let name = stream.to_string();
         let event = SpoolEvent {
-            native_opening_id,
             at,
             kind: kind.to_owned(),
             body,
@@ -272,7 +243,6 @@ impl StreamSender {
             body.insert("n".to_owned(), Json::from(Seq::MAX));
         }
         let framed = serde_json::to_string(&EvbEntry {
-            native_opening_id,
             seq: Seq::MAX,
             at,
             kind: event.kind.clone(),
@@ -297,25 +267,31 @@ impl StreamSender {
         Ok(())
     }
 
-    /// Lossy diagnostics that cannot fit still expose their capture-number gap.
-    pub fn discard_diagnostic(
-        &mut self,
-        stream: &Stream,
-        event: &SpoolEvent,
-        now: Instant,
-    ) -> Result<Vec<Frame>, SpoolError> {
-        self.spool.discard_diagnostic(&stream.to_string(), event)?;
-        Ok(self.after_relief(vec![Relief::Diagnostics { events: 1 }], now))
-    }
-
-    /// Diagnostic loss is counted separately and never resets authoritative stream numbering.
-    fn after_relief(&mut self, relief: Vec<Relief>, _now: Instant) -> Vec<Frame> {
-        for Relief::Diagnostics { events } in relief {
-            metrics::counter!("orch_link_diagnostics_dropped_total").increment(events as u64);
-            tracing::warn!(
-                events,
-                "waiting diagnostic frames were discarded; capture numbers retain their gaps"
-            );
+    /// Notes what a full spool gave up, and returns the frames that tell the
+    /// system when it is reachable.
+    fn after_relief(&mut self, relief: Vec<Relief>, now: Instant) -> Vec<Frame> {
+        for step in relief {
+            if let Relief::OldestEvents {
+                stream,
+                numbered_through,
+                reason,
+                ..
+            } = step
+            {
+                let oldest = self.spool.oldest(&stream);
+                let state = self.state(&stream, now);
+                if let Some(through) = numbered_through {
+                    state.outbox.dropped(through, reason);
+                } else {
+                    // Events that never had a number: the stream goes on from the
+                    // number the next will take.
+                    state.outbox = Outbox::restored(state.outbox.next(), state.outbox.next());
+                }
+                state.reset_owed = Some((oldest.max(state.outbox.oldest()), reason));
+                state.reset_sent = false;
+                state.next_to_wire = state.next_to_wire.max(oldest);
+                state.held_at = state.held_at.filter(|held| *held >= oldest);
+            }
         }
         self.owed_resets()
     }
@@ -365,19 +341,10 @@ impl StreamSender {
                 (resume, state.outbox.acknowledged())
             };
             // A lost spool must advance its durable delivery allocator along with the outbox.
-            // A reset's local floor can cross missing positions; only the peer's actual
-            // durable cursor releases retained bytes and damage evidence.
-            let server_ack = cursor.unwrap_or(0).min(acknowledged);
-            self.spool.resume_after(&name, server_ack)?;
-            self.spool.acknowledge(&name, server_ack)?;
+            self.spool.resume_after(&name, acknowledged)?;
+            self.spool.acknowledge(&name, acknowledged)?;
             self.recount_unacknowledged(&name)?;
             let state = self.state(&name, now);
-            if state
-                .damage_notice
-                .is_some_and(|from| cursor.is_some_and(|cursor| cursor >= from))
-            {
-                state.damage_notice = None;
-            }
             state.last_progress = now;
             state.reset_sent = false;
             // The limits of this session may carry what the last one could not.
@@ -397,9 +364,6 @@ impl StreamSender {
                 Resume::Reset { from, reason } => {
                     state.next_to_wire = from;
                     state.reset_owed = Some((from, reason));
-                    if state.damage_notice.is_some_and(|floor| from >= floor) {
-                        state.damage_notice = None;
-                    }
                 }
             }
             if let Some((from, reason)) = state.reset_owed {
@@ -439,9 +403,6 @@ impl StreamSender {
         state.last_progress = now;
         state.next_to_wire = state.next_to_wire.max(through + 1);
         state.held_at = state.held_at.filter(|held| *held > through);
-        if state.damage_notice.is_some_and(|from| through >= from) {
-            state.damage_notice = None;
-        }
         if state.reset_owed.is_some_and(|(owed, _)| through >= owed) {
             state.reset_owed = None;
         }
@@ -472,10 +433,7 @@ impl StreamSender {
                 }));
             }
         }
-        self.spool.acknowledge(
-            &nak.stream,
-            acknowledged.min(nak.expected.saturating_sub(1).max(0)),
-        )?;
+        self.spool.acknowledge(&nak.stream, acknowledged)?;
         self.recount_unacknowledged(&nak.stream)?;
         Ok(frames)
     }
@@ -529,25 +487,14 @@ impl StreamSender {
     /// nothing else waits anywhere, a few diagnostics. Does nothing while no
     /// session is up.
     pub fn pump(&mut self, frame_bytes: usize, now: Instant) -> Result<Vec<Frame>, SpoolError> {
-        let mut frames = Vec::new();
-        self.pump_into(frame_bytes, now, &mut frames)?;
-        Ok(frames)
-    }
-
-    /// Keeps earlier whole batches available if a later stream hits an I/O fault.
-    pub fn pump_into(
-        &mut self,
-        frame_bytes: usize,
-        now: Instant,
-        frames: &mut Vec<Frame>,
-    ) -> Result<(), SpoolError> {
         if !self.connected {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let frame_bytes = frame_bytes.min(self.limits.frame_bytes());
+        let mut frames = Vec::new();
         let names: Vec<String> = self.streams.keys().cloned().collect();
         for name in &names {
-            self.pump_stream(name, frame_bytes, now, frames)?;
+            self.pump_stream(name, frame_bytes, now, &mut frames)?;
         }
         if frames.is_empty() && !self.anything_waits() {
             let mut promoted = false;
@@ -560,11 +507,11 @@ impl StreamSender {
             }
             if promoted {
                 for name in &names {
-                    self.pump_stream(name, frame_bytes, now, frames)?;
+                    self.pump_stream(name, frame_bytes, now, &mut frames)?;
                 }
             }
         }
-        Ok(())
+        Ok(frames)
     }
 
     fn anything_waits(&self) -> bool {
@@ -586,39 +533,6 @@ impl StreamSender {
             // What was numbered and not put on the wire yet, or must go again.
             let sent_through = self.spool.sent_through(name);
             let next_to_wire = self.streams.get(name).map_or(1, |state| state.next_to_wire);
-            let next = self
-                .spool
-                .next_available(name, next_to_wire)
-                .unwrap_or_else(|| self.spool.next_sequence(name));
-            let uncertain_tail =
-                self.streams.get(name).is_some_and(|state| {
-                    state.damage_notice.is_some_and(|from| from <= next_to_wire)
-                }) && self.spool.next_available(name, next_to_wire).is_none();
-            if next > next_to_wire || uncertain_tail {
-                let Some(state) = self.streams.get(name) else {
-                    return Ok(());
-                };
-                // A reset must not pass a complete prefix that the peer has yet to commit.
-                if state.outbox.acknowledged() < next_to_wire.saturating_sub(1) {
-                    return Ok(());
-                }
-                let next = next.max(next_to_wire);
-                self.spool.advance_gap(name, next)?;
-                let after = self.spool.sent_through(name).saturating_add(1);
-                let state = self.state(name, now);
-                state.outbox = Outbox::restored(after, next);
-                state.next_to_wire = next;
-                state.damage_notice = None;
-                state.reset_owed = Some((next, ResetReason::SpoolLost));
-                state.reset_sent = true;
-                self.recount_unacknowledged(name)?;
-                frames.push(Frame::Reset(Reset {
-                    stream: name.into(),
-                    from: next,
-                    reason: ResetReason::SpoolLost,
-                }));
-                return Ok(());
-            }
             let mut batch: Vec<Numbered> = Vec::new();
             if next_to_wire <= sent_through {
                 batch = self.spool.read(name, next_to_wire, READ_BATCH)?;
@@ -676,7 +590,6 @@ impl StreamSender {
                 let slice = &entries[placed..placed + fit];
                 frames.push(if let [only] = slice {
                     Frame::Ev(Ev {
-                        native_opening_id: only.native_opening_id,
                         stream: name.to_owned(),
                         seq: only.seq,
                         at: only.at,
@@ -757,13 +670,8 @@ impl StreamSender {
     }
 
     /// Files to force to disk; the caller does it where blocking is fine.
-    pub fn sync_handles(&mut self) -> Result<crate::spool::SyncBatch, SpoolError> {
+    pub fn sync_handles(&mut self) -> Result<Vec<std::fs::File>, SpoolError> {
         self.spool.flush_for_sync()
-    }
-
-    /// Marks exactly the append revisions whose forcing succeeded.
-    pub fn complete_sync(&mut self, batch: &crate::spool::SyncBatch) {
-        self.spool.complete_sync(batch);
     }
 
     /// Whether something was spooled since the last sync.
@@ -796,8 +704,6 @@ impl StreamSender {
 /// One event that is to be applied.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeliveredEvent {
-    /// The original physical producer from the durable wire record.
-    pub native_opening_id: Option<orch_types::Id>,
     /// Its number in its stream.
     pub seq: Seq,
     /// When it happened.
@@ -819,31 +725,6 @@ pub struct Delivery {
     /// The cursor to store with them.
     pub last_seq: Seq,
     plan: orch_link_contract::streams::Plan,
-}
-
-impl Delivery {
-    /// A view for isolating one failed event's effects; only the original delivery is acknowledged.
-    #[must_use]
-    pub fn isolated(&self, event: &DeliveredEvent) -> Self {
-        Self {
-            stream: self.stream,
-            events: vec![event.clone()],
-            last_seq: event.seq,
-            plan: self.plan.clone(),
-        }
-    }
-
-    /// A view that applies only `events` of this delivery (none of them empty, all of them its own); the original
-    /// delivery is acknowledged and its cursor stored, with the reports left out refused.
-    #[must_use]
-    pub fn only(&self, events: Vec<DeliveredEvent>) -> Self {
-        Self {
-            stream: self.stream,
-            events,
-            last_seq: self.last_seq,
-            plan: self.plan.clone(),
-        }
-    }
 }
 
 /// What the system does with a frame of events.
@@ -956,7 +837,6 @@ impl StreamReceiver {
         self.take(
             &name,
             vec![EvbEntry {
-                native_opening_id: ev.native_opening_id,
                 seq: ev.seq,
                 at: ev.at,
                 kind: ev.kind,
@@ -994,7 +874,6 @@ impl StreamReceiver {
             .iter()
             .filter_map(|place| entries.get(*place))
             .map(|entry| DeliveredEvent {
-                native_opening_id: entry.native_opening_id,
                 seq: entry.seq,
                 at: entry.at,
                 kind: entry.kind.clone(),
@@ -1149,7 +1028,6 @@ mod receiver_tests {
             stream: stream.to_string(),
             events: numbers
                 .map(|seq| EvbEntry {
-                    native_opening_id: None,
                     seq,
                     at: Time::new(chrono::Utc::now()),
                     kind: "session.title".to_owned(),

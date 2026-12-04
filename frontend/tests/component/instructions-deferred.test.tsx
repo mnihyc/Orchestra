@@ -11,7 +11,7 @@ import { marker } from '../doubles/thread-rows';
 import { show } from './support';
 
 const context: TimelineContext = {
-  threadId: 'resumed-thread', threadName: 'Resumed work', detail: 'normal',
+  threadId: 'resumed-thread', threadName: 'Resumed work', detail: 'steps', recent: new Set(),
   layout: 'one', setLayout: () => undefined, meId: null, canInteract: true, canManage: false,
   live: true, lit: null, selection: NOT_PICKING,
 };
@@ -35,7 +35,7 @@ describe.each([['en', 'light'], ['en', 'dark'], ['zh-CN', 'light'], ['zh-CN', 'd
     const item = { ...marker('instructions-note', payload), seq_created: 1, seq_updated: 1 };
     if (item.kind !== 'marker') throw new Error('The fixture is a history marker');
     const view = viewFromRows(EMPTY_VIEW, { items: [item] }, false);
-    const rows = buildRows(view, { detail: 'normal', hideHistory: false, meId: null });
+    const rows = buildRows(view, { detail: 'steps', hideHistory: false, foldOpened: new Set(), meId: null });
     expect(rows.filter((row) => row.kind === 'markers').flatMap((row) => row.ids)).toEqual([item.id]);
     show(<TimelineContextValue.Provider value={context}><MarkerLine item={item} /></TimelineContextValue.Provider>);
     const sentence = markerSentence(payload, i18n.t.bind(i18n), { locale: language });

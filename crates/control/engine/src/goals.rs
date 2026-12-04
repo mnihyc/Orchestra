@@ -310,38 +310,18 @@ pub(crate) async fn agent_plans(conn: &mut Conn, thread: &ThreadRow) -> Result<b
         .is_some_and(|descriptor| descriptor.capabilities.plan_mode))
 }
 
-async fn report_view(conn: &mut Conn, row: &ReportRow) -> Result<Option<GoalReport>, EngineError> {
-    let Some(status) = parse::<GoalReportStatus>(&row.status) else {
-        return Ok(None);
-    };
-    let helper = match row.helper.as_ref().and_then(|value| {
-        serde_json::from_value::<crate::summaries::facts::GoalRecord>(value.clone()).ok()
-    }) {
-        Some(saved) => Some(orch_api_contract::summary_facts::GoalHelperReceipt {
-            checked: saved.checked,
-            attempt_id: saved.attempt_id,
-            producer: saved.producer,
-            usage_owner: person(conn, saved.usage_owner).await?,
-            input_allowance_tokens: saved.input_allowance_tokens,
-            output_allowance_tokens: saved.output_allowance_tokens,
-            last_turn: saved.last_turn,
-            usage: saved.usage,
-            captured_at: saved.captured_at,
-        }),
-        None => None,
-    };
-    Ok(Some(GoalReport {
+fn report_view(row: &ReportRow) -> Option<GoalReport> {
+    Some(GoalReport {
         id: row.id,
         turn: row.turn_ordinal.map(i64::from),
-        status,
+        status: parse::<GoalReportStatus>(&row.status)?,
         evidence: row.evidence.clone(),
         next: row.next.clone(),
         outcome: row.outcome.as_deref().and_then(parse::<GoalOutcome>),
         checked_by: row.checked_by.as_deref().and_then(parse::<GoalCheckedBy>),
         reason: row.reason.clone(),
-        helper,
         at: Time::new(row.created_at),
-    }))
+    })
 }
 
 /// What an active goal waits for while it does not work.
@@ -412,10 +392,6 @@ pub(crate) async fn view_of(
         None
     };
     let latest = rows::latest_report(conn, row.id).await?;
-    let last_report = match latest.as_ref() {
-        Some(report) => report_view(conn, report).await?,
-        None => None,
-    };
     Ok(ThreadGoal {
         id: row.id,
         objective: row.objective.clone(),
@@ -449,7 +425,7 @@ pub(crate) async fn view_of(
         },
         helper: crate::summaries::goal_helper_available(conn, thread.node_id).await?,
         agent_reports: agent_reports(conn, thread, now).await?,
-        last_report,
+        last_report: latest.as_ref().and_then(report_view),
         ended_at: row.ended_at.map(Time::new),
     })
 }

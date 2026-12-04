@@ -69,41 +69,14 @@ it('loads technical content only after Details and keeps only one visible sectio
   expect(await screen.findByText('diagnostic-canary')).toBeVisible(); expect(read).toHaveBeenCalledTimes(1);
 });
 
-it.each(['en', 'zh-CN'] as const)('keeps one visible shortcut and one named menu choice per act with the native callback in %s', async (locale) => {
-  await setLocale(locale);
-  const user = userEvent.setup();
-  const calls: string[] = [];
-  const start = () => { calls.push('start'); };
-  const edit = () => { calls.push('edit'); };
-  const remove = () => { calls.push('delete'); };
-  const startLabel = i18n.t('resources.act.start');
-  const editLabel = i18n.t('resources.act.editButton');
-  const editMenuLabel = i18n.t('resources.act.edit');
-  const renameLabel = i18n.t('resources.act.rename');
-  const deleteLabel = i18n.t('resources.act.delete');
-  show(<ResourceHeadingActs name="Research"
-    primary={{ id: 'start', label: startLabel, icon: null, run: start }}
-    edit={{ id: 'edit', label: editMenuLabel, icon: null, run: edit }}
-    menu={[
-      { id: 'start', name: startLabel, onSelect: start },
-      { id: 'edit', name: editMenuLabel, onSelect: edit },
-      { id: 'rename', name: renameLabel, onSelect: edit },
-      { type: 'separator', id: 'gap' },
-      { id: 'delete', name: deleteLabel, onSelect: remove },
-    ]} />);
-
-  await user.click(screen.getByRole('button', { name: startLabel }));
-  await user.click(screen.getByRole('button', { name: editLabel }));
-  expect(calls).toEqual(['start', 'edit']);
-
-  const open = () => user.click(screen.getByRole('button', { name: i18n.t('resources.act.menuOf', { name: 'Research' }) }));
-  await open();
-  expect(screen.getAllByRole('menuitem')).toHaveLength(3);
-  expect(screen.queryByRole('menuitem', { name: renameLabel })).not.toBeInTheDocument();
-  await user.click(screen.getByRole('menuitem', { name: startLabel }));
-  await open(); await user.click(screen.getByRole('menuitem', { name: editLabel }));
-  await open(); await user.click(screen.getByRole('menuitem', { name: deleteLabel }));
-  expect(calls).toEqual(['start', 'edit', 'start', 'edit', 'delete']);
+it('has one entrance per act while retaining Delete and the native callback', async () => {
+  const user = userEvent.setup(), edit = vi.fn(), start = vi.fn(), remove = vi.fn();
+  show(<ResourceHeadingActs name="Research" primary={{ id: 'start', label: 'Start', icon: null, run: start }} edit={{ id: 'edit', label: 'Edit', icon: null, run: edit }}
+    menu={[{ id: 'start', name: 'Start', onSelect: start }, { id: 'edit', name: 'Edit', onSelect: edit }, { id: 'rename', name: 'Rename', onSelect: edit }, { type: 'separator', id: 'gap' }, { id: 'delete', name: 'Delete', onSelect: remove }]} />);
+  expect(screen.getAllByRole('button', { name: i18n.t('resources.act.editButton') })).toHaveLength(1);
+  await user.click(screen.getByRole('button', { name: i18n.t('resources.act.menuOf', { name: 'Research' }) }));
+  expect(screen.queryByRole('menuitem', { name: 'Start' })).not.toBeInTheDocument(); expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('menuitem', { name: 'Delete' })); expect(remove).toHaveBeenCalledTimes(1); expect(start).not.toHaveBeenCalled(); expect(edit).not.toHaveBeenCalled();
 });
 
 it('puts every settings section on one page under its heading, marks the one pressed and draws no dropdown', async () => {

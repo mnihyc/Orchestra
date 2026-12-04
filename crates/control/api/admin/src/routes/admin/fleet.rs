@@ -7,8 +7,6 @@
 //! A plugin is listed from the configuration that names it, and from what each machine reports of
 //! the plugins it loaded.
 
-use orch_api_contract::common::{CollectionQuery, Page as CollectionPage};
-
 use super::SECONDS_PER_DAY;
 
 use super::admin_of;
@@ -292,16 +290,8 @@ fn storages_of(value: &Json) -> Vec<HostStorage> {
 }
 
 /// Every host of the system, as the Admin of all of them reads them.
-async fn hosts(ctx: Ctx, query: CollectionQuery, (): ()) -> ApiResult<CollectionPage<Host>> {
-    let rows = native::selected_read::<Hosts>(ctx, query.clone(), ()).await?;
-    orch_api_base::collection::snapshot(
-        &query,
-        "admin-hosts",
-        rows,
-        |row| (row.base.name.clone(), row.base.id),
-        |row| format!("{} {}", row.base.name, row.machine.name),
-        false,
-    )
+async fn hosts(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<Host>> {
+    native::selected_read::<Hosts>(ctx, (), ()).await
 }
 
 struct Hosts;
@@ -316,7 +306,7 @@ struct PreparedHosts {
 
 impl native::Selected for Hosts {
     type Source = Source;
-    type Query = CollectionQuery;
+    type Query = ();
     type Value = PreparedHosts;
     type Reply = Vec<Host>;
     const DECLARATION: &'static Declaration<Source> = &sources::HOSTS;
@@ -324,7 +314,7 @@ impl native::Selected for Hosts {
         ctx: &'a Ctx,
         conn: &'a mut Conn,
         caller: &'a Caller,
-        _query: &'a CollectionQuery,
+        _query: &'a (),
     ) -> BoxFuture<'a, ApiResult<(PreparedHosts, Vec<native::Facts<Source>>)>> {
         Box::pin(prepare_hosts(ctx, conn, caller))
     }
@@ -347,7 +337,7 @@ impl native::Selected for Hosts {
         _ctx: &'a Ctx,
         _conn: &'a mut Conn,
         _principal: &'a Principal,
-        _query: &'a CollectionQuery,
+        _query: &'a (),
         old: &'a PreparedHosts,
         fresh: &'a PreparedHosts,
     ) -> BoxFuture<'a, ApiResult<bool>> {
@@ -550,8 +540,6 @@ async fn host_views(
                 .map(parse::<WhenFull>)
                 .transpose()?;
             Ok(Host {
-                next_cursor: None,
-                bundled_with_server: row.bundled_with_server,
                 provenance: orch_api_contract::resource_groups::ResourceProvenance {
                     origin_machine: machines.get(&row.machine_id).cloned(),
                     availability: Vec::new(),
@@ -619,34 +607,8 @@ async fn host_views(
 // ---- runtimes ----
 
 /// The runtimes of both pools, whoever's they are.
-async fn runtimes(
-    ctx: Ctx,
-    query: AdminRuntimeListQuery,
-    (): (),
-) -> ApiResult<CollectionPage<Runtime>> {
-    let source = format!("admin-runtimes:{:?}:{:?}", query.host_id, query.kind);
-    let page = query.collection();
-    let rows = native::selected_read::<Runtimes>(ctx, query, ()).await?;
-    orch_api_base::collection::snapshot(
-        &page,
-        &source,
-        rows,
-        |row| row.id,
-        |row| {
-            format!(
-                "{} {} {} {}",
-                row.unit_name,
-                row.template.name,
-                row.environment
-                    .as_ref()
-                    .map_or("", |value| value.name.as_str()),
-                row.provider
-                    .as_ref()
-                    .map_or("", |value| value.name.as_str())
-            )
-        },
-        false,
-    )
+async fn runtimes(ctx: Ctx, query: AdminRuntimeListQuery, (): ()) -> ApiResult<Vec<Runtime>> {
+    native::selected_read::<Runtimes>(ctx, query, ()).await
 }
 
 struct Runtimes;
@@ -1039,11 +1001,7 @@ fn plugin_state(word: &str) -> PluginState {
 }
 
 /// The plugins named in the configuration of this process, and the ones every machine reports.
-async fn plugins(
-    ctx: Ctx,
-    query: CollectionQuery,
-    (): (),
-) -> ApiResult<CollectionPage<AdminPlugin>> {
+async fn plugins(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<AdminPlugin>> {
     admin_of(&ctx)?;
     let mut found: Vec<AdminPlugin> = ctx
         .app
@@ -1082,29 +1040,7 @@ async fn plugins(
             });
         }
     }
-    orch_api_base::collection::snapshot(
-        &query,
-        "admin-plugins",
-        found,
-        |row| {
-            (
-                row.component.clone(),
-                row.machine.as_ref().map(|value| value.id),
-                row.kind.clone(),
-                row.name.clone(),
-            )
-        },
-        |row| {
-            format!(
-                "{} {} {} {}",
-                row.component,
-                row.kind,
-                row.name,
-                row.machine.as_ref().map_or("", |value| value.name.as_str())
-            )
-        },
-        false,
-    )
+    Ok(found)
 }
 
 #[cfg(any(test, feature = "test-support"))]

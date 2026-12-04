@@ -18,11 +18,10 @@ use orch_api_contract::access::{
 };
 use orch_api_contract::common::{ErrorCode, Listed};
 use orch_api_contract::documents::{
-    BlockType, DeletedFilter, DocumentCreationResponse, DocumentDelete, DocumentFileDelete,
-    DocumentGet, DocumentMove, DocumentMoveBody, DocumentMovePreview, DocumentRestore,
-    DocumentSeen, DocumentSeenBody, DocumentSyncGet, DocumentSyncGetQuery, DocumentUpdate,
-    DocumentUpdateBody, Inline, NewDocumentAccess, NodeDocumentCreate, NodeDocumentList,
-    NodeDocumentListQuery,
+    BlockType, DeletedFilter, DocumentDelete, DocumentFileDelete, DocumentGet, DocumentMove,
+    DocumentMoveBody, DocumentMovePreview, DocumentRestore, DocumentSeen, DocumentSeenBody,
+    DocumentSyncGet, DocumentSyncGetQuery, DocumentUpdate, DocumentUpdateBody, Inline,
+    NewDocumentAccess, NodeDocumentList, NodeDocumentListQuery,
 };
 use orch_api_contract::nodes::{NodeArchive, PageState};
 use orch_settings::Target;
@@ -37,36 +36,15 @@ use std::collections::HashSet;
 async fn independently_created_equal_titles_keep_distinct_paths_and_owners() {
     let desk = Desk::new().await;
     let first = desk.make(&desk.ada, "Untitled").await;
-    // A concurrent sibling can change directory membership during publication. Both
-    // successful response forms name the committed document for its owner's next read.
-    let create = || async {
-        let created = desk
-            .world
-            .app
-            .call(NodeDocumentCreate, &[&desk.topic])
-            .token(&desk.ada.token)
-            .body(&body("Untitled"))
-            .send()
-            .await
-            .ok();
-        match created {
-            DocumentCreationResponse::Full(document) => document.base.id,
-            DocumentCreationResponse::Receipt(receipt) => receipt.document_id,
-        }
-    };
-    let (left, right) = tokio::join!(create(), create());
-    let ids = [first.base.id, left, right];
+    let (left, right) = tokio::join!(
+        desk.make_body(&desk.ada, body("Untitled")),
+        desk.make_body(&desk.ada, body("Untitled"))
+    );
+    let left = left.ok();
+    let right = right.ok();
+    let ids = [first.base.id, left.base.id, right.base.id];
     assert_eq!(ids.into_iter().collect::<HashSet<_>>().len(), 3);
-    for id in &ids {
-        let made = desk
-            .world
-            .app
-            .call(DocumentGet, &[id])
-            .token(&desk.ada.token)
-            .send()
-            .await
-            .ok();
-        assert_eq!(made.base.id, *id);
+    for made in [&first, &left, &right] {
         assert_eq!(made.base.title, "Untitled");
         assert_eq!(made.base.node.id, desk.topic);
         assert_eq!(made.base.owner.id, desk.ada.id());
@@ -1572,31 +1550,5 @@ fn every_request_about_a_document_is_bound() {
     let bound: HashSet<&str> = registry.bound().iter().map(|route| route.name).collect();
     for route in orch_api_contract::documents::ROUTES {
         assert!(bound.contains(route.name), "{} is not bound", route.name);
-    }
-}
-
-#[tokio::test]
-async fn a_document_name_search_finds_a_late_title_before_the_page_fills() {
-    let desk = Desk::new().await;
-    for index in 0..13 {
-        desk.make(&desk.ada, &format!("Guide {index:02}")).await;
-    }
-    for title in ["Guide 00", "Guide 12"] {
-        let page = desk
-            .world
-            .app
-            .call(NodeDocumentList, &[&desk.topic])
-            .token(&desk.ada.token)
-            .query(&NodeDocumentListQuery {
-                q: Some(title.into()),
-                limit: Some(1),
-                ..Default::default()
-            })
-            .send()
-            .await
-            .ok();
-        assert_eq!(page.items.len(), 1);
-        assert_eq!(page.items[0].as_visible().unwrap().title, title);
-        assert!(page.next_cursor.is_none());
     }
 }

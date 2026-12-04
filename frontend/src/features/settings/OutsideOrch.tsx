@@ -1,4 +1,4 @@
-/** One section with the applicable people and room/system lists, retaining each list's existing guard. */
+/** One Outside Orch section with the applicable people and room/system lists, retaining each list's existing guard. */
 import { useTranslation } from 'react-i18next';
 
 import { Destinations } from '@/features/settings/Destinations';

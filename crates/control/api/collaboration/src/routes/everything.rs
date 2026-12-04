@@ -126,7 +126,6 @@ fn summary_counts(rows: impl IntoIterator<Item = (String, i64)>) -> ResourceCoun
     let counts: std::collections::HashMap<_, _> = rows.into_iter().collect();
     let count = |kind: &str| counts.get(kind).copied().unwrap_or(0);
     ResourceCounts {
-        pools: count("pool"),
         providers: count("provider"),
         agents: count("agent"),
         machines: count("machine"),
@@ -453,7 +452,6 @@ fn list_selection(query: &EverythingListQuery) -> ApiResult<ListSelection> {
                     | "mcp_server"
                     | "mount"
                     | "skill"
-                    | "pool"
             ))
     {
         return Err(ApiError::invalid(
@@ -477,12 +475,12 @@ fn list_selection(query: &EverythingListQuery) -> ApiResult<ListSelection> {
     if query.resource_kind.is_some()
         && !matches!(
             kinds.first().map(String::as_str),
-            Some("template" | "environment" | "pool" | "agent")
+            Some("template" | "environment")
         )
     {
         return Err(ApiError::invalid(
             "resource_kind",
-            "Choose a template, environment, pool or agent list for this filter.",
+            "Choose a template or environment list for this filter.",
         ));
     }
     if matches!(
@@ -527,41 +525,6 @@ fn list_selection(query: &EverythingListQuery) -> ApiResult<ListSelection> {
     })
 }
 
-/// Every kind of resource the list under the Resources group can show.
-const RESOURCE_KINDS: [&str; 10] = [
-    "environment",
-    "provider",
-    "agent",
-    "machine",
-    "host",
-    "template",
-    "mcp_server",
-    "mount",
-    "skill",
-    "pool",
-];
-
-/// The resource kinds whose access a list under the Resources group decides, or nothing for any other list. Only
-/// resources stand under that group, so their own sites are all it needs; a machine row is decided by its host when it
-/// has one, and so each brings the other.
-fn resource_list_kinds(selected: &ListSelection) -> Option<Vec<String>> {
-    if selected.parent.as_deref() != Some("resources") {
-        return None;
-    }
-    let listed =
-        |kind: &str| selected.kinds.is_empty() || selected.kinds.iter().any(|each| each == kind);
-    Some(
-        RESOURCE_KINDS
-            .into_iter()
-            .filter(|kind| match *kind {
-                "machine" | "host" => listed("machine") || listed("host"),
-                other => listed(other),
-            })
-            .map(str::to_owned)
-            .collect(),
-    )
-}
-
 fn system_scope(principal: &orch_authz::Principal, system: bool) -> ApiResult<()> {
     if system && !principal.is_system_admin() {
         return Err(ApiError::new(
@@ -586,67 +549,48 @@ async fn list_snapshot(
     query: EverythingListQuery,
     selected: ListSelection,
 ) -> ApiResult<Page<EverythingRow>> {
-    let resource_page = selected.rows
-        && selected.parent.as_deref() == Some("resources")
-        && (selected.kinds.as_slice() == ["provider"] || selected.kinds.as_slice() == ["machine"]);
-    let mut tx = if resource_page {
-        ctx.page_read_snapshot().await?
-    } else {
-        ctx.app.db.begin_snapshot().await?
-    };
-    let page = if resource_page {
-        orch_authz::read_facts::scope(&mut tx, |conn| {
-            Box::pin(list_in(&ctx, conn, &query, &selected))
-        })
-        .await?
-    } else {
-        list_in(&ctx, &mut tx, &query, &selected).await?
-    };
-    tx.commit().await.map_err(orch_db::DbError::from)?;
-    Ok(page)
-}
-
-async fn list_in(
-    ctx: &Ctx,
-    conn: &mut orch_db::Conn,
-    query: &EverythingListQuery,
-    selected: &ListSelection,
-) -> ApiResult<Page<EverythingRow>> {
-    let principal = ctx.operation_principal(conn).await?;
+    let mut tx = ctx.app.db.begin_snapshot().await?;
+    let principal = ctx.operation_principal(&mut tx).await?;
     system_scope(&principal, selected.system)?;
-    if operation::scoped(principal.caller()) {
-        operation::list_read(ctx, conn, &principal).await
+    let page = if operation::scoped(principal.caller()) {
+        operation::list_read(&ctx, &mut tx, &principal).await?
     } else {
         let mut read_ctx = ctx.clone();
         read_ctx.now = principal.now().get();
-        let mut projection = match resource_list_kinds(selected) {
-            Some(kinds) => {
-                orch_authz::everything::project_resources(conn, &principal, &kinds).await
-            }
-            None => orch_authz::everything::project(conn, &principal, selected.access_parent).await,
-        }
-        .map_err(ApiError::internal)?;
+        let mut projection =
+            orch_authz::everything::project(&mut tx, &principal, selected.access_parent)
+                .await
+                .map_err(ApiError::internal)?;
         let mut rows = list_rows(
             &read_ctx,
-            conn,
+            &mut tx,
             &principal,
-            query,
-            selected,
+            &query,
+            &selected,
             &mut projection,
         )
         .await?;
-        rows.grouping =
-            grouping::prepare(&read_ctx, conn, &principal, &rows.found, &rows.grants, None).await?;
+        rows.grouping = grouping::prepare(
+            &read_ctx,
+            &mut tx,
+            &principal,
+            &rows.found,
+            &rows.grants,
+            None,
+        )
+        .await?;
         render_rows(
             &read_ctx,
-            conn,
+            &mut tx,
             &principal,
             rows,
             &projection,
             PreparedViews::default(),
         )
-        .await
-    }
+        .await?
+    };
+    tx.commit().await.map_err(orch_db::DbError::from)?;
+    Ok(page)
 }
 
 fn row_fact(
@@ -831,18 +775,7 @@ async fn render_rows(
         facts: _,
         grouping,
     } = rows;
-    let mut resource_rows = if details && thin {
-        match prepared.resources {
-            Some(prepared) => prepared.render_rows(ctx, conn, principal).await?,
-            None => {
-                resources::page_rows(ctx, conn, principal, &kinds[0], &found, &grants, projection)
-                    .await?
-            }
-        }
-    } else {
-        std::collections::HashMap::new()
-    };
-    let mut resource_views = if details && !thin {
+    let mut resource_views = if details {
         match prepared.resources {
             Some(prepared) => prepared.render(ctx, conn, principal).await?,
             None => {
@@ -955,7 +888,11 @@ async fn render_rows(
             None
         };
         let resource = resource_views.remove(&row.id);
-        let resource_row = resource_rows.remove(&row.id);
+        let resource_row = if thin {
+            resource.as_ref().map(resources::list_row)
+        } else {
+            None
+        };
         let sharing = if thin
             && let Some(home) = group_metadata
                 .as_ref()
