@@ -157,7 +157,7 @@ describe('a person deliberately widens a port', () => {
     show(<QueryClientProvider client={cache}><LetMoreIn port={data.ports[0]!} environment={environment} data={data} onClose={vi.fn()} onChanged={vi.fn()} onError={vi.fn()} /></QueryClientProvider>);
     const hostAudience = screen.getByRole('radio', { name: 'Host' });
     expect(hostAudience).toHaveAccessibleName('Host');
-    expect(screen.getByText('Publish a port on the host for the audience shown in the plan.')).toBeVisible();
+    expect(screen.getByText('Publish a number on the host for the audience shown in the plan.')).toBeVisible();
     await userEvent.click(hostAudience);
     expect(screen.getByRole('radio', { name: 'TCP and UDP' })).toBeChecked();
     await userEvent.click(screen.getByRole('button', { name: 'Review address' }));
@@ -171,7 +171,7 @@ describe('a person deliberately widens a port', () => {
   it('shows a viewer the count and does not fetch manager-only connection details', () => {
     const cache = new QueryClient(); const request = vi.spyOn(portApi, 'connectionFactsQuery');
     show(<QueryClientProvider client={cache}><PortConnections opening={opening('place')} manage={false} /></QueryClientProvider>);
-    expect(screen.getByText(/Connections: 3/)).toBeVisible();
+    expect(screen.getByText(/3 connections/)).toBeVisible();
     expect(cache.isFetching()).toBe(0);
     expect(request).toHaveBeenCalledOnce();
     cache.clear();

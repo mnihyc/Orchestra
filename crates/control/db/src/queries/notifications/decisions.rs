@@ -1,4 +1,4 @@
-//! Recorded shared suppression and personal notice decisions at the time the turn ended.
+//! Immutable shared suppression and the actual evaluated own-author exception.
 use crate::{Conn, DbError};
 use chrono::{DateTime, Utc};
 use orch_types::{Id, Json};
@@ -21,27 +21,6 @@ pub async fn record(
     sqlx::query("INSERT INTO notification_decisions(turn_id,item_id,thread_id,user_id,outcome,reason,evaluated_at) VALUES($1,$2,$3,$4,'suppressed',$5,$6) ON CONFLICT(subject_kind,subject_id,user_id) DO NOTHING").bind(turn).bind(item).bind(thread).bind(user).bind(reason).bind(at).execute(conn).await?;
     Ok(())
 }
-
-/// Preserve only the explicit requests affected by this suppressed turn.
-pub async fn record_requests(
-    conn: &mut Conn,
-    turn: Id,
-    thread: Id,
-    users: &[Id],
-    reason: &str,
-    at: DateTime<Utc>,
-) -> Result<(), DbError> {
-    if !users.is_empty() {
-        sqlx::query(
-            "INSERT INTO notification_decisions(turn_id, thread_id, user_id, outcome, reason, evaluated_at)
-             SELECT $1, $2, person, 'suppressed', $4, $5 FROM unnest($3::uuid[]) AS person
-             ON CONFLICT(subject_kind, subject_id, user_id) DO NOTHING",
-        )
-        .bind(turn).bind(thread).bind(users).bind(reason).bind(at).execute(conn).await?;
-    }
-    Ok(())
-}
-
 /// Subjects must already be selected by current history/side/inspection authority.
 pub async fn own(
     conn: &mut Conn,
@@ -50,22 +29,7 @@ pub async fn own(
     kind: &str,
     subjects: &[Id],
 ) -> Result<BTreeMap<Id, Json>, DbError> {
-    let rows: Vec<(Id, Json)> = sqlx::query_as(
-        "SELECT DISTINCT ON (subject_id) subject_id,
-                jsonb_build_object('outcome', outcome, 'reason', reason, 'evaluated_at', evaluated_at,
-                    'requested_but_suppressed', user_id IS NOT NULL AND outcome='suppressed'
-                        AND reason IS NOT NULL AND reason <> 'already_watching')
-           FROM notification_decisions
-          WHERE thread_id=$3 AND subject_kind=$4 AND subject_id=ANY($1)
-            AND (user_id=$2 OR user_id IS NULL)
-          ORDER BY subject_id, user_id NULLS LAST",
-    )
-    .bind(subjects)
-    .bind(user)
-    .bind(thread)
-    .bind(kind)
-    .fetch_all(&mut *conn)
-    .await?;
+    let rows:Vec<(Id,Json)>=sqlx::query_as("SELECT DISTINCT ON(subject_id) subject_id,jsonb_build_object('outcome',outcome,'reason',reason,'evaluated_at',evaluated_at) FROM notification_decisions WHERE thread_id=$3 AND subject_kind=$4 AND subject_id=ANY($1) AND (user_id=$2 OR user_id IS NULL) ORDER BY subject_id,user_id NULLS LAST").bind(subjects).bind(user).bind(thread).bind(kind).fetch_all(&mut *conn).await?;
     let mut found: BTreeMap<Id, Json> = rows.into_iter().collect();
     let ids = subjects.iter().map(ToString::to_string).collect::<Vec<_>>();
     let query = if kind == "turn" {

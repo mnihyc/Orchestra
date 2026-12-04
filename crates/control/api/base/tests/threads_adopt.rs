@@ -62,7 +62,6 @@ async fn the_harness_lists_its_sessions(s: &Scene) {
     declares["capabilities"]["discover_sessions"] = json!(true);
     s.rig.machine.handler.on(CommandKind::AgentStart, move |_| {
         Ok(CommandResult::AgentStart(AgentStartResult {
-            home: None,
             reused: false,
             harness_version: "1.0.0".to_owned(),
             descriptor: serde_json::from_value(declares.clone()).unwrap(),
@@ -251,8 +250,7 @@ async fn a_session_begun_by_hand_becomes_a_thread_in_the_folder_that_holds_its_d
         .token(&s.ada.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     let by_ref: Vec<(&str, Option<Id>)> = listed
         .iter()
         .map(|each| (each.native_session_ref.as_str(), each.adopted_thread_id))

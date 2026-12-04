@@ -42,92 +42,6 @@ fn component(parts: &[SystemComponent], name: SystemComponentName) -> &SystemCom
 }
 
 #[tokio::test]
-async fn running_configuration_reports_captured_origins_and_not_a_later_file_or_environment() {
-    let world = World::for_requests().await;
-    let c = cast(&world).await;
-    let config: ServerConfig = orch_config::load_text(
-        "[system]\npublic_url='https://orch.test'\n[database]\nacquire_timeout_ms=10000\n",
-        "orch.toml",
-        |name| (name == "ORCH_DATABASE_REQUEST_STATEMENT_TIMEOUT_MS").then(|| "15000".into()),
-    )
-    .unwrap();
-    let mut registry = orch_api_core::registry::Registry::new();
-    orch_api_core::routes::mount(&mut registry);
-    let app = orch_api_core::testing::TestApp::with_config(
-        world.app.app.db.clone(),
-        world.app.clock.clone(),
-        registry,
-        config,
-    );
-    let info = serde_json::to_value(
-        app.call(AdminSystemGet, &[])
-            .token(&c.root.token)
-            .send()
-            .await
-            .ok(),
-    )
-    .unwrap();
-    let facts = &info["effective_configuration"]["values"]["items"];
-    assert_eq!(facts.as_array().unwrap().len(), 3);
-    let row = |key| {
-        facts
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["public_key"] == key)
-            .unwrap()
-    };
-    assert_eq!(row("database.acquire_timeout_ms")["origin"], json!("file"));
-    assert_eq!(
-        row("database.request_statement_timeout_ms")["origin"],
-        json!("environment")
-    );
-    assert_eq!(
-        row("database.idle_transaction_timeout_ms")["origin"],
-        json!("compiled")
-    );
-    assert_eq!(
-        row("database.acquire_timeout_ms")["typed_value"],
-        json!({"kind":"finite","milliseconds":"10000"})
-    );
-    assert!(row("database.acquire_timeout_ms")["application"] == "restart");
-    assert_eq!(
-        app.call(AdminSystemGet, &[])
-            .token(&c.boss.token)
-            .send()
-            .await
-            .status,
-        403
-    );
-    places::admin_mode(&world, &c.root, false).await;
-    assert_eq!(
-        app.call(AdminSystemGet, &[])
-            .token(&c.root.token)
-            .send()
-            .await
-            .status,
-        403
-    );
-}
-
-#[tokio::test]
-async fn an_unreported_process_configuration_is_not_presented_as_compiled_defaults() {
-    let world = World::new().await;
-    let c = cast(&world).await;
-    let info = serde_json::to_value(
-        world
-            .app
-            .call(AdminSystemGet, &[])
-            .token(&c.root.token)
-            .send()
-            .await
-            .ok(),
-    )
-    .unwrap();
-    assert!(info["effective_configuration"].is_null());
-}
-
-#[tokio::test]
 async fn the_api_keeps_serving_and_names_its_metrics_listener_when_the_bind_is_unavailable() {
     let world = World::new().await;
     let c = cast(&world).await;
@@ -538,7 +452,7 @@ async fn the_authority_names_the_machines_whose_certificates_end_soon_in_expiry_
 }
 
 #[tokio::test]
-async fn the_pki_list_pages_every_due_certificate_and_searches_before_its_first_page() {
+async fn the_pki_list_stops_at_fifty_soonest_certificates_but_counts_every_machine_due() {
     let world = World::new().await;
     let c = cast(&world).await;
     let mut expected = Vec::new();
@@ -572,36 +486,6 @@ async fn the_pki_list_pages_every_due_certificate_and_searches_before_its_first_
         "the total is not capped with the list"
     );
     assert_eq!(pki.machines_expiring.len(), 50);
-    let next = pki
-        .machines_next_cursor
-        .clone()
-        .expect("later due machines remain reachable");
-    let rest = world
-        .app
-        .call(AdminPkiGet, &[])
-        .token(&c.root.token)
-        .query(&orch_api_contract::common::CollectionQuery {
-            q: None,
-            limit: None,
-            cursor: Some(next),
-        })
-        .send()
-        .await
-        .ok();
-    assert_eq!(rest.machines_expiring.len(), 3);
-    assert_eq!(rest.machines_next_cursor, None);
-    let found = world
-        .app
-        .call(AdminPkiGet, &[])
-        .token(&c.root.token)
-        .raw_query("q=due-53&limit=1")
-        .send()
-        .await
-        .ok();
-    assert_eq!(found.machines_expiring.len(), 1);
-    assert_eq!(found.machines_expiring[0].machine.name, "due-53");
-    assert_eq!(found.machines_expiring_30d, 53);
-
     assert_eq!(
         pki.machines_expiring
             .iter()
@@ -794,8 +678,7 @@ async fn every_host_of_the_system_is_listed_to_a_system_admin_those_of_orgs_and_
         .token(&c.root.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
 
     let names: Vec<_> = hosts.iter().map(|host| host.base.name.as_str()).collect();
     assert_eq!(
@@ -915,7 +798,6 @@ async fn runtimes(world: &World, by: &Who, query: &AdminRuntimeListQuery) -> Vec
         .send()
         .await
         .ok()
-        .items
 }
 
 #[tokio::test]
@@ -931,7 +813,6 @@ async fn the_runtimes_of_both_pools_are_listed_whoever_s_they_are_and_those_remo
         &AdminRuntimeListQuery {
             host_id: Some(on.first),
             kind: None,
-            ..AdminRuntimeListQuery::default()
         },
     )
     .await;
@@ -941,7 +822,6 @@ async fn the_runtimes_of_both_pools_are_listed_whoever_s_they_are_and_those_remo
         &AdminRuntimeListQuery {
             host_id: None,
             kind: Some(UnitKind::Provider),
-            ..AdminRuntimeListQuery::default()
         },
     )
     .await;
@@ -1292,8 +1172,7 @@ async fn the_plugins_the_configuration_names_and_those_machines_report_are_liste
         .token(&c.root.token)
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
 
     assert_eq!(listed.len(), 3);
     let configured = listed

@@ -15,7 +15,7 @@
  */
 import { type TFunction } from 'i18next';
 import { ChevronRight } from 'lucide-react';
-import { lazy, type ReactNode, Suspense, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
@@ -33,6 +33,7 @@ import { SettingConflict } from '@/features/composer/SettingConflict';
 import { lockedWords } from '@/features/composer/SpeedAndAccess';
 import { CallRouteFacts, CallRouteFragment } from '@/features/composer/CallRouteFacts';
 import { programRows, speedRows, WithheldChip, withheldOf } from '@/features/composer/Withheld';
+import { SettingHelpGroup } from '@/features/help/SettingHelpGroup';
 import { formatContext } from '@/features/models/context';
 import { accessProgramDisplayName, effortDisplayName, modelDisplayName } from '@/features/models/names';
 import { modelPurpose } from '@/features/models/purpose';
@@ -40,12 +41,11 @@ import { splitRecent, useModelHistory } from '@/features/models/history';
 import type { ModelOption, Thread, ThreadParameters } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
 import { holds } from '@/lib/permissions';
+import { cx } from '@/ui/cx';
 import { ErrorAlert } from '@/ui/ErrorState';
 import { ReadFeedback } from '@/ui/ReadFeedback';
 import { toast } from '@/ui/Toast';
 import { sameSelectionModel, selectionEffort, selectionWithEffort, type ModelSelection } from './modelSelection';
-
-const SettingHelpGroup = lazy(async () => ({ default: (await import('@/features/help/SettingHelpGroup')).SettingHelpGroup }));
 
 export interface ModelEffortProps {
   thread: Thread;
@@ -154,7 +154,7 @@ function ThreadRunsChips({ thread, open, onOpenChange, readOnly }: Pick<ModelEff
   const readsInControl = current === 'model' || current === 'effort' && (efforts.length > 0 || unread)
     || current === 'speed' && speed !== undefined || current === 'access' && access !== undefined;
   const stateWritable = (state: SpeedOrAccess) => mayChange && !readOnly && state.writable && state.providerFixed !== true && runs.ready && !runs.choosing && !change.isPending;
-  const chips = (
+  return (
     <>
       <ProviderModelChip what={t('composer.model.chip')} name={name} disabled={!bound || readOnly} reason={readReason}
         open={current === 'model'} onOpenChange={show('model')}
@@ -163,8 +163,8 @@ function ThreadRunsChips({ thread, open, onOpenChange, readOnly }: Pick<ModelEff
         above={<>
           <div className="flex min-w-0 items-center justify-between gap-2 px-2">
             <span className="min-w-0 truncate text-sm font-medium">{t('composer.model.chip')}</span>
-            <Suspense fallback={null}><SettingHelpGroup settingKeys={helpSettings} target={{ kind: 'node', id: thread.id }} term={t(efforts.length > 0 ? 'helpGroups.modelAndEffort' : 'helpGroups.model')}
-              article="resources" heading="providers-and-models" /></Suspense>
+            <SettingHelpGroup settingKeys={helpSettings} target={{ kind: 'node', id: thread.id }} term={t(efforts.length > 0 ? 'helpGroups.modelAndEffort' : 'helpGroups.model')}
+              article="resources" heading="providers-and-models" />
           </div>
           {!mayChange && <p className="px-2 text-sm text-text-muted">{t('composer.model.readOnly', { who: thread.owner.display_name })}</p>}
         </>}
@@ -191,23 +191,17 @@ function ThreadRunsChips({ thread, open, onOpenChange, readOnly }: Pick<ModelEff
         writable={stateWritable(speed)} reason={stateWritable(speed) ? undefined : lockedWords(speed, readOnly ? t('composer.row.readOnly') : null, mayChange ? null : t('composer.model.readOnly', { who: thread.owner.display_name }), t)}
         open={current === 'speed'} onOpenChange={show('speed')} onChoose={(value) => runs.choose(speed, value)}
         below={<ReadFeedback reads={runs.reads} pending={runs.pending} />} />}
-      {access !== undefined && <ModelParameterChoice state={access} showSubject
+      {access !== undefined && <ModelParameterChoice state={access}
         writable={stateWritable(access)} reason={stateWritable(access) ? undefined : lockedWords(access, readOnly ? t('composer.row.readOnly') : null, mayChange ? null : t('composer.model.readOnly', { who: thread.owner.display_name }), t)}
         open={current === 'access'} onOpenChange={show('access')} onChoose={(value) => runs.choose(access, value)}
         below={<ReadFeedback reads={runs.reads} pending={runs.pending} />} />}
       {offSpeed !== undefined && model !== undefined && <WithheldChip thread={thread} settings={runs.settings} open={current === 'speed'} onOpenChange={show('speed')} entry={offSpeed} what={t('composer.model.speed.title')} control="speed" rows={speedRows(model.parameters, t('composer.model.speed.standard'))} />}
       {offAccess !== undefined && model !== undefined && <WithheldChip thread={thread} settings={runs.settings} open={current === 'access'} onOpenChange={show('access')} entry={offAccess} what={t('composer.model.access.title')} control="access" rows={programRows(model.parameters, t('composer.model.access.none'), t)} />}
-    </>
-  );
-  return (
-    <>
-      {access !== undefined || offAccess !== undefined
-        ? <span className="inline-flex min-w-0 max-w-full items-center gap-1 [&_button]:shrink">{chips}</span>
-        : chips}
       {runs.chooseError !== null && runs.refusal === null && <ErrorAlert error={runs.chooseError} />}
       {runs.refusal?.member !== undefined && <SettingConflict refusal={runs.refusal} />}
       {!readsInControl && <ReadFeedback reads={runs.reads} />}
       {current !== 'model' && <ReadFeedback read={wide} />}
+
     </>
   );
 }
@@ -313,6 +307,6 @@ function ControlledModelEffort({ choice, open: controlledOpen, onOpenChange }: C
 /** The controls of a thread's model, or of a model chosen on its own entries; persistence and native reads stay with the caller. */
 export function ModelEffort(props: ModelEffortProps | ControlledModelEffortProps) {
   if ('choice' in props) return <ControlledModelEffort {...props} />;
-  return <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1" data-model-controls><ThreadRunsChips thread={props.thread} readOnly={props.readOnly === true}
+  return <span className={cx('inline-flex min-w-0 max-w-full flex-wrap items-center gap-1')} data-model-controls><ThreadRunsChips thread={props.thread} readOnly={props.readOnly === true}
     {...(props.open === undefined ? {} : { open: props.open })} {...(props.onOpenChange === undefined ? {} : { onOpenChange: props.onOpenChange })} /></span>;
 }

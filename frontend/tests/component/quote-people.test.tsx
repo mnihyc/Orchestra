@@ -17,7 +17,7 @@ it('opens the author card without nesting it in the original-item link', async (
   const input = userEvent.setup();
   show(<QuotedItem threadId="thread" itemId="item" />);
   const author = await screen.findByRole('button', { name: DORA.display_name });
-  const link = screen.getByRole('link', { name: 'Go to the quoted item in the thread' });
+  const link = screen.getByRole('link', { name: 'Go to the quoted item in the conversation' });
   expect(link).not.toContainElement(author);
   await input.click(link);
   expect(nav.open).toHaveBeenCalledWith(expect.stringContaining('/thread/thread?item=item'));

@@ -120,17 +120,7 @@ export function ProviderSources({provider}:{provider:Provider}) {
     if (keeper !== null) {
       const upstreams=policy.data?.keys.find((entry) => entry.key === 'provider.upstreams')?.value;
       const allowed=Array.isArray(upstreams) ? upstreams.filter((value):value is string => typeof value === 'string') : null;
-      const permits=allowed?.some((entry)=>{
-        if(entry==='*')return true;
-        try {
-          const base=new URL(entry),prefix=base.pathname.replace(/\/+$/u,'');
-          return ['http:','https:'].includes(base.protocol) && base.origin===url.origin
-            && base.username==='' && base.password==='' && base.search==='' && base.hash===''
-            && url.username==='' && url.password===''
-            && (prefix==='' || url.pathname===prefix || url.pathname.startsWith(prefix+'/'));
-        } catch {return false;}
-      });
-      if (!permits) result.push(<span key="machine">{t(allowed === null ? 'providerSources.upstreamUnknown' : 'providerSources.upstreamWarning',{address})}{' '}<Link to="/resources/machines/$id" params={{id:keeper.id}} search={{tab:'policy'}} className={linkClasses}>{t('providerSources.machinePolicy',{machine:keeper.name})}</Link></span>);
+      if (!allowed?.includes(address.trim())) result.push(<span key="machine">{t(allowed === null ? 'providerSources.upstreamUnknown' : 'providerSources.upstreamWarning',{address})}{' '}<Link to="/resources/machines/$id" params={{id:keeper.id}} search={{tab:'policy'}} className={linkClasses}>{t('providerSources.machinePolicy',{machine:keeper.name})}</Link></span>);
     }
     return result;
   };

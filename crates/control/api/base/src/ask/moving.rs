@@ -150,7 +150,6 @@ async fn require_resources(conn: &mut Conn, principal: &Principal, id: Id) -> Ap
             ResourceKind::McpServer => Permission::McpManage,
             ResourceKind::Mount => Permission::MountManage,
             ResourceKind::Skill => Permission::SkillManage,
-            ResourceKind::Pool => Permission::PoolManage,
         };
         authorization::require_resource(
             conn,

@@ -10,7 +10,6 @@
 import type { AnyRouter } from '@tanstack/react-router';
 
 import { client } from '@/api/client';
-import { openingFor } from '@/api/openingPlan';
 import { pageHtmlReads } from '@/api/htmlReads';
 import { queryClient } from '@/api/query';
 import { meKey } from '@/api/auth';
@@ -35,7 +34,6 @@ let begun = false;
 
 /** Everything that waits for nothing but the session's answer starts together at that answer. */
 function fanOut(userId: string, address: string | null): void {
-  openingFor(userId);
   mark('start/session-answered');
   // The cover observes this confirmed reader and only then reads that person's own saved names.
   mark('start/shell-asked');
@@ -48,15 +46,8 @@ function fanOut(userId: string, address: string | null): void {
   if (address !== null && org !== null) {
     if (useSelectedOrg.getState().orgId === null) useSelectedOrg.setState({ orgId: org });
     if (rememberedNavigationShown(userId)) {
-      const warm = () => {
-        if (client.session.getState().userId !== userId || useSelectedOrg.getState().orgId !== org) return;
-        mark('start/tree-asked');
-        warmOrgTree(org);
-      };
-      const reads = pageHtmlReads();
-      const painted = reads?.afterThreadContent ?? reads?.afterNavigationContent;
-      if (painted === undefined) warm();
-      else void painted.then(warm);
+      mark('start/tree-asked');
+      warmOrgTree(org);
     }
   }
   if (address !== null) warmAddress(userId, address);
@@ -88,18 +79,9 @@ function warmAddress(user: string, address: string): void {
 function startOtherPage(target: PageTarget, tab: string): PageReadLease {
   let disposed = false, shown = true, taken = false;
   let held: PageReadLease | undefined;
-  const reader = client.session.getState().readerVersion;
-  const current = () => !disposed && client.session.getState().readerVersion === reader;
-  const start = async () => {
-    if (!current()) return;
-    const { startAddressedPageReads } = await import('@/shell/pageFirstReads');
-    if (!current()) return;
-    held = startAddressedPageReads(target, tab, shown);
-    if (taken) held.took?.();
-  };
-  // A conversation's optional reads follow its first screen, also where a page that landed on it was the document.
-  const painted = target.route === '/thread/$threadId/' ? pageHtmlReads()?.afterThreadContent ?? pageHtmlReads()?.afterFirstContent : undefined;
-  void (painted === undefined ? start() : painted.then(start)).catch(() => undefined);
+  void import('@/shell/pageFirstReads').then(({ startAddressedPageReads }) => {
+    if (!disposed) { held = startAddressedPageReads(target, tab, shown); if (taken) held.took?.(); }
+  }).catch(() => undefined);
   return Object.assign(() => { disposed = true; held?.(); }, { took: () => { if (disposed) return false; taken = true; return held?.took?.() ?? true; }, shown: (next: boolean) => { shown = next; held?.shown?.(next); } });
 }
 
@@ -110,7 +92,7 @@ function warmScreenCode(router: AnyRouter, href: string): void {
   if (target === null) return;
   void pageDefinition(target.route)
     .then((definition) => (definition.Body as unknown as { preload?: () => Promise<unknown> }).preload?.())
-    .catch(() => { pageHtmlReads()?.contentShown?.(); });
+    .catch(() => undefined);
 }
 
 /**
@@ -146,8 +128,7 @@ export function beginStartup(router: AnyRouter, address: string, signedInScreen:
   void client.restore().catch(() => { uncover(); });
   // Independent page reads need their code while the session is out, rather than another script wait at its answer.
   const target = parsePageAddress(address);
-  if (target !== null && (target.route === '/topic/$topicId/' || target.route === '/org/$slug/'
-    || target.route === '/thread/$threadId/' && pageHtmlReads()?.afterThreadContent === undefined)) {
+  if (target !== null && ['/thread/$threadId/', '/topic/$topicId/', '/org/$slug/'].includes(target.route)) {
     void import('@/shell/pageFirstReads').catch(() => undefined);
   }
 }

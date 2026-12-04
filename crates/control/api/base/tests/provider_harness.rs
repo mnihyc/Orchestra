@@ -800,178 +800,13 @@ fn the_harness_holds(s: &Scene, native: &'static [&'static str]) {
 }
 
 async fn sessions(s: &Scene, by: &Who) -> orch_api_core::testing::Reply<Vec<NativeSession>> {
-    let reply = s
-        .rig
+    s.rig
         .world
         .app
         .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
         .token(&by.token)
         .send()
-        .await;
-    orch_api_core::testing::Reply {
-        status: reply.status,
-        headers: reply.headers,
-        raw: reply.raw,
-        body: reply.body.map(|page| page.items),
-    }
-}
-
-#[tokio::test]
-async fn a_thousand_native_sessions_are_searched_and_paged_from_one_captured_discovery() {
-    use orch_api_contract::resources::NativeSessionListQuery;
-    let s = Scene::new().await;
-    declare_session_reader(&s).await;
-    s.rig.machine.handler.on(CommandKind::AgentDiscoverSessions, |_| Ok(CommandResult::AgentDiscoverSessions(AgentDiscoverSessionsResult {
-        sessions: serde_json::from_value(json!((0..1_001).map(|id| json!({"native_session_ref":format!("native-{id:04}"),"title":format!("Session {id:04}"),"cwd":"/work","updated_at":"2026-10-12T08:00:00.000Z"})).collect::<Vec<_>>())).unwrap(),
-    })));
-    let first = s
-        .rig
-        .world
-        .app
-        .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
-        .token(&s.ada.token)
-        .query(&NativeSessionListQuery {
-            limit: Some(37),
-            ..Default::default()
-        })
-        .send()
         .await
-        .ok();
-    assert_eq!(first.items.len(), 37);
-    let found = s
-        .rig
-        .world
-        .app
-        .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
-        .token(&s.ada.token)
-        .query(&NativeSessionListQuery {
-            source: Some(first.source),
-            q: Some("Session 1000".into()),
-            ..Default::default()
-        })
-        .send()
-        .await
-        .ok();
-    assert_eq!(found.items.len(), 1);
-    assert_eq!(found.items[0].title.as_deref(), Some("Session 1000"));
-    let foreign = s
-        .rig
-        .world
-        .app
-        .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
-        .token(&s.eve.token)
-        .query(&NativeSessionListQuery {
-            source: Some(first.source),
-            ..Default::default()
-        })
-        .send()
-        .await
-        .problem();
-    assert_eq!(foreign.code, ErrorCode::RequestInvalid);
-    let mut seen: std::collections::HashSet<_> = first
-        .items
-        .into_iter()
-        .map(|row| row.native_session_ref)
-        .collect();
-    let mut cursor = first.next_cursor;
-    while cursor.is_some() {
-        let page = s
-            .rig
-            .world
-            .app
-            .call(ProviderHarnessSessionList, &[&s.on.provider, &s.on.agent])
-            .token(&s.ada.token)
-            .query(&NativeSessionListQuery {
-                source: Some(first.source),
-                cursor,
-                limit: Some(137),
-                ..Default::default()
-            })
-            .send()
-            .await
-            .ok();
-        for row in page.items {
-            assert!(seen.insert(row.native_session_ref));
-        }
-        cursor = page.next_cursor;
-    }
-    assert_eq!(seen.len(), 1_001);
-    assert_eq!(s.rig.commands.issued_of("agent.discover_sessions"), 1);
-}
-
-#[tokio::test]
-async fn a_subscription_offers_its_models_after_its_signed_in_harness_can_start_again() {
-    use orch_api_contract::resources::{
-        ProviderModelSuggestionAccept, ProviderModelSuggestionAcceptBody,
-        ProviderModelSuggestionList,
-    };
-    use orch_link_contract::commands::{CommandError, ErrorCode as LinkError};
-
-    let s = Scene::without_supervisor().await;
-    let provider = s.on.provider;
-    sqlx::query("DELETE FROM provider_models WHERE provider_id=$1")
-        .bind(provider)
-        .execute(s.rig.db.pool())
-        .await
-        .unwrap();
-    sqlx::query("UPDATE providers SET status='needs_setup', key_machine_id=machine_id WHERE id=$1")
-        .bind(provider)
-        .execute(s.rig.db.pool())
-        .await
-        .unwrap();
-    forget_what_the_harness_is(&s).await;
-    s.rig.seen.refuse(
-        CommandKind::AgentStart,
-        CommandError::new(LinkError::Unsupported, "the harness could not start"),
-    );
-    the_machine_lists_a_model(&s, MODEL);
-    let refused = s
-        .rig
-        .world
-        .app
-        .call(ProviderModelSuggestionList, &[&provider])
-        .token(&s.ada.token)
-        .send()
-        .await;
-    assert_eq!(refused.problem().code, ErrorCode::ProviderUnavailable);
-    assert_eq!(started(&s), 1);
-    assert_eq!(model_lists_the_unit_was_asked_for(&s), 0);
-
-    let listed = s
-        .rig
-        .world
-        .app
-        .call(ProviderModelSuggestionList, &[&provider])
-        .token(&s.ada.token)
-        .send()
-        .await
-        .ok()
-        .items;
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].model_name, MODEL);
-    assert!(the_provider(&s).await.models.is_empty());
-
-    let accepted = s
-        .rig
-        .world
-        .app
-        .call(ProviderModelSuggestionAccept, &[&provider])
-        .token(&s.ada.token)
-        .body(&ProviderModelSuggestionAcceptBody {
-            model_names: vec![MODEL.into()],
-        })
-        .send()
-        .await
-        .ok()
-        .into_full()
-        .unwrap();
-    assert_eq!(accepted.provider.base.status, ProviderStatus::Ready);
-    assert!(accepted.added[0].enabled);
-    assert_eq!(
-        started(&s),
-        2,
-        "accepting the model reuses the running harness"
-    );
 }
 
 #[tokio::test]
@@ -1069,7 +904,6 @@ async fn declare_session_reader(s: &Scene) {
         .unwrap();
     s.rig.machine.handler.on(CommandKind::AgentStart, move |_| {
         Ok(CommandResult::AgentStart(AgentStartResult {
-            home: None,
             reused: false,
             harness_version: "1.0.0".into(),
             descriptor: serde_json::from_value(descriptor.clone()).unwrap(),
@@ -1196,7 +1030,6 @@ async fn the_conversations_a_harness_holds_are_listed_with_the_thread_that_adopt
     declares["capabilities"]["discover_sessions"] = json!(true);
     s.rig.machine.handler.on(CommandKind::AgentStart, move |_| {
         Ok(CommandResult::AgentStart(AgentStartResult {
-            home: None,
             reused: false,
             harness_version: "1.0.0".to_owned(),
             descriptor: serde_json::from_value(declares.clone()).unwrap(),
@@ -1281,7 +1114,7 @@ async fn inline_key_creation_commits_before_its_first_vendor_read_and_returns_cu
     });
     let secret = "inline-key-fixture-not-in-the-response";
     let body = json!({"kind":"api","name":"Read after accepting inline key","home_id":s.tree.org.base.id,
-        "runtime_location":{"kind":"machine","machine_id":s.rig.machine_id},"api_key":secret,
+        "runtime_machine_id":s.rig.machine_id,"api_key":secret,
         "upstreams":[{"protocol":"openai-responses","base_url":"https://model.example.test/v1","options":{}}]});
     let reply = s
         .rig
@@ -1634,48 +1467,6 @@ async fn a_refresh_answers_when_the_facts_are_read_though_the_unit_never_answers
         "a model read that gave up does not take back the facts"
     );
     s.rig.machine.handler.release();
-}
-
-#[tokio::test]
-async fn a_native_copy_names_its_reported_expiry_without_promising_a_fixed_duration() {
-    let s = Scene::new().await;
-    let mut descriptor = declared(&s).await;
-    descriptor["credentials"] = json!({"issues":[{"form":"native_account_access","custody":"shared","lifetime_secs":null,"expires":true}],"accepts":["native_account_access"]});
-    let mut conn = s.rig.world.conn().await;
-    sqlx::query("UPDATE agents SET descriptor=$2 WHERE id=$1")
-        .bind(s.on.agent)
-        .bind(descriptor)
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-    sqlx::query(
-        "UPDATE providers SET kind='subscription',agent_id=$2,harness_kind='fake' WHERE id=$1",
-    )
-    .bind(s.on.provider)
-    .bind(s.on.agent)
-    .execute(&mut *conn)
-    .await
-    .unwrap();
-    drop(conn);
-    let provider = s
-        .rig
-        .world
-        .app
-        .call(ProviderGet, &[&s.on.provider])
-        .token(&s.ada.token)
-        .send()
-        .await
-        .ok();
-    let form = provider
-        .arrangements
-        .into_iter()
-        .find(|row| row.kind == orch_api_contract::binding::ArrangementType::CredentialShared)
-        .unwrap()
-        .form
-        .unwrap();
-    assert!(form.expires);
-    assert_eq!(form.lifetime_secs, None);
-    assert_eq!(form.name, "native_account_access");
 }
 
 #[tokio::test]

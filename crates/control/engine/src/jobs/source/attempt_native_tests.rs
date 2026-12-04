@@ -1032,7 +1032,6 @@ async fn inline_retained_native_success_preserves_repository_identity_with_a_mar
         };
         let effect = effect_id.ok_or("inline effect absent")?;
         let body = GitPrepare {
-            work: None,
             environment_id: preparing.plan.environment,
             job_id: effect,
             directory: directory.clone(),

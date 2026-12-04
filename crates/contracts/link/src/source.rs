@@ -14,9 +14,6 @@ use crate::commands::{FsAccess, Secret};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitPrepare {
-    /// Progress belongs to this attempt. The timeout measures time without clone progress.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub work: Option<crate::commands::WorkReport>,
     /// The owning environment.
     pub environment_id: Id,
     /// The durable preparation job.

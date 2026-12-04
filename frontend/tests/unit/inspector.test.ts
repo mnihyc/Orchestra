@@ -11,7 +11,7 @@ import { layoutRows } from '@/features/files/FileTree';
 import { LANGUAGES, extensionOf, languageById, languageOf } from '@/features/files/languages';
 import { chosenViewer, defaultViewer, factsOf, viewersFor } from '@/features/files/viewers';
 import { layOut } from '@/features/inspector/Processes';
-import { environmentStatusWord, outlineKindWord, refusalWord } from '@/features/inspector/words';
+import { applyWord, environmentStatusWord, outlineKindWord, refusalWord } from '@/features/inspector/words';
 import type { DirEntry, ProcessInfo } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { type ShellSocketLike, connectShell, PING_EVERY_MS } from '@/realtime/terminal';
@@ -304,6 +304,11 @@ describe('the words for what the API names', () => {
     const t = i18n.getFixedT(locale);
     try {
       expect(refusalWord(t, 'excluded_by_policy')).toBe(t('start.reason.excluded_by_policy'));
+      for (const mode of ['next_turn', 'new_session', 'recreate_environment'] as const) {
+        const word = applyWord(t, mode);
+        expect(word).toBe(t(`composer.model.applies.${mode}`));
+        expect(word).not.toMatch(/^composer\./u);
+      }
       for (const state of ['none', 'provisioning', 'running', 'stopped', 'recreating', 'moving', 'failed', 'offline', 'disabled', 'removed'] as const) {
         const word = environmentStatusWord(t, state);
         expect(word).toBe(t(`environments.status.${state}`));
@@ -312,6 +317,7 @@ describe('the words for what the API names', () => {
       expect(refusalWord(t, 'a_reason_added_later')).toBe(refusalWord(t, 'disabled'));
       expect(refusalWord(t, null)).toBe(refusalWord(t, 'disabled'));
       expect(refusalWord(t, 'excluded_by_policy')).not.toMatch(/^(?:inspector|start)\./u);
+      expect(applyWord(t, 'on_a_tuesday')).toBe(applyWord(t, 'next_turn'));
       expect(outlineKindWord(t, 'a_kind_added_later')).toBe(outlineKindWord(t, 'marker'));
       expect(environmentStatusWord(t, 'sleeping')).toBe(environmentStatusWord(t, 'none'));
     } finally { await setLocale('en'); }

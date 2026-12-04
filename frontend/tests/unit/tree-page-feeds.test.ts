@@ -41,23 +41,10 @@ it('a retired branch cannot restore rows from its late native answer',async()=>{
   expect(nodes()).toBeUndefined();expect(live.subscribe).not.toHaveBeenCalled();
 });
 
-it('a tree released during a reader change never opens for the replacement reader', async () => {
-  calls.get.mockResolvedValue(reply());
-  const { feeds } = setup();
-  const release = feeds.watch('root', 'root');
-  await vi.waitFor(() => expect(nodes()?.has('project')).toBe(true));
-  cleanups.push(client.session.subscribe(release));
-  client.session.setState({ status: 'signed_in', userId: 'second-person', readerVersion: (client.session.getState().readerVersion ?? 0) + 1 });
-  await Promise.resolve();
-  expect(calls.get).toHaveBeenCalledTimes(1);
-  expect(nodes()).toBeUndefined();
-});
-
 it('replacing the reader retires its pending answer and starts a current native opening',async()=>{
   const pending:((value:Reply)=>void)[]=[];calls.get.mockImplementation(()=>new Promise((resolve)=>{pending.push(resolve);}));
   const live=setup();live.feeds.watch('root','root');
   client.session.setState({status:'signed_in',userId:'second-person',readerVersion:(client.session.getState().readerVersion??0)+1});
-  await Promise.resolve();
   expect(pending).toHaveLength(2);pending[1]?.(reply('Second reader',2));
   await vi.waitFor(()=>expect(nodes()?.get('project')?.name).toBe('Second reader'));
   pending[0]?.(reply('First reader',1));await Promise.resolve();await Promise.resolve();
@@ -75,33 +62,15 @@ it('a late HTTP repair cannot replace a newer live page',async()=>{
   expect(nodes()?.get('project')?.name).toBe('Live');expect(live.subscribe).toHaveBeenCalledTimes(1);
 });
 
-it('an authority resync keeps the rows on screen until its fresh page replaces them, and cancels its in-flight repair',async()=>{
+it('an authority resync clears the old projection and cancels its in-flight repair before reopening',async()=>{
   calls.get.mockResolvedValueOnce(reply());const live=setup();live.feeds.watch('root','root');
   await vi.waitFor(()=>expect(live.listeners).toHaveLength(1));
-  let finish!:(value:Reply)=>void;let fresh!:(value:Reply)=>void;
-  calls.get.mockReturnValueOnce(new Promise((resolve)=>{finish=resolve;})).mockReturnValueOnce(new Promise((resolve)=>{fresh=resolve;}));
+  let finish!:(value:Reply)=>void;calls.get.mockReturnValueOnce(new Promise((resolve)=>{finish=resolve;})).mockResolvedValueOnce(reply('Current authority',3));
   live.feeds.refresh('root');live.listeners[0]?.onFrame({op:'resync',id:1,feed:hierarchyFeed(),reload:true});
-  // The slow fresh page has not answered: the tree still shows what it showed, marked as being read.
-  expect(nodes()?.get('project')?.name).toBe('Original');
-  expect(useTreeStore.getState().byOrg.get('root')?.branches?.get('root')?.pending).toBe(true);
-  finish(reply('Retired authority',2));await Promise.resolve();await Promise.resolve();
-  expect(nodes()?.get('project')?.name).toBe('Original');
-  fresh(reply('Current authority',3));
-  await vi.waitFor(()=>expect(nodes()?.get('project')?.name).toBe('Current authority'));
-  expect(useTreeStore.getState().byOrg.get('root')?.branches?.get('root')?.pending).toBe(false);
-});
-
-it('forgets the rows only when the source ends for this reader, and keeps them through a failure of the line',async()=>{
-  calls.get.mockResolvedValueOnce(reply());const live=setup();live.feeds.watch('root','root');
-  await vi.waitFor(()=>expect(live.listeners).toHaveLength(1));
-  live.listeners[0]?.onFrame({op:'error',id:1,code:'read_unavailable',detail:'busy'});
-  expect(nodes()?.get('project')?.name).toBe('Original');
-  expect(useTreeStore.getState().byOrg.get('root')?.error).toBeInstanceOf(Error);
-  calls.get.mockResolvedValueOnce(reply('Again',2));live.feeds.refresh('root');
-  await vi.waitFor(()=>expect(live.listeners).toHaveLength(2));
-  await vi.waitFor(()=>expect(nodes()?.get('project')?.name).toBe('Again'));
-  live.listeners[1]?.onFrame({op:'closed',id:2,feed:hierarchyFeed(),reason:'revoked'});
   expect(nodes()?.size??0).toBe(0);
+  await vi.waitFor(()=>expect(nodes()?.get('project')?.name).toBe('Current authority'));
+  finish(reply('Retired authority',2));await Promise.resolve();await Promise.resolve();
+  expect(nodes()?.get('project')?.name).toBe('Current authority');
 });
 
 it('retrying an initial failure reads its first page again without requiring another view',async()=>{
@@ -134,20 +103,4 @@ it('retains the last shape while an order change retires its old cursors and ope
   expect(nodes()?.get('project')?.name).toBe('Original');
   finish(reply('New first screen',2));await vi.waitFor(()=>expect(nodes()?.get('project')?.name).toBe('New first screen'));
   expect(calls.get).toHaveBeenCalledTimes(2);
-});
-
-it('keeps the visible pages in flight when the sidebar first reports its saved order', async () => {
-  let answer!: (value: Reply) => void;
-  calls.get.mockReturnValue(new Promise<Reply>((resolve) => { answer = resolve; }));
-  const { feeds } = setup();
-  const selection = { sort: 'navigation', locale: 'en' } as const;
-  feeds.configure('root', selection);
-  feeds.watch('root', 'root');
-  feeds.watch('root', 'project');
-  feeds.configure('root', selection, 'saved order');
-  await vi.waitFor(() => expect(calls.get).toHaveBeenCalledTimes(2));
-  answer(reply());
-  await vi.waitFor(() => expect(nodes()?.has('project')).toBe(true));
-  feeds.configure('root', selection, 'changed order');
-  await vi.waitFor(() => expect(calls.get).toHaveBeenCalledTimes(4));
 });

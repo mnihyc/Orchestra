@@ -120,10 +120,11 @@ pub async fn prepare(
     }
     if let Some(model) = &program.model {
         let choices = crate::routes::threads::binding::ask_models(conn, &principal, root).await?;
-        if !choices
-            .iter()
-            .any(|choice| choice.selection.backend == model.backend && choice.allowed)
-        {
+        if !choices.iter().any(|choice| {
+            choice.selection.provider_id == model.provider_id
+                && choice.selection.model == model.model
+                && choice.allowed
+        }) {
             return Err(ApiError::invalid(
                 "program.model",
                 "Choose an allowed API model in this organization",
@@ -198,14 +199,14 @@ async fn files(
             )
             .with("limit", limit));
         }
-        let taken = crate::attachments::Taken::protected(
-            orch_blob_contract::range::BlobMeta {
+        let taken = crate::attachments::Taken {
+            meta: orch_blob_contract::range::BlobMeta {
                 hash: blob,
                 size: meta.size,
             },
-            crate::uploads::clean_name("first_input.content.name", &name)?,
-            false,
-        );
+            name: crate::uploads::clean_name("first_input.content.name", &name)?,
+            supplied_bytes: false,
+        };
         // Retain through the original native source witness before inspecting any stored bytes.
         crate::attachments::retain(ctx, conn, principal, &taken).await?;
         let described = crate::attachments::describe(ctx, &taken.meta, &taken.name).await?;

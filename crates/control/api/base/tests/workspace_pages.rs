@@ -162,9 +162,6 @@ async fn a_cached_cursor_cannot_change_path_source_generation_or_outlive_its_idl
 async fn offline_opened_versions_are_bounded_deduplicated_and_change_invalidates_the_cursor()
 -> Proof {
     let site = Site::new().await;
-    site.world
-        .set("storage.relay_transfers", serde_json::json!(false))
-        .await;
     sqlx::query("UPDATE environments SET facts=jsonb_set(facts,'{index}','\"live\"') WHERE id=$1")
         .bind(site.environment)
         .execute(&site.world.db.pool)
@@ -184,7 +181,7 @@ async fn offline_opened_versions_are_bounded_deduplicated_and_change_invalidates
         site.app()
             .app
             .blobs
-            .register(&mut conn, &blob, site.world.now())
+            .register(&mut conn, blob, site.world.now())
             .await?;
         storage::record_cached(
             &mut conn,
@@ -237,7 +234,7 @@ async fn offline_opened_versions_are_bounded_deduplicated_and_change_invalidates
     site.app()
         .app
         .blobs
-        .register(&mut conn, &blob, site.world.now())
+        .register(&mut conn, blob, site.world.now())
         .await?;
     storage::record_cached(
         &mut conn,

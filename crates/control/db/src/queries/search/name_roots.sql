@@ -28,7 +28,6 @@ WITH held AS MATERIALIZED (
         UNION ALL SELECT 'mcp_server',id,home_id,org_id,owner_id FROM mcp_servers WHERE deleted_at IS NULL
         UNION ALL SELECT 'mount',id,home_id,org_id,owner_id FROM mounts WHERE deleted_at IS NULL
         UNION ALL SELECT 'skill',id,home_id,org_id,owner_id FROM skills WHERE deleted_at IS NULL
-        UNION ALL SELECT 'pool',id,home_id,org_id,owner_id FROM pools WHERE deleted_at IS NULL
         UNION ALL SELECT 'machine',id,home_id,org_id,owner_id FROM machines WHERE deleted_at IS NULL
       ), seeds AS (
         SELECT m.org_id place FROM org_members m WHERE m.user_id=$1

@@ -248,42 +248,6 @@ pub fn shown_path(path: &str, directory: &str) -> String {
     }
 }
 
-/// The quote mark that opens and closes a JSON string.
-const QUOTE: char = '\u{22}';
-
-/// The text of a string member of a call's input that is still being written, once that member is whole (a
-/// `description` whose closing quote has come is read while the `prompt` after it is still being written); `None`
-/// while it is not.
-#[must_use]
-pub fn partial_text(partial: &str, member: &str) -> Option<String> {
-    let key = format!("\"{member}\"");
-    let mut from = 0;
-    while let Some(at) = partial[from..].find(&key) {
-        let after = from + at + key.len();
-        from = after;
-        let Some(value) = partial[after..].trim_start().strip_prefix(':') else {
-            continue;
-        };
-        let Some(body) = value.trim_start().strip_prefix(QUOTE) else {
-            continue;
-        };
-        // The string ends at the first quote that no backslash escapes; until it is written the member is not whole.
-        let mut escaped = false;
-        for (index, character) in body.char_indices() {
-            match character {
-                _ if escaped => escaped = false,
-                '\\' => escaped = true,
-                QUOTE => {
-                    return serde_json::from_str::<String>(&format!("\"{}\"", &body[..index])).ok();
-                }
-                _ => {}
-            }
-        }
-        return None;
-    }
-    None
-}
-
 fn text_of<'a>(input: &'a Json, member: &str) -> Option<&'a str> {
     input.get(member).and_then(Json::as_str)
 }
@@ -937,35 +901,6 @@ pub fn is_exec_tool(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_member_of_a_call_still_being_written_is_read_once_it_is_whole() {
-        let written =
-            r#"{"description":"Find the \"login\" flow","prompt":"Look at src/login.ts and"#;
-        assert_eq!(
-            partial_text(written, "description").as_deref(),
-            Some(r#"Find the "login" flow"#)
-        );
-        assert_eq!(
-            partial_text(written, "prompt"),
-            None,
-            "the prompt is still being written"
-        );
-        assert_eq!(partial_text(written, "subagent_type"), None);
-        assert_eq!(
-            partial_text(r#"{"description": "Half"#, "description"),
-            None
-        );
-        assert_eq!(
-            partial_text(r#"{"description" : "Spaced", "x":1}"#, "description").as_deref(),
-            Some("Spaced")
-        );
-        assert_eq!(
-            partial_text(r#"{"description":"Ends in a backslash \\","#, "description").as_deref(),
-            Some(r"Ends in a backslash \")
-        );
-        assert_eq!(partial_text(r#"{"description":7}"#, "description"), None);
-    }
-
     use super::*;
     use serde_json::json;
 

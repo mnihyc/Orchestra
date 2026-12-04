@@ -91,15 +91,13 @@ impl NativeSource for Source {
                     return Err(Error::Refused);
                 }
             }
-            if !read.result {
-                require_model(
-                    conn,
-                    principal,
-                    selected.material.identity.place(),
-                    &selected.config,
-                )
-                .await?;
-            }
+            require_model(
+                conn,
+                principal,
+                selected.material.identity.place(),
+                &selected.config,
+            )
+            .await?;
             Ok(())
         })
     }
@@ -183,12 +181,12 @@ async fn read_selection(
     if options::resolve(conn, &identity).await?.fingerprint != work.policy {
         return Err(SourceChange::Settings.error().into());
     }
-    let selected = select_with_backend_snapshot(
+    let selected = select_with_snapshot(
         conn,
         caller,
         work.target,
         work.range,
-        Some(&work.selected),
+        Some(&work.model),
         now,
         Some(&work.source),
     )
@@ -215,13 +213,7 @@ impl Work {
         if let Some(http) = &self.http {
             http.lock_identity(conn).await?;
         }
-        lock_sources(
-            conn,
-            self.target,
-            &self.refs,
-            self.selected.offering()?.provider,
-        )
-        .await?;
+        lock_sources(conn, self.target, &self.refs, self.model.provider_id).await?;
         // Match the journal's cache-before-request publication order.
         sqlx::query("SELECT s.id FROM resource_summaries s JOIN resource_summary_requests r ON r.summary_id=s.id WHERE r.id=$1 FOR UPDATE OF s").bind(self.request).fetch_optional(&mut *conn).await.map_err(DbError::from)?.ok_or_else(refused)?;
         sqlx::query("SELECT id FROM resource_summary_requests WHERE id=$1 FOR UPDATE")
@@ -272,7 +264,11 @@ pub(super) async fn lock_sources(
     if !thread_ids.is_empty() {
         threads::tools::lock_threads(conn, &thread_ids).await?;
     }
-    rows::lock_places(conn, &nodes).await?;
+    nodes.sort_unstable();
+    nodes.dedup();
+    for node in nodes {
+        hierarchy::lock(conn, node).await?;
+    }
     if let SummaryTarget::Chat { id } | SummaryTarget::ChatTitle { id } = target {
         chat_ids.push(id);
     }
@@ -359,16 +355,14 @@ impl Authority {
         command: &Outgoing,
     ) -> Result<Self, EngineError> {
         if command.kind != CommandKind::ProviderComplete
-            || command.key != SerialKey::Provider(work.selected.offering()?.provider)
+            || command.key != SerialKey::Provider(work.model.provider_id)
         {
             return Err(refused());
         }
-        let endpoint = orch_db::queries::semantic::endpoint_fingerprint(
-            conn,
-            work.selected.offering()?.provider,
-        )
-        .await?
-        .ok_or_else(refused)?;
+        let endpoint =
+            orch_db::queries::semantic::endpoint_fingerprint(conn, work.model.provider_id)
+                .await?
+                .ok_or_else(refused)?;
         Ok(Self {
             work: Some(work),
             automatic: None,
@@ -432,7 +426,7 @@ impl Authority {
             return Ok(None);
         }
         let provider = match (&self.work, &self.automatic) {
-            (Some(work), None) => work.selected.offering()?.provider,
+            (Some(work), None) => work.model.provider_id,
             (None, Some(source)) => source.provider(),
             _ => return Ok(None),
         };
@@ -457,7 +451,7 @@ impl Authority {
         let call:Option<StoredCall>=sqlx::query_as("SELECT provider_id,person_id,issued_by,entry_id,resource_request_id,resource_call_id FROM summary_calls WHERE id=$1 AND purpose='summary' AND cancel_reason IS NULL").bind(command.id).fetch_optional(&mut *conn).await.map_err(DbError::from)?;
         if call.as_ref().map(|row| (row.0, row.1, row.2, row.4, row.5))
             != Some((
-                work.selected.offering()?.provider,
+                work.model.provider_id,
                 Some(work.payer),
                 work.issuer,
                 Some(work.request),
@@ -467,8 +461,8 @@ impl Authority {
             return Ok(None);
         }
         let request: ProviderComplete = serde_json::from_value(body.clone())?;
-        if request.provider_id != work.selected.offering()?.provider
-            || request.model_name != work.selected.offering()?.offering
+        if request.provider_id != work.model.provider_id
+            || request.model_name != work.model.model
             || request.purpose != orch_link_contract::commands::CompletionPurpose::Summary
         {
             return Ok(None);
@@ -522,18 +516,8 @@ impl Authority {
             return Ok(None);
         }
         if self.call != work.call
-            || request.provider_id
-                != work
-                    .config
-                    .offering()
-                    .map_err(EngineError::unreadable)?
-                    .provider
-            || request.model_name
-                != work
-                    .config
-                    .offering()
-                    .map_err(EngineError::unreadable)?
-                    .offering
+            || request.provider_id != work.config.provider_id
+            || request.model_name != work.config.model_name
         {
             let Some(recovery) = crate::calls::read_root(
                 conn,
@@ -605,13 +589,11 @@ impl Authority {
         command: &CommandRow,
     ) -> Result<bool, EngineError> {
         let native = NewCommand {
-            native_target: None,
             id: command.id,
             machine_id: command.machine_id,
             kind: &command.kind,
             body: &command.body,
             serial_key: command.serial_key(),
-            content_transit: command.content_transit,
             deadline_at: command.deadline_at,
         };
         Ok(self.front(conn, &native).await?.is_none())
@@ -645,8 +627,6 @@ impl Authority {
             };
         }
         let native = NewCommand {
-            content_transit: false,
-            native_target: None,
             id: command.id,
             machine_id: command.machine_id,
             kind: &command.kind,

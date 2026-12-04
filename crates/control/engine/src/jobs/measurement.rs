@@ -256,8 +256,7 @@ impl Engine {
     ) -> Result<PreparedObservation, EngineError> {
         let identity = request.hash()?;
         let association = source.identity()?;
-        // Keep the nested source checks out of the inventory planner's future layout.
-        let count = Box::pin(self.measure_request(request, Some(source))).await?;
+        let count = self.measure_request(request, Some(source)).await?;
         Ok(PreparedObservation::new(identity, association, count))
     }
     /// Existing fork planning consumes the same source-aware supplier; its native Source stays one definition.
@@ -309,17 +308,7 @@ impl Engine {
         request: Request,
         source: Option<&Preparation>,
     ) -> Result<Count, EngineError> {
-        let copy = if source.is_none() {
-            crate::mount_copies::location::preparation::active()
-                .map(|copy| copy.measurement())
-                .transpose()?
-        } else {
-            None
-        };
-        let count = if let Some(copy) = &copy {
-            self.measure_request_from(request.clone(), Some(copy))
-                .await?
-        } else if source.is_none()
+        let count = if source.is_none()
             && let Some(planning) = crate::jobs::lifecycle_commands::planning::active()
         {
             planning.reuse_measurement(self, &request).await?

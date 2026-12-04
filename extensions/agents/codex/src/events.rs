@@ -392,8 +392,6 @@ pub fn native_settings_snapshot(asked: &Json) -> BTreeMap<String, Json> {
 /// What the mapper is told about the session it follows.
 #[derive(Debug, Clone)]
 pub struct MapperConfig {
-    /// The physical opening that owns every asynchronous lifecycle report.
-    pub opening_id: Id,
     /// The resolved session allowance for retained native output.
     pub output_capture_bytes: u64,
     /// The thread of Orch.
@@ -1188,8 +1186,6 @@ impl Mapper {
             self.pending_turn = None;
             // Unloaded is not evidence that native tools or child processes ended.
             out.push(SessionEvent::SessionLost(SessionLost {
-                expected: false,
-                opening_id: self.config.opening_id,
                 uncertain: false,
                 reason: "Codex closed the session while a turn was running.".into(),
             }));
@@ -1321,12 +1317,6 @@ impl Mapper {
     #[must_use]
     pub fn last_failure_row(&self) -> Option<&'static str> {
         self.last_failure_row
-    }
-
-    /// The physical opening of this mapper, retained by a replay before it starts asynchronous reads.
-    #[must_use]
-    pub fn opening_id(&self) -> Id {
-        self.config.opening_id
     }
 
     /// The thread of Orch.
@@ -1640,7 +1630,7 @@ impl Mapper {
         out
     }
 
-    pub(crate) fn observe_request(
+    fn observe_request(
         &mut self,
         method: &str,
         params: &Json,
@@ -4192,8 +4182,6 @@ impl Mapper {
         self.turn = None;
         self.pending_turn = None;
         out.push(SessionEvent::SessionLost(SessionLost {
-            expected: false,
-            opening_id: self.config.opening_id,
             uncertain: false,
             reason: reason.to_owned(),
         }));
@@ -4481,7 +4469,7 @@ fn generated_image_blob(
 /// The picture a tool item points to, kept as a blob of its own, with the type its name says. `None` when
 /// the file is not on this machine or is not a picture of a kind the mapper knows.
 fn image_blob(path: &str, outputs: &OutputStore) -> Option<(Hash, String)> {
-    if path.is_empty() || !outputs.native_paths_allowed() {
+    if path.is_empty() {
         return None;
     }
     let media_type = match Path::new(path)
@@ -4757,18 +4745,6 @@ mod tests {
     const THREAD: &str = "thr_main";
     const TURN: &str = "turn_1";
 
-    #[test]
-    fn an_isolated_native_image_path_never_reads_a_file_on_the_connector() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("private.png");
-        std::fs::write(&path, b"private connector bytes").unwrap();
-        let outputs = OutputStore::new(dir.path().join("outputs"));
-        assert!(image_blob(path.to_str().unwrap(), &outputs).is_some());
-        outputs.deny_native_paths();
-        assert!(image_blob(path.to_str().unwrap(), &outputs).is_none());
-        assert!(generated_image_blob(&json!({"savedPath":path,"result":""}), &outputs).is_none());
-    }
-
     fn id(n: u8) -> Id {
         format!("0199abcd-1234-7000-8000-0000000000{n:02}")
             .parse()
@@ -4788,7 +4764,6 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             Self {
                 mapper: Mapper::new(MapperConfig {
-                    opening_id: orch_types::new_id(),
                     output_capture_bytes: 67_108_864,
                     thread_id: id(1),
                     segment_id: id(2),
@@ -5092,7 +5067,6 @@ mod tests {
         let replayed = replay(
             &[json!({"id":TURN, "status":"completed", "items":[item]})],
             MapperConfig {
-                opening_id: orch_types::new_id(),
                 output_capture_bytes: 67_108_864,
                 thread_id: id(1),
                 segment_id: id(2),
@@ -7671,7 +7645,6 @@ mod tests {
                 command("c1", "completed", json!("9"), json!("ok\n"), json!(0)),
             ] })];
         let config = MapperConfig {
-            opening_id: orch_types::new_id(),
             output_capture_bytes: 67_108_864,
             thread_id: id(1),
             segment_id: id(2),
@@ -7707,7 +7680,6 @@ mod tests {
             replay(
                 &running,
                 MapperConfig {
-                    opening_id: orch_types::new_id(),
                     output_capture_bytes: 67_108_864,
                     thread_id: id(1),
                     segment_id: id(2),
@@ -7734,7 +7706,6 @@ mod tests {
             })
             .collect();
         let config = MapperConfig {
-            opening_id: orch_types::new_id(),
             output_capture_bytes: 67_108_864,
             thread_id: id(1),
             segment_id: id(2),
@@ -7784,7 +7755,6 @@ mod tests {
         ];
         let source_before = serde_json::to_vec(&turns).unwrap();
         let config = MapperConfig {
-            opening_id: orch_types::new_id(),
             output_capture_bytes: 67_108_864,
             thread_id: id(1),
             segment_id: id(2),
@@ -7893,7 +7863,6 @@ mod tests {
             windows: None,
         };
         let config = MapperConfig {
-            opening_id: orch_types::new_id(),
             output_capture_bytes: 67_108_864,
             thread_id: id(1),
             segment_id: id(2),

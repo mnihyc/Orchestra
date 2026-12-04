@@ -19,18 +19,12 @@ import {ErrorAlert,ErrorState} from '@/ui/ErrorState';
 import {Input} from '@/ui/Input';
 import {SkeletonRows} from '@/ui/Skeleton';
 
-export function MoveProgram({thread,initialDestination,open,onClose,sourceError=null}:{
-  thread:Thread;
-  initialDestination?:PickedPlace | undefined;
-  open:boolean;
-  onClose:()=>void;
-  sourceError?:unknown;
-}){
+export function MoveProgram({thread,open,onClose,sourceError=null}:{thread:Thread;open:boolean;onClose:()=>void;sourceError?:unknown}){
   const {t}=useTranslation();
   const navigate=useNavigate();
   const reader=useStore(client.session,(state)=>JSON.stringify([state.userId,state.readerVersion,state.status]));
   const [firstReader]=useState(reader);
-  const [place,setPlace]=useState<PickedPlace|null>(initialDestination ?? null);
+  const [place,setPlace]=useState<PickedPlace|null>(null);
   const [standing,setStanding]=useState<CopyDestinationJudgement|null>(null);
   const [pending,setPending]=useState(false),[failure,setFailure]=useState<unknown>(null);
   const [attempt,setAttempt]=useState<{body:AskMoveOutBody;key:string}|null>(null);

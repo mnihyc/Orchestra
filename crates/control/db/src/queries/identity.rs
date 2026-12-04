@@ -777,33 +777,6 @@ pub struct SessionProof {
     pub revoked_at: Option<DateTime<Utc>>,
 }
 
-/// The account and retained session matched by one cookie. Only guarded renewal grants a token.
-#[derive(sqlx::FromRow)]
-pub struct SessionAccount {
-    /// The session whose expiry and revocation renewal checks.
-    pub session_id: Id,
-    /// The session's recorded expiry and any revocation.
-    #[sqlx(flatten)]
-    pub proof: SessionProof,
-    /// The person whose profile the browser will receive if renewal succeeds.
-    #[sqlx(flatten)]
-    pub user: UserRow,
-}
-
-/// The supplied cookie's session and account at one observation, including an ended session.
-pub async fn session_account_by_refresh_hash(
-    conn: &mut Conn,
-    hash: &[u8],
-) -> Result<Option<SessionAccount>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT u.*,s.id AS session_id,s.user_id,s.expires_at,s.revoked_at
-        FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.refresh_hash=$1",
-    )
-    .bind(hash)
-    .fetch_optional(conn)
-    .await?)
-}
-
 /// Observes only the cookie presented by this request, including its retained ending facts.
 pub async fn session_proof_by_refresh_hash(
     conn: &mut Conn,
@@ -1050,16 +1023,13 @@ pub async fn session_inventory(
     now: DateTime<Utc>,
     after: Option<(DateTime<Utc>, Id)>,
     limit: i64,
-    search: &str,
 ) -> Result<Vec<SessionListed>, DbError> {
     let (at, id) = after.map_or((None, None), |(at, id)| (Some(at), Some(id)));
-    let named = super::search::matching_sql("concat_ws(' ',user_agent,host(ip))", "$6");
-    let patterns = super::search::Query::parse(search).like_patterns();
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT id,user_id,user_agent,host(ip) AS ip,created_at,last_used_at,expires_at FROM sessions
+    Ok(sqlx::query_as("SELECT id,user_id,user_agent,host(ip) AS ip,created_at,last_used_at,expires_at FROM sessions
         WHERE user_id=$1 AND revoked_at IS NULL AND expires_at>$2
         AND ($3::timestamptz IS NULL OR created_at<$3 OR (created_at=$3 AND id>$4))
-        AND ({named}) ORDER BY created_at DESC,id LIMIT $5")))
-        .bind(user).bind(now).bind(at).bind(id).bind(limit).bind(patterns).fetch_all(conn).await?)
+        ORDER BY created_at DESC,id LIMIT $5")
+        .bind(user).bind(now).bind(at).bind(id).bind(limit).fetch_all(conn).await?)
 }
 /// Refresh the exact previously emitted live sessions, never a replacement page.
 pub async fn session_inventory_selected(
@@ -1071,28 +1041,6 @@ pub async fn session_inventory_selected(
     Ok(sqlx::query_as("SELECT id,user_id,user_agent,host(ip) AS ip,created_at,last_used_at,expires_at FROM sessions
         WHERE user_id=$1 AND id=ANY($2) AND revoked_at IS NULL AND expires_at>$3 ORDER BY created_at DESC,id")
         .bind(user).bind(ids).bind(now).fetch_all(conn).await?)
-}
-
-/// Ends exactly the live session that owns this cookie. PostgreSQL rechecks the predicate
-/// after a concurrent session writer; only the transaction that ended it records a sign-out.
-pub async fn revoke_cookie_session(
-    conn: &mut Conn,
-    refresh_hash: &[u8],
-    now: DateTime<Utc>,
-) -> Result<Option<(Id, Id)>, DbError> {
-    let ended: Option<(Id, Id)> = sqlx::query_as(
-        "UPDATE sessions SET revoked_at=$2
-          WHERE refresh_hash=$1 AND revoked_at IS NULL AND expires_at>$2 RETURNING id,user_id",
-    )
-    .bind(refresh_hash)
-    .bind(now)
-    .fetch_optional(&mut *conn)
-    .await?;
-    if let Some((session, user)) = ended {
-        drop_session_tokens(conn, session).await?;
-        crate::sequences::notify_identity(conn, user).await?;
-    }
-    Ok(ended)
 }
 
 /// Ends the session `session` of `user`, and drops its access tokens. The
@@ -1111,19 +1059,14 @@ pub async fn revoke_session(
     .bind(now)
     .execute(&mut *conn)
     .await?;
-    drop_session_tokens(conn, session).await?;
+    sqlx::query("DELETE FROM access_tokens WHERE session_id = $1")
+        .bind(session)
+        .execute(&mut *conn)
+        .await?;
     if done.rows_affected() == 1 {
         crate::sequences::notify_identity(conn, user).await?;
     }
     Ok(done.rows_affected() == 1)
-}
-
-async fn drop_session_tokens(conn: &mut Conn, session: Id) -> Result<(), DbError> {
-    sqlx::query("DELETE FROM access_tokens WHERE session_id = $1")
-        .bind(session)
-        .execute(conn)
-        .await?;
-    Ok(())
 }
 
 /// Actual subjects of the existing bulk-revocation operation. Expired but
@@ -1219,28 +1162,6 @@ pub struct AccessRow {
     pub user_id: Id,
 }
 
-/// One committed sample of the bearer, its session and the current account.
-#[derive(sqlx::FromRow)]
-pub struct BrowserSession {
-    pub session_id: Id,
-    pub as_admin: bool,
-    pub credential_expires_at: DateTime<Utc>,
-    #[sqlx(flatten)]
-    pub user: UserRow,
-}
-
-/// The caller checks the earlier deadline against its clock after any acquisition wait.
-pub async fn browser_session(
-    conn: &mut Conn,
-    hash: &[u8],
-) -> Result<Option<BrowserSession>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT u.*, s.id AS session_id, s.as_admin, LEAST(a.expires_at,s.expires_at) AS credential_expires_at
-         FROM access_tokens a JOIN sessions s ON s.id=a.session_id JOIN users u ON u.id=s.user_id
-         WHERE a.token_hash=$1 AND s.revoked_at IS NULL"
-    ).bind(hash).fetch_optional(conn).await?)
-}
-
 /// The session behind the access token whose hash is `token_hash`, where
 /// the token has not expired and the session is neither expired nor
 /// revoked at `now`.
@@ -1277,11 +1198,10 @@ pub struct ApiTokenRow {
     pub expires_at: Option<DateTime<Utc>>,
 }
 
-/// The API token whose identity and hash both match, where it is neither revoked
+/// The API token whose hash is `token_hash`, where it is neither revoked
 /// nor expired at `now`. Its last use is noted when another action is not using it.
-pub async fn api_token_by_identity(
+pub async fn api_token_by_hash(
     conn: &mut Conn,
-    key_id: Id,
     token_hash: &[u8],
     now: DateTime<Utc>,
 ) -> Result<Option<ApiTokenRow>, DbError> {
@@ -1293,7 +1213,7 @@ pub async fn api_token_by_identity(
             UPDATE api_tokens SET last_used_at = $2
             WHERE id IN (
                 SELECT id FROM api_tokens
-                WHERE id=$3 AND token_hash = $1 AND revoked_at IS NULL
+                WHERE token_hash = $1 AND revoked_at IS NULL
                   AND (expires_at IS NULL OR expires_at > $2)
                 FOR NO KEY UPDATE SKIP LOCKED
             ) RETURNING id, user_id, scopes, operation_scope, node_id, expires_at
@@ -1301,13 +1221,12 @@ pub async fn api_token_by_identity(
          SELECT * FROM touched
          UNION ALL
          SELECT id, user_id, scopes, operation_scope, node_id, expires_at FROM api_tokens
-         WHERE id=$3 AND token_hash = $1 AND revoked_at IS NULL
+         WHERE token_hash = $1 AND revoked_at IS NULL
            AND (expires_at IS NULL OR expires_at > $2)
            AND NOT EXISTS (SELECT 1 FROM touched)",
     )
     .bind(token_hash)
     .bind(now)
-    .bind(key_id)
     .fetch_optional(conn)
     .await?)
 }
@@ -1456,23 +1375,19 @@ pub async fn api_token_inventory(
     owner: Option<Id>,
     after: Option<(DateTime<Utc>, Id)>,
     limit: i64,
-    search: &str,
 ) -> Result<Vec<ApiTokenInventory>, DbError> {
     let (at, id) = after.map_or((None, None), |(at, id)| (Some(at), Some(id)));
-    let named = super::search::matching_sql("t.name", "$5");
-    let patterns = super::search::Query::parse(search).like_patterns();
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {API_TOKEN_COLUMNS}, u.kind AS owner_kind, u.service_org_id AS owner_org
          FROM api_tokens t JOIN users u ON u.id=t.user_id LEFT JOIN nodes n ON n.id=t.node_id
          WHERE t.revoked_at IS NULL AND ($1::uuid IS NULL OR t.user_id=$1)
            AND ($2::timestamptz IS NULL OR t.created_at<$2 OR (t.created_at=$2 AND t.id>$3))
-         AND ({named}) ORDER BY t.created_at DESC,t.id LIMIT $4"
+         ORDER BY t.created_at DESC,t.id LIMIT $4"
     )))
     .bind(owner)
     .bind(at)
     .bind(id)
     .bind(limit)
-    .bind(patterns)
     .fetch_all(conn)
     .await?)
 }
@@ -2415,33 +2330,6 @@ pub async fn put_interface_state(
     Ok(())
 }
 
-/// Promotes one private picker key under the preference row's lock. Other kinds survive concurrent writes.
-pub async fn note_picker_choice(
-    conn: &mut Conn,
-    user: Id,
-    kind: &str,
-    key: &str,
-    count: i64,
-    at: DateTime<Utc>,
-) -> Result<(), DbError> {
-    sqlx::query(
-        "INSERT INTO user_state (user_id,key,value,updated_at)
-         VALUES ($1,'picker_recents',jsonb_build_object($2::text,
-             CASE WHEN $4::bigint = 0 THEN '[]'::jsonb ELSE jsonb_build_array($3::text) END),$5)
-         ON CONFLICT (user_id,key) DO UPDATE SET value = jsonb_set(
-             user_state.value, ARRAY[$2::text],
-             COALESCE((SELECT jsonb_agg(recent.choice ORDER BY recent.position) FROM (
-                 SELECT choice, min(position) AS position FROM (
-                     SELECT to_jsonb($3::text) AS choice, 0::bigint AS position
-                     UNION ALL
-                     SELECT choice, position FROM jsonb_array_elements(
-                         COALESCE(user_state.value->$2::text,'[]'::jsonb)) WITH ORDINALITY AS old(choice,position)
-                 ) candidates GROUP BY choice ORDER BY min(position) LIMIT $4
-             ) recent), '[]'::jsonb)), updated_at=EXCLUDED.updated_at",
-    ).bind(user).bind(kind).bind(key).bind(count).bind(at).execute(conn).await?;
-    Ok(())
-}
-
 /// Keeps `view` as the entry of `project` in the `project_views` value of the interface state of
 /// `user`, beside the entries of the other projects, under the row's lock: two writes for two
 /// projects do not replace each other. A value that is no object is begun again. The answer is the
@@ -2514,8 +2402,6 @@ pub struct UserSearchRow {
     /// The ordinary public identity projection.
     #[sqlx(flatten)]
     pub user: UserBrief,
-    /// Membership of the explicit selected org, computed with this native result.
-    pub in_org: bool,
     /// The actual owning org of a service identity.
     pub service_org_id: Option<Id>,
 }
@@ -2530,56 +2416,12 @@ pub async fn search_user_rows(
     limit: i64,
     after: Option<(&str, Id)>,
 ) -> Result<Vec<UserSearchRow>, DbError> {
-    search_user_page_rows(
-        conn,
-        &UserSearchPage {
-            caller,
-            text,
-            org,
-            limit,
-            after: after.map(|(name, id)| (i64::MAX, name, id)),
-            recent: &[],
-            include_external: false,
-        },
-    )
-    .await
-}
-
-/// One native account-name page, including this caller's already captured recent identifiers.
-pub struct UserSearchPage<'a> {
-    /// The actor whose shared organizations are searched.
-    pub caller: Id,
-    /// Literal name words or an exact public username/address.
-    pub text: &'a str,
-    /// Optional admitted org.
-    pub org: Option<Id>,
-    /// Also retain the original public/shared-org search outside an explicit org.
-    pub include_external: bool,
-    /// Native batch size.
-    pub limit: i64,
-    /// Last native rank, username and identifier.
-    pub after: Option<(i64, &'a str, Id)>,
-    /// Newest-first private keys; empty leaves ordinary native ordering.
-    pub recent: &'a [Id],
-}
-
-/// Scope filtering still follows this original account projection before its result page fills.
-pub async fn search_user_page_rows(
-    conn: &mut Conn,
-    ask: &UserSearchPage<'_>,
-) -> Result<Vec<UserSearchRow>, DbError> {
     Ok(sqlx::query_as(
-        "WITH picked AS MATERIALIZED (
-            SELECT id,min(position) AS rank FROM unnest($7::uuid[]) WITH ORDINALITY recent(id,position) GROUP BY id
-         ) SELECT u.id, u.kind, u.username, u.display_name, u.avatar_color, u.service_org_id,
-                  ($3::uuid IS NOT NULL AND EXISTS (
-                    SELECT 1 FROM org_members m JOIN nodes d ON d.id=m.domain_id
-                     WHERE m.user_id=u.id AND $3=ANY(d.path))) AS in_org
-           FROM users u LEFT JOIN picked p ON p.id=u.id
+        "SELECT u.id, u.kind, u.username, u.display_name, u.avatar_color, u.service_org_id
+           FROM users u
           WHERE u.status = 'active'
-            AND ((($3::uuid IS NULL OR $9::boolean)
+            AND (($3::uuid IS NULL
                   AND (u.username = lower($2) OR lower(u.email) = lower($2)
-                       OR ($2 = '' AND u.id=ANY($7::uuid[]))
                        OR (EXISTS (SELECT 1 FROM org_members a JOIN org_members b ON a.org_id = b.org_id
                                     WHERE a.user_id = u.id AND b.user_id = $1)
                            AND (starts_with(u.username, lower($2))
@@ -2591,20 +2433,17 @@ pub async fn search_user_page_rows(
                           OR strpos(lower(u.display_name), lower($2)) > 0
                           OR lower(u.email) = lower($2))))
             AND ($5::text IS NULL OR
-                 (COALESCE(p.rank,9223372036854775807),-((u.username=lower($2))::int),u.username,u.id) >
-                 ($8::bigint,-((($5::text)=lower($2))::int),$5::text,$6::uuid))
-          ORDER BY COALESCE(p.rank,9223372036854775807), (u.username = lower($2)) DESC, u.username, u.id
+                 (-((u.username=lower($2))::int),u.username,u.id) >
+                 (-((($5::text)=lower($2))::int),$5::text,$6::uuid))
+          ORDER BY (u.username = lower($2)) DESC, u.username, u.id
           LIMIT $4",
     )
-    .bind(ask.caller)
-    .bind(ask.text)
-    .bind(ask.org)
-    .bind(ask.limit)
-    .bind(ask.after.map(|(_,name,_)|name))
-    .bind(ask.after.map(|(_,_,id)|id))
-    .bind(ask.recent)
-    .bind(ask.after.map(|(rank,_,_)|rank))
-    .bind(ask.include_external)
+    .bind(caller)
+    .bind(text)
+    .bind(org)
+    .bind(limit)
+    .bind(after.map(|(name, _)| name))
+    .bind(after.map(|(_, id)| id))
     .fetch_all(conn)
     .await?)
 }
@@ -2995,51 +2834,12 @@ pub struct UserBrief {
 /// The users `ids`, as others see them; one that is not there is not among
 /// them.
 pub async fn users_brief(conn: &mut Conn, ids: &[Id]) -> Result<Vec<UserBrief>, DbError> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let cached = super::read_facts::with_opening(conn, |facts| {
-        let mut found = Vec::new();
-        let mut missing = Vec::new();
-        for id in ids
-            .iter()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>()
-        {
-            match facts.people.get(&id) {
-                Some(Some(person)) => found.push(person.clone()),
-                Some(None) => {}
-                None => missing.push(id),
-            }
-        }
-        (found, missing)
-    });
-    let wanted = cached
-        .as_ref()
-        .map_or(ids, |(_, missing)| missing.as_slice());
-    let rows: Vec<UserBrief> = if wanted.is_empty() {
-        Vec::new()
-    } else {
-        sqlx::query_as(
-            "SELECT id, kind, username, display_name, avatar_color FROM users WHERE id = ANY($1)",
-        )
-        .bind(wanted)
-        .fetch_all(&mut *conn)
-        .await?
-    };
-    let Some((mut found, missing)) = cached else {
-        return Ok(rows);
-    };
-    let _ = super::read_facts::with_opening(conn, |facts| {
-        facts
-            .people
-            .extend(missing.into_iter().map(|id| (id, None)));
-        facts
-            .people
-            .extend(rows.iter().map(|row| (row.id, Some(row.clone()))));
-    });
-    found.extend(rows);
-    Ok(found)
+    Ok(sqlx::query_as(
+        "SELECT id, kind, username, display_name, avatar_color FROM users WHERE id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(conn)
+    .await?)
 }
 
 /// Rows written directly, for tests of what stands on them. Not part of
@@ -3092,10 +2892,10 @@ pub mod testing {
     /// An API token of `user` that never expires and may do all its user may.
     pub async fn insert_api_token(
         conn: &mut Conn,
-        id: Id,
         user: Id,
         token_hash: &[u8],
     ) -> Result<Id, DbError> {
+        let id = orch_types::new_id();
         sqlx::query(
             "INSERT INTO api_tokens (id, user_id, name, token_hash) VALUES ($1, $2, 'test', $3)",
         )
@@ -3580,8 +3380,6 @@ pub async fn identity_provider_by_key(
 /// `session_id` (`sensitive_purpose`).
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct SignInState {
-    /// Exact callback admitted when this login began, retained across an address publication.
-    pub callback_url: String,
     /// The terms hash acknowledged for this explicitly composed invitation acceptance.
     pub accepted_terms_hash: Option<String>,
     /// Names the sign-in; the browser brings it back.
@@ -3621,8 +3419,8 @@ pub async fn begin_sign_in(conn: &mut Conn, row: &SignInState) -> Result<(), DbE
     sqlx::query(
         "INSERT INTO oidc_states (state, identity_provider_id, nonce, pkce_verifier, redirect_path,
                                   link_user_id, invitation, session_id, sensitive_purpose,
-                                  service_account_id, browser_hash, started_at, expires_at, accept_invitation, link_authority, accepted_terms_hash, callback_url)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+                                  service_account_id, browser_hash, started_at, expires_at, accept_invitation, link_authority, accepted_terms_hash)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
     )
     .bind(&row.state)
     .bind(row.identity_provider_id)
@@ -3640,7 +3438,6 @@ pub async fn begin_sign_in(conn: &mut Conn, row: &SignInState) -> Result<(), DbE
     .bind(row.accept_invitation)
     .bind(&row.link_authority)
     .bind(&row.accepted_terms_hash)
-    .bind(&row.callback_url)
     .execute(conn)
     .await?;
     Ok(())
@@ -3653,7 +3450,7 @@ pub async fn take_sign_in(conn: &mut Conn, state: &str) -> Result<Option<SignInS
         "DELETE FROM oidc_states WHERE state = $1
          RETURNING state, identity_provider_id, nonce, pkce_verifier, redirect_path, link_user_id,
                    invitation, session_id, sensitive_purpose, service_account_id, browser_hash,
-                   started_at, expires_at, accept_invitation, link_authority, accepted_terms_hash, callback_url",
+                   started_at, expires_at, accept_invitation, link_authority, accepted_terms_hash",
     )
     .bind(state)
     .fetch_optional(conn)
@@ -3761,12 +3558,11 @@ pub struct WaysIn {
 
 /// The ways `user` signs in, with their row locked (see [`WaysIn`]).
 pub async fn lock_ways_in(conn: &mut Conn, user: Id) -> Result<WaysIn, DbError> {
-    let password: Option<bool> = sqlx::query_scalar(
-        "SELECT password_hash IS NOT NULL FROM users WHERE id = $1 FOR NO KEY UPDATE",
-    )
-    .bind(user)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let password: Option<bool> =
+        sqlx::query_scalar("SELECT password_hash IS NOT NULL FROM users WHERE id = $1 FOR UPDATE")
+            .bind(user)
+            .fetch_optional(&mut *conn)
+            .await?;
     let providers: Vec<Id> = sqlx::query_scalar(
         "SELECT identity_provider_id FROM user_identities WHERE user_id = $1 ORDER BY linked_at",
     )
@@ -4109,7 +3905,7 @@ mod tests {
             .execute(&mut *conn)
             .await
             .unwrap();
-        let found = api_token_by_identity(&mut conn, token, b"h", now)
+        let found = api_token_by_hash(&mut conn, b"h", now)
             .await
             .unwrap()
             .unwrap();
@@ -4118,7 +3914,7 @@ mod tests {
             (token, ada, vec!["*".to_owned()])
         );
         assert_eq!(
-            api_token_by_identity(&mut conn, token, b"h", now + Duration::days(2))
+            api_token_by_hash(&mut conn, b"h", now + Duration::days(2))
                 .await
                 .unwrap(),
             None
@@ -4128,12 +3924,7 @@ mod tests {
             .execute(&mut *conn)
             .await
             .unwrap();
-        assert_eq!(
-            api_token_by_identity(&mut conn, token, b"h", now)
-                .await
-                .unwrap(),
-            None
-        );
+        assert_eq!(api_token_by_hash(&mut conn, b"h", now).await.unwrap(), None);
     }
 
     #[tokio::test]

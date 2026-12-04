@@ -586,11 +586,6 @@ pub(crate) async fn show_inventory_rows_prepared(
             .is_some_and(Standing::manages);
         let (threads, topics, hidden) = counts.remove(&row.id).unwrap_or_default();
         result.push(EnvironmentListRow {
-            lifecycle: whole
-                .then(|| {
-                    EnvironmentListRow::observed_lifecycle(&row.facts, row.template_id.is_some())
-                })
-                .flatten(),
             list_row: true,
             org_id: row.org_id,
             base: EnvironmentRef {
@@ -729,7 +724,7 @@ pub(crate) async fn show_inventory_prepared(
     let activity = crate::routes::resources::view::environment_activity(conn, &ids).await?;
     let display_settings = &prepared.display_settings;
     let maximum_keep_days =
-        i64::try_from(orch_settings::retention::deleted_keep_days(conn).await?).unwrap_or(i64::MAX);
+        i64::try_from(ctx.app.config.retention.soft_delete_days).unwrap_or(i64::MAX);
     let lifetimes: HashMap<_, _> = orch_db::queries::environments::temporary::among(conn, &ids)
         .await?
         .into_iter()
@@ -744,7 +739,7 @@ pub(crate) async fn show_inventory_prepared(
         .chain(rows.iter().flat_map(|row| {
             exec_version::stored(&row.config)
                 .into_values()
-                .map(|entry| entry.confirmation.by)
+                .map(|entry| entry.by)
         }))
         .collect();
     let people = refusals::user_refs(conn, &people).await?;
@@ -976,7 +971,6 @@ pub(crate) async fn show_inventory_prepared(
                 .filter_map(|(_, topic)| seen(*topic))
                 .collect(),
             threads: shown_threads,
-            threads_next_cursor: None,
             threads_hidden: hidden,
             reach: reach.get(&row.id).copied().unwrap_or_default(),
             workspace_incarnation: Some(incarnation::of(
@@ -1349,7 +1343,6 @@ orch_api_base::__api_bind_58797c68d7!();
 fn job_ref(job: &job_rows::JobRow) -> JobRef {
     let (progress, _) = orch_engine::jobs::runner::read_progress(job);
     JobRef {
-        clone: None,
         id: job.id,
         kind: job.kind.clone(),
         state: match job.state.as_str() {

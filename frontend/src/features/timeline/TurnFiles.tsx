@@ -31,7 +31,7 @@ export function useTurnChanges(threadId: string, turnId: string): TurnChanges {
   const turn = stream === 'main' ? (context.threadId === threadId && context.conversation !== undefined ? context.conversation.turns.get(turnId) : held) : undefined;
   const observed = turn?.files_changed_paths;
   const complete = turn?.files_changed_complete !== false;
-  return useMemo(() => turnChanges(items, order, turnId, { stream, observed, complete }), [items, order, turnId, stream, observed, complete]);
+  return useMemo(() => turnChanges(new Map([...items].filter(([, item]) => item.stream === stream)), order, turnId, observed, complete), [items, order, turnId, stream, observed, complete]);
 }
 
 export function turnFilesLabel(t: TFunction, changes: TurnChanges): string {

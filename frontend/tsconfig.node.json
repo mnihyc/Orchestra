@@ -24,7 +24,6 @@
     "playwright.config.ts",
     "playwright.native.config.ts",
     "playwright.paste.config.ts",
-    "playwright.profile.config.ts",
     "e2e",
     "tests/doubles",
     "tests/e2e",

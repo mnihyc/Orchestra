@@ -63,8 +63,8 @@ it.each(['en', 'zh-CN'] as const)('keeps an existing Auto setting visible with i
   await setLocale(language);
   try {
     for (const [reason, english, chinese] of [
-      ['auto_not_proven', 'Auto approval check has not passed on this machine.', '此机器上的自动审批检查尚未通过。'],
-      ['auto_check_failed', 'Auto approval check failed on this machine.', '此机器上的自动审批检查失败。'],
+      ['auto_not_proven', 'Not proven on this machine yet.', '尚未在此机器上验证。'],
+      ['auto_check_failed', 'Failed its check on this machine.', '未通过此机器上的检查。'],
     ] as const) {
       const def: KeyDef = { key: 'approval.mode', title: 'Approval', description: 'Native mode', group: 'confinement', class: 'parameter', scopes: ['project', 'thread'], merge: 'replace', default: 'on_request', example: 'on_request', schema: { type: 'string', enum: ['ask', 'on_request', 'auto', 'bypass'] }, text_key: null, keywords: [] };
       const row: ResolvedSetting = { key: def.key, value: 'auto', own: { value: 'auto', revision: 3, locked: false }, source, locked_by: null, writable: true, parts: [], available_values: ['on_request'], approval_choices: [

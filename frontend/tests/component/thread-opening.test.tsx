@@ -192,7 +192,7 @@ async function delayedPageOpening(kind: 'thread' | 'topic' | 'org', full = false
   const [{ client }, { queryClient: cache }, { permissionsKey }, live, { chatWriter }, { treeWriter }, { clearScreenHeading: clearHeading, focusScreenHeading, useScreenHeading },
     { startAddressedPageReads }, { parsePageAddress }, { makeTab }, { Composer }, { Topic }, { OrgHome }, { ChatPanel }] = await pageScreenModules;
   const [{ useThreadView, threadViewOf, threadWriter }, { StatusLine }, { AudienceBanner }] = await pageControlModules;
-  const [{ PageView }, { KnowledgeView }, { OutlineView }, { ViewInstanceProvider }, { ThreadReadProvider },
+  const [{ PageView }, { KnowledgeView }, { OutlineView }, { ViewInstanceContext }, { ThreadReadProvider },
     { contentThreadRead }, { useWorkbench }, { makeGroup }, , { Route: ThreadRoute }, { ensureShellBootstrap }] = await fullThreadModules;
   const world = new World(), person = world.people.get('ada');
   if (person === undefined) throw new Error('The page needs its native reader');
@@ -214,17 +214,13 @@ async function delayedPageOpening(kind: 'thread' | 'topic' | 'org', full = false
   const trip = 700;
   let wave = 1;
   const phase = () => wave;
-  let replayRequested = false;
   const following = vi.spyOn(live.socket, 'subscribe').mockImplementation((feed, listener) => {
     cursors.push({ feed, since: listener.since(), stage: phase() });
     if (full && feed === `thread:${id}`) queueMicrotask(() => {
       const held = threadViewOf(read);
       listener.onFrame({ op: 'subscribed', id: 1, feed, seq: held.lastSeq, mode: 'delta', projection: held.read?.projection ?? null });
       // The server requires one replay after its admitted opening cursor.
-      if (!replayRequested) {
-        replayRequested = true;
-        listener.onFrame({ op: 'resync', id: 1, feed, reload: false });
-      }
+      listener.onFrame({ op: 'resync', id: 1, feed, reload: false });
     });
     return { unsubscribe: () => undefined };
   });
@@ -301,10 +297,10 @@ async function delayedPageOpening(kind: 'thread' | 'topic' | 'org', full = false
     useScreenHeading({ title: thread?.name ?? '', nodeId: thread?.id, views: { ready: thread !== null } });
     return thread === null ? null : <><h1>{thread.name}</h1><AudienceBanner thread={thread} /><StatusLine threadId={id} /><Composer thread={thread} /></>;
   }
-  const complete = <ViewInstanceProvider value={{ id: owner, root: createRef<HTMLDivElement>(), target: { kind: 'thread', id }, headingOwner: owner, content: true, focusedContent: true }}>
+  const complete = <ViewInstanceContext.Provider value={{ id: owner, root: createRef<HTMLDivElement>(), target: { kind: 'thread', id }, headingOwner: owner, content: true, focusedContent: true }}>
     <ThreadReadProvider read={contentThreadRead(id, owner)}><PageView tab={page} area="main" />
       <KnowledgeView tab={makeTab('knowledge')} area="right" /><OutlineView tab={makeTab('outline')} area="right" /></ThreadReadProvider>
-  </ViewInstanceProvider>;
+  </ViewInstanceContext.Provider>;
   const history = createMemoryHistory({ initialEntries: [path] });
   const root = createRootRoute({ component: () => <>{complete}{chatShown && <ChatPanel tab={makeTab('chat')} area="right" />}</> });
   Object.assign(ThreadRoute.options, { id: '/thread/$threadId/', path: '/thread/$threadId/', getParentRoute: () => root });
@@ -358,9 +354,6 @@ async function delayedPageOpening(kind: 'thread' | 'topic' | 'org', full = false
       expect(screen.getByTestId('thread-knowledge')).toBeVisible();
       expect(screen.getByTestId('outline-panel')).toBeVisible();
       expect(view?.container.querySelector('[data-screen="thread"]')).toBeVisible();
-      // Reading the conversation needs no parent item or turn from a deep link.
-      expect(cache.getQueryCache().findAll({ queryKey: ['thread-item', id, ''] })).toHaveLength(0);
-      expect(cache.getQueryCache().findAll({ queryKey: ['thread-items', id, { turn: 0 }] })).toHaveLength(0);
       expect(cache.getQueryCache().getAll().filter((query) => query.state.status === 'error').map((query) => ({ key: query.queryKey, error: query.state.error }))).toEqual([]);
     }
     if (kind === 'thread') {

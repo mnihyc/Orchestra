@@ -84,54 +84,6 @@ for (const locale of ['en', 'zh-CN'] as const) it(`keeps carried context and the
   expect(body).toHaveTextContent(locale==='en'?'Not reported':'尚未报告');
 });
 
-for (const locale of ['en', 'zh-CN'] as const) it(`keeps the handoff's actual input separate from later settings and complete transcript coverage (${locale})`, async () => {
-  await setLocale(locale);
-  const at = '2026-11-15T10:00:00.000Z';
-  const value = { ...job(), kind: 'thread_fork', state: 'succeeded' as const,
-    history_coverage: { method: 'file_handoff' as const, selected_range: { from: 1, through: 9 }, actual_ranges: [],
-      partial_turn: null, omitted_prefix: null, context_form: 'summary' as const, transcript_coverage: 'complete' as const,
-      context_allowance: { share: null, tokens: null, source: 'summary' as const }, at: '2026-11-15T09:00:00.000Z' },
-    handoff_result: { input_coverage: { read_turn_bytes: 4096, included_turn_ranges: [{ first: 3, through: 6 }, { first: 8, through: 9 }],
-      oversized_turn_ranges: [{ first: 1, through: 2 }, { first: 7, through: 7 }], omitted_prefix: true, captured_at: at }, result_facts: null } };
-  const view = show(<JobFacts job={value} />);
-  const fragment = locale === 'en' ? '3 turns omitted' : '已省略 3 轮';
-  expect(screen.getByText(fragment)).toBeVisible();
-  expect(screen.getAllByRole('button', { name: i18n.t('common.details') })).toHaveLength(1);
-  await userEvent.click(screen.getByRole('button', { name: i18n.t('common.details') }));
-  const body = await screen.findByRole('dialog', { name: i18n.t('common.details') });
-  const input = body.querySelector('[data-fact-group="handoff-input"]');
-  expect(input).toHaveTextContent('4 KiB');
-  expect(input).toHaveTextContent('3–6');
-  expect(input).toHaveTextContent('1–2');
-  expect(input?.querySelector(`time[datetime="${at}"]`)).not.toBeNull();
-  expect(body).toHaveTextContent(locale === 'en' ? 'Complete' : '完整');
-  const changed = { ...value, progress: { ...value.progress, message: 'Current reading allowance 32 KiB' } };
-  view.rerender(<JobFacts job={changed} />);
-  expect(input).toHaveTextContent('4 KiB');
-  expect(input).not.toHaveTextContent('32 KiB');
-  view.rerender(<JobFacts job={{ ...changed, handoff_result: null }} />);
-  await waitFor(() => expect(body).not.toHaveTextContent('4 KiB'));
-  expect(body.querySelector(`time[datetime="${at}"]`)).toBeNull();
-  expect(screen.queryByText(fragment)).not.toBeInTheDocument();
-  expect(body).toHaveTextContent(locale === 'en' ? 'Not reported' : '尚未报告');
-});
-
-for (const locale of ['en', 'zh-CN'] as const) it(`searches every retained omitted range inside the same handoff opening (${locale})`, async () => {
-  await setLocale(locale);
-  const omitted = Array.from({ length: 14 }, (_, i) => ({ first: 2 * i + 1, through: 2 * i + 1 }));
-  const value = { ...job(), kind: 'thread_fork', state: 'succeeded' as const, handoff_result: {
-    input_coverage: { read_turn_bytes: 4096, included_turn_ranges: [], oversized_turn_ranges: omitted,
-      omitted_prefix: false, captured_at: '2026-11-15T10:00:00.000Z' }, result_facts: null } };
-  show(<JobFacts job={value} />);
-  await userEvent.click(screen.getByRole('button', { name: i18n.t('common.details') }));
-  const search = await screen.findByRole('searchbox', { name: locale === 'en' ? 'Omitted turns' : '省略的轮次' });
-  await userEvent.type(search, '27');
-  const list = search.closest('[data-handoff-ranges]')?.querySelector('[data-handoff-range-list]');
-  expect(list).toHaveTextContent('27');
-  expect(list).not.toHaveTextContent('25');
-  expect(screen.getAllByRole('button', { name: i18n.t('common.details') })).toHaveLength(1);
-});
-
 for (const locale of ['en', 'zh-CN'] as const) it(`shows a cleanup's recorded retry and lease independently of a newer progress time (${locale})`, async () => {
   await setLocale(locale);
   const at = '2026-10-24T10:00:00.000Z', eligible = '2026-10-24T10:00:30.000Z', lease = '2026-10-24T10:01:00.000Z';
@@ -311,7 +263,7 @@ it('shows rate and time left only for copies, with elapsed as a duration beyond 
   value.kind='environment_move'; value.progress.phase='copy'; value.progress.files_total=980000;
   value.progress.bytes_total=80000000000; value.progress.rate_bps=50331648; value.progress.eta_seconds=300;
   const rendered=show(<JobActivityLine job={value} />);
-  expect(rendered.container.querySelector('[data-job-line]')).toHaveTextContent('Copying · Files: 412,000 of 980,000 · 37.3 GiB of 74.5 GiB · ≈48 MiB/s · ~5 min left');
+  expect(rendered.container.querySelector('[data-job-line]')).toHaveTextContent('Copying · 412,000 of 980,000 files · 37.3 GiB of 74.5 GiB · ≈48 MiB/s · ~5 min left');
   value.kind='measurement'; value.progress.phase='measure';
   rendered.rerender(<JobActivityLine job={value} />);
   expect(rendered.container.querySelector('[data-job-line]')?.textContent).not.toContain('/s');
@@ -425,16 +377,4 @@ for (const locale of ['en','zh-CN'] as const) it(`names the host deletion's reco
   rendered=show(<JobActivityLine job={{...base,kind:'host_delete',progress:{...base.progress,phase:'cascades',activity:{...activity,waiting_for:{type:'machine',name:'host-2'}}}}}/>);
   expect(screen.getByText(t('liveWork.waitingFor',{machine:'host-2'}))).toBeVisible();
   rendered.unmount();
-});
-
-
-for (const locale of ['en', 'zh-CN'] as const) for (const kind of ['mount_copy', 'environment_move'] as const) it(`keeps unfinished copy custody visible in the progress line and title for ${kind} in ${locale}`, async () => {
-  await setLocale(locale);
-  const message = 'mount_copy_custody_pending';
-  const value: Job = { ...job(), kind, progress: { ...job().progress, phase: 'copy', message } };
-  const shown = show(<JobActivityLine job={value} />);
-  const expected = i18n.t('liveWork.keepingCopies');
-  expect(shown.container.querySelector('[data-job-line]')).toHaveTextContent(expected);
-  expect(shown.container.querySelector('[data-job-activity]')).toHaveAttribute('title', expect.stringContaining(expected));
-  if (locale === 'zh-CN') expect(shown.container.querySelector('[data-job-activity]')?.getAttribute('title')).not.toContain('cleanup is waiting');
 });

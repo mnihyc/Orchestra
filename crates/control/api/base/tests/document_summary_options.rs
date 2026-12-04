@@ -18,7 +18,7 @@ use orch_api_contract::{
         DocumentSummaryOptionsGet, DocumentSummaryOptionsSet, SummaryOptionsBody, SummaryTarget,
     },
 };
-use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
 use orch_db::queries::{
     documents,
     identity::{self, NewApiToken},
@@ -35,12 +35,11 @@ fn body(options: Json, revision: i64) -> SummaryOptionsBody {
 async fn key(desk: &Desk, rule: Json, lifetime: chrono::Duration) -> String {
     let policy: KeyScope = serde_json::from_value(json!({"rules":[rule]})).unwrap();
     assert!(policy.validate().is_empty());
-    let issued_key_id = new_id();
-    let secret = new_api_token(issued_key_id);
+    let secret = new_token(API_TOKEN_PREFIX);
     identity::create_api_token_scoped(
         &mut *desk.world.conn().await,
         &NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: desk.ada.id(),
             name: "Document summary options",
             token_hash: &token_hash(&secret),
@@ -534,7 +533,7 @@ async fn raw_option_bodies_cannot_choose_a_writer_or_producer_and_invalid_budget
         cases.push(input);
     }
     cases.extend([
-        json!({"options":{"automatic":true,"producer":{"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":new_id()}}}},"expected_revision":0}),
+        json!({"options":{"automatic":true,"producer":{"kind":"model","provider_id":new_id()}},"expected_revision":0}),
         json!({"options":{"automatic":true,"output_chars":0},"expected_revision":0}),
         json!({"options":{"automatic":true,"context_tokens":0},"expected_revision":0}),
         json!({"options":{"automatic":true},"expected_revision":-1}),

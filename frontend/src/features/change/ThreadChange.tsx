@@ -74,7 +74,6 @@ const PROVIDER_WAYS_OUT = new Set(['provider_exhausted', 'provider_unavailable',
 export interface ThreadChangeProps {
   threadId: string;
   kind: 'switch' | 'fork' | 'move-out';
-  initialDestination?: PickedPlace | undefined;
   toTurn: number | null;
   focus: 'provider' | 'environment' | null;
   /** What a list named for the thread to run on, to be chosen once the lists are read. */
@@ -105,7 +104,7 @@ function ThreadChangeContent(props: ThreadChangeBodyProps) {
   const [held, setHeld] = useState<Thread | null>(null);
   if (node.data?.kind === 'thread' && node.data !== held) setHeld(node.data);
   const programSource=node.data?.kind==='thread'?node.data:held;
-  if(props.kind==='move-out'&&programSource?.program?.id==='orch')return <MoveProgram thread={programSource} initialDestination={props.initialDestination} open={props.open} onClose={props.onClose} sourceError={node.isError?node.error:null}/>;
+  if(props.kind==='move-out'&&programSource?.program?.id==='orch')return <MoveProgram thread={programSource} open={props.open} onClose={props.onClose} sourceError={node.isError?node.error:null}/>;
   const thread = node.isError || node.data !== undefined && node.data.kind !== 'thread' ? null : node.data ?? held;
   if (thread === null) {
     // A completed move can remove the original; its accepted job is still an independently authorized read.
@@ -121,7 +120,7 @@ function ThreadChangeContent(props: ThreadChangeBodyProps) {
   return <Body {...props} thread={thread} />;
 }
 
-function Body({ thread, kind, toTurn, focus, chosen, job, say, open, onClose, onMoveStarted, initialDestination }: ThreadChangeBodyProps & { thread: Thread }) {
+function Body({ thread, kind, toTurn, focus, chosen, job, say, open, onClose, onMoveStarted }: ThreadChangeBodyProps & { thread: Thread }) {
   const { t } = useTranslation();
   const format = useFormatContext();
   const navigate = useNavigate();
@@ -146,7 +145,7 @@ function Body({ thread, kind, toTurn, focus, chosen, job, say, open, onClose, on
   const [options, setOptions] = useState(false);
   const [notification, setNotification] = useState<{ review: string; value: boolean } | null>(null);
   const [sideQuery, setSideQuery] = useState('');
-  const [destination, setDestination] = useState<PickedPlace | null>(() => moving ? initialDestination ?? null : null);
+  const [destination, setDestination] = useState<PickedPlace | null>(null);
   const [destinationStanding, setDestinationStanding] = useState<CopyDestinationJudgement | null>(null);
   const [jobId, setJobId] = useState<string | null>(job);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
@@ -179,7 +178,7 @@ function Body({ thread, kind, toTurn, focus, chosen, job, say, open, onClose, on
     }
   }
 
-  const models = useModelFor(thread, choices, patch, picking && !moving, chosen?.model ?? null);
+  const models = useModelFor(thread, choices, patch, picking, chosen?.model ?? null);
 
   // The plan, asked for once the choices have rested, and kept: a plan is a statement of what would happen now.
   const request: ForkRequest = useMemo(() => ({ ...requestOf(choices, fork ? destination?.id ?? null : null),
@@ -192,15 +191,11 @@ function Body({ thread, kind, toTurn, focus, chosen, job, say, open, onClose, on
   const asked = JSON.stringify(request);
   const rested = useDebounced(asked, PLAN_PAUSE_MS);
   const runtimeReady = builtin ? choices.providerId !== null && choices.agentId !== null && choices.model !== null : !movesRuns(choices) || choices.model !== null;
-  const environmentReady = moving || builtin
-    ? choices.where.kind === 'same' && !builtin || choices.where.kind === 'new' || choices.where.kind === 'use' && choices.where.id !== ''
-    : true;
+  const environmentReady = !builtin || choices.where.kind === 'new' || choices.where.kind === 'use' && choices.where.id !== '';
   const settled = runtimeReady && environmentReady;
   const modelOnly = !fork && !builtin && !movesRuns(choices) && choices.arrangement === null && choices.where.kind === 'same'
     && choices.directory === null && choices.model !== null && choices.model !== thread.model;
-  const moveDestinationReady = destination !== null && destinationStanding?.cross_root === true
-    && destinationStanding.destination.kind === 'node' && destinationStanding.destination.id === destination.id && destinationStanding.outcome.state !== 'blocked';
-  const wanted = picking && settled && !modelOnly && (fork || changesSomething(choices)) && (!moving || moveDestinationReady);
+  const wanted = picking && settled && !modelOnly && (fork || changesSomething(choices)) && (!moving || destination !== null);
   const plan = useQuery({
     queryKey: [...planKey, thread.id, rested],
     queryFn: ({ signal }) => readPlan(JSON.parse(rested) as ForkRequest, signal),
@@ -210,7 +205,7 @@ function Body({ thread, kind, toTurn, focus, chosen, job, say, open, onClose, on
     retry: false,
     placeholderData: keepPreviousData,
   });
-  const current = moving && (!moveDestinationReady || rested !== asked || plan.isPlaceholderData || plan.isError) ? undefined : plan.data;
+  const current = plan.data;
   const original = current?.original;
   const audience = original?.notification;
   const mayNotify = audience !== undefined && audience !== null && audience.preview_id !== null;
@@ -246,7 +241,7 @@ function Body({ thread, kind, toTurn, focus, chosen, job, say, open, onClose, on
       if (current === undefined) throw new Error('there is no plan');
       const environmentOnly = !fork && current.from.kind === 'agent' && current.from.provider.id === current.to.provider.id && thread.binding !== null && thread.binding.agent.id === current.to.agent.id
         && current.to.arrangement === thread.binding.arrangement && (choices.where.kind !== 'same' || choices.directory !== null);
-      const words = changeJobWords(current, fork, environmentOnly, t, context, queryClient.getQueryData(placesQuery(destination?.id ?? thread.topic_id).queryKey) ?? []);
+      const words = changeJobWords(current, fork, environmentOnly, t, context, queryClient.getQueryData(placesQuery(thread.topic_id).queryKey) ?? []);
       setRan({ ...words, interrupted: current.turn_running && current.options.active_turn === 'interrupt', waited: current.options.wait_minutes, fork });
       for (const dependency of current.depends.filter((entry) => ticked.has(entry.object.id))) await openDependency(dependency);
       const key = actKey({ plan: current.preflight_id, options: choices.options, ...(moving ? { notify } : {}) });
@@ -454,15 +449,14 @@ function Body({ thread, kind, toTurn, focus, chosen, job, say, open, onClose, on
     >
       <div className="flex min-w-0 flex-col gap-3" data-thread-change-pickers>
         {fork && !moving && <HistoryChoices threadId={thread.id} choices={choices} onChange={patch} planned={planFresh ? current.history : undefined} focus={open && focus === null} />}
-        {fork && <CopyPlacePicker label={t('duplicate.destination')} subject={{ kind: 'thread', id: thread.id }} sourceName={thread.name} intent={moving ? 'move' : 'duplicate'} refusal={moving ? (candidate) => candidate.rootOrgId === thread.org_id ? t('thread.moveOut.otherOrg') : false : undefined} onStanding={setDestinationStanding} only="topic" liveBranchesOnly={moving} value={destination} onChange={(place) => { setDestinationStanding(null); setDestination(place); setNotify(false); }} disabled={confirm.isPending} />}
-        {(!moving || moveDestinationReady) && <RunsOn destinationTopic={moving ? destination?.id : undefined} compact={simple} thread={thread} choices={choices} onChange={patch} focus={open && (focus === 'provider' || (!fork && focus === null))} />}
+        {fork && <CopyPlacePicker label={t('duplicate.destination')} subject={{ kind: 'thread', id: thread.id }} sourceName={thread.name} intent={moving ? 'move' : 'duplicate'} onStanding={setDestinationStanding} only="topic" value={destination} onChange={(place) => { setDestination(place); setNotify(false); }} disabled={confirm.isPending} />}
+        <RunsOn compact={simple} thread={thread} choices={choices} onChange={patch} focus={open && (focus === 'provider' || (!fork && focus === null))} />
         {/* A switch is first what it runs on, then what of the conversation it carries there. */}
         {!fork && <HistoryChoices threadId={thread.id} choices={choices} onChange={patch} planned={planFresh ? current.history : undefined} />}
-        {!simple && (!moving || moveDestinationReady) && <Where destinationTopic={moving ? destination?.id : undefined} carryWorkspace={moving} thread={thread} choices={choices} onChange={patch} fork={fork} focus={open && focus === 'environment'} />}
+        {!simple && <Where thread={thread} choices={choices} onChange={patch} fork={fork} focus={open && focus === 'environment'} />}
         {!simple && current !== undefined && <MountFates mounts={current.mounts} picks={choices.mounts} onPickAll={(fate) => patch({ mounts: withFate(choices.mounts, current.mounts, fate) })} onPick={(mount, pick) => patch({ mounts: withPick(choices.mounts, mount, pick) })} onCheck={() => fingerprints.mutate({ body: request, requestId: newActKey() })} checking={checkingContent} checkDisabled={!planFresh && !checkingContent} checkError={checkError} />}
       </div>
       {fork && !moving && <CreationAgentAccess access={agentAccess} disabled={confirm.isPending} />}
-      {moving && moveDestinationReady && <p className="text-sm text-text-muted">{t('thread.moveOut.sharing')}</p>}
       {moving && original !== undefined && <ul aria-label={t('duplicate.deletePlan')} className="flex flex-col gap-1 text-sm text-text-muted">
         {original.deletePlan.effects.map((effect) => <li key={effect}>{t(`duplicate.moveEffects.${effect}`)}</li>)}
       </ul>}

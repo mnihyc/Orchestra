@@ -1,8 +1,7 @@
 /** A compact registry setting: direct edits, guarded drafts, and short links to whoever sets a read-only value. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Info, RotateCcw, Settings2, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { TFunction } from 'i18next';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ApiError } from '@/api/client';
@@ -15,8 +14,8 @@ import { TellMembers } from '@/features/admin-messages/TellMembers';
 import { SettingHint } from '@/features/help/SettingHint';
 import { ORDERED_KEYS } from '@/features/settings/ValueControl';
 import { SettingValue } from '@/features/settings/SettingValue';
-import { AutoApprovalCheckAction, AutoCheckHostLead } from '@/features/composer/AutoApprovalCheck';
-import { clearsSetting, draftComplete, isRecord, SUMMARIZER_SETTING, summarizerProblems } from '@/features/settings/draftChecks';
+import { AutoApprovalCheckAction } from '@/features/composer/AutoApprovalCheck';
+import { clearsSetting, draftComplete } from '@/features/settings/draftChecks';
 import { DraftFaults, DraftValidity, useHoldDraft } from '@/features/settings/drafts';
 import { isCapabilityBackendSetting } from '@/features/settings/capabilityBackendValue';
 import { isResourceSetting } from '@/features/settings/ResourceChoice';
@@ -27,10 +26,10 @@ import { SettingReachLine } from '@/features/settings/Reach';
 import { editableValue, ownSource } from '@/features/settings/settingParts';
 import { type KeyDef, availableShape, honoursLocks, lockAbove, narrowsOnly, provenanceOf, sameValue, words } from '@/features/settings/settingsModel';
 import { settingShape } from '@/features/settings/settingText';
-import { memoryBelowUse } from '@/features/settings/runtimeEffects';
+import { memoryBelowUse, runtimeEffect } from '@/features/settings/runtimeEffects';
 import type { Access, ResolvedSetting, UserRef } from '@/generated/api-types';
 import { refreshThread } from '@/realtime/live';
-import { formatBytes, formatNumber } from '@/lib/format';
+import { formatBytes } from '@/lib/format';
 import { holds } from '@/lib/permissions';
 import { isComposing } from '@/lib/shortcuts';
 import { Button } from '@/ui/Button';
@@ -71,7 +70,6 @@ export function useSay(): (word: string) => string {
 }
 
 export interface SettingRowProps {
-  as?: SettingRowLayoutProps['as'];
   def: KeyDef;
   setting: ResolvedSetting;
   target: SettingsTarget;
@@ -80,45 +78,18 @@ export interface SettingRowProps {
   onChanged?: (next: ResolvedSetting) => void;
   /** Compatibility: editing authority is now explained once by the containing collection. */
   quiet?: boolean;
+  /** A resource can state its declared lifecycle/apply constraint in this same row. */
+  effectNote?: ReactNode;
   /** Whether this row holds a structured value as an unsaved draft: the list that shows rows keeps such a row shown and mounted until it is saved or discarded. */
   onDraft?: (key: string, held: boolean) => void;
 }
-
-/** The name of the place a bound comes from, as a refusal says it. */
-function boundPlace(source: unknown, t: TFunction): string {
-  if (!isRecord(source)) return t('settings.compact.hiddenSource');
-  const node = source.node;
-  return source.scope === 'system' ? t('settings.editor.from.system')
-    : isRecord(node) && node.redacted === false && typeof node.name === 'string' ? node.name
-    : t('settings.compact.hiddenSource');
-}
-
-/** The bound that refused this write can have changed since the editor was opened. */
-function ceilingRefusal(error: unknown, t: TFunction, locale: string): string | undefined {
-  if (!(error instanceof ApiError) || !error.is('request.invalid')) return undefined;
-  const ceiling = error.problem.ceiling;
-  if (!isRecord(ceiling) || !isRecord(ceiling.source)) return undefined;
-  const { value, source } = ceiling;
-  if (typeof value !== 'number' && typeof value !== 'string') return undefined;
-  const limit = typeof value === 'number' ? formatNumber(value, locale) : value;
-  return t('settings.compact.ceilingRefusal', { limit, place: boundPlace(source, t) });
-}
-
-/** Whether a whole-number limit is wider than a known maximum above: more, no limit at all, or a zero that means no limit. */
-function aboveCeiling(value: unknown, ceiling: number, unlimitedZero: boolean): boolean {
-  if (unlimitedZero && ceiling === 0) return false;
-  return value === null || typeof value === 'number' && (value > ceiling || unlimitedZero && value === 0);
-}
-
-const nearestDecides = new Set(['retention.archive_idle_days', 'retention.delete_archived_days', 'retention.agent_history_idle_days',
-  'cleanup.unused_keep_days', 'env.removed_keep_days', 'calls.repeat_window', 'storage.relay_transfers']);
 
 const NO_FAULTS: readonly { path: string; message: string }[] = [];
 
 interface SavedSetting { before: ResolvedSetting['own']; revision: number | null }
 interface WriteChange { value: unknown; locked?: boolean; before: ResolvedSetting['own']; guard: number | null }
 
-export function SettingRow({ as, def, setting: incoming, target, place, onChanged, onDraft }: SettingRowProps) {
+export function SettingRow({ def, setting: incoming, target, place, onChanged, effectNote, onDraft }: SettingRowProps) {
   const { t, i18n: instance } = useTranslation();
   const client = useQueryClient();
   const locale = instance.resolvedLanguage ?? 'en';
@@ -128,10 +99,11 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
   if (seen !== incoming) { setSeen(incoming); setSetting(incoming); }
   const latest = useRef(incoming);
   useLayoutEffect(() => { latest.current = incoming; }, [incoming]);
-  const concernsRuntime = def.key === 'env.resources' || def.key === 'runtime.resources';
+  const concernsRuntime = def.key === 'env.resources' || def.key === 'runtime.resources' || def.key === 'env.mounts';
   const environment = useQuery({ ...environmentQuery(target.kind === 'environment' ? target.id : ''), enabled: concernsRuntime && target.kind === 'environment' });
   const provider = useQuery({ ...providerQuery(target.kind === 'provider' ? target.id : ''), enabled: concernsRuntime && target.kind === 'provider' });
   const runtime = target.kind === 'environment' ? environment.data?.runtime_changes : target.kind === 'provider' ? provider.data?.runtime_changes : undefined;
+  const effect = (target.kind === 'environment' || target.kind === 'provider') ? runtimeEffect(def.key, runtime) : null;
   const shape = useMemo(() => availableShape(settingShape(def), setting.available_values, setting.approval_choices), [def, setting.available_values, setting.approval_choices]);
   // A discrete choice commits immediately; free input commits on leaving its field/form or Enter.
   const joining = def.merge !== 'replace';
@@ -147,8 +119,6 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
   const [touched, setTouched] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [invalid, setInvalid] = useState(false);
-  // A draft wider than the maximum the page already knows is refused at its field, before anything is sent.
-  const [overCeiling, setOverCeiling] = useState(false);
   const [saved, setSaved] = useState<SavedSetting | null>(null);
   const [feedback, setFeedback] = useState<'saved' | 'undone' | null>(null);
   // Cancel draws the control anew, so that what it holds of what was typed is put back as well.
@@ -157,15 +127,6 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
   const edited = touched || !sameValue(draft, base);
   const dirty = edited;
   const inheritance = setting.inherited;
-  const ceiling = def.merge === 'min' && inheritance && inheritance.source.scope !== 'default' && inheritance.source.scope !== 'environment'
-    && (typeof inheritance.value === 'number' || typeof inheritance.value === 'string')
-    ? { source: inheritance.source, value: typeof inheritance.value === 'number' ? formatNumber(inheritance.value, locale) : inheritance.value } : null;
-  const widens = (value: unknown) => ceiling !== null && typeof inheritance?.value === 'number' && aboveCeiling(value, inheritance.value, def.display?.zero === 'no_limit');
-  // A permission or a protection that a place above holds: only that value can apply here, so the other is offered disabled.
-  const strictBoolean = def.merge === 'all' ? false : def.merge === 'any' ? true : null;
-  const held = strictBoolean !== null && inheritance?.value === strictBoolean
-    && !['default', 'environment'].includes(inheritance.source.scope)
-    ? { value: strictBoolean, reason: t('settings.compact.heldAbove', { value: t(`settings.editor.words.${strictBoolean ? 'on' : 'off'}`), place: boundPlace(inheritance.source, t) }) } : undefined;
   const hasInheritance = inheritance !== undefined && inheritance !== null;
   const following = hasInheritance && setting.own === null && !edited;
   const incomingChanged = !sameValue(observed.value, inForce) || observed.revision !== (setting.own?.revision ?? null);
@@ -181,7 +142,6 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
       setSaved(null);
       setFeedback(null);
       setInvalid(false);
-      setOverCeiling(false);
       setAttempt((count) => count + 1);
     }
   }
@@ -211,8 +171,7 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
     onChanged?.(next);
   };
   const reread = (error: unknown) => {
-    if (error instanceof ApiError && (error.is('conflict.stale_revision')
-      || error.is('request.invalid') && error.problem.ceiling !== undefined)) void client.invalidateQueries({ queryKey: targetSettingsKey(target), exact: true });
+    if (error instanceof ApiError && error.is('conflict.stale_revision')) void client.invalidateQueries({ queryKey: targetSettingsKey(target), exact: true });
   };
 
   const write = useMutation({
@@ -253,11 +212,7 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
     if (undo.error instanceof ApiError && !undo.error.is('conflict.stale_revision') && undo.error.faults().length > 0) undo.reset();
   };
   const faults = error instanceof ApiError ? error.faults() : [];
-  const serverFault = ceilingRefusal(error, t, locale) ?? faults.find((entry) => entry.path === 'value' || entry.path === '')?.message ?? faults[0]?.message;
-  const fault = (overCeiling && ceiling !== null ? t('settings.compact.ceilingRefusal', { limit: ceiling.value, place: boundPlace(ceiling.source, t) }) : undefined)
-    ?? serverFault ?? (invalid ? t('settings.compact.invalidValue') : undefined);
-  // A refusal the field already says is said once: no request-error box beside it and no retry of a value that cannot pass.
-  const refusedAtField = serverFault !== undefined && !stale;
+  const fault = faults.find((entry) => entry.path === 'value' || entry.path === '')?.message ?? faults[0]?.message ?? (invalid ? t('settings.compact.invalidValue') : undefined);
 
   const lockable = honoursLocks(def) && (target.kind === 'node' || target.kind === 'system');
   const locked = honoursLocks(def) && setting.own?.locked === true;
@@ -279,15 +234,13 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
     setValid((held) => held === ok ? held : ok);
   }, [draft, attempt, editorOpen, edits]);
   const complete = draftComplete(def.key, draft);
-  const needsBackend = !complete && def.key === SUMMARIZER_SETTING && isRecord(draft) && blocked === null
-    && (draft.backend === null || draft.backend === undefined) && summarizerProblems(draft).every((field) => field.startsWith('backend/'));
   const mayWrite = !busy && writable && !stale && !ownChanged && valid && complete && blocked === null;
   // A draft that cannot be saved as it stands says so even while its editor is closed.
-  const faulty = invalid || draftValue && edited && (!valid || !complete && !needsBackend);
+  const faulty = invalid || draftValue && edited && (!valid || !complete);
   // Why Save is off, in words beside it: nothing changed, a value that cannot be read, or something the editor marks at its field (a number that is too small,
   // a provider that cannot be used). The marks say what is wrong, and a value changed elsewhere says so in its own notice, so that nothing is said twice.
   const whyNot: string | null = !draftValue ? null : !dirty ? t('settingsEditors.draft.nothingToSave') : !writable ? t('settings.compact.readOnly') : stale || ownChanged ? null
-    : invalid || !valid ? t('settings.compact.invalidValue') : needsBackend ? t('settingsEditors.summarizer.chooseSetup') : !complete || blocked !== null ? t('settingsEditors.draft.fixMarked') : null;
+    : invalid || !valid ? t('settings.compact.invalidValue') : !complete || blocked !== null ? t('settingsEditors.draft.fixMarked') : null;
   useLayoutEffect(() => {
     if (busy || !refocus.current) return;
     refocus.current = false;
@@ -298,7 +251,6 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
   const commit = (keepFocus = true) => {
     if (!dirty || busy || !writable || instant || stale || ownChanged) return;
     if (form.current?.checkValidity() !== true || !complete || blocked !== null) { setInvalid(true); return; }
-    if (widens(draft)) { write.reset(); setOverCeiling(true); return; }
     if (sameValue(draft, base) && !(hasInheritance && setting.own === null)) { setTouched(false); setInvalid(false); setAttempt((count) => count + 1); return; }
     // "None here" takes the value of this place away, so that what is above applies again; where this place has none there is nothing to take away.
     if (clearsSetting(def.key, draft)) {
@@ -309,17 +261,16 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
   };
   // An explicit Apply uses the control's new value before the row has rendered that draft.
   const applyValue = (value: unknown) => {
-    setDraft(value); setTouched(true); setInvalid(false); setOverCeiling(false);
+    setDraft(value); setTouched(true); setInvalid(false);
     if (busy || !writable || stale || ownChanged) return;
     if (form.current?.checkValidity() !== true) { setInvalid(true); return; }
-    if (widens(value)) { write.reset(); setOverCeiling(true); return; }
     if (sameValue(value, base) && !(hasInheritance && setting.own === null)) { setTouched(false); setAttempt((count) => count + 1); setEditorOpen(false); return; }
     writeValue(value);
   };
 
   // Putting the saved value back, with its draft: the one thing a draft's Discard does, and what a question to leave the page does for every draft it holds.
   const discardDraft = () => {
-    setDraft(inForce); setBase(inForce); setBaseRevision(setting.own?.revision ?? null); setBaseOwn(setting.own); setTouched(false); setInvalid(false); setOverCeiling(false);
+    setDraft(inForce); setBase(inForce); setBaseRevision(setting.own?.revision ?? null); setBaseOwn(setting.own); setTouched(false); setInvalid(false);
     setAttempt((count) => count + 1); setEditorOpen(false); write.reset(); reset.reset();
   };
   const chooseInheritance = (keepFocus = picker) => {
@@ -425,15 +376,13 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
     <DraftValidity value={setBlocked}><DraftFaults value={drafted ? faults : NO_FAULTS}>
       <SettingValue key={attempt} shape={shape} def={def} setting={setting} target={target} scope={place.kind ?? target.kind} display={def.display} placeholder={emptyDefault || following && emptySettingValue(inheritance.value) ? emptySettingText(def.key, !hasInheritance, t, def.display) : undefined}
         inheritance={picker ? inheritedChoice : undefined} readOnly={following && !picker} value={following && !picker ? contextual ? inForce : inheritance.value : shown} label={def.title} disabled={busy || following && (complex || structured || shape.type === 'time')} error={fault}
-        onEdited={() => { if (following && !picker) return; clearFieldFaults(); setTouched(true); setInvalid(false); setOverCeiling(false); setEdits((count) => count + 1); }} say={say} held={held}
+        onEdited={() => { if (following && !picker) return; clearFieldFaults(); setTouched(true); setInvalid(false); setEdits((count) => count + 1); }} say={say}
         ordered={ORDERED_KEYS.has(def.key)} onApply={applyValue} onClear={setting.own === null || !writable ? undefined : () => chooseInheritance()}
-        onChange={(next) => { if (following && !picker) return; clearFieldFaults(); setDraft(next); setTouched(true); setInvalid(false); setOverCeiling(false); if (instant && writable) writeValue(next); }} />
+        onChange={(next) => { if (following && !picker) return; clearFieldFaults(); setDraft(next); setTouched(true); setInvalid(false); if (instant && writable) writeValue(next); }} />
     </DraftFaults></DraftValidity>
     {def.key === 'approval.mode' && setting.approval_choices?.map((choice) => !choice.available && choice.check !== null && choice.check !== undefined
-      ? <AutoApprovalCheckAction key={choice.mode} target={choice.check} source={targetSettingsKey(target)} refresh={[targetSettingsKey(target), ...(target.kind === 'node' ? [['thread-parameters', target.id]] : [])]} onChecked={target.kind === 'node' && place.kind === 'thread' ? () => refreshThread(target.id) : undefined} />
-      : !choice.available && choice.reason === 'auto_check_needs_host' ? <AutoCheckHostLead key={choice.mode} />
-        : !choice.available && choice.reason === 'auto_not_proven' && <span key={choice.mode} className="text-xs text-text-muted">{t('composer.approvalUnavailable.selectBuild')}</span>)}
-    {!drafted && dirty && write.isError && !stale && !ownChanged && !refusedAtField && <Button size="sm" pending={busy} onClick={() => { if (instant) writeValue(draft); else commit(); }}>{t('common.tryAgain')}</Button>}
+      ? <AutoApprovalCheckAction key={choice.mode} target={choice.check} source={targetSettingsKey(target)} refresh={[targetSettingsKey(target), ...(target.kind === 'node' ? [['thread-parameters', target.id]] : [])]} onChecked={target.kind === 'node' && place.kind === 'thread' ? () => refreshThread(target.id) : undefined} /> : null)}
+    {!drafted && dirty && write.isError && !stale && !ownChanged && <Button size="sm" pending={busy} onClick={() => { if (instant) writeValue(draft); else commit(); }}>{t('common.tryAgain')}</Button>}
     {!drafted && dirty && !instant && <>
       <Button size="sm" icon={<X aria-hidden />} disabled={busy} onClick={discardDraft}>{t('common.cancel')}</Button></>}
     {drafted && !following && <div data-draft-foot className="flex flex-wrap items-center gap-2">
@@ -446,11 +395,8 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
   const unusedProgram = setting.not_applicable_reason === 'prompt_cache_ttl_unsupported' && 'not_applicable_program' in setting && typeof setting.not_applicable_program === 'string' ? setting.not_applicable_program : null;
   const unusedNote = setting.not_applicable_reason === 'prompt_cache_ttl_unsupported' ? unusedProgram === null ? t('promptCacheTtl.notUsedUnknown') : t('promptCacheTtl.notUsedBy', { program: unusedProgram }) : null;
   const imageProgramPrefix = 'harness_image_generation_unavailable:';
-  const automationReason = setting.automation_reason;
-  const automation = typeof automationReason === 'string' && (automationReason.startsWith('calls.') || automationReason.startsWith('summaryBox.wait.'))
-    ? t(automationReason, { defaultValue: t('calls.servicePaused') }) : automationReason;
-  const applicability = unusedNote ?? automation
-    ?? (setting.not_applicable_reason?.startsWith(imageProgramPrefix) === true ? t('inspector.parameters.imageGenerationUnsupported', { program: setting.not_applicable_reason.slice(imageProgramPrefix.length) })
+  const applicability = unusedNote ?? (typeof setting.automation_reason === 'string' ? setting.automation_reason.startsWith('calls.') ? t(setting.automation_reason, { defaultValue: t('calls.servicePaused') }) : setting.automation_reason
+    : setting.not_applicable_reason?.startsWith(imageProgramPrefix) === true ? t('inspector.parameters.imageGenerationUnsupported', { program: setting.not_applicable_reason.slice(imageProgramPrefix.length) })
       : setting.not_applicable_reason === 'harness_image_generation_unavailable' ? t('inspector.parameters.imageGenerationUnavailable')
         : typeof setting.not_applicable_reason === 'string' ? t('inspector.parameters.subagentsUnsupported') : undefined);
   const example = shape.type !== 'bool' && shape.type !== 'choice' && !(shape.type === 'list' && shape.item.type === 'choice') && def.example !== null && def.example !== undefined && def.example !== '' && !sameValue(def.example, setting.value)
@@ -472,7 +418,6 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
   const callSection = def.key === 'calls.rules' ? 'rules' : def.key === 'calls.return' ? 'candidates' : def.key.startsWith('calls.') ? 'guard' : null;
 
   const row: Omit<SettingRowLayoutProps, 'value'> = {
-      as,
       name: def.title, description: semantic || agentSchedule || def.key === 'org.terms' ? undefined : def.description, settingKey: def.key, readOnly: !writable, reason,
       reach: (target.kind === 'node' || target.kind === 'system') ? <SettingReachLine target={target} def={def} name={def.title} snapshot={JSON.stringify([setting.value, setting.own, setting.locked_by, setting.source, setting.parts])} /> : undefined,
       help: def.key === 'retention.agent_history_idle_days' || semantic || agentSchedule ? <SettingHint def={def} setting={setting} target={target} /> : callSection !== null ? <CallHelp section={callSection} term={def.title} what={<><p>{t(`calls.help.${callSection}.what`)}</p>{writable && extraHelp && supplementaryHelp}</>} /> : writable && extraHelp || applicability !== undefined ? <HelpHint term={def.title} what={writable ? supplementaryHelp : <p>{applicability}</p>} /> : undefined,
@@ -483,11 +428,7 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
             <WhereSet additionalOnly values setting={setting} def={def} target={target} />
           </div>
       ) : undefined,
-      status: nearestDecides.has(def.key) || ceiling !== null || stricterAbove || unusedNote !== null || setting.automation_reason?.startsWith('calls.') === true || busy || !dirty && feedback !== null || Boolean(runtime?.pending_reason) || showsMemory || faulty || ownChanged && edited || error !== null || (!editorOpen || !writable) && complex && edited ? <>
-        {nearestDecides.has(def.key) && <p className="text-sm text-text-muted">{t('settings.compact.nearestDecides')}</p>}
-        {ceiling !== null && <p className="flex flex-wrap gap-1 text-sm text-text-muted">
-          <span>{t('settings.compact.inheritedMaximum', { value: ceiling.value })}</span> · <SourceSettingLink source={ceiling.source} def={def} target={target} fallback={place.name} />
-        </p>}
+      status: stricterAbove || unusedNote !== null || setting.automation_reason?.startsWith('calls.') === true || busy || !dirty && feedback !== null || effectNote !== undefined && effectNote !== null || effect !== null || showsMemory || faulty || ownChanged && edited || error !== null || (!editorOpen || !writable) && complex && edited ? <>
         {stricterAbove && !edited && !busy && <p role="status" className="flex flex-wrap items-center gap-1 text-sm text-text-muted">
           <span>{t('settings.compact.aboveStricter')}</span><span>· {t('settings.compact.effectiveValue')}</span>
           <SettingSummary inControl def={def} value={setting.value} target={target}/><span>·</span>
@@ -510,7 +451,8 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
             {!editorOpen && complex && edited && !busy && !faulty && <p role="status" className="text-xs text-text-muted">{t('settings.compact.draft')}</p>}
             {faulty && complex && !editorOpen && <p role="alert" className="text-xs text-danger-text">{t('settings.compact.invalidValue')}</p>}
           </>}
-        {runtime?.pending_reason && <p role="status" className="text-sm text-warning-text">{runtime.pending_reason}</p>}
+        {effectNote !== undefined ? effectNote : effect !== null && <p className="text-sm text-text-muted">{t('runtimeChanges.takesEffect')}: {t(`runtimeChanges.${effect}`)}</p>}
+        {effectNote === undefined && effect === 'pendingResources' && <p role="status" className="text-sm text-warning-text">{runtime?.pending_reason}</p>}
         {showsMemory && (
           <p role="status" className="text-sm text-text-muted">
             {runtime?.memory_used_bytes === null || runtime?.memory_used_bytes === undefined ? t('runtimeChanges.memoryUnknown') : t('runtimeChanges.memoryUsed', { size: formatBytes(runtime.memory_used_bytes, locale) })}
@@ -529,14 +471,9 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
   };
   const summary = emptySettingValue(setting.value) ? <span>{emptySettingText(def.key, showsDefault, t, def.display)}</span>
     : <>{showsDefault && <span className="mr-1 text-xs text-text-muted">{t('settings.compact.defaultPrefix')}</span>}<SettingSummary inControl def={def} value={setting.value} target={target} /></>;
-  if (!writable && def.key === 'summary.targets') return <SettingEditor {...row} summary={summary}
-    label={t('settings.editor.detailsOf', { name: def.title })} open={editorOpen} onOpenChange={setEditorOpen}>
-    <SettingValue def={def} setting={setting} target={target} shape={shape} label={def.title} value={setting.value}
-      readOnly disabled onChange={() => undefined} />
-  </SettingEditor>;
-  return complex && writable ? <SettingEditor {...row} start={mode} placement={def.key === 'summary.targets' ? 'full' : 'inline'} summary={summary} label={t('settings.compact.editValue', { name: def.title })}
+  return complex && writable ? <SettingEditor {...row} start={mode} placement="inline" summary={summary} label={t('settings.compact.editValue', { name: def.title })}
     open={editorOpen} onOpenChange={setEditorOpen} disabled={busy} pauseEffects={!holding}>
     {controls}
-    {error !== null && !refusedAtField && <ErrorAlert error={error} />}
+    {error !== null && <ErrorAlert error={error} />}
   </SettingEditor> : <SettingRowLayout {...row} value={writable ? controls : emptySettingValue(setting.value) ? <span>{emptySettingText(def.key, false, t, def.display)}</span> : <SettingSummary def={def} value={setting.value} target={target} />} />;
 }

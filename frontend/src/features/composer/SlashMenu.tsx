@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 
 import { type ControlName, contextFits, forceLabel, type SpeedOrAccess, type State } from '@/features/composer/modelState';
 import { useRunsWith } from '@/features/composer/runsWith';
+import { appliesWords } from '@/features/composer/SpeedAndAccess';
 import { formatContext } from '@/features/models/context';
 import type { Thread } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
@@ -60,7 +61,7 @@ export function useModelCommands(thread: Thread, openControl: (name: ControlName
   const off = holds(thread.access, 'thread.manage') ? null : t('composer.model.readOnly', { who: thread.owner.display_name });
 
   const say = (state: State, value: string): string | null => {
-    toast({ tone: 'success', title: t('composer.model.slash.done', { what: t(`composer.model.${state.kind}.title`), value }) });
+    toast({ tone: 'success', title: t('composer.model.slash.done', { what: t(`composer.model.${state.kind}.title`), value }), description: appliesWords(state, t) });
     return null;
   };
 

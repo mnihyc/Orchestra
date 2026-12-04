@@ -160,7 +160,6 @@ impl Setting {
             .provider_use(
                 &mut conn,
                 &ProviderUse {
-                    pool: None,
                     purpose: orch_access_contract::permissions::UsagePurpose::Turn,
                     person: who.id(),
                     node,
@@ -308,7 +307,6 @@ async fn an_ask_only_provider_entry_does_not_allow_the_same_model_in_a_thread() 
         json!(["work"])
     );
     let ask = ProviderUse {
-        pool: None,
         person: s.bea.id(),
         node: s.topic,
         provider: s.provider,
@@ -353,7 +351,6 @@ async fn asked_about_the_provider_alone_the_answer_is_about_the_provider_alone()
     let s = Setting::new().await;
     let mut conn = s.world.conn().await;
     let ask = ProviderUse {
-        pool: None,
         purpose: orch_access_contract::permissions::UsagePurpose::Turn,
         person: s.bea.id(),
         node: s.thread,
@@ -398,7 +395,6 @@ async fn a_subscription_kept_to_its_owner_is_refused_to_others_with_nobody_to_as
     s.row("provider", subscription, "provider.use", &s.bea, json!({}))
         .await;
     let ask = |who: Id| ProviderUse {
-        pool: None,
         purpose: orch_access_contract::permissions::UsagePurpose::Turn,
         person: who,
         node: s.thread,
@@ -628,7 +624,6 @@ impl Setting {
             .provider_use(
                 &mut conn,
                 &ProviderUse {
-                    pool: None,
                     purpose: orch_access_contract::permissions::UsagePurpose::Turn,
                     person: who.id(),
                     node,

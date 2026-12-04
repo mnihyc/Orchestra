@@ -123,7 +123,7 @@ for (const locale of ['en', 'zh-CN'] as const) it(`keeps an intentional machine 
 
 for (const locale of ['en', 'zh-CN'] as const) it(`types native paths, pages completion at one level and chooses an attached root (${locale})`, async () => {
   await setLocale(locale);
-  pathReads.list.mockReset().mockResolvedValue(page(['needle-one'], { entries: [entry('needle-one', '/tmp'), entry('needle-locked', '/tmp', 'permission_denied')], path: '/tmp', next_cursor: 'next-native', truncated: true }));
+  pathReads.list.mockReset().mockResolvedValue(page(['needle-one'], { path: '/tmp', next_cursor: 'next-native', truncated: true }));
   pathReads.stat.mockReset().mockResolvedValue(entry('native', '/tmp', 'dir'));
   const navigate = vi.fn(), open = vi.fn(), refuse = vi.fn();
   const environment = { ...detailEnvironment, file_reach: { view: 'machine' as const, manage: 'roots' as const, view_from_terminal: false, manage_from_terminal: false, machine_bound: 'machine' as const },
@@ -133,9 +133,6 @@ for (const locale of ['en', 'zh-CN'] as const) it(`types native paths, pages com
   const user = userEvent.setup(), input = screen.getByRole('combobox', { name: i18n.t('files.paths.path') });
   await user.clear(input); await user.type(input, '/tmp/needle');
   await waitFor(() => expect(pathReads.list).toHaveBeenCalledWith({ environmentId: environment.id, threadId: null }, '/tmp', expect.objectContaining({ prefix: 'needle' })));
-  const locked = await screen.findByRole('option', { name: /needle-locked/ });
-  expect(locked).toHaveAttribute('aria-disabled', 'true');
-  expect(locked).toHaveTextContent(i18n.t('files.tree.permissionDenied'));
   await user.click(await screen.findByRole('button', { name: i18n.t('files.pages.next') }));
   await waitFor(() => expect(pathReads.list).toHaveBeenLastCalledWith(expect.anything(), '/tmp', expect.objectContaining({ cursor: 'next-native' })));
   await user.click(screen.getByRole('button', { name: i18n.t('files.paths.open') }));

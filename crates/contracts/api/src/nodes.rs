@@ -47,7 +47,7 @@ pub enum OverviewPart<T> {
     /// The native reader's refusal or failure, with its ordinary diagnostics.
     Failed {
         /// The same problem the native reader would return.
-        problem: Box<crate::common::Problem>,
+        problem: crate::common::Problem,
         /// Native retry delay, in seconds, when supplied by the reader.
         retry_after: Option<u64>,
     },
@@ -518,23 +518,9 @@ pub enum JobState {
     Lost,
 }
 
-/// Source clone figures for readers with file-view access to the thread's environment.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct CloneProgress {
-    /// Repository bytes received.
-    pub bytes: i64,
-    /// Git objects received.
-    pub objects: i64,
-    /// How long this attempt may go without progress.
-    pub idle_seconds: u64,
-}
-
 /// A job, in the few words that a thing it holds locked carries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct JobRef {
-    /// Present while the source clone runs or when it stalls.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clone: Option<CloneProgress>,
     /// The job's identifier.
     pub id: Id,
     /// What it does, as a word such as `thread_fork`.
@@ -597,10 +583,6 @@ pub struct TreeNode {
     /// The native document-directory membership stamp, independent of this node's name or activity.
     #[serde(default)]
     pub docs_seq: Seq,
-    /// Shortcuts kept in it; whoever sees the node sees them, each opening only for whoever may open its target. Left
-    /// out where it keeps none.
-    #[serde(default, skip_serializing_if = "crate::common::is_zero")]
-    pub shortcuts: i64,
 }
 
 /// Attention inside a hierarchy branch, computed for this reader at the page's cut.
@@ -1326,9 +1308,6 @@ pub enum ArchivedFilter {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NodeChildListQuery {
-    /// Words in the admitted visible name, before paging.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub q: Option<String>,
     /// Only ordinary page access, independent of native administrator reach; before paging.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub participating: Option<bool>,
@@ -1898,64 +1877,6 @@ pub enum SharedListItem {
     },
 }
 
-/// The independently searchable kinds in Shared.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SharedListKind {
-    /// An organization.
-    Org,
-    /// A project or hierarchy folder.
-    Project,
-    /// A topic.
-    Topic,
-    /// A thread.
-    Thread,
-    /// A document-only folder.
-    DocumentContainer,
-    /// A text document.
-    Document,
-}
-
-/// Search visible shared names, descriptions and disclosed path names before paging.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SharedListQuery {
-    /// All kinds by default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<SharedListKind>,
-    /// Literal visible words, with no minimum length.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub q: Option<String>,
-    /// Entries requested in this page; fifty by default, any positive u32.
-    #[serde(
-        default,
-        deserialize_with = "crate::common::query_u32",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub limit: Option<u32>,
-    /// Continue the same actor, kind and search.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-}
-impl SharedListQuery {
-    /// A page size is a default, never the collection's total.
-    pub fn limit(&self) -> u32 {
-        self.limit.unwrap_or(crate::common::DEFAULT_LIMIT).max(1)
-    }
-    /// Shared bound continuation fields.
-    pub fn collection(&self) -> crate::common::CollectionQuery {
-        crate::common::CollectionQuery {
-            q: self.q.clone(),
-            limit: self.limit,
-            cursor: self.cursor.clone(),
-        }
-    }
-    /// Ordinary candidate paging can retain its existing empty-page continuation.
-    pub fn filtered(&self) -> bool {
-        self.kind.is_some() || self.q.as_deref().is_some_and(|q| !q.trim().is_empty())
-    }
-}
-
 /// Newest named shares, including documents and owned document folders. The cursor
 /// advances over scanned candidates, including any whose access was withdrawn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -2422,7 +2343,7 @@ crate::endpoints! {
             Facet::response_content(&[Identity(I::Chat)],Target::ResolvedCollection("tree_groups")),
         ]);
     /// Lists named places whose parent is unreadable and current named/owned document folders.
-    SharedList: GET "/shared", User, query SharedListQuery, none, json SharedListReply, 200,
+    SharedList: GET "/shared", User, query crate::common::PageQuery, none, json SharedListReply, 200,
         operation Op::facets(&list_reader_facets(Read, &[
             Object(K::Org), Object(K::Project), Object(K::Topic), Object(K::Thread),
             Object(K::Document), Object(K::DocumentContainer),

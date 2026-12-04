@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { type AgentChoice, AgentChip, agentAfterProvider, agentChangedWords, agentChoicesOf, type ProviderChoice, providerAccess } from '@/features/composer/BindingLists';
-import { providerModelsOf, ProviderModelChip, type ProviderModels } from '@/features/composer/ProviderModelChip';
+import { ProviderModelChip, type ProviderModels } from '@/features/composer/ProviderModelChip';
 import type { BindingOptions, ModelOption, UserRef } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { MODEL_ESTIMATE } from '../doubles/fixtures';
@@ -211,33 +211,4 @@ it('keeps a known current model under its provider while its choices load', asyn
   expect(within(menu).getByRole('menuitemradio', { name: 'Known model', checked: true })).toBeEnabled();
   expect(within(menu).queryByText(i18n.t('common.loading'))).not.toBeInTheDocument();
   expect(onModel).not.toHaveBeenCalled();
-});
-
-it.each(['en', 'zh-CN'] as const)('keeps expired sign-in and missing-model providers distinct in the model picker (%s)', async (language) => {
-  await setLocale(language);
-  const subscription = (id: string, setup: NonNullable<ReturnType<typeof bindingProvider>['setup']>) => {
-    const row = bindingProvider(id, { models: [] });
-    return { ...row, provider: { ...row.provider, kind: 'subscription' as const, status: 'needs_setup' as const }, setup };
-  };
-  chip(providerModelsOf({ providers: [
-    subscription('expired', { reason: 'sign_in_lapsed', can_sign_in: true }),
-    subscription('shared', { reason: 'sign_in_lapsed', can_sign_in: false }),
-    subscription('empty', { reason: 'needs_model' }),
-  ] }));
-  const menu = await screen.findByRole('menu', { name: i18n.t('composer.model.chip') });
-  const expired = within(menu).getByRole('menuitemradio', { name: /^Provider expired/u });
-  expect(expired).toBeDisabled();
-  expect(expired).toHaveTextContent(i18n.t('providers.phrase.signInLapsed'));
-  const expiredRow = expired.closest('li');
-  if (expiredRow === null) throw new Error('The expired provider needs its own row');
-  const link = within(expiredRow).getByRole('link', { name: i18n.t('resources.act.signInAgain') });
-  expect(link.getAttribute('href')).toContain('/resources/providers/expired');
-  expect(link.getAttribute('href')).toContain('tab=key');
-  const shared = within(menu).getByRole('menuitemradio', { name: /^Provider shared/u });
-  const sharedRow = shared.closest('li');
-  if (sharedRow === null) throw new Error('The shared provider needs its own row');
-  expect(shared).toHaveTextContent(i18n.t('providers.phrase.signInLapsed'));
-  expect(within(sharedRow).queryByRole('link')).not.toBeInTheDocument();
-  const empty = within(menu).getByRole('menuitemradio', { name: /^Provider empty/u });
-  expect(empty).toHaveTextContent(i18n.t('providers.phrase.needsModel'));
 });

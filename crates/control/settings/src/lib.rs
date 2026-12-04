@@ -44,8 +44,6 @@ pub use resolver::{
     resolve_all, snapshots_at_nodes, snapshots_at_providers,
 };
 mod provider_runtime;
-pub mod provider_translation;
-pub mod provider_upstream;
 pub use provider_runtime::{
     ProviderSignIn, credential_home, credential_home_choice, harness_home_owned,
     machine_home_owned, profile_home, profile_home_choice, profile_home_in, provider_home,
@@ -68,8 +66,6 @@ pub enum Place {
     Provider(Id),
     /// One host's maintenance policy, inherited from the system.
     Host(Id),
-    /// A pool's own defaults, after the path to its home.
-    Pool(Id),
 }
 
 /// Where a setting is written: a row of the system or of a node. The own

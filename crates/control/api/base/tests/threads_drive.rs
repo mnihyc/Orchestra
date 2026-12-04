@@ -1498,7 +1498,7 @@ async fn an_input_that_was_taken_up_is_refused_as_not_waiting_and_a_waiting_one_
 }
 
 #[tokio::test]
-async fn a_thread_stop_follows_the_running_turn_when_the_page_still_names_its_predecessor() {
+async fn a_turn_is_stopped_while_it_runs_and_cannot_be_once_it_is_over() {
     let s = Scene::new().await;
     let id = s.thread().await.base.id;
     // Dan drives the thread and has no use of its provider: stopping a turn asks nothing of him there.
@@ -1540,11 +1540,15 @@ async fn a_thread_stop_follows_the_running_turn_when_the_page_still_names_its_pr
         .expect("the Stop answer names the ended turn");
     assert_eq!(late.id, start.turn_id);
     assert_eq!(late.state, TurnState::Interrupted);
-    assert_eq!(stop(new_id()).await.problem().code, ErrorCode::NotFound);
+    // Once a newer turn runs, a Stop of the old one changes nothing and names the turn that stands.
     let next = running(&s, id, 1, "Again").await;
-    let stopped = stop(start.turn_id).await.ok().turn.unwrap();
-    assert_eq!(stopped.id, next.turn_id);
-    assert_eq!(stopped.interrupted_by.unwrap().id, s.dan.id());
+    let stale = stop(start.turn_id).await.problem();
+    assert_eq!(stale.code, ErrorCode::ThreadNotRunning);
+    assert_eq!(
+        stale.extra.get("current_turn_id"),
+        Some(&json!(next.turn_id))
+    );
+    assert_eq!(stop(new_id()).await.problem().code, ErrorCode::NotFound);
 }
 
 #[tokio::test]
@@ -2184,7 +2188,7 @@ async fn input_receipt_scene() -> (Scene, Id) {
 
 async fn input_operation_key(scene: &Scene, thread: Id, allow: serde_json::Value) -> String {
     use orch_access_contract::key_scope::KeyScope;
-    use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+    use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
     use orch_db::queries::identity::{NewApiToken, create_api_token_scoped};
 
     let scope: KeyScope = serde_json::from_value(json!({
@@ -2199,15 +2203,14 @@ async fn input_operation_key(scene: &Scene, thread: Id, allow: serde_json::Value
         "a valid operation-bound key policy"
     );
     let stored = serde_json::to_value(scope).unwrap();
-    let issued_key_id = new_id();
-    let secret = new_api_token(issued_key_id);
+    let secret = new_token(API_TOKEN_PREFIX);
     let hash = token_hash(&secret);
     let now = scene.rig.world.now();
     let mut conn = scene.rig.world.conn().await;
     create_api_token_scoped(
         &mut conn,
         &NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: scene.ada.id(),
             name: "Input receipt control",
             token_hash: &hash,

@@ -49,12 +49,7 @@ describe("a model's entry as a form", () => {
     expect(reset.purposes).toBeUndefined();
     expect(reset.offered).toEqual(reported.offered);
     expect(modelPurpose({ parameters: reset }, 'embedding')).toBe('supported');
-    const inferred = { parameters: {}, model_name: 'LOCAL/MyEmbeddingModel:latest' };
-    expect(modelPurpose(inferred, 'embedding')).toBe('supported');
-    expect(modelsForPurpose([inferred], 'generation')).toEqual([]);
-    expect(modelPurpose({ ...inferred, parameters: { purposes: ['generation'] } }, 'generation')).toBe('supported');
-    expect(modelPurpose({ ...inferred, parameters: { offered: { purposes: ['generation'] } } }, 'embedding')).toBe('unsupported');
-    const unknown = { parameters: {}, model_name: 'embedding-team/private-alias' };
+    const unknown = { parameters: {}, model_name: 'embedding-is-only-a-routing-name' };
     expect(modelsForPurpose([unknown], 'generation')).toEqual([unknown]);
     expect(modelPurpose(unknown, 'generation')).toBe('unknown');
     expect(modelsForPurpose([{ parameters: { purposes: [] } }], 'generation')).toEqual([]);

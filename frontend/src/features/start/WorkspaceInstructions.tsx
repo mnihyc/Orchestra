@@ -1,36 +1,27 @@
 /** The selected directory's shared instructions are an ordinary version-checked workspace file. */
 import { useQuery } from '@tanstack/react-query';
-import { Suspense, useState, type ComponentProps, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { ApiError, client } from '@/api/client';
 import { environmentQuery } from '@/api/environments';
 import type { Environment,WorkspaceFileEdit,NewEnvironmentFiles } from '@/generated/api-types';
 import { languageOf } from '@/features/files/languages';
-import type { CodeViewProps } from '@/ui/CodeView';
-import { ContentBoundary } from '@/ui/ContentBoundary';
-import { lazyPart } from '@/features/files/lazy';
+import { CodeView } from '@/ui/CodeView';
 import { instructionSourceQuery } from './instructionSource';
 import { sourceFileEditsQuery } from '@/api/source';
-import type { InstructionRecovery as Recovery } from './InstructionRecovery';
+import { InstructionRecovery } from './InstructionRecovery';
 import { useInstructionFile } from './instructionFile';
 import { environmentWorkspaceAccess, isAway, workspaceBinding, workspaceDenial } from '@/features/files/door';
 import { FileSourceContext, workspaceSource } from '@/features/files/source';
 import type { ReadOnlyReason } from '@/features/files/viewers';
-import type Viewer from '@/features/files/viewers/Code';
+import CodeViewer from '@/features/files/viewers/Code';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
 import { ErrorState } from '@/ui/ErrorState';
 import { SkeletonRows } from '@/ui/Skeleton';
 
 const FILE_NAME = 'AGENTS.md';
-const CodeView = lazyPart<CodeViewProps>(() => import('@/ui/CodeView').then((module) => ({ default: module.CodeView })));
-const CodeViewer = lazyPart<ComponentProps<typeof Viewer>>(() => import('@/features/files/viewers/Code'));
-const InstructionRecovery = lazyPart<ComponentProps<typeof Recovery>>(() => import('./InstructionRecovery').then((module) => ({ default: module.InstructionRecovery })));
-
-function EditorBoundary({ children }: { children: ReactNode }) {
-  return <ContentBoundary><Suspense fallback={<SkeletonRows rows={4} />}>{children}</Suspense></ContentBoundary>;
-}
 
 /** Before creation, Save changes only the start plan; the source job owns the eventual conditional write. */
 export function StagedWorkspaceInstructions({value,onChange,sourceKey,known=null,files,directory=''}:{value:WorkspaceFileEdit|null;onChange:(value:WorkspaceFileEdit)=>void;sourceKey:string;known?:{text:string;hash:string}|null;files?:NewEnvironmentFiles|null;directory?:string}) {
@@ -45,12 +36,12 @@ export function StagedWorkspaceInstructions({value,onChange,sourceKey,known=null
   const save=()=>onChange({path:FILE_NAME,text,expected_hash:value===null?current?.hash??null:value.expected_hash??null});
   return <details className="min-w-0" onToggle={(event)=>setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer text-sm font-medium">{FILE_NAME}{value!==null&&<span className="ms-2 font-normal text-text-muted">{t('start.instructions.edited')}</span>}</summary>
-    {open&&<EditorBoundary>{files!==undefined&&files!==null&&source.isPending?<SkeletonRows read={source} rows={4}/>:source.isError?<ErrorState compact error={source.error} onRetry={()=>void source.refetch()}/>:<div className="flex min-w-0 flex-col gap-1">
+    {open&&(files!==undefined&&files!==null&&source.isPending?<SkeletonRows read={source} rows={4}/>:source.isError?<ErrorState compact error={source.error} onRetry={()=>void source.refetch()}/>:<div className="flex min-w-0 flex-col gap-1">
       <div className="flex justify-end"><Button size="sm" variant="primary" disabled={value!==null&&text===baseline} onClick={save}>{t('files.edit.save')}</Button></div>
       <div className="h-80 min-h-0 overflow-hidden rounded-md border border-border">
         <CodeView text={text} version={sourceKey} label={t('files.code.label',{name:FILE_NAME})} language={language?.load??null} languageKey={language?.id??null} className="h-full" onChange={setText} onSave={save}/>
       </div>
-    </div>}</EditorBoundary>}
+    </div>)}
   </details>;
 }
 
@@ -65,11 +56,11 @@ export function WorkspaceInstructions({ environment, environmentId = environment
   if (environmentId === undefined) return null;
   return <details className="min-w-0" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer text-sm font-medium">{FILE_NAME}</summary>
-    {open && <EditorBoundary>{current === undefined ? details.isError ? <ErrorState compact error={details.error} onRetry={() => void details.refetch()} /> : <SkeletonRows read={details} rows={4} />
+    {open && (current === undefined ? details.isError ? <ErrorState compact error={details.error} onRetry={() => void details.refetch()} /> : <SkeletonRows read={details} rows={4} />
       :recovery!==undefined&&saved.isPending?<SkeletonRows read={saved} rows={4}/>
       :recovery!==undefined&&saved.isError?<ErrorState compact error={saved.error} onRetry={()=>void saved.refetch()}/>
       :recovery!==undefined&&saved.data?.edits.some((edit)=>edit.path===FILE_NAME)===true?<FileSourceContext.Provider value={workspaceSource({environmentId:current.id,threadId:null},path,FILE_NAME)}><InstructionRecovery key={JSON.stringify([reader,workspaceBinding(current),path,saved.data.revision])} environment={current} path={path} thread={recovery.thread} files={saved.data}/></FileSourceContext.Provider>
-      : <InstructionAccess key={JSON.stringify([reader, current.id, workspaceBinding(current), path])} environment={current} path={path} />}</EditorBoundary>}
+      : <InstructionAccess key={JSON.stringify([reader, current.id, workspaceBinding(current), path])} environment={current} path={path} />)}
   </details>;
 }
 

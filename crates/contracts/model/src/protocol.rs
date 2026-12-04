@@ -81,32 +81,6 @@ fn protocol_data() -> &'static serde_json::Value {
     })
 }
 
-/// The request headers a public model relay may copy across the provider boundary.
-pub fn relay_request_headers() -> impl Iterator<Item = &'static str> {
-    protocol_data()["relay_request_headers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(serde_json::Value::as_str)
-}
-
-/// The wire format serving a declared public relay path.
-#[must_use]
-pub fn relay_protocol(path: &str) -> Option<&'static str> {
-    protocol_data()
-        .get("protocols")?
-        .as_object()?
-        .iter()
-        .find_map(|(name, protocol)| {
-            protocol
-                .get("relay_paths")?
-                .as_array()?
-                .iter()
-                .any(|declared| declared.as_str() == Some(path))
-                .then_some(name.as_str())
-        })
-}
-
 pub(crate) fn credential_headers() -> impl Iterator<Item = &'static str> {
     protocol_data()
         .get("protocols")
@@ -159,8 +133,6 @@ pub(crate) struct ParameterFormat {
 pub(crate) struct CacheFormat {
     pub field: &'static str,
     pub lifetime: &'static str,
-    pub kind_field: &'static str,
-    pub kind: &'static str,
     pub ordinary: &'static str,
     pub lifetimes: &'static [&'static str],
     pub pointers: &'static [&'static str],
@@ -189,8 +161,6 @@ pub(crate) fn parameter_format(protocol: &str) -> ParameterFormat {
             cache: Some(CacheFormat {
                 field: "cache_control",
                 lifetime: "ttl",
-                kind_field: "type",
-                kind: "ephemeral",
                 ordinary: "5m",
                 lifetimes: &["5m", "1h"],
                 pointers: &[
@@ -231,10 +201,8 @@ pub(crate) fn parameter_format(protocol: &str) -> ParameterFormat {
 }
 
 /// The requests that `openai-responses` lets through, below the upstream base.
-pub const OPENAI_RESPONSES_REQUESTS: [(&str, &str); 5] = [
+pub const OPENAI_RESPONSES_REQUESTS: [(&str, &str); 3] = [
     ("POST", "/responses"),
-    ("POST", "/responses/compact"),
-    ("POST", "/responses/input_tokens"),
     ("GET", "/models"),
     ("POST", "/alpha/search"),
 ];
@@ -423,11 +391,6 @@ pub trait WireProtocol: Send + Sync + 'static {
     /// The primary and every possible alternative, in their original order.
     fn model_candidates(&self, path: &str, body: &[u8]) -> Result<Vec<String>, &'static str> {
         model_candidates(self.model_of(path, body), body, self.model_lists())
-    }
-
-    /// Data bindings for vendor-neutral declarations on the existing common option layer.
-    fn request_features(&self) -> Vec<crate::features::FeatureBinding> {
-        crate::features::builtin(self.name())
     }
 
     /// What an endpoint of this protocol may configure beyond its base URL, in the shape every form uses.
@@ -745,28 +708,10 @@ mod tests {
     }
 
     #[test]
-    fn public_model_calls_forward_only_the_declared_interface_headers() {
-        let headers: std::collections::BTreeSet<_> = relay_request_headers().collect();
-        assert_eq!(
-            headers,
-            [
-                "accept",
-                "content-type",
-                "anthropic-version",
-                "anthropic-beta",
-                "openai-beta"
-            ]
-            .into_iter()
-            .collect()
-        );
-    }
-
-    #[test]
     fn only_the_requests_a_protocol_names_pass_through_and_the_query_is_no_part_of_the_path() {
         let p = Plain;
         assert!(p.allowed(&Method::POST, "/responses"));
-        assert!(p.allowed(&Method::POST, "/responses/compact"));
-        assert!(p.allowed(&Method::POST, "/responses/input_tokens"));
+        assert!(!p.allowed(&Method::POST, "/responses/compact"));
         assert!(p.allowed(&Method::GET, "/models"));
         assert!(p.allowed(&Method::GET, "/models?limit=5"));
         assert!(!p.allowed(&Method::GET, "/responses"), "the method counts");

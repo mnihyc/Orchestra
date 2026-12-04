@@ -8,7 +8,7 @@ import { isPending } from '@/features/settings/org/Members';
 import { destinationsFor } from '@/features/org/Move';
 import { placesOfTree } from '@/features/settings/PlacePicker';
 import { type NodeMenuActions, type NodeMenuContext, nodeMenuEntries } from '@/features/navigation/NodeMenu';
-import { slugOf, tokenOf } from '@/features/navigation/NodeDialogHost';
+import { slugOf, tokenOf } from '@/features/navigation/NodeDialogs';
 import { departmentsOf } from '@/features/navigation/OrgSwitcher';
 import { buildRows, type NavItem } from '@/features/navigation/NodeTree';
 import { type PlaceRef, placeStats, subtreeCounts } from '@/features/navigation/places';
@@ -79,7 +79,7 @@ describe('what the menu of a place offers', () => {
       const entries = nodeMenuEntries(context(kind, [`${kind}.view`], { importable: false }), withImport, t);
       const names = ids(entries);
       expect(names.indexOf('import')).toBe(names.indexOf('export') + 1);
-      expect(entryOf(entries, 'import')).toMatchObject({ disabled: 'You cannot create things here. Ask someone who manages this place for access.' });
+      expect(entryOf(entries, 'import')).toMatchObject({ disabled: 'You cannot create things here' });
       expect(entryOf(nodeMenuEntries(context(kind, [`${kind}.interact`], { importable: true }), withImport, t), 'import')).not.toHaveProperty('disabled');
     }
     expect(entryOf(nodeMenuEntries(context('thread', ['thread.view'], { importable: true }), withImport, t), 'import')).toBeUndefined();

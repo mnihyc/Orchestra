@@ -99,8 +99,6 @@ struct ToolState {
     progress_title: Option<String>,
     native_terminal: Option<ItemStatus>,
     origin_turn: Option<TurnId>,
-    /// For a sub-agent: the model its own messages name, which is the one it runs on.
-    child_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,8 +173,6 @@ struct StoredTool {
     async_launched: bool,
     #[serde(default)]
     origin_turn: Option<TurnId>,
-    #[serde(default)]
-    child_model: Option<String>,
 }
 
 impl From<ToolState> for StoredTool {
@@ -197,7 +193,6 @@ impl From<ToolState> for StoredTool {
             item_started: tool.item_started,
             async_launched: tool.async_launched,
             origin_turn: tool.origin_turn,
-            child_model: tool.child_model,
         }
     }
 }
@@ -218,7 +213,6 @@ impl From<StoredTool> for ToolState {
             progress_title: None,
             native_terminal: tool.native_web_terminal,
             origin_turn: tool.origin_turn,
-            child_model: tool.child_model,
         }
     }
 }
@@ -353,6 +347,7 @@ impl HistoryMapper {
         // state are on disk; the final answer itself remains in pending_message until its phase is known.
         self.mapper.messages.clear();
         self.mapper.blocks.clear();
+        self.mapper.pending_reasoning.clear();
         self.mapper.background_changes.clear();
         // Nobody settles the sub-agents of a past: what the replay heard of them is not kept.
         self.mapper.child_heard.clear();
@@ -574,6 +569,7 @@ impl HistoryMapper {
         self.mapper.messages.len()
             + self.mapper.blocks.len()
             + self.mapper.tools.len()
+            + self.mapper.pending_reasoning.len()
             + self.mapper.tasks.len()
             + self.mapper.request_reports.len()
             + self.mapper.active_messages.len()
@@ -601,6 +597,8 @@ pub struct EventMapper {
     last_turn: Option<TurnId>,
     interrupted: bool,
     blocks: HashMap<(String, String, u64), Block>,
+    /// Empty thinking blocks stay private until readable text arrives.
+    pending_reasoning: HashMap<(String, String, u64), SessionEvent>,
     /// The last whole main-stream message is finalized when the turn's outcome makes its phase certain.
     pending_message: Option<ItemCompleted>,
     messages: HashMap<(String, String), Message>,
@@ -705,6 +703,7 @@ impl EventMapper {
             last_turn: None,
             interrupted: false,
             blocks: HashMap::new(),
+            pending_reasoning: HashMap::new(),
             pending_message: None,
             messages: HashMap::new(),
             tools: HashMap::new(),
@@ -1485,11 +1484,11 @@ impl EventMapper {
                             .and_then(|delta| delta.get("partial_json"))
                             .and_then(Json::as_str)
                             .unwrap_or_default();
-                        if let Some(id) = self.tool_of_block(&key)
-                            && let Some(tool) = self.tools.get_mut(&id)
+                        if let Some(tool) = self
+                            .tool_of_block(&key)
+                            .and_then(|id| self.tools.get_mut(&id))
                         {
                             tool.partial_input.push_str(piece);
-                            self.sub_agent_named_early(&id, out);
                         }
                     }
                     _ => {}
@@ -1624,9 +1623,13 @@ impl EventMapper {
                 phase: (stream == MAIN_STREAM).then_some(AgentMessagePhase::Commentary),
             })
         };
-        // Thinking is a step from its start, so that the turn reads "Thinking…" while the model thinks; one whose words the
-        // harness keeps back (summaries off) ends as a step that says it thought and for how long, without opening.
-        out.extend(self.started(&native_ref, stream, parent, content));
+        if thinking {
+            if let Some(started) = self.started(&native_ref, stream, parent, content) {
+                self.pending_reasoning.insert(key.clone(), started);
+            }
+        } else {
+            out.extend(self.started(&native_ref, stream, parent, content));
+        }
         if !thinking {
             self.messages
                 .entry((key.0.clone(), key.1.clone()))
@@ -1657,6 +1660,9 @@ impl EventMapper {
         piece: &str,
         out: &mut Vec<SessionEvent>,
     ) {
+        if !piece.is_empty() {
+            out.extend(self.pending_reasoning.remove(key));
+        }
         let Some(block) = self.blocks.get_mut(key) else {
             return;
         };
@@ -1713,6 +1719,15 @@ impl EventMapper {
         thinking: bool,
         out: &mut Vec<SessionEvent>,
     ) {
+        if let Some(started) = self.pending_reasoning.remove(key) {
+            if text.is_empty() {
+                if let Some(block) = self.blocks.get_mut(key) {
+                    block.completed = true;
+                }
+                return;
+            }
+            out.push(started);
+        }
         let Some(block) = self.blocks.get_mut(key) else {
             return;
         };
@@ -1723,7 +1738,7 @@ impl EventMapper {
             serde_json::to_value(ReasoningPayload {
                 summary: text.to_owned(),
                 text_len: chars(text),
-                hidden: text.is_empty(),
+                hidden: false,
             })
         } else {
             serde_json::to_value(AgentMessagePayload {
@@ -1933,9 +1948,6 @@ impl EventMapper {
             return;
         }
         let parent = frame.parent_tool_use_id();
-        if let Some(parent) = parent {
-            self.sub_agent_model(parent, frame, out);
-        }
         let (stream, parent_ref) = stream_of(parent);
         let message_id = frame
             .message()
@@ -1973,6 +1985,12 @@ impl EventMapper {
                 }
                 Some("redacted_thinking") => {
                     self.open_text(key.clone(), &stream, parent_ref.as_deref(), true, out);
+                    if self.pending_reasoning.remove(&key).is_some() {
+                        if let Some(open) = self.blocks.get_mut(&key) {
+                            open.completed = true;
+                        }
+                        continue;
+                    }
                     if let Some(open) = self.blocks.get_mut(&key) {
                         open.completed = true;
                         let native_ref = open.native_ref.clone();
@@ -2064,7 +2082,6 @@ impl EventMapper {
             progress_title: None,
             native_terminal: None,
             origin_turn: self.turn_id(),
-            child_model: None,
         };
         if matches!(family, Family::Subagent) && !id.is_empty() {
             let origin = match parent {
@@ -2102,12 +2119,6 @@ impl EventMapper {
         } else {
             tool_payload(&state.family, &state.name, id, &state.input, outcome, &ctx)
         };
-        // What a sub-agent runs on is what its own messages say, over the alias its call may have asked for.
-        if let ToolPayload::Subagent { model, .. } = &mut tool
-            && let Some(child) = &state.child_model
-        {
-            *model = Some(child.clone());
-        }
         if outcome.is_none()
             && let ToolPayload::Subagent {
                 state: native_state,
@@ -3101,37 +3112,7 @@ impl EventMapper {
             self.clock.now(),
             &chrono::Local,
         );
-        let structured = frame
-            .get("structured_output")
-            .filter(|value| value.is_object());
-        self.complete_message(
-            status == TurnOutcome::Completed && structured.is_none(),
-            out,
-        );
-        if status == TurnOutcome::Completed
-            && let Some(structured) = structured
-        {
-            let text = structured.to_string();
-            let text_len = i64::try_from(text.chars().count()).unwrap_or(i64::MAX);
-            let native_ref = format!("{turn_id}:structured-output");
-            out.push(SessionEvent::ItemStarted(ItemStarted {
-                turn_id,
-                native_ref: native_ref.clone(),
-                stream: MAIN_STREAM.into(),
-                parent_native_ref: None,
-                content: ItemContent::AgentMessage(AgentMessagePayload {
-                    text: text.clone(),
-                    text_len,
-                    phase: Some(AgentMessagePhase::Final),
-                }),
-            }));
-            out.push(SessionEvent::ItemCompleted(ItemCompleted {
-                native_ref,
-                status: ItemStatus::Completed,
-                payload: json!({"text":text,"text_len":text_len,"phase":"final"}),
-                output_blob: None,
-            }));
-        }
+        self.complete_message(status == TurnOutcome::Completed, out);
         // Whatever was left open is closed: a call the agent made and never saw the end of.
         self.close_open_items(
             if self.interrupted {
@@ -3277,7 +3258,11 @@ impl EventMapper {
         let unfinished: Vec<(String, String, bool)> = self
             .blocks
             .iter()
-            .filter(|(_, block)| !block.completed && block.kind != BlockKind::ToolUse)
+            .filter(|(key, block)| {
+                !block.completed
+                    && block.kind != BlockKind::ToolUse
+                    && !self.pending_reasoning.contains_key(*key)
+            })
             .map(|(_, block)| {
                 (
                     block.native_ref.clone(),
@@ -3291,7 +3276,7 @@ impl EventMapper {
                 serde_json::to_value(ReasoningPayload {
                     summary: text.clone(),
                     text_len: chars(&text),
-                    hidden: text.is_empty(),
+                    hidden: false,
                 })
             } else {
                 serde_json::to_value(AgentMessagePayload {
@@ -3310,6 +3295,7 @@ impl EventMapper {
             }
         }
         self.blocks.clear();
+        self.pending_reasoning.clear();
     }
 
     /// The host ends the turn itself, because the harness cannot go on and its process is being ended: what
@@ -3370,43 +3356,8 @@ impl EventMapper {
 
     /// The turn ended because the process did: no result will come, and what was open is closed.
     pub fn abandon_turn(&mut self) -> Vec<SessionEvent> {
-        self.abandon_turn_as(ItemStatus::Failed)
-    }
-
-    /// The host ends a turn that was asked to stop and did not (see [`failure::did_not_stop`]): what was open is
-    /// closed as cancelled, and the turn ends as stopped, with the error that says why. Nothing when no turn is
-    /// under way.
-    pub fn interrupt_turn_with(&mut self, error: TurnError) -> Vec<SessionEvent> {
-        let Some(turn_id) = self.turn else {
-            return Vec::new();
-        };
-        for request in self
-            .requests
-            .abort(&error.code, Some(&error.message), error.said.as_deref())
-        {
-            self.request_reports.push((turn_id, request));
-        }
-        // A stopped turn has no failure line of its own: the conversation says why it ended so.
         let mut out = Vec::new();
-        self.error_item(
-            &error.code,
-            &error.message,
-            false,
-            &format!("stop:{turn_id}"),
-            &mut out,
-        );
-        out.extend(self.abandon_turn_as(ItemStatus::Cancelled));
-        out.push(SessionEvent::TurnCompleted(TurnCompleted {
-            turn_id,
-            status: TurnOutcome::Interrupted,
-            error: Some(error),
-        }));
-        out
-    }
-
-    fn abandon_turn_as(&mut self, open: ItemStatus) -> Vec<SessionEvent> {
-        let mut out = Vec::new();
-        self.close_open_items(open, &mut out);
+        self.close_open_items(ItemStatus::Failed, &mut out);
         self.tools.clear();
         self.turn = None;
         self.interrupted = false;
@@ -3759,68 +3710,6 @@ fn exact_set(candidates: &[(usize, Side)], target: Side) -> Option<Vec<usize>> {
 
 impl EventMapper {
     /// A sub-agent has ended: every message it printed has.
-    /// A sub-agent's message names the model it runs on: its call's step says so, once, where it says another or none.
-    fn sub_agent_model(&mut self, parent: &str, frame: &Frame, out: &mut Vec<SessionEvent>) {
-        let Some(model) = frame
-            .message()
-            .and_then(|message| message.get("model"))
-            .and_then(Json::as_str)
-            .filter(|model| !model.is_empty() && *model != "<synthetic>")
-        else {
-            return;
-        };
-        let Some(state) = self.tools.get_mut(parent) else {
-            return;
-        };
-        if !matches!(state.family, Family::Subagent) || state.child_model.as_deref() == Some(model)
-        {
-            return;
-        }
-        state.child_model = Some(model.to_owned());
-        let state = state.clone();
-        if state.item_started {
-            self.tool_brought_up_to_date(&state, parent, out);
-        }
-    }
-
-    /// A sub-agent's call is written piece by piece, its long prompt included: it is named by what it is for and its kind as
-    /// soon as those are written, so that sub-agents started together do not stand nameless while the rest is.
-    fn sub_agent_named_early(&mut self, id: &str, out: &mut Vec<SessionEvent>) {
-        let Some(state) = self.tools.get_mut(id) else {
-            return;
-        };
-        if !matches!(state.family, Family::Subagent) || !state.item_started {
-            return;
-        }
-        let mut named = false;
-        for member in ["description", "subagent_type"] {
-            if state.input.get(member).is_some() {
-                continue;
-            }
-            if let Some(text) = crate::tools::partial_text(&state.partial_input, member)
-                && let Json::Object(input) = &mut state.input
-            {
-                input.insert(member.to_owned(), Json::String(text));
-                named = true;
-            }
-        }
-        if named {
-            let state = state.clone();
-            self.tool_brought_up_to_date(&state, id, out);
-        }
-    }
-
-    /// Tells what is known of a call that is under way: its step, its title.
-    fn tool_brought_up_to_date(&self, state: &ToolState, id: &str, out: &mut Vec<SessionEvent>) {
-        let payload = self.call_payload(state, id, None);
-        if let Ok(payload) = serde_json::to_value(&payload) {
-            out.push(SessionEvent::ItemUpdated(ItemUpdated {
-                native_ref: id.to_owned(),
-                payload: json!({ "tool": payload["tool"], "title": payload["title"] }),
-            }));
-        }
-    }
-
     fn sub_agent_ended(&mut self, parent: &str) {
         if self.awaited.iter().any(|known| known.key.0 == parent) {
             self.ended_parents.insert(parent.to_owned());
@@ -4142,8 +4031,7 @@ mod tests {
     }
 
     #[test]
-    fn thinking_whose_words_are_kept_back_is_a_step_that_says_it_thought_even_when_the_turn_is_interrupted()
-     {
+    fn thinking_that_ends_empty_never_becomes_a_line_even_when_the_turn_is_interrupted() {
         for end in ["whole", "interrupted"] {
             let (mut mapper, _) = mapper(false);
             let started = feed(
@@ -4151,52 +4039,28 @@ mod tests {
                 vec![json!({ "type": "stream_event", "api_message_id": "empty",
                 "event": { "type": "content_block_start", "index": 0, "content_block": { "type": "thinking", "thinking": "" } } })],
             );
-            assert_eq!(
-                kinds(&started),
-                ["item.started"],
-                "the turn reads Thinking… while it thinks"
-            );
-            let SessionEvent::ItemStarted(thought) = &started[0] else {
-                panic!("started");
-            };
-            assert_eq!(
-                thought.content.kind(),
-                orch_agent_contract::events::ItemKind::Reasoning
-            );
+            assert!(started.is_empty());
             if end == "whole" {
                 let completed = feed(
                     &mut mapper,
                     vec![json!({ "type": "assistant", "message": {
                     "id": "empty", "content": [{ "type": "thinking", "thinking": "" }] } })],
                 );
-                let [SessionEvent::ItemCompleted(done)] = completed.as_slice() else {
-                    panic!("one completion: {completed:?}");
-                };
-                assert_eq!(done.payload["summary"], "");
-                assert_eq!(done.payload["hidden"], true);
+                assert!(completed.is_empty());
                 let redacted = feed(
                     &mut mapper,
                     vec![json!({ "type": "assistant", "message": {
                     "id": "redacted", "content": [{ "type": "redacted_thinking", "data": "hidden" }] } })],
                 );
-                assert_eq!(kinds(&redacted), ["item.started", "item.completed"]);
-                let SessionEvent::ItemCompleted(done) = &redacted[1] else {
-                    panic!("completed");
-                };
-                assert_eq!(done.payload["hidden"], true);
+                assert!(redacted.is_empty());
             } else {
                 mapper.note_interrupt();
             }
             let ended = feed(&mut mapper, vec![result_frame(json!({}))]);
-            let open = ended
-                .iter()
-                .filter(|event| matches!(event, SessionEvent::ItemStarted(_)))
-                .count();
-            assert_eq!(open, 0, "nothing new starts at the end");
-            if end == "interrupted" {
-                assert!(ended.iter().any(|event| matches!(event, SessionEvent::ItemCompleted(done) if done.payload["hidden"] == true)),
-                    "the thinking under way ends with the turn: {ended:?}");
-            }
+            assert!(!ended.iter().any(|event| matches!(
+                event,
+                SessionEvent::ItemStarted(_) | SessionEvent::ItemCompleted(_)
+            )));
         }
     }
 
@@ -4267,47 +4131,6 @@ mod tests {
             panic!("completed")
         };
         assert_eq!(done.payload["phase"], "final");
-    }
-
-    #[test]
-    fn a_structured_program_reply_is_kept_as_one_final_main_message() {
-        let (mut mapper, _) = mapper(false);
-        let reply = json!({"text":"A checked answer.","tool_calls":[]});
-        let result = result_frame(json!({"structured_output":reply}));
-        let mut events = feed(
-            &mut mapper,
-            text_stream("preface", 0, &["Preparing the structured reply."]),
-        );
-        events.extend(feed(&mut mapper, vec![result.clone()]));
-        let answers: Vec<_> = events
-            .iter()
-            .filter_map(|event| match event {
-                SessionEvent::ItemCompleted(item) if item.payload["phase"] == "final" => Some(item),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(answers.len(), 1);
-        let actual: Json =
-            serde_json::from_str(answers[0].payload["text"].as_str().unwrap()).unwrap();
-        assert_eq!(actual, reply);
-        assert!(events.iter().any(|event| matches!(event, SessionEvent::ItemStarted(item) if item.native_ref == answers[0].native_ref && item.stream == MAIN_STREAM && item.parent_native_ref.is_none())));
-        assert!(
-            feed(&mut mapper, vec![result]).is_empty(),
-            "repeating the same native completion cannot add another answer"
-        );
-    }
-
-    #[test]
-    fn a_failed_structured_program_reply_never_becomes_a_final_answer() {
-        let (mut mapper, _) = mapper(false);
-        let events = feed(
-            &mut mapper,
-            vec![result_frame(
-                json!({"subtype":"error_max_structured_output_retries","is_error":true,"structured_output":{"text":"Not accepted"}}),
-            )],
-        );
-        assert!(!events.iter().any(|event| matches!(event, SessionEvent::ItemCompleted(item) if item.payload["phase"] == "final")));
-        assert!(events.iter().any(|event| matches!(event, SessionEvent::TurnCompleted(turn) if turn.status == TurnOutcome::Failed)));
     }
 
     #[test]
@@ -4432,96 +4255,6 @@ mod tests {
             );
             assert_eq!(kinds(&result), ["item.completed"]);
         }
-    }
-
-    #[test]
-    fn a_sub_agent_is_named_and_kinded_as_soon_as_its_call_says_so_before_its_prompt_is_written() {
-        let (mut mapper, _) = mapper(false);
-        let delta = |piece: &str| {
-            json!({ "type": "stream_event", "api_message_id": "m", "parent_tool_use_id": null,
-            "event": { "type": "content_block_delta", "index": 1, "delta": { "type": "input_json_delta", "partial_json": piece } } })
-        };
-        let started = feed(
-            &mut mapper,
-            vec![
-                json!({ "type": "stream_event", "api_message_id": "m", "parent_tool_use_id": null,
-            "event": { "type": "content_block_start", "index": 1, "content_block": { "type": "tool_use", "id": "toolu_agent", "name": "Agent", "input": {} } } }),
-            ],
-        );
-        assert_eq!(kinds(&started), ["item.started"]);
-        assert!(
-            feed(&mut mapper, vec![delta(r#"{"descri"#)]).is_empty(),
-            "nothing is named by half a member"
-        );
-        let named = feed(
-            &mut mapper,
-            vec![delta(r#"ption":"Find the login flow","prompt":"Look at"#)],
-        );
-        let [SessionEvent::ItemUpdated(update)] = named.as_slice() else {
-            panic!("one update names it: {named:?}");
-        };
-        assert_eq!(update.native_ref, "toolu_agent");
-        assert_eq!(update.payload["tool"]["kind"], "subagent");
-        assert_eq!(update.payload["tool"]["name"], "Find the login flow");
-        assert_eq!(update.payload["title"], "Find the login flow");
-        assert!(
-            feed(&mut mapper, vec![delta(" src/login.ts")]).is_empty(),
-            "the prompt growing says nothing new"
-        );
-        let kinded = feed(&mut mapper, vec![delta(r#"","subagent_type":"Explore"}"#)]);
-        let [SessionEvent::ItemUpdated(update)] = kinded.as_slice() else {
-            panic!("one update gives its kind: {kinded:?}");
-        };
-        assert_eq!(update.payload["tool"]["role"], "Explore");
-        assert_eq!(update.payload["tool"]["name"], "Find the login flow");
-    }
-
-    #[test]
-    fn a_sub_agent_runs_on_the_model_its_own_messages_name() {
-        let (mut mapper, _) = mapper(false);
-        feed(
-            &mut mapper,
-            vec![json!({ "type": "assistant", "parent_tool_use_id": null,
-            "message": { "id": "m", "model": "claude-opus-5-5", "content": [{ "type": "tool_use", "id": "toolu_agent", "name": "Agent",
-                "input": { "description": "Find the login flow", "prompt": "Look at src", "subagent_type": "Explore" } }] } })],
-        );
-        let spoke = feed(
-            &mut mapper,
-            vec![
-                json!({ "type": "assistant", "parent_tool_use_id": "toolu_agent",
-            "message": { "id": "msg_sub", "model": "claude-haiku-5-5", "content": [{ "type": "text", "text": "Looking." }] } }),
-            ],
-        );
-        let updates: Vec<_> = spoke
-            .iter()
-            .filter_map(|event| match event {
-                SessionEvent::ItemUpdated(update) if update.native_ref == "toolu_agent" => {
-                    Some(update)
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(updates.len(), 1, "{spoke:?}");
-        assert_eq!(updates[0].payload["tool"]["model"], "claude-haiku-5-5");
-        // A second message on the same model says nothing new; the end of the call keeps it.
-        let again = feed(
-            &mut mapper,
-            vec![
-                json!({ "type": "assistant", "parent_tool_use_id": "toolu_agent",
-            "message": { "id": "msg_sub2", "model": "claude-haiku-5-5", "content": [{ "type": "text", "text": "Done." }] } }),
-            ],
-        );
-        assert!(!again.iter().any(|event| matches!(event, SessionEvent::ItemUpdated(update) if update.native_ref == "toolu_agent")));
-        let ended = feed(
-            &mut mapper,
-            vec![json!({ "type": "user", "parent_tool_use_id": null,
-            "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "toolu_agent", "content": "Done.", "is_error": false }] } })],
-        );
-        let Some(SessionEvent::ItemCompleted(done)) = ended.iter().find(|event| matches!(event, SessionEvent::ItemCompleted(done) if done.native_ref == "toolu_agent")) else {
-            panic!("the call ends: {ended:?}");
-        };
-        assert_eq!(done.payload["tool"]["model"], "claude-haiku-5-5");
-        assert_eq!(done.payload["tool"]["state"], "completed");
     }
 
     #[test]

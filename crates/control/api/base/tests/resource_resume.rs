@@ -390,7 +390,6 @@ async fn a_provider_stop_notifies_each_person_once_only_when_that_operation_was_
             .world
             .app
             .call(ResourceImpactRead, &[])
-            .query(&json!({"operation_notice":true}))
             .token(&s.ada.token)
             .body(&target)
             .send()

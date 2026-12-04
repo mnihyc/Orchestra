@@ -323,8 +323,6 @@ impl Read {
         self.current_issue_callers(
             conn,
             &link::NewCommand {
-                content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine_id,
                 kind: &command.kind,
@@ -337,43 +335,6 @@ impl Read {
         )
         .await
     }
-}
-
-/// Read only the frozen material and its paid-call source items, without issuing filesystem work.
-pub(in crate::tools) async fn retained_images(
-    conn: &mut Conn,
-    call: &CallContext,
-    count: usize,
-) -> Result<Option<Vec<GenerationPart>>, EngineError> {
-    source::check_call(conn, call).await?;
-    let saved: Option<Json> =
-        sqlx::query_scalar("SELECT plan->$2 FROM thread_tool_calls WHERE answer_id=$1")
-            .bind(crate::ids::tool_result(call.thread, &call.call_ref))
-            .bind(SLOT)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(orch_db::DbError::from)?;
-    let Some(saved) = saved else {
-        return Ok(None);
-    };
-    let frozen: Frozen = serde_json::from_value(saved)?;
-    if frozen.source != source::Source::captured()?
-        || frozen.images.len() != count
-        || frozen.items.len() != count
-    {
-        return Err(EngineError::ToolCallIdentity);
-    }
-    for (index, (part, item)) in frozen.images.iter().zip(&frozen.items).enumerate() {
-        let GenerationPart::ImageRef { blob, size, .. } = part else {
-            return Err(EngineError::ToolCallIdentity);
-        };
-        let held:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM items i JOIN blobs b ON b.hash=$4 WHERE i.id=$1 AND i.thread_id=$2 AND i.native_ref=$3 AND i.payload->'tool'->>'kind'='image' AND i.payload->'tool'->>'blob'=$5 AND b.size=$6)")
-                    .bind(item).bind(call.thread).bind(format!("orch.image_input:{}:{index}",crate::ids::tool_result(call.thread,&call.call_ref))).bind(blob.as_bytes().as_slice()).bind(blob.to_string()).bind(size).fetch_one(&mut *conn).await.map_err(orch_db::DbError::from)?;
-        if !held {
-            return Err(EngineError::StaleToolSource);
-        }
-    }
-    Ok(Some(frozen.images))
 }
 
 impl Engine {
@@ -397,7 +358,15 @@ impl Engine {
         }
         let mut conn = self.db().acquire().await?;
         source::check_call(&mut conn, call).await?;
-        if let Some(images) = retained_images(&mut conn, call, paths.len()).await? {
+        let saved: Option<Json> =
+            sqlx::query_scalar("SELECT plan->$2 FROM thread_tool_calls WHERE answer_id=$1")
+                .bind(crate::ids::tool_result(call.thread, &call.call_ref))
+                .bind(SLOT)
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(orch_db::DbError::from)?;
+        if let Some(saved) = saved {
+            let frozen: Frozen = serde_json::from_value(saved)?;
             source::original_callers(
                 &mut conn,
                 call,
@@ -405,7 +374,23 @@ impl Engine {
                 self.inner.access.as_ref(),
             )
             .await?;
-            return Ok(images);
+            if frozen.source != source::Source::captured()?
+                || frozen.images.len() != paths.len()
+                || frozen.items.len() != paths.len()
+            {
+                return Err(EngineError::ToolCallIdentity);
+            }
+            for (index, (part, item)) in frozen.images.iter().zip(&frozen.items).enumerate() {
+                let GenerationPart::ImageRef { blob, size, .. } = part else {
+                    return Err(EngineError::ToolCallIdentity);
+                };
+                let held:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM items i JOIN blobs b ON b.hash=$4 WHERE i.id=$1 AND i.thread_id=$2 AND i.native_ref=$3 AND i.payload->'tool'->>'kind'='image' AND i.payload->'tool'->>'blob'=$5 AND b.size=$6)")
+                    .bind(item).bind(call.thread).bind(format!("orch.image_input:{}:{index}",crate::ids::tool_result(call.thread,&call.call_ref))).bind(blob.as_bytes().as_slice()).bind(blob.to_string()).bind(size).fetch_one(&mut *conn).await.map_err(orch_db::DbError::from)?;
+                if !held {
+                    return Err(EngineError::StaleToolSource);
+                }
+            }
+            return Ok(frozen.images);
         }
         let thread = threads::thread(&mut conn, call.thread)
             .await?
@@ -447,10 +432,7 @@ impl Engine {
             .map_err(|refusal| EngineError::unreadable(refusal.message))?;
         let mut images = Vec::with_capacity(files.len());
         let mut raw_blobs = Vec::new();
-        let mut publications = Vec::new();
-        let raw_input = self
-            .image_raw_text(&call.arguments, &mut raw_blobs, &mut publications)
-            .await?;
+        let raw_input = self.image_raw_text(&call.arguments, &mut raw_blobs).await?;
         for (index, file) in files.iter().enumerate() {
             let name = if index < args.images.len() {
                 format!("source-{}", index + 1)
@@ -559,7 +541,6 @@ impl Engine {
         sqlx::query("UPDATE thread_tool_calls SET plan=jsonb_set(plan,ARRAY[$2::text],$3) WHERE answer_id=$1 AND NOT(plan ? $2)").bind(crate::ids::tool_result(call.thread,&call.call_ref)).bind(SLOT).bind(serde_json::to_value(frozen)?).execute(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
         let finished = unit.finish().await?;
         self.commit(tx, finished).await?;
-        drop(publications);
         Ok(images)
     }
 }

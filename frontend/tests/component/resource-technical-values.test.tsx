@@ -11,7 +11,6 @@ import { PlanLists } from '@/features/change/Lists';
 import type { Runtime } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
-import { collectionQuery } from '@/api/collection';
 import { detailEnvironment, detailHost, detailTemplate, detailUnitProvider } from './resource-detail-fixtures';
 import { show } from './support';
 
@@ -23,7 +22,7 @@ vi.mock('@/ui/Toast', async (load) => {
     const dismiss = actual.toast(options); notices.dismiss.add(dismiss); return dismiss;
   } };
 });
-vi.mock('@/api/resources', async (load) => ({ ...await load<object>(), removeHostRuntime: vi.fn(), hostRuntimesPageQuery: (id:string, q:string) => collectionQuery(['technical-host-runtimes', id], q, async () => ({items:await reads.runtimes(),next_cursor:null})), hostRuntimesQuery: () => ({ queryKey: ['technical-host-runtimes'], queryFn: reads.runtimes, staleTime: Infinity }) }));
+vi.mock('@/api/resources', async (load) => ({ ...await load<object>(), removeHostRuntime: vi.fn(), hostRuntimesQuery: () => ({ queryKey: ['technical-host-runtimes'], queryFn: reads.runtimes, staleTime: Infinity }) }));
 vi.mock('@tanstack/react-router', async (load) => ({ ...await load<object>(), Link: ({ to, params, children }: { to: string; params: { id: string }; children: ReactNode }) => <a href={to.replace('$id', params.id)}>{children}</a> }));
 vi.mock('@/features/help/Hint', () => ({ Hint: () => null }));
 const appearance = useAppearance.getState(), wasDark = document.documentElement.classList.contains('dark'), previousTheme = document.documentElement.dataset.theme;
@@ -74,7 +73,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const confirm = screen.getByRole('button', { name: i18n.t('hosts.runtimes.removeConfirm', { name: detailEnvironment.name }) }); expect(confirm).toHaveAttribute('aria-disabled', 'true');
     await user.click(confirm); expect(removeHostRuntime).not.toHaveBeenCalled();
     await user.click(screen.getByRole('textbox', { name: i18n.t('hosts.runtimes.type', { name: detailEnvironment.name }) })); await user.paste(detailEnvironment.name);
-    await user.click(confirm); await waitFor(() => expect(removeHostRuntime).toHaveBeenCalledExactlyOnceWith(detailHost.id, runtime.id, unit, false, false));
+    await user.click(confirm); await waitFor(() => expect(removeHostRuntime).toHaveBeenCalledExactlyOnceWith(detailHost.id, runtime.id, unit, false));
   });
   for (const volumes of [false, true]) it(`keeps provider-unit deletion offered and confirms its exact unit with the volume choice (${locale}/${theme}/${volumes})`, async () => {
     await setLocale(locale); useAppearance.setState({ theme, resolvedTheme: theme }); document.documentElement.dataset.theme = theme; document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -92,7 +91,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const checkbox = screen.getByRole('checkbox', { name: i18n.t('hosts.runtimes.volumes') }); expect(checkbox).not.toBeChecked();
     if (volumes) await user.click(checkbox);
     await user.click(confirm);
-    await waitFor(() => expect(removeHostRuntime).toHaveBeenCalledExactlyOnceWith(detailHost.id, providerRuntime.id, providerRuntime.unit_name, volumes, false));
+    await waitFor(() => expect(removeHostRuntime).toHaveBeenCalledExactlyOnceWith(detailHost.id, providerRuntime.id, providerRuntime.unit_name, volumes));
     expect(await screen.findByText(i18n.t('hosts.runtimes.removed', { name: detailUnitProvider.name }))).toBeVisible();
   });
 }

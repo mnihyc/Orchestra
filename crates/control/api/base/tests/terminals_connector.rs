@@ -559,11 +559,6 @@ impl Commands for LinkCommands {
             check().map_err(CommandsError::BeforeEffect)?;
         }
         let handle = link.commands().issue(Cmd {
-            authority_until: None,
-            native_members: None,
-            native_revision: None,
-
-            native_target: None,
             id: command.id,
             kind: command.kind.as_str().to_owned(),
             key: command.key.wire(),

@@ -100,5 +100,5 @@ it('shows what a template program reported after it ran, retaining its registere
   expect(secret).toHaveAttribute('type', 'password');
   expect(secret).toHaveValue('');
   expect(group.getByText('python /opt/reports.py')).toBeVisible();
-  expect(group.queryByText('What it reports will be known once the program has started and reported its details.')).not.toBeInTheDocument();
+  expect(group.queryByText('What it reports will be known after its runtime starts and describes it.')).not.toBeInTheDocument();
 });

@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use common::fake::{FakeLauncher, copied_chatgpt_token};
+use common::fake::FakeLauncher;
 use common::{kinds, plain_spec, session_events};
 use futures::StreamExt;
 use orch_adapter_codex::CodexAdapter;
@@ -391,9 +391,7 @@ async fn a_resumed_session_explains_pinned_instructions_once_without_reporting_a
     let starts = AtomicUsize::new(0);
     let mut setup = setup(FakeLauncher::new(move |method, _| match method {
         "environment/info" => Ok(executor_info()),
-        "thread/resume" => {
-            Ok(json!({ "thread": { "id": "thr_1", "path": null }, "instructionSources":[] }))
-        }
+        "thread/resume" => Ok(json!({ "thread": { "id": "thr_1", "path": null } })),
         "turn/start" => {
             let ordinal = starts.fetch_add(1, Ordering::SeqCst) + 1;
             Ok(json!({ "turn": { "id": format!("turn_{ordinal}"), "status": "inProgress" } }))
@@ -406,14 +404,8 @@ async fn a_resumed_session_explains_pinned_instructions_once_without_reporting_a
         .await
         .unwrap();
     let thread = new_id();
-    let work = tempfile::tempdir().unwrap();
-    std::fs::create_dir(
-        work.path()
-            .join(orch_agent_contract::session::INSTRUCTION_ROOT_MARKER),
-    )
-    .unwrap();
-    let mut spec = plain_spec(
-        work.path().to_str().unwrap(),
+    let spec = plain_spec(
+        "/workspace/web",
         new_id(),
         new_id(),
         new_id(),
@@ -421,7 +413,6 @@ async fn a_resumed_session_explains_pinned_instructions_once_without_reporting_a
         SessionMode::Resume,
         Some("thr_1"),
     );
-    spec.settings.instruction_root_marker = true;
     setup.adapter.open_session(spec).await.unwrap();
     let mut events = setup.drain();
     for ordinal in 1..=2 {
@@ -2296,7 +2287,7 @@ async fn effective_models_returned_when_opening_start_resume_and_fork_use_the_ex
             let mut setup = setup(FakeLauncher::new(move |requested, _| {
                 if requested == method {
                     return Ok(
-                        json!({"thread":{"id":"thr_opened","path":null},"instructionSources":[],"model":response_model}),
+                        json!({"thread":{"id":"thr_opened","path":null},"model":response_model}),
                     );
                 }
                 match requested {
@@ -2316,14 +2307,8 @@ async fn effective_models_returned_when_opening_start_resume_and_fork_use_the_ex
                 SessionMode::Fork => Some("source_thread"),
                 _ => Some("thr_opened"),
             };
-            let work = tempfile::tempdir().unwrap();
-            std::fs::create_dir(
-                work.path()
-                    .join(orch_agent_contract::session::INSTRUCTION_ROOT_MARKER),
-            )
-            .unwrap();
-            let mut spec = plain_spec(
-                work.path().to_str().unwrap(),
+            let spec = plain_spec(
+                "/workspace/web",
                 new_id(),
                 new_id(),
                 new_id(),
@@ -2331,7 +2316,6 @@ async fn effective_models_returned_when_opening_start_resume_and_fork_use_the_ex
                 mode,
                 native,
             );
-            spec.settings.instruction_root_marker = true;
             assert_eq!(spec.settings.model, "mock-large");
             let opened = setup.adapter.open_session(spec).await.unwrap();
             assert_eq!(opened.native_session_ref, "thr_opened");
@@ -2752,214 +2736,6 @@ async fn managed_command_checkpoints_and_network_prompts_always_wait_for_each_pe
 }
 
 #[tokio::test]
-async fn a_subscription_issues_only_its_current_access_token_with_its_actual_expiry() {
-    let mut setup = setup(working());
-    let copied = copied_chatgpt_token(1);
-    let native=json!({"auth_mode":"chatgpt","tokens":{"access_token":copied.credential.expose(),"refresh_token":"private-refresh-material","id_token":"private-identity-material","account_id":"workspace-account"}}).to_string();
-    std::fs::write(setup.home.path().join("auth.json"), &native).unwrap();
-    let mut start = setup.start_request();
-    start.provider_kind = Some(orch_agent_contract::descriptor::ProviderKind::Subscription);
-    let descriptor = setup
-        .adapter
-        .start(start, setup.sink.clone())
-        .await
-        .unwrap()
-        .descriptor;
-    assert!(
-        descriptor.arrangements.iter().any(|entry| entry.kind
-            == orch_agent_contract::descriptor::ArrangementType::CredentialShared)
-    );
-    assert_eq!(
-        descriptor.native_provider.unwrap().arrangements,
-        vec![orch_agent_contract::descriptor::ArrangementType::Separated]
-    );
-    let issued = setup
-        .adapter
-        .issue_credential("codex_access_token")
-        .await
-        .unwrap();
-    assert!(
-        setup
-            .fake
-            .state
-            .calls("account/read")
-            .iter()
-            .any(|call| call["params"]["refreshToken"] == true)
-    );
-    assert_eq!(issued.credential.expose(), copied.credential.expose());
-    assert_eq!(
-        issued.expires_at.unwrap().get().timestamp(),
-        copied.expires_at.unwrap().get().timestamp()
-    );
-    assert_eq!(
-        std::fs::read_to_string(setup.home.path().join("auth.json")).unwrap(),
-        native
-    );
-    setup.adapter.stop().await.unwrap();
-}
-
-#[tokio::test]
-async fn an_environment_installs_and_replaces_a_copy_through_native_external_auth_without_an_auth_file()
- {
-    let mut setup = setup(working());
-    let mut start = setup.start_request();
-    start.provider_kind = Some(orch_agent_contract::descriptor::ProviderKind::Subscription);
-    setup
-        .adapter
-        .start(start, setup.sink.clone())
-        .await
-        .unwrap();
-    for sequence in [1, 2] {
-        let copied = copied_chatgpt_token(sequence);
-        setup.adapter.set_credential(copied.clone()).await.unwrap();
-        let calls = setup.fake.state.calls("account/login/start");
-        let parameters = &calls.last().unwrap()["params"];
-        assert_eq!(parameters["type"], "chatgptAuthTokens");
-        assert_eq!(parameters["accessToken"], copied.credential.expose());
-        assert_eq!(parameters["chatgptAccountId"], "workspace-account");
-        assert!(parameters.get("refreshToken").is_none());
-        assert!(!setup.home.path().join("auth.json").exists());
-    }
-    let mut expired = copied_chatgpt_token(3);
-    expired.expires_at = Some(orch_types::Time::new(
-        chrono::Utc::now() - chrono::Duration::seconds(1),
-    ));
-    assert!(setup.adapter.set_credential(expired).await.is_err());
-    assert_eq!(setup.fake.state.calls("account/login/start").len(), 2);
-    setup.adapter.stop().await.unwrap();
-}
-
-#[tokio::test]
-async fn native_refresh_waits_for_one_new_copy_and_answers_every_waiting_request_without_recording_the_token()
- {
-    let mut setup = setup(working());
-    let mut start = setup.start_request();
-    start.provider_kind = Some(orch_agent_contract::descriptor::ProviderKind::Subscription);
-    setup
-        .adapter
-        .start(start, setup.sink.clone())
-        .await
-        .unwrap();
-    let original = copied_chatgpt_token(1);
-    setup
-        .adapter
-        .set_credential(original.clone())
-        .await
-        .unwrap();
-    let thread = new_id();
-    let mut spec = plain_spec(
-        "/workspace/web",
-        new_id(),
-        new_id(),
-        new_id(),
-        thread,
-        SessionMode::New,
-        None,
-    );
-    spec.provider = orch_agent_contract::session::ProviderAccess::Shared {
-        provider_id: new_id(),
-        form: "codex_access_token".into(),
-    };
-    spec.settings.arrangement = orch_agent_contract::descriptor::ArrangementType::CredentialShared;
-    spec.settings.raw_events = true;
-    setup.adapter.open_session(spec).await.unwrap();
-    setup.drain();
-    setup.fake.state.ask(
-        64,
-        "account/chatgptAuthTokens/refresh",
-        json!({"reason":"unauthorized","previousAccountId":"workspace-account"}),
-    );
-    setup
-        .until(|event| {
-            matches!(
-                event,
-                AdapterEvent::Session {
-                    event: SessionEvent::CredentialNeeded(_),
-                    ..
-                }
-            )
-        })
-        .await;
-    assert!(setup.fake.state.answer_to(64).is_none());
-    setup.fake.state.ask(
-        65,
-        "account/chatgptAuthTokens/refresh",
-        json!({"reason":"unauthorized","previousAccountId":"workspace-account"}),
-    );
-    setup.fake.state.notify(
-        "thread/name/updated",
-        json!({"threadId":"thr_1","threadName":"Refresh requests read"}),
-    );
-    setup.until(|event|matches!(event,AdapterEvent::Session{event:SessionEvent::SessionTitle(title),..} if title.title=="Refresh requests read")).await;
-    let replacement = copied_chatgpt_token(2);
-    setup
-        .adapter
-        .set_credential(replacement.clone())
-        .await
-        .unwrap();
-    for id in [64, 65] {
-        let answer =
-            tokio::time::timeout(Duration::from_secs(30), setup.fake.state.wait_answer(id))
-                .await
-                .unwrap();
-        assert_eq!(
-            answer["result"]["accessToken"],
-            replacement.credential.expose()
-        );
-        assert_eq!(answer["result"]["chatgptAccountId"], "workspace-account");
-    }
-    assert_eq!(
-        setup.fake.state.calls("account/login/start").len(),
-        1,
-        "a native refresh reply does not sign in again"
-    );
-    let events = format!("{:?}", setup.drain());
-    assert!(!events.contains(original.credential.expose()));
-    assert!(!events.contains(replacement.credential.expose()));
-    assert!(!setup.home.path().join("auth.json").exists());
-    setup.adapter.stop().await.unwrap();
-}
-
-#[tokio::test]
-async fn a_copied_sign_in_is_not_restored_after_logout_or_carried_into_another_provider() {
-    let mut setup = setup(working());
-    let start = setup.start_request();
-    setup
-        .adapter
-        .start(start.clone(), setup.sink.clone())
-        .await
-        .unwrap();
-    setup
-        .adapter
-        .set_credential(copied_chatgpt_token(1))
-        .await
-        .unwrap();
-    setup.adapter.logout().await.unwrap();
-    let mut changed = start.clone();
-    changed.agent_id = new_id();
-    setup
-        .adapter
-        .start(changed, setup.sink.clone())
-        .await
-        .unwrap();
-    assert_eq!(setup.fake.state.calls("account/login/start").len(), 1);
-    setup
-        .adapter
-        .set_credential(copied_chatgpt_token(2))
-        .await
-        .unwrap();
-    let mut other = start;
-    other.provider_id = new_id();
-    setup
-        .adapter
-        .start(other, setup.sink.clone())
-        .await
-        .unwrap();
-    assert_eq!(setup.fake.state.calls("account/login/start").len(), 2);
-    setup.adapter.stop().await.unwrap();
-}
-
-#[tokio::test]
 async fn retained_native_completion_recovers_only_its_admitted_turn_without_starting_or_resuming_input()
  {
     let mut setup = setup(FakeLauncher::new(|method, params| match method {
@@ -2988,15 +2764,11 @@ async fn retained_native_completion_recovers_only_its_admitted_turn_without_star
         native_session_ref: "retained-native".into(),
     };
     let admitted = new_id();
-    let opening = new_id();
     assert!(
         setup
             .adapter
             .recover_turn(
-                orch_agent_contract::history::RecoverySource {
-                    session: source.clone(),
-                    opening_id: opening
-                },
+                source.clone(),
                 admitted,
                 Some("accepted-native-turn".into()),
                 "/workspace/web".into(),
@@ -3007,7 +2779,7 @@ async fn retained_native_completion_recovers_only_its_admitted_turn_without_star
             .unwrap()
     );
     let events=setup.until(|event|matches!(event,AdapterEvent::Session{event:SessionEvent::TurnCompleted(done),..} if done.turn_id==admitted)).await;
-    assert!(events.iter().any(|event|matches!(event,AdapterEvent::Session{native_opening_id,thread_id,segment_id,event:SessionEvent::ItemCompleted(item)} if *native_opening_id==Some(opening) && *thread_id==source.thread_id && *segment_id==source.segment_id && item.native_ref=="answer")));
+    assert!(events.iter().any(|event|matches!(event,AdapterEvent::Session{thread_id,segment_id,event:SessionEvent::ItemCompleted(item)} if *thread_id==source.thread_id && *segment_id==source.segment_id && item.native_ref=="answer")));
     for method in ["turn/start", "thread/start", "thread/resume", "thread/fork"] {
         assert!(
             setup.fake.state.calls(method).is_empty(),
@@ -3036,10 +2808,7 @@ async fn unavailable_native_credentials_never_count_as_a_missing_admitted_sessio
     let error = setup
         .adapter
         .recover_turn(
-            orch_agent_contract::history::RecoverySource {
-                session: source,
-                opening_id: new_id(),
-            },
+            source,
             new_id(),
             Some("accepted-native-turn".into()),
             "/workspace".into(),

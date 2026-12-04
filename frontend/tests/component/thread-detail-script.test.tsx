@@ -69,7 +69,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await waitFor(() => expect(screen.getByRole('combobox')).toHaveTextContent(i18n.t('thread.viewModes.normal')));
     // Normal: the turn is at it, so its group is open as a preview of its steps, each a closed row; the question stands under it.
     const line = view.container.querySelector(`[data-fold="${current.id}"]`);
-    expect(line).toHaveTextContent(i18n.t('timeline.group.steps'));
+    expect(line).toHaveTextContent(i18n.t('timeline.group.working'));
     expect(line).toHaveTextContent(i18n.t('timeline.group.commands', { count: 1 }));
     expect(line).toHaveTextContent(i18n.t('timeline.group.edited', { count: 1 }));
     expect(view.container.querySelector(`[data-work] [data-item="${cmd.id}"]`)).not.toBeNull();

@@ -204,7 +204,7 @@ async fn local_embeddings_uses_ordinary_editable_removable_templates_and_provide
         .call(ProviderCreate, &[])
         .token(&c.root.token)
         .body(&CreateProvider::Api {
-            runtime_location: None,
+            runtime_machine_id: None,
             name: "Local embeddings".into(),
             home_id: c.acme,
             access: None,
@@ -321,7 +321,7 @@ async fn keeping_the_current_model_restores_its_prompts_and_chunk_size_together_
         .call(ProviderCreate, &[])
         .token(&c.boss.token)
         .body(&CreateProvider::Api {
-            runtime_location: None,
+            runtime_machine_id: None,
             name: "Embedding recipe".into(),
             home_id: c.acme,
             access: None,
@@ -471,79 +471,4 @@ async fn keeping_the_current_model_restores_its_prompts_and_chunk_size_together_
     )
     .await;
     assert_no_system_admin(&refused, "keeping the current model");
-}
-
-#[tokio::test]
-async fn semantic_org_names_are_searched_before_status_pages_and_a_continuation_keeps_the_same_words()
- {
-    use orch_api_contract::common::CollectionQuery;
-    let world = World::new().await;
-    let c = cast(&world).await;
-    for index in 0..13 {
-        let org = places::make_org(
-            &world,
-            &c.root,
-            &format!("Semantic {index:02}"),
-            &format!("semantic-{index:02}"),
-        )
-        .await
-        .base
-        .id;
-        world
-            .app
-            .call(NodeSettingSet, &[&org, &"search.semantic.enabled"])
-            .token(&c.root.token)
-            .body(&NodeSettingSetBody {
-                model_choice: None,
-                value: json!(true),
-                locked: None,
-                expected_revision: None,
-            })
-            .send()
-            .await
-            .ok();
-    }
-    let mut query = CollectionQuery {
-        q: Some("Semantic 12".to_owned()),
-        limit: Some(1),
-        cursor: None,
-    };
-    let page = world
-        .app
-        .call(AdminSemanticSearchGet, &[])
-        .token(&c.root.token)
-        .query(&query)
-        .send()
-        .await
-        .ok();
-    assert_eq!(page.orgs.len(), 1);
-    assert_eq!(page.orgs[0].org.name.as_deref(), Some("Semantic 12"));
-    assert!(page.orgs_next_cursor.is_none());
-    query.q = Some("Semantic".to_owned());
-    let first = world
-        .app
-        .call(AdminSemanticSearchGet, &[])
-        .token(&c.root.token)
-        .query(&query)
-        .send()
-        .await
-        .ok();
-    let mut ids = std::collections::BTreeSet::from([first.orgs[0].org.id]);
-    let mut next = first.orgs_next_cursor;
-    while let Some(cursor) = next {
-        query.cursor = Some(cursor);
-        let page = world
-            .app
-            .call(AdminSemanticSearchGet, &[])
-            .token(&c.root.token)
-            .query(&query)
-            .send()
-            .await
-            .ok();
-        for row in page.orgs {
-            assert!(ids.insert(row.org.id));
-        }
-        next = page.orgs_next_cursor;
-    }
-    assert_eq!(ids.len(), 13);
 }

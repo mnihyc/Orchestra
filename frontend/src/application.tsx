@@ -16,8 +16,6 @@ import { adoptAppearance, startAppearance } from '@/lib/appearance';
 import { mark } from '@/lib/marks';
 import { KeptShellCover } from '@/shell/KeptShellCover';
 import { beginStartup } from '@/shell/startup';
-import { primeLoginDocument } from '@/shell/admission';
-import { loadShellFrame } from '@/shell/shellFrame';
 import { uncover } from '@/shell/keptShell';
 
 mark('start/application-script');
@@ -29,14 +27,13 @@ const signedInScreen = (found?.options.staticData?.needs ?? 'signed_in') === 'si
 if (!signedInScreen) uncover();
 if (signedInScreen) {
   const ready = pageHtmlReads()?.scriptsReady;
-  // A failed preload leaves the mounted shell's ordinary load and retry available.
-  void (ready === undefined ? loadShellFrame() : ready.then(loadShellFrame)).catch(() => undefined);
+  if (ready === undefined) void import('@/shell/Shell');
+  else void ready.then(() => import('@/shell/Shell'));
 }
 let readerLocale = appearance.locale;
 const stopLocale = client.onSession((event) => {
   if (event.type === 'signed_in') { readerLocale = event.result.user.locale; adoptAppearance(event.result.user); }
 });
-const loginPolicy = primeLoginDocument();
 beginStartup(router, location.href, signedInScreen);
 // Anonymous frame geometry can draw before the session; private names wait for its confirmed reader.
 if (signedInScreen) {
@@ -48,7 +45,7 @@ if (signedInScreen) {
 async function renderApp(): Promise<void> {
   if (signedInScreen) await client.restore().catch(() => undefined);
   stopLocale();
-  await Promise.all([startI18n(readerLocale), loginPolicy]);
+  await startI18n(readerLocale);
   mark('start/words');
 
   const root = document.getElementById('root');

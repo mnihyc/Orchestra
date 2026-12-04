@@ -126,16 +126,18 @@ async fn a_nested_template_saves_and_an_invalid_update_changes_neither_name_revi
     );
     let mut unknown = body(c.acme, json!({}));
     unknown.driver = "never-reported".into();
-    let unreported = world
-        .app
-        .call(TemplateCreate, &[])
-        .token(&c.admin.token)
-        .body(&unknown)
-        .send()
-        .await
-        .problem();
-    assert_eq!(unreported.code, ErrorCode::RequestInvalid);
-    assert_eq!(unreported.extra["errors"][0]["path"], "driver");
+    assert_eq!(
+        world
+            .app
+            .call(TemplateCreate, &[])
+            .token(&c.admin.token)
+            .body(&unknown)
+            .send()
+            .await
+            .problem()
+            .code,
+        ErrorCode::SourceOffline
+    );
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM env_templates WHERE name IN ('Validated','Provider')",
     )
@@ -374,7 +376,7 @@ async fn node_and_system_summarizer_settings_validate_nested_declared_configurat
         .call(AdminSettingSet, &[&"auto.summarizer"])
         .token(&root.token)
         .body(&AdminSettingSetBody {
-            value: json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"offering":"small"}}}),
+            value: json!({"kind":"model","model_name":"small"}),
             locked: None,
             expected_revision: None,
         })
@@ -387,7 +389,7 @@ async fn node_and_system_summarizer_settings_validate_nested_declared_configurat
         "the built-in model uses its descriptor too"
     );
     let zero_budget = world.app.call(AdminSettingSet, &[&"auto.summarizer"]).token(&root.token)
-        .body(&AdminSettingSetBody { value: json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":orch_types::new_id(),"offering":"small"}},"answer_max_output_tokens":0}), locked: None, expected_revision: None }).send().await.problem();
+        .body(&AdminSettingSetBody { value: json!({"kind":"model","provider_id":Id::nil(),"model_name":"small","answer_max_output_tokens":0}), locked: None, expected_revision: None }).send().await.problem();
     assert_eq!(zero_budget.code, ErrorCode::RequestInvalid);
 }
 
@@ -417,7 +419,6 @@ async fn subscription_option_schemas_validate_nested_values_without_partially_ch
         .call(ProviderUpdate, &[&scene.on.provider])
         .token(&scene.ada.token)
         .body(&ProviderUpdateBody {
-            relay: None,
             service_offerings: None,
             model_group_options: None,
             name: None,
@@ -442,7 +443,6 @@ async fn subscription_option_schemas_validate_nested_values_without_partially_ch
             .call(ProviderUpdate, &[&scene.on.provider])
             .token(&scene.ada.token)
             .body(&ProviderUpdateBody {
-                relay: None,
                 service_offerings: None,
                 model_group_options: None,
                 name: Some("Must not save".into()),

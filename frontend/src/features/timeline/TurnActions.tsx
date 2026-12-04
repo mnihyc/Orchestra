@@ -14,7 +14,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { retryTurn, sendInput } from '@/api/threads';
 import { openChange } from '@/features/change/target';
 import { openGiven } from '@/features/inspector/givenFocus';
-import { sideAvailable, sideRefusal } from '@/features/side-threads/availability';
+import { sideReadingAvailable, sideRefusal } from '@/features/side-threads/availability';
 import { openSideAsk } from '@/features/side-threads/ask';
 import { threadCapabilities } from '@/features/thread/cached';
 import { useImmediateFork } from '@/features/thread/ImmediateFork';
@@ -56,7 +56,7 @@ export function useTurnScope(threadId: string, turnId: string): TurnScope {
 function ImmediateForkAction({ turn, blocked, fork }: { turn: Turn; blocked: string | null; fork: ReturnType<typeof useImmediateFork> }) {
   const { t } = useTranslation();
   return <><IconButton size="sm" icon={<GitFork aria-hidden />} label={t('timeline.selection.forkNow')}
-    blocked={blocked !== null || fork.pending} reason={blocked !== null || fork.pending ? `${t('timeline.selection.forkNow')} · ${blocked ?? t('change.forkNow.making')}` : undefined} onClick={() => fork.start(turn.ordinal)} /></>;
+    blocked={blocked !== null || fork.pending} reason={blocked ?? (fork.pending ? t('change.forkNow.making') : undefined)} onClick={() => fork.start(turn.ordinal)} /></>;
 }
 
 export interface TurnActs {
@@ -102,7 +102,7 @@ export function useTurnActs(turn: Turn, scope: TurnScope): TurnActs {
   });
   const forkReason = context.readOnly === true ? t('messageVersions.activeActions') : threadCapabilities(thread)?.fork !== true || (thread?.side_of !== null && thread?.side_of !== undefined)
     ? t('thread.turnActions.forkUnavailable') : thread?.archived === true ? t('thread.archived.lineAnonymous') : null;
-  const sideReason = sideRefusal(thread, t, thread?.sides?.acting === true);
+  const sideReason = sideRefusal(thread, t);
   const anchor = [...items].reverse().find((item) => item.kind === 'agent_message') ?? items.at(-1);
   const continuation = useThreadPart(context.threadId, (held) => held.read?.projection?.viewed_continuation_id);
   const origin = context.inspection?.threadId ?? context.threadId;
@@ -112,17 +112,16 @@ export function useTurnActs(turn: Turn, scope: TurnScope): TurnActs {
   const copyEntry: MenuEntry = { id: 'copy-turn', label: t('thread.turnActions.copy'), icon: <Copy aria-hidden />, disabled: items.length === 0 ? t('thread.turnActions.noItems') : false,
     onSelect: () => void copyText(selectionMarkdown(items), t('thread.turnActions.copied')) };
   const copy = () => { void copyText(selectionMarkdown(items), t('thread.turnActions.copied')); };
-  const quickEntries: MenuEntry[] = interactive ? [
-      { id: 'retry', action: 'retryTurn', label: t('timeline.footer.retry'), disabled: reason ?? (retry.isPending ? t('common.loading') : false), onSelect: () => retry.mutate() },
-      { id: 'fork-now', label: t('timeline.selection.forkNow'), icon: <GitFork aria-hidden />, disabled: forkReason ?? (fork.pending ? t('change.forkNow.making') : false), onSelect: () => fork.start(turn.ordinal) },
-  ] : [];
   const entries: MenuEntry[] = [
     { id: 'copy', label: t('thread.turnActions.copy'), icon: <Copy aria-hidden />, disabled: items.length === 0 ? t('thread.turnActions.noItems') : false, onSelect: copy },
-    ...quickEntries,
+    ...(interactive ? [
+      { id: 'retry', action: 'retryTurn', label: t('timeline.footer.retry'), disabled: reason ?? (retry.isPending ? t('common.loading') : false), onSelect: () => retry.mutate() },
+      { id: 'fork-now', label: t('timeline.selection.forkNow'), icon: <GitFork aria-hidden />, disabled: forkReason ?? (fork.pending ? t('change.forkNow.making') : false), onSelect: () => fork.start(turn.ordinal) },
+    ] satisfies MenuEntry[] : []),
     { id: 'fork-to', label: t('timeline.selection.forkTo'), icon: <GitFork aria-hidden />, disabled: forkReason ?? false,
       onSelect: () => thread?.program?.id === 'orch' ? fork.start(turn.ordinal)
         : openChange({ kind: 'thread', id: context.threadId, name: context.threadName }, { kind: 'fork', toTurn: turn.ordinal }) },
-    ...(thread !== null && thread.side_of === null && sideAvailable(thread) ? [{ id: 'side', label: t('side.item.ask'), icon: <MessageSquareDashed aria-hidden />,
+    ...(thread !== null && thread.side_of === null && sideReadingAvailable(thread) ? [{ id: 'side', label: t('side.item.ask'), icon: <MessageSquareDashed aria-hidden />,
       disabled: context.readOnly === true ? t('messageVersions.activeActions') : !context.canInteract ? t('composer.row.readOnly') : sideReason,
       onSelect: () => openSideAsk({ threadId: context.threadId, threadName: context.threadName, toTurn: turn.ordinal, text: '', read }) } as MenuEntry] : []),
     { id: 'select-turn', label: t('timeline.selection.turn'), icon: <ListChecks aria-hidden />, disabled: context.readOnly === true ? t('messageVersions.activeActions') : false, onSelect: () => context.selection.pick(scope.ids) },
@@ -136,20 +135,19 @@ export function useTurnActs(turn: Turn, scope: TurnScope): TurnActs {
     interactive,
     copy: <IconButton size="sm" icon={<Copy aria-hidden />} label={t('thread.turnActions.copy')} reason={t(items.length === 0 ? 'thread.turnActions.noItems' : 'thread.turnActions.copyAbout')} blocked={items.length === 0}
       onClick={() => void copyText(selectionMarkdown(items), t('thread.turnActions.copied'))} />,
-    retry: <IconButton size="sm" action="retryTurn" label={t('timeline.footer.retry')} blocked={reason !== null} reason={reason === null ? undefined : `${t('timeline.footer.retry')} · ${reason}`} pending={retry.isPending} onClick={() => retry.mutate()} />,
+    retry: <IconButton size="sm" action="retryTurn" label={t('timeline.footer.retry')} blocked={reason !== null} reason={reason ?? undefined} pending={retry.isPending} onClick={() => retry.mutate()} />,
     fork: thread !== null && threadCapabilities(thread)?.fork === true ? <ImmediateForkAction turn={turn} blocked={forkReason} fork={fork} />
-      : <IconButton size="sm" icon={<GitFork aria-hidden />} label={t('timeline.selection.forkNow')} blocked reason={`${t('timeline.selection.forkNow')} · ${forkReason ?? t('thread.turnActions.forkUnavailable')}`} />,
+      : <IconButton size="sm" icon={<GitFork aria-hidden />} label={t('timeline.selection.forkNow')} blocked reason={forkReason ?? t('thread.turnActions.forkUnavailable')} />,
     entries: interactive ? entries : entries.filter((entry) => 'id' in entry && (entry.id === 'copy' || entry.id === 'copy-link' || entry.id === 'copy-reference')),
-    extra: [copyEntry, ...quickEntries, ...contextEntry],
+    extra: [copyEntry, ...contextEntry],
     after: <>{fork.confirmation}{interactive && retry.error !== null && <ErrorAlert error={retry.error} />}</>,
   };
 }
 
 /** The toolbar of a turn that has no answer to carry it: copy, try again, fork, the time and what the turn used, and the rest of its acts in a menu. */
-export function TurnActions({ turn, children }: { turn: Turn; children?: (actions: ReactNode) => ReactNode }) {
+export function TurnActions({ turn, scope, children }: { turn: Turn; scope: TurnScope; children?: (actions: ReactNode) => ReactNode }) {
   const { t } = useTranslation();
   const { threadId } = useTimelineContext();
-  const scope = useTurnScope(threadId, turn.id);
   const acts = useTurnActs(turn, scope);
   const at = turn.completed_at ?? turn.started_at;
   const actions = <div className="group/turn flex min-h-(--control-sm) items-center">

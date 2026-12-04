@@ -2,12 +2,10 @@
 //!
 //! The configuration is the rest of auto.summarizer after its kind, with bounded activity defaults.
 
-use crate::completion::CompletionRequest;
-use orch_link_contract::commands::CompletionPurpose;
-use orch_provider_contract::capabilities::{BackendRef, OfferingRef};
+use orch_link_contract::commands::{CompletionPurpose, ProviderComplete};
 use orch_summarizer_contract::descriptor::{SummarizerDescriptor, SummaryField};
 use orch_summarizer_contract::summarizer::SummarizeError;
-use orch_types::Json;
+use orch_types::{Id, Json};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -43,8 +41,10 @@ const fn context_tokens() -> u32 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// Exact route, sign-in offering and adapter-owned placement references.
-    pub backend: BackendRef,
+    /// The API provider whose key pays.
+    pub provider_id: Id,
+    /// Its offered model's routing name.
+    pub model_name: String,
     /// Model request options in the selected endpoint's format; the host applies current model defaults.
     #[serde(default = "empty_params")]
     pub params: Json,
@@ -81,22 +81,19 @@ impl Config {
         system: String,
         input: String,
         max_output_tokens: i64,
-    ) -> CompletionRequest {
-        CompletionRequest {
-            backend: self.backend.clone(),
+    ) -> ProviderComplete {
+        ProviderComplete {
+            model_parameters: None,
+            provider_id: self.provider_id,
             purpose: CompletionPurpose::Summary,
+            // The host selects a protocol offered by this actual provider.
+            protocol: String::new(),
+            model_name: self.model_name.clone(),
             params: Some(self.params.clone()),
             system,
             input,
             max_output_tokens,
         }
-    }
-
-    /// The model identity is a projection of the one selected backend, never another saved choice.
-    pub fn offering(&self) -> Result<&OfferingRef, SummarizeError> {
-        self.backend.offering.as_ref().ok_or_else(|| {
-            SummarizeError::Config("The summary backend needs a selected model offering.".into())
-        })
     }
 
     /// The completion of a model with what its parameters say of reasoning: a model that reasons is left room
@@ -108,7 +105,7 @@ impl Config {
         system: String,
         input: String,
         answer_tokens: i64,
-    ) -> CompletionRequest {
+    ) -> ProviderComplete {
         let mut request = self.completion(
             system,
             input,
@@ -157,19 +154,15 @@ impl Config {
         let config: Self = serde_json::from_value(value.clone()).map_err(|_| {
             SummarizeError::Config("the selected model configuration does not fit".to_owned())
         })?;
-        config
-            .backend
-            .validate()
-            .map_err(|reason| SummarizeError::Config(reason.into()))?;
-        config.offering()?;
-        if config.answer_max_output_tokens <= 0
+        if config.model_name.trim().is_empty()
+            || config.answer_max_output_tokens <= 0
             || config.title_max_output_tokens <= 0
             || config.goal_max_output_tokens <= 0
             || config.reasoning_tokens < 0
             || config.context_tokens == 0
         {
             return Err(SummarizeError::Config(
-                "backend offering and token budgets must be nonempty and positive".to_owned(),
+                "model name and token budgets must be nonempty and positive".to_owned(),
             ));
         }
         if !config.params.is_object() {
@@ -195,15 +188,7 @@ pub fn descriptor() -> SummarizerDescriptor {
         schema["properties"][name]["minimum"] = serde_json::json!(1);
     }
     schema["properties"]["reasoning_tokens"]["minimum"] = serde_json::json!(0);
-    schema["properties"]["backend"] = serde_json::json!({
-        "allOf":[
-            {"$ref":"#/$defs/BackendRef"},
-            {"type":"object","required":["route","offering"],"properties":{
-                "route":{"type":"string","pattern":"\\S"},
-                "offering":{"allOf":[{"$ref":"#/$defs/OfferingRef"},{"type":"object","properties":{"offering":{"type":"string","pattern":"\\S"}}}]}
-            }}
-        ]
-    });
+    schema["properties"]["model_name"]["pattern"] = serde_json::json!("\\S");
     schema["properties"]["params"] = serde_json::json!({
         "type": "object",
         "additionalProperties": true,
@@ -230,36 +215,11 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_summary_keeps_its_selected_backend_placement_and_options() -> Result<(), SummarizeError> {
-        let backend = json!({
-            "route":"summary.delegation",
-            "offering":{"provider":orch_types::new_id(),"offering":"small"},
-            "config":{"environment_id":orch_types::new_id(),"helper_topic_id":orch_types::new_id()},
-            "x_revision":{"chosen":true}
-        });
-        let config = Config::read(&json!({"backend":backend,"params":{"effort":"low"}}))?;
-        let request = config.completion("Summarize.".into(), "Checked material.".into(), 120);
-        assert_eq!(serde_json::to_value(&request.backend).unwrap(), backend);
-        assert_eq!(request.params, Some(json!({"effort":"low"})));
-        assert!(matches!(
-            request.into_api(),
-            Err(SummarizeError::Skipped(_))
-        ));
-        assert!(
-            Config::read(&json!({"provider_id":orch_types::new_id(),"model_name":"small"}))
-                .is_err()
-        );
-        Ok(())
-    }
-
-    #[test]
     fn a_model_that_reasons_is_left_room_and_asked_for_its_lowest_effort_unless_params_choose()
     -> Result<(), SummarizeError> {
         use crate::completion::Reasoning;
         let id = orch_types::new_id();
-        let config = Config::read(
-            &json!({"backend":{"route":"summarizer-model.complete","offering":{"provider":id,"offering":"small"}}}),
-        )?;
+        let config = Config::read(&json!({"provider_id":id,"model_name":"small"}))?;
         let reasons = Reasoning {
             reasons: true,
             lowest_effort: Some("low".to_owned()),
@@ -282,7 +242,7 @@ mod tests {
         assert_eq!(plain.max_output_tokens, 120);
         assert_eq!(plain.params, Some(json!({})));
         let chosen = Config::read(&json!({
-            "backend":{"route":"summarizer-model.complete","offering":{"provider":id,"offering":"small"}},"params":{"effort":"high"},"reasoning_tokens":500
+            "provider_id":id,"model_name":"small","params":{"effort":"high"},"reasoning_tokens":500
         }))?;
         let asked = chosen.completion_with(&reasons, "s".into(), "i".into(), 120);
         assert_eq!(asked.max_output_tokens, 620);
@@ -293,7 +253,7 @@ mod tests {
     #[test]
     fn input_and_each_answer_task_have_positive_independent_token_defaults()
     -> Result<(), SummarizeError> {
-        let value = json!({"backend":{"route":"summarizer-model.complete","offering":{"provider":orch_types::new_id(),"offering":"small"}}});
+        let value = json!({"provider_id":orch_types::new_id(),"model_name":"small"});
         let config = Config::read(&value)?;
         assert_eq!(config.context_tokens, 32_000);
         assert_eq!(config.answer_max_output_tokens, ANSWER_OUTPUT_TOKENS);
@@ -311,57 +271,17 @@ mod tests {
             ("input_items", json!(50)),
             ("input_chars", json!(500)),
         ] {
-            let mut invalid = json!({"backend":{"route":"summarizer-model.complete","offering":{"provider":orch_types::new_id(),"offering":"small"}}});
+            let mut invalid = json!({"provider_id":orch_types::new_id(),"model_name":"small"});
             invalid[key] = value;
             assert!(Config::read(&invalid).is_err());
         }
-        Ok(())
-    }
-    #[test]
-    fn the_completion_port_keeps_its_exact_backend_before_choosing_a_transport()
-    -> Result<(), SummarizeError> {
-        let provider = orch_types::new_id();
-        let config = Config::read(
-            &json!({"backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":"small"}}}),
-        )?;
-        let request = config.completion(
-            "Summarize the supplied material.".into(),
-            "An accepted item.".into(),
-            120,
-        );
-        assert_eq!(request.backend.route, crate::capabilities::ROUTE);
-        let offering = request
-            .backend
-            .offering
-            .as_ref()
-            .ok_or_else(|| SummarizeError::Config("The expected offering is absent.".into()))?;
-        assert_eq!(offering.provider, provider);
-        assert_eq!(offering.offering, "small");
-        let api = request.into_api()?;
-        assert_eq!(api.provider_id, provider);
-        assert_eq!(api.model_name, "small");
-        Ok(())
-    }
-
-    #[test]
-    fn a_program_backend_cannot_fall_through_to_an_api_completion() -> Result<(), SummarizeError> {
-        let config = Config::read(
-            &json!({"backend":{"route":"summarizer-model.complete","offering":{"provider":orch_types::new_id(),"offering":"small"}}}),
-        )?;
-        let mut request = config.completion("Summarize.".into(), "Supplied material.".into(), 120);
-        request.backend.route = "summary.delegation".into();
-        request.backend.config = json!({"environment_id":orch_types::new_id()});
-        assert!(matches!(
-            request.into_api(),
-            Err(SummarizeError::Skipped(_))
-        ));
         Ok(())
     }
 
     #[test]
     fn each_answer_allowance_is_an_explicit_positive_choice_without_a_hidden_floor()
     -> Result<(), SummarizeError> {
-        let base = json!({"backend":{"route":"summarizer-model.complete","offering":{"provider":orch_types::new_id(),"offering":"small"}}});
+        let base = json!({"provider_id":orch_types::new_id(),"model_name":"small"});
         for field in [
             "answer_max_output_tokens",
             "title_max_output_tokens",

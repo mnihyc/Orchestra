@@ -9,7 +9,6 @@
  */
 import { create } from 'zustand';
 import type { Environment } from '@/generated/api-types';
-import type { PickedPlace } from '@/features/settings/PlacePicker';
 import type { Choices } from './choices';
 
 /** What is done to the thing named. */
@@ -58,7 +57,6 @@ export type ChangeTarget =
 /** How a change begins, beyond what it is. */
 export interface ChangeOptions {
   kind: ChangeKind;
-  destination?: PickedPlace;
   /** For a fork, the turn whose end it takes the history up to: "Fork from here". */
   toTurn?: number;
   /** For a switch, what the person came for: another provider, or another environment or directory. */

@@ -45,6 +45,7 @@ import { ThreadPanel } from './ThreadPanel';
 import { CapabilityRoutes } from './CapabilityRoutes';
 import { PersonalReads } from './PersonalReads';
 import { ProgramBuild } from '@/features/resources/agents/ProgramBuild';
+import { applyWord } from './words';
 
 /** How long "Saved" stays by a value that was written. */
 const SAVED_SHOWN_MS = 2_000;
@@ -119,7 +120,10 @@ export function ParameterRow({ parameter, access, writable, runs, manageReason =
       {(constraint !== null || !isSwitch) && <ParameterInput info={info} parameterKey={parameter.key} value={current} constraint={constraint}
         providerInterface={providerInterface !== null} disabled={!can || set.isPending || constraint !== null && reset.isPending} open={open} onOpenChange={setOpen}
         onChange={(value) => { if (providerInterface !== null) setProviderDraft({ value, read: JSON.stringify(parameter.value) }); set.mutate(value); }} />}
-      {why !== null && <p className="text-xs text-text-subtle">{why}</p>}
+      <p className="text-xs text-text-subtle">
+        {applyWord(t, parameter.apply)}
+        {why !== null && ` · ${why}`}
+      </p>
       {set.error !== null && <ErrorAlert error={set.error} />}
       {reset.error !== null && <ErrorAlert error={reset.error} />}
   </>;
@@ -216,6 +220,7 @@ export function ParametersPanel({ access }: { access: Pick<WorkspaceAccess, 'thr
       {data.subagent_limits !== null && data.subagent_limits !== undefined && (supportsAtOnce || supportsDepth) && <div className="px-3 py-2 text-sm">
         {supportsAtOnce && <p>{t('inspector.parameters.subagentsAtOnce', { count: data.subagent_limits.limits.at_once })}</p>}
         {supportsDepth && <p>{t('inspector.parameters.subagentDepth', { count: data.subagent_limits.limits.depth })}</p>}
+        <p className="text-text-muted">{t('inspector.parameters.subagentsApply')}</p>
       </div>}
     </div>
   );

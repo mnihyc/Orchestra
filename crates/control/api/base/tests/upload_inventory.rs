@@ -23,7 +23,7 @@ use orch_api_contract::{
         UploadedBlob,
     },
 };
-use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
 use orch_db::queries::{identity, storage, uploads};
 use orch_types::{Hash, Id, Json, new_id};
 use places::Who;
@@ -55,12 +55,11 @@ async fn list(world: &World, token: &str, query: &PageQuery) -> Page<UploadInven
 async fn key(world: &World, actor: Id, rules: Vec<Json>) -> String {
     let scope: KeyScope = serde_json::from_value(json!({"rules":rules})).unwrap();
     assert!(scope.validate().is_empty());
-    let issued_key_id = new_id();
-    let secret = new_api_token(issued_key_id);
+    let secret = new_token(API_TOKEN_PREFIX);
     identity::create_api_token_scoped(
         &mut *world.conn().await,
         &identity::NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: actor,
             name: "Upload inventory scope control",
             token_hash: &token_hash(&secret),
@@ -288,7 +287,6 @@ async fn a_partial_upload_reports_real_progress_time_and_can_be_cancelled_after_
         .call(UploadSessionCreate, &[])
         .token(&owner.token)
         .body(&UploadSessionCreateBody {
-            to: None,
             size: 4,
             name: "partial.bin".into(),
             media_type: None,
@@ -387,7 +385,6 @@ async fn system_upload_inventory_records_owners_partials_and_shared_bytes_and_ad
         .call(UploadSessionCreate, &[])
         .token(&owner.token)
         .body(&UploadSessionCreateBody {
-            to: None,
             size: 20,
             name: "unfinished.dat".into(),
             media_type: None,
@@ -424,9 +421,9 @@ async fn system_upload_inventory_records_owners_partials_and_shared_bytes_and_ad
         .token(&admin.token)
         .query(&StorageQuery {
             scope: Some("system".into()),
-            page: orch_api_contract::common::CollectionQuery {
+            page: PageQuery {
                 limit: Some(orch_api_contract::common::MAX_LIMIT),
-                ..Default::default()
+                cursor: None,
             },
             ..Default::default()
         })
@@ -609,19 +606,13 @@ struct OpenGate {
 }
 #[async_trait::async_trait]
 impl BlobStore for OpenGate {
-    fn lifetimes(&self) -> &orch_blob_contract::lifetime::Lifetimes {
-        self.inner.lifetimes()
-    }
-
-    async fn put_held(
+    async fn put(
         &self,
         hash: &Hash,
         size: Option<i64>,
         body: ByteStream,
-        publication: &orch_blob_contract::lifetime::Publication,
     ) -> Result<Stored, BlobError> {
-        publication.check(self.lifetimes(), hash)?;
-        self.inner.put_held(hash, size, body, publication).await
+        self.inner.put(hash, size, body).await
     }
     async fn get(&self, hash: &Hash, range: Option<ByteRange>) -> Result<BlobRead, BlobError> {
         let read = self.inner.get(hash, range).await?;
@@ -640,13 +631,8 @@ impl BlobStore for OpenGate {
     async fn size(&self, hash: &Hash) -> Result<Option<i64>, BlobError> {
         self.inner.size(hash).await
     }
-    async fn delete_held(
-        &self,
-        hash: &Hash,
-        retirement: &orch_blob_contract::lifetime::Retirement,
-    ) -> Result<bool, BlobError> {
-        retirement.check(self.lifetimes(), hash)?;
-        self.inner.delete_held(hash, retirement).await
+    async fn delete(&self, hash: &Hash) -> Result<bool, BlobError> {
+        self.inner.delete(hash).await
     }
 }
 fn gate_open(world: &mut World, hash: Hash) -> Arc<OpenGate> {
@@ -752,37 +738,5 @@ async fn an_admin_open_rechecks_current_mode_and_the_same_custody_after_the_actu
         .await
         .unwrap();
         assert_eq!(count, i64::from(change == "live"));
-    }
-}
-
-#[tokio::test]
-async fn an_own_upload_name_search_finds_either_end_before_the_page_fills() {
-    let world = World::new().await;
-    let owner = places::person(&world, "named-uploads").await;
-    for index in 0..13 {
-        whole(
-            &world,
-            &owner,
-            &format!("file-{index:02}.png"),
-            format!("body {index}").as_bytes(),
-        )
-        .await;
-    }
-    for name in ["file-00.png", "file-12.png"] {
-        let page = world
-            .app
-            .call(MeUploadList, &[])
-            .token(&owner.token)
-            .query(&orch_api_contract::common::CollectionQuery {
-                q: Some(name.into()),
-                limit: Some(1),
-                cursor: None,
-            })
-            .send()
-            .await
-            .ok();
-        assert_eq!(page.items.len(), 1);
-        assert_eq!(page.items[0].name.as_deref(), Some(name));
-        assert!(page.next_cursor.is_none());
     }
 }

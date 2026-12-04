@@ -12,7 +12,7 @@ async fn a_goal_helpers_chosen_item_and_reason_limits_apply_to_the_call_and_its_
         .set(
             world.topic,
             "auto.summarizer",
-            json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":world.provider,"offering":common::MODEL}}}),
+            json!({"kind":"model","provider_id":world.provider,"model_name":common::MODEL}),
         )
         .await;
     world

@@ -38,7 +38,7 @@ describe('a setting entry', () => {
   });
   it.each([
     { key: 'mcp.enabled', words: /Browser tools fails with exit 1/, outcome: 'other servers and running turns continue', shipped: {}, example: { '00000000-0000-4000-8000-000000000001': true } },
-    { key: 'capability.recreate_grace_secs', words: /a turn is running and the restart grace period is 120 seconds/, outcome: 'keeping every file, including /opt/restart-proof.txt outside the volumes', shipped: 120, example: 30 },
+    { key: 'capability.recreate_grace_secs', words: /a turn is running and capability\.recreate_grace_secs is 120/, outcome: 'keeping every file, including /opt/restart-proof.txt outside the volumes', shipped: 120, example: 30 },
   ])('explains what restarts, what is kept and how the job reports its result for $key', ({ key, words, outcome, shipped, example }) => {
     const def: SettingDef = { ...expiry, key, default: shipped, example };
     show(<SettingEntry def={def} onBack={() => undefined} />);

@@ -12,16 +12,16 @@
 import { RecordingNotice, recordingReason } from '@/features/source/RecordingNotice';
 import { exclusionProblem, indexingProgress, liveIndexReason } from '@/features/files/indexWords';
 import { environmentRuntimeRows, namesRuntime, RuntimePair } from '@/features/resources/isolation/RuntimeInfo';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ENVIRONMENT_TABS, type EnvironmentTab } from '@/features/resources/tabs';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowRightLeft, Ban, Boxes, CirclePlay, Hourglass } from 'lucide-react';
-import { useMemo, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { environmentKey, environmentQuery, environmentThreadsPageQuery, updateEnvironment } from '@/api/environments';
+import { environmentKey, environmentQuery, updateEnvironment } from '@/api/environments';
 import { ApiError } from '@/api/client';
-import { DetailSections, ResourceDetails, ResourceTabs as Tabs, ResourceHeadingActs as HeadingActs } from '@/features/resources/DetailSections';
+import { DetailPages, DetailSections, ResourceDetails, ResourceTabs as Tabs, ResourceHeadingActs as HeadingActs } from '@/features/resources/DetailSections';
 import { PortsPanel } from '@/features/ports/Ports';
 import { BrowsersPanel } from '@/features/browser/Browsers';
 import { portsBrowser } from '@/features/browser/View';
@@ -36,7 +36,6 @@ import { UnitCommandFailure } from '@/features/resources/UnitConfiguration';
 import { EnvironmentDoor } from '@/features/resources/environments/Doors';
 import { HarnessTrustSection } from '@/features/resources/environments/HarnessTrust';
 import { AgentReach } from '@/features/resources/environments/AgentReach';
-import { EnvironmentProviderConnections } from './ProviderConnections';
 import { DataSourcesSummary } from '@/features/resources/environments/DataSources';
 import { EnvironmentReadinessNotice } from '@/features/resources/SandboxReadiness';
 import { TemporaryStatus } from '@/features/resources/environments/Temporary';
@@ -59,9 +58,6 @@ import { formatDateTime, useNow } from '@/lib/time';
 import { Page, PageHeader, PlaceMark, Section } from '@/shell/Page';
 import { Badge } from '@/ui/Badge';
 import { Button } from '@/ui/Button';
-import { useCollectionSearch } from '@/lib/collectionSearch';
-import { CollectionSearch } from '@/ui/CollectionSearch';
-import { Pagination } from '@/ui/Pagination';
 import { EmptyState } from '@/ui/EmptyState';
 import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
 import { InlineAlert } from '@/ui/InlineAlert';
@@ -171,7 +167,7 @@ function Overview({ environment }: { environment: EnvironmentRow }) {
       {exclusions === null && environment.index === 'live' && <p className="text-sm text-text-muted">{liveIndexReason(t, environment.index_reason, environment.facts)} · {t('largeTree.openFolders')}</p>}
       <RecordingNotice environmentId={environment.id} reason={exclusions === null ? recordingReason(environment.facts) ?? (environment.index === 'live' ? 'live_tree' : null) : null} />
       <p className="text-xs text-text-muted">{t('source.restore.gitignore')}</p>
-      <EnvironmentPrograms id={environment.id} machineId={environment.machine?.id} generation={environment.generation} />
+      <EnvironmentPrograms id={environment.id} generation={environment.generation} />
       <Section id="environment-about" title={t('environments.overview.about')}>
         <Facts compact
           label={t('environments.overview.about')}
@@ -197,21 +193,12 @@ function Overview({ environment }: { environment: EnvironmentRow }) {
         />
       </Section>
       <ResourceDetails><AgentReach environment={environment} /></ResourceDetails>
-      <ResourceDetails label={t('providerCreation.environmentConnections')}>{()=> <EnvironmentProviderConnections environmentId={environment.id}/>}</ResourceDetails>
     </div>
   );
 }
 
 function Threads({ environment, manage }: { environment: EnvironmentRow; manage: boolean }) {
   const { t } = useTranslation();
-  const search = useCollectionSearch('environment-threads:' + environment.id);
-  const version = useMemo(() => JSON.stringify(environment.threads.map((row) => [row.thread.id, row.thread.name, row.topic.name, row.owner.id, row.owner.display_name, row.owner.username, row.directory])), [environment.threads]);
-  const paged = environment.threads.length > 50 || typeof environment.threads_next_cursor === 'string' || search.q !== '';
-  const pages = useInfiniteQuery({ ...environmentThreadsPageQuery(environment.id, search.q, version), enabled: paged });
-  const current = useMemo(() => new Map(environment.threads.map((row) => [row.thread.id, row])), [environment.threads]);
-  const rows = paged ? pages.data?.pages.flatMap((page) => page.items).map((row) => current.get(row.thread.id) ?? row) ?? [] : environment.threads;
-  const hidden = paged ? pages.data?.pages[0]?.hidden ?? environment.threads_hidden : environment.threads_hidden;
-
   const columns: Column<EnvironmentRow['threads'][number]>[] = [
     {
       id: 'thread',
@@ -265,16 +252,14 @@ function Threads({ environment, manage }: { environment: EnvironmentRow; manage:
         ) : undefined
       }
     >
-      <CollectionSearch name={t('environments.threads.title')} {...search} />
-      {paged && pages.isPending ? <SkeletonRows read={pages} rows={3} /> : paged && pages.isError && !pages.isFetchNextPageError ? <ErrorState compact error={pages.error} onRetry={() => void pages.refetch()} /> : rows.length === 0 && hidden === 0 ? (
+      {environment.threads.length === 0 && environment.threads_hidden === 0 ? (
         <EmptyState compact icon={<Boxes aria-hidden />} title={t('environments.threads.none')} />
       ) : (
         <div className="flex flex-col gap-2">
-          {rows.length > 0 && <Table key={search.q} virtual label={t('environments.threads.title')} columns={columns} rows={rows} rowKey={(row) => row.thread.id} />}
-          {hidden > 0 && <p className="text-sm text-text-muted">{t('environments.threads.hidden', { count: hidden })}</p>}
+          {environment.threads.length > 0 && <DetailPages items={environment.threads}>{(page) => <Table label={t('environments.threads.title')} columns={columns} rows={page} rowKey={(row) => row.thread.id} />}</DetailPages>}
+          {environment.threads_hidden > 0 && <p className="text-sm text-text-muted">{t('environments.threads.hidden', { count: environment.threads_hidden })}</p>}
         </div>
       )}
-      <Pagination hasMore={paged && pages.hasNextPage} loading={pages.isFetchingNextPage} error={paged && pages.isFetchNextPageError ? pages.error : null} onMore={() => void pages.fetchNextPage()} />
     </Section>
   );
 }
@@ -318,18 +303,13 @@ export function EnvironmentScreen({ environmentId, initialPort, tab, onTab, want
   const acts = useEnvironmentActs({ onTab: (_environment, next) => onTab(next), afterDelete: () => void navigate({ to: '/resources/environments' }) });
 
   if (query.isPending) return <Skeletons read={query} />;
-  // A refresh that failed keeps the environment on screen with one line and Try again; only a first read that failed has nothing to show.
-  if (query.data === undefined) return <ErrorState className="h-full" title={t('environments.readFailed')} error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} />;
+  if (query.isError) return <ErrorState className="h-full" title={t('environments.readFailed')} error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} />;
   const environment = query.data;
   const manage = holds(environment.access, 'environment.manage');
   const viewPorts = holds(environment.access, 'ports.view');
+  const displayStatus = environmentDisplayStatus(environment);
+  const busy = isBusy(displayStatus);
   const { edit, primary, menu } = acts.page(environment);
-  const job = isBusy(environmentDisplayStatus(environment)) ? environment.job : null;
-  const headingAct = job === null ? primary : {
-    id: 'progress',
-    label: t('change.banner.progress'),
-    run: () => openChange({ kind: 'environment', id: environment.id, name: environment.name }, { kind: 'progress', job: job.id }),
-  };
   const keep = acts.keepAwake(environment);
   const sectionHref = (section: string) => `/resources/environments/${encodeURIComponent(environment.id)}?tab=${section}`;
   const toolSections = [
@@ -363,15 +343,9 @@ export function EnvironmentScreen({ environmentId, initialPort, tab, onTab, want
   const directDoor = tab === 'files' || tab === 'terminal' || tab === 'browsers' || tab === 'vnc';
   const Frame = directDoor ? DoorPage : Page;
 
-  const notices = <>
-    {query.isError && <ErrorAlert error={query.error} action={<Button size="sm" pending={query.isRefetching} onClick={() => void query.refetch()}>{t('common.tryAgain')}</Button>} />}
-    <TemporaryStatus environment={environment} />
-    <EnvironmentReadinessNotice environment={environment} />
-    {shown !== 'settings' && <UnitCommandFailure jobId={environment.job?.id} detail={environment.status_detail} href={`/resources/environments/${environment.id}?tab=settings&setting=env.after_up#unit-after-up`} />}
-  </>;
   return (
     <Frame>
-      <PageHeader compactResource
+      <PageHeader
         adminAccess={environment.access.admin_access} ownership={environment} opening={{ kind: 'environment', id: environment.id }}
         back={back}
         mark={
@@ -381,7 +355,7 @@ export function EnvironmentScreen({ environmentId, initialPort, tab, onTab, want
         }
         title={environment.name}
         facts={[
-          <EnvironmentStatusText key="status" environment={environment} />,
+          ...(!busy ? [<EnvironmentStatusText key="status" environment={environment} />] : []),
           // What it runs on and under, with what that shares with the host as its hint.
           ...(namesRuntime(environment.isolation) ? [<RuntimePair key="runtime" isolation={environment.isolation} />] : []),
           <PortsExposure key="ports" environment={environment} />,
@@ -391,7 +365,7 @@ export function EnvironmentScreen({ environmentId, initialPort, tab, onTab, want
           <HeadingActs
             admin={adminSpec(environment, 'environment.manage')}
             name={environment.name}
-            primary={headingAct}
+            primary={primary}
             edit={edit}
             menu={menu}
             omit={settings === 'danger' && shown === 'settings' ? ['enable', 'disable'] : []}
@@ -405,7 +379,25 @@ export function EnvironmentScreen({ environmentId, initialPort, tab, onTab, want
           />
         }
       />
-      {tab === 'ports' && !viewPorts ? <>{notices}<PortsPanel environment={environment} initialPort={initialPort} browser={portsBrowser(environment, () => onTab('browsers'))} /></> : <Tabs frame={(navigation, panels) => <>{navigation}{notices}{panels}</>} label={t('environments.tabs.label')} value={shown} onValueChange={onTab} tabs={tabs} className={directDoor ? 'flex min-h-0 flex-1 flex-col' : undefined} panelClassName={directDoor ? 'min-h-0 flex-1 overflow-hidden pt-3' : 'pt-6'} />}
+      <TemporaryStatus environment={environment} />
+      <EnvironmentReadinessNotice environment={environment} />
+      {busy && (
+        <InlineAlert
+          tone="info"
+          title={t(`environments.status.${displayStatus}`)}
+          {...(environment.job === null
+            ? {}
+            : {
+                action: (
+                  <Button size="sm" onClick={() => openChange({ kind: 'environment', id: environment.id, name: environment.name }, { kind: 'progress', job: environment.job?.id ?? '' })}>
+                    {t('change.banner.progress')}
+                  </Button>
+                ),
+              })}
+        />
+      )}
+      {shown !== 'settings' && <UnitCommandFailure jobId={environment.job?.id} detail={environment.status_detail} href={`/resources/environments/${environment.id}?tab=settings&setting=env.after_up#unit-after-up`} />}
+      {tab === 'ports' && !viewPorts ? <PortsPanel environment={environment} initialPort={initialPort} browser={portsBrowser(environment, () => onTab('browsers'))} /> : <Tabs label={t('environments.tabs.label')} value={shown} onValueChange={onTab} tabs={tabs} className={directDoor ? 'flex min-h-0 flex-1 flex-col' : undefined} panelClassName={directDoor ? 'min-h-0 flex-1 overflow-hidden pt-3' : 'pt-6'} />}
       {acts.dialogs}
     </Frame>
   );

@@ -90,7 +90,7 @@ export function MobileNavigation({ onShortcuts, pending = false, focusMode = fal
         <div role="tablist" aria-label={t('workbench.areas.main')} className="flex min-w-0 flex-1">
           {primary !== null && <ViewTab id={`mobile-tab-${primary.id}`} panelId="mobile-main-panel" title={title} about={named?.path} active tabbable closable={primary.pinned !== true} pinned={primary.pinned === true}
             icon={named?.thread === undefined ? Icon === undefined ? undefined : <Icon aria-hidden /> : <LiveThreadStateIcon display={named.thread.display} threadId={named.thread.id} rootId={named.thread.rootId} />} unsaved={frame.unsaved.has(primary.id)}
-            menu={() => tabEntries(frame.layout, primary.id, t, frame.change)} onSelect={() => workbench.selectMain(primary.id)}
+            menu={tabEntries(frame.layout, primary.id, t, frame.change)} onSelect={() => workbench.selectMain(primary.id)}
             onClose={() => frame.close({ kind: 'tab', tab: primary.id })}
             focusFallback={() => {
               const selected = useWorkbench.getState().focusedMainTab;

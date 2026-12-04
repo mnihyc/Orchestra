@@ -404,17 +404,22 @@ impl DirectoryPages {
             ));
         };
         let entries = std::mem::take(&mut page.entries);
-        let token = operation.cancellation();
-        let deadline = operation.deadline();
         page.entries = operation
             .blocking(move || {
                 if files.directory_location(&path)? != location {
                     return Err(stale());
                 }
-                let directory = files.listed_directory(&path, &location)?;
-                let mut entries = entries;
-                directory.check_page(&mut entries, || super::check(&token, deadline))?;
-                Ok(entries)
+                let mut visible = Vec::new();
+                for entry in entries {
+                    match files.stat(&files.parse(&entry.path)?) {
+                        Ok(_) => visible.push(entry),
+                        Err(
+                            HostError::NotFound(_) | HostError::Ignored(_) | HostError::Changed(_),
+                        ) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                Ok(visible)
             })
             .await?;
         page.validate()?;
@@ -717,14 +722,7 @@ impl DirectoryPages {
                 Some(Err(error)) => reader.failure = Some(Arc::new(error)),
                 Some(Ok(mut hit)) => {
                     let available = window.saturating_sub(reader.bytes);
-                    let status_bytes = if matches!(session.request, Query::Directory { .. }) {
-                        super::STATUS_BYTES
-                    } else {
-                        0
-                    };
-                    if !reader.building.is_empty()
-                        && hit.hit.bytes()? + status_bytes + 1 > available
-                    {
+                    if !reader.building.is_empty() && hit.hit.bytes()? + 1 > available {
                         reader.pending = Some(hit);
                         break;
                     }
@@ -744,7 +742,7 @@ impl DirectoryPages {
                             }
                         }
                     }
-                    let bytes = hit.hit.bytes()? + status_bytes + 1;
+                    let bytes = hit.hit.bytes()?.saturating_add(1);
                     if bytes + 2 > ENTRY_BYTES {
                         return Err(super::too_large(bytes));
                     }
@@ -1176,9 +1174,6 @@ fn traverse(
             continue;
         };
         let entry = entry?;
-        if entry.kind.is_unavailable() {
-            continue;
-        }
         let path = files.parse(&entry.path)?;
         if content {
             if entry.name == ".git" {

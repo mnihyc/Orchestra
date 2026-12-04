@@ -227,11 +227,9 @@ mod tests {
             insert_command(
                 &mut conn,
                 &NewCommand {
-                    native_target: None,
                     id,
                     machine_id: world.machine_id,
                     kind: "fs.record",
-                    content_transit: false,
                     body: &body,
                     serial_key: Some("environment"),
                     deadline_at: now + chrono::Duration::minutes(1),

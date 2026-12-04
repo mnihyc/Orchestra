@@ -45,62 +45,24 @@ pub fn composed_model_parameters(
     layers: &orch_types::Json,
     protocol: Option<&str>,
 ) -> Result<ModelParameters, serde_json::Error> {
-    let (model, layers) = read_layers(parameters, layers)?;
-    Ok(apply_option_layers(&model, groups, &layers, protocol))
+    composed_model_with_purpose(parameters, groups, layers, protocol)
+        .map(|(parameters, _)| parameters)
 }
 
 /// Read-only purpose facts stay separate from the model's own editable parameters.
 pub fn composed_model_with_purpose(
-    model_name: &str,
     parameters: &orch_types::Json,
     groups: &[String],
     layers: &orch_types::Json,
     protocol: Option<&str>,
 ) -> Result<(ModelParameters, ModelPurposeInfo), serde_json::Error> {
-    let (model, layers) = read_layers(parameters, layers)?;
-    let purpose = model.purpose_info(model_name, layers.endpoints.keys().map(String::as_str));
-    Ok((
-        apply_option_layers(&model, groups, &layers, protocol),
-        purpose,
-    ))
-}
-
-/// Purpose used at admission, from the same declaration and interfaces shown in the picker.
-pub fn stored_model_purpose(
-    model_name: &str,
-    parameters: &orch_types::Json,
-    layers: &orch_types::Json,
-) -> Result<ModelPurposeInfo, serde_json::Error> {
-    let model = ModelParameters::deserialize(parameters)?;
-    let endpoints = layers
-        .get("endpoints")
-        .and_then(orch_types::Json::as_object);
-    Ok(model.purpose_info(
-        model_name,
-        endpoints
-            .into_iter()
-            .flat_map(|map| map.keys().map(String::as_str)),
-    ))
-}
-
-fn read_layers(
-    parameters: &orch_types::Json,
-    layers: &orch_types::Json,
-) -> Result<(ModelParameters, ModelOptionLayers), serde_json::Error> {
-    let layers = if layers.is_null() {
+    let model: ModelParameters = serde_json::from_value(parameters.clone())?;
+    let layers: ModelOptionLayers = if layers.is_null() {
         ModelOptionLayers::default()
     } else {
         serde_json::from_value(layers.clone())?
     };
-    Ok((serde_json::from_value(parameters.clone())?, layers))
-}
-
-fn apply_option_layers(
-    model: &ModelParameters,
-    groups: &[String],
-    layers: &ModelOptionLayers,
-    protocol: Option<&str>,
-) -> ModelParameters {
+    let purpose = model.purpose_info(layers.endpoints.keys().map(String::as_str));
     // An unbound catalogue can show each interface's own wire schema. Native program options
     // of an endpoint apply only when the existing arrangement selected that endpoint.
     let mut endpoint = layers
@@ -120,17 +82,14 @@ fn apply_option_layers(
     {
         endpoint.insert("native".to_owned(), native.clone());
     }
-    if let Some(common) = protocol
-        .and_then(|protocol| layers.endpoints.get(protocol))
-        .and_then(|options| options.get("common"))
-    {
-        endpoint.insert("common".to_owned(), common.clone());
-    }
     let selected = groups
         .iter()
         .filter_map(|group| layers.groups.get(group))
         .filter_map(|group| group.request_options.as_ref());
-    compose_request_options(model, Some(&endpoint), selected)
+    Ok((
+        compose_request_options(&model, Some(&endpoint), selected),
+        purpose,
+    ))
 }
 
 /// Compose option declarations without changing the model's offered or enabled capabilities.
@@ -194,42 +153,6 @@ pub enum ModelPurpose {
     Rerank,
     /// Choose among a supplied set of structured decisions.
     Decision,
-}
-
-impl ModelPurpose {
-    /// Recognize the model part of a routing ID. A provider namespace says nothing about its models.
-    #[must_use]
-    pub fn from_model_name(name: &str) -> Option<Self> {
-        #[derive(Deserialize)]
-        struct Family {
-            purpose: ModelPurpose,
-            pattern: String,
-        }
-        #[allow(
-            clippy::expect_used,
-            reason = "the shipped family catalogue is validated by the model purpose tests"
-        )]
-        static FAMILIES: std::sync::LazyLock<Vec<(ModelPurpose, regex::Regex)>> =
-            std::sync::LazyLock::new(|| {
-                let families: Vec<Family> = serde_json::from_str(include_str!(
-                    "../../../../shared/model-purpose-families.json"
-                ))
-                .expect("valid model purpose catalogue");
-                families
-                    .into_iter()
-                    .map(|family| {
-                        (
-                            family.purpose,
-                            regex::Regex::new(&family.pattern).expect("valid model family pattern"),
-                        )
-                    })
-                    .collect()
-            });
-        let model = name.trim().rsplit('/').next()?.to_ascii_lowercase();
-        FAMILIES
-            .iter()
-            .find_map(|(purpose, pattern)| pattern.is_match(&model).then_some(*purpose))
-    }
 }
 
 /// Current model declaration and the work reachable through this provider's actual endpoints.
@@ -479,27 +402,13 @@ impl ModelParameters {
     /// non-generation endpoint supplies a purpose when the model itself reported none.
     pub fn purpose_info<'a>(
         &self,
-        model_name: &str,
         protocols: impl IntoIterator<Item = &'a str>,
     ) -> ModelPurposeInfo {
-        let declared = self
-            .purposes
-            .clone()
-            .or_else(|| {
-                self.offered
-                    .as_ref()
-                    .and_then(|offer| offer.purposes.clone())
-            })
-            .or_else(|| {
-                let line = self
-                    .offered
-                    .as_ref()
-                    .and_then(|offer| offer.report.as_ref())?
-                    .line
-                    .as_deref()?;
-                ModelPurpose::from_model_name(line).map(|purpose| vec![purpose])
-            })
-            .or_else(|| ModelPurpose::from_model_name(model_name).map(|purpose| vec![purpose]));
+        let declared = self.purposes.clone().or_else(|| {
+            self.offered
+                .as_ref()
+                .and_then(|offer| offer.purposes.clone())
+        });
         static DECLARATIONS: std::sync::OnceLock<orch_types::Json> = std::sync::OnceLock::new();
         let declarations = DECLARATIONS.get_or_init(|| {
             serde_json::from_str(include_str!("../../../../shared/protocol-options.json"))
@@ -840,131 +749,17 @@ impl ModelSuggestion {
     }
 }
 
-/// Captured policy and the fallback output allowance for a translated call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TranslationOptions {
-    /// Whether this provider's place permits translated pairings.
-    pub allowed: bool,
-    /// Output tokens when neither the request nor the offering supplies an allowance.
-    pub output_tokens: i64,
-}
-
-impl Default for TranslationOptions {
-    fn default() -> Self {
-        Self {
-            allowed: true,
-            output_tokens: 4096,
-        }
-    }
-}
-
-/// What is preserved, approximated or omitted across a chosen model interface.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ConversionLosses {
-    /// Facts carried without changing their meaning.
-    #[serde(default)]
-    pub preserved: Vec<String>,
-    /// Facts represented in a near equivalent form.
-    #[serde(default)]
-    pub approximated: Vec<String>,
-    /// Features without an equivalent.
-    #[serde(default)]
-    pub dropped: Vec<String>,
-}
-
-impl ConversionLosses {
-    /// Whether a choice needs to show its conversion limits.
-    #[must_use]
-    pub fn has_losses(&self) -> bool {
-        !self.approximated.is_empty() || !self.dropped.is_empty()
-    }
-}
-
-/// The actual interface route of a translated pairing, without addresses or credentials.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ProtocolTranslation {
-    /// The interface requested by the caller or harness.
-    pub from: String,
-    /// The interface spoken by the selected upstream.
-    pub to: String,
-    /// The converter's public name.
-    pub title: String,
-    /// Its declared fidelity.
-    pub losses: ConversionLosses,
-}
-
-/// The explicit model allowlist of a provider's direct API relay.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ProviderRelayOptions {
-    /// Whether direct API calls may be admitted; off by default.
-    pub enabled: bool,
-    /// Exact enabled model names opened to relay callers; empty opens no model.
-    pub models: Vec<String>,
-}
-
-/// Operational limits captured for a model service's native HTTP exchange.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct UpstreamPolicy {
-    /// Seconds to wait for response headers and a whole, unstreamed reply.
-    pub head_secs: u64,
-    /// Seconds without a response fragment before the stream ends as cut.
-    pub idle_secs: u64,
-    /// Bytes retained for a whole response or an owned generation result.
-    pub whole_bytes: u64,
-}
-
-impl Default for UpstreamPolicy {
-    fn default() -> Self {
-        Self {
-            head_secs: 600,
-            idle_secs: 300,
-            whole_bytes: 16 * 1024 * 1024,
-        }
-    }
-}
-
-impl UpstreamPolicy {
-    /// The addressable in-memory representation is the only upper bound.
-    #[must_use]
-    pub fn whole_limit(self) -> usize {
-        usize::try_from(self.whole_bytes).unwrap_or(usize::MAX)
-    }
-}
-
 #[cfg(test)]
 mod purpose_tests {
     use super::*;
     use serde_json::json;
 
     #[test]
-    fn specific_work_in_a_model_id_takes_precedence_over_its_chat_family_or_namespace() {
-        use ModelPurpose::{
-            Embedding, Generation, ImageGeneration, Rerank, SpeechGeneration, Transcription,
-        };
-        for (name, expected) in [
-            ("local/encoder-EMBED-v2:latest", Some(Embedding)),
-            ("gateway/bge-reranker-large", Some(Rerank)),
-            ("gpt-4o-mini-transcribe", Some(Transcription)),
-            ("gpt-4o-mini-tts", Some(SpeechGeneration)),
-            ("gpt-image-1", Some(ImageGeneration)),
-            ("models/gemini-4-neon", Some(Generation)),
-            ("gemini-4-hydrogen", Some(Generation)),
-            ("gemini-3-pro-image", Some(ImageGeneration)),
-            ("gateway/claude-haiku-5.5", Some(Generation)),
-            ("embedding-team/private-alias", None),
-        ] {
-            assert_eq!(ModelPurpose::from_model_name(name), expected, "{name}");
-        }
-    }
-
-    #[test]
     #[allow(clippy::unwrap_used, reason = "a failed fixture fails the case")]
     fn an_embedding_only_endpoint_is_not_a_chat_model_and_a_managers_declaration_stands() {
         let layers = json!({"endpoints":{"openai-embeddings":{}}});
         let (parameters, from_endpoint) =
-            composed_model_with_purpose("private-alias", &json!({}), &[], &layers, None).unwrap();
+            composed_model_with_purpose(&json!({}), &[], &layers, None).unwrap();
         assert_eq!(
             parameters,
             ModelParameters::default(),
@@ -973,7 +768,6 @@ mod purpose_tests {
         assert!(from_endpoint.supports_purpose(ModelPurpose::Embedding));
         assert!(!from_endpoint.supports_purpose(ModelPurpose::Generation));
         let (parameters, declared) = composed_model_with_purpose(
-            "private-alias",
             &json!({"purposes":["generation"],"offered":{"purposes":["embedding"]}}),
             &[],
             &json!({"endpoints":{"openai-chat":{},"openai-embeddings":{}}}),
@@ -987,7 +781,6 @@ mod purpose_tests {
         assert!(declared.supports_purpose(ModelPurpose::Generation));
         assert!(!declared.supports_purpose(ModelPurpose::Embedding));
         let (_, unknown) = composed_model_with_purpose(
-            "private-alias",
             &json!({}),
             &[],
             &json!({"endpoints":{"openai-chat":{}}}),

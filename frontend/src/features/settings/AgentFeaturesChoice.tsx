@@ -77,7 +77,7 @@ export interface AgentFeaturesChoiceProps extends ValueControlProps {
   inherited: unknown;
 }
 
-export function AgentFeaturesChoice({ value, onChange, onEdited, disabled = false, inherited, policy }: AgentFeaturesChoiceProps) {
+export function AgentFeaturesChoice({ value, onChange, onEdited, disabled = false, inherited }: AgentFeaturesChoiceProps) {
   const { t } = useTranslation();
   const { kinds, offers } = useFeatureOffers();
   const [query, setQuery] = useState('');
@@ -101,12 +101,9 @@ export function AgentFeaturesChoice({ value, onChange, onEdited, disabled = fals
     <ul aria-label={t('settingsEditors.features.label')} className="flex max-h-80 min-w-0 flex-col divide-y divide-border overflow-y-auto overscroll-contain rounded-md border border-border">
     {offers.filter((offer) => matches(offer.name)).map((offer) => {
       const stored = Object.hasOwn(own, offer.feature);
-      const bound = policy?.([offer.feature], [true, false]);
-      const heldOff = bound?.rank === 1;
       return <li key={JSON.stringify([offer.feature, offer.shipped])} data-agent-feature={offer.feature} className="flex min-w-0 items-start gap-2 px-3 py-2">
-        <div className="min-w-0 flex-1"><Switch className="min-w-0" label={offer.name} hint={offer.says === '' ? undefined : offer.says} disabled={disabled || heldOff}
-          checked={!heldOff && (stored ? own[offer.feature] === true : follows(offer))} onCheckedChange={(next) => set(offer, next)} />
-          {heldOff && <span className="text-xs text-text-muted">{t('settings.compact.heldAbove', { value: t('settings.editor.words.off'), place: bound.place })}</span>}
+        <div className="min-w-0 flex-1"><Switch className="min-w-0" label={offer.name} hint={offer.says === '' ? undefined : offer.says} disabled={disabled}
+          checked={stored ? own[offer.feature] === true : follows(offer)} onCheckedChange={(next) => set(offer, next)} />
           <span className="flex flex-wrap gap-x-1 text-xs text-text-muted"><span>{t('settingsEditors.features.programDefault')}</span><span>{t(offer.shipped ? 'settingsEditors.features.on' : 'settingsEditors.features.off')}</span>
             {(stored || Object.hasOwn(above, offer.feature)) && <span>· {t(stored ? 'settingsEditors.features.fromHere' : 'settingsEditors.features.fromAbove')}</span>}
           </span></div>

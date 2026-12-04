@@ -18,15 +18,13 @@ pub struct Follower {
     pub user_id: Id,
     /// `all`, `important` or `off`.
     pub level: String,
-    /// Whether the nearest choice was made by the person.
-    pub manual: bool,
 }
 
 /// Every person who has a subscription at `node` or at a node above it, with
 /// the level of the nearest one. Nobody is listed twice.
 pub async fn followers_of(conn: &mut Conn, node: Id) -> Result<Vec<Follower>, DbError> {
     Ok(sqlx::query_as(
-        "SELECT DISTINCT ON (s.user_id) s.user_id, s.level, s.source = 'manual' AS manual
+        "SELECT DISTINCT ON (s.user_id) s.user_id, s.level
            FROM nodes n
           CROSS JOIN LATERAL unnest(n.path) WITH ORDINALITY AS p(node_id, ord)
            JOIN subscriptions s ON s.node_id = p.node_id

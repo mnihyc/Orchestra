@@ -5,13 +5,6 @@ use crate::queries::threads::{INPUT_SELECT, InputRow};
 use crate::{Conn, DbError};
 use orch_types::{Id, Seq};
 
-const NEXT_MAIN: &str = "SELECT MIN(p.seq_created) AS upper_seq FROM owners o JOIN LATERAL (
-        SELECT i.seq_created FROM items i WHERE i.thread_id=$1 AND i.continuation_id=o.owner
-          AND i.stream='main' AND i.seq_created BETWEEN o.first_seq AND o.last_seq
-          AND (a.lower_seq IS NULL OR i.seq_created>a.lower_seq)
-          AND (i.turn_id IS NULL OR (SELECT t.ordinal BETWEEN o.first_turn AND o.last_turn FROM turns t WHERE t.id=i.turn_id))
-        ORDER BY i.seq_created LIMIT 1) p ON true";
-
 /// Only keys are read to establish the next anchor; a large native item body is never decoded for this.
 pub async fn next_item_seq(
     conn: &mut Conn,
@@ -19,10 +12,12 @@ pub async fn next_item_seq(
     view: Id,
     after: Option<Seq>,
 ) -> Result<Option<Seq>, DbError> {
-    let sql = format!(
-        "{OWNERS} SELECT n.upper_seq FROM (SELECT $3::bigint AS lower_seq) a
-        CROSS JOIN LATERAL ({NEXT_MAIN}) n"
-    );
+    let sql = format!("{OWNERS} SELECT MIN(p.seq_created) FROM owners o JOIN LATERAL (
+        SELECT i.seq_created FROM items i WHERE i.thread_id=$1 AND i.continuation_id=o.owner
+          AND i.stream='main' AND i.seq_created BETWEEN o.first_seq AND o.last_seq
+          AND ($3::bigint IS NULL OR i.seq_created>$3)
+          AND (i.turn_id IS NULL OR (SELECT t.ordinal BETWEEN o.first_turn AND o.last_turn FROM turns t WHERE t.id=i.turn_id))
+        ORDER BY i.seq_created LIMIT 1) p ON true");
     Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(thread)
         .bind(view)
@@ -70,64 +65,6 @@ pub async fn anchor(
         .await?)
 }
 
-// Each selected owner supplies only its earliest eligible keys, including its frozen cut.
-const GROUP_KEYS: &str = "SELECT p.id,p.seq_created FROM owners o JOIN LATERAL (
-        SELECT i.id,i.seq_created FROM thread_inputs i WHERE i.thread_id=$1 AND i.continuation_id=o.owner
-          AND i.source='user' AND i.state='cancelled' AND i.seq_created BETWEEN o.first_seq AND o.last_seq
-          AND i.seq_updated<=LEAST($3,COALESCE(o.frozen_at,$3))
-          AND (a.lower_seq IS NULL OR i.seq_created>a.lower_seq) AND (n.upper_seq IS NULL OR i.seq_created<n.upper_seq)
-          AND ($5::uuid IS NULL OR (i.seq_created,i.id)>(SELECT seq_created,id FROM thread_inputs WHERE id=$5 AND thread_id=$1))
-          AND (i.turn_id IS NULL OR (SELECT t.ordinal BETWEEN o.first_turn AND o.last_turn FROM turns t WHERE t.id=i.turn_id))
-        ORDER BY i.seq_created,i.id LIMIT $4) p ON true ORDER BY p.seq_created,p.id LIMIT $4";
-
-/// Get a bounded prefix of each occupied group beside the main items the page already read.
-/// The next main item can be outside this page. Its sequence still closes the interval.
-pub async fn window_keys(
-    conn: &mut Conn,
-    thread: Id,
-    view: Id,
-    at: Seq,
-    lower: &[Option<Seq>],
-    key_limit: i64,
-) -> Result<std::collections::BTreeMap<Option<Seq>, GroupKeys>, DbError> {
-    if super::opening_history(conn, thread, view)
-        .is_some_and(|history| !history.has_retained_inputs)
-    {
-        return Ok(std::collections::BTreeMap::new());
-    }
-    let sql = format!("{OWNERS} SELECT a.lower_seq,n.upper_seq,p.id
-        FROM unnest($6::bigint[]) a(lower_seq)
-        CROSS JOIN LATERAL ({NEXT_MAIN}) n CROSS JOIN LATERAL ({GROUP_KEYS}) p
-        WHERE EXISTS (SELECT 1 FROM thread_inputs WHERE thread_id=$1 AND source='user' AND state='cancelled')
-        ORDER BY a.lower_seq NULLS FIRST,p.seq_created,p.id");
-    let rows: Vec<(Option<Seq>, Option<Seq>, Id)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(thread)
-        .bind(view)
-        .bind(at)
-        .bind(key_limit)
-        .bind(None::<Id>)
-        .bind(lower)
-        .fetch_all(conn)
-        .await?;
-    let mut groups = std::collections::BTreeMap::new();
-    for (lower, upper, id) in rows {
-        groups
-            .entry(lower)
-            .or_insert_with(|| GroupKeys {
-                upper,
-                ids: Vec::new(),
-            })
-            .ids
-            .push(id);
-    }
-    Ok(groups)
-}
-
-pub struct GroupKeys {
-    pub upper: Option<Seq>,
-    pub ids: Vec<Id>,
-}
-
 /// A bounded key page belongs to exactly one anchor. Cancellation after the observed cut cannot enter its walk.
 #[allow(
     clippy::too_many_arguments,
@@ -143,21 +80,25 @@ pub async fn group_ids(
     at: Seq,
     limit: i64,
 ) -> Result<Vec<Id>, DbError> {
-    let sql = format!(
-        "{OWNERS} SELECT p.id FROM (SELECT $6::bigint AS lower_seq) a
-        CROSS JOIN (SELECT $7::bigint AS upper_seq) n CROSS JOIN LATERAL ({GROUP_KEYS}) p
-        ORDER BY p.seq_created,p.id"
-    );
-    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+    let sql = format!("{OWNERS} SELECT p.id,p.seq_created FROM owners o JOIN LATERAL (
+        SELECT i.id,i.seq_created FROM thread_inputs i WHERE i.thread_id=$1 AND i.continuation_id=o.owner
+          AND i.source='user' AND i.state='cancelled' AND i.seq_created BETWEEN o.first_seq AND o.last_seq
+          AND i.seq_updated<=LEAST($7,COALESCE(o.frozen_at,$7))
+          AND ($3::bigint IS NULL OR i.seq_created>$3) AND ($4::bigint IS NULL OR i.seq_created<$4)
+          AND ($5::uuid IS NULL OR (i.seq_created,i.id)>(SELECT seq_created,id FROM thread_inputs WHERE id=$5 AND thread_id=$1))
+          AND (i.turn_id IS NULL OR (SELECT t.ordinal BETWEEN o.first_turn AND o.last_turn FROM turns t WHERE t.id=i.turn_id))
+        ORDER BY i.seq_created,i.id LIMIT $6) p ON true ORDER BY p.seq_created,p.id LIMIT $6");
+    let rows: Vec<(Id, Seq)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(thread)
         .bind(view)
-        .bind(at)
-        .bind(limit)
-        .bind(after)
         .bind(lower)
         .bind(upper)
+        .bind(after)
+        .bind(limit)
+        .bind(at)
         .fetch_all(conn)
-        .await?)
+        .await?;
+    Ok(rows.into_iter().map(|row| row.0).collect())
 }
 
 /// Decode one whole candidate without materializing the remainder of its anchor group.

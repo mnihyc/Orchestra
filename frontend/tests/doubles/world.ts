@@ -109,8 +109,6 @@ export interface Answer {
   headers?: Record<string, string>;
   /** Cookies to set (a value) or to clear (`null`). */
   cookies?: Record<string, string | null>;
-  /** Lines written as each is ready, as a page's first reads are sent: the answer ends when they all are written. */
-  lines?: AsyncIterable<string>;
 }
 
 export interface Subscriber {

@@ -36,13 +36,13 @@ export function ModelSettingChange({ thread, choices, onChange, simple, open, on
     onError: async (error) => { await runs.refuse(error); },
     onSuccess: ({ dropped, option }) => {
       toast({ tone: 'success', title: t('composer.model.slash.done', { what: t('composer.model.chip'), value: optionName(option) }),
-        ...(dropped.length === 0 ? {} : { description: dropped.map((entry) => leftBehind(entry, option, locale, t)).join(' ') }) });
+        description: dropped.length === 0 ? t('change.modelApplies') : dropped.map((entry) => leftBehind(entry, option, locale, t)).join(' ') });
       onClose();
     },
   });
   const canSave = runs.ready && option?.allowed === true && writable && !save.isPending;
   const reason = save.isPending ? t('changeReady.applying') : runs.failed !== null && runs.failed !== undefined ? t('changeReady.failed')
-    : !runs.ready || option === undefined ? t('changeReady.checking') : !writable || !option.allowed ? t('providerOptions.unavailable') : null;
+    : !runs.ready || option === undefined ? t('changeReady.checking') : !writable || !option.allowed ? t('providerOptions.unavailable') : t('change.modelApplies');
   return <Frame title={t('change.title.switch', { name: thread.name })} steps={false} size={simple ? 'md' : 'lg'} at="plan" open={open} onClose={onClose} dismissible={!save.isPending}
     footer={<><span role="status" className="min-w-0 flex-1 text-sm text-text-muted">{reason}</span>
       <Button disabled={save.isPending} onClick={onClose}>{t('common.cancel')}</Button>

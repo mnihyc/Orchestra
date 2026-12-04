@@ -64,12 +64,12 @@ fn editing_rules(schedule: Id, destination: Id) -> Vec<Value> {
 }
 
 async fn key(s: &Scene, owner: Id, rules: Vec<Value>) -> Key {
-    use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+    use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
     use orch_db::queries::identity::{NewApiToken, create_api_token_scoped};
     let scope: KeyScope = serde_json::from_value(json!({"rules":rules})).unwrap();
     assert!(scope.validate().is_empty());
     let id = new_id();
-    let secret = new_api_token(id);
+    let secret = new_token(API_TOKEN_PREFIX);
     let hash = token_hash(&secret);
     let now = s.rig.world.now();
     create_api_token_scoped(
@@ -567,42 +567,6 @@ async fn schedule_readers_filter_actual_rows_and_keep_another_authors_definition
     let mut other = once(&s, to_thread(thread), "second private draft");
     other.name = Some("Second hidden schedule".into());
     let b = full(create(&s, &s.ada.token, &other).await, 201);
-    for row in [&a, &b] {
-        let page = s
-            .rig
-            .world
-            .app
-            .call(TopicInputScheduleList, &[&s.tree.topic.base.id])
-            .token(&s.ada.token)
-            .query(&InputScheduleListQuery {
-                q: Some(row.name.clone()),
-                page: PageQuery {
-                    limit: Some(1),
-                    cursor: None,
-                },
-                ..Default::default()
-            })
-            .send()
-            .await
-            .ok();
-        assert_eq!(page.items.len(), 1);
-        assert_eq!(page.items[0].id, row.id);
-        assert!(page.next_cursor.is_none());
-    }
-    let another = s
-        .rig
-        .world
-        .app
-        .call(TopicInputScheduleList, &[&s.tree.topic.base.id])
-        .token(&s.ada.token)
-        .query(&InputScheduleListQuery {
-            thread_id: Some(new_id()),
-            ..Default::default()
-        })
-        .send()
-        .await
-        .ok();
-    assert!(another.items.is_empty());
     let root_only = key(
         &s,
         s.ada.id(),
@@ -1258,7 +1222,7 @@ async fn a_scheduled_attachment_needs_its_accepted_keys_current_readable_byte_wi
         .app
         .app
         .blobs
-        .register(&mut conn, &stored, s.rig.world.now())
+        .register(&mut conn, stored, s.rig.world.now())
         .await
         .unwrap();
     orch_db::queries::uploads::remember(&mut conn, s.ada.id(), &stored.hash, s.rig.world.now())
@@ -1480,7 +1444,6 @@ async fn accepted_source(s: &Scene) -> (Receipt, Key, Key, Id, Id) {
         &access,
         &mut *s.rig.world.conn().await,
         &orch_engine::access::ProviderUse {
-            pool: None,
             purpose: orch_access_contract::permissions::UsagePurpose::Turn,
             person: s.ada.id(),
             node: thread,

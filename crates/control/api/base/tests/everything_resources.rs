@@ -72,42 +72,6 @@ fn query(kind: &str) -> EverythingListQuery {
     }
 }
 
-#[tokio::test]
-async fn profiles_without_a_home_are_selected_before_paging_the_management_list() {
-    let world = World::new().await;
-    let owner = person(&world, "profile-manager").await;
-    let home = make_org(&world, &owner, "Placed profiles", "profiles")
-        .await
-        .base
-        .id;
-    for number in 0..51 {
-        resource(&world, &owner, home, "agent", &format!("Alpha {number:03}")).await;
-    }
-    let target = resource(&world, &owner, home, "agent", "Zulu system profile").await;
-    sqlx::query("UPDATE agents SET home_id=NULL,org_id=NULL WHERE id=$1")
-        .bind(target)
-        .execute(&world.db.pool)
-        .await
-        .unwrap();
-    // A profile without a home is a system profile: its creator no longer reads it, system administrators do.
-    let manager = admin(&world, "system-profiles").await;
-    let page = read(
-        &world,
-        &manager,
-        &EverythingListQuery {
-            resource_kind: Some("system".to_owned()),
-            ..query("agent")
-        },
-    )
-    .await;
-    assert_eq!(page.items.len(), 1);
-    assert_eq!(page.items[0].id, target.to_string());
-    assert!(page.next_cursor.is_none());
-    assert!(
-        matches!(&page.items[0].resource, Some(EverythingResource::Agent(value)) if value.home.is_none())
-    );
-}
-
 async fn read(world: &World, by: &Who, query: &EverythingListQuery) -> Page<EverythingRow> {
     eprintln!(
         "resource inventory kind={:?} view={:?}",

@@ -184,13 +184,13 @@ pub(crate) fn side_reading(
     thread: &ThreadRow,
 ) -> Option<orch_agent_contract::descriptor::SideReading> {
     use orch_agent_contract::descriptor::SideReading;
-    thread.side_of?;
-    match thread.side_reading.as_deref() {
-        Some("acting") => None,
-        Some("read_only") => Some(SideReading::ReadOnly),
-        Some("approval_gated") => Some(SideReading::ApprovalGated),
-        _ => Some(SideReading::NoTools),
-    }
+    thread
+        .side_of
+        .map(|_| match thread.side_reading.as_deref() {
+            Some("read_only") => SideReading::ReadOnly,
+            Some("approval_gated") => SideReading::ApprovalGated,
+            _ => SideReading::NoTools,
+        })
 }
 
 /// The tools a thread's session is opened with: those the thread's settings enable and the engine has built, and
@@ -461,9 +461,6 @@ impl Engine {
         .await
         {
             Ok(answer) => answer,
-            Err(error @ EngineError::Commands(crate::commands::CommandsError::Stopping)) => {
-                return Err(error);
-            }
             Err(EngineError::Capability(failure)) => Answer::Done(failure.reply()),
             Err(EngineError::CapabilityPaused(pause)) => Answer::Done(pause.reply()),
             Err(error @ (EngineError::StaleToolSource | EngineError::ToolCallIdentity)) => {

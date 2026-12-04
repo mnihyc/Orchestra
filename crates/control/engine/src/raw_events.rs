@@ -970,8 +970,6 @@ mod tests {
     #[test]
     fn capture_uses_the_resolved_allowance_and_never_guesses_oversize_from_native_payload_words() {
         let frame = RawFrame {
-            text: Vec::new(),
-            text_complete: true,
             n: 1,
             direction: "in".to_owned(),
             payload: json!({"truncated":true,"head":"ordinary native fields","text":"x".repeat(DEFAULT_FRAME_BYTES + 1)}),

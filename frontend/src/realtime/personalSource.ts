@@ -1,6 +1,6 @@
 /** Personal events have no replay. The initial HTTP baseline and feed admission share native change order. */
 import { isCancellation, type DurableFeed, type FeedFollower } from '@/realtime/sync';
-import type { FeedFrame, RealtimeSocket } from '@/realtime/socket';
+import type { RealtimeSocket } from '@/realtime/socket';
 import { retryPause } from '@/lib/requests';
 
 let baseline: (() => Promise<void>) | undefined;
@@ -49,10 +49,6 @@ export function followPersonalSource<T>(socket: RealtimeSocket, feed: DurableFee
   let generation = 0;
   let abort = new AbortController();
   let subscription: ReturnType<RealtimeSocket['subscribe']> | null = null;
-  // The subscription a rejoin replaces, held until the new one is in place (see `join`), and which join is the current one.
-  let leaving: ReturnType<RealtimeSocket['subscribe']> | null = null;
-  let current: object | null = null;
-  const release = () => { leaving?.unsubscribe(); leaving = null; };
   let completed = false;
   let accept!: () => void;
   let refuse!: (error: unknown) => void;
@@ -94,21 +90,11 @@ export function followPersonalSource<T>(socket: RealtimeSocket, feed: DurableFee
     void promise.finally(() => { if (repairing === flight) repairing = undefined; });
     return promise;
   }
-  // News is never replayed, and the server tells it on the subscriptions it holds when it happens. A rejoin (after every
-  // reset of the feed, which a machine's enrollment causes just before its notice that the machine is online) keeps the
-  // subscription it replaces until the new one is in place, and hears what the server sent on it until the server ends
-  // it: let go at once, the page would drop what was sent before the server heard of the release, and the server tells
-  // nobody what happens between that release and the new one's start. Meanwhile the former one is heard for its news
-  // alone; its cursor, repairs and end are no longer the source's.
   function join() {
-    release();
-    leaving = subscription;
-    const own = {};
-    current = own;
+    subscription?.unsubscribe();
     subscription = socket.subscribe(feed.feed, {
       since: () => seq,
       onSubscribe: () => {
-        if (current !== own) return;
         clearTimeout(retry); retry = undefined;
         generation += 1; abort.abort(); abort = new AbortController();
         if (completed) waiting();
@@ -116,8 +102,6 @@ export function followPersonalSource<T>(socket: RealtimeSocket, feed: DurableFee
       },
       onFrame: (frame) => {
         if (closed) return;
-        if (current !== own) { news(frame); return; }
-        if (frame.op === 'subscribed' || frame.op === 'closed' || frame.op === 'error') release();
         if (frame.op === 'subscribed') {
           if (frame.mode === 'reload') { seq = null; void repair(true); return; }
           seq = frame.seq ?? seq;
@@ -136,11 +120,7 @@ export function followPersonalSource<T>(socket: RealtimeSocket, feed: DurableFee
           else feed.failed?.(error);
         } else feed.other?.(frame);
       },
-      afterRelease: news,
     });
-  }
-  function news(frame: FeedFrame) {
-    if (!closed && frame.op === 'event') feed.other?.(frame);
   }
   join();
   return {
@@ -148,6 +128,6 @@ export function followPersonalSource<T>(socket: RealtimeSocket, feed: DurableFee
     lastSeq: () => seq,
     refresh: () => { void repair(); },
     reload: () => { seq = null; void repair(true); },
-    stop: () => { closed = true; generation += 1; clearTimeout(retry); abort.abort(); release(); subscription?.unsubscribe(); refuse(new Error('The personal live source was replaced')); },
+    stop: () => { closed = true; generation += 1; clearTimeout(retry); abort.abort(); subscription?.unsubscribe(); refuse(new Error('The personal live source was replaced')); },
   };
 }

@@ -1707,19 +1707,13 @@ async fn the_next_turn_starts_while_a_warm_end_manifests_publication_and_compari
     }
     #[async_trait::async_trait]
     impl BlobStore for PausedManifest {
-        fn lifetimes(&self) -> &orch_blob_contract::lifetime::Lifetimes {
-            self.store.lifetimes()
-        }
-
-        async fn put_held(
+        async fn put(
             &self,
             hash: &Hash,
             size: Option<i64>,
             stream: ByteStream,
-            publication: &orch_blob_contract::lifetime::Publication,
         ) -> Result<Stored, BlobError> {
-            publication.check(self.lifetimes(), hash)?;
-            self.store.put_held(hash, size, stream, publication).await
+            self.store.put(hash, size, stream).await
         }
         async fn get(&self, hash: &Hash, range: Option<ByteRange>) -> Result<BlobRead, BlobError> {
             if *hash == self.hash {
@@ -1735,13 +1729,8 @@ async fn the_next_turn_starts_while_a_warm_end_manifests_publication_and_compari
         async fn size(&self, hash: &Hash) -> Result<Option<i64>, BlobError> {
             self.store.size(hash).await
         }
-        async fn delete_held(
-            &self,
-            hash: &Hash,
-            retirement: &orch_blob_contract::lifetime::Retirement,
-        ) -> Result<bool, BlobError> {
-            retirement.check(self.lifetimes(), hash)?;
-            self.store.delete_held(hash, retirement).await
+        async fn delete(&self, hash: &Hash) -> Result<bool, BlobError> {
+            self.store.delete(hash).await
         }
     }
     struct Resume(Arc<PausedManifest>);
