@@ -58,10 +58,12 @@ export function answerChanges(act: Act, p: PathParam, dependencies: readonly Cha
   const outside = dependencies.filter((change) => 'outsideViews' in change);
   const missing = dependencies.filter((change) => 'missing' in change);
   const poolReads=dependencies.filter((change)=>'poolReads' in change);
+  // A place deleted or brought back is told to the trees and the thread views that hold it at once, whatever the answer.
+  const placeActs = dependencies.filter((change) => 'feed' in change && (change.feed === 'deleted' || change.feed === 'restored'));
   // These derived choices have no feed or row receipt; every mounted reader needs its own current answer.
   const bindings = dependencies.filter((change): change is Stale => 'key' in change && (change.key[0] === 'start-options' || change.key[0] === 'thread-binding-options'));
   const native = dependencies.filter((change) => !('key' in change && (change.key[0] === 'start-options' || change.key[0] === 'thread-binding-options'))
-    && !('relatedViews' in change) && !('outsideViews' in change) && !('missing' in change) && !('poolReads' in change));
+    && !('relatedViews' in change) && !('outsideViews' in change) && !('missing' in change) && !('poolReads' in change) && !placeActs.includes(change));
   const answered = nativeAnswerChanges(act, p, native);
   // An entry that says its membership repair is always needed (an org moved answers with the org, not with who is in the tree it
   // went to) keeps it with whatever the answer made of the row, as the related views and the exact views are kept.
@@ -71,7 +73,7 @@ export function answerChanges(act: Act, p: PathParam, dependencies: readonly Cha
   const destinationPages = answered.some((change) => 'collection' in change && change.collection.key[0] === 'destinations'
     || 'missing' in change && change.containingRow !== undefined && change.missing.some((part) => part.key[0] === 'destinations'));
   const pages = destinationPages ? { early: [], late: [] } : searchedPageChanges(act, p);
-  return [...poolReads, ...pages.early, ...answered, ...kept, ...related, ...outside, ...missing, ...(bindings.length === 0 ? [] : [{ missing: bindings, allObserved: true as const, cancelPending: true as const }]), ...pages.late];
+  return [...placeActs, ...poolReads, ...pages.early, ...answered, ...kept, ...related, ...outside, ...missing, ...(bindings.length === 0 ? [] : [{ missing: bindings, allObserved: true as const, cancelPending: true as const }]), ...pages.late];
 }
 
 function nativeAnswerChanges(act: Act, p: PathParam, dependencies: readonly Change[]): Change[] {
@@ -340,7 +342,11 @@ function nativeAnswerChanges(act: Act, p: PathParam, dependencies: readonly Chan
     const pendingParameters: Change[] = parameters.length === 0 ? [] : [{ missing: parameters, cancelPending: true }];
     const rates: Change[] = (parts[0] === 'nodes' || parts[0] === 'admin') && ['usage.rates', 'usage.catalogue', 'usage.catalogue_scale'].includes(answer.key)
       ? [{ rateViews: { nodeId: parts[0] === 'nodes' ? p('id') : null } }] : [];
-    return [{ collection: { key, identity: 'key', id: answer.key, data: answer } }, ...reach,
+    // A model written with its reviewed companions (the effort, the own parameters) moves their revisions too, which the answer does not carry:
+    // the settings are read again after it is applied, so that the next change is made on the revisions the server now holds.
+    const companions: Change[] = parts[0] === 'nodes' && answer.key === 'agent.model' && record(act.input) && record(act.input.model_choice)
+      ? [{ missing: [{ key: ['settings', p('id')], exact: true }], cancelPending: true }] : [];
+    return [{ collection: { key, identity: 'key', id: answer.key, data: answer } }, ...companions, ...reach,
       ...rates,
       ...pendingParameters,
       ...(parts[0] === 'admin' && META_SETTINGS.has(answer.key) ? [meta()] : [])];
