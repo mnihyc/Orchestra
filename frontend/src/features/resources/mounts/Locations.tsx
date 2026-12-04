@@ -88,8 +88,10 @@ function Kept({ mount }: { mount: Mount }) {
   const { locale } = useFormatContext();
   const [purging, setPurging] = useState<MountKeptData | null>(null);
   const list = useMountChildren(mount, 'kept');
-  if (mount.kept.length === 0 && purging === null && list.search.text === '') return null;
-  return <><div className="flex flex-col gap-2" data-mount-kept>
+  // The section goes when nothing is kept and nothing is being searched or read; the cleanup result stays until its dialog is closed.
+  const present = mount.kept.length > 0 || list.search.text !== '' || list.paged && list.pages.isFetching;
+  if (!present && purging === null) return null;
+  return <>{present && <div className="flex flex-col gap-2" data-mount-kept>
     <h4 className="text-sm font-medium text-text">{t('resourceDetails.mount.kept')}</h4>
     <CollectionSearch name={t('resourceDetails.mount.kept')} {...list.search} />
     {list.paged && list.pages.isPending ? <SkeletonRows read={list.pages} rows={3} /> : list.paged && list.pages.isError && !list.pages.isFetchNextPageError ? <ErrorState compact error={list.pages.error} onRetry={() => void list.pages.refetch()} /> : <ScrollRegion kind="table" label={t('resourceDetails.mount.kept')} className="max-h-96 overflow-y-auto"><ul className="flex flex-col divide-y divide-border">{list.rows.map((data) => <li key={data.id} className="flex flex-wrap items-center gap-2 py-2">
@@ -101,7 +103,7 @@ function Kept({ mount }: { mount: Mount }) {
       {data.can_purge && <Button size="sm" variant="danger-ghost" onClick={() => setPurging(data)}>{t('resourceDetails.mount.purge')}</Button>}
     </li>)}</ul></ScrollRegion>}
     <ChildMore list={list} />
-  </div>
+  </div>}
     {purging !== null && <Cleanup request={{scope:'me',resource:{kind:'mount',id:mount.id},items:[`mount:${purging.id}`]}} onClose={() => setPurging(null)} />}
   </>;
 }

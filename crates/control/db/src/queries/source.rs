@@ -810,12 +810,18 @@ pub async fn set_end_changes(
     changed: Option<i32>,
     paths: Option<&Json>,
     complete: Option<bool>,
+    lines: Option<(i64, i64)>,
+    seq: i64,
 ) -> Result<(), DbError> {
-    sqlx::query("UPDATE turns SET files_changed = $2, files_changed_paths = $3, files_changed_complete = $4 WHERE id = $1")
+    // The turn row is written at a sequence of the thread, so that a page that is open is sent it with the turn's end.
+    sqlx::query("UPDATE turns SET files_changed = $2, files_changed_paths = $3, files_changed_complete = $4, files_added = $5, files_removed = $6, seq_updated = $7 WHERE id = $1")
         .bind(turn)
         .bind(changed)
         .bind(paths)
         .bind(complete)
+        .bind(lines.map(|(added, _)| added))
+        .bind(lines.map(|(_, removed)| removed))
+        .bind(seq)
         .execute(conn)
         .await?;
     Ok(())

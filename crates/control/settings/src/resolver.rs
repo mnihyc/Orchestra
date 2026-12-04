@@ -94,9 +94,67 @@ struct PlaceFacts {
     environment: Option<queries::EnvironmentRow>,
 }
 
+tokio::task_local! {
+    static CHAINS: std::cell::RefCell<std::collections::HashMap<Id, Vec<Link>>>;
+}
+
+/// Runs `work` with the chain from the root org down to each node read once: for a request that makes no change to
+/// where nodes lie or whether they are deleted (a setting written on a thread, a thread made in a topic, an input sent).
+/// The memo lives as long as that request's future and is seen by nothing else.
+pub async fn chains_remembered<F: std::future::Future>(work: F) -> F::Output {
+    CHAINS
+        .scope(
+            std::cell::RefCell::new(std::collections::HashMap::new()),
+            work,
+        )
+        .await
+}
+
+/// Forgets every chain this request has remembered: called where an attempt of the request's transaction begins, so that a
+/// second attempt reads the chains again and never resolves along what the first attempt saw.
+pub fn forget_chains() {
+    let _ = CHAINS.try_with(|chains| chains.borrow_mut().clear());
+}
+
+#[cfg(test)]
+mod chain_memo_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_chain_learned_in_one_attempt_is_not_known_in_the_next() {
+        let node = orch_types::new_id();
+        chains_remembered(async {
+            CHAINS.with(|chains| {
+                chains.borrow_mut().insert(
+                    node,
+                    vec![Link {
+                        id: node,
+                        scope: Scope::Thread,
+                    }],
+                )
+            });
+            assert!(CHAINS.with(|chains| chains.borrow().contains_key(&node)));
+            forget_chains();
+            assert!(CHAINS.with(|chains| chains.borrow().is_empty()));
+        })
+        .await;
+        // Outside a request's scope nothing is remembered and forgetting is harmless.
+        forget_chains();
+    }
+}
+
 pub(crate) async fn chain_to(conn: &mut Conn, node: Id) -> Result<Vec<Link>, Error> {
+    if let Some(known) = CHAINS
+        .try_with(|chains| chains.borrow().get(&node).cloned())
+        .ok()
+        .flatten()
+    {
+        return Ok(known);
+    }
     let nodes = hierarchy::with_ancestors(conn, &[node]).await?;
-    chain_of(&nodes, node)
+    let chain = chain_of(&nodes, node)?;
+    let _ = CHAINS.try_with(|chains| chains.borrow_mut().insert(node, chain.clone()));
+    Ok(chain)
 }
 
 async fn load_place(conn: &mut Conn, place: Place) -> Result<PlaceFacts, Error> {
