@@ -1,0 +1,4 @@
+test -p orch-api-core --test environments
+test -p orch-api-core --test agent_schedules
+test -p orch-api-core --test provider_harness
+test -p orch-api-core --test agent_reach

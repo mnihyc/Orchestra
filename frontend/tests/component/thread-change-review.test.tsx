@@ -25,7 +25,7 @@ vi.mock('@/features/files/FileTabs', async (original) => ({ ...await original<ob
 vi.mock('@/ui/clipboard', async (original) => ({ ...await original<object>(), copyText: wire.copy }));
 vi.mock('@/api/workspace', async (original) => {
   const actual = await original<typeof Workspace>();
-  return { ...actual, changesQuery: (door: Workspace.Door, all: boolean, turnId?: string) => ({ ...actual.changesQuery(door, all, turnId), queryFn: () => { wire.read(door, all, turnId); return Promise.resolve(wire.rows); } }),
+  return { ...actual, changesAccountQuery: (door: Workspace.Door, all: boolean, turnId?: string) => ({ ...actual.changesAccountQuery(door, all, turnId), queryFn: () => { wire.read(door, all, turnId); return Promise.resolve({ changes: wire.rows, observed: [] as string[] }); } }),
     gitStatusQuery: (door: Workspace.Door) => ({ ...actual.gitStatusQuery(door), queryFn: () => { wire.gitRead(door); if (wire.git === null) throw new Error('The native repository report is required'); return Promise.resolve(wire.git); } }),
     statFile: wire.stat, fetchFile: () => Promise.resolve({ state: 'ready', hash: 'observed-version', size: new TextEncoder().encode(wire.text).length }),
     readFileBytes: () => Promise.resolve({ bytes: new TextEncoder().encode(wire.text), total: new TextEncoder().encode(wire.text).length }), writeFile: wire.write };
