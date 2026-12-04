@@ -33,6 +33,7 @@ import {
   Sparkles,
   Square,
   Target,
+  Trash2,
   UserRound,
   Wrench,
 } from 'lucide-react';
@@ -53,6 +54,7 @@ import { TimeOfDay } from '@/ui/TimeOfDay';
 import { MarkerTime } from './MarkerTime';
 import { Button } from '@/ui/Button';
 import { RelativeTime } from '@/ui/RelativeTime';
+import { Popover } from '@/ui/Popover';
 import { openGiven } from '@/features/inspector/givenFocus';
 import { useTimelineContext } from '../context';
 import { SessionNativeHistory } from '../NativeHistoryFacts';
@@ -116,6 +118,7 @@ const ICONS: Record<MarkerPayload['marker'], LucideIcon> = {
   session_reopened: RefreshCw,
   limit_bypassed: Flag,
   archived: Archive,
+  deleted: Trash2,
   unarchived: ArchiveRestore,
   restored: ArchiveRestore,
   shared: Share2,
@@ -360,6 +363,8 @@ export function markerSentence(payload: MarkerPayload, t: TFunction, context: { 
       return t('timeline.marker.limitBypassed', { by: who(payload.data.by, t), limits: payload.data.limits.map((limit) => limit.label).join(', ') });
     case 'archived':
       return t('timeline.marker.archived', { by: who(payload.data.by, t), node: payload.data.node.name ?? t('timeline.marker.aPlace') });
+    case 'deleted':
+      return t('timeline.marker.deleted', { by: who(payload.data.by, t), node: payload.data.node.name ?? t('timeline.marker.aPlace') });
     case 'unarchived':
       return t('timeline.marker.unarchived', { by: who(payload.data.by, t), node: payload.data.node.name ?? t('timeline.marker.aPlace') });
     case 'restored':
@@ -454,7 +459,17 @@ function RateLimitMarker({item,threadId}:{item:MarkerItem;threadId:string}) {
   </div>;
 }
 
-export function MarkerLine({ item, count = 1 }: { item: MarkerItem; count?: number }) {
+/** The lines folded into this one: "and 2 more" opens them, each as its own sentence. */
+function MoreMarkers({ others }: { others: readonly MarkerItem[] }) {
+  const { t } = useTranslation();
+  const context = useFormatContext();
+  return <Popover label={t('timeline.marker.more', { count: others.length })}
+    trigger={<button type="button" className="ml-1 rounded-sm underline-offset-2 hover:underline focus-visible:underline">· {t('timeline.marker.more', { count: others.length })}</button>}>
+    <ul className="flex max-w-80 min-w-0 flex-col gap-1 p-1 text-sm text-text">{others.map((other) => <li key={other.id} className="wrap-anywhere">{markerSentence(other.payload, t, context)}</li>)}</ul>
+  </Popover>;
+}
+
+export function MarkerLine({ item, others = [] }: { item: MarkerItem; others?: readonly MarkerItem[] }) {
   const { t } = useTranslation();
   const context = useFormatContext();
   const timeline = useTimelineContext();
@@ -527,7 +542,7 @@ export function MarkerLine({ item, count = 1 }: { item: MarkerItem; count?: numb
               values={{ kind: recoveryCause(item.payload.data.kind, t), attempt: formatNumber(item.payload.data.attempt, context.locale), rule: item.payload.data.rule, reason: t(`calls.details.${item.payload.data.detail ?? ''}`, { defaultValue: t('calls.needsAttention', { kind: t('calls.kinds.any') }) }) }}
               components={{ model: <CallModel providerId={item.payload.data.provider_id} model={item.payload.data.model} />, rule: <RecoveryRuleLink rule={item.payload.data.rule} /> }} />
             : markerSentence(item.payload, t, context)}
-          {count > 1 && <span className="ml-1">· {t('timeline.marker.more', { count: count - 1 })}</span>}
+          {others.length > 0 && <MoreMarkers others={others} />}
         </span>
         <MarkerTime at={item.created_at} />
         {item.payload.marker === 'segment_started' && <SessionNativeHistory threadId={timeline.threadId} segmentId={item.payload.data.segment_id} />}

@@ -524,7 +524,7 @@ impl effects::Apply for Create {
             if let Some(source) = value.copy_from {
                 rows::copy_members(conn, source, value.row.id).await?;
             }
-            record(ctx, conn, &value.row, "pool.created").await?;
+            record(ctx, conn, &value.row, orch_db::audit::name!("pool.created")).await?;
             orch_db::idempotency::creation::observe_with(
                 conn,
                 Some(principal.user()),
@@ -776,7 +776,13 @@ impl effects::Apply for Update {
                 return Err(stale());
             }
             orch_db::queries::access::bump_epoch_in_root(conn, value.change.row.org_id).await?;
-            record(ctx, conn, &value.change.row, "pool.updated").await?;
+            record(
+                ctx,
+                conn,
+                &value.change.row,
+                orch_db::audit::name!("pool.updated"),
+            )
+            .await?;
             let stopped = if value.switching_off {
                 let (job, finished) = ctx
                     .app
@@ -919,7 +925,13 @@ impl effects::Apply for PutMember {
             )
             .await?;
             orch_db::queries::access::bump_epoch_in_root(conn, value.change.row.org_id).await?;
-            record(ctx, conn, &value.change.row, "pool.member_updated").await?;
+            record(
+                ctx,
+                conn,
+                &value.change.row,
+                orch_db::audit::name!("pool.member_updated"),
+            )
+            .await?;
             Ok(effects::Outcome::Applied(receipt(
                 value.change.row.id,
                 value.change.expected + 1,
@@ -1332,7 +1344,13 @@ impl effects::Apply for RemoveMember {
             }
             rows::remove_member(conn, value.change.row.id, value.member).await?;
             orch_db::queries::access::bump_epoch_in_root(conn, value.change.row.org_id).await?;
-            record(ctx, conn, &value.change.row, "pool.member_updated").await?;
+            record(
+                ctx,
+                conn,
+                &value.change.row,
+                orch_db::audit::name!("pool.member_updated"),
+            )
+            .await?;
             Ok(effects::Outcome::Applied(receipt(
                 value.change.row.id,
                 value.change.expected + 1,
@@ -1606,7 +1624,7 @@ impl effects::Apply for Delete {
                 return Err(stale());
             }
             orch_db::queries::access::bump_epoch_in_root(conn, value.row.org_id).await?;
-            record(ctx, conn, &value.row, "pool.deleted").await?;
+            record(ctx, conn, &value.row, orch_db::audit::name!("pool.deleted")).await?;
             Ok(effects::Outcome::Applied(receipt(
                 value.row.id,
                 value.expected + 1,
@@ -1682,7 +1700,7 @@ impl effects::Apply for Recover {
             orch_engine::resource_choice::health::clear_pool(conn, value.row.id, ctx.now)
                 .await
                 .map_err(ApiError::internal)?;
-            record(ctx, conn, &value.row, "pool.updated").await?;
+            record(ctx, conn, &value.row, orch_db::audit::name!("pool.updated")).await?;
             Ok(effects::Outcome::Applied(receipt(
                 value.row.id,
                 value.expected + 1,
