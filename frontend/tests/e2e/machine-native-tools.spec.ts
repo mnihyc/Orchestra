@@ -11,7 +11,7 @@ import { ACME, bodySent, readsOneByOne, replySent, scenario, signIn, arrived } f
 
 import { environmentReferenceAllowance } from './environment-reference-audit';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const KEY = 'exec.version_overrides';
 const codex = { kind: 'codex', path: '/usr/local/bin/codex', version: '0.164.0', daemon: true };
 const claude = { kind: 'claude-code', path: '/usr/local/bin/claude', version: '2.1.296', daemon: false };
