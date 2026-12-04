@@ -1718,7 +1718,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Signs a person in with one proof, or two where they have a second step. Where the system asks a human check of this act, its token travels in the `X-Human-Check` header, on every call, the second step's included. */
+        /** Signs a person in with one proof, or two where they have a second step. Where the system asks a human check of this act, its token travels in the `X-Human-Check` header, on every call, the second step's included. When the sign-in succeeds and the query names reads, the answer goes on as the page opening's lines of JSON: the session first, then each read as it is ready. */
         post: operations["AuthLogin"];
         delete?: never;
         options?: never;
@@ -14927,9 +14927,9 @@ export interface components {
          * @description Why a declared native approval choice is currently withheld.
          * @enum {string}
          */
-        ApprovalChoiceReason: "reviewer_unavailable" | "reviewer_access_required" | "not_allowed_here" | "required_isolation_unavailable" | "not_supported_by_build" | "auto_not_proven" | "auto_check_needs_host" | "auto_check_failed" | "auto_check_unavailable";
+        ApprovalChoiceReason: "reviewer_unavailable" | "reviewer_access_required" | "not_allowed_here" | "not_supported_by_build" | "auto_not_proven" | "auto_check_needs_host" | "auto_check_failed" | "auto_check_unavailable";
         /** @enum {string} */
-        ApprovalChoiceRequirement: "native_reviewer" | "reviewer_use" | "policy_allowance" | "isolated_environment" | "agent_build" | "auto_check";
+        ApprovalChoiceRequirement: "native_reviewer" | "reviewer_use" | "policy_allowance" | "agent_build" | "auto_check";
         /**
          * @description A decision. Its shape is told by the kind of the approval it decides, and
          *     what the members say; a body that does not fit that approval is refused.
@@ -15113,6 +15113,18 @@ export interface components {
             protocol: string;
             /** @constant */
             type: "host";
+        } | {
+            /** @description Where it runs. */
+            cwd: string;
+            /** @description The words each part begins with, sorted and without duplicates. */
+            prefixes: string[][];
+            /** @constant */
+            type: "command_parts";
+        } | {
+            /** @description The folder. */
+            root: string;
+            /** @constant */
+            type: "file_changes";
         };
         /** @description How a harness is asked to treat actions it does not already trust. */
         ApprovalMode: "ask" | "on_request" | "auto" | "bypass";
@@ -19775,6 +19787,14 @@ export interface components {
              */
             program?: components["schemas"]["CreateThreadProgram"] | null;
             /**
+             * @description The thread's own settings chosen with it, by key (for example `sandbox.mode`): written in the same
+             *     transaction as the thread, after the check that writing each afterwards would ask of the creator.
+             *     `model`, `effort`, `params` and `cwd` have members of their own.
+             */
+            settings?: {
+                [key: string]: unknown;
+            } | null;
+            /**
              * @description File edits saved before a new workspace exists. Creation applies them conditionally
              *     after source preparation and before the agent's first input, then consumes this plan.
              */
@@ -22273,6 +22293,8 @@ export interface components {
              */
             updated_at: string;
         };
+        /** @description How far a unit may reach outward. */
+        DriverEgressMode: "open" | "restricted";
         /** @description A driver that the system's hosts report. */
         DriverInfo: {
             /**
@@ -22400,8 +22422,6 @@ export interface components {
         EffortSupport: "turn" | "session" | "none";
         /** @description How far a unit may reach outward. */
         EgressMode: "open" | "restricted";
-        /** @description How far a unit may reach outward. */
-        EgressMode2: "open" | "restricted";
         /** @description What the person does with an MCP server's question. */
         ElicitationAction: "accept" | "decline" | "cancel";
         /** @description What a mailed code may be for a person. */
@@ -22923,6 +22943,11 @@ export interface components {
         };
         /** @description Which changes to list. */
         EnvironmentChangeListQuery: {
+            /**
+             * @description Read the scope as the turns' account: every edit of each path, oldest first, and with them the paths the
+             *     turns observed changed that no tool reported (written by a command).
+             */
+            account?: boolean | null;
             /** @description With a thread: the changes of every thread of the environment. */
             all?: boolean | null;
             /**
@@ -22946,6 +22971,8 @@ export interface components {
         EnvironmentChangeListReply: {
             /** @description The changes. */
             changes: components["schemas"]["EnvironmentChange"][];
+            /** @description With the account: the paths the turns of the scope observed changed that no change above names. */
+            observed?: string[];
         };
         /** @description Where a thread's tools run. */
         EnvironmentChoice: {
@@ -34018,8 +34045,8 @@ export interface components {
             to: string;
         };
         /**
-         * @description The thread itself, or a place above it, was archived, taken out of the
-         *     archive, or brought back.
+         * @description The thread itself, or a place above it, was archived, moved to the trash,
+         *     taken out of the archive, or brought back.
          */
         MarkerNodeAct: {
             /** @description Who did it. */
@@ -34177,6 +34204,10 @@ export interface components {
             data: components["schemas"]["MarkerNodeAct"];
             /** @constant */
             marker: "archived";
+        } | {
+            data: components["schemas"]["MarkerNodeAct"];
+            /** @constant */
+            marker: "deleted";
         } | {
             data: components["schemas"]["MarkerNodeAct"];
             /** @constant */
@@ -37300,7 +37331,7 @@ export interface components {
             /** @description The last request refused. */
             last_denied: components["schemas"]["NetworkStateLastDenied"] | null;
             /** @description The mode it has. */
-            mode: components["schemas"]["EgressMode2"];
+            mode: components["schemas"]["EgressMode"];
             /** @description The network it stands on. */
             network_mode: components["schemas"]["UnitNetworkMode"];
             /**
@@ -37314,7 +37345,7 @@ export interface components {
             /** @description Why not, in a sentence fit to show. */
             reason: string | null;
             /** @description The mode asked of it, which a failed restriction keeps beside the mode it has. */
-            required_mode: components["schemas"]["EgressMode2"];
+            required_mode: components["schemas"]["EgressMode"];
             /** @description The revision of the other names in force. */
             revision: string;
             /** @description The scopes whose lists made them. */
@@ -37719,6 +37750,13 @@ export interface components {
         /** @description The environment used to judge a binding before a thread exists. */
         NodeBindingOptionsGetQuery: {
             /**
+             * @description How much is answered: `full` (when omitted) carries everything. `choice` carries what a picker draws and leaves out each
+             *     model's declarations (native tools, request options, what the endpoint offers, option schemas), the arrangements of every
+             *     agent but the one the defaults name, and the previews of the page a thread made here would start with
+             *     (`environment_readers`, `agent_access`). `access` is `choice` with those two previews.
+             */
+            detail?: string | null;
+            /**
              * Format: uuid
              * @description An existing environment the caller manages. When omitted, use the topic's shared default
              *     if the caller manages it, otherwise the resolved template's declaration for a new one.
@@ -37740,6 +37778,11 @@ export interface components {
              * @description The chosen host must be usable for this template; omission inherits the place's host unless host_auto is true.
              */
             host_id?: string | null;
+            /**
+             * Format: uuid
+             * @description Answer only this provider (with `detail` as asked): what is read when one provider is chosen.
+             */
+            provider_id?: string | null;
             /**
              * Format: uuid
              * @description The template of the new environment being assessed; requires environment_new.
@@ -37955,6 +37998,12 @@ export interface components {
              * @description The deletion group; `null` for a side thread that was closed.
              */
             deletion_id: string | null;
+            /**
+             * Format: int64
+             * @description How many environments at home in what was deleted went to the trash with it: their running work stopped, and
+             *     they come back with it. Given to a person's own session only, where there were any; otherwise absent.
+             */
+            environments?: number | null;
         };
         /** @description Selects kept environments in a place. */
         NodeDeletedEnvironmentListQuery: {
@@ -48803,6 +48852,11 @@ export interface components {
              * @description The runtime's identifier.
              */
             id: string;
+            /**
+             * @description Whether the place of its environment is in the Trash: the environment's page opens again once the place is
+             *     restored, and the unit is stopped or removed here meanwhile.
+             */
+            in_trash?: boolean;
             /** @description Whether it is an environment or a provider's runtime. */
             kind: components["schemas"]["UnitKind"];
             /**
@@ -48924,7 +48978,7 @@ export interface components {
              *     nothing but its proxy.
              * @default []
              */
-            network_egress: components["schemas"]["EgressMode"][];
+            network_egress: components["schemas"]["DriverEgressMode"][];
             /**
              * @description Whether a same-image replacement keeps the unit's own files outside the volumes.
              * @default false
@@ -49032,6 +49086,12 @@ export interface components {
             executor: string | null;
             /** @description The same executor, named in each language. */
             executor_ref?: components["schemas"]["ExecutorRef"] | null;
+            /**
+             * @description The level a thread runs with instead, where the request is the built-in default (nobody set a level)
+             *     and cannot be enforced: the strictest level that can be, within what the machine's policy allows.
+             *     `ready` then holds; a level somebody set is never replaced.
+             */
+            fitted?: components["schemas"]["SandboxMode"] | null;
             /** @description The machine limit, explicit or its cautious default. */
             machine_limit: components["schemas"]["SandboxMode"];
             /** @description Whether any reported mode can satisfy this request and all ceilings. */
@@ -50809,6 +50869,11 @@ export interface components {
             id: string;
             /** @description The target as its reader sees it now; absent unless the target is open to them. */
             item: components["schemas"]["ShortcutItem"] | null;
+            /**
+             * @description For a deleted target: the name it had when it was deleted, given only to a reader who would find it by that name
+             *     in the trash where it lies; it opens nothing and grants nothing.
+             */
+            last_name?: string | null;
             /**
              * Format: uuid
              * @description The place it is kept in; `null` in the reader's own list.
@@ -54079,6 +54144,12 @@ export interface components {
             plan_first: boolean;
             /** @description Whether the effective sandbox choice comes from outside this thread. */
             sandbox_default: boolean;
+            /**
+             * @description Where nobody set a tool access and the built-in default cannot be enforced where this thread runs, the
+             *     comparison it was fitted by (`fitted` is the level in use, and `sandbox_mode` says the same): what the
+             *     tooltip of the control says. Absent otherwise.
+             */
+            sandbox_fitted?: components["schemas"]["SandboxReadiness"] | null;
             /** @description The effective native sandbox choice, or none when it is not reported. */
             sandbox_mode: string | null;
             /**
@@ -56116,7 +56187,7 @@ export interface components {
             /**
              * @description The secret, in the first answer only; `null` when the same creation is asked again with its key,
              *     since no secret is kept to be given twice. The canonical encoding is
-             *     opat_<lowercase hyphenated key UUID>_<43 base64url secret characters><6 Base62 CRC32 digits>.
+             *     `opat_<lowercase hyphenated key UUID>_<43 base64url secret characters><6 Base62 CRC32 digits>`.
              */
             token: string | null;
         };
@@ -57303,6 +57374,11 @@ export interface components {
             error: components["schemas"]["TurnError"] | null;
             /**
              * Format: int64
+             * @description The lines the turn's tools reported added, summed over every edit of every file.
+             */
+            files_added?: number | null;
+            /**
+             * Format: int64
              * @description How many paths changed during the turn, from complete recordings or the index journal.
              */
             files_changed?: number | null;
@@ -57310,6 +57386,11 @@ export interface components {
             files_changed_complete?: boolean | null;
             /** @description Directory-relative paths from the end observation, independent of tool patches. */
             files_changed_paths?: string[] | null;
+            /**
+             * Format: int64
+             * @description The lines the turn's tools reported removed.
+             */
+            files_removed?: number | null;
             /**
              * Format: uuid
              * @description The turn's identifier.
@@ -60232,6 +60313,7 @@ export type DocumentVersionGetReply = components['schemas']['DocumentVersionGetR
 export type DocumentVersionListQuery = components['schemas']['DocumentVersionListQuery'];
 export type DocumentVersionListReply = components['schemas']['DocumentVersionListReply'];
 export type Draft = components['schemas']['Draft'];
+export type DriverEgressMode = components['schemas']['DriverEgressMode'];
 export type DriverInfo = components['schemas']['DriverInfo'];
 export type DuplicateBody = components['schemas']['DuplicateBody'];
 export type DuplicateDestination = components['schemas']['DuplicateDestination'];
@@ -60245,7 +60327,6 @@ export type EffectiveConfigurationValuePage = components['schemas']['EffectiveCo
 export type EffectivePermission = components['schemas']['EffectivePermission'];
 export type EffortSupport = components['schemas']['EffortSupport'];
 export type EgressMode = components['schemas']['EgressMode'];
-export type EgressMode2 = components['schemas']['EgressMode2'];
 export type ElicitationAction = components['schemas']['ElicitationAction'];
 export type EmailCodeUse = components['schemas']['EmailCodeUse'];
 export type EnrollmentCommands = components['schemas']['EnrollmentCommands'];
@@ -66611,7 +66692,9 @@ export interface operations {
     };
     AuthLogin: {
         parameters: {
-            query?: never;
+            query: {
+                read: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -70534,6 +70617,7 @@ export interface operations {
     EnvironmentChangeList: {
         parameters: {
             query?: {
+                account?: boolean | null;
                 all?: boolean | null;
                 item_id?: string | null;
                 thread?: string | null;
@@ -79686,10 +79770,12 @@ export interface operations {
     NodeBindingOptionsGet: {
         parameters: {
             query: {
+                detail?: string | null;
                 environment_id?: string | null;
                 environment_new: boolean;
                 host_auto: boolean;
                 host_id?: string | null;
+                provider_id?: string | null;
                 template_id?: string | null;
                 thread_access?: string | null;
                 topic_access?: components["schemas"]["NewNodeAccess"] | null;
