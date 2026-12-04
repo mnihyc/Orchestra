@@ -1,0 +1,4 @@
+test -p orch-api-core --test provider_resets
+test -p orch-api-core --test real_connector
+test -p orch-api-core --test thread_read_tools
+test -p orch-engine --test kguard_rest

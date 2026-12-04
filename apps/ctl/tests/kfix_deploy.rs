@@ -9,6 +9,9 @@
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
+/// The line of `deploy/update.sh` after which only the call of `main` follows: a test sources what is before it.
+const UPDATE_MAIN_GUARD: &str = "[ \"${BASH_SOURCE[0]}\" != \"$0\" ]";
+
 #[test]
 fn doctor_names_each_exposed_password_or_secret_and_passes_after_the_owner_protects_them() {
     let directory = tempfile::tempdir().unwrap();
