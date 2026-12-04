@@ -258,6 +258,8 @@ pub async fn native_origin(
 
 /// Begins the existing action transaction and checks current request authority.
 pub async fn begin(ctx: &Ctx) -> ApiResult<(Tx, Guard)> {
+    // An attempt of the request's transaction begins: what an earlier attempt remembered is not carried into it.
+    crate::request_memo::forget();
     let mut tx = if ctx.snapshot_read() {
         ctx.app.db.begin_snapshot().await?
     } else {

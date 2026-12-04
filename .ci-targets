@@ -1,0 +1,1 @@
+test -p orch-engine --test fixture_lifecycle --test forks --test hooks --test input_operation_authority --test instructions_budget --test kfix_preflight --test ktestkit --test limits --test loss --test manage_shared --test matrix_confinement --test mcp_resolution
