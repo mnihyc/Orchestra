@@ -231,6 +231,45 @@ impl Engine {
         Ok(())
     }
 
+    /// The supervisor's look at a thread whose source is declared and not yet prepared (a clone, a copy, a
+    /// new folder): the preparation starts as soon as the thread exists and its environment stands ready, not
+    /// at its first message, which then waits only for a preparation that is still running. A thread whose
+    /// first message is already being prepared is left to that ([`Engine::drive_preparation`]); an
+    /// environment that is not ready yet is looked at again when it changes, as every thread is.
+    pub(crate) async fn drive_source(&self, thread_id: Id) -> Result<(), EngineError> {
+        let thread = {
+            let mut conn = self.inner.db.acquire().await?;
+            let Some(thread) = threads::thread(&mut conn, thread_id).await? else {
+                return Ok(());
+            };
+            let pending = thread
+                .source
+                .as_ref()
+                .map(|source| {
+                    serde_json::from_value::<SourceInfo>(
+                        source.get("info").unwrap_or(source).clone(),
+                    )
+                    .map(|info| info.state == SourceState::Pending)
+                })
+                .transpose()?
+                .unwrap_or(false);
+            if !pending || thread.state == thread_state::STARTING || thread.archived_at.is_some() {
+                return Ok(());
+            }
+            thread
+        };
+        let Some(environment) = thread.environment_id else {
+            return Ok(());
+        };
+        if !matches!(
+            self.environment_standing(environment).await?,
+            Standing::Ready
+        ) {
+            return Ok(());
+        }
+        self.prepare_pending_source(&thread).await
+    }
+
     /// The supervisor's look at a thread that prepares an input: its environment started where it must be
     /// and waited for, the files written, and the input settled, after which pre-flight runs again. A
     /// thread left `starting` without a turn and with nothing to prepare (its input was cancelled) is put

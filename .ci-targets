@@ -1,0 +1,1 @@
+test -p orch-api-core --test host_get_scopes --test host_list_scopes --test provider_resets --test real_connector

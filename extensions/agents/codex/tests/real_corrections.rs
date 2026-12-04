@@ -170,7 +170,9 @@ impl Scripted {
         let fake = Arc::new(FakeLauncher::new(move |method, params| {
             let state = handler_state.get().unwrap();
             match method {
-                "thread/start" => Ok(json!({ "thread": { "id": "thread", "path": null } })),
+                "thread/start" => Ok(
+                    json!({ "thread": { "id": "thread", "path": null }, "instructionSources": [] }),
+                ),
                 "turn/start" => {
                     let mut n = counter.lock().unwrap();
                     *n += 1;
@@ -238,18 +240,19 @@ impl Scripted {
             .await
             .unwrap();
         let thread = new_id();
-        adapter
-            .open_session(plain_spec(
-                "/workspace",
-                new_id(),
-                new_id(),
-                new_id(),
-                thread,
-                SessionMode::New,
-                None,
-            ))
-            .await
-            .unwrap();
+        // As the real app server answers, with the instruction sources it read: the adapter then knows what the
+        // session's instructions are and reopens the native session only when they change, not before each turn.
+        let mut spec = plain_spec(
+            "/workspace",
+            new_id(),
+            new_id(),
+            new_id(),
+            thread,
+            SessionMode::New,
+            None,
+        );
+        spec.settings.instruction_root_marker = true;
+        adapter.open_session(spec).await.unwrap();
         Self {
             adapter,
             events,
