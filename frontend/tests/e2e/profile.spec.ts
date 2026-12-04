@@ -4,7 +4,7 @@ import { OUTSIDER } from '../doubles/access.ts';
 import { asAdmin } from './admin-mode-support.ts';
 import { bodySent, ACME, expectAccessibleSettled, PEOPLE, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 async function configure(path: string, body: unknown) { const response = await fetch(`${DOUBLE}/__double/profile${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); expect(response.ok).toBeTruthy(); }
 test.beforeEach(async () => { await scenario(); });
 
@@ -58,10 +58,10 @@ test('private inspection has its band, and Only me explains the member managers 
   await page.goto('/settings/your-page');
   await page.getByRole('combobox', { name: 'Who can open my page' }).click();
   const privateChoice = page.getByRole('option', { name: 'Private', exact: true });
-  await expect(privateChoice).toHaveAccessibleDescription(/Admins who manage members of one of your orgs/);
+  await expect(privateChoice).toHaveAccessibleDescription(/Admins who manage members of one of your organizations/);
   const accepted = page.waitForResponse(async (response) => response.request().method() === 'PATCH' && new URL(response.url()).pathname.endsWith('/me/profile') && ((await bodySent(response.request())) as { audience?: string }).audience === 'private');
   await privateChoice.click();
-  await expect(page.getByText(/Admins who manage members of one of your orgs/)).toHaveCount(0);
+  await expect(page.getByText(/Admins who manage members of one of your organizations/)).toHaveCount(0);
   const activity = page.getByRole('checkbox', { name: 'Show activity to thread readers' });
   await expect(activity).not.toHaveAttribute('aria-describedby');
   const reply = await accepted;
