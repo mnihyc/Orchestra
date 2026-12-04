@@ -1,0 +1,1 @@
+test -p orch-engine --test folders --test goals --test ingest --test instruction_refresh --test karchive_delete --test kguard_engine --test kubernetes_schema_reports --test live_limits --test machine_moves --test manage_shared_sessions --test matrix_fact_states --test measurement_jobs

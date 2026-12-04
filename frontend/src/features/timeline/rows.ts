@@ -11,12 +11,15 @@
  * reading; the beginning of a thread is one line that opens into the lines it stands for.
  */
 import { approvalSnapshot } from '@/features/approvals/snapshot';
+import { stepApprovals } from './approvalSteps';
 import { isTurnAnswer } from '@/features/timeline/answers';
 import type { SendingInput } from '@/features/composer/Draft';
 import type { Item, RetainedInput, RetainedInputContinuation, ThreadInput, Turn } from '@/generated/api-types';
 import { type ThreadView, waitingInputs } from '@/realtime/stores/thread';
 import { hiddenFailureItem } from './failures';
 import { hiddenConversationItems, inlineMarker, rowKind } from './rowKinds';
+import { hasBackgroundWork } from '@/features/thread/backgroundWorking';
+import { buildRuns } from './runs';
 
 /** How a conversation is read: Normal folds the work of a turn into one line; Verbose draws every step; Diagnostics adds the program's own state. */
 export type WorkDetail = 'normal' | 'verbose' | 'diagnostics';
@@ -30,13 +33,13 @@ export type Row =
   /** An item drawn on its own: a message, a step, a plan, an approval, an error. `answer`: the last thing the agent said in a turn that is over; `named`: a person's message in a thread that more than one person wrote in. */
   | { kind: 'item'; key: string; id: string; answer?: true; named?: true }
   /** The work of a turn between two things that are said: its steps and the sentences between them, drawn as one line that opens into them. `last`: no more work of the turn follows; `live`: the turn is still at it; `only`: it is all the work of its turn. */
-  | { kind: 'work'; key: string; turnId: string; ids: readonly string[]; last: boolean; live: boolean; only: boolean }
+  | { kind: 'work'; key: string; turnId: string; ids: readonly string[]; last: boolean; live: boolean; only: boolean; turnIds?: readonly string[] }
   /** Lines of the thread's history, joined: the first is drawn with how many there were. */
   | { kind: 'markers'; key: string; ids: readonly string[] }
   /** An aside at the turn it was asked from; its closing marker settles the same row. */
   | { kind: 'side'; key: string; id: string; closedId?: string; sourceTurn?: number }
   /** The end of a turn that is over. `answered`: its answer carries the turn's acts; `lined`: a work line above says how it ended. */
-  | { kind: 'footer'; key: string; turnId: string; inputItemId?: string; answered?: true; lined?: true }
+  | { kind: 'footer'; key: string; turnId: string; inputItemId?: string; answered?: true; lined?: true; runTurnIds?: readonly string[] }
   /** Where what the reader had not seen begins. */
   | { kind: 'divider'; key: string }
   /** Where what an adopted session held before Orch took it in begins: the heading of those items. */
@@ -53,6 +56,8 @@ export interface RowOptions {
   meId: string | null;
   /** Explicit navigation reveals hidden rows; ordinary work keeps its group, which the reveal path opens. */
   revealed?: ReadonlySet<string>;
+  /** A waiting approval is answered in the card docked above the composer and has no row of its own. */
+  pinned?: boolean;
 }
 
 /** What the agent did that is not a thing it says: a tool call, thought, a plan, or an approval that has been decided. */
@@ -106,6 +111,8 @@ export function classifyAgentMessages(view: Pick<ThreadView, 'items' | 'order' |
         ended: true, lastAgent: last.item.seq_created, lastFinal: final.has(turnId) ? selected.seq_created : null, lastWork: lastStep.get(turnId) ?? null,
       }) ? selected.id : null;
       if (answer !== null) { answers.set(turnId, answer); visible.add(answer); }
+      // What a turn that was stopped or failed had written after its last step stays in view, where it was written.
+      else if (turn.state !== 'completed' && last.item.seq_created > (lastStep.get(turnId) ?? -1)) visible.add(last.item.id);
     } else if (last.item.seq_created > (lastStep.get(turnId) ?? -1)) visible.add(last.item.id);
   }
   return { answers, visible };
@@ -115,6 +122,11 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
   const { items, turns } = view;
   const grouped = options.detail === 'normal';
   const diagnostics = options.detail === 'diagnostics';
+  const withdrawnAtLoss = (item: Item): boolean => {
+    if (item.kind !== 'approval' || item.status !== 'cancelled' || item.turn_id === null) return false;
+    const turn = turns.get(item.turn_id);
+    return turn?.error?.code === 'turn_lost' && item.updated_at === turn.completed_at;
+  };
   const contentSources = new Set<string>();
   for (const item of items.values()) {
     if (item.kind !== 'approval' || item.parent_item_id === null) continue;
@@ -130,7 +142,16 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
     if (group === undefined) retained.set(input.after_item, [input]);
     else group.push(input);
   }
-  const order = view.order.filter((id) => !contentSources.has(id) || options.revealed?.has(id) === true || retained.has(id) || view.retainedCursors.has(id));
+  // A decision is told by the step it was made for, in its opened detail; the line that a person allowed an action for the
+  // thread is told there too. Neither stands in the conversation, between the lines of the work of a turn.
+  const carried = stepApprovals(view).stepOf;
+  const waitsAbove = (item: Item | undefined): boolean => item?.kind === 'approval' && options.pinned === true && item.status === 'pending';
+  const leavesNoRow = (item: Item | undefined): boolean => {
+    if (item === undefined) return false;
+    if (item.kind === 'approval') return carried.has(item.id) && !withdrawnAtLoss(item);
+    return item.kind === 'marker' && item.payload.marker === 'approval_rules_changed' && item.payload.data.action === 'allowed';
+  };
+  const order = view.order.filter((id) => !waitsAbove(items.get(id)) && (!contentSources.has(id) && !leavesNoRow(items.get(id)) || options.revealed?.has(id) === true || retained.has(id) || view.retainedCursors.has(id)));
   const rows: Row[] = [];
 
   const hiddenIds = hiddenConversationItems(view.order, items, options);
@@ -187,11 +208,6 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
   const { answers, visible: replies } = classifyAgentMessages({ ...view, order });
   const members = new Set<string>();
   const lastMember = new Map<string, string>();
-  const withdrawnAtLoss = (item: Item): boolean => {
-    if (item.kind !== 'approval' || item.status !== 'cancelled' || item.turn_id === null) return false;
-    const turn = turns.get(item.turn_id);
-    return turn?.error?.code === 'turn_lost' && item.updated_at === turn.completed_at;
-  };
   for (const id of order) {
     const item = items.get(id);
     if (item === undefined || (hiddenIds.has(id) && options.revealed?.has(id) !== true) || item.turn_id === null) continue;
@@ -258,12 +274,18 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
   const dividerAfter = view.openedReadSeq !== null && view.openedSeq !== null && view.openedReadSeq < view.openedSeq ? view.openedReadSeq : null;
   const dividerUntil = view.openedSeq ?? 0;
   let dividerPlaced = dividerAfter === null;
+  // The line never stands inside a turn: where the first thing the reader had not seen is part of one, it stands where that turn begins.
+  const unseen = (item: Item): boolean => dividerAfter !== null && item.seq_created > dividerAfter && item.seq_created <= dividerUntil && item.author?.id !== options.meId;
+  const drawnItem = (item: Item | undefined): item is Item => item !== undefined && !(hiddenIds.has(item.id) || contentSources.has(item.id)) || item !== undefined && options.revealed?.has(item.id) === true;
+  let dividerAt: string | null = null;
+  if (dividerAfter !== null) {
+    const first = order.map((id) => items.get(id)).find((item) => drawnItem(item) && unseen(item));
+    if (first !== undefined) dividerAt = first.turn_id === null ? first.id : order.map((id) => items.get(id)).find((item) => drawnItem(item) && item.turn_id === first.turn_id)?.id ?? first.id;
+  }
   const placeDivider = (item: Item) => {
-    if (dividerPlaced || dividerAfter === null) return;
-    if (item.seq_created > dividerAfter && item.seq_created <= dividerUntil && item.author?.id !== options.meId) {
-      push({ kind: 'divider', key: 'divider' });
-      dividerPlaced = true;
-    }
+    if (dividerPlaced || item.id !== dividerAt) return;
+    push({ kind: 'divider', key: 'divider' });
+    dividerPlaced = true;
   };
 
   // What a session held before it was adopted stands under one heading, where the first of it stands.
@@ -402,10 +424,118 @@ export function buildRows(view: ThreadView, options: RowOptions): Row[] {
   flushMarkers();
   closeRun();
 
+  if (grouped) mergeRuns(rows, view, positions);
+  else dropWokenEndings(rows, view);
+  withholdOpenEnding(rows, view);
+
+  // The line of a turn that was stopped or failed says how it ended, so it stands after what the turn had written, not before it.
+  for (let at = 0; at < rows.length; at += 1) {
+    const row = rows[at];
+    if (row?.kind !== 'work' || !row.last || row.turnIds !== undefined) continue;
+    const state = turns.get(row.turnId)?.state;
+    if (state !== 'interrupted' && state !== 'failed') continue;
+    let end = at + 1;
+    for (;;) {
+      const next = rows[end];
+      const said = next?.kind === 'item' ? items.get(next.id) : undefined;
+      if (said?.kind !== 'agent_message' || said.turn_id !== row.turnId) break;
+      end += 1;
+    }
+    if (end > at + 1) rows.splice(end - 1, 0, ...rows.splice(at, 1));
+  }
   // A turn whose work was cut into several groups (a message steered in between) has no one time of its own for any of them.
   const groups = new Map<string, number>();
   for (const row of rows) if (row.kind === 'work') groups.set(row.turnId, (groups.get(row.turnId) ?? 0) + 1);
   return rows.map((row) => row.kind === 'work' && groups.get(row.turnId) !== 1 ? { ...row, only: false } : row);
+}
+
+/**
+ * A run (`runs.ts`) reads as one turn does: the message, one work line, the answer, the end card. The work of its woken turns joins
+ * the work line of the turn somebody started, each wake a step of it; what the agent said at the end of every turn but the last is a
+ * sentence inside the line, at its place in time among the steps; only the last turn's answer stands below the line. A run of one
+ * turn is left as it is (while a turn has ended and none has begun after it, its text is the latest thing said and stays in view).
+ */
+function mergeRuns(rows: Row[], view: ThreadView, positions: ReadonlyMap<string, number>): void {
+  const { runs, of } = buildRuns(view);
+  const multi = runs.filter((run) => run.turnIds.length > 1);
+  if (multi.length === 0) return;
+  type Work = Extract<Row, { kind: 'work' }>;
+  const heads = new Map<string, Work>();
+  for (const row of rows) {
+    if (row.kind !== 'work') continue;
+    const run = of.get(row.turnId);
+    if (run !== undefined && run.turnIds.length > 1 && !heads.has(run.id)) heads.set(run.id, row);
+  }
+  const wakeOf = new Map<string, string>();
+  for (const run of multi) for (const [turn, marker] of run.wakes) if (marker !== null) wakeOf.set(marker, turn);
+  const merged = new Map<string, Work[]>();
+  const kept: Row[] = [];
+  for (const row of rows) {
+    if (row.kind === 'work') {
+      const head = heads.get(of.get(row.turnId)?.id ?? '');
+      if (head !== undefined && head !== row) { merged.set(head.key, [...(merged.get(head.key) ?? []), row]); continue; }
+    } else if (row.kind === 'item' && wakeOf.has(row.id)) {
+      const run = of.get(wakeOf.get(row.id) ?? '');
+      const head = run === undefined ? undefined : heads.get(run.id);
+      if (head !== undefined) { head.ids = [...head.ids, row.id]; continue; }
+    } else if (row.kind === 'item') {
+      // What the agent said at the end of a turn that another turn of its run followed is a sentence of the work line.
+      const said = view.items.get(row.id);
+      const turnOf = said?.kind === 'agent_message' ? said.turn_id : null;
+      const run = turnOf === null ? undefined : of.get(turnOf);
+      const head = run === undefined ? undefined : heads.get(run.id);
+      if (head !== undefined && run?.turnIds.at(-1) !== turnOf) { head.ids = [...head.ids, row.id]; continue; }
+    } else if (row.kind === 'footer') {
+      const run = of.get(row.turnId);
+      if (run !== undefined && run.turnIds.length > 1) {
+        if (run.turnIds.at(-1) !== row.turnId && view.turns.get(row.turnId)?.state === 'completed') continue;
+        if (run.turnIds.at(-1) === row.turnId) row.runTurnIds = run.turnIds;
+      }
+    }
+    kept.push(row);
+  }
+  for (const head of heads.values()) {
+    const run = of.get(head.turnId);
+    if (run === undefined) continue;
+    const more = merged.get(head.key) ?? [];
+    const ids = [...new Set([...head.ids, ...more.flatMap((row) => row.ids)])];
+    ids.sort((a, b) => (positions.get(a) ?? 0) - (positions.get(b) ?? 0));
+    const last = more.at(-1) ?? head;
+    head.ids = ids;
+    head.last = last.last;
+    head.live = last.live;
+    head.turnIds = run.turnIds;
+  }
+  rows.splice(0, rows.length, ...kept);
+}
+
+/** Where the work is not folded (Verbose, Diagnostics) every turn is drawn as it ran; only the end cards of one run become one. */
+function dropWokenEndings(rows: Row[], view: ThreadView): void {
+  const { of } = buildRuns(view);
+  const kept = rows.filter((row) => {
+    if (row.kind !== 'footer') return true;
+    const run = of.get(row.turnId);
+    if (run === undefined || run.turnIds.length < 2) return true;
+    if (run.turnIds.at(-1) === row.turnId) { row.runTurnIds = run.turnIds; return true; }
+    return view.turns.get(row.turnId)?.state !== 'completed';
+  });
+  rows.splice(0, rows.length, ...kept);
+}
+
+/** The end card of the latest run waits while its background work still runs and no turn does: the run is not over, and the status line says what runs. A turn that was stopped or failed keeps its ending. */
+function withholdOpenEnding(rows: Row[], view: ThreadView): void {
+  if (!hasBackgroundWork(view)) return;
+  const { runs } = buildRuns(view);
+  const last = runs.at(-1)?.turnIds.at(-1);
+  if (last === undefined || view.turns.get(last)?.state !== 'completed') return;
+  const kept = rows.filter((row) => !(row.kind === 'footer' && row.turnId === last));
+  rows.splice(0, rows.length, ...kept);
+}
+
+/** How many rows stand after the row `seen` (the last the reader had in view at the end): the rows that came below since. None where that row is gone. */
+export function rowsBelow(rows: readonly Pick<Row, 'key'>[], seen: string | null): number {
+  const at = seen === null ? -1 : rows.findIndex((row) => row.key === seen);
+  return at < 0 ? 0 : rows.length - 1 - at;
 }
 
 /** Every waiting input, including the first, delivering and held rows, belongs to the one queue. */
