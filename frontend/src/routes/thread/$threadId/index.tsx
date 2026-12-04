@@ -29,8 +29,6 @@ interface ThreadSearch {
 
 export const Route = createFileRoute('/thread/$threadId/')({
   staticData: { screen: 'thread' },
-  // Show the conversation as soon as its code arrives, even if the pending screen has just appeared.
-  pendingMinMs: 0,
   validateSearch: (search: Record<string, unknown>): ThreadSearch => ({ ...(typeof search.item === 'string' && search.item !== '' ? { item:search.item } : {}),...(typeof search.items === 'string' && search.items !== '' ? { items:search.items } : {}),...(turnOrdinal(search.turn) === undefined ? {} : { turn:turnOrdinal(search.turn) }),...(search.catchup === true || search.catchup === 'true' ? { catchup:true } : {}), ...(typeof search.continuation === 'string' && search.continuation !== '' ? { continuation: search.continuation } : {}), ...(typeof search.prompt === 'string' && search.prompt !== '' ? { prompt: search.prompt } : {}), ...(typeof search.agent === 'string' && search.agent !== '' ? { agent: search.agent } : {}) }),
   component: ThreadRoute,
 });

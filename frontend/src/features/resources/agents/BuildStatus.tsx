@@ -8,7 +8,7 @@ import { Tooltip } from '@/ui/Tooltip';
 import { RelativeTime } from '@/ui/RelativeTime';
 import { buildRefusal } from '@/lib/versions';
 import { formatNumber } from '@/lib/format';
-import { caseUnavailable, checkErrorWords, checkName, disabledFeatures, featureFallback, featureName, pendingCases, unsupportedReason } from './buildChecks';
+import { caseUnavailable, checkName, disabledFeatures, featureFallback, featureName, pendingCases, unsupportedReason } from './buildChecks';
 import { programNameIn } from '@/features/resources/programNames';
 import { ArticleGuideLink } from '@/features/help/ArticleGuideLink';
 
@@ -18,7 +18,10 @@ function outcomeReason(build: HarnessBuild, t: TFunction): string | null {
   if (check === null || check === undefined || build.status === 'checking' || build.status === 'checked') return null;
   const error = check.error?.trim();
   if (build.status === 'untested') {
-    return error === undefined || error === '' ? t('programVersions.noCheckResult') : checkErrorWords(error, t);
+    if (check.machine === null && error?.startsWith(`no host of ${build.os} ${build.arch} outside a personal home is online to check it on`)) {
+      return t('programVersions.checkNeedsHost', { os: t(`admin.harnesses.systems.${build.os}`), arch: build.arch });
+    }
+    return error === undefined || error === '' ? t('programVersions.noCheckResult') : error;
   }
   const failed = check.cases.find((result) => !result.passed);
   const reason = failed?.error ?? error ?? (check.missing.length > 0 ? t('admin.harnesses.missing', { names: check.missing.join(', ') }) : null);
@@ -64,7 +67,7 @@ export function BuildStatus({ build, name, catalogue, showOutcome = false }: { b
       })}
       {pending.length > 0 && <div>{t('programVersions.casesPending', { names: pending.join(', ') })}</div>}
       {off.includes('import_native') && <ArticleGuideLink article="carry-a-thread" heading="read-the-method" title={t('admin.harnesses.historySupport')} />}
-      {check.error !== null && <div className="text-text-muted whitespace-pre-line">{checkErrorWords(check.error, t)}</div>}
+      {check.error !== null && <div className="text-text-muted whitespace-pre-line">{check.error}</div>}
       {check.missing.length > 0 && <div className="text-text-muted">{t('admin.harnesses.missing', { names: check.missing.join(', ') })}</div>}
       <span className="text-text-muted"><RelativeTime at={check.at} />{check.machine === null ? null : ` · ${check.machine}`}</span>
     </div>

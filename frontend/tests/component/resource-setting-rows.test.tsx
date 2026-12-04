@@ -42,10 +42,10 @@ it.each(['en', 'zh-CN'] as const)('edits the served writable value once in its r
   await waitFor(() => expect(screen.getByRole('switch', { name: def.title })).toBeChecked());
 });
 
-it('shows the editable setting without a generic application time', async () => {
-  show(<SettingsTable settings={[row]} label="Runtime" target={target} place={place} />);
+it('keeps a declared apply constraint once in the same row', async () => {
+  show(<SettingsTable settings={[row]} label="Runtime" target={target} place={place} effectFor={() => 'Next start'} />);
   await screen.findByRole('switch', { name: def.title });
-  expect(screen.queryByText('Next start')).not.toBeInTheDocument();
+  expect(screen.getAllByText('Next start')).toHaveLength(1);
 });
 
 it('makes a missing definition recoverable without presenting a raw key as a name or pretending access was refused', async () => {

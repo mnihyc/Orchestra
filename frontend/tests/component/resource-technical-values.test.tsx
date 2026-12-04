@@ -11,7 +11,6 @@ import { PlanLists } from '@/features/change/Lists';
 import type { Runtime } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
-import { collectionQuery } from '@/api/collection';
 import { detailEnvironment, detailHost, detailTemplate, detailUnitProvider } from './resource-detail-fixtures';
 import { show } from './support';
 
@@ -23,7 +22,7 @@ vi.mock('@/ui/Toast', async (load) => {
     const dismiss = actual.toast(options); notices.dismiss.add(dismiss); return dismiss;
   } };
 });
-vi.mock('@/api/resources', async (load) => ({ ...await load<object>(), removeHostRuntime: vi.fn(), hostRuntimesPageQuery: (id:string, q:string) => collectionQuery(['technical-host-runtimes', id], q, async () => ({items:await reads.runtimes(),next_cursor:null})), hostRuntimesQuery: () => ({ queryKey: ['technical-host-runtimes'], queryFn: reads.runtimes, staleTime: Infinity }) }));
+vi.mock('@/api/resources', async (load) => ({ ...await load<object>(), removeHostRuntime: vi.fn(), hostRuntimesQuery: () => ({ queryKey: ['technical-host-runtimes'], queryFn: reads.runtimes, staleTime: Infinity }) }));
 vi.mock('@tanstack/react-router', async (load) => ({ ...await load<object>(), Link: ({ to, params, children }: { to: string; params: { id: string }; children: ReactNode }) => <a href={to.replace('$id', params.id)}>{children}</a> }));
 vi.mock('@/features/help/Hint', () => ({ Hint: () => null }));
 const appearance = useAppearance.getState(), wasDark = document.documentElement.classList.contains('dark'), previousTheme = document.documentElement.dataset.theme;

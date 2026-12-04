@@ -4,368 +4,26 @@ import type { SettingDef } from './api-types';
 
 export const SETTINGS_REGISTRY: readonly SettingDef[] = [
   {
-    "key": "pools.member_priority",
-    "title": "Member priority",
-    "description": "The default priority tier of a pool member; lower tiers are tried first.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 0,
-    "example": 0,
-    "text_key": "day100.builtin.pools.member_priority",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.member_weight",
-    "title": "Member weight",
-    "description": "The default positive decimal weight of a pool member; equal weights give equal shares.",
-    "group": "automation",
-    "schema": {
-      "type": "string",
-      "pattern": "^[0-9]+(\\.[0-9]+)?$"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": "1",
-    "example": "1",
-    "text_key": "day100.builtin.pools.member_weight",
-    "keywords": []
-  },
-  {
-    "key": "pools.max_depth",
-    "title": "Pool depth",
-    "description": "Admitted nested pool depth, counting the outer pool as one; zero disables pool choices without hiding their definitions.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 3,
-    "example": 3,
-    "text_key": "day100.builtin.pools.max_depth",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.read_batch_size",
-    "title": "Pool read batch",
-    "description": "Member and candidate rows read together; larger pools continue in further pages.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 100,
-    "example": 100,
-    "text_key": "day100.builtin.pools.read_batch_size",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.load_ceiling_percent",
-    "title": "Pool load ceiling",
-    "description": "Measured ratio ceiling for Least loaded; zero is off and this never changes native host capacity policy.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "percent"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 90,
-    "example": 90,
-    "text_key": "day100.builtin.pools.load_ceiling_percent",
-    "keywords": [],
-    "display": {
-      "unit": "percent",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.load_ceiling_count",
-    "title": "Pool count ceiling",
-    "description": "Observed thread or process count ceiling for Least loaded; zero is off, with no invented percentage denominator.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 0,
-    "example": 0,
-    "text_key": "day100.builtin.pools.load_ceiling_count",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.cooldown_minutes",
-    "title": "Pool cooldown",
-    "description": "Minutes of suppression after qualifying native evidence; zero adds no timed suppression and never overrides a vendor wait.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "minutes"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 60,
-    "example": 60,
-    "text_key": "day100.builtin.pools.cooldown_minutes",
-    "keywords": [],
-    "display": {
-      "unit": "minutes",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.failures_before_cooldown",
-    "title": "Failures before cooldown",
-    "description": "Qualifying failures within the failure window that begin suppression; local permission and policy refusals never count.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 1,
-    "example": 1,
-    "text_key": "day100.builtin.pools.failures_before_cooldown",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.failure_window_secs",
-    "title": "Pool failure window",
-    "description": "Seconds grouping qualifying native failures for this pool's threshold.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 300,
-    "example": 300,
-    "text_key": "day100.builtin.pools.failure_window_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.recovery_trials",
-    "title": "Pool recovery trials",
-    "description": "Concurrent fenced native trials allowed against one failure scope; a page visit never starts a trial.",
-    "group": "automation",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 1,
-    "example": 1,
-    "text_key": "day100.builtin.pools.recovery_trials",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.attempts",
-    "title": "Pool attempts",
-    "description": "Automatic additional member attempts under call recovery; unset tries each eligible leaf once, zero permits none, and the caller's stricter guard still applies.",
-    "group": "automation",
-    "schema": {
-      "anyOf": [
-        {
-          "type": "integer",
-          "minimum": 0
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": null,
-    "example": null,
-    "text_key": "day100.builtin.pools.attempts",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "pools.choice_detail_days",
-    "title": "Pool choice details",
-    "description": "Days retaining detailed choice/skip facts; zero keeps them forever, and essential native receipts and active health facts remain.",
-    "group": "retention",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "days"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "pool"
-    ],
-    "merge": "replace",
-    "default": 30,
-    "example": 30,
-    "text_key": "day100.builtin.pools.choice_detail_days",
-    "keywords": [],
-    "display": {
-      "unit": "days",
-      "zero": null
-    }
-  },
-  {
     "key": "ask.models",
     "title": "Ask models",
-    "description": "Allowed dialogue backends and offerings for Ask. Child scopes narrow the list in parent order. The first usable entry is the default. An unset or empty list blocks Ask.",
+    "description": "Allowed API model identities for Ask. Child scopes only narrow the list; parent order is retained. The first usable identity is the default. Unset everywhere or empty blocks Ask.",
     "group": "automation",
     "schema": {
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
-          "backend": {
-            "type": "object",
-            "properties": {
-              "route": {
-                "type": "string"
-              },
-              "offering": {
-                "type": "object",
-                "properties": {
-                  "provider": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "offering": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "provider",
-                  "offering"
-                ],
-                "additionalProperties": false
-              },
-              "config": {}
-            },
-            "required": [
-              "route",
-              "offering"
-            ],
-            "additionalProperties": true
+          "provider_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "model": {
+            "type": "string"
           }
         },
         "required": [
-          "backend"
+          "provider_id",
+          "model"
         ],
         "additionalProperties": false
       }
@@ -379,13 +37,8 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "default": null,
     "example": [
       {
-        "backend": {
-          "route": "provider.generate",
-          "offering": {
-            "provider": "019a0000-0000-7000-8000-000000000001",
-            "offering": "small"
-          }
-        }
+        "provider_id": "019a0000-0000-7000-8000-000000000001",
+        "model": "small"
       }
     ],
     "text_key": "day100.builtin.ask.models",
@@ -1068,7 +721,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "map_stricter",
+    "merge": "map",
     "default": {},
     "example": {
       "optional.tools": false
@@ -2411,74 +2064,11 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
   {
     "key": "env.host_id",
     "title": "Host",
-    "description": "A host or host pool for a newly made environment; unset chooses Most room. An existing environment keeps its admitted host.",
+    "description": "The host that a managed environment is made on; unset, the one with the most room.",
     "group": "environment",
     "schema": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "single"
-              ]
-            },
-            "resource": {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "host"
-                  ]
-                },
-                "id": {
-                  "type": "string",
-                  "format": "uuid"
-                }
-              },
-              "required": [
-                "kind",
-                "id"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "type",
-            "resource"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "pool"
-              ]
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "host"
-              ]
-            },
-            "id": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "required": [
-            "type",
-            "kind",
-            "id"
-          ],
-          "additionalProperties": false
-        }
-      ]
+      "type": "string",
+      "format": "uuid"
     },
     "class": "parameter",
     "scopes": [
@@ -2490,13 +2080,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     ],
     "merge": "replace",
     "default": null,
-    "example": {
-      "type": "single",
-      "resource": {
-        "kind": "host",
-        "id": "019a0000-0000-7000-8000-000000000002"
-      }
-    },
+    "example": "019a0000-0000-7000-8000-000000000002",
     "text_key": "day100.builtin.env.host_id",
     "keywords": []
   },
@@ -2533,8 +2117,8 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
         "type": "string",
         "enum": [
           "allow",
-          "require",
-          "forbid"
+          "forbid",
+          "require"
         ]
       }
     },
@@ -2545,7 +2129,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "map_stricter",
+    "merge": "map",
     "default": {},
     "example": {
       "*": "forbid",
@@ -3015,102 +2599,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "keywords": []
   },
   {
-    "key": "gateways.primary_change_timeout_secs",
-    "title": "Gateway change wait",
-    "description": "How long to wait for a saved primary choice and its durable native reply, including reconnecting to the selected entrance.",
-    "group": "confinement",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 30,
-    "example": 90,
-    "text_key": "day100.builtin.gateways.primary_change_timeout_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "server.update_prepare_timeout_secs",
-    "title": "Server update preparation",
-    "description": "Time for the bundled node to prepare its fixed host updater; the detached release transaction keeps its own readiness and recovery allowances.",
-    "group": "switching",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 60,
-    "example": 120,
-    "text_key": "day100.builtin.server.update_prepare_timeout_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "public_address.prepare_timeout_secs",
-    "title": "Address preparation wait",
-    "description": "Time for the managed frontend to load its certificate generation and every candidate browser origin to prove this installation; failure leaves the current addresses in force.",
-    "group": "confinement",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 60,
-    "example": 120,
-    "text_key": "day100.builtin.public_address.prepare_timeout_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "public_address.probe_interval_ms",
-    "title": "Address probe interval",
-    "description": "Pause between fresh browser-facing probes while the frontend adopts a certificate generation.",
-    "group": "confinement",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "milliseconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 250,
-    "example": 500,
-    "text_key": "day100.builtin.public_address.probe_interval_ms",
-    "keywords": [],
-    "display": {
-      "unit": "milliseconds",
-      "zero": null
-    }
-  },
-  {
     "key": "network.allowed_hosts",
     "title": "Allowed hosts",
     "description": "Exact other host names a restricted unit may reach; lists intersect and an empty list allows only Orch's own transport.",
@@ -3367,7 +2855,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "topic",
       "thread"
     ],
-    "merge": "all",
+    "merge": "replace",
     "default": false,
     "example": false,
     "text_key": "day100.builtin.orch_tools.owner_reads",
@@ -5015,30 +4503,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     }
   },
   {
-    "key": "source.clone_idle_secs",
-    "title": "Clone idle time",
-    "description": "Seconds without repository transfer progress before a clone stops and can be retried.",
-    "group": "workspace",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 30,
-    "example": 30,
-    "text_key": "day100.builtin.source.clone_idle_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
     "key": "source.repository_url",
     "title": "Repository",
     "description": "The repository prepared only when the thread's directory is missing; an existing directory keeps its own files.",
@@ -5339,7 +4803,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "any",
+    "merge": "replace",
     "default": true,
     "example": true,
     "text_key": "day100.builtin.terminal.record",
@@ -5952,63 +5416,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "keywords": []
   },
   {
-    "key": "delegation.background_headroom_percent",
-    "title": "Background plan reserve",
-    "description": "Wait before automatic subscription summaries when a current applicable window has this percentage or less remaining. Zero disables the reserve.",
-    "group": "provider_runtimes",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 100,
-      "x-unit": "percent"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "topic",
-      "provider"
-    ],
-    "merge": "replace",
-    "default": 0,
-    "example": 20,
-    "text_key": "day100.builtin.delegation.background_headroom_percent",
-    "keywords": [],
-    "display": {
-      "unit": "percent",
-      "zero": null
-    }
-  },
-  {
-    "key": "delegation.session_idle_secs",
-    "title": "Context idle time",
-    "description": "Close a delegated program's private conversation after this many idle seconds, keeping its helper history and the provider's separate runtime policy. Zero closes it as soon as its work finishes. Active or later independent work is left alone.",
-    "group": "provider_runtimes",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org",
-      "project",
-      "topic",
-      "provider"
-    ],
-    "merge": "replace",
-    "default": 300,
-    "example": 60,
-    "text_key": "day100.builtin.delegation.session_idle_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
     "key": "runtime.idle_stop_minutes",
     "title": "Idle stop",
     "description": "Keep a managed provider's runtime running with 0, the shipped default. A positive number stops it after that many idle minutes without a session or a lease. Scheduled reads leave it stopped until a turn, sign-in, Start, Refresh or renewal starts it again.",
@@ -6062,74 +5469,11 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
   {
     "key": "runtime.host_id",
     "title": "Host",
-    "description": "A host or host pool for a newly made provider runtime; unset chooses Most room. Existing volumes stay on their admitted host.",
+    "description": "The host that a managed provider's runtime is made on; unset, the one with the most room.",
     "group": "provider_runtimes",
     "schema": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "single"
-              ]
-            },
-            "resource": {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "host"
-                  ]
-                },
-                "id": {
-                  "type": "string",
-                  "format": "uuid"
-                }
-              },
-              "required": [
-                "kind",
-                "id"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "type",
-            "resource"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "pool"
-              ]
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "host"
-              ]
-            },
-            "id": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "required": [
-            "type",
-            "kind",
-            "id"
-          ],
-          "additionalProperties": false
-        }
-      ]
+      "type": "string",
+      "format": "uuid"
     },
     "class": "parameter",
     "scopes": [
@@ -6141,13 +5485,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     ],
     "merge": "replace",
     "default": null,
-    "example": {
-      "type": "single",
-      "resource": {
-        "kind": "host",
-        "id": "019a0000-0000-7000-8000-000000000002"
-      }
-    },
+    "example": "019a0000-0000-7000-8000-000000000002",
     "text_key": "day100.builtin.runtime.host_id",
     "keywords": []
   },
@@ -7106,8 +6444,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
           "template",
           "mcp_server",
           "mount",
-          "skill",
-          "pool"
+          "skill"
         ]
       },
       "uniqueItems": true
@@ -7124,8 +6461,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "template",
       "mcp_server",
       "mount",
-      "skill",
-      "pool"
+      "skill"
     ],
     "example": [
       "provider",
@@ -7303,7 +6639,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "min",
+    "merge": "replace",
     "default": 60,
     "example": 60,
     "text_key": "day100.builtin.broadcast.thread_messages_per_hour",
@@ -8650,7 +7986,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "project",
       "topic"
     ],
-    "merge": "map_stricter",
+    "merge": "map",
     "default": null,
     "example": {
       "kvm": {
@@ -8751,6 +8087,28 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "default": true,
     "example": true,
     "text_key": "day100.builtin.sharing.allow_holders",
+    "keywords": []
+  },
+  {
+    "key": "sharing.on_link",
+    "title": "Share viewing on send",
+    "description": "The default viewing-share choice for links sent here. A person can switch this off for themselves.",
+    "group": "collaboration",
+    "schema": {
+      "type": "boolean"
+    },
+    "class": "policy",
+    "scopes": [
+      "system",
+      "org",
+      "project",
+      "topic",
+      "thread"
+    ],
+    "merge": "replace",
+    "default": true,
+    "example": true,
+    "text_key": "day100.builtin.sharing.on_link",
     "keywords": []
   },
   {
@@ -10637,54 +9995,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     }
   },
   {
-    "key": "retention.deleted_keep_days",
-    "title": "Deleted items kept",
-    "description": "For how many days what was deleted can be brought back before it is removed for good; 0 removes it at the next purge.",
-    "group": "retention",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "days"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 30,
-    "example": 7,
-    "text_key": "day100.builtin.retention.deleted_keep_days",
-    "keywords": [],
-    "display": {
-      "unit": "days",
-      "zero": null
-    }
-  },
-  {
-    "key": "retention.blob_grace_hours",
-    "title": "Unreferenced files kept",
-    "description": "For how many hours stored file content that nothing names any more is kept before it is removed; a blob copy of a backup must be complete within this time of its dump.",
-    "group": "retention",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "hours"
-    },
-    "class": "policy",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 24,
-    "example": 48,
-    "text_key": "day100.builtin.retention.blob_grace_hours",
-    "keywords": [],
-    "display": {
-      "unit": "hours",
-      "zero": null
-    }
-  },
-  {
     "key": "redaction.mask_secrets",
     "title": "Mask secrets",
     "description": "Whether the values of the secrets a thread was given are masked in stored text.",
@@ -10991,75 +10301,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "keywords": []
   },
   {
-    "key": "search.history_candidate_batches",
-    "title": "History search work per page",
-    "description": "Native projected history batches checked before yielding a continuation. This bounds one read, never which matching records can be found.",
-    "group": "chat_documents",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 4,
-    "example": 4,
-    "text_key": "day100.builtin.search.history_candidate_batches",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "search.name_candidate_batches",
-    "title": "Name search work per page",
-    "description": "Candidate batches checked before a names page yields a continuation. This bounds one read, never the names that can be found. A narrow reader can continue beyond hidden matches.",
-    "group": "chat_documents",
-    "schema": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 4,
-    "example": 8,
-    "text_key": "day100.builtin.search.name_candidate_batches",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
-    "key": "ui.picker_recent_count",
-    "title": "Recent picker choices",
-    "description": "Choices remembered per kind for each person, newest first across screens and devices. Zero switches remembering off. Other choices remain searchable.",
-    "group": "collaboration",
-    "schema": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 5,
-    "example": 12,
-    "text_key": "day100.builtin.ui.picker_recent_count",
-    "keywords": [],
-    "display": {
-      "unit": "raw",
-      "zero": null
-    }
-  },
-  {
     "key": "navigation.order",
     "title": "Order of the tree",
     "description": "The order in which the org's tree is shown to whoever follows the org's own: as somebody arranged it, the newest first, the most recently changed first, or by name. An owner or admin of the org saves it from the order they see.",
@@ -11300,54 +10541,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "display": {
       "unit": "hours",
       "zero": null
-    }
-  },
-  {
-    "key": "api.discovery_cache_idle_seconds",
-    "title": "Expire unused discovery catalogues",
-    "description": "Idle seconds before a captured native-session catalogue expires; active paging renews it. Zero switches idle expiry off.",
-    "group": "system",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 300,
-    "example": 600,
-    "text_key": "day100.builtin.api.discovery_cache_idle_seconds",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": "off"
-    }
-  },
-  {
-    "key": "api.discovery_cache_bytes",
-    "title": "Discovery cache target",
-    "description": "Bytes retained for native-session search and paging. Older unused catalogues leave first; one larger catalogue is kept whole on its own. Zero switches budget eviction off.",
-    "group": "system",
-    "schema": {
-      "type": "integer",
-      "minimum": 0,
-      "x-unit": "bytes"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 67108864,
-    "example": 134217728,
-    "text_key": "day100.builtin.api.discovery_cache_bytes",
-    "keywords": [],
-    "display": {
-      "unit": "bytes",
-      "zero": "off"
     }
   },
   {
@@ -11723,78 +10916,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     "display": {
       "unit": "days",
       "zero": "off"
-    }
-  },
-  {
-    "key": "mount.copy_review_secs",
-    "title": "Copy review time",
-    "description": "How long a mount data copy review remains available before acceptance. Defaults to 15 minutes; existing accepted jobs keep their original review.",
-    "group": "switching",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "seconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org"
-    ],
-    "merge": "replace",
-    "default": 900,
-    "example": 3600,
-    "text_key": "day100.builtin.mount.copy_review_secs",
-    "keywords": [],
-    "display": {
-      "unit": "seconds",
-      "zero": null
-    }
-  },
-  {
-    "key": "mount.delete_data_fate",
-    "title": "Mount data on deletion",
-    "description": "The selected fate of owned mount data in Delete: Keep, or Purge now where permitted. Erasing data still requires the mount's name.",
-    "group": "retention",
-    "schema": {
-      "type": "string",
-      "enum": [
-        "keep",
-        "purge"
-      ]
-    },
-    "class": "parameter",
-    "scopes": [
-      "system",
-      "org"
-    ],
-    "merge": "replace",
-    "default": "keep",
-    "example": "purge",
-    "text_key": "day100.builtin.mount.delete_data_fate",
-    "keywords": []
-  },
-  {
-    "key": "tunnels.control_timeout_ms",
-    "title": "Tool admission wait",
-    "description": "Time for the API to confirm a tool channel's current session before Open or Resume. A slow control connection may use a larger positive value.",
-    "group": "system",
-    "schema": {
-      "type": "integer",
-      "minimum": 1,
-      "x-unit": "milliseconds"
-    },
-    "class": "parameter",
-    "scopes": [
-      "system"
-    ],
-    "merge": "replace",
-    "default": 5000,
-    "example": 15000,
-    "text_key": "day100.builtin.tunnels.control_timeout_ms",
-    "keywords": [],
-    "display": {
-      "unit": "milliseconds",
-      "zero": null
     }
   },
   {

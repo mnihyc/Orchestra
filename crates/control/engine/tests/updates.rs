@@ -20,72 +20,6 @@ use orch_link_contract::commands::{CommandError, CommandKind, ErrorCode};
 use orch_types::{Id, Time};
 use serde_json::json;
 
-/// Queues a restart the way a person's Restart does: from its own admitted HTTP operation.
-async fn request_restart(
-    world: &World,
-    environment: Id,
-    mode: orch_api_contract::environment::EnvironmentRestartMode,
-) -> jobs::JobRow {
-    let mut tx = world.pool.begin().await.unwrap();
-    let token = orch_types::new_id();
-    let hash = orch_types::Hash::of(token.as_bytes());
-    let expires = Time::new(world.clock.now() + chrono::Duration::hours(1));
-    let policy: orch_access_contract::key_scope::KeyScope =
-        serde_json::from_value(json!({"rules":[{
-            "target":{"kind":"environment","id":environment,"reach":"self"},
-            "allow":[{"operation":"EnvironmentRestart","actions":["manage"]}]
-        }]}))
-        .unwrap();
-    assert!(policy.validate().is_empty());
-    orch_db::queries::identity::create_api_token_scoped(
-        &mut tx,
-        &orch_db::queries::identity::NewApiToken {
-            id: token,
-            user_id: world.ada,
-            name: "Native restart origin",
-            token_hash: hash.as_bytes(),
-            scopes: &[],
-            node_id: None,
-            at: world.clock.now(),
-            expires_at: Some(expires.get()),
-        },
-        Some(&json!(policy.clone())),
-    )
-    .await
-    .unwrap();
-    let caller = Caller::token(
-        world.ada,
-        orch_authz::TokenGrant::from_stored_scope(&[], None, Some(policy), Some(expires))
-            .unwrap()
-            .for_token(token),
-    );
-    let caller = orch_engine::jobs::restart::operation::admit(&mut tx, &caller, environment)
-        .await
-        .unwrap();
-    let principal = Principal::load(&mut tx, caller.clone(), Time::new(world.clock.now()))
-        .await
-        .unwrap();
-    let http = orch_engine::operation_scope::http_origin::HttpOrigin::capture(
-        orch_authz::CapturedOperation::capture(&caller).unwrap(),
-        orch_engine::operation_scope::request_origin::Credential::Token {
-            id: token,
-            hash: hash.as_bytes().to_vec(),
-        },
-        false,
-        principal.has_system_admin_standing(),
-        Some(expires),
-    )
-    .unwrap();
-    let engine = world.engine();
-    let job = http
-        .scope(engine.queue_restart(&mut tx, &principal, environment, mode))
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    world.engine().kick();
-    job
-}
-
 async fn draft(
     world: &World,
     environment: Id,
@@ -370,12 +304,26 @@ async fn a_mount_change_stays_pending_through_a_same_unit_restart_and_clears_aft
     );
     comparing.rollback().await.unwrap();
     assert_eq!(pending_mount_environments(&world, mount).await, 1);
-    let restart = request_restart(
-        &world,
-        environment,
-        orch_api_contract::environment::EnvironmentRestartMode::Wait,
+    let mut tx = world.pool.begin().await.unwrap();
+    let principal = Principal::load(
+        &mut tx,
+        Caller::session(world.ada),
+        Time::new(world.clock.now()),
     )
-    .await;
+    .await
+    .unwrap();
+    let restart = world
+        .engine()
+        .queue_restart(
+            &mut tx,
+            &principal,
+            environment,
+            orch_api_contract::environment::EnvironmentRestartMode::Wait,
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    world.engine().kick();
     assert_eq!(wait_over(&world, restart.id).await.0, "succeeded");
     assert_eq!(
         envs::live_runtime(&mut world.pool.acquire().await.unwrap(), environment)
@@ -544,10 +492,6 @@ async fn disabling_a_home_stops_its_managed_unit_once_and_keeps_every_owned_volu
         .await
         .unwrap()
         .unwrap();
-    host.added
-        .machine
-        .handler
-        .hold(CommandKind::NodeRuntimeStop);
     let mut tx = world.pool.begin().await.unwrap();
     let (affected, _) = world
         .engine()
@@ -564,24 +508,7 @@ async fn disabling_a_home_stops_its_managed_unit_once_and_keeps_every_owned_volu
     assert!(affected.contains(&environment));
     tx.commit().await.unwrap();
     world.engine().kick();
-    host.wait_began(CommandKind::NodeRuntimeStop, 1).await;
-    world.engine().stop();
-    host.added
-        .machine
-        .handler
-        .release_kind(CommandKind::NodeRuntimeStop);
-    common::eventually("the gateway records the disabled unit's Stop", || async {
-        sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM commands WHERE kind='node.runtime.stop'
-             AND body->>'runtime_id'=$1 AND state='succeeded')",
-        )
-        .bind(runtime.to_string())
-        .fetch_one(world.pool.pool())
-        .await
-        .unwrap()
-    })
-    .await;
-    world.restart_api().await;
+    host.wait_for(CommandKind::NodeRuntimeStop, 1).await;
     common::eventually("the host confirms the disabled unit's stop", || async {
         envs::runtime(&mut world.pool.acquire().await.unwrap(), runtime)
             .await

@@ -206,13 +206,7 @@ async fn deleted_org_lists_use_retained_identity_native_ownership_and_retention_
     let mut roots = Vec::new();
     let expired = world.now()
         - chrono::Duration::days(
-            i64::try_from(
-                orch_settings::retention::deleted_keep_days(&mut *world.conn().await)
-                    .await
-                    .unwrap(),
-            )
-            .unwrap()
-                + 1,
+            i64::try_from(world.app.app.config.retention.soft_delete_days).unwrap() + 1,
         );
     for (name, slug) in [
         ("Selected deletion", "selected-deletion"),

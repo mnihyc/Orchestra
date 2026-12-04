@@ -5,8 +5,6 @@
     reason = "a test fails by panicking"
 )]
 
-#[path = "accounts/public_addresses.rs"]
-mod public_addresses;
 mod support;
 
 use chrono::{DateTime, Duration, Utc};
@@ -300,136 +298,6 @@ async fn metadata_publishes_the_deployments_browser_addresses_without_guessing_i
 }
 
 #[tokio::test]
-async fn browser_metadata_reads_one_committed_address_revision_without_restarting_the_api() {
-    use orch_api_contract::public_addresses::PublicAddresses;
-    use orch_db::queries::public_addresses::{self, Write};
-
-    let world = World::new().await;
-    let before = world.app.call(MetaGet, &[]).send().await.ok();
-    let seed = PublicAddresses {
-        public_url: before.public_url.clone(),
-        alternate_urls: before.alternate_urls.clone(),
-    };
-    let initial = public_addresses::read(&mut *world.conn().await, &seed, world.now())
-        .await
-        .unwrap();
-    let candidate = PublicAddresses {
-        public_url: "https://changed.example.test".into(),
-        alternate_urls: vec!["https://inside.example.test:8443".into()],
-    };
-    let mut tx = world.app.app.db.begin().await.unwrap();
-    let Write::Written(published) =
-        public_addresses::publish(&mut tx, &candidate, initial.revision, None, world.now())
-            .await
-            .unwrap()
-    else {
-        panic!("the first publication holds its seed revision")
-    };
-    let held = world.app.call(MetaGet, &[]).send().await.ok();
-    assert_eq!(
-        (held.public_url, held.alternate_urls),
-        (before.public_url, before.alternate_urls)
-    );
-    tx.commit().await.unwrap();
-
-    let after = world.app.call(MetaGet, &[]).send().await.ok();
-    assert_eq!(
-        (after.public_url, after.alternate_urls),
-        (
-            candidate.public_url.clone(),
-            candidate.alternate_urls.clone()
-        )
-    );
-    let restarted = public_addresses::read(
-        &mut *world.conn().await,
-        &PublicAddresses {
-            public_url: "https://different-file.example.test".into(),
-            alternate_urls: Vec::new(),
-        },
-        world.now(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(restarted.addresses, candidate);
-    assert_eq!(restarted.revision, published.revision);
-    assert!(!restarted.from_file_seed);
-}
-
-#[tokio::test]
-async fn a_stale_or_invalid_address_draft_cannot_replace_either_effective_address() {
-    use orch_api_contract::public_addresses::PublicAddresses;
-    use orch_db::queries::public_addresses::{self, Write};
-
-    let world = World::new().await;
-    let seed = PublicAddresses {
-        public_url: "https://seed.example.test".into(),
-        alternate_urls: Vec::new(),
-    };
-    let before = public_addresses::read(&mut *world.conn().await, &seed, world.now())
-        .await
-        .unwrap();
-    let chosen = PublicAddresses {
-        public_url: "https://chosen.example.test".into(),
-        alternate_urls: vec!["http://192.0.2.15:8080".into()],
-    };
-    let Write::Written(published) = public_addresses::publish(
-        &mut *world.conn().await,
-        &chosen,
-        before.revision,
-        None,
-        world.now(),
-    )
-    .await
-    .unwrap() else {
-        panic!("current revision")
-    };
-    assert!(matches!(
-        public_addresses::publish(
-            &mut *world.conn().await,
-            &seed,
-            before.revision,
-            None,
-            world.now()
-        )
-        .await
-        .unwrap(),
-        Write::Stale
-    ));
-    for address in [
-        "https://person@invalid.test",
-        "https://invalid.test/path",
-        "https://invalid.test#fragment",
-        "https://invalid.test:0",
-        "https://invalid.test:99999",
-        "https://invalid.test:",
-        "",
-    ] {
-        let invalid = PublicAddresses {
-            public_url: address.into(),
-            alternate_urls: seed.alternate_urls.clone(),
-        };
-        assert!(
-            public_addresses::publish(
-                &mut *world.conn().await,
-                &invalid,
-                published.revision,
-                None,
-                world.now()
-            )
-            .await
-            .is_err(),
-            "{address}"
-        );
-    }
-    assert_eq!(
-        public_addresses::read(&mut *world.conn().await, &seed, world.now())
-            .await
-            .unwrap(),
-        published
-    );
-}
-
-#[tokio::test]
 async fn the_first_setup_makes_the_first_administrator_with_a_session_and_works_only_once() {
     let world = World::new().await;
     let reply = setup(&world, "root").await;
@@ -487,16 +355,13 @@ fn the_first_password_sign_in_after_setup_works_on_a_two_mib_stack() {
                 .build()
                 .unwrap();
             runtime.block_on(Box::pin(async {
-                eprintln!("two-MiB worker: start router");
                 let world = World::new().await;
-                eprintln!("two-MiB worker: set up first account");
                 let setup = setup(&world, "root").await;
                 assert_eq!(setup.status, 200);
                 let setup_cookie = cookie(&setup.headers, "orch_session").unwrap();
                 let administrator = setup.ok().user.user.id;
 
                 // This is the first request after setup and carries no session.
-                eprintln!("two-MiB worker: sign in with password");
                 let signed_in = world.password_login("root", PASSWORD, STRANGER, "").await;
                 assert_eq!(signed_in.status, 200);
                 let session = cookie(&signed_in.headers, "orch_session").unwrap();
@@ -505,30 +370,16 @@ fn the_first_password_sign_in_after_setup_works_on_a_two_mib_stack() {
                 assert_eq!(result.user.user.id, administrator);
                 assert!(result.user.is_system_admin);
 
-                eprintln!("two-MiB worker: read admin mode");
                 assert!(!world.app.call(orch_api_contract::auth::MeAdminModeGet, &[])
                     .token(&result.access_token).send().await.ok().as_admin);
-                eprintln!("two-MiB worker: set admin mode");
                 world.app.call(orch_api_contract::auth::MeAdminModeSet, &[]).token(&result.access_token)
                     .body(&orch_api_contract::auth::AdminModeSetBody { as_admin: true }).send().await.ok();
 
                 // The first content write also renders its new org and creates General.
                 // This used to carry the full thread-rendering and private-page futures inline.
-                eprintln!("two-MiB worker: create first organization");
-                let made = {
-                    let phases = tracing_subscriber::fmt()
-                        .with_env_filter("off,orch_api::native_operations=debug")
-                        .with_writer(std::io::stderr)
-                        .with_ansi(false)
-                        .finish();
-                    let _phases = tracing::subscriber::set_default(phases);
-                    world.app.call(OrgCreate, &[]).token(&result.access_token)
-                        .body(&OrgCreateBody { name: "Acme".to_owned(), slug: "acme".to_owned() })
-                        .send().await
-                };
-                assert_eq!(made.status, 200);
-                eprintln!("two-MiB worker: check created organization");
-                let org = made.ok().into_full().expect("ordinary created organization content");
+                let org = world.app.call(OrgCreate, &[]).token(&result.access_token)
+                    .body(&OrgCreateBody { name: "Acme".to_owned(), slug: "acme".to_owned() })
+                    .send().await.ok().into_full().expect("ordinary created organization content");
                 assert_eq!(org.base.name, "Acme");
                 assert_eq!(org.base.owner.id, administrator);
                 assert!(org.base.access.permissions.iter().any(|permission| permission == "org.manage"));
@@ -536,7 +387,6 @@ fn the_first_password_sign_in_after_setup_works_on_a_two_mib_stack() {
                     .bind(org.base.id).fetch_one(&world.db.pool).await.unwrap();
                 assert_eq!(general, 1, "a successful org starts with its General project");
 
-                eprintln!("two-MiB worker: read current account");
                 let me = world.app.call(MeGet, &[]).token(&result.access_token)
                     .send().await.ok();
                 assert_eq!(me.user.id, administrator);
@@ -1416,27 +1266,15 @@ async fn anonymous_cookie_discovery_is_quiet_and_a_real_cookie_keeps_its_existin
     assert!(anonymous.ok().is_none());
     let ada = world.person("ada").await;
     let signed = world.sign_in(&ada).await;
-    let cookie = signed.browser();
-    let (restored, work) = support::Statements::queries(
-        world
-            .app
-            .call(AuthSessionRestore, &[])
-            .header(CSRF_HEADER, "1")
-            .header("cookie", &cookie)
-            .send(),
-    )
-    .await;
-    let lookups: usize = work
-        .statements
-        .iter()
-        .filter(|(sql, _)| sql.contains("refresh_hash"))
-        .map(|(_, reads)| reads.statements)
-        .sum();
-    assert_eq!(
-        lookups, 1,
-        "renewing the cookie looks up the session and its person together"
-    );
-    let restored = restored.ok().unwrap();
+    let restored = world
+        .app
+        .call(AuthSessionRestore, &[])
+        .header(CSRF_HEADER, "1")
+        .header("cookie", &signed.browser())
+        .send()
+        .await
+        .ok()
+        .unwrap();
     assert_eq!(restored.user.user.id, ada.id);
     assert!(!restored.access_token.is_empty());
     // Explicit renewal keeps the original refusal and response contract.

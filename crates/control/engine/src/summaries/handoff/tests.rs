@@ -109,7 +109,7 @@ async fn a_handoff_keeps_its_actual_read_allowance_and_omits_a_large_turn_before
         .set(
             world.topic,
             "auto.summarizer",
-            json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":world.provider,"offering":common::MODEL}}}),
+            json!({"kind":"model","provider_id":world.provider,"model_name":common::MODEL}),
         )
         .await;
     world.machine.handler.on(

@@ -27,159 +27,6 @@ use resources::{Company, company, name_person};
 use serde_json::json;
 use support::{Statements, World};
 
-#[tokio::test]
-async fn giving_use_on_the_server_host_requires_its_exact_confirmation_and_leaves_no_unconfirmed_grant()
- {
-    use orch_api_contract::access::PermissionPageUpdate;
-    let world = World::new().await;
-    let c = company(&world).await;
-    let host = a_host(&world, &c.boss, Some(c.acme), "Server host").await;
-    sqlx::query("UPDATE hosts SET bundled_with_server=true WHERE id=$1")
-        .bind(host)
-        .execute(&world.db.pool)
-        .await
-        .unwrap();
-    assert!(read(&world, &c.boss, host).await.bundled_with_server);
-    let body = json!({"rows":[{"permission":"host.use","inherit":false,"add":[{"holder":{"kind":"user","id":c.viewer.id()}}]}]});
-    let refused = world
-        .app
-        .call(PermissionPageUpdate, &[&"hosts", &host])
-        .token(&c.boss.token)
-        .raw_body(&body)
-        .send()
-        .await
-        .problem();
-    assert_eq!(refused.code, ErrorCode::ConflictConfirmationRequired);
-    let proof = refused.extra["server_host_use"]["confirmation"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_eq!(refused.extra["server_host_use"]["hosts"], json!(1));
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM permission_entries WHERE object_id=$1 AND permission='host.use' AND holder_id=$2 AND removed_at IS NULL")
-        .bind(host).bind(c.viewer.id()).fetch_one(&world.db.pool).await.unwrap();
-    assert_eq!(count, 0);
-    let changed = json!({"rows":[{"permission":"host.use","inherit":false,"add":[{"holder":{"kind":"user","id":c.admin.id()}}]}]});
-    let wrong = world
-        .app
-        .call(PermissionPageUpdate, &[&"hosts", &host])
-        .token(&c.boss.token)
-        .header("orch-server-host-use-confirmed", &proof)
-        .raw_body(&changed)
-        .send()
-        .await
-        .problem();
-    assert_eq!(wrong.code, ErrorCode::ConflictConfirmationRequired);
-    world
-        .app
-        .call(PermissionPageUpdate, &[&"hosts", &host])
-        .token(&c.boss.token)
-        .header("orch-server-host-use-confirmed", &proof)
-        .raw_body(&body)
-        .send()
-        .await
-        .ok();
-    let access = read(&world, &c.viewer, host).await;
-    assert!(
-        access
-            .access
-            .permissions
-            .iter()
-            .any(|permission| permission == "host.use")
-    );
-    assert!(access.bundled_with_server);
-}
-
-#[tokio::test]
-async fn system_defaults_cannot_give_use_of_a_server_host_without_the_same_informed_confirmation() {
-    use orch_api_contract::admin::AdminDefaultsUpdate;
-    let world = World::new().await;
-    let c = company(&world).await;
-    let root = admin(&world, "server-guardian").await;
-    // A home makes this host's page actually follow the system defaults through its org.
-    let host = a_host(&world, &root, Some(c.acme), "Server host").await;
-    sqlx::query("UPDATE hosts SET bundled_with_server=true WHERE id=$1")
-        .bind(host)
-        .execute(&world.db.pool)
-        .await
-        .unwrap();
-    let body = json!({"rows":[{"permission":"host.use","add":[{"holder":{"kind":"user","id":c.viewer.id()}}]}]});
-    let refused = world
-        .app
-        .call(AdminDefaultsUpdate, &[])
-        .token(&root.token)
-        .raw_body(&body)
-        .send()
-        .await
-        .problem();
-    assert_eq!(refused.code, ErrorCode::ConflictConfirmationRequired);
-    assert_eq!(refused.extra["server_host_use"]["hosts"], json!(1));
-    let proof = refused.extra["server_host_use"]["confirmation"]
-        .as_str()
-        .unwrap();
-    world
-        .app
-        .call(AdminDefaultsUpdate, &[])
-        .token(&root.token)
-        .header("orch-server-host-use-confirmed", proof)
-        .raw_body(&body)
-        .send()
-        .await
-        .ok();
-    assert!(read(&world, &c.viewer, host).await.bundled_with_server);
-}
-
-#[tokio::test]
-async fn handing_the_server_host_to_another_owner_requires_the_same_informed_confirmation() {
-    use orch_api_contract::ownership::{ObjectTransfer, TransferBody};
-    let world = World::new().await;
-    let c = company(&world).await;
-    let host = a_host(&world, &c.boss, Some(c.acme), "Server host").await;
-    sqlx::query("UPDATE hosts SET bundled_with_server=true WHERE id=$1")
-        .bind(host)
-        .execute(&world.db.pool)
-        .await
-        .unwrap();
-    let body = TransferBody {
-        user_id: c.viewer.id(),
-        keep_previous: Some(true),
-    };
-    let refused = world
-        .app
-        .call(ObjectTransfer, &[&"hosts", &host])
-        .token(&c.boss.token)
-        .body(&body)
-        .send()
-        .await
-        .problem();
-    assert_eq!(refused.code, ErrorCode::ConflictConfirmationRequired);
-    assert_eq!(
-        read(&world, &c.boss, host).await.owner.as_ref().unwrap().id,
-        c.boss.id(),
-        "an unconfirmed handover leaves the original owner and permissions unchanged"
-    );
-    let proof = refused.extra["server_host_use"]["confirmation"]
-        .as_str()
-        .unwrap();
-    world
-        .app
-        .call(ObjectTransfer, &[&"hosts", &host])
-        .token(&c.boss.token)
-        .header("orch-server-host-use-confirmed", proof)
-        .body(&body)
-        .send()
-        .await
-        .ok();
-    let changed = read(&world, &c.viewer, host).await;
-    assert_eq!(changed.owner.as_ref().unwrap().id, c.viewer.id());
-    assert!(
-        changed
-            .access
-            .permissions
-            .iter()
-            .any(|permission| permission == "host.use")
-    );
-}
-
 /// A host named `name` at home in `home` (none: the system's), first owned by `owner`, as the
 /// node of a machine would have reported it.
 async fn a_host(world: &World, owner: &Who, home: Option<Id>, name: &str) -> Id {
@@ -1096,7 +943,7 @@ async fn host_fleet_environment_and_preflight_agree_on_updates_and_lists_read_to
             .token(&who.token)
             .query(&HostRuntimeListQuery::default());
         let before = Statements::now();
-        let rows = call.send().await.ok().items;
+        let rows = call.send().await.ok();
         (Statements::now() - before, rows)
     }
     let (few, current) = count(&world, &c.boss, host).await;
@@ -1143,12 +990,10 @@ async fn host_fleet_environment_and_preflight_agree_on_updates_and_lists_read_to
         .query(&AdminRuntimeListQuery {
             host_id: Some(host),
             kind: None,
-            ..AdminRuntimeListQuery::default()
         })
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert_eq!(
         host_rows
             .iter()
@@ -1235,8 +1080,7 @@ async fn environment_and_host_runtime_pages_read_stored_state_without_inspection
         .query(&HostRuntimeListQuery::default())
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert!(runtimes.iter().any(|row| row.id == runtime));
     assert_eq!(
         reads.load(Ordering::SeqCst),
@@ -1362,8 +1206,7 @@ async fn the_provider_page_and_host_and_fleet_count_the_same_runtime_changes() {
         .query(&HostRuntimeListQuery::default())
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     let fleet = world
         .app
         .call(AdminRuntimeList, &[])
@@ -1371,12 +1214,10 @@ async fn the_provider_page_and_host_and_fleet_count_the_same_runtime_changes() {
         .query(&AdminRuntimeListQuery {
             host_id: Some(host),
             kind: None,
-            ..AdminRuntimeListQuery::default()
         })
         .send()
         .await
-        .ok()
-        .items;
+        .ok();
     assert_eq!(
         host_rows
             .iter()
@@ -1859,7 +1700,6 @@ async fn token_for(
     world: &World,
     by: &Who,
     home: Option<Id>,
-    name: Option<&str>,
 ) -> orch_api_contract::resources::EnrollmentToken {
     world
         .app
@@ -1868,7 +1708,7 @@ async fn token_for(
         .body(&HostEnrollmentTokenCreateBody {
             delegate_policy: None,
             home_id: home,
-            name_hint: name.map(str::to_owned),
+            name_hint: Some("build-box".to_owned()),
             access: None,
         })
         .send()
@@ -1921,7 +1761,7 @@ async fn a_member_asks_for_the_token_of_a_host_in_their_org_and_it_is_kept_as_a_
 {
     let world = World::new().await;
     let c = company(&world).await;
-    let made = token_for(&world, &c.boss, Some(c.acme), Some("build-box")).await;
+    let made = token_for(&world, &c.boss, Some(c.acme)).await;
     assert!(made.token.starts_with("oenr_"));
     assert!(made.commands.linux.contains(&made.token));
     // A host runs the node, which its own installer sets up, and which is built for Linux.
@@ -2206,7 +2046,7 @@ async fn a_host_that_has_just_enrolled_is_used_by_the_people_its_page_names_from
     let root = admin(&world, "root").await;
     // The system's own host, as the bundled node enrolls: every user lists and uses it, and only a
     // system admin manages it.
-    let token = token_for(&world, &root, None, None).await;
+    let token = token_for(&world, &root, None).await;
     let bundled = enrolled_host(&world, &token.token, "Bundled").await;
     for member in [&c.viewer, &c.stranger] {
         assert_eq!(
@@ -2241,7 +2081,7 @@ async fn a_host_that_has_just_enrolled_is_used_by_the_people_its_page_names_from
         .await
         .ok();
     // A host an org's member enrolled for the org is the enroller's own until its page says more.
-    let token = token_for(&world, &c.boss, Some(c.acme), Some("Build box")).await;
+    let token = token_for(&world, &c.boss, Some(c.acme)).await;
     let mine = enrolled_host(&world, &token.token, "Build box").await;
     assert_eq!(
         list(&world, &c.boss, &HostListQuery::default()).await,
@@ -2855,48 +2695,3 @@ mod storage_scopes;
 
 #[path = "hosts/enrollment_scopes.rs"]
 mod enrollment_scopes;
-
-#[tokio::test]
-async fn kept_layer_pages_keep_the_latest_marker_beyond_a_searched_first_page() {
-    let world = World::new().await;
-    let c = company(&world).await;
-    let host = a_host(&world, &c.boss, Some(c.acme), "Layer catalogue").await;
-    let environment = orch_types::new_id();
-    let images: Vec<_> = (0..13).map(|generation| json!({"system":"test","environment":environment,"generation":generation,"capture":orch_types::new_id(),"reference":format!("kept-{generation}"),"bytes":4096,"total_bytes":8192,"layers":2})).collect();
-    sqlx::query("UPDATE hosts SET kept_images=$2 WHERE id=$1")
-        .bind(host)
-        .bind(json!({"epoch":7,"images":images}))
-        .execute(&mut *world.conn().await)
-        .await
-        .unwrap();
-    let page = world
-        .app
-        .call(HostGet, &[&host])
-        .token(&c.boss.token)
-        .query(&json!({"collection":"kept_layers","limit":1}))
-        .send()
-        .await
-        .ok();
-    assert_eq!(page.kept_layers.len(), 1);
-    assert_eq!(page.kept_layers[0].generation, 12);
-    assert!(page.kept_layers[0].latest);
-    let next = world
-        .app
-        .call(HostGet, &[&host])
-        .token(&c.boss.token)
-        .query(&json!({"collection":"kept_layers","limit":1,"cursor":page.next_cursor.unwrap()}))
-        .send()
-        .await
-        .ok();
-    assert_eq!(next.kept_layers[0].generation, 11);
-    assert!(!next.kept_layers[0].latest);
-    let empty = world
-        .app
-        .call(HostGet, &[&host])
-        .token(&c.boss.token)
-        .query(&json!({"collection":"kept_layers","q":"undisclosed-name","limit":1}))
-        .send()
-        .await
-        .ok();
-    assert!(empty.kept_layers.is_empty());
-}

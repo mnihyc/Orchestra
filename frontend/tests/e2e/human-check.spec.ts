@@ -4,7 +4,6 @@
  * with its public test key carries the tag `@online` and is skipped, with its reason, where the network is not there. With
  * `ORCH_HUMAN_CHECK_SHOTS` set to a directory, the screens are also written there as pictures.
  */
-import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -49,21 +48,15 @@ async function standIn(page: Page): Promise<void> {
   await page.route(/https:\/\/www\.(google|recaptcha)\.(com|net)\/recaptcha\/.*/, (route) => route.fulfill({ contentType: 'application/javascript', body: GOOGLE_STAND_IN }));
 }
 
-/** The edge policy when the operator has not enabled a human-check provider. */
-const POLICY_WITHOUT_VENDOR = "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'nonce-__ORCH_CSP_NONCE__' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: https:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'";
+/** What the web edge of a release before the human check sent with every page: it lets a page load nothing from outside. */
+const POLICY_BEFORE = "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: https:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'";
 
-/** Apply the same per-response nonce to the application scripts and policy that the deployed edge sends. */
-async function edgeWithoutVendor(page: Page): Promise<void> {
+/** Makes every page come with the policy of an edge that was set up before the human check, as the browser is given it. */
+async function oldEdge(page: Page): Promise<void> {
   await page.route('**/*', async (route) => {
     if (route.request().resourceType() !== 'document') return route.fallback();
     const response = await route.fetch();
-    const nonce = randomBytes(16).toString('hex');
-    const body = (await response.text()).replaceAll('__ORCH_CSP_NONCE__', nonce);
-    const headers = response.headers();
-    delete headers['content-encoding'];
-    delete headers['content-length'];
-    headers['content-security-policy'] = POLICY_WITHOUT_VENDOR.replace('__ORCH_CSP_NONCE__', nonce);
-    return route.fulfill({ response, headers, body });
+    return route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': POLICY_BEFORE } });
   });
 }
 
@@ -218,7 +211,7 @@ for (const mode of ['box', 'unseen'] as const) {
     await scenario({ scenario: 'team', meta: { registration_mode: 'open', human_check: mode === 'box' ? asking() : asking({ provider: 'recaptcha', mode: 'invisible', verification: 'siteverify' }) } });
     const reached: string[] = [];
     await page.route(/https:\/\/(js\.hcaptcha\.com|www\.google\.com)\/.*/, (route) => { reached.push(route.request().url()); return route.abort(); });
-    await edgeWithoutVendor(page);
+    await oldEdge(page);
     const blocked: string[] = [];
     await page.addInitScript(() => document.addEventListener('securitypolicyviolation', (event) => {
       (window as unknown as { __blocked: string[] }).__blocked = [...((window as unknown as { __blocked?: string[] }).__blocked ?? []), `${event.violatedDirective} ${event.blockedURI}`];

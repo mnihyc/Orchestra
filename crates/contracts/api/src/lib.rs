@@ -86,7 +86,6 @@ pub mod package;
 pub mod performance;
 pub mod personal;
 pub mod personal_sources;
-pub mod pools;
 pub mod port_sources;
 pub mod ports;
 pub mod processes;
@@ -94,7 +93,6 @@ pub mod program_admin;
 pub mod programs;
 pub mod provider_relay_sources;
 pub mod provider_update_sources;
-pub mod public_addresses;
 pub mod resource_facts;
 pub mod resource_facts_sources;
 pub mod resource_groups;
@@ -144,6 +142,5 @@ pub mod reference_sources;
 /// Native host enrollment source declaration.
 pub mod host_enrollment_sources;
 
-pub mod mount_copy_sources;
 /// Native mount location source declarations.
 pub mod mount_location_sources;

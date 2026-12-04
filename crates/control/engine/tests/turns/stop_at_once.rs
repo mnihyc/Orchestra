@@ -376,15 +376,6 @@ async fn a_stopped_thread_leaves_the_shared_process_start_and_its_next_turn_can_
         .await
         .unwrap();
     world.wait_turn(old, "interrupted").await;
-    // The stopped input waits for a person; resuming it makes the next turn.
-    let queue = world.sync(thread).await.thread.queue;
-    assert!(queue.held);
-    assert_eq!(queue.held_inputs, 1);
-    world
-        .engine()
-        .resume_queue(&caller, thread, queue.revision)
-        .await
-        .unwrap();
     tokio::time::timeout(ANSWERED_WITHIN, eventually("the new turn reaches its own harness wait", || async {
         sqlx::query_scalar::<_, bool>("SELECT current_turn_id IS DISTINCT FROM $2 AND current_turn_id IS NOT NULL AND starting_step='harness' FROM threads WHERE node_id=$1")
             .bind(thread).bind(old).fetch_one(world.pool.pool()).await.unwrap()
@@ -402,13 +393,13 @@ async fn a_stopped_thread_leaves_the_shared_process_start_and_its_next_turn_can_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_stopped_session_open_is_cancelled_and_the_input_opens_it_again_only_on_resume() {
+async fn a_stopped_session_open_is_cancelled_before_the_next_opening_takes_its_place() {
     use orch_engine::commands::Outcome;
     let world = World::new().await;
     let thread = world.thread("Stop an actual session opening").await;
     let caller = Caller::session(world.ada);
     world.machine.handler.hold(CommandKind::SessionOpen);
-    let sent = world
+    world
         .engine()
         .submit_input(&caller, thread, queued("Continue after the opening stops"))
         .await
@@ -447,21 +438,6 @@ async fn a_stopped_session_open_is_cancelled_and_the_input_opens_it_again_only_o
     )
     .await
     .expect("Stop cancels the actual ordinal-derived opening, not another attempt");
-    // Nothing opens the session again behind the Stop's back: the input waits for a person.
-    meanwhile(Duration::from_millis(300)).await;
-    assert_eq!(world.began(CommandKind::SessionOpen), 1);
-    let sync = world.sync(thread).await;
-    assert!(sync.thread.queue.held);
-    assert!(
-        sync.inputs.iter().any(|row| row.id == sent.input.id
-            && row.state == InputState::Pending
-            && row.queue_held)
-    );
-    world
-        .engine()
-        .resume_queue(&caller, thread, sync.thread.queue.revision)
-        .await
-        .unwrap();
     tokio::time::timeout(
         ANSWERED_WITHIN,
         world.wait_began(CommandKind::SessionOpen, 2),
@@ -471,10 +447,6 @@ async fn a_stopped_session_open_is_cancelled_and_the_input_opens_it_again_only_o
     world.machine.handler.release();
     let next = world.turn_start(thread, 0).await;
     assert_ne!(next.turn_id, old);
-    let input: orch_types::Id = world
-        .scalar("SELECT input_id FROM turns WHERE id=$1", next.turn_id)
-        .await;
-    assert_eq!(input, sent.input.id, "Resume starts the same input");
 }
 
 async fn stop_before_native_start(ended: bool) {

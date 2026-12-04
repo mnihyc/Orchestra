@@ -44,9 +44,6 @@ use std::sync::Arc;
 #[path = "authentication/api_key.rs"]
 mod api_key;
 pub use api_key::new_api_key;
-#[path = "authentication/opening_sessions.rs"]
-pub(crate) mod opening_sessions;
-
 pub use native_read::NativeReadIdentity;
 /// What an access token begins with.
 pub const ACCESS_TOKEN_PREFIX: &str = orch_api_contract::surface::BROWSER_TOKEN_PREFIX;
@@ -315,8 +312,6 @@ async fn resolve(
             error
         });
     }
-    // The handler can reuse this established connection immediately after authentication.
-    conn.return_to_pool().await;
     Ok(Caller::User(Arc::new(Authed {
         user,
         via,

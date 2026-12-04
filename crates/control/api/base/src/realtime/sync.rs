@@ -11,11 +11,10 @@
 //! compares every subscribed feed with the number the database now holds.
 //!
 //! One task at a time reads for the subscribers of a source. It reads at once
-//! for an announcement, and when more was announced while it read, it reads
-//! again as soon as it is done, everything that was announced meanwhile at once:
-//! a frame leaves when what it carries was committed, and a burst of commits is
-//! one more read. A text that grows is stored at most once a second by the
-//! engine, which holds it in between, and its deltas carry it on at once.
+//! for the first announcement and then at most once in the gap (a fifth of a
+//! second, or a second while text grows in a thread), with everything that was
+//! announced meanwhile, so that a text that grows and is stored with each
+//! stretch is not read for every one of them.
 //!
 //! A reader that says where it is gets what it missed: `head` answers a
 //! subscription, and the first read for it takes it from there to the number
@@ -34,6 +33,8 @@ use crate::realtime::Entry;
 use crate::realtime::Fail;
 
 use crate::realtime::Inner;
+
+use crate::realtime::STREAMING_WINDOW;
 
 use crate::realtime::Source;
 
@@ -93,16 +94,11 @@ use std::sync::atomic::Ordering;
 
 use std::time::Duration;
 
-use std::time::Instant;
+use tokio::time::Instant;
 /// How long the listener waits before it listens again after it failed to:
 /// the database is down or restarting, and the sweep that follows its return
 /// makes up for what it did not hear.
 const LISTEN_RETRY: Duration = Duration::from_secs(1);
-
-/// Whole milliseconds of a duration, for the timing lines.
-pub(crate) fn millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-}
 
 /// Where a feed stands when somebody subscribes: its sequence, and how many
 /// rows are stamped above the number they hold.
@@ -330,47 +326,23 @@ impl Inner {
     /// again if the epoch moved, and each is sent what it is owed up to
     /// `target`. A subscriber that could not be served is left where it was,
     /// to be served by the next pass.
-    async fn pass(
-        self: &Arc<Self>,
-        source: Source,
-        target: Seq,
-        announced: Option<Instant>,
-    ) -> Result<(), Fail> {
+    async fn pass(self: &Arc<Self>, source: Source, target: Seq) -> Result<(), Fail> {
         let subs = self.subscribers_of(source);
         if subs.is_empty() {
             return Ok(());
         }
-        let began = Instant::now();
         let epoch = read_epoch(self).await?;
         let mut cache = Cache::default();
-        let readers = subs.len();
-        let (mut locked, mut read) = (Duration::ZERO, Duration::ZERO);
         for sub in subs {
-            let asked = Instant::now();
             let mut st = sub.state.lock().await;
-            locked = locked.max(asked.elapsed());
             if !st.open {
                 continue;
             }
             let feed = st.cursor.owed(target).map(|_| sub.feed());
-            let reading = Instant::now();
             let work = self.pass_subscriber(&sub, &mut st, epoch, source, target, &mut cache);
             self.traced_frame_sql(feed, sub.connection().user, "read", work)
                 .await;
-            read = read.max(reading.elapsed());
         }
-        // Where the time between an announcement and its frames went, for an operator who follows
-        // `orch_realtime::timing` at the debug level; the writer says when each frame was written.
-        tracing::debug!(
-            target: "orch_realtime::timing",
-            feed = ?source,
-            readers,
-            waited_ms = announced.map(|at| millis(began.saturating_duration_since(at))),
-            longest_lock_ms = millis(locked),
-            longest_read_ms = millis(read),
-            pass_ms = millis(began.elapsed()),
-            "a feed was read for its readers"
-        );
         Ok(())
     }
 
@@ -396,17 +368,40 @@ impl Inner {
         }
     }
 
-    /// The work of one source: passes, one after another and with no wait
-    /// between them, for as long as something is announced.
+    /// The work of one source: passes, spaced by the gap, for as long as
+    /// something is announced.
     async fn work(self: Arc<Self>, source: Source) {
         loop {
-            let (target, announced) = {
+            // The first read after a quiet time is at once; the next waits for
+            // the gap to be over, whichever task made the last. While text grows
+            // in a thread the gap is the second a row may be behind.
+            let wait = {
+                let registry = self.registry();
+                registry.sources.get(&source).and_then(|entry| {
+                    let growing = entry
+                        .streaming
+                        .is_some_and(|at| at.elapsed() < STREAMING_WINDOW);
+                    let gap = if growing {
+                        self.tuning.fanout_gap.max(self.tuning.stream_gap)
+                    } else {
+                        self.tuning.fanout_gap
+                    };
+                    entry.last.map(|at| at + gap)
+                })
+            };
+            if let Some(until) = wait {
+                tokio::select! {
+                    () = tokio::time::sleep_until(until) => {}
+                    () = self.stop.cancelled() => {}
+                }
+            }
+            let target = {
                 let mut registry = self.registry();
                 let Some(entry) = registry.sources.get_mut(&source) else {
                     return;
                 };
                 entry.dirty = false;
-                // Internal readers use the same per-source reads and repair. This hint conveys
+                // Internal readers use the same per-source pacing and repair. This hint conveys
                 // no rows or admission; each reader takes its own current operation snapshot.
                 let notified = entry.notified;
                 entry.changes.send_if_modified(|previous| {
@@ -416,6 +411,7 @@ impl Inner {
                     *previous = Some(notified);
                     true
                 });
+                entry.last = Some(Instant::now());
                 if entry.subs.is_empty() {
                     entry.running = false;
                     if entry.unused() {
@@ -423,9 +419,9 @@ impl Inner {
                     }
                     return;
                 }
-                (entry.notified, entry.announced_at.take())
+                entry.notified
             };
-            if let Err(error) = self.pass(source, target, announced).await {
+            if let Err(error) = self.pass(source, target).await {
                 tracing::warn!(%error, ?source, "a pass over the subscribers of a feed failed");
             }
             let mut registry = self.registry();
@@ -462,9 +458,6 @@ impl Inner {
         };
         let progressed = seq > entry.notified;
         entry.notified = entry.notified.max(seq);
-        if progressed && entry.announced_at.is_none() {
-            entry.announced_at = Some(Instant::now());
-        }
         self.kick(entry, source);
         drop(registry);
         if stopping
@@ -667,7 +660,7 @@ impl Inner {
                 }
             }
             sequences::PRESENCE_CHANNEL => {
-                self.ephemeral.heard(self, payload);
+                self.ephemeral.heard(payload);
                 self.heard_presence(payload);
             }
             orch_db::queries::chats::CHAT_CHANNEL => {

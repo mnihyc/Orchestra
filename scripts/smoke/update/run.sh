@@ -17,8 +17,7 @@ A_PACKAGED="$(release_a)"; B_PACKAGED="$(release_b)"
 deploy_variant "$A_PACKAGED" a --generation 1 --minimum 1 --strip-openapi
 A="$SMOKE_VARIANTS/a"
 { cat "$SMOKE_REPO/deploy/update.sh"; printf '# the updater of the next release\n'; } > "$SMOKE_VARIANTS/next-update.sh"
-{ cat "$SMOKE_REPO/deploy/frontend.sh"; printf '# the frontend entry point of the next release\n'; } > "$SMOKE_VARIANTS/next-frontend.sh"
-deploy_variant "$B_PACKAGED" b --generation 2 --minimum 2 --replace "frontend.sh=$SMOKE_VARIANTS/next-frontend.sh" --updater "$SMOKE_VARIANTS/next-update.sh" --publish "$A"
+deploy_variant "$B_PACKAGED" b --generation 2 --minimum 2 --updater "$SMOKE_VARIANTS/next-update.sh" --publish "$A"
 B="$SMOKE_VARIANTS/b"
 TAG_A="$(release_tag "$A")"; TAG_B="$(release_tag "$B")"
 new_stack update 41204 "$A"
@@ -72,7 +71,6 @@ check "that dump reads back" bash -c "cd '$STACK' && docker compose exec -T post
 expect "configuration and secrets are untouched" "$SECRETS_BEFORE" "$(cd "$STACK/config" && find . -type f | sort | xargs sha256sum | sha256sum)"
 expect ".env and orch.toml are untouched" "$CONFIG_BEFORE" "$(sha256sum "$STACK/.env" "$STACK/config/orch.toml" | sha256sum)"
 expect "compose.yml, which the release did not change, was not written" "$COMPOSE_BEFORE" "$(sha256sum < "$STACK/compose.yml")"
-check "the installed deployment files match the new release" deployment_files_match "$B/orch-deploy-$TAG_B.tar.gz"
 check "nginx.conf is the release's: it hands the key routes to the API" nginx_serves_keys
 check "the earlier nginx.conf was saved for a rollback" test -f "$STACK/runtime/update/files/$(sed -n 's/^files_previous=//p' "$STACK/runtime/update/files.state")/old/nginx.conf"
 check "the updater is the release's, replaced at the end" cmp -s "$STACK/update.sh" "$SMOKE_VARIANTS/next-update.sh"

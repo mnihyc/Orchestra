@@ -69,12 +69,12 @@ async fn holder_estimate(conn: &mut Conn) {
     .unwrap();
     let Some(body) = source
         .trim()
-        .rsplit_once("RETURN QUERY")
-        .map(|(_, walk)| walk)
+        .strip_prefix("BEGIN")
+        .and_then(|sql| sql.trim().strip_prefix("RETURN QUERY"))
         .and_then(|sql| sql.trim().strip_suffix("END"))
         .and_then(|sql| sql.trim().strip_suffix(';'))
     else {
-        eprintln!("large hierarchy generic holder plan needs the stored recursive return query");
+        eprintln!("large hierarchy generic holder plan needs one stored return query");
         return;
     };
     // Inspect the installed function's actual statement without executing it or binding
@@ -82,9 +82,7 @@ async fn holder_estimate(conn: &mut Conn) {
     let explain = sqlx::AssertSqlSafe(format!(
         "EXPLAIN (GENERIC_PLAN,FORMAT JSON)
          SELECT walked.* FROM (SELECT $1::uuid AS person,$2::timestamptz AS sampled_at,
-                                      $3::boolean AS include_admin,$4::uuid[] AS blocked_orgs,
-                                      $5::boolean AS has_deleted,$6::boolean AS check_scopes,
-                                      $7::boolean AS has_creation,$8::boolean AS has_named) inputs
+                                      $3::boolean AS system_admin) inputs
          CROSS JOIN LATERAL ({body}) walked"
     ));
     let mut tx = conn.begin().await.unwrap();

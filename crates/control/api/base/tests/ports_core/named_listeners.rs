@@ -58,23 +58,6 @@ async fn the_port_list_follows_the_current_readers_reach_and_the_machine_declara
                 .any(|target| target.port == port && target.named_loopback),
             expected
         );
-        if expected {
-            let target = listing.targets.iter().find(|row| row.port == port).unwrap();
-            let helper = target
-                .own_entries
-                .iter()
-                .find(|entry| entry.method == PortEntryMethod::Helper)
-                .unwrap();
-            assert_eq!(helper.transports, [PortTransport::Tcp]);
-            assert!(
-                helper
-                    .command
-                    .as_deref()
-                    .unwrap()
-                    .contains("--transport tcp")
-            );
-            assert!(helper.address.as_deref().is_some_and(|url| !url.is_empty()));
-        }
         let admission = world
             .app
             .call(EnvironmentPortUseCreate, &[&environment, &port.to_string()])

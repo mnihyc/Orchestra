@@ -38,8 +38,7 @@ pub use provider_owner::provider_owner_host_use;
 
 mod provider_creation;
 pub use provider_creation::{
-    ProviderBirth, provider_creation_host_use, provider_creation_hosts,
-    provider_creation_template_use,
+    provider_creation_host_use, provider_creation_hosts, provider_creation_template_use,
 };
 
 /// How many candidates are looked at in one round when a list is filtered by what the caller may
@@ -150,18 +149,6 @@ pub async fn read_into(
     absorb(conn, graph, found).await
 }
 
-pub(crate) async fn read_kind_into(
-    conn: &mut Conn,
-    graph: &mut Graph,
-    ids: &[Id],
-    kind: &str,
-) -> Result<Vec<Resource>, Error> {
-    match rows::opening_resource_facts_of_kind(conn, ids, kind).await? {
-        Some(found) => absorb(conn, graph, found).await,
-        None => read_into(conn, graph, ids).await,
-    }
-}
-
 async fn absorb(
     conn: &mut Conn,
     graph: &mut Graph,
@@ -214,7 +201,7 @@ pub fn site_of(graph: &Graph, resource: &Resource) -> Option<Site> {
 /// The resource `object`, with the nodes its home lies among and its site.
 pub async fn site(conn: &mut Conn, object: ObjectRef) -> Result<(Graph, Resource, Site), Error> {
     let mut graph = Graph::default();
-    let found = read_kind_into(conn, &mut graph, &[object.id], object.kind.as_str()).await?;
+    let found = read_into(conn, &mut graph, &[object.id]).await?;
     let resource = found
         .into_iter()
         .find(|resource| resource.object() == object)
@@ -352,41 +339,6 @@ pub async fn check(
     policy: Policy,
 ) -> Result<Decision, Error> {
     check_all(conn, principal, object, &[permission], policy).await
-}
-
-/// Ordinary fixed-dependency facts return no requester, refusal names or transport authority.
-pub(crate) async fn holds_for_subject<S: crate::holders::FrameSubject>(
-    conn: &mut Conn,
-    subject: &S,
-    object: ObjectRef,
-    permission: Permission,
-    policy: Policy,
-) -> Result<bool, Error> {
-    let (graph, _, site) = site(conn, object).await?;
-    if let Some(closing) = subject.suspension().closing(&site.orgs) {
-        return Err(Error::Suspended { org: closing.org() });
-    }
-    if !subject.reaches(site.path.as_deref()) {
-        return Ok(false);
-    }
-    let frame = Frame::load(
-        conn,
-        subject,
-        policy,
-        graph,
-        std::slice::from_ref(&site),
-        &[permission],
-    )
-    .await?;
-    if frame.ways(&site, permission).is_empty() {
-        return Ok(false);
-    }
-    if let Some(node) = site.archived_node
-        && !archive_allows(permission, Act::Use)
-    {
-        return Err(Error::Archived { node });
-    }
-    Ok(true)
 }
 
 /// Uses the physical machine's resource page, or the host that governs its node or unit.
@@ -653,40 +605,6 @@ pub struct Effective {
     pub held: Vec<Held>,
 }
 
-/// Held permissions on this resource, using the same decision as its access page.
-/// Consumers displaying only permissions do not need separate participation and role summaries.
-pub async fn held(
-    conn: &mut Conn,
-    principal: &Principal,
-    object: ObjectRef,
-    policy: Policy,
-) -> Result<Vec<Held>, Error> {
-    let (graph, _, site) = site(conn, object).await?;
-    held_at_site(conn, principal, graph, &site, policy).await
-}
-
-/// Held permissions at the resource site whose home supplied the policy.
-pub async fn held_at_site(
-    conn: &mut Conn,
-    principal: &Principal,
-    graph: Graph,
-    site: &Site,
-    policy: Policy,
-) -> Result<Vec<Held>, Error> {
-    let permissions = every_permission([site.kind]);
-    let frame = Frame::load_with_participation(
-        conn,
-        principal,
-        policy,
-        graph,
-        std::slice::from_ref(site),
-        &permissions,
-        &[],
-    )
-    .await?;
-    Ok(frame.effective(site))
-}
-
 /// What the person `principal` holds on the resource `object`.
 pub async fn effective(
     conn: &mut Conn,
@@ -845,7 +763,6 @@ pub fn use_permission(kind: ResourceKind) -> Option<Permission> {
         ResourceKind::McpServer => Some(Permission::McpUse),
         ResourceKind::Mount => Some(Permission::MountUse),
         ResourceKind::Skill => Some(Permission::SkillUse),
-        ResourceKind::Pool => Some(Permission::PoolUse),
         ResourceKind::Environment => None,
     }
 }

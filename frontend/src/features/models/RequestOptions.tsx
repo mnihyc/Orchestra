@@ -71,7 +71,7 @@ export function ModelRequestOptions({ providerId, model, protocol, ...props }: O
   const provider = useQuery({ ...providerQuery(providerId), enabled: providerId !== '' && model !== '', retry: false });
   const selected = models.data?.find((entry) => entry.model_name === model);
   const schemas = record(selected?.option_constraints);
-  const format = protocol === null ? undefined : protocol ?? (provider.data?.kind === 'subscription' ? 'native' : provider.data?.protocols[0]);
+  const format = protocol === null ? undefined : protocol ?? provider.data?.protocols[0];
   const schema = format === undefined ? undefined : schemas[format];
   const failure = models.error ?? provider.error;
   if (models.isLoading || provider.isLoading) return <SkeletonRows reads={[models, provider]} rows={2} />;

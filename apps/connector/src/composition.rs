@@ -474,29 +474,6 @@ pub async fn enroll_machine(
     ))
 }
 
-/// The verified harness builds of a machine a person connected, kept in `dir` where its platform can keep them.
-/// Elsewhere (Windows) the connector starts without them: it says that it cannot fetch named builds and uses the
-/// programs installed on the machine. A node's unit takes its builds from the node.
-fn open_build_cache(
-    dir: &Path,
-    managed: bool,
-) -> anyhow::Result<Option<Arc<dyn orch_connector_core::builds::BuildCache>>> {
-    if managed {
-        return Ok(None);
-    }
-    if !orch_node_core::tools::ToolCache::SUPPORTED {
-        tracing::info!(
-            "this platform keeps no verified harness builds: the programs installed here are used"
-        );
-        return Ok(None);
-    }
-    let cache = orch_node_core::tools::ToolCache::open(
-        &orch_node_core::settings::NodeSettings::in_dir(dir),
-    )
-    .context("opening the verified harness build cache")?;
-    Ok(Some(Arc::new(cache)))
-}
-
 /// `run`: starts the connector and keeps it running until the process is asked to stop.
 pub async fn run(dir: Option<PathBuf>, managed: bool, build: BuildInfo) -> anyhow::Result<()> {
     let named = dir.is_some();
@@ -588,7 +565,16 @@ pub async fn run(dir: Option<PathBuf>, managed: bool, build: BuildInfo) -> anyho
     }
 
     let tools_dir = launch.as_ref().map(|launch| launch.tools_dir.clone());
-    let build_cache = open_build_cache(&dir, managed)?;
+    let build_cache: Option<Arc<dyn orch_connector_core::builds::BuildCache>> = if managed {
+        None
+    } else {
+        Some(Arc::new(
+            orch_node_core::tools::ToolCache::open(
+                &orch_node_core::settings::NodeSettings::in_dir(&dir),
+            )
+            .context("opening the verified harness build cache")?,
+        ))
+    };
     let plugin_config = data.config(var).context("reading connector plugins")?;
     crate::enrollment_options::connector_roles(&plugin_config.connector.roles.join(","))?;
     let registrations = plugin_registrations(&plugin_config, var("ORCH_PLUGINS").as_deref())?;
@@ -772,18 +758,6 @@ mod tests {
 
     /// Thirty seconds allows a loaded machine to start the disposable scripted program without hanging a test.
     const PLUGIN_START_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
-
-    #[test]
-    fn a_connected_machine_starts_with_a_build_cache_only_where_its_platform_keeps_one() {
-        let data = tempfile::tempdir().unwrap();
-        let connected = open_build_cache(data.path(), false)
-            .expect("a platform that keeps no verified builds still starts its connector");
-        assert_eq!(connected.is_some(), cfg!(unix));
-        assert!(
-            open_build_cache(data.path(), true).unwrap().is_none(),
-            "a node's unit takes its builds from the node"
-        );
-    }
 
     async fn configured_program(
         kind: PluginKind,
@@ -1130,11 +1104,12 @@ mod tests {
     }
 
     #[test]
-    fn the_connector_reports_the_shipped_harnesses_and_their_executable_names() {
+    fn the_program_hosts_the_scripted_harness_and_the_two_real_ones_and_knows_what_claude_code_runs()
+     {
         let registry = adapters().unwrap();
         assert_eq!(
             adapter_kinds().unwrap(),
-            ["antigravity", "claude-code", "codex", "dsh", "fake"],
+            ["claude-code", "codex", "dsh", "fake"],
             "the kinds a machine says it can host"
         );
         assert_eq!(
@@ -1165,7 +1140,6 @@ mod tests {
                 "openai-responses",
                 "openai-chat",
                 "openai-embeddings",
-                "google-interactions",
                 "anthropic-messages"
             ]
         );
@@ -1190,21 +1164,6 @@ mod tests {
             None
         );
         assert_eq!(chat.resolve(&Method::POST, "/v1/responses"), None);
-        let google = protocols.get("google-interactions").unwrap();
-        assert_eq!(
-            google
-                .resolve(&Method::POST, "/v1beta/interactions")
-                .as_deref(),
-            Some("/interactions")
-        );
-        assert_eq!(
-            google.resolve(&Method::GET, "/v1beta/models").as_deref(),
-            Some("/models")
-        );
-        assert_eq!(
-            google.resolve(&Method::DELETE, "/v1beta/interactions"),
-            None
-        );
         let messages = protocols.get("anthropic-messages").unwrap();
         assert_eq!(
             messages.resolve(&Method::POST, "/v1/messages").as_deref(),

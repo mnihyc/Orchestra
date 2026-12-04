@@ -5,7 +5,6 @@ keywords: [reference, settings, options, states, errors, 参考, 设置, 选项,
 heading_id.条目: entries
 heading_id.提供方操作默认值: provider-operation-defaults
 summary: 每个设置可以在哪里设定，以及它改变什么。
-heading_id.资源池: resource-pools
 ---
 
 # 设置参考
@@ -19,14 +18,8 @@ heading_id.资源池: resource-pools
 | 参考标识 | 含义 |
 | --- | --- |
 | `setting:agents.harness_fetch_timeout_secs` | **程序下载时限** — 下载并校验指定代理构建的额外秒数，默认 1800 秒，与主机工具准备时限一致；已安装的本地程序沿用普通启动时限。 |
-| `setting:mount.copy_review_secs` | **复制方案有效期** — 可在系统或组织设置的正整数秒数，默认为 900 秒（15 分钟）。除时钟表示范围外没有固定上限；已接受的任务保留原方案。 |
-| `setting:mount.delete_data_fate` | **删除挂载时的数据去向** — 默认保留，也可在有权限时预选立即清除。每次删除仍会展示实际可选去向，销毁由 Orch 管理的数据须输入挂载名称。借用的现有目录始终保留。 |
-| `setting:server.update_prepare_timeout_secs` | **服务器更新准备时间** — 默认 60 秒，供随服务端安装的节点准备固定主机更新器。须为正数，除原生时钟表示范围外没有固定上限。发布获取、就绪检查及回滚仍由 update.sh 管理。 |
-| `setting:public_address.prepare_timeout_secs` | **地址准备等待时间** — 默认等待 60 秒，以完成受管证书及前端进程验证和所有候选来源地址验证。必须为正数，除时钟表示范围外没有固定上限；失败时保留生效版本。 |
-| `setting:public_address.probe_interval_ms` | **地址探测间隔** — 证书版本载入期间，两次新的浏览器访问探测默认间隔 250 毫秒；必须为正数，没有固定上限。 |
-| `setting:gateways.primary_change_timeout_secs` | **网关更改等待时间** — 等待保存主网关选择及其持久原生回执的时间，包含重新连接；默认 30 秒，必须为正数，除时钟表示范围外没有固定上限。 |
 | `setting:calls.rules` | **调用恢复** — 模型调用失败时按顺序重试、继续、故障转移或等待的规则。 |
-| `setting:calls.repeat_limit` | **重复次数** — 重复时间窗口内同类故障允许自动恢复的次数；零表示不自动恢复。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:calls.repeat_limit` | **重复次数** — 重复时间窗口内同类故障允许自动恢复的次数；零表示不自动恢复。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:calls.repeat_window` | **重复时间窗口** — 用于停止反复恢复的滚动时间窗口。 |
 | `setting:calls.notify_on_stop` | **停止时通知** — 重复保护停止恢复时向会话所有者发送一条通知。 |
 | `setting:calls.return` | **故障转移后** — 下一轮时在原选择恢复可用后切回，或继续使用候选项。 |
@@ -49,29 +42,29 @@ heading_id.资源池: resource-pools
 | `setting:agents.web_action_wait_secs` | **网页操作等待时间** — 关闭尚未报告结束的原生 Codex 网页操作行，并说明原因。默认 120 秒，沿所在位置的设置继承，没有固定上限。轮次继续运行，之后真正到达的结束事件仍可更新同一行。会话重新打开时生效。 |
 | `setting:agents.native_result_wait_ms` | **原生结果等待时间** — 为声明了保留证据读取等待的程序提供系统默认值 2000 毫秒。程序配置可在引擎的中断等待窗口内选择其他值。读取超时保留操作已报告的结果，未证实用量保持未知，其他会话继续运行。程序重新启动时生效。 |
 | `setting:agents.native_result_buffer_bytes` | **原生结果缓冲区** — 会话读取可选证据时，按顺序保留后续原生输入的系统默认值，默认为 8 MiB。程序配置可选择其他大小，包括零。缓冲区满时，只将可选读取结束为未验证；所有输入继续处理。程序重新启动时生效。 |
-| `setting:agents.subagents_at_once` | **同时运行的子智能体** — 智能体程序可同时运行的子智能体数量。此处及上级位置中的最小值生效；不支持的控件会说明无法适用的原因。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:agents.subagent_depth` | **子智能体层数** — 子智能体可启动的层数；1 表示不能再嵌套。此处及上级位置中的最小值生效；不支持的控件会说明无法适用的原因。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:agents.subagents_at_once` | **同时运行的子智能体** — 智能体程序可同时运行的子智能体数量。此处及上级位置中的最小值生效；不支持的控件会说明无法适用的原因。 |
+| `setting:agents.subagent_depth` | **子智能体层数** — 子智能体可启动的层数；1 表示不能再嵌套。此处及上级位置中的最小值生效；不支持的控件会说明无法适用的原因。 |
 | `setting:agents.skills` | **技能** — 按技能指定此处会话的智能体可使用哪些技能：关闭、最新版本或固定版本；下级位置可以更改或关闭继承的技能。 |
 | `setting:agents.personal_skills` | **个人技能** — 会话的智能体是否也能使用发起该会话的人自己的技能。 下级可以关闭此权限，不能推翻上级的禁止。 |
 | `setting:thread.cwd` | **起始目录** — 智能体在此会话目录中启动的位置，填写相对路径。 |
 | `setting:thread.side_threads` | **旁路会话** — 是否可以从此处的会话发起旁路会话。 下级可以关闭此权限，不能推翻上级的禁止。 |
-| `setting:thread.side_max` | **同时打开的旁路会话** — 同一个会话最多可以同时打开多少个旁路会话。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:thread.side_idle_hours` | **旁路会话空闲时间** — 打开的旁路会话多少小时没有新一轮工作后关闭。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:thread.side_max` | **同时打开的旁路会话** — 同一个会话最多可以同时打开多少个旁路会话。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:thread.side_idle_hours` | **旁路会话空闲时间** — 打开的旁路会话多少小时没有新一轮工作后关闭。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:thread.inputs_without_use` | **无使用权的写入者** — 可以在此写入、但无权使用该会话所用模型或环境的人，向智能体发送的消息会如何处理。 下级只能选择更严格的选项。 严格程度依次为：`allowed` → `held` → `refused`，最后一项最严格。 |
 | `setting:thread.switch_history` | **切换时的历史** — 切换或分叉时，除非计划另有选择，默认带上多少对话。 |
-| `setting:thread.switch_carry_share` | **延续的上下文** — 切换时可以用延续的对话占用新模型上下文窗口的比例。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:thread.native_fork_check_bytes` | **内置分叉检查大小** — 对话最多占多大空间时，才会拿程序自己保存的对话记录来核对某一轮次处的分叉，从而由程序自己完成分叉。更长的对话改为带入放得下的最近轮次。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:thread.read_turn_bytes` | **单轮读取大小** — Orch 把某一轮读入对话摘要或目标检查时，该轮消息完整写出后最多可占的大小；更大的一轮只标明其位置，不读取其中任何内容。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:thread.switch_carry_share` | **延续的上下文** — 切换时可以用延续的对话占用新模型上下文窗口的比例。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:thread.native_fork_check_bytes` | **内置分叉检查大小** — 对话最多占多大空间时，才会拿程序自己保存的对话记录来核对某一轮次处的分叉，从而由程序自己完成分叉。更长的对话改为带入放得下的最近轮次。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:thread.read_turn_bytes` | **单轮读取大小** — Orch 把某一轮读入对话摘要或目标检查时，该轮消息完整写出后最多可占的大小；更大的一轮只标明其位置，不读取其中任何内容。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:thread.plan_first` | **先规划** — 会话的第一条消息是否默认打开输入框的计划开关。审批模式保持不变。 |
 | `setting:thread.plan_answered_by` | **谁来回应计划** — 谁可以对智能体提出的计划选择继续执行或继续规划。 下级只能选择更严格的选项。 严格程度依次为：`writers` → `managers`，最后一项最严格。 |
 | `setting:thread.silent_after_secs` | **无进展提示** — 运行中的智能体在没有工具运行时，多少秒没有任何新内容后，状态行才会说明已经多久没有新进展。 |
-| `setting:thread.goal.max_turns` | **目标轮数** — 目标在此最多可用的轮数；0 表示不限。目标可设定更低的自身限额，不能提高上级位置的上限。下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:thread.goal.max_minutes` | **目标分钟数** — 目标在此最多可处于进行状态的分钟数；0 表示不限。每轮之间检查，不会打断正在进行的一轮。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:thread.goal.max_credits` | **目标点数** — 目标在此最多可用的点数，写作小数；0 表示不限。用量上限照常有效。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:thread.goal.max_turns` | **目标轮数** — 目标在此最多可用的轮数；0 表示不限。目标可设定更低的自身限额，不能提高上级位置的上限。下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:thread.goal.max_minutes` | **目标分钟数** — 目标在此最多可处于进行状态的分钟数；0 表示不限。每轮之间检查，不会打断正在进行的一轮。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:thread.goal.max_credits` | **目标点数** — 目标在此最多可用的点数，写作小数；0 表示不限。用量上限照常有效。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:approval.mode` | **审批模式** — 智能体程序在执行操作前如何请求同意：询问、按需询问、自动审查（由它自己的审查模型决定）或跳过提示（不再询问）。 |
 | `setting:approval.allowed_modes` | **可选审批模式** — 此处允许选择哪些审批模式。 |
 | `setting:sandbox.mode` | **工具权限** — 智能体程序允许命令做什么：读取文件、修改工作区文件，或使用环境允许的全部功能。 |
-| `setting:agent.messages` | **给智能体的说明** — 按消息类别替换 Orch 自己发送给智能体的说明文字。 `turn_pool_access_changed` 说明上一轮因实时资源池权限变化而停止，不会假称某个人评判并终止了任务。 |
+| `setting:agent.messages` | **给智能体的说明** — 按消息类别替换 Orch 自己发送给智能体的说明文字。 |
 | `setting:models.allowed` | **允许的模型** — 填写在此处允许使用的模型名称模式。 |
 | `setting:services.allowed` | **允许的服务** — 指定此处允许使用的已启用提供方服务名称模式；每个设置了列表的位置都必须包含该服务。 |
 | `setting:providers.allowed` | **允许的提供者** — 用提供者的 Orch 地址匹配规则限制选择；每个设置了列表的位置都必须允许此处工作所用的提供者。 |
@@ -83,7 +76,7 @@ heading_id.资源池: resource-pools
 | `setting:env.default_id` | **默认环境** — 新会话共享环境且未另选时使用的环境。创建者必须能管理该环境。清除本级选择后继承上级。 |
 | `setting:env.update` | **环境更新** — 环境落后于当前配置时，是等待有人更新，还是在每次启动时更新。 |
 | `setting:env.template_id` | **环境模板** — 用于创建托管环境的模板。 |
-| `setting:env.host_id` | **环境宿主机** — 创建新环境时选择的宿主机或宿主机池；未设置时选择可用空间最多的宿主机。已有环境保留已准入的宿主机。 |
+| `setting:env.host_id` | **环境主机** — 用于创建托管环境的主机；未指定时选择可用空间最多的主机。 |
 | `setting:env.runtime` | **容器容器运行时** — 选择主机提供的容器容器容器运行时。留空时使用模板的默认容器容器容器运行时。 |
 | `setting:environments.runtimes` | **容器容器运行时规则** — 按名称允许、禁止或要求容器运行时。* 代表未单独指定的全部容器运行时。 |
 | `setting:env.storage` | **环境存储** — 用于新建工作区、主目录和连接器状态数据的命名机器存储。已有数据保留记录的位置。 |
@@ -125,8 +118,8 @@ heading_id.资源池: resource-pools
 | `setting:exec.offers` | **提供的执行方式** — 与提供方一起运行的智能体如何在此环境中运行工具，以及尝试这些方式的顺序。 |
 | `setting:exec.orch_tools` | **Orch 自身的工具** — 是否向在此环境工作的智能体提供 Orch 自身的工具。 |
 | `setting:orch_tools.enabled` | **Orch 工具** — 允许提供给智能体的 Orch 工具。 |
-| `setting:orch_tools.owner_reads` | **个人读取工具** — 默认关闭。允许会话使用所有者当前的读取权限，共享后仍保持启用。受众提示条显示谁可查看或操作，并说明个人读取内容对他们可见。共享先前结果前仍需知情确认。下级可以关闭此权限，不能推翻上级的禁止。 |
-| `setting:orch_tools.calls_per_minute` | **每分钟工具调用** — 一个会话的智能体每分钟最多调用多少次 Orch 工具。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:orch_tools.owner_reads` | **个人读取工具** — 默认关闭。允许会话使用所有者当前的读取权限，共享后仍保持启用。受众提示条显示谁可查看或操作，并说明个人读取内容对他们可见。共享先前结果前仍需知情确认。 |
+| `setting:orch_tools.calls_per_minute` | **每分钟工具调用** — 一个会话的智能体每分钟最多调用多少次 Orch 工具。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:orch_tools.read_bytes` | **共享读取字节数** — 共享读取或工具回复的默认 UTF-8 字节数；请求可选择其他正数字节窗口。 |
 | `setting:orch_tools.list_depth` | **共享列表深度** — 共享列表的默认层级；续读保留其余条目。 |
 | `setting:orch_tools.list_rows` | **共享列表行数** — 共享列表每页的默认行数；请求可选择其他正数窗口。 |
@@ -153,13 +146,13 @@ heading_id.资源池: resource-pools
 | `option:threads.agent_access.parts.thread_fork` | 派生会话的权限。 |
 | `option:threads.agent_access.parts.thread_archive` | 归档会话的权限。 |
 | `setting:threads.let_viewers_in` | **查看者可以打开环境** — 新建会话时，是否默认允许查看者阅读文件、终端和显示画面，不授予使用或修改权限。创建者确认该选择；更改此默认值本身不会授予任何权限。 |
-| `setting:broadcast.chat_messages_per_hour` | **智能体每小时聊天消息** — 同一来源在滚动一小时内向所有聊天成功发送的消息数量；零表示禁止发送。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:sharing.snapshot_max_bytes` | **最大分享副本** — 单次请求可分享给智能体的最大副本大小，以字节计。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:export.max_bytes` | **最大导出文件** — 此处内容单次导出的最大文件大小，以字节计。超过上限时不开始导出，并说明实际大小。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:export.max_items` | **导出内容数量** — 此处内容的一次导出最多包含多少个对话、聊天和文档。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:broadcast.chat_messages_per_hour` | **智能体每小时聊天消息** — 同一来源在滚动一小时内向所有聊天成功发送的消息数量；零表示禁止发送。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:sharing.snapshot_max_bytes` | **最大分享副本** — 单次请求可分享给智能体的最大副本大小，以字节计。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:export.max_bytes` | **最大导出文件** — 此处内容单次导出的最大文件大小，以字节计。超过上限时不开始导出，并说明实际大小。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:export.max_items` | **导出内容数量** — 此处内容的一次导出最多包含多少个对话、聊天和文档。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:export.keep_hours` | **导出保留时间** — 完成的导出保留多少小时供发起人下载，然后移除。 |
-| `setting:import.max_bytes` | **导入大小限额** — 单次导入允许的展开后字节数。未设置时沿用此位置的导出大小限额。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:import.max_items` | **导入项目限额** — 单次导入允许的对象数量。未设置时沿用此位置的导出项目限额。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:import.max_bytes` | **导入大小限额** — 单次导入允许的展开后字节数。未设置时沿用此位置的导出大小限额。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:import.max_items` | **导入项目限额** — 单次导入允许的对象数量。未设置时沿用此位置的导出项目限额。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:workspace.ignore` | **忽略的路径** — 按 gitignore 写法填写、要在工作区中隐藏的路径模式：它们不会出现在文件列表、搜索、目录树列表和轮次文件记录中，也不能通过 Orch 读取或写入。这是为了隐藏想隐藏的内容，不是为了提速：大型目录不需要这份列表。 |
 | `setting:workspace.index` | **工作区索引** — 是否为整个工作区建立索引以便离线使用，还是只在环境在线时列出文件。无论目录树多大，在线的工作区都按目录逐层从其机器上列出。 |
 | `setting:workspace.index_entries` | **缓存文件条目** — 增量工作集中保留的路径元数据条目数；更大的目录仍可实时浏览和搜索。 |
@@ -176,7 +169,6 @@ heading_id.资源池: resource-pools
 | `setting:workspace.archive_results` | **归档行数** — 每页默认行数；请求可选择其他大小，续读保留其余结果。 |
 | `setting:workspace.search_slice_secs` | **文件搜索时间片** — 单个文件搜索页面使用的秒数；续读会继续其余搜索。 |
 | `setting:workspace.git_diff_bytes` | **差异读取字节数** — 单次差异读取的默认字节数；其余所选差异可继续读取。 |
-| `setting:source.clone_idle_secs` | **克隆空闲时限** — 克隆在指定秒数内未取得传输进展时停止，可以重试。 |
 | `setting:source.repository_url` | **源代码仓库** — 仅在会话目录尚不存在时准备的仓库；已有目录保留自己的文件。 |
 | `setting:source.branch` | **源代码分支** — 准备哪个分支；未指定时使用仓库公布的默认分支。 |
 | `setting:source.secret_name` | **源代码读取机密** — 用于通过 HTTPS 读取仓库的现有机密的名称；其值只提供给准备仓库的命令。 |
@@ -189,22 +181,22 @@ heading_id.资源池: resource-pools
 | `setting:broadcast.agent_options` | **智能体可选的公告选项** — 智能体可为一条公告覆盖的投递方式，不含唤醒；每次发送单独选择唤醒。 下级可以移除允许的选项，不能加入上级排除的选项。 |
 | `setting:terminal.enabled` | **终端** — 是否允许打开交互终端。 下级可以关闭此权限，不能推翻上级的禁止。 |
 | `setting:terminal.record` | **保留终端最后输出** — 终端关闭时，是否在环境历史中保留最后的输出。 |
-| `setting:terminal.detached_minutes` | **终端无人连接时间** — 终端在没有人连接后继续运行多少分钟，然后关闭。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:terminal.max_per_person` | **每人的终端数** — 每个人在一个环境中可同时打开的终端数量。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:terminal.max_per_environment` | **每个环境的终端数** — 一个环境内所有人合计最多可以同时打开多少个终端。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:terminal.detached_minutes` | **终端无人连接时间** — 终端在没有人连接后继续运行多少分钟，然后关闭。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:terminal.max_per_person` | **每人的终端数** — 每个人在一个环境中可同时打开的终端数量。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:terminal.max_per_environment` | **每个环境的终端数** — 一个环境内所有人合计最多可以同时打开多少个终端。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:browser.enabled` | **浏览器功能** — 此处环境是否显示浏览器、按请求启动浏览器，并向智能体提供浏览器工具。关闭后，智能体仍可能像运行其他程序一样运行浏览器。 下级可以关闭此权限，不能推翻上级的禁止。 |
 | `setting:ports.enabled` | **端口访问** — 已有环境入口权限的人是否可通过 Orch 访问归属该环境的 TCP 和 UDP 端口。 下级可以关闭此权限，不能推翻上级的禁止。 |
-| `setting:ports.max_open` | **扩大开放的端口数** — 有扩大访问范围或待审批访问范围的不同端口数量上限；零仍保留已有入口的自身访问。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:ports.link_max_secs` | **端口链接有效期** — 端口链接从创建起的最长有效时间，包括后来更改到期时间的情况。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:requests.expiry_minutes` | **智能体请求等待期限** — 智能体发起的边界审批请求最长可以等待多久；请求的端口链接若更早到期，也会结束该请求。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:ports.max_open` | **扩大开放的端口数** — 有扩大访问范围或待审批访问范围的不同端口数量上限；零仍保留已有入口的自身访问。 |
+| `setting:ports.link_max_secs` | **端口链接有效期** — 端口链接从创建起的最长有效时间，包括后来更改到期时间的情况。 |
+| `setting:requests.expiry_minutes` | **智能体请求等待期限** — 智能体发起的边界审批请求最长可以等待多久；请求的端口链接若更早到期，也会结束该请求。 |
 | `setting:browser.preset` | **浏览器启动方式** — 没有另行选择时如何启动浏览器：无窗口无显示桌面，或在 Orch 为其打开的显示桌面中显示窗口。 |
 | `setting:browser.args` | **浏览器启动参数** — 添加到浏览器启动命令的参数；不能在此设置 Orch 自行提供的参数、配置文件目录或控制地址。 |
 | `setting:browser.viewport` | **浏览器窗口大小** — 新浏览器窗口的宽和高，从 320×240 到 3840×2160。 |
 | `setting:browser.idle_minutes` | **浏览器空闲关闭时间** — Orch 启动的浏览器在没有人观看或操作、也没有智能体工具使用后，空闲多少分钟自动关闭；零表示永不自动关闭。 |
-| `setting:browser.max_per_environment` | **每个环境的浏览器数** — 一个环境内最多同时运行多少个由 Orch 启动的浏览器。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:browser.max_per_environment` | **每个环境的浏览器数** — 一个环境内最多同时运行多少个由 Orch 启动的浏览器。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:vnc.enabled` | **显示桌面功能** — 此处环境是否显示桌面、按请求打开桌面，并向智能体提供桌面工具。 下级可以关闭此权限，不能推翻上级的禁止。 |
 | `setting:vnc.geometry` | **显示桌面大小** — Orch 打开的显示桌面的宽和高，从 320×240 到 3840×2160。 |
-| `setting:vnc.max_per_environment` | **每个环境的显示桌面数** — 一个环境内最多同时运行多少个由 Orch 打开的显示桌面。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:vnc.max_per_environment` | **每个环境的显示桌面数** — 一个环境内最多同时运行多少个由 Orch 打开的显示桌面。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:env.idle_warning_minutes` | **空闲停止提醒** — 在环境因空闲停止前多少分钟发送提醒；零表示不提醒。 |
 | `setting:env.removed_keep_days` | **移除后保留文件** — 移除环境后保留其自有文件的天数，受系统保留期限约束；0 表示可立即永久移除。 |
 | `setting:env.unused_remove_days` | **未使用时移除环境** — 从模板创建的环境连续多少天没有会话使用后安排移除；零表示永不自动移除。 |
@@ -215,10 +207,8 @@ heading_id.资源池: resource-pools
 | `setting:hosts.when_full` | **主机已满时** — 在已满主机上创建或迁入环境时，仅提醒，还是提前拒绝。 |
 | `setting:runtime.idle_stop_minutes` | **托管提供方空闲停止** — 默认值 0 会让托管提供方持续运行。正数表示在没有会话或运行中的轮次后，空闲这些分钟便停止。定时读取会保持其停止状态，直到轮次、登录、启动、刷新或凭据续期再次启动它。 |
 | `setting:runtime.template_id` | **托管提供方模板** — 用于创建托管提供者运行时的提供者模板。 |
-| `setting:runtime.host_id` | **运行时宿主机** — 创建新提供者运行时时选择的宿主机或宿主机池；未设置时选择可用空间最多的宿主机。已有卷保留在已准入的宿主机上。 |
+| `setting:runtime.host_id` | **托管提供方主机** — 用于创建托管提供方的主机；未指定时选择可用空间最多的主机。 |
 | `setting:runtime.resources` | **托管提供方上限** — 在模板基础上设置处理器、内存、进程和磁盘上限。驱动会报告能够强制执行的上限。 |
-| `setting:delegation.background_headroom_percent` | **后台套餐预留比例** — 为其他工作保留的订阅套餐百分比。零表示关闭。启用后，当适用窗口的剩余额度不高于预留比例，或缺少当前观测数据时，自动生成的标题、标签和资源摘要将等待。系统会按提供方观测周期重新检查同一请求。个人刷新和已获准执行的工作继续使用原有额度。 |
-| `setting:delegation.session_idle_secs` | **上下文空闲时长** — 默认在空闲 300 秒后关闭委派程序的私有会话；零表示工作结束后立即关闭。保留助手线程的历史和提供方独立的运行时策略，不影响正在运行或后续独立的工作。 |
 | `option:runtime.resources.cpu_millis` | CPU 配额，以千分之一个 CPU 为单位。 |
 | `option:runtime.resources.memory_mb` | 内存配额，单位为 MiB。 |
 | `option:runtime.resources.memory_swap_mb` | 内存与交换空间的合计配额，单位为 MiB。 |
@@ -262,19 +252,19 @@ heading_id.资源池: resource-pools
 | `setting:providers.subscription_harnesses` | **允许的订阅类型** — 此处允许将哪些智能体程序的订阅添加为提供方。 |
 | `setting:providers.subscription_sharing` | **可分享的订阅类型** — 允许哪些智能体程序的订阅供所有者以外的人使用。 |
 | `setting:resources.created_by_members` | **成员可创建的资源** — 普通成员可在组织中为自己创建哪些类型的资源。 |
-| `setting:skills.max_bytes` | **技能大小** — 一个技能版本的所有文件合计最多可占用的字节数。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:skills.max_files` | **技能文件数** — 一个技能版本最多可包含的文件数。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:skills.max_bytes` | **技能大小** — 一个技能版本的所有文件合计最多可占用的字节数。 |
+| `setting:skills.max_files` | **技能文件数** — 一个技能版本最多可包含的文件数。 |
 | `setting:notify.subagents` | **子智能体通知** — 会话的某个子智能体完成、失败或被停止时，是否像轮次结束时一样通知关注该会话的人。 |
-| `setting:message.body_max_chars` | **消息长度** — 管理员消息可包含的字符数；系统或组织可修改默认值。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:message.body_max_chars` | **消息长度** — 管理员消息可包含的字符数；系统或组织可修改默认值。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:notify.operations` | **操作通知** — 操作中的“通知”默认在阻断工作时勾选、始终勾选或始终不勾选。操作者确认选择；接收者仍按自己的通知选项接收。默认从不勾选。 |
-| `setting:broadcast.rate_per_hour` | **每小时公告数** — 一个会话的智能体在滚动一小时内最多发送多少条公告；默认 12，零表示不允许发送。会话消息单独计数。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:broadcast.thread_messages_per_hour` | **每小时会话消息数** — 一个发送会话的智能体在滚动一小时内最多向单个会话发送多少条消息；默认 60，零表示不允许发送。公告单独计数。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:broadcast.rate_per_hour` | **每小时公告数** — 一个会话的智能体在滚动一小时内最多发送多少条公告；默认 12，零表示不允许发送。会话消息单独计数。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:broadcast.thread_messages_per_hour` | **每小时会话消息数** — 一个发送会话的智能体在滚动一小时内最多向单个会话发送多少条消息；默认 60，零表示不允许发送。系统、组织、项目或话题可替换继承值，但须遵守锁定。公告单独计数。 |
 | `setting:capability.recreate_grace_secs` | **重建等待时间** — 重建在中断运行中的工作轮次前，允许它们完成的等待秒数；0 表示立即中断。 |
 | `setting:access.request_expiry_minutes` | **访问请求有效期** — 无人决定的访问请求多少分钟后到期。 |
 | `setting:access.max_pending_requests` | **待处理访问请求数** — 一个人最多可以有多少个等待决定的访问请求。 |
 | `setting:access.quick_grant_durations` | **快捷授权时长** — 一键授予访问权限的可选时长：正整数天数后加 d，或用 always 表示永久。 下级可以移除允许的选项，不能加入上级排除的选项。 |
 | `setting:nodes.new_color` | **新位置颜色** — 新位置采用所属类型的图标颜色，还是从十二种颜色中随机选择。 |
-| `setting:tags.max_per_place` | **位置标签数** — 一个位置最多可以具有多少个标签；0 表示不允许标签。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:tags.max_per_place` | **位置标签数** — 一个位置最多可以具有多少个标签；0 表示不允许标签。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:agent.default_provider_id` | **新会话的提供方** — 新会话首先使用的提供方，填写其标识。 |
 | `setting:agent.default_agent_id` | **新会话的智能体配置** — 新会话首先使用的智能体配置，填写其标识。 |
 | `setting:templates.restricted_drivers` | **受限模板驱动** — 哪些驱动的模板只能由系统管理员定义。 |
@@ -296,15 +286,11 @@ heading_id.资源池: resource-pools
 | `setting:credential.refresh_min_interval_secs` | **凭据续期间隔** — 系统默认值为 30 秒，仅控制即将到期的共享副本自动续期之间的间隔；0 表示不设间隔。执行程序请求新副本时，当前发放结束后即处理，不受此间隔限制。原始登录仍由提供方保管。 |
 | `setting:auto.title` | **自动标题** — 自动标题的来源：不生成、使用首条输入、使用智能体提供的标题，或生成摘要。 |
 | `setting:auto.tags` | **自动标签** — 摘要器是否为位置设置标签。 |
-| `setting:summary.handoff_input_share` | **摘要输入比例** — 交接、分叉或目标核对发送给摘要模型的对话最多占其上下文窗口的比例：先发最新的轮次，更早的只发一行索引。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:summary.handoff_input_share` | **摘要输入比例** — 交接、分叉或目标核对发送给摘要模型的对话最多占其上下文窗口的比例：先发最新的轮次，更早的只发一行索引。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:auto.summarizer` | **摘要器** — 摘要器及模型的词元额度。目标字符数另行设置。 |
-| `option:auto.summarizer.backend` | 完整的模型后端选择，包含执行路由、账号模型供给和适配器引用；重新读取不会更换路由或账单来源。 |
-| `option:auto.summarizer.backend.route` | 模型生成器选定的已安装执行路由；路由不可用时说明原因，不自动替换。 |
-| `option:auto.summarizer.backend.offering` | 选定的账号及其模型标识。 |
-| `option:auto.summarizer.backend.offering.provider` | 选定的提供方标识；仍须满足通常的使用权限和共享规则。 |
-| `option:auto.summarizer.backend.offering.offering` | 选定提供方中的模型路由名称。 |
-| `option:auto.summarizer.backend.config` | 适配器拥有的引用，必要时包含经允许的程序执行位置；不包含凭据或来源权限。 |
 | `option:auto.summarizer.kind` | 声明的数据源或内容类型。 |
+| `option:auto.summarizer.provider_id` | 模型摘要器所用的 API 提供方，仍须满足当前使用权限和用量上限。 |
+| `option:auto.summarizer.model_name` | 模型摘要器在所选提供方中使用的已启用模型名称。 |
 | `option:auto.summarizer.params` | 模型摘要器的提供方请求选项。明确选择的推理强度会保留，仍受当前模型和权限约束。 |
 | `option:auto.summarizer.answer_max_output_tokens` | 模型摘要器为段落、描述、标签和交接保留的答案词元，默认 1,024，与目标字符数和额外推理空间分开。 |
 | `option:auto.summarizer.title_max_output_tokens` | 模型摘要器为标题保留的答案词元，默认 120，与标题的 80 字符目标和额外推理空间分开。 |
@@ -321,8 +307,9 @@ heading_id.资源池: resource-pools
 | `option:capability.policy.*.approver_scope` | 由哪个区域提供审批人。 |
 | `setting:sharing.allow_external` | **所有者可分享给外部人员** — 允许此处内容的所有者在权限页中添加组织树以外的人。 下级可以关闭此权限，不能推翻上级的禁止。 |
 | `setting:sharing.allow_copy_out` | **复制到其他组织** — 是否允许把此处的对象复制或移动到其他组织。默认开启。下级可以关闭此权限，不能推翻上级的禁止；导出和在目标位置创建仍需各自的权限。 |
-| `setting:sharing.external_max_minutes` | **外部访问有效期** — 点名外部人员的访问条目从写入或续期起最多可以有效多少分钟。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:sharing.external_max_minutes` | **外部访问有效期** — 点名外部人员的访问条目从写入或续期起最多可以有效多少分钟。 |
 | `setting:sharing.allow_holders` | **权限持有人可分享** — 不拥有对象也不管理权限页的人，是否可在自己已有权限范围内分享：添加权限持有人、授予位置角色或分享给智能体。关闭时，仅所有者和权限页管理者可分享。 下级可以关闭此权限，不能推翻上级的禁止。 |
+| `setting:sharing.on_link` | **发送时共享查看权限** — 此处发送链接时的默认查看权限共享选项。每个人也可以在个人设置中关闭。 |
 | `setting:usage.rates` | **价格表** — 按模型 ID 匹配规则设置使用价格，以点数计。 |
 | `option:usage.rates.*.web_search_per_call` | 每次成功网络搜索的点数。 |
 | `option:usage.rates.*.input_per_mtok` | 每百万输入词元的点数。 |
@@ -349,8 +336,8 @@ heading_id.资源池: resource-pools
 | `setting:chat.direct` | **私聊和群聊** — 根组织的成员是否可以相互发起私聊或群聊。 下级只能选择更严格的选项。 严格程度依次为：`members` → `off`，最后一项最严格。 |
 | `setting:chat.group_max_members` | **群聊人数** — 一个群聊最多可以包含多少人。 |
 | `setting:chat.group_mentions` | **角色和群组提及** — 谁可以点名当前读者中的角色或群组受众：聊天写入者，或群聊的当前管理者。 下级只能选择更严格的选项。 严格程度依次为：`writers` → `managers`，最后一项最严格。 |
-| `setting:notifications.person_rate_per_hour` | **每小时可通知的人数** — 每人在一个根组织内、滚动一小时中可主动通知的人数；0 表示不限制。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:notifications.person_note_chars` | **人员通知备注长度** — 可选通知备注允许的字符数；0 表示不能添加备注。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:notifications.person_rate_per_hour` | **每小时可通知的人数** — 每人在一个根组织内、滚动一小时中可主动通知的人数；0 表示不限制。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:notifications.person_note_chars` | **人员通知备注长度** — 可选通知备注允许的字符数；0 表示不能添加备注。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:references.preview_bytes` | **文件预览大小** — 引用卡片读取文本摘录的字节数。 |
 | `setting:references.preview_lines` | **文件预览上下文** — 引用行前后显示的行数；0 表示仅显示引用行。 |
 | `setting:files.preview_source_bytes` | **预览原文件大小** — 生成静态文件预览时可解码的原文件大小上限。 |
@@ -362,12 +349,12 @@ heading_id.资源池: resource-pools
 | `setting:files.native_image_bytes` | **直接发送的图片大小** — 可直接发送给模型的图片大小上限；更大的图片通过路径交付，设为零则始终使用路径。 |
 | `setting:docs.enabled` | **创建文档** — 是否允许在此处节点旁创建新文档。 下级可以关闭此权限，不能推翻上级的禁止。 |
 | `setting:docs.templates` | **文档起始内容** — 在此处创建文档时可选择的、当前可读的普通文档。作为模板不授予来源访问权或创建权限。 |
-| `setting:docs.max_bytes` | **文档大小** — 此处单个文档最多可包含的文本大小。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:docs.max_blocks` | **文档区块数** — 此处单个文档最多可以包含多少个区块。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:docs.versions_kept` | **文档版本数** — 此处单个文档最多保留多少个版本。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:docs.history_max_bytes` | **文档历史大小** — 此处单个文档保留的所有版本合计最多占用多少字节。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:docs.file_max_bytes` | **文档单个文件大小** — 此处文档内单个文件的最大字节数。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:docs.files_max_bytes` | **文档文件总大小** — 此处单个文档内所有文件合计的最大字节数。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:docs.max_bytes` | **文档大小** — 此处单个文档最多可包含的文本大小。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:docs.max_blocks` | **文档区块数** — 此处单个文档最多可以包含多少个区块。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:docs.versions_kept` | **文档版本数** — 此处单个文档最多保留多少个版本。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:docs.history_max_bytes` | **文档历史大小** — 此处单个文档保留的所有版本合计最多占用多少字节。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:docs.file_max_bytes` | **文档单个文件大小** — 此处文档内单个文件的最大字节数。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:docs.files_max_bytes` | **文档文件总大小** — 此处单个文档内所有文件合计的最大字节数。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:documents.links.shown` | **链接标签页** — 文档的“链接”部分向读者显示的标签页。文档所有者可以为单个文档关闭标签页；此处加锁则对整个位置生效。 |
 | `setting:documents.links.page_size` | **链接每页行数** — “链接”列表在“显示更多”之前显示的行数。 |
 | `setting:documents.links.occurrences` | **每个来源的提及数** — “被引用”中每个来源在“显示更多”之前列出的提及数。 |
@@ -376,7 +363,7 @@ heading_id.资源池: resource-pools
 | `setting:documents.links.access_checks` | **链接权限检查数** — “被引用”每页检查阅读权限的来源数。被大量引用的文档会在后续页中继续。 |
 | `setting:documents.links.graph_nodes` | **关系图节点数** — “链接”关系图最多绘制的节点数。 |
 | `setting:documents.readme_blocks` | **README 预览** — 位置的 README 预览显示的顶层块数，同时保留其子块。遇到更早的分页符时结束预览；“打开文档”始终可查看完整页面。 |
-| `setting:chat.attachment_max_bytes` | **聊天附件大小** — 单条聊天消息所附单个文件的最大字节数。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:chat.attachment_max_bytes` | **聊天附件大小** — 单条聊天消息所附单个文件的最大字节数。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:search.text_chars` | **对话搜索文本** — 每条对话记录脱敏后索引的字符数。更改适用于新文本及重新构建的索引；不索引原始调用、输出、隐藏推理、子线程以及无法读取脱敏所需信息的文本。 |
 | `setting:search.word_recent_candidates` | **近期文本样本** — 探查文本索引前抽样的近期记录数。 |
 | `setting:search.word_candidates` | **文字候选数** — 每个索引字段在权限检查和排序前提取的候选数。 |
@@ -415,7 +402,7 @@ heading_id.资源池: resource-pools
 | `option:search.semantic.embeddings.dimensions` | 此索引的向量维数。 |
 | `option:search.semantic.embeddings.query_prefix` | 生成搜索向量时放在查询前的文字。 |
 | `option:search.semantic.embeddings.document_prefix` | 生成文档向量时放在文档前的文字。 |
-| `setting:search.semantic.max_disk_share` | **磁盘限制** — 索引大小占所索引内容大小的上限；达到上限时暂停索引。留空：不限。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:search.semantic.max_disk_share` | **磁盘限制** — 索引大小占所索引内容大小的上限；达到上限时暂停索引。留空：不限。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:search.semantic.tuning` | **索引与排序** — 文本如何分块、生成嵌入向量及排序。 |
 | `option:search.semantic.tuning.chunk_tokens` | 每个索引文本块的目标词元数。 |
 | `option:search.semantic.tuning.batch_tokens` | 一次索引批次的词元上限。 |
@@ -435,8 +422,6 @@ heading_id.资源池: resource-pools
 | `setting:retention.delete_archived_days` | **删除已归档位置** — 节点归档多少天后删除；零表示永不自动删除。 |
 | `setting:retention.agent_history_idle_days` | **智能体历史保留天数** — 会话多少天没有运行轮次后移除智能体程序自己的历史；0 表示不自动移除。 |
 | `setting:retention.inbox_days` | **收件箱保留时长** — 通知在个人收件箱中保留多少天后删除，无论是否已读。 |
-| `setting:retention.deleted_keep_days` | **已删除项目保留时间** — 已删除的项目可恢复的天数。设为零时，下次清理即会移除。 |
-| `setting:retention.blob_grace_hours` | **无引用文件保留时间** — 文件内容失去最后一个引用后保留的小时数。备份的数据文件副本须在数据库转储开始后的这段时间内完成。 |
 | `setting:redaction.mask_secrets` | **遮盖机密** — 是否在保存的文字中遮盖曾提供给会话的机密值。 下级可以要求此保护，不能关闭上级要求的保护。 |
 | `setting:redaction.patterns` | **额外遮盖规则** — 需要在保存文字中遮盖的其他匹配规则，每个规则具有名称。 |
 | `option:redaction.patterns.*.name` | 声明项目的可读名称。 |
@@ -452,9 +437,6 @@ heading_id.资源池: resource-pools
 | `setting:orgs.personal_closed` | **个人组织不接纳成员** — 是否将个人组织创建为仅容纳其本人的组织。 |
 | `setting:orgs.personal_flat` | **个人组织不嵌套组织** — 是否将个人组织创建为不包含子组织的组织。 |
 | `setting:orgs.created_by` | **谁可以创建组织** — 谁可以创建团队组织：所有已登录用户、仅系统管理员，或获系统管理员邀请的用户（每次邀请仅使用一次）。个人组织的创建由独立策略控制。 |
-| `setting:search.history_candidate_batches` | **历史搜索每页工作量** — 默认检查 4 批原生可见历史投影，可设为任意正数。达到工作边界时提供续页，不限制结果总数。 |
-| `setting:search.name_candidate_batches` | **每页名称搜索工作量** — 默认每个原生名称页检查 4 批候选，可设为任意正数。仍有候选时总会提供继续读取，包括整批都不可见时。 |
-| `setting:ui.picker_recent_count` | **最近使用的选择** — 默认按人和类型记住 5 个选项，私有保存在服务器并跨页面和设备使用。可设为任意非负条目数；零表示不再记住，其他选项仍可搜索。 |
 | `setting:navigation.order` | **树的顺序** — 对遵循组织自身顺序的人，组织的树按此显示：按某人的安排、最新在前、最近更改在前，或按名称。组织的所有者或管理员可按自己看到的顺序保存。 |
 | `option:navigation.order.by` | 记录的操作者；在导航设置中则表示排序方式。 |
 | `option:navigation.order.custom` | 为各父级明确指定的导航顺序。 |
@@ -462,12 +444,10 @@ heading_id.资源池: resource-pools
 | `setting:org.terms` | **加入者须接受的条款** — 加入此组织或接受其位置、聊天的访客邀请前需接受的 Markdown 条款。先显示根组织的条款，再显示各级下属组织的条款。空文本不添加条款；修改后不会要求现有成员再次接受。 |
 | `setting:invitations.forms` | **邀请方式** — 此组织树内可创建的邀请形式。 下级可以移除允许的选项，不能加入上级排除的选项。 |
 | `setting:invitations.default_minutes` | **邀请有效时间** — 邀请人未另作选择时，邀请默认有效多少分钟。 |
-| `setting:invitations.max_minutes` | **邀请的最长有效时间** — 邀请最多可以有效多少分钟。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:invitations.max_uses` | **共享链接的使用次数** — 一个共享邀请链接最多可以邀请多少人。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:invitations.max_minutes` | **邀请的最长有效时间** — 邀请最多可以有效多少分钟。 下级只能降低此上限，不能取消上级设定的限制。 |
+| `setting:invitations.max_uses` | **共享链接的使用次数** — 一个共享邀请链接最多可以邀请多少人。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:mail.shared` | **共享邮件服务器** — 没有独立邮件服务器的根组织是否通过系统邮件服务器发送邮件。 |
 | `setting:api.idempotency_window` | **创建重试保留时间** — Orch 记住创建请求的小时数；在此期间重复发送同一请求会返回第一次的结果，而不会再创建一个；0 表示不记住。默认 24 小时，可调高。 |
-| `setting:api.discovery_cache_idle_seconds` | **清理闲置的会话目录** — 默认闲置 300 秒后清理；继续分页会续期。0 关闭闲置清理，不裁掉会话条目。 |
-| `setting:api.discovery_cache_bytes` | **会话目录缓存目标** — 默认 67,108,864 字节。较早读取的目录先清理；一个较大的目录会单独完整保留。0 关闭按大小清理。来源过期时列表会重新读取。 |
 | `setting:api.read_repeats` | **重复读取次数** — 读取的内容在回答过程中发生变化时，不拒绝而是重新读取的次数；0 表示不重复。 |
 | `setting:interface.kept_closed_tabs` | **保留最近关闭的标签页** — 默认保留最近关闭的十个视图、重新打开记录及其显示状态；打开的视图始终保留状态。零仅保留最近一项的重新打开位置，不保留已关闭视图的内容或显示状态。可在界面设置中选择其他数量。 |
 | `setting:interface.recent_models` | **最近使用的模型** — 每个人的模型选择器默认在“最近使用”分组显示五个适用模型。可设置任意非负数量；零隐藏分组，但保留服务器上的个人历史。不适用或用途不同的条目不占分组名额。 |
@@ -495,7 +475,6 @@ heading_id.资源池: resource-pools
 | `setting:release.check_days` | **检查新版发布** — 对管理员配置的发布来源进行只读检查的间隔天数；零表示关闭。检查不发送安装统计，也不安装任何内容。 |
 | `setting:cleanup.release_keep_count` | **保留未使用的发布** — 每次更新后，各载荷保留的未使用发布数量；0 表示全部保留。当前和上一个发布始终保留。 |
 | `setting:cleanup.unused_keep_days` | **清理未使用的缓存** — 没有使用者的镜像和工具版本保留多少天；0 表示关闭自动清理。数据遵循各自的保留期限。 |
-| `setting:tunnels.control_timeout_ms` | **工具准入等待时间** — 每次打开或恢复通道时，默认等待 5000 毫秒确认当前物理会话及工具成员。须为正数，除原生时钟表示范围外没有固定上限；超时将拒绝该通道。 |
 | `setting:backup.warn_days` | **数据库备份提醒** — 最近一次成功的仅数据库备份超过这些天时提醒；失败的备份尝试不会更新成功时间。 |
 | `setting:registration.email_verification` | **验证邮箱** — 用户是否必须验证邮箱后才能登录。 |
 | `setting:auth.local_login` | **密码登录** — 系统管理员以外的人是否可通过密码或邮件验证码登录。 |
@@ -515,7 +494,7 @@ heading_id.资源池: resource-pools
 | `setting:human_check.address_limit` | **每个地址的验证次数** — 同一个地址在下面的时间窗口内最多可以让本服务器发起多少次验证。三十次与同一地址错误尝试的上限一致，使任何人都不能让本服务器无休止地调用服务。 |
 | `setting:human_check.address_window_minutes` | **地址验证的时间窗口** — 一次验证计入其地址的时长：十五分钟，与同一地址错误尝试的窗口一致。 |
 | `setting:human_check.look_secs` | **查看的间隔** — 服务器查看网站入口的策略、以及服务是否应答之后，记住所见的时间，到时再看一次。默认一分钟：几分钟内改好的入口能被跟上，页面说组件无法加载时，也最多每分钟询问一次服务。 |
-| `setting:tokens.max_days` | **令牌最长有效期** — 此处接受的 API 令牌从创建到到期的最长总有效时间。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:tokens.max_days` | **令牌最长有效期** — 此处接受的 API 令牌从创建到到期的最长总有效时间。 |
 | `setting:system.banner` | **系统横幅** — 向所有人显示的消息，包括其级别和结束时间。 |
 | `option:system.banner.text` | 此规则携带的文字。 |
 | `option:system.banner.level` | 请求的权限级别。 |
@@ -531,7 +510,7 @@ heading_id.资源池: resource-pools
 | `setting:storage.transfer_requests` | **传输请求数** — 文件共享的并行分片请求数。默认五个，为 HTTP/1.1 的其他操作留出一个连接。 |
 | `setting:storage.max_blob_bytes` | **系统单个文件上限** — Orch 保存的单个文件的最大字节数。 |
 | `setting:storage.machine_upload_idle_secs` | **机器传输保留期限** — 未完成的机器传输在多久没有收到分片后可被清理。每次传输保留接收首个分片时采用的期限。 |
-| `setting:storage.env_cache_quota_bytes` | **环境文件缓存** — 每个环境最多保留多少字节的文件内容缓存。 下级只能降低此上限，不能取消上级设定的限制。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:storage.env_cache_quota_bytes` | **环境文件缓存** — 每个环境最多保留多少字节的文件内容缓存。 下级只能降低此上限，不能取消上级设定的限制。 |
 | `setting:storage.relay_transfers` | **文件中转** — 默认为中转：浏览器文件内容只经过内存，机器之间传递的副本在传输结束时删除。离线文件需从保留的快照读取，文件清单仍保留。选择缓存后，已打开的版本按文件缓存大小保留。系统、组织或项目中最近一级的选择生效，管理员可在系统层锁定。 |
 | `setting:storage.upload_session_hours` | **上传空闲保留期限** — 默认无进展 24 小时后到期。已接收的上传进展会续期；这不是整个文件传输时长的上限。 |
 | `setting:storage.relay_concurrency` | **文件中转并发数** — 默认为同时进行 32 项传输，更多传输等待内存，不限制文件大小或总数。在系统层设置。 |
@@ -613,19 +592,19 @@ heading_id.资源池: resource-pools
 | `option:summary.targets.chat_title.output_chars` | 输出字符预算，必须为正数；不会覆盖提供方限制或用量限额。 |
 | `option:summary.targets.help` | 人工编写的帮助摘要没有模型生成选项。 |
 | `option:summary.targets.search_results` | 已有的搜索结果摘要没有模型生成选项。 |
-| `setting:ask.models` | **问一问模型列表** — 按顺序配置对话后端和模型。子组织可缩小范围。首个可用条目为默认模型。列表未设置或为空时，无法提问。 |
+| `setting:ask.models` | **问一问模型列表** — 配置允许的 API 模型标识；子级只能缩小并保留父级顺序，首个可用项为默认。各级均未配置或有效列表为空时阻止提问。 |
 | `setting:ask.paid_by` | **Ask 的费用承担方** — 由提问者或写入本设置的人付费。用量始终归属于提问者。 |
 | `setting:ask.retention_days` | **Ask 历史保留时间** — 最后一条消息后多少天永久删除历史，且须符合会话根组织规定的最短和最长保留时间。 |
 | `setting:ask.retention_min_days` | **Ask 最短保留时间** — 会话根组织的管理员规定的最短历史保留时间。 下级只能提高此下限。 |
-| `setting:ask.retention_max_days` | **Ask 最长保留时间** — 会话根组织的管理员允许的最长历史保留时间。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:ask.max_steps` | **Ask 每轮模型步骤数** — 每个问题允许的模型步骤数，达到后请提问者选择继续。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:ask.max_output_tokens` | **Ask 回答令牌数** — 每次 Ask 模型请求允许的最大输出令牌数。请求按窗口减去此值来安排，且回答最多占窗口的一半。系统和组织设置中的最小值生效。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:ask.context_tokens` | **Ask 上下文令牌数** — 未设置时使用所选模型的上下文窗口；未记录窗口的模型不会被当作小窗口。设置后仅对 Ask 取较小值。窗口不超过回答令牌数两倍时，回答占其一半。系统和组织设置中的最小值生效。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:ask.max_tools` | **Ask 每轮读取操作数** — 每个问题允许的读取操作数，达到后请提问者缩小问题范围。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:ask.docs_hits` | **Ask 每次搜索的指南页数** — Ask 每次搜索帮助时交给模型的指南页面数上限；中英文同时匹配时交替给出。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:ask.docs_excerpt_tokens` | **Ask 指南摘录大小** — Ask 搜索帮助时交给模型的单个指南页面的最大令牌数，并附上该页面的链接。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:ask.max_operations` | **Ask 每次搜索的操作数** — Ask 每次搜索读取目录时返回的读取操作数上限。 **继承上限。** 下级可以设置相同或更小的上限。 |
-| `setting:ask.max_links` | **Ask 每个来源的链接数** — Ask 在一次读取中保留的标准来源链接数上限。 **继承上限。** 下级可以设置相同或更小的上限。 |
+| `setting:ask.retention_max_days` | **Ask 最长保留时间** — 会话根组织的管理员允许的最长历史保留时间。 |
+| `setting:ask.max_steps` | **Ask 每轮模型步骤数** — 每个问题允许的模型步骤数，达到后请提问者选择继续。 |
+| `setting:ask.max_output_tokens` | **Ask 回答令牌数** — 每次 Ask 模型请求允许的最大输出令牌数。请求按窗口减去此值来安排，且回答最多占窗口的一半。系统和组织设置中的最小值生效。 |
+| `setting:ask.context_tokens` | **Ask 上下文令牌数** — 未设置时使用所选模型的上下文窗口；未记录窗口的模型不会被当作小窗口。设置后仅对 Ask 取较小值。窗口不超过回答令牌数两倍时，回答占其一半。系统和组织设置中的最小值生效。 |
+| `setting:ask.max_tools` | **Ask 每轮读取操作数** — 每个问题允许的读取操作数，达到后请提问者缩小问题范围。 |
+| `setting:ask.docs_hits` | **Ask 每次搜索的指南页数** — Ask 每次搜索帮助时交给模型的指南页面数上限；中英文同时匹配时交替给出。 |
+| `setting:ask.docs_excerpt_tokens` | **Ask 指南摘录大小** — Ask 搜索帮助时交给模型的单个指南页面的最大令牌数，并附上该页面的链接。 |
+| `setting:ask.max_operations` | **Ask 每次搜索的操作数** — Ask 每次搜索读取目录时返回的读取操作数上限。 |
+| `setting:ask.max_links` | **Ask 每个来源的链接数** — Ask 在一次读取中保留的标准来源链接数上限。 |
 | `setting:providers.model_groups_max` | **模型分组数** — 每个模型可加入的分组数，默认 8 个，可提高。设为 0 时不允许新加入分组，已有分组不变。 |
 | `option:usage.rates.*.web_fetch_per_call` | 每次成功网页抓取调用的点数。 |
 | `setting:providers.translation` | **模型格式转换** — 允许所选 Responses / Messages 转换，默认允许。下级位置可禁止，不能推翻上级的禁止。 |
@@ -644,29 +623,3 @@ heading_id.资源池: resource-pools
 | `setting:providers.upstream_head_secs` | **上游响应头期限** — 等待模型响应头或完整非流式响应的秒数，默认为 600 秒。 |
 | `setting:providers.upstream_idle_secs` | **上游静默期限** — 模型响应连续静默这些秒后按中断结束，默认为 300 秒。 |
 | `setting:providers.upstream_whole_bytes` | **完整模型响应大小** — 完整模型响应、发现页、标准化后的完整模型列表或生成结果可保留的字节数，默认 16 MiB，可调高。 |
-
-
-<a id="resource-pools"></a>
-
-## 资源池
-
-| 设置键 | 默认值 | 作用 |
-| --- | --- | --- |
-| `setting:pools.member_priority` | `0` | 默认优先级；优先选择数值较低的层级。 |
-| `setting:pools.member_weight` | `"1"` | 正十进制权重；相同权重对应相同份额。 |
-| `setting:pools.max_depth` | `3` | 嵌套层数，最外层计为一层；`0` 禁止选择资源池。 |
-| `setting:pools.read_batch_size` | `100` | 每次读取的行数；更多成员仍可继续分页读取。 |
-
-默认值从系统、组织和项目继承到资源池。资源池自身的值遵循其归属位置及锁定规则，不会替代请求工作的访问权限、预算或调用恢复规则。
-
-
-| 参考标识 | 默认值 | 含义 |
-| --- | --- | --- |
-| `setting:pools.load_ceiling_percent` | `90` | 实测比例的选择上限；零表示关闭，不改变原生容量，也不施加主机全局限制。 |
-| `setting:pools.load_ceiling_count` | `0` | 实测线程或进程数的选择上限；零表示关闭，数量不作百分比解释。 |
-| `setting:pools.cooldown_minutes` | `60` | 符合条件的原生证据出现后的暂停分钟数；零不增加计时等待，仍遵守供应商的等待。 |
-| `setting:pools.failures_before_cooldown` | `1` | 资源池失败窗口内触发冷却的有效失败数；不计本地权限及策略拒绝。 |
-| `setting:pools.failure_window_secs` | `300` | 统计触发阈值的原生失败时间窗口，单位为秒。 |
-| `setting:pools.recovery_trials` | `1` | 每个失败范围允许的并发原生恢复尝试数，绑定到实际命令或轮次回执。 |
-| `setting:pools.attempts` | `null` | 向调用恢复提供的自动追加成员尝试次数；未设置时每个可用成员最多一次，零表示不追加。仍遵守显式调用规则和更严格的限制。 |
-| `setting:pools.choice_detail_days` | `30` | 选择和跳过明细的保留天数；零表示永久保留。必要的原生回执和有效健康事实不受影响。 |

@@ -235,8 +235,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
       const label = state === 'missing' ? words.machines.overview.linkPending : words.machines.overview.link;
       const value = page.locator('[data-resource-facts] [data-item]').filter({ has: page.locator('dt').filter({ hasText: label }) }).locator('dd');
       const expected = state === 'missing' ? '–' : state === 'partial'
-        ? words.machines.overview.linkValue.replace('{{trip}}', words.machines.overview.linkTrip.replace('{{value}}', '16')).replace('{{up}}', '0 bit/s').replace('{{down}}', '–')
-        : words.machines.overview.linkValue.replace('{{trip}}', words.machines.overview.linkTrip.replace('{{value}}', state === 'zero' ? '0' : '200')).replace('{{up}}', state === 'zero' ? '0 bit/s' : '8 kbit/s').replace('{{down}}', state === 'zero' ? '0 bit/s' : '16 kbit/s');
+        ? words.machines.overview.linkPartial.replace('{{trip}}', words.machines.overview.linkTrip.replace('{{value}}', '16')).replace('{{up}}', '0 bit/s').replace('{{down}}', '–')
+        : words.machines.overview.linkValue.replace('{{trip}}', state === 'zero' ? '0' : '200').replace('{{up}}', state === 'zero' ? '0 bit/s' : '8 kbit/s').replace('{{down}}', state === 'zero' ? '0 bit/s' : '16 kbit/s');
       await expect(value).toContainText(expected);
       if (state === 'missing') {
         await expect(value).toHaveText('–');

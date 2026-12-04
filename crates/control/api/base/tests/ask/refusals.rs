@@ -150,7 +150,8 @@ async fn a_model_that_is_not_on_the_list_is_refused_in_plain_words() {
             }],
             context: None,
             model: Some(Some(AskModel {
-                backend: AskModelIdentity::api(new_id(), "a-model-nobody-listed".into()).backend,
+                provider_id: new_id(),
+                model: "a-model-nobody-listed".into(),
                 params: None,
             })),
         })

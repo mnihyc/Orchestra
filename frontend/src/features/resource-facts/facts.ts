@@ -9,8 +9,7 @@ import { privateProvider } from '@/features/resources/providers/plan';
 import { choiceObservation, speedText } from '@/features/usage/performance';
 import { reportedHarnessName } from '@/features/resources/agents/descriptor';
 import { programNameIn } from '@/features/resources/programNames';
-import { placementStorage } from '@/features/resources/hosts/words';
-import type { Agent, CapStatus, Environment, Host, HostRef, MachineRef, McpServer, McpState, ModelParameters, Mount, PlaceHost, Provider, ProviderRuntimeRow, ProviderChoiceUsage, ResourceSample, Pool, Skill, Template } from '@/generated/api-types';
+import type { Agent, CapStatus, Environment, Host, HostRef, MachineRef, McpServer, McpState, ModelParameters, Mount, PlaceHost, Provider, ProviderRuntimeRow, ProviderChoiceUsage, ResourceSample, Skill, Template } from '@/generated/api-types';
 import { formatBytes, formatNumber } from '@/lib/format';
 import { formatSpan, formatTimeOfDay, type TimeContext } from '@/lib/time';
 
@@ -42,7 +41,6 @@ export type ResourceSubject =
   | { kind: 'mcp_server'; server: McpFacts; state?: McpState | undefined }
   | { kind: 'template'; template: Named<Template> }
   | { kind: 'agent'; agent: AgentFacts; provider?: ProviderFacts | undefined; models?: readonly ModelFacts[] | undefined }
-  | { kind: 'pool'; pool: Named<Pool> }
   | { kind: 'skill'; skill: SkillFacts }
   | { kind: 'model'; model: ModelFacts; providerId: string; usage?: ProviderChoiceUsage | null | undefined; effort?: string | null | undefined; speed?: string | null | undefined; impact?: string | undefined };
 
@@ -139,10 +137,9 @@ export function hostHint(subject: Extract<ResourceSubject, { kind: 'host' }>, co
   const memoryWords = memoryTotal === null || capacity === undefined ? null : memory === undefined || memory === null
     ? t('resourceFacts.memoryTotal', { total: memoryTotal })
     : t('resourceFacts.memoryFree', { free: formatBytes(Math.max(0, capacity.memory_mb - memory) * MEMORY_BYTES_PER_MB, locale), total: memoryTotal });
-  // The disk is the storage the environment's volumes would go to, as the host page shows it: not the node's own data volume.
-  const storage = place === undefined ? undefined : placementStorage(place.storages);
-  const diskWords = storage === undefined || storage.capacity_gb <= 0 ? null
-    : t('resourceFacts.diskFree', { free: formatNumber(Math.max(0, storage.free_gb), locale), total: formatNumber(storage.capacity_gb, locale) });
+  const disk = place?.used.disk_gb;
+  const diskWords = capacity === undefined || capacity.disk_gb <= 0 || disk === undefined || disk === null ? null
+    : t('resourceFacts.diskFree', { free: formatNumber(Math.max(0, capacity.disk_gb - disk), locale), total: formatNumber(capacity.disk_gb, locale) });
   return hint([
     count === undefined ? null : t('resourceFacts.running', { count, value: formatNumber(count, locale) }),
     memoryWords,
@@ -191,7 +188,6 @@ export function resourceHint(subject: ResourceSubject, context: FactContext): Hi
     case 'mcp_server': return resourceDefinitions.mcp_server.hint(subject, context);
     case 'template': return resourceDefinitions.template.hint(subject, context);
     case 'agent': return resourceDefinitions.agent.hint(subject, context);
-    case 'pool': return hint(subject.pool.enabled === false ? context.t('pools.off') : (subject.pool.policy === null || subject.pool.policy === undefined) ? context.t('pools.policy.choose') : context.t(`pools.policy.${subject.pool.policy.type}`), subject.pool.enabled === false);
     case 'skill': return resourceDefinitions.skill.hint(subject, context);
   }
 }
@@ -206,7 +202,6 @@ export function resourceName(subject: ResourceSubject): string {
     case 'mcp_server': return subject.server.name;
     case 'template': return subject.template.name;
     case 'agent': return subject.agent.name;
-    case 'pool': return subject.pool.name;
     case 'skill': return subject.skill.name;
   }
 }
@@ -221,7 +216,6 @@ export function resourceAddress(subject: ResourceSubject): string {
     case 'mcp_server': return `/resources/mcp/${subject.server.id}`;
     case 'template': return `/resources/templates/${subject.template.id}`;
     case 'agent': return `/resources/agents/${subject.agent.id}`;
-    case 'pool': return `/resources/pools/${subject.pool.id}`;
     case 'skill': return `/resources/skills/${subject.skill.id}`;
   }
 }
@@ -237,7 +231,6 @@ export function resourceSubjectOf(object: Pick<ObjectRef,'kind'|'id'>, name: str
     case 'template': return { kind: 'template', template: named };
     case 'mount': return { kind: 'mount', mount: named };
     case 'mcp_server': return { kind: 'mcp_server', server: named };
-    case 'pool': return { kind: 'pool', pool: named };
     case 'skill': return { kind: 'skill', skill: named };
     default: return null;
   }

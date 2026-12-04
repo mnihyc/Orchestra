@@ -59,10 +59,9 @@ function reasonSentence(error: ApiError, t: TFunction, locale: string): string |
   return t(`errors.reason.${reason}` as TranslationKey, { work: doing, step: where });
 }
 
-/** The API names the refusal and the catalogue gives its sentence in the reader's language. */
+/** What a refused Ask says: the API names the reason it refused for, and the catalogue gives its sentence in the reader's language. */
 function refusalSentence(error: ApiError, t: TFunction, locale: string): string | null {
   const reason = error.problem.reason;
-  if (error.code === 'model.not_allowed' && reason === 'generation_unsupported') return t('errors.ask.generation_unsupported');
   if (error.status !== 403 || typeof reason !== 'string') return null;
   const key = `errors.ask.${reason}`;
   return hasErrorSentence(key, locale) ? t(key as TranslationKey) : null;

@@ -17,49 +17,6 @@ vi.mock('@/features/access/AccessDialog', async (loadOriginal) => ({ ...await lo
 
 describe('one guide entry on the screen', () => {
 
-  it('measures returning guides together and leaves them alone when a live answer grows beside them', async () => {
-    function Entry() {
-      const entry = useGuideEntry('returning-thread', null);
-      return <span ref={entry.ref}>{!entry.hidden && <button>Thread guide</button>}</span>;
-    }
-    const styles = vi.spyOn(globalThis, 'getComputedStyle');
-    try {
-      const view = render(<><section data-guides>{Array.from({ length: 20 }, (_, i) => <Entry key={i} />)}</section><div data-answer /></>);
-      const guides = view.container.querySelector('[data-guides]')!;
-      const answer = view.container.querySelector('[data-answer]')!;
-      await act(async () => { await Promise.resolve(); });
-      expect(guides.querySelectorAll('button')).toHaveLength(1);
-      expect(styles.mock.calls.filter(([element]) => element === guides)).toHaveLength(1);
-      styles.mockClear();
-      await act(async () => { answer.append(document.createElement('p')); await Promise.resolve(); });
-      expect(styles).not.toHaveBeenCalled();
-      // Moving the first holder within the same surface changes who offers the guide.
-      const first = guides.firstElementChild!;
-      await act(async () => { guides.append(first); await Promise.resolve(); });
-      expect(first.querySelector('button')).toBeNull();
-      expect(guides.firstElementChild?.querySelector('button')).not.toBeNull();
-    } finally { styles.mockRestore(); }
-  });
-
-  it('restores the next guide on a returning page without measuring an unrelated guide', async () => {
-    function Entry({ name }: { name: string }) {
-      const entry = useGuideEntry(name, null);
-      return <span ref={entry.ref}>{!entry.hidden && <button>{name}</button>}</span>;
-    }
-    const view = render(<><section><Entry name="Stable" /></section><section><Entry name="Returning" /></section><Entry name="Returning" /></>);
-    await act(async () => { await Promise.resolve(); });
-    const stable = view.container.querySelector('section')!;
-    const returning = view.container.querySelectorAll('section')[1]!;
-    expect(returning.querySelector('button')).not.toBeNull();
-    const styles = vi.spyOn(globalThis, 'getComputedStyle');
-    try {
-      await act(async () => { returning.hidden = true; await Promise.resolve(); });
-      expect(returning.querySelector('button')).toBeNull();
-      expect(view.container.lastElementChild?.querySelector('button')).not.toBeNull();
-      expect(styles.mock.calls.some(([element]) => element === stable)).toBe(false);
-    } finally { styles.mockRestore(); }
-  });
-
   it('keeps inactive background guides suppressed while a modal covers the screen, then restores one entry', async () => {
     const view = show(<section data-testid="covered-help"><GuideLink guide="how-approvals-work" /><GuideLink guide="how-approvals-work" /></section>);
     const background = screen.getByTestId('covered-help');
@@ -95,11 +52,8 @@ describe('one guide entry on the screen', () => {
     await act(async () => { await Promise.resolve(); });
     const styles = vi.spyOn(globalThis, 'getComputedStyle');
     try {
-      const moving = screen.getByTestId('floating-motion');
-      const contains = vi.spyOn(moving, 'contains');
-      await act(async () => { moving.style.transform = 'translateX(4px)'; await Promise.resolve(); });
+      await act(async () => { screen.getByTestId('floating-motion').style.transform = 'translateX(4px)'; await Promise.resolve(); });
       expect(styles).not.toHaveBeenCalled();
-      expect(contains).not.toHaveBeenCalled();
       await act(async () => { screen.getByTestId('guide-first').hidden = true; await Promise.resolve(); });
       await waitFor(() => expect(screen.getByTestId('guide-second').querySelector('button')).not.toBeNull());
       expect(styles).toHaveBeenCalled();

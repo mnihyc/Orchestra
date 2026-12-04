@@ -55,6 +55,8 @@ use orch_engine::live::LiveDelta;
 
 use orch_engine::live::LiveSink;
 
+use orch_realtime_contract::delta::PERSIST_LAG_MILLIS;
+
 use orch_realtime_contract::feeds::Feed;
 
 use orch_realtime_contract::feeds::UserEvent;
@@ -110,12 +112,26 @@ pub const SOCKET_ROUTE: &str = "/ws";
 /// than anyone waits for a revoked person's tab to stop.
 pub const EPOCH_EVERY: Duration = Duration::from_secs(1);
 
-/// How long a look at the subscribed topics waits after a node of a tree was
-/// stamped: a topic's feed moves with its nodes' stamps and is not announced by
-/// them, and the stamps of one change come together. The rows of a feed that is
-/// announced are read at once, and read again as soon as that read is done when
-/// more was announced meanwhile.
+/// The least time between two reads of one feed for its subscribers. The
+/// first change is read at once; changes that follow within this are read
+/// together when it is over. A text that grows is stored with every stretch,
+/// each of which moves its row, and reading the row for every stretch would
+/// send a reader its whole text again and again: a fifth of a second is a
+/// delay no one sees in a row, and bounds a streaming message to five rows a
+/// second for each reader, deltas being what carries the text between them.
 pub const FANOUT_GAP: Duration = Duration::from_millis(200);
+
+/// The least time between two reads of a thread's feed while text is growing in
+/// it: the second the protocol allows a stored row to be behind what was
+/// forwarded. A growing text is stored with every stretch, and a row that is
+/// sent for each would send its reader the whole text again many times a second;
+/// the deltas carry the text between the rows.
+pub const STREAM_GAP: Duration = Duration::from_millis(PERSIST_LAG_MILLIS as u64);
+
+/// For how long after a stretch of text was handed over a thread's text is still
+/// taken to be growing: twice the time a row may be behind, so that one pause in
+/// a stream does not end it.
+pub const STREAMING_WINDOW: Duration = Duration::from_millis(2 * PERSIST_LAG_MILLIS as u64);
 
 /// How often a connection looks at its own clocks: how long it heard
 /// nothing, how long its token is good, how much waits for it. A second is
@@ -146,8 +162,10 @@ pub struct Tuning {
     pub sweep_every: Duration,
     /// How often the authorization epoch is read when nobody announced it; zero disables this poll.
     pub epoch_every: Duration,
-    /// How long a look at the subscribed topics waits after a node was stamped.
+    /// The least time between two reads of one feed.
     pub fanout_gap: Duration,
+    /// The least time between two reads of a thread's feed while text grows in it.
+    pub stream_gap: Duration,
     /// How often a connection looks at its own clocks.
     pub tick: Duration,
     /// How long a closing connection is given to take its last frame.
@@ -169,6 +187,7 @@ impl Tuning {
             sweep_every: Duration::from_secs(u64::from(SWEEP_SECS)),
             epoch_every: EPOCH_EVERY,
             fanout_gap: FANOUT_GAP,
+            stream_gap: STREAM_GAP,
             tick: TICK,
             close_grace: CLOSE_GRACE,
         }
@@ -250,14 +269,17 @@ pub struct Entry {
     pub(crate) running: bool,
     /// Whether something was announced since that task last began.
     pub(crate) dirty: bool,
+    /// When a task last began to read for these subscriptions: the next
+    /// begins no sooner than the gap after it, whichever task it is.
+    pub(crate) last: Option<tokio::time::Instant>,
+    /// When text was last handed over for a thread.
+    pub(crate) streaming: Option<tokio::time::Instant>,
     /// Growing text handed over and not yet passed on to the subscribers.
     pub(crate) waiting: Vec<LiveDelta>,
     /// Whether a task is passing it on.
     pub(crate) carrying: bool,
     /// Internal readers wait on the same committed source and shared repair, without a feed grant.
     pub(crate) changes: watch::Sender<Option<Seq>>,
-    /// When the oldest announcement that no pass has begun to read for was heard.
-    pub(crate) announced_at: Option<std::time::Instant>,
 }
 
 impl Entry {
@@ -267,10 +289,11 @@ impl Entry {
             notified: 0,
             running: false,
             dirty: false,
+            last: None,
+            streaming: None,
             waiting: Vec::new(),
             carrying: false,
             changes: watch::channel(Some(0)).0,
-            announced_at: None,
         }
     }
 
@@ -776,6 +799,7 @@ pub mod tests {
         assert_eq!(tuning.silence, Duration::from_secs(60));
         assert_eq!(tuning.heartbeat_secs, 25);
         assert_eq!(tuning.sweep_every, Duration::from_secs(5));
+        assert_eq!(tuning.stream_gap, Duration::from_secs(1));
     }
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]

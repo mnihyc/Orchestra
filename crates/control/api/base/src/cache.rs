@@ -194,8 +194,6 @@ impl Samples {
 }
 
 struct CacheInner {
-    opening_sessions: crate::middleware::authentication::opening_sessions::Reads,
-    native_sessions: crate::collection::Snapshots<orch_api_contract::resources::NativeSession>,
     archives: crate::archives::ArchiveReads,
     ports: crate::ports_runtime::PortRuntime,
     manifests: Mutex<VecDeque<(Id, Hash, Arc<Manifest>)>>,
@@ -218,19 +216,6 @@ impl std::fmt::Debug for Cache {
 }
 
 impl Cache {
-    pub(crate) fn opening_sessions(
-        &self,
-    ) -> &crate::middleware::authentication::opening_sessions::Reads {
-        &self.inner.opening_sessions
-    }
-    /// Native session discovery stays captured while its own source is searched and paged.
-    #[must_use]
-    pub fn native_sessions(
-        &self,
-    ) -> &crate::collection::Snapshots<orch_api_contract::resources::NativeSession> {
-        &self.inner.native_sessions
-    }
-
     /// Shared live continuations of authorized immutable archive sources.
     pub fn archive_reads(&self) -> &crate::archives::ArchiveReads {
         &self.inner.archives
@@ -252,8 +237,6 @@ impl Cache {
         let samples = seconds / config.engine.stats_interval_secs.max(1);
         Self {
             inner: Arc::new(CacheInner {
-                opening_sessions: Default::default(),
-                native_sessions: crate::collection::Snapshots::default(),
                 archives: crate::archives::ArchiveReads::default(),
                 ports: crate::ports_runtime::PortRuntime::default(),
                 manifests: Mutex::new(VecDeque::new()),
@@ -353,10 +336,8 @@ impl Cache {
         {
             return;
         }
-        if let Ok(reported) = serde_json::from_value::<orch_link_contract::events::EnvironmentSample>(
-            report.eph.body.clone(),
-        ) {
-            self.inner.samples.push(environment, reported.sample);
+        if let Ok(sample) = serde_json::from_value::<ResourceSample>(report.eph.body.clone()) {
+            self.inner.samples.push(environment, sample);
         }
     }
 
@@ -484,9 +465,6 @@ pub async fn purge_relayed_caches(
     storage::release_orphaned_command_pins(&mut conn, at, at).await?;
     let mut batches = 0;
     for environment in storage::cached_environments(&mut conn).await? {
-        if batches >= MAX_BATCHES_PER_RUN {
-            break;
-        }
         if !orch_engine::transfers::relay_on(&mut conn, Place::Environment(environment)).await {
             continue;
         }
@@ -519,19 +497,19 @@ pub struct Collected {
 }
 
 /// Removes the content nothing points at, no cached version of a file names, and nobody asked for
-/// during `retention.blob_grace_hours`; and the uploads that were given up: the sessions of
+/// during `[retention] blob_grace_hours`; and the uploads that were given up: the sessions of
 /// people that ran out, and machine transfers whose captured idle retention expired.
 pub async fn collect_garbage(
     db: &Db,
     blobs: &Blobs,
     clock: &dyn Clock,
-    _config: &ServerConfig,
+    config: &ServerConfig,
 ) -> Result<Collected, DbError> {
     let now = clock.now();
-    let idle_since = {
-        let hours = orch_settings::retention::blob_grace_hours(&mut *db.acquire().await?).await?;
-        orch_settings::retention::unreferenced_before(now, hours)
-    };
+    let grace = ChronoDuration::hours(
+        i64::try_from(config.retention.blob_grace_hours).unwrap_or(i64::MAX / 4),
+    );
+    let idle_since = now - grace;
     {
         let mut conn = db.acquire().await?;
         sqlx::query(

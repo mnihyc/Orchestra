@@ -71,7 +71,7 @@ pub(crate) fn pinned_background_control(version: &str) -> bool {
 }
 
 /// Trusted build metadata, never deserialized from an agent's request, provider key or profile.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default)]
 pub(crate) struct NativeSchemas {
     additional: BTreeMap<String, Json>,
 }

@@ -62,7 +62,6 @@ async fn first_setup_offers_browser_notifications_without_subscribing_the_admini
         .await
         .ok();
     let push = channels
-        .items
         .iter()
         .find(|channel| channel.kind == "push")
         .unwrap();
@@ -969,7 +968,7 @@ async fn own_delivery_facts_keep_an_abandoned_attempt_and_use_the_current_pause(
         .await
         .ok();
     let value = serde_json::to_value(&list).unwrap();
-    let fact = &value["items"]
+    let fact = &value
         .as_array()
         .unwrap()
         .iter()
@@ -996,7 +995,7 @@ async fn own_delivery_facts_keep_an_abandoned_attempt_and_use_the_current_pause(
         .await
         .ok();
     let value = serde_json::to_value(&list).unwrap();
-    let fact = &value["items"]
+    let fact = &value
         .as_array()
         .unwrap()
         .iter()
@@ -1047,7 +1046,6 @@ async fn own_delivery_facts_keep_an_abandoned_attempt_and_use_the_current_pause(
         .await
         .ok();
     let fact = next
-        .items
         .iter()
         .find(|r| r.id == Some(route))
         .unwrap()
@@ -1070,6 +1068,5 @@ async fn own_delivery_facts_keep_an_abandoned_attempt_and_use_the_current_pause(
         .send()
         .await
         .ok();
-    assert!(other.next_cursor.is_none());
-    assert!(other.items.iter().all(|r| r.id != Some(route)));
+    assert!(other.iter().all(|r| r.id != Some(route)));
 }

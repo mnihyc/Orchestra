@@ -15,7 +15,7 @@
  */
 import { type TFunction } from 'i18next';
 import { ChevronRight } from 'lucide-react';
-import { lazy, type ReactNode, Suspense, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
@@ -33,6 +33,7 @@ import { SettingConflict } from '@/features/composer/SettingConflict';
 import { lockedWords } from '@/features/composer/SpeedAndAccess';
 import { CallRouteFacts, CallRouteFragment } from '@/features/composer/CallRouteFacts';
 import { programRows, speedRows, WithheldChip, withheldOf } from '@/features/composer/Withheld';
+import { SettingHelpGroup } from '@/features/help/SettingHelpGroup';
 import { formatContext } from '@/features/models/context';
 import { accessProgramDisplayName, effortDisplayName, modelDisplayName } from '@/features/models/names';
 import { modelPurpose } from '@/features/models/purpose';
@@ -44,8 +45,6 @@ import { ErrorAlert } from '@/ui/ErrorState';
 import { ReadFeedback } from '@/ui/ReadFeedback';
 import { toast } from '@/ui/Toast';
 import { sameSelectionModel, selectionEffort, selectionWithEffort, type ModelSelection } from './modelSelection';
-
-const SettingHelpGroup = lazy(async () => ({ default: (await import('@/features/help/SettingHelpGroup')).SettingHelpGroup }));
 
 export interface ModelEffortProps {
   thread: Thread;
@@ -163,8 +162,8 @@ function ThreadRunsChips({ thread, open, onOpenChange, readOnly }: Pick<ModelEff
         above={<>
           <div className="flex min-w-0 items-center justify-between gap-2 px-2">
             <span className="min-w-0 truncate text-sm font-medium">{t('composer.model.chip')}</span>
-            <Suspense fallback={null}><SettingHelpGroup settingKeys={helpSettings} target={{ kind: 'node', id: thread.id }} term={t(efforts.length > 0 ? 'helpGroups.modelAndEffort' : 'helpGroups.model')}
-              article="resources" heading="providers-and-models" /></Suspense>
+            <SettingHelpGroup settingKeys={helpSettings} target={{ kind: 'node', id: thread.id }} term={t(efforts.length > 0 ? 'helpGroups.modelAndEffort' : 'helpGroups.model')}
+              article="resources" heading="providers-and-models" />
           </div>
           {!mayChange && <p className="px-2 text-sm text-text-muted">{t('composer.model.readOnly', { who: thread.owner.display_name })}</p>}
         </>}

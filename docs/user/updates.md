@@ -49,18 +49,6 @@ An environment keeps its own **Update** workflow. Its check beforehand shows the
 
 The default address is the GitHub releases of this project. An operator can set `[release] url` in `config/orch.toml`, or `ORCH_RELEASE_URL`, to use another release source that is compatible. The server caches reads for at least an hour, lookups that failed included. Scheduled notices stay under the control of `release.check_days`, and opening **System** reads the same hourly cache. If a lookup fails, its reason is shown beside the last result that succeeded, with its date.
 
-A system administrator can choose **Update now** in **Management → System**.
-The server files are updated by a job on the node bundled with this installation,
-using the release’s existing `update.sh` fetch, verification, backup, restart,
-health check and rollback. A second press joins the same running job. The page
-keeps looking during the restart and shows the retained updated or rolled-back
-outcome when the API returns, including after a page reload. Automatic checks
-and notices never install a server release by themselves.
-
-If the bundled node is missing, offline, or has no access to the host’s local
-Docker, the row names that condition and keeps the operator command above.
-The shell command remains the same updater and recovery path; `./update.sh recover`
-resumes an interrupted journal. The API accepts no host command, executable path
-or Docker socket and never replaces its own container.
+The server has no button on the web that installs its own update, because it would need permission over the files of the host or its Docker socket. The operator runs the command `update.sh` on that host. It runs as one transaction: it verifies the release, takes the backup of the database, and rolls back if the new services do not become ready. The operator guide, “Update and roll back”, covers backups and rollback.
 
 The web edge stays available while the API updates its database. A page that is open shows the migration that is active, the steps completed, any counts of rows that the database can report, and the time elapsed, then reconnects when the server is ready. The same steps are printed in the update log of the API. Counts stay unknown when the database cannot report them.

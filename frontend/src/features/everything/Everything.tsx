@@ -54,7 +54,7 @@ export function SelectionSharing({ rows }: { rows: readonly Pick<EverythingRow, 
     })}</span>}
   </>;
 }
-const SORT_COLUMNS = ['name', 'where', 'opened', 'activity_by', ...OPTIONAL_COLUMNS] as const;
+const SORT_COLUMNS = ['name', 'where', 'opened', 'activity_by', ...OPTIONAL_COLUMNS.filter((column) => column !== 'admin_access')] as const;
 const RESOURCE_GUIDES: Partial<Record<EverythingKind, string>> = {
   environment: 'environments-and-their-ways-in', provider: 'providers-and-models', machine: 'profiles-hosts-and-computers',
   host: 'profiles-hosts-and-computers', mount: 'mounts-and-tool-servers', template: 'templates-and-updates',
@@ -142,8 +142,9 @@ function Browser({ person, scope = 'mine', parent = null, q = '', onQuery, onSco
   const participating = focus ?? choice.participating;
   const setParticipating = (value: boolean) => { choose({ participating: value }); onParticipation?.(value); };
   const chosenColumns = arrangement === 'recent' ? recentColumns : columns;
-  const availableColumns = OPTIONAL_COLUMNS.filter((column) => arrangement !== 'recent' || column !== 'state' && (recentOrder !== 'active' || column !== 'last_activity'));
-  const shownColumns = chosenColumns;
+  const availableColumns = OPTIONAL_COLUMNS.filter((column) => (column !== 'admin_access' || mode.data?.as_admin === true)
+    && (arrangement !== 'recent' || column !== 'state' && (recentOrder !== 'active' || column !== 'last_activity')));
+  const shownColumns = chosenColumns.filter((column) => column !== 'admin_access' || mode.data?.as_admin === true);
   const [expansion, setExpansion] = useState<'all' | 'none' | 'manual'>('manual');
   const [expansionVersion, setExpansionVersion] = useState(0);
   const words = useDebounced(typed.trim());
@@ -240,7 +241,7 @@ function Browser({ person, scope = 'mine', parent = null, q = '', onQuery, onSco
       <SelectionSharing rows={[...selected.values()]} />
       <Button size="sm" variant="ghost" disabled={selected.size === 0} onClick={() => setSelection({ key: selectionKey, rows: new Map() })}>{t('day100.batch.clear')}</Button>
     </div>}
-    <ScrollRegion visibleScrollbars label={t('everything.tree')} kind="table" className="relative h-[70dvh] max-h-[70dvh] min-h-0 flex-1 rounded-lg border border-border bg-surface">
+    <ScrollRegion visibleScrollbars label={t('everything.tree')} kind="table" className="relative flex-none rounded-lg border border-border bg-surface sm:min-h-0 sm:flex-1">
       <EverythingTable key={`${scope}:${parent ?? ''}:${arrangement}:${expansionVersion}`} reader={person.id} filter={filter} extraColumns={arrangement === 'recent' ? shownColumns : []} columns={arrangement === 'recent' ? ['name', 'where', ...(recentOrder === 'opened' ? ['opened', 'last_activity'] as const : ['last_activity', 'activity_by'] as const), 'state', ...shownColumns.filter((column) => column !== 'last_activity' && column !== 'state')] : ['name', ...shownColumns]}
         selection={selecting ? { selected: new Set(selected.keys()), toggle: toggleRow, clear: clearSelection, all: (rows) => setSelection({ key: selectionKey, rows: new Map(rows.map((row) => [`${row.kind}:${row.id}`, row])) }) } : undefined}
         parent={parent} expansion={expansion} onSort={order} onOwner={(owner) => setOwner({ id: owner.id, name: owner.display_name })} />

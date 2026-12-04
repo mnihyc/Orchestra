@@ -180,7 +180,7 @@ async fn switching_off_each_source_or_deleting_its_provider_stops_an_accepted_su
         });
         configure(
             &s,
-            json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+            json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
         )
         .await;
         s.rig
@@ -439,7 +439,7 @@ async fn the_first_turn_updates_auto_fields_defined_tags_and_the_topic_and_count
     let calls = script(&s, false);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     for (key, value) in [
@@ -602,7 +602,7 @@ async fn a_person_wins_a_race_with_a_real_summary_call_and_that_call_does_not_de
     script(&s, false);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     s.rig
@@ -761,7 +761,7 @@ async fn no_chosen_producer_or_a_setting_writer_without_provider_use_makes_no_ca
     let provider = api_provider(&s).await;
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     // A historical writer who has since lost Use remains the writer; authority is read at issue.
@@ -791,7 +791,7 @@ async fn malformed_text_is_charged_and_backed_off_while_a_full_shared_cap_skips_
     script(&s, true);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     s.rig
@@ -951,7 +951,7 @@ async fn a_handoff_uses_the_chosen_producer_and_keeps_an_indexed_full_file_and_t
     script(&s, false);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     let text = handoff(&s.rig.engine, id, None, request).await.unwrap();
@@ -984,7 +984,7 @@ async fn material_sent_to_a_different_explicitly_chosen_provider_is_redacted_bef
     let seen = script(&s, false);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     s.rig
@@ -1070,7 +1070,7 @@ async fn recovering_an_already_counted_completion_adds_neither_a_model_call_nor_
     script(&s, false);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     s.rig
@@ -1155,7 +1155,7 @@ async fn a_long_threads_handoff_sends_the_newest_turns_in_brief_and_the_older_on
     let seen = script(&s, false);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     // The model's entry names no window, so the one every such model has (32 000 tokens) is taken; three percent of
@@ -1248,7 +1248,7 @@ async fn the_plan_of_a_summary_shows_what_it_will_send_and_what_that_costs_befor
     let provider = api_provider(&s).await;
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     let with = preflight(&s, id, &request).await;
@@ -1318,7 +1318,7 @@ async fn the_estimate_of_a_summary_counts_the_room_a_model_that_reasons_is_left_
     let provider = api_provider(&s).await;
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}},"answer_max_output_tokens":300,"reasoning_tokens":700}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL,"answer_max_output_tokens":300,"reasoning_tokens":700}),
     )
     .await;
     sqlx::query("UPDATE provider_models SET parameters=parameters || $3::jsonb WHERE provider_id=$1 AND model_name=$2")
@@ -1405,7 +1405,7 @@ async fn a_report_of_met_is_checked_by_the_helper_and_a_not_yet_starts_the_next_
         });
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     let ada = Caller::session(s.ada.id());
@@ -1588,14 +1588,8 @@ async fn a_persons_refresh_of_a_thread_writes_its_paragraph_when_the_providers_k
         .body(&SummaryRefreshBody {
             client_id: new_id(),
             model: Some(SummaryModelChoice {
-                backend: orch_provider_contract::capabilities::BackendRef {
-                    route: "summarizer-model.complete".into(),
-                    offering: Some(orch_provider_contract::capabilities::OfferingRef {
-                        provider,
-                        offering: MODEL.into(),
-                    }),
-                    ..Default::default()
-                },
+                provider_id: provider,
+                model: MODEL.into(),
                 params: None,
             }),
             range: None,
@@ -1630,7 +1624,7 @@ async fn an_automatic_refresh_of_a_thread_writes_its_paragraph_when_the_provider
     let unit = key_in_a_container(&s, provider).await;
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     s.rig

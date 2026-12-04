@@ -6,7 +6,6 @@ import type { BindingProviderSetup, Provider, ProviderListRow } from '@/generate
 import { DAY_MS, formatTimeOfDay, type TimeContext } from '@/lib/time';
 import type { DotTone } from '@/ui/StatusDot';
 import { detailState, endpointsNeedNoKey, factsSource } from './details';
-import { limitReachedNow } from '@/features/usage/ForecastLine';
 
 /** As shipped, how many days before a token lapses its provider says so (`providers.expiry_notice_days`). */
 export const EXPIRY_NOTICE_DAYS = 14;
@@ -46,23 +45,6 @@ export function daysUntilLapse(provider: Pick<Provider, 'facts'>, now: number): 
   return left <= EXPIRY_NOTICE_DAYS ? Math.max(left, 0) : null;
 }
 
-/** When a provider can take a turn again, while a window of its whole plan is used up (its card says "Limit reached"):
- * the latest reset of those windows. A window of one family of models leaves the others, and extra usage that is on and
- * has room carries turns past the window. */
-export function planLimitUntil(provider: Pick<Provider, 'facts'> & { facts_at?: string | null | undefined }, now: number): string | null {
-  const extra = provider.facts.extra_usage;
-  if (extra !== null && extra.enabled && extra.limit_reached !== true) return null;
-  let until: string | null = null;
-  for (const window of provider.facts.windows) {
-    if (window.model_family !== null || window.resets_at === null) continue;
-    // When the window was read, as its card takes it.
-    const read = provider.facts.field_times[`windows.${window.id}`] ?? provider.facts.field_times.windows ?? provider.facts_at ?? null;
-    if (!limitReachedNow(window.used_percent, window.resets_at, read, now)) continue;
-    if (until === null || Date.parse(window.resets_at) > Date.parse(until)) until = window.resets_at;
-  }
-  return until;
-}
-
 export function providerState(provider: Provider | ProviderListRow, t: TFunction, context: TimeContext, now: number): ProviderState {
   const machine = provider.machine?.name ?? '';
   switch (provider.status) {
@@ -81,13 +63,6 @@ export function providerState(provider: Provider | ProviderListRow, t: TFunction
       };
     }
     case 'needs_setup': {
-      const containerDown = provider.placement === 'managed' && (provider.runtime?.state === 'stopped' || provider.runtime?.state === 'failed' || provider.runtime === null && provider.machine === null);
-      const reason = provider.status_detail?.trim() ?? '';
-      // Both provisioning and runtime recovery can report a failed start before a runtime row exists.
-      const startEnded = reason.startsWith('its runtime could not be made') || reason === 'making its runtime was cancelled';
-      if (containerDown && startEnded) {
-        return { tone: 'warning', text: t('providers.phrase.needsRuntime'), detail: reason, next: 'runtime' };
-      }
       const credential = provider.facts.credential;
       const signedIn = credential?.yields === 'login' || credential?.yields === 'token';
       const ends = credential?.expires_at;
@@ -96,14 +71,14 @@ export function providerState(provider: Provider | ProviderListRow, t: TFunction
       if (provider.kind === 'subscription' && (!signedIn || expired)) return { tone: 'warning', text: t('providers.phrase.needsSignIn'), detail: t('providers.overview.needsSignInLead'), next: 'signIn' };
       if (provider.kind === 'api' && !('upstreams' in provider ? endpointsNeedNoKey(provider) : provider.no_key_needed) && !provider.key_set && provider.key_machine === null) return { tone: 'warning', text: t('providers.phrase.needsKey'), detail: t('providers.overview.needsKeyLead'), next: 'key' };
       if (!hasEnabledModel(provider)) return { tone: 'warning', text: t('providers.phrase.needsModel'), detail: t('providers.overview.needsModelLead'), next: 'models' };
-      if (containerDown) return { tone: 'warning', text: t('providers.phrase.needsRuntime'), detail: t('providers.overview.needsRuntimeLead'), next: 'runtime' };
+      if (provider.placement === 'managed' && (provider.runtime?.state === 'stopped' || provider.runtime === null && provider.machine === null)) {
+        return { tone: 'warning', text: t('providers.phrase.needsRuntime'), detail: provider.status_detail ?? t('providers.overview.needsRuntimeLead'), next: 'runtime' };
+      }
       const detail = provider.status_detail?.trim() ?? '';
       return { tone: 'warning', text: t('providers.phrase.needsSetup'), detail: detail.length === 0 ? t('providers.overview.checkSetupLead') : detail, next: 'settings' };
     }
     case 'ready': {
       if (provider.runtime?.update_required === true) return { tone: 'warning', text: t('providers.phrase.updateRequired'), next: null };
-      const until = planLimitUntil(provider, now);
-      if (until !== null) return { tone: 'warning', text: t('providers.phrase.limitUntil', { time: formatTimeOfDay(until, context, now) }), next: null };
       const days = daysUntilLapse(provider, now);
       if (days !== null) return { tone: 'warning', text: t('providers.phrase.lapses', { count: days }), next: provider.kind === 'api' ? 'key' : 'signIn' };
       if ((provider.runtime?.updates.length ?? 0) > 0) return { tone: 'info', text: t('providers.phrase.updateAvailable'), next: null };

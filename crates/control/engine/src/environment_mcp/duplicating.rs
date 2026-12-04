@@ -831,7 +831,6 @@ impl Command {
             conn,
             &NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: row.id,
                 machine_id: row.machine_id,
                 kind: &row.kind,
@@ -975,7 +974,6 @@ impl Command {
                 conn,
                 &NewCommand {
                     content_transit: false,
-                    native_target: None,
                     id,
                     machine_id: cleanup.machine,
                     kind: cleanup.kind.as_str(),

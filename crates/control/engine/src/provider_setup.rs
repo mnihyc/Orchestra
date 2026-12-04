@@ -338,14 +338,6 @@ impl Engine {
         &self,
         provider: Id,
     ) -> Result<Result<(), String>, EngineError> {
-        if orch_db::queries::runtime_incarnations::provider_withdrawn(
-            &mut *self.inner.db.acquire().await?,
-            provider,
-        )
-        .await?
-        {
-            return Ok(Err("its original runtime is being stopped".into()));
-        }
         Ok(
             match self.ensure_provider_started(Id::nil(), provider).await? {
                 crate::providers::Keeping::Up => Ok(()),
@@ -356,33 +348,6 @@ impl Engine {
                 crate::providers::Keeping::Cannot(error) => Err(error.to_string()),
             },
         )
-    }
-
-    /// The native facts and models of a subscription come from its own harness on the credential keeper.
-    async fn start_observation_harness(
-        &self,
-        key: HarnessKey,
-        profile: &AgentRow,
-    ) -> Result<Result<(), String>, EngineError> {
-        let command = new_id();
-        match tokio::time::timeout(
-            self.harness_start_timeout(key).await?,
-            self.ensure_harness(key, profile, command),
-        )
-        .await
-        {
-            Err(_) => {
-                self.inner.commands.cancel(command).await?;
-                Ok(Err("the harness did not start in time".into()))
-            }
-            Ok(started) => Ok(match started? {
-                Started::Up => Ok(()),
-                Started::Failed(outcome) => Err(format!(
-                    "the harness did not start: {}",
-                    failure_text(&outcome)
-                )),
-            }),
-        }
     }
 
     /// Has the machine that keeps a provider look at its credential and report: after the harness of a
@@ -681,8 +646,27 @@ impl Engine {
                     agent: profile.id,
                     machine,
                 };
-                if let Err(reason) = self.start_observation_harness(key, &profile).await? {
-                    return Ok(Refreshed::Failed(reason));
+                let command = new_id();
+                let started = tokio::time::timeout(
+                    self.harness_start_timeout(key).await?,
+                    self.ensure_harness(key, &profile, command),
+                )
+                .await;
+                match started {
+                    Err(_elapsed) => {
+                        self.inner.commands.cancel(command).await?;
+                        return Ok(Refreshed::Failed(
+                            "the harness did not start in time".to_owned(),
+                        ));
+                    }
+                    Ok(Err(error)) => return Err(error),
+                    Ok(Ok(Started::Up)) => {}
+                    Ok(Ok(Started::Failed(outcome))) => {
+                        return Ok(Refreshed::Failed(format!(
+                            "the harness did not start: {}",
+                            failure_text(&outcome)
+                        )));
+                    }
                 }
             } else {
                 let started = tokio::time::timeout(
@@ -1121,41 +1105,6 @@ impl Engine {
                             orch_provider_contract::SourceElement::Models,
                             orch_provider_contract::SourceErrorCode::Timeout,
                             "The model reader did not become ready in time.",
-                        )
-                        .await?;
-                        return Ok(None);
-                    }
-                }
-            } else if row.kind == "subscription" {
-                let Some(agent) = row.agent_id else {
-                    return Ok(None);
-                };
-                let key = HarnessKey {
-                    provider,
-                    agent,
-                    machine,
-                };
-                if !self.harness_is_online(key).await? {
-                    let profile =
-                        resources::agent(&mut *self.inner.db.acquire().await?, agent).await?;
-                    let Some(profile) =
-                        profile.filter(|profile| profile.deleted_at.is_none() && !profile.disabled)
-                    else {
-                        return Ok(None);
-                    };
-                    if self
-                        .start_observation_harness(key, &profile)
-                        .await?
-                        .is_err()
-                    {
-                        crate::provider_sources::failed(
-                            self,
-                            provider,
-                            &epoch,
-                            &row.sources,
-                            orch_provider_contract::SourceElement::Models,
-                            orch_provider_contract::SourceErrorCode::Unavailable,
-                            "The subscription's harness could not start to read its models.",
                         )
                         .await?;
                         return Ok(None);

@@ -15,6 +15,10 @@ use url::Url;
 /// one from.
 const SUBJECT_WHEN_NONE: &str = "Notification";
 
+/// The longest a subject is made: a line that long is still read whole in a
+/// list of mail, and nothing a sender writes needs more.
+const SUBJECT_MAX_CHARS: usize = 200;
+
 /// A mail as it is written: the subject and the two bodies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Composed {
@@ -43,6 +47,7 @@ pub fn compose(delivery: &Delivery) -> Composed {
                 .filter(|subject| !subject.is_empty())
         })
         .unwrap_or_else(|| SUBJECT_WHEN_NONE.to_owned());
+    let subject: String = subject.chars().take(SUBJECT_MAX_CHARS).collect();
     let chinese = delivery.language.to_ascii_lowercase().starts_with("zh");
     let (action, settings) = links(delivery);
     let footer = match (chinese, settings.is_some()) {
@@ -347,10 +352,13 @@ mod tests {
             compose(&delivery(Some("  "), "x", &[])).subject,
             "Notification"
         );
-        let long = "完整标题 w ".repeat(500);
+        let long = "w ".repeat(500);
         assert_eq!(
-            compose(&delivery(Some(&long), "x", &[])).subject,
-            long.trim()
+            compose(&delivery(Some(&long), "x", &[]))
+                .subject
+                .chars()
+                .count(),
+            200
         );
     }
 

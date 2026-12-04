@@ -83,7 +83,7 @@ it.each(['environment','provider'] as const)('shows the declared resource settin
   const values=await screen.findByRole('list',{name:'Container configuration'});
   const declared=visibleSetting(values,key);
   expect(declared).toHaveTextContent('64');
-  expect(within(declared).queryByText('Next attachment')).not.toBeInTheDocument();
+  expect(within(declared).getByText('Next attachment')).toBeVisible();
   const facts=screen.getByRole('region',{name:'Resource controls'});
   expect(within(facts).getByText('CPU').closest('div')).toHaveTextContent('Enforced');
   expect(within(facts).getByText('Memory').closest('div')).toHaveTextContent('Declared');
@@ -91,7 +91,7 @@ it.each(['environment','provider'] as const)('shows the declared resource settin
   expect(within(facts).getByText('Disk').closest('div')).toHaveTextContent('Declared');
 });
 
-it('shows each applicable value with its actual ancestor', async () => {
+it('shows each applicable value with its actual ancestor and when it takes effect', async () => {
   server.rows = [setting('env.variables', { PATH_HINT: 'literal' }, { source: { scope: 'org', node: { id: 'org', kind: 'org', name: 'Acme', redacted: false } } }),
     setting('env.storage', { workspace: 'fast' }), setting('env.after_up', {}), setting('runtime.renew_days', 7),
     ...['idle', 'active', 'recent', 'refused'].map((kind) => setting(`providers.facts_${kind}_minutes`, 5))];
@@ -100,7 +100,7 @@ it('shows each applicable value with its actual ancestor', async () => {
   const variables = visibleSetting(values,'env.variables');
   expect(variables).toHaveTextContent('literal');
   expect(variables).toHaveTextContent('Acme');
-  expect(variables).not.toHaveTextContent('Next attachment');
+  expect(variables).toHaveTextContent('Next attachment');
   const storage=await screen.findByRole('region',{name:'Storage'});
   await waitFor(()=>expect(storage).toHaveTextContent('fast'));
   const commands=screen.getByRole('region',{name:'Commands after start'});
@@ -158,8 +158,8 @@ it.each(['managed','connected'] as const)('offers provider variables, sealed-sec
   const variables=visibleSetting(values,'runtime.variables');
   const secrets=visibleSetting(values,'runtime.secret_names');
   for(const key of ['runtime.template_id','runtime.host_id'])expect(values.querySelector(`[data-setting="${key}"]`)).toBeNull();
-  expect(within(variables).queryByText('Next attachment')).not.toBeInTheDocument();
-  expect(within(secrets).queryByText('Next attachment')).not.toBeInTheDocument();
+  expect(within(variables).getByText('Next attachment')).toBeVisible();
+  expect(within(secrets).getByText('Next attachment')).toBeVisible();
   const commands=await screen.findByRole('region',{name:'Commands after start'});
   expect(within(commands).getByRole('button',{name:'Save commands'})).toBeInTheDocument();
   expect(screen.getByText(i18n.t('unitConfiguration.commandsPolicyOff'),{exact:true})).toBeVisible();

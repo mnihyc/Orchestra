@@ -53,22 +53,6 @@ it('retains a newly added selection in a form, submits it, and still permits an 
 });
 
 
-it('offers closed keyboard choices before mounting the details of an unopened list', async () => {
-  const changed = vi.fn();
-  const Facts = vi.fn(() => <p>Program facts</p>);
-  const user = userEvent.setup();
-  show(<Select label="Program" value="codex" onValueChange={changed} footer={<Facts />}
-    options={[{ value: 'codex', label: 'Codex' }, { value: 'research', label: 'Research' }]} />);
-  const trigger = screen.getByRole('combobox', { name: 'Program' });
-  await waitFor(() => expect(trigger).toHaveTextContent('Codex'));
-  act(() => trigger.focus());
-  await user.keyboard('r');
-  expect(changed).toHaveBeenCalledWith('research');
-  expect(Facts).not.toHaveBeenCalled();
-  await user.click(trigger);
-  expect(await screen.findByText('Program facts')).toBeVisible();
-});
-
 it('keeps domain facts and device facts in the same selector without choosing while reading them', async () => {
   const original = client.session.getState();
   act(() => client.session.setState({ status: 'signed_in', userId: 'choice-reader', readerVersion: 1 }));

@@ -1498,7 +1498,7 @@ async fn an_input_that_was_taken_up_is_refused_as_not_waiting_and_a_waiting_one_
 }
 
 #[tokio::test]
-async fn a_thread_stop_follows_the_running_turn_when_the_page_still_names_its_predecessor() {
+async fn a_turn_is_stopped_while_it_runs_and_cannot_be_once_it_is_over() {
     let s = Scene::new().await;
     let id = s.thread().await.base.id;
     // Dan drives the thread and has no use of its provider: stopping a turn asks nothing of him there.
@@ -1540,11 +1540,15 @@ async fn a_thread_stop_follows_the_running_turn_when_the_page_still_names_its_pr
         .expect("the Stop answer names the ended turn");
     assert_eq!(late.id, start.turn_id);
     assert_eq!(late.state, TurnState::Interrupted);
-    assert_eq!(stop(new_id()).await.problem().code, ErrorCode::NotFound);
+    // Once a newer turn runs, a Stop of the old one changes nothing and names the turn that stands.
     let next = running(&s, id, 1, "Again").await;
-    let stopped = stop(start.turn_id).await.ok().turn.unwrap();
-    assert_eq!(stopped.id, next.turn_id);
-    assert_eq!(stopped.interrupted_by.unwrap().id, s.dan.id());
+    let stale = stop(start.turn_id).await.problem();
+    assert_eq!(stale.code, ErrorCode::ThreadNotRunning);
+    assert_eq!(
+        stale.extra.get("current_turn_id"),
+        Some(&json!(next.turn_id))
+    );
+    assert_eq!(stop(new_id()).await.problem().code, ErrorCode::NotFound);
 }
 
 #[tokio::test]

@@ -718,7 +718,7 @@ async fn a_world_with_capabilities() -> CapabilityWorld {
     declared_drivers(&world, &host).await;
     sqlx::query("UPDATE environments SET config=config || $2 WHERE id=$1")
         .bind(world.environment)
-        .bind(json!({"env.host_id":orch_provider_contract::pools::Target::host(host.id)}))
+        .bind(json!({"env.host_id":host.id}))
         .execute(world.pool.pool())
         .await
         .unwrap();
@@ -1239,12 +1239,11 @@ async fn an_unavailable_native_approval_mode_starts_no_turn_and_grants_no_bounda
 #[tokio::test]
 async fn capability_expiry_uses_the_shared_shortest_request_setting() {
     let world = a_world_with_capabilities().await;
-    // The topic's longer choice was made before the root set a shorter ceiling; a ceiling only narrows it.
-    world
-        .set(world.topic, "requests.expiry_minutes", json!(720))
-        .await;
     world
         .set(world.root, "requests.expiry_minutes", json!(180))
+        .await;
+    world
+        .set(world.topic, "requests.expiry_minutes", json!(720))
         .await;
     let thread = tool_thread(&world, "Short request").await;
     let (_, _, request) = said(&ask(&world, thread, "kvm").await);
@@ -1501,7 +1500,7 @@ async fn a_request_before_the_first_unit_uses_only_the_current_selected_hosts_ma
     );
     sqlx::query("UPDATE environments SET config=config || $2 WHERE id=$1")
         .bind(world.environment)
-        .bind(json!({"env.host_id":orch_provider_contract::pools::Target::host(world.host.id)}))
+        .bind(json!({"env.host_id":world.host.id}))
         .execute(world.pool.pool())
         .await
         .unwrap();

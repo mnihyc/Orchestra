@@ -439,7 +439,6 @@ pub(crate) async fn authorize_command(
             let serial = command.key.wire();
             let proposed = orch_db::queries::link::NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine,
                 kind: command.kind.as_str(),

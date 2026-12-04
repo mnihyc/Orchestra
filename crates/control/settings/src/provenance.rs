@@ -70,27 +70,6 @@ impl SettingView {
         self.resolved.value.as_ref()
     }
 
-    /// Checks the stored limit above this place, excluding registry and environment defaults.
-    #[must_use]
-    pub fn exceeds_ceiling(&self, value: &Json) -> bool {
-        use orch_settings_contract::provenance::SourceScope;
-        self.inherited.as_ref().is_some_and(|ancestor| {
-            !matches!(
-                ancestor.source.scope,
-                SourceScope::Default | SourceScope::Environment
-            ) && ancestor.value.as_ref().is_some_and(|bound| {
-                orch_settings_contract::merge::exceeds_ceiling(self.def, value, bound)
-            })
-        })
-    }
-
-    /// The first proposed field which a stored ancestor holds more strictly.
-    pub(crate) fn widening_field(&self, value: &Json) -> Option<String> {
-        self.inherited.as_ref()?.parts.iter().find_map(|part| {
-            orch_settings_contract::merge::widening_field(self.def, value, &part.value)
-        })
-    }
-
     /// Every value that counted, from the top down: what a key that names
     /// things by pattern has to be asked one by one.
     #[must_use]

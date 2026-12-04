@@ -239,15 +239,6 @@ async fn cancelling_a_dispatched_files_write_joins_the_real_connector_before_can
     };
     assert_eq!(job.id, id);
     world.api.download.entered().await;
-    // A later range can arrive before the first write when the connector downloads in parallel.
-    eventually("the command-bound partial write progress", || async {
-        let current = read_job(&app, &token, id).await;
-        current.state == JobState::Running
-            && current.progress.percent < 100
-            && current.progress.bytes_done > 0
-            && current.progress.bytes_done < length as i64
-    })
-    .await;
     let staged = staged_files(&lab, &unit.name).await;
     assert_eq!(
         staged.len(),
@@ -261,6 +252,14 @@ async fn cancelling_a_dispatched_files_write_joins_the_real_connector_before_can
             .as_deref(),
         Some(original)
     );
+    eventually("the command-bound partial write progress", || async {
+        let current = read_job(&app, &token, id).await;
+        current.state == JobState::Running
+            && current.progress.percent < 100
+            && current.progress.bytes_done > 0
+            && current.progress.bytes_done < length as i64
+    })
+    .await;
     let current = orch_db::queries::jobs::job(&mut world.db.acquire().await.unwrap(), id)
         .await
         .unwrap()

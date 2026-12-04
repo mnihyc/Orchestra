@@ -768,69 +768,6 @@ async fn facts_are_written_when_they_differ_and_not_otherwise() {
 }
 
 #[tokio::test]
-async fn a_keeper_reconnecting_during_the_presence_check_keeps_its_new_session() {
-    let (_fixture, db) = world().await;
-    let mut conn = db.acquire().await.unwrap();
-    let home = home(&mut conn).await;
-    let machine = machine(&mut conn, "keeper", true).await;
-    let provider = api(
-        &mut conn,
-        &home,
-        Api {
-            machine: Some(machine),
-            key_machine: Some(machine),
-            status: "ready",
-        },
-    )
-    .await;
-    let at = now();
-    let session = new_id();
-    let mut reconnect = db.begin().await.unwrap();
-    orch_db::queries::resources::set_session_presence(
-        &mut reconnect,
-        machine,
-        true,
-        None,
-        Some(session),
-        at,
-    )
-    .await
-    .unwrap();
-
-    {
-        let observed = tokio::sync::Notify::new();
-        let check = keeper::reconcile_keeper_sessions(&mut conn, at, |id| {
-            assert_eq!(id, machine);
-            observed.notify_one();
-            false
-        });
-        tokio::pin!(check);
-        tokio::select! {
-            result = &mut check => panic!("the held reconnect was never observed: {result:?}"),
-            () = observed.notified() => {}
-        }
-        reconnect.commit().await.unwrap();
-        check.await.unwrap();
-    }
-    let presence: (bool, Option<Id>) =
-        sqlx::query_as("SELECT online, current_session_id FROM machines WHERE id=$1")
-            .bind(machine)
-            .fetch_one(&mut *conn)
-            .await
-            .unwrap();
-    assert_eq!(presence, (true, Some(session)));
-    assert_eq!(
-        sync_presence(&mut conn, at).await.unwrap(),
-        PresenceMoves::default()
-    );
-
-    keeper::reconcile_keeper_sessions(&mut conn, at, |_| false)
-        .await
-        .unwrap();
-    assert_eq!(sync_presence(&mut conn, at).await.unwrap().away, [provider]);
-}
-
-#[tokio::test]
 async fn a_machine_that_is_away_puts_its_api_providers_offline_and_their_return_brings_them_back() {
     let (_db, pool) = world().await;
     let mut conn = pool.acquire().await.unwrap();

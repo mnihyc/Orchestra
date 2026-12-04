@@ -13,7 +13,7 @@ import { threadWriter } from '@/realtime/stores/thread';
 import type { VirtualListProps } from '@/ui/VirtualList';
 import { NOT_PICKING, TimelineContextValue, type TimelineContext } from '@/features/timeline/context';
 import { i18n, setLocale } from '@/i18n';
-import { AT, change, command, fileChange, marker, turn, userMessage } from '../doubles/thread-rows';
+import { AT, change, fileChange, marker, turn, userMessage } from '../doubles/thread-rows';
 import { me, userRef } from '../doubles/fixtures';
 import { show, skipOverflowFallback } from './support';
 import { A, snapshot } from '../unit/continuation-fixtures';
@@ -32,16 +32,6 @@ const second = fileChange('second-edit', { turn: 'one', changes: [change('src/a.
 const other = fileChange('other-turn', { turn: 'two', changes: [change('private-other.ts', '+unrelated')] });
 const items = new Map([first, second, other].map((item) => [item.id, item]));
 const changes = turnChanges(items, ['first-edit', 'second-edit', 'other-turn'], 'one');
-
-it('shows no file changes for a long run of commands without ordering their output by timestamp', () => {
-  const commands = Array.from({ length: 42 }, (_, index) => command(`step-${index}`, { turn: 'one', command: 'pwd' }));
-  const history = new Map(commands.map((item) => [item.id, item]));
-  const parse = vi.spyOn(Date, 'parse');
-  try {
-    expect(turnChanges(history, [...history.keys()], 'one').files).toEqual([]);
-    expect(parse).not.toHaveBeenCalled();
-  } finally { parse.mockRestore(); }
-});
 
 it('counts distinct paths and keeps the last native item for each without losing edit totals', () => {
   expect(changes).toMatchObject({ added: 2, removed: 3 });
@@ -84,21 +74,11 @@ it('applies a child streams snapshot without clearing another streams original e
 it('keeps observed shell paths alongside the native snapshot without counting superseded tool paths', () => {
   const snap = snapshotFile('observed-diff', [change('aggregate.ts', '+new')]);
   const held = new Map([...items, [snap.id, snap]]);
-  const observed = turnChanges(held, [first.id, second.id, snap.id], 'one', { observed: ['aggregate.ts', 'shell.txt'] });
+  const observed = turnChanges(held, [first.id, second.id, snap.id], 'one', ['aggregate.ts', 'shell.txt']);
   expect(observed).toMatchObject({ coverage: 'observed', partial: true, added: 1, removed: 0, reported: 3 });
   expect(observed.files.map(({ change, itemId }) => [change.path, itemId])).toEqual([
     ['aggregate.ts', snap.id], ['shell.txt', null],
   ]);
-});
-
-it('leaves Orch\u2019s own folder out of what the workspace shows changed, unless a tool of the turn changed it', () => {
-  const notes = fileChange('notes-edit', { turn: 'one', changes: [change('NOTES.md', '+one\n+two\n+three', { change: 'add' })] });
-  const memory = fileChange('memory-edit', { turn: 'one', changes: [change('.orch/memory/MEMORY.md', '+- remember')] });
-  const seen = turnChanges(new Map([[notes.id, notes]]), [notes.id], 'one', { observed: ['.orch', '.orch/memory', 'NOTES.md'] });
-  expect(seen.files.map(({ change }) => change.path)).toEqual(['NOTES.md']);
-  expect(seen).toMatchObject({ coverage: 'observed', partial: false });
-  const written = turnChanges(new Map([[notes.id, notes], [memory.id, memory]]), [notes.id, memory.id], 'one', { observed: ['.orch/memory/MEMORY.md', 'NOTES.md'] });
-  expect(written.files.map(({ change }) => change.path)).toEqual(['.orch/memory/MEMORY.md', 'NOTES.md']);
 });
 
 it('keeps review of reported edits when the observed end and native snapshot are unchanged', async () => {
@@ -238,7 +218,7 @@ it('finds a path in a long changed-files list without losing its Review destinat
 });
 
 it('keeps scoped native observations and tool edits without promising a complete changed-file count', () => {
-  const known = turnChanges(items, ['first-edit', 'second-edit', 'other-turn'], 'one', { observed: ['shell.txt'], complete: false });
+  const known = turnChanges(items, ['first-edit', 'second-edit', 'other-turn'], 'one', ['shell.txt'], false);
   expect(known.coverage).toBe('scoped');
   expect(known.partial).toBe(true);
   expect(known.files.map((file) => file.change.path)).toContain('shell.txt');

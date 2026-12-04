@@ -602,8 +602,6 @@ async fn tree_topic_and_finder_show_independent_nullable_flags_and_true_only_cou
             kinds: Some("thread".to_owned()),
             org_id: Some(site.org),
             limit: None,
-            picker: None,
-            cursor: None,
         })
         .send()
         .await
@@ -638,8 +636,6 @@ async fn tree_topic_and_finder_show_independent_nullable_flags_and_true_only_cou
             kinds: Some("thread".to_owned()),
             org_id: Some(site.org),
             limit: None,
-            picker: None,
-            cursor: None,
         })
         .send()
         .await

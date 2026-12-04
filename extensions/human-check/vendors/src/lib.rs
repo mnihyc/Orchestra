@@ -17,9 +17,9 @@ pub mod transport;
 
 use std::sync::Arc;
 
+use orch_human_check_contract::{EdgeHosts, HCAPTCHA, HumanCheckProvider, RECAPTCHA};
 pub use edge::{ScriptedEdge, nginx_line_of, policy_of};
 pub use orch_human_check_contract::edge::{EdgeAnswer, EdgeReader, Lack, lacking};
-use orch_human_check_contract::{EdgeHosts, HCAPTCHA, HumanCheckProvider, RECAPTCHA};
 pub use orch_human_check_contract::{Unreachable, Why};
 pub use transport::{Body, Http, Reply, Scripted, Transport};
 

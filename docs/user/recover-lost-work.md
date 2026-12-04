@@ -30,7 +30,7 @@ Choose the **Destination host** that all share, or leave **Automatic** selected.
 Choose an action for each row:
 
 - **Move** copies an environment that still answers. It keeps the same environment and its threads. A copied home lets local agents resume. When the home cannot travel, they continue from the recorded conversation through **Carry**.
-- **Re-create** provisions the lost environment again. Its page, its owner, its settings and its threads stay. The review checks the volumes of the workspace and the home that were restored. Otherwise it copies only the contents of files that Orch still holds. With **File relay** on (the default), take snapshots of files that must survive loss of a machine. Review the counts of available and missing files before you confirm. **File listing unavailable** means that the coverage is not known.
+- **Re-create** provisions the lost environment again. Its page, its owner, its settings and its threads stay. The review checks the volumes of the workspace and the home that were restored. Otherwise it copies only the contents of files that Orch still holds. Read the count of missing files before you confirm. **File listing unavailable** means that the coverage is not known.
 - **Switch threads** sends the threads to the destination environment that the next section describes.
 
 Counts run in the background. Confirming waits for the counts that are required and for the current review. A size that is unknown shows as **–**. A row that is blocked does not stop the other rows that can run. One progress view shows the independent jobs. **Retry failed** selects the members that failed or were lost. Cancelling keeps the work that was completed.

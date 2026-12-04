@@ -121,8 +121,7 @@ fn covers(allowed: &str, needed: &str) -> bool {
     };
     // A scheme-less source takes the scheme of the page, which is served over HTTPS.
     if have.scheme.is_some_and(|scheme| {
-        !scheme.eq_ignore_ascii_case("https")
-            && !need.scheme.is_some_and(|n| n.eq_ignore_ascii_case(scheme))
+        !scheme.eq_ignore_ascii_case("https") && !need.scheme.is_some_and(|n| n.eq_ignore_ascii_case(scheme))
     }) {
         return false;
     }
@@ -130,9 +129,9 @@ fn covers(allowed: &str, needed: &str) -> bool {
     let need_host = need.host.to_ascii_lowercase();
     let host_ok = have_host == "*"
         || have_host == need_host
-        || have_host.strip_prefix("*.").is_some_and(|tail| {
-            need_host.ends_with(&format!(".{tail}")) || need_host == format!("*.{tail}")
-        });
+        || have_host
+            .strip_prefix("*.")
+            .is_some_and(|tail| need_host.ends_with(&format!(".{tail}")) || need_host == format!("*.{tail}"));
     // No port names the scheme's own; the services are reached on it.
     let port_ok = match have.port {
         None => need.port.is_none(),
@@ -237,20 +236,15 @@ mod tests {
     #[test]
     fn a_wildcard_scheme_or_star_in_the_policy_of_the_operator_is_enough() {
         for allowed in ["https://*.hcaptcha.com https://hcaptcha.com", "https:", "*"] {
-            let policy = format!(
-                "default-src 'self'; script-src 'self' {allowed}; style-src {allowed}; connect-src {allowed}; frame-src {allowed}"
-            );
+            let policy =
+                format!("default-src 'self'; script-src 'self' {allowed}; style-src {allowed}; connect-src {allowed}; frame-src {allowed}");
             assert!(lacking(&one(&policy), &HCAPTCHA).is_empty(), "{allowed}");
         }
         // The apex is not a subdomain: the wildcard alone leaves it out.
         let policy = "default-src 'self'; script-src 'self' https://*.hcaptcha.com; style-src https://*.hcaptcha.com; connect-src https://*.hcaptcha.com; frame-src https://*.hcaptcha.com";
         let missing = lacking(&one(policy), &HCAPTCHA);
         assert_eq!(missing.len(), 4, "{missing:?}");
-        assert!(
-            missing
-                .iter()
-                .all(|lack| lack.source == "https://hcaptcha.com")
-        );
+        assert!(missing.iter().all(|lack| lack.source == "https://hcaptcha.com"));
     }
 
     #[test]

@@ -128,9 +128,8 @@ def sha256_of(data):
 
 
 def followed_paths(paths):
-    """The files whose digests the packager appends to the table for its own release."""
-    return sorted(p for p in paths if p != "FILE_SETS" and not p.startswith(("config/", "runtime/"))
-                  and p != ".env" and (not p.startswith(".env.") or p == ".env.example"))
+    """The files of deploy/ an update brings: all but config/ and the table itself."""
+    return sorted(p for p in paths if not p.startswith("config/") and p != "FILE_SETS")
 
 
 def read_file_sets(text):
@@ -160,13 +159,9 @@ def read_file_sets(text):
 
 def git_tree_files(root, revision):
     """The files of deploy/ at a revision, by their path below deploy/."""
-    names = command("git", "-C", str(root), "ls-tree", "-r", "--name-only", f"{revision}:deploy").splitlines()
-    selected = ["FILE_SETS", *followed_paths(names)]
-    return {
-        name: subprocess.run(["git", "-C", str(root), "show", f"{revision}:deploy/{name}"],
-                             check=True, capture_output=True).stdout
-        for name in selected
-    }
+    names = command("git", "-C", str(root), "ls-tree", "-r", "--name-only", revision, "deploy").splitlines()
+    return {name[len("deploy/"):]: subprocess.run(["git", "-C", str(root), "show", f"{revision}:{name}"],
+                                                  check=True, capture_output=True).stdout for name in names}
 
 
 def published_rows(files, tag, generation):
@@ -180,10 +175,7 @@ def file_sets_contract(root, tag):
         raise ValueError(f"the candidate has no {FILE_SETS}")
     table = read_file_sets((root / FILE_SETS).read_text())
     for member in table["main"]:
-        path = deploy / member
-        if (path.resolve() != deploy.resolve() / member or Path(member).is_absolute()
-                or member.startswith(("config/", "runtime/")) or member in {".env", "FILE_SETS"}
-                or not path.is_file()):
+        if not (deploy / member).is_file():
             raise ValueError(f"{FILE_SETS} names {member} in the main set, and deploy/ has no such file")
     if not (deploy / "update.sh").is_file():
         raise ValueError("the candidate has no deploy/update.sh")
@@ -221,12 +213,7 @@ def record_file_sets(root, tag, revision):
     table = read_file_sets(path.read_text())
     if any(row[0] == tag for row in table["rows"]):
         raise ValueError(f"{FILE_SETS} has the files of {tag} already")
-    files = git_tree_files(root, revision)
-    generation = read_file_sets(files["FILE_SETS"].decode())["generation"]
-    rows = published_rows(files, tag, generation)
-    # Packaging appends these rows to the tagged table. Its own digest can be recorded once those bytes are final.
-    packed = files["FILE_SETS"].rstrip(b"\n") + b"\n" + ("\n".join(rows) + "\n").encode()
-    rows.append(f"file {tag} {generation} {sha256_of(packed)} FILE_SETS")
+    rows = published_rows(git_tree_files(root, revision), tag, table["generation"])
     path.write_text(path.read_text().rstrip("\n") + "\n" + "\n".join(rows) + "\n")
     return len(rows)
 

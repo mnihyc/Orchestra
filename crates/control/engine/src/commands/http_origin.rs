@@ -154,17 +154,6 @@ impl HttpOrigin {
     }
 }
 impl HttpCommand {
-    pub(crate) fn operation(&self) -> &str {
-        self.original.origin().operation()
-    }
-    pub(crate) fn native_source(
-        &self,
-    ) -> Option<&crate::operation_scope::http_command_source::CommandEvidence> {
-        match &self.native {
-            Native::Source(source) => Some(source.as_ref()),
-            Native::Channel(_) => None,
-        }
-    }
     pub(crate) fn summary_source(&self) -> Option<&crate::summaries::resource::command::Authority> {
         match &self.native {
             Native::Channel(source) => source.summary_source(),
@@ -204,7 +193,6 @@ impl HttpCommand {
                 != Some(row.deadline_at)
             || !self.matches(&NewCommand {
                 content_transit: row.content_transit,
-                native_target: None,
                 id: row.id,
                 machine_id: row.machine_id,
                 kind: &row.kind,
@@ -303,7 +291,6 @@ impl HttpCommand {
                 != Some(row.deadline_at)
             || !self.matches(&NewCommand {
                 content_transit: row.content_transit,
-                native_target: None,
                 id: row.id,
                 machine_id: row.machine_id,
                 kind: &row.kind,
@@ -513,7 +500,6 @@ impl HttpCommand {
             conn,
             &NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine_id,
                 kind: &command.kind,
@@ -542,7 +528,6 @@ impl HttpCommand {
         let (origin, previous) = self.retained(conn, id, row.deadline_at).await?;
         if !self.matches(&NewCommand {
             content_transit: row.content_transit,
-            native_target: None,
             id: row.id,
             machine_id: row.machine_id,
             kind: &row.kind,

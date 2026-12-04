@@ -38,8 +38,6 @@ Only the database password and the release address are set when you start; every
 | `ORCH_FRONTEND_BIND` | Where the web edge is published | `127.0.0.1:5180`, this host only |
 | `ORCH_FRONTEND_HTTPS_BIND` | Where the web edge also speaks HTTPS, with a certificate of this installation's authority ([Run the HTTPS front](edge.md)) | Off |
 | `ORCH_GATEWAY_PUBLISH` | Where the gateway's direct listener is published, as `[address:]port:9443`. Machines and managed environments connect to it | `9443:9443` |
-| `ORCH_DATA_DIR` | Host directory for blobs, uploads, frontend TLS and update status | `./runtime/data` |
-| `ORCH_POSTGRES_DATA_DIR` | Host directory for the PostgreSQL cluster | `./runtime/postgres/data` |
 | `ORCH_RELEASE_URL` | Where `update.sh` fetches a release when you give it no directory, and where **Management** looks for newer releases. It overrides `[release] url` | This project's GitHub releases. Leave it empty on a host without outside network and give `update.sh` a directory with `--from` |
 | `ORCH_READY_URL` | The address `update.sh` uses to check the web edge from this host, when the host reaches the system by another route than `public_url` | `public_url` |
 | `DOCKER_SOCKET` | The host's Docker socket, if it is not `/var/run/docker.sock` | `/var/run/docker.sock` |
@@ -58,16 +56,16 @@ The sections an operator changes, with their shipped values:
 
 | Section | Keys you may change | Notes |
 |---|---|---|
-| `[system]` | `name`, `public_url`, `alternate_urls`, `web_push_contact` | Push services receive `web_push_contact` (HTTPS or `mailto:`). When it is empty, Orch uses the public HTTPS origin or omits the contact on HTTP. |
+| `[system]` | `name`, `public_url`, `alternate_urls` | See above |
 | `[release]` | `url`, `request_timeout_secs` (10), `manifest_max_bytes` (1 MiB) | The updater and read-only checks share this address. Scheduled notices of new releases are off (the system setting `release.check_days` is 0); **Management** reads an hourly cache; no check installs anything |
 | `[api]` | `db_pool` (32), `trusted_proxy_cidrs`, `metrics_bind`, `worker_stack_mib` | The API has no published port: only the web edge reaches it. [Run the HTTPS front](edge.md#5-name-the-proxies-that-may-describe-a-caller) explains the proxy list |
 | `[gateway]` | `managed_endpoint`, `[[gateway.endpoints]]`, `metrics_bind`, `worker_stack_mib` | `pinned_bind` is the published port; `edge_bind` serves machines that come through the HTTPS front |
 | `[link]` | heartbeat (20 s), dead after (60 s), frame, tunnel and port limits | Change only for a measured reason |
 | `[worker]` | `db_pool` (8), `metrics_bind`, `worker_stack_mib` | |
-| `[database]` | `slow_statement_ms`, `slow_acquire_ms`, `prepared_statements` (512) | See [Watch the database](#watch-the-database) and [Keep statements prepared](#keep-statements-prepared) |
+| `[database]` | `slow_statement_ms`, `slow_acquire_ms` | See [Watch the database](#watch-the-database) |
 | `[storage]` | `root` (`/var/lib/orch`) | Where blobs, uploads and temporary files are kept; the shipped deployment mounts `runtime/data` there |
 | `[auth]` | token and session lifetimes, `password_min_length` (10), sign-in failure limits, mailed-code limits, `known_device_days` (90) | |
-| `[retention]` | `metrics_days` (0 keeps the hourly history for good), `metrics_fine_days` (30) | Each minute of the measurements is kept for `metrics_fine_days` and then only its hour |
+| `[retention]` | `soft_delete_days` (30), `blob_grace_hours` (24), `metrics_days` (0 keeps the hourly history for good), `metrics_fine_days` (30) | Deleted things are purged after `soft_delete_days`; an unreferenced blob is kept for `blob_grace_hours`; each minute of the measurements is kept for `metrics_fine_days` and then only its hour |
 | `[pki]` | `leaf_validity_days` (365), `expired_renew_grace_days` (90), `service_dns_names` | |
 | `[node]`, `[node.docker]` | `gateway_url`, `image_check_hours` (0), `egress_proxy`, `enroll_timeout_secs` (120), `docker_inside_gb`, `resolvers`, `builds`, `[node.docker.runtimes.*]` | See [Recommended host setups](recommended-host-setups.md) for the runtimes. `image_check_hours = 0` keeps a disconnected host quiet |
 | `[log]` | `format` | `text`, or `json` for a collector |
@@ -88,46 +86,7 @@ slow_acquire_ms = 1000
 
 The API and the worker warn when a statement reaches `slow_statement_ms`, or when a successful pooled connection acquisition takes longer than `slow_acquire_ms`. Both are in milliseconds, and zero watches every operation. The warning holds the statement text with its parameter placeholders, the elapsed time and the threshold, never bound values. Do not put secrets in SQL text or turn on logging of credentials.
 
-The two [monitoring counters](monitoring.md) count these events even if `ORCH_LOG` suppresses their
-printed warnings. Pool acquisition defaults to ten seconds; these warning thresholds do not
-change the configured deadlines below, a pool's size, or statement execution limits. A failed/timed-out acquisition is an
-error, not a successful slow acquisition in that counter. Investigate the statement/plan and connection
-ownership before changing pool sizes. Never hold a connection while awaiting another machine.
-
-### Keep statements prepared
-
-```toml
-[database]
-prepared_statements = 512
-```
-
-Each connection of the API's and the worker's pools keeps this many statements prepared, and gives up the least
-recently used first. A statement that is no longer kept is prepared again the next time it runs: one more round trip,
-and PostgreSQL parses and plans it again, which for the permission reads costs more than running them. A turn's start
-runs a few hundred distinct statements, and the five hundred most used make almost all that the services run. Each
-kept statement holds some tens of kilobytes in its database session, for every connection of both pools
-(`[api] db_pool`, `[worker] db_pool`). Zero keeps none. `ORCH_DATABASE_PREPARED_STATEMENTS=1024` overrides it; restart
-the API and the worker after changing it.
-
-## Database deadlines
-
-The API, worker and deployment commands read their deadlines before opening the database.
-They are startup configuration, with compiled defaults and ordinary file/environment overrides.
-Restart the affected process after changing them; they are not database-backed settings.
-
-| Key in `[database]` | Default | Meaning |
-|---|---|---|
-| `acquire_timeout_ms` | 10000 | Pool acquisition, including opening and checking a connection; must be positive. |
-| `request_statement_timeout_ms` | 15000 | API statement deadline; zero disables it. |
-| `background_statement_timeout_ms` | 0 | Worker and maintenance statement deadline; zero disables it. |
-| `idle_transaction_timeout_ms` | 10000 | Idle time inside a transaction; zero disables it. |
-
-For example, `ORCH_DATABASE_ACQUIRE_TIMEOUT_MS=30000` selects a thirty-second acquisition deadline.
-PostgreSQL's statement and idle-transaction deadlines use signed 32-bit milliseconds; this is a native
-representation limit, not a product ceiling. See the [PostgreSQL timeout settings](https://www.postgresql.org/docs/17/runtime-config-client.html#RUNTIME-CONFIG-CLIENT-STATEMENT).
-These deadlines do not repair slow queries or excessive lock ownership; those causes still need repair.
-
-Management → System → Details shows the API process’s captured safe running values and their compiled, file or environment origins. Later edits do not relabel that running process. Unreported processes stay Not reported; the API does not infer another service’s environment.
+The [monitoring counters](monitoring.md) count these events even when `ORCH_LOG` hides the printed warnings. Acquiring a connection still times out after ten seconds, and these thresholds change neither that, a pool's size, nor any statement limit. A timed-out acquisition is an error, not a slow success. Look at the statement, its plan and who holds the connection before you change a pool size. Never hold a connection while you wait for another machine.
 
 ## Build environment images
 
@@ -145,11 +104,9 @@ Setup already gives a local content store: `[storage] root` defaults to `/var/li
 
 The connector keeps the immutable file objects outside the project, below its own data directory (`file-states/`) or the environment's persistent home (`.orch/file-states/`). Preserve both the server data and these machine-side roots: copying only the database cannot restore file bytes. By default, included files are recorded for seven days, up to 1 GiB per state. The project's ignore rules and the environment's recording settings still apply. A new thread directory prepares its indexed coverage before the first recording answers; a live tree, or a capture that is genuinely incomplete, stays unavailable.
 
-## Set the deletion and blob retention windows
+## Set the blob grace
 
-In System settings, `retention.deleted_keep_days` sets how long deleted items can be restored. It defaults to 30 days. Zero makes an item eligible for the next purge.
-
-`retention.blob_grace_hours` defaults to 24. Complete each dump's separate blob copy after that dump, and within this grace measured from the dump's start; keep the pair together. A larger grace leaves more time to make the copy and keeps more unpinned data. See [Back up and restore](backup-and-restore.md).
+`[retention] blob_grace_hours` defaults to 24. Complete each dump's separate blob copy after that dump, and within this grace measured from the dump's start; keep the pair together. A larger grace leaves more time to make the copy and keeps more unpinned data. See [Back up and restore](backup-and-restore.md).
 
 ## If it does not work
 

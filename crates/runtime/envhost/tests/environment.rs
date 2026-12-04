@@ -3709,7 +3709,7 @@ async fn the_state_of_a_repository_is_read_through_the_host() {
     assert!(!all.contains('�'), "page boundaries preserve UTF-8");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn a_relay_upload_resumes_its_native_temp_and_a_conflict_keeps_it_for_the_persons_choice() {
     use bytes::Bytes;
     use orch_envhost::blobs::RelaySource;
@@ -3820,7 +3820,7 @@ async fn a_relay_upload_resumes_its_native_temp_and_a_conflict_keeps_it_for_the_
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn a_relay_description_and_ranged_read_keep_no_copy_and_refuse_a_changed_source() {
     use orch_envhost::blobs::{BlobReader, RelaySink};
     use orch_link_contract::commands::{FsRelayDescribe, FsRelaySend};
@@ -3884,7 +3884,7 @@ async fn a_relay_description_and_ranged_read_keep_no_copy_and_refuse_a_changed_s
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn a_committed_relay_replays_its_receipt_without_rewriting_a_later_edit_and_expired_temps_are_removed()
  {
     use bytes::Bytes;
@@ -3975,7 +3975,7 @@ async fn a_committed_relay_replays_its_receipt_without_rewriting_a_later_edit_an
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn receiving_upload_bytes_does_not_publish_or_verify_them_under_the_piece_request() {
     use bytes::Bytes;
     use orch_envhost::blobs::RelaySource;
@@ -4025,7 +4025,7 @@ async fn receiving_upload_bytes_does_not_publish_or_verify_them_under_the_piece_
     assert!(!rig.root.join("later.txt").exists());
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn an_upload_left_by_a_detached_directory_is_collected_after_a_host_restart_without_reopening_the_environment()
  {
     use bytes::Bytes;

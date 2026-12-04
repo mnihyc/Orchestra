@@ -35,14 +35,16 @@ during a model call, its answer is not published as current and no second call i
 made automatically. The box keeps any previous paragraph out of date, explains the
 change and offers **Summarize again**.
 
-You can refresh a summary without configuring an automatic summarizer. When you leave the model choice to Orch, it selects an allowed API model under your current access, allowlists and summary caps. You can also choose a supported subscription program for that refresh. If no model is usable, the box gives its reason.
+For a personal refresh, an automatic summarizer need not be configured. Orch uses
+an allowed API model under your current access, allowlists and summary caps,
+without enabling automation. If no model is usable, the box gives its reason.
 
 Without an interval you set, threads use 120 seconds, topics 900 seconds, documents 300 seconds, and chats and chat titles 300 seconds. Changes in a topic add up many threads. Edits of documents and messages of chats usually come in bursts. A shared interval for triggers that you set overrides these defaults, and an interval for one kind overrides the shared one. **Summary options** shows the interval in force without turning it into an override stored on the document.
 
 ### Configure a summarizer
 
 Open **Settings → Automation → Summarizer** and press its pencil to edit this place's choice.
-Choose a registered summarizer. **A model** uses an enabled API model or a supported subscription program,
+Choose a registered summarizer. **A model** uses an API provider and an enabled model,
 chosen by name; the setting writer needs provider Use for other work. **Answer tokens**
 and **Context tokens** show their built-in defaults until you set your own. **Request options**
 and **Instructions per field** open when needed. An unusable provider or model is marked
@@ -63,8 +65,6 @@ Each **Summary targets** row has an **Automatic** switch. While enabled, **When*
 **At most every**, **Reads up to** and **Writes up to** show defaults until you set your own.
 Its **Save** and **Discard** affect only that row's draft.
 
-A subscription program runs in a private helper owned by the person whose authority runs the request. The selected sign-in carries its usage. Sharing the helper asks you to confirm that its history includes copies of the source material. The prompt inspector checks access to those sources each time you open it.
-
 Without an explicit interval, threads use 120 seconds, topics 900 seconds,
 documents 300 seconds, and chats and chat titles 300 seconds. Topic changes
 aggregate many threads; document edits and chat messages usually arrive in
@@ -73,12 +73,6 @@ a per-kind interval overrides the shared value. Summary options shows the
 effective interval without turning it into a stored document override.
 
 **Scheduled** shows the real wait for the minimum interval or for recovery, and when it becomes eligible. The previous paragraph stays readable, and a personal refresh stays explicit. Reads that are free wait until that time. Work that is eligible or running follows **Summary follow interval** (5 seconds by default, which a place can change). A read that failed offers a free retry.
-
-For one document, open **Actions → Summary options**. Save an own choice or
-use **Use place defaults** to inherit again. Saving options controls later
-events; it does not itself request a summary. A refresh request can name an
-allowed backend for that one personal request, including a supported subscription
-program with its placement and options, without changing the automatic default.
 
 **Scheduled** shows the actual minimum-interval or recovery wait and its eligibility time.
 The previous paragraph remains readable and personal refresh stays explicit. Free reads

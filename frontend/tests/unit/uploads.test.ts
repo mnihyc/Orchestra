@@ -39,22 +39,6 @@ describe('resumable uploads', () => {
     expect(progress.at(-1)).toBe(10);
   });
 
-  it('finishes the same file when a concurrent change rolls back a piece', async () => {
-    vi.useFakeTimers();
-    const conflict = new ApiError({ type: 'orch:error:conflict.concurrent_change', title: 'Try again', detail: '', code: 'conflict.concurrent_change', status: 409, request_id: 'retry' }, null);
-    const put = vi.fn((_id: string, offset: number, bytes: Blob) => Promise.resolve({ received: offset + bytes.size, expires_at: session.expires_at }))
-      .mockRejectedValueOnce(conflict);
-    const begin = vi.fn(() => Promise.resolve(session));
-    const status = vi.fn(() => Promise.resolve({ received: 0, ranges: [], policy: smallPolicy }));
-    const task = new UploadTask(new File(['abcdefghij'], 'plan.txt'), { begin, put, status, complete: () => Promise.resolve(blob) });
-    const result = expect(task.run(new AbortController().signal)).resolves.toEqual(blob);
-    await vi.runAllTimersAsync();
-    await result;
-    expect(begin).toHaveBeenCalledTimes(1);
-    expect(put.mock.calls.map(([, offset]) => offset)).toEqual([0, 0, 4, 8]);
-    expect(status).not.toHaveBeenCalled();
-  });
-
   it('keeps a failed session so Retry goes on from the last received bytes', async () => {
     vi.useFakeTimers();
     let stored = '';
@@ -169,10 +153,9 @@ const MiB = 1024 * 1024;
 const policy = { initial_piece_bytes: 64 * 1024, initial_requests: 4, min_piece_bytes: 64 * 1024, max_piece_bytes: 16 * MiB, target_window_ms: 1000, window_rtts: 4, max_window_bytes: 64 * MiB, requests: 5 };
 
 /** One shared wire, rather than a separate bandwidth allowance for each request. */
-function longLine(rate: number, loss: 'none' | 'piece' | 'answer' = 'none', size = 64 * MiB, beginMs = 700, responseBatchMs?: number, commitMs = 0, reportBodySent = false) {
+function longLine(rate: number, loss: 'none' | 'piece' | 'answer' = 'none', size = 64 * MiB, beginMs = 700, responseBatchMs?: number) {
   const ranges: { start: number; len: number }[] = [];
   const offsets: number[] = []; const pieceSizes: number[] = [];
-  let receiverFree = 0;
   let active = 0; let peak = 0; let wireFree = 0; let elapsed = 0; let lost: number | null = null;
   const started = performance.now(); let firstAck: number | undefined; let lastAck = 0;
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -180,20 +163,12 @@ function longLine(rate: number, loss: 'none' | 'piece' | 'answer' = 'none', size
   const requests = {
     begin: async () => { await wait(beginMs); return { ...session, chunk_bytes: policy.max_piece_bytes, policy }; },
     status,
-    put: async (_id: string, offset: number, bytes: Blob, _signal: AbortSignal, sent?: (started: number) => void) => {
-      const started = performance.now();
+    put: async (_id: string, offset: number, bytes: Blob) => {
       offsets.push(offset); pieceSizes.push(bytes.size); active += 1; peak = Math.max(peak, active);
       const nth = offsets.length;
       const ends = Math.max(wireFree, performance.now()) + bytes.size * 1000 / rate;
       wireFree = ends;
-      // A session acknowledges one durable write at a time, even when several PUTs arrive together.
-      receiverFree = Math.max(receiverFree, ends + 700) + commitMs;
-      const answerAt = responseBatchMs === undefined ? receiverFree : Math.ceil(receiverFree / responseBatchMs) * responseBatchMs;
-      if (reportBodySent) {
-        // Chromium delivered the four small body-completion events together after roughly 100 ms.
-        await wait(Math.max(100, ends - started));
-        sent?.(started);
-      }
+      const answerAt = responseBatchMs === undefined ? ends + 700 : Math.ceil((ends + 700) / responseBatchMs) * responseBatchMs;
       await wait(answerAt - performance.now());
       active -= 1;
       if (nth === 4 && loss === 'piece') { lost = offset; throw new NetworkError('failed'); }
@@ -222,34 +197,6 @@ describe('transfers over a long line', () => {
     if (Number.isFinite(rate)) expect(bulkRate).toBeGreaterThanOrEqual(rate * 0.7);
     expect(64 * MiB / (line.elapsed() / 1000)).toBeGreaterThanOrEqual(Math.min(8 * MiB, rate * 0.7));
     process.stdout.write(`64 MiB at ${rate} B/s: ${line.offsets.length} data requests, peak ${line.peak()}, total ${line.elapsed()} ms, bulk ${line.bulkElapsed()} ms\n`);
-  });
-
-  it('finishes 64 MiB within eight seconds when five requests share a distant durable receiver', async () => {
-    vi.useFakeTimers();
-    // Five queued 250 ms commits span 1.25 s, within the recorded upload-session wait range.
-    const line = longLine(Number.POSITIVE_INFINITY, 'none', 64 * MiB, 700, undefined, 250);
-    const task = new UploadTask(new File([new Uint8Array(64 * MiB)], 'large.bin'), line.requests);
-    const result = task.run(new AbortController().signal);
-    await vi.advanceTimersByTimeAsync(30_000);
-    await expect(result).resolves.toMatchObject({ size: 64 * MiB });
-    expect(line.peak()).toBe(policy.requests);
-    process.stdout.write(`64 MiB with serial commits: ${line.offsets.length} PUTs, ${line.elapsed()} ms total\n`);
-    expect(line.elapsed()).toBeLessThanOrEqual(8000);
-  });
-
-  it('uses completed browser sends to fill the line while the receiver commits earlier pieces', async () => {
-    vi.useFakeTimers();
-    const line = longLine(Number.POSITIVE_INFINITY, 'none', 64 * MiB, 700, undefined, 500, true);
-    const progress = vi.fn();
-    const done = new UploadTask(new File([new Uint8Array(64 * MiB)], 'large.bin'), line.requests)
-      .run(new AbortController().signal, progress);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(progress.mock.calls).toEqual([[0]]);
-    await vi.advanceTimersByTimeAsync(60_000);
-    await expect(done).resolves.toMatchObject({ size: 64 * MiB });
-    expect(progress).toHaveBeenLastCalledWith(64 * MiB);
-    expect(line.peak()).toBe(policy.requests);
-    expect(line.elapsed()).toBeLessThanOrEqual(8000);
   });
 
   it.each(['piece', 'answer'] as const)('consults durable ranges after a lost %s and resends only a missing piece', async (loss) => {
@@ -316,10 +263,10 @@ it.each([true, false])('repeats a lost creation with the same idempotency key wh
   expect(begin.mock.calls[0]?.[2]).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/u);
 });
 
-it.each([false, true])('keeps pieces proportional to a slow line after slow connection setup, browser send events %s', async (reportBodySent) => {
+it('keeps pieces proportional to the line when connection setup inflated the creation round trip', async () => {
   vi.useFakeTimers();
   const rate = 300 * 1024;
-  const line = longLine(rate, 'none', 8 * MiB, 2100, undefined, 0, reportBodySent);
+  const line = longLine(rate, 'none', 8 * MiB, 2100);
   const done = new UploadTask(new File([new Uint8Array(8 * MiB)], 'thin.bin'), line.requests).run(new AbortController().signal);
   await vi.advanceTimersByTimeAsync(60_000);
   await expect(done).resolves.toMatchObject({ size: 8 * MiB });

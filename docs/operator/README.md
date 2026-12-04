@@ -22,8 +22,6 @@ To report a vulnerability, see the [security policy](../../SECURITY.md).
 
 ## Configure the system
 
-- [File relay](file-relay.md) controls when an environment keeps cached file versions.
-
 - [Human check](human-check.md) ([简体中文](zh-CN/human-check.md)).
 
 - [Configure Orch](configuration.md): where each kind of setting lives, the addresses, the stack's `.env` and `orch.toml`.

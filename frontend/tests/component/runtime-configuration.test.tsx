@@ -63,8 +63,7 @@ it('a reader sees the secret name without a value field or save button', async (
 
 it.each(['managed','connected'] as const)('a directory provider reads the same runtime settings with %s display placement', async (placement) => {
   show(<RuntimeConfiguration provider={planProvider({placement,runtime_support:{lifecycle:'attach',commands_after_start:{supported:true,reason:null},after_up:false}})} />);
-  // When the runtime takes these values is the help's one rule, not a lead above the section.
-  expect(screen.queryByText(/next start or connection/)).not.toBeInTheDocument();
+  expect(screen.getByText(/Variables and secrets set here override the agent profile/)).toBeVisible();
   const definition = SETTINGS_REGISTRY.find((row) => row.key === 'runtime.secret_names');
   if (definition === undefined) throw new Error('The fixture registry has no runtime secret names');
   const rows = await screen.findByRole('list',{name:'Container configuration'});

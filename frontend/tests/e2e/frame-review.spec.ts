@@ -112,10 +112,8 @@ for (const width of [400, 1440]) for (const locale of ['en', 'zh-CN'] as const) 
     let observed = { started: Date.now(), reads: [] as Read[], frames: [] as Record<string, unknown>[], writes: [] as Record<string, unknown>[] };
     const requests = new WeakMap<Request, Read>();
     page.on('request', (request) => {
-      const url = new URL(request.url()), path = url.pathname;
-      // The document's own request restores the session with the shell's read among the page's first reads.
-      const opening = request.method() === 'POST' && path === '/api/v1/auth/session/open' && url.searchParams.getAll('read').includes('/me/bootstrap');
-      if (opening || request.method() === 'GET' && path.endsWith('/me/bootstrap')) {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'GET' && path.endsWith('/me/bootstrap')) {
         reads += 1;
         const read = { at: Date.now() - observed.started }; requests.set(request, read); observed.reads.push(read);
       } else if (request.method() !== 'GET' && path.startsWith('/api/v1/')) {

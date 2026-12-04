@@ -21,7 +21,7 @@ import { changesQuery, gitStatusQuery } from '@/api/workspace';
 import { useThreadDoor } from '@/features/files/door';
 import { capSentence, capTitle, usedWords } from '@/features/usage/words';
 import { useHarnessNames } from '@/features/resources/harnesses';
-import { ProviderDegradedPart } from '@/features/usage/ProviderHealth';
+import { ProviderDegradedPart } from '@/features/usage/PerformancePlaces';
 import { revealView } from '@/features/workbench/openView';
 import { isolationWords, nearLimit, workspaceWords } from '@/features/workbench/statusFacts';
 import { changeTotals } from '@/features/workbench/Summaries';

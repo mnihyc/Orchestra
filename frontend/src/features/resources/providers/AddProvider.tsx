@@ -3,7 +3,6 @@ import { ResourcePicker } from '@/ui/ResourcePicker';
 import { CompoundPickerScope } from '@/features/resources/PickerContext';
 /** Add the provider interface: model access, credential, machine, and visible model/fact sources; examples fill those same fields. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { singleHostId } from '@/features/resources/pools/hostTarget';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -17,15 +16,13 @@ import { TaskGuideLink } from '@/features/help/TaskGuideLink';
 import { HomePicker, useHomeChoices } from '@/features/resources/HomePicker';
 import { NewAccess } from '@/features/resources/NewAccess';
 import { RegisterMachineProgram } from '@/features/resources/machines/Programs';
-import type { ConnectorRole } from '@/features/resources/machines/EnrollmentRoles';
-import { MachineRolesDialog } from '@/features/resources/machines/Roles';
 import { draftOf, endpointFault, EndpointsEditor, newEndpoint, upstreamOf, type EndpointDraft } from './Endpoints';
 import { emptySourceDraft, secretSourceField, SourceFields, sourceFault, type SourceFieldsProps } from './SourceFields';
 import { credentialProposal } from './credentialHints';
 import { defaultOffer, programOffers, selectedProgram, sourceChoiceSet, localizedSourceFields, localizedSourceSummary } from './sourceOptions';
-import { signInChoices, supportsSubscription } from './signInChoices';
+import { signInChoices } from './signInChoices';
 import { setupArrangementReason } from './arrangementReasons';
-import type { ArrangementType, CreateProvider, MachineProgram, NewProviderSources, NewResourceAccess, Provider, ProviderConnectionLocation, ProviderSetupEnvironment, ProviderSetupMachine, ProviderSetupProtocol, ProviderSetupSource, SourceDescriptor } from '@/generated/api-types';
+import type { ArrangementType, CreateProvider, MachineProgram, NewProviderSources, NewResourceAccess, Provider, ProviderConnectionLocation, ProviderSetupEnvironment, ProviderSetupProtocol, ProviderSetupSource, SourceDescriptor } from '@/generated/api-types';
 import { useActKey } from '@/lib/forms';
 import { Button } from '@/ui/Button';
 import { Checkbox } from '@/ui/Checkbox';
@@ -84,7 +81,6 @@ export function AddProviderDialog({ onClose, initialRuntimeMachine, initialHome,
   const [registering, setRegistering] = useState<string | null>(null);
   const [registered, setRegistered] = useState<ProviderSetupSource[]>([]);
   const [addingAgent,setAddingAgent]=useState(false);
-  const [changingRoles,setChangingRoles]=useState<{machine:string;need:ConnectorRole[];pick:'keeper'|'runtime'}|null>(null);
 
   const setup = useQuery({ ...providerSetupQuery(home), enabled: home !== '' });
   const homes = useHomeChoices(home).choices;
@@ -113,51 +109,19 @@ export function AddProviderDialog({ onClose, initialRuntimeMachine, initialHome,
   const services = [...machines, ...environments.flatMap((row) => row.connector === null ? [] : [row.connector])];
   const environmentReason = (row: ProviderSetupEnvironment): string | null => {
     if (row.environment.status !== 'running') return t('providerCreation.environmentStopped');
-    if (row.connector === null && row.environment.placement === 'connected') {
-      // A directory environment has no connector of its own: the connector of the machine it is on holds connections.
-      const machine = data?.grouping.find((entry) => entry.kind === 'environment' && entry.id === row.environment.id)?.origin_machine ?? null;
-      return machine !== null && machines.some((choice) => choice.machine.id === machine.id)
-        ? t('providerCreation.environmentOnMachine', { machine: machine.name }) : t('providerCreation.environmentMachineUnusable');
-    }
     if (row.connector === null) return t('providerCreation.environmentNoConnector');
     if (!row.connector.machine.online) return t('providerCreation.environmentOffline');
-    if (!row.connector.roles.includes('provider')) return t('machineSignup.providerNeeded');
-    if (!row.connector.directory_runtime || native && !row.connector.roles.includes('agent')) return t('providerCreation.environmentNoService');
+    if (!row.connector.directory_runtime || !row.connector.roles.includes(native ? 'agent' : 'provider')) return t('providerCreation.environmentNoService');
     if (native && (subscription === undefined || !row.connector.harnesses.includes(subscription.harness.kind))) return t('providerCreation.environmentNoProgram');
     return null;
   };
   const environmentIssue = environmentId === null ? null : selectedEnvironment === undefined ? t('providerCreation.environmentNoConnector') : environmentReason(selectedEnvironment);
-  const eligible = machines.filter((choice) => native ? supportsSubscription(choice, subscription?.harness.kind) : choice.roles.includes('provider'));
-  const runtimeChoices = eligible.filter((choice) => choice.directory_runtime);
-  const keeperChoices = eligible.filter((choice) => fixedKeeper === null || choice.machine.id === fixedKeeper.id);
-  // A connector machine that only lacks a role (Add machine leaves Provider off) is listed with the role to enable and
-  // the act to change its roles; a host's Node-only machine is offered as "A new container" instead.
-  const holding: readonly ConnectorRole[] = native ? ['provider', 'agent'] : ['provider'];
-  const neededRoles = (choice: ProviderSetupMachine): ConnectorRole[] => holding.filter((role) => !choice.roles.includes(role));
-  const roleBlocked = machines.filter((choice) => choice.roles.some((role) => role !== 'node') && neededRoles(choice).length > 0
+  const runtimeChoices = machines.filter((choice) => choice.directory_runtime && choice.roles.includes(native ? 'agent' : 'provider')
     && (!native || subscription !== undefined && choice.harnesses.includes(subscription.harness.kind)));
-  const roleRow = (choice: ProviderSetupMachine, pick: 'keeper' | 'runtime') => {
-    const need = neededRoles(choice);
-    return { value: choice.machine.id, label: choice.machine.name, resource: { kind: 'machine' as const, id: choice.machine.id },
-      disabled: t(need.length > 1 ? 'machineSignup.rolesNeeded' : need[0] === 'agent' ? 'machineSignup.agentNeeded' : 'machineSignup.providerNeeded'),
-      accessory: <Button size="sm" variant="ghost" aria-label={t('machineRoles.title', { name: choice.machine.name })} disabled={pending}
-        onClick={() => setChangingRoles({ machine: choice.machine.id, need, pick })}>{t('machineRoles.edit')}</Button> };
-  };
-  const rolesChanged = async () => {
-    const changed = changingRoles;
-    setChangingRoles(null);
-    if (changed === null) return;
-    await setup.refetch();
-    if (changed.pick === 'keeper') setKeyMachine(changed.machine); else setRuntimeMachine(changed.machine);
-    setServerFaults({});
-  };
-  const keepers = data?.machines === undefined && !native ? data?.key_machines ?? [] : keeperChoices.map((choice) => choice.machine);
-  const unavailableRuntime = environmentId === null && runtimeMachine !== '' && !runtimeChoices.some((choice) => choice.machine.id === runtimeMachine);
-  const unavailableKeeper = keyMachine !== '' && !keepers.some((machine) => machine.id === keyMachine);
-  const unavailableLocation = unavailableRuntime ? runtimeMachine : unavailableKeeper ? keyMachine : null;
-  const machineIssue = data?.machines === undefined || unavailableLocation === null ? null
-    : t(machines.some((choice) => choice.machine.id === unavailableLocation && !choice.roles.includes('provider'))
-      ? 'machineSignup.providerNeeded' : 'providerCreation.machineUnavailable');
+  const keeperChoices = machines.filter((choice) => native
+    ? choice.roles.includes('agent') && subscription !== undefined && choice.harnesses.includes(subscription.harness.kind) && (fixedKeeper === null || choice.machine.id === fixedKeeper.id)
+    : choice.roles.includes('provider'));
+  const keepers = machines.length === 0 && !native ? data?.key_machines ?? [] : keeperChoices.map((choice) => choice.machine);
   // This default is made only by the creation form; the stored keeper and runtime stay independent.
   const keepingMachine = keyMachine !== '' ? keyMachine : environmentId !== null ? selectedEnvironment?.connector?.machine.id ?? null : runtimeMachine !== '' ? runtimeMachine : null;
   const connectionPolicy = services.find((choice) => choice.machine.id === keepingMachine)?.upstreams;
@@ -177,9 +141,8 @@ export function AddProviderDialog({ onClose, initialRuntimeMachine, initialHome,
   const modelsProgram = selectedProgram(listing, modelsPrograms);
   const templates = [...new Set([factsProgram?.templateId, modelsProgram?.templateId].filter((id): id is string => typeof id === 'string'))];
   const templateConflict = templates.length > 1 || runtimeMachine === '' && typeof runtimePlacement.template_id === 'string' && templates.some((id) => id !== runtimePlacement.template_id);
-  const runtimeHostId = singleHostId(runtimePlacement.host_id);
-  const runtimeHost = runtimeHosts.data?.find((host) => host.id === runtimeHostId);
-  const runtimeHostIssue = environmentIssue ?? machineIssue ?? (runtimeMachine !== '' || runtimeHostId === undefined ? null : runtimeHosts.isPending ? t('start.why.checking')
+  const runtimeHost = runtimeHosts.data?.find((host) => host.id === runtimePlacement.host_id);
+  const runtimeHostIssue = environmentIssue ?? (runtimeMachine !== '' || typeof runtimePlacement.host_id !== 'string' ? null : runtimeHosts.isPending ? t('start.why.checking')
     : runtimeHosts.isError ? t('start.why.failed') : runtimeHost === undefined ? t('start.where.hostGone')
       : hostUnavailable(runtimeHost, t, 'provider', runtimeTemplates.data?.find((row) => row.id === runtimePlacement.template_id)?.driver));
   const credentialKind: SourceFieldsProps['credentialKind'] = native ? 'native' : credential;
@@ -352,7 +315,7 @@ export function AddProviderDialog({ onClose, initialRuntimeMachine, initialHome,
     if (listing.by !== 'default' || Object.keys(modelsChoice.secrets ?? {}).length > 0 || Object.keys(modelsChoice.config ?? {}).length > 0) sources.models = modelsChoice;
     const selectedTemplate = runtimeMachine === '' ? runtimePlacement.template_id ?? templates[0] ?? subscription?.template.id : undefined;
     const runtimeConfig = { ...(selectedTemplate === undefined ? {} : { 'runtime.template_id': selectedTemplate }),
-      ...(runtimeMachine !== '' || runtimePlacement.host_id === undefined || runtimePlacement.host_id === null ? {} : { 'runtime.host_id': runtimePlacement.host_id }) };
+      ...(runtimeMachine !== '' || typeof runtimePlacement.host_id !== 'string' ? {} : { 'runtime.host_id': runtimePlacement.host_id }) };
     const runtimeLocation:ProviderConnectionLocation = environmentId !== null ? {kind:'environment',environment_id:environmentId}
       : runtimeMachine === '' ? {kind:'container'} : {kind:'machine',machine_id:runtimeMachine};
     const common = {
@@ -426,14 +389,10 @@ export function AddProviderDialog({ onClose, initialRuntimeMachine, initialHome,
         </section>}
         <div className="text-sm font-medium">{keeperLabel}</div>
         <ResourcePicker pickerKey="provider-keeper" hideLabel label={keeperLabel} error={serverFaults.keeper ?? policyError} value={keyMachine === '' ? 'runtime' : keyMachine} onValueChange={(value) => {setKeyMachine(value === 'runtime' ? '' : value);setServerFaults({});}} disabled={pending || fixedKeeper !== null}
-          options={[...(fixedKeeper === null ? [{ value: 'runtime', label:t('providerCreation.whereConnectionRuns') }] : []), ...keepers.map((machine) => ({ value: machine.id, label: machine.name, resource:{kind:'machine',id:machine.id} })),
-            ...(fixedKeeper === null && data?.machines !== undefined ? roleBlocked.map((choice) => roleRow(choice, 'keeper')) : [])]} />
-        {/* The machine's allowed addresses change on the machine, not here: read them again without starting over. */}
-        {policyError !== undefined && serverFaults.keeper === undefined && <Button size="sm" className="self-start" pending={setup.isFetching} disabled={pending} onClick={() => void setup.refetch()}>{t('common.refresh')}</Button>}
+          options={[...(fixedKeeper === null ? [{ value: 'runtime', label:t('providerCreation.whereConnectionRuns') }] : []), ...keepers.map((machine) => ({ value: machine.id, label: machine.name, resource:{kind:'machine',id:machine.id} }))]} />
         {fixedKeeper !== null && <p className="text-xs text-text-muted">{t('providers.add.nativeKeeperFixed', { machine: fixedKeeper.name })}</p>}
         <ResourcePicker pickerKey="provider-runtime" label={t('providerCreation.runtime')} error={serverFaults.runtime} value={runtimeMachine === '' ? 'unit' : runtimeMachine} onValueChange={(value) => {setRuntimeMachine(value === 'unit' ? '' : value);setServerFaults({});}} disabled={pending}
           options={[{ value: 'unit', label:t('providerCreation.newContainer') }, ...runtimeChoices.map((choice) => ({ value: choice.machine.id, label: choice.machine.name, resource:{kind:'machine',id:choice.machine.id} })),
-            ...roleBlocked.filter((choice) => choice.directory_runtime).map((choice) => roleRow(choice, 'runtime')),
             ...environments.map((row)=>({value:`environment:${row.environment.id}`,label:row.environment.name,resource:{kind:'environment',id:row.environment.id},disabled:environmentReason(row) ?? false,
               description:environmentReason(row) ?? t('providerCreation.environmentConnection',{name:row.environment.name})}))]} />
         {selectedEnvironment !== undefined && <span className="text-sm text-text-muted">{t('providerCreation.environmentConnection',{name:selectedEnvironment.environment.name})}</span>}
@@ -457,7 +416,6 @@ export function AddProviderDialog({ onClose, initialRuntimeMachine, initialHome,
       </>}
       {create.error !== null && unplaced && <ErrorAlert error={create.error} message={unplacedMessages.length>0?unplacedMessages.join(' '):create.error instanceof ApiError ? create.error.message : undefined} />}
       {registering !== null && <RegisterMachineProgram machineId={registering} kind="provider_source" onRegistered={registeredSource} onClose={() => setRegistering(null)} />}
-      {changingRoles !== null && <MachineRolesDialog machineId={changingRoles.machine} need={changingRoles.need} onClose={() => setChangingRoles(null)} onReady={() => void rolesChanged()} />}
       {addingAgent && <DialogBoundary resetKey="provider-add-agent" title={t('agents.add.title')} onClose={()=>setAddingAgent(false)}><Suspense fallback={<SkeletonRows rows={2}/>}>
         <AddAgentDialog initialHome={home} onClose={()=>setAddingAgent(false)} onCreated={(agent)=>{
           setAddingAgent(false);setNativeAgent(agent.id);setKeyMachine(agent.machine?.id ?? '');setTicked(null);setExample('custom');void setup.refetch();

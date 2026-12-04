@@ -25,9 +25,6 @@ pub struct ResourceImpactQuery {
     /// Absent or false keeps all current deliveries for a resource-wide change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_publication: Option<bool>,
-    /// Include the optional recipient list for a stop or removal.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operation_notice: Option<bool>,
 }
 
 /// Optional lifecycle choices for a resource patch, applied only when its switch changes.
@@ -40,43 +37,6 @@ pub struct ResourcePauseQuery {
     /// On Enable, run eligible waiting messages; absent or false keeps them held for Resume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_waiting: Option<bool>,
-}
-
-/// A model switch keeps its own explicit notice choice and waiting-message behavior.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ProviderModelPauseQuery {
-    /// A short note beside the stopped model.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-    /// Enable runs waiting messages only when explicitly selected.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_waiting: Option<bool>,
-    /// Disable tells this model's affected people once; omitted is silent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notify: Option<bool>,
-}
-
-/// Deletion keeps notices an explicit choice.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ResourceDeleteQuery {
-    /// Tell affected people once; omitted is silent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notify: Option<bool>,
-}
-
-/// The current affected people and the configured initial notification choice.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ResourceOperationNotification {
-    /// The caller-bound review that commits this audience.
-    pub preview_id: Id,
-    /// Number of eligible people across the reviewed places.
-    pub people: i64,
-    /// Visible people and the count whose association remains private.
-    pub audience: crate::forks::UpdateAudience,
-    /// The inherited Operation notices default; the confirmer may change it.
-    pub default_on: bool,
 }
 
 /// Explicit choice for this deletion, off unless the person selects its reviewed audience.
@@ -185,6 +145,9 @@ pub struct ResourceApplicationGroup {
 /// A pause, resumption or deletion reads the same current facts before its one confirmation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ResourceImpact {
+    /// The current affected audience for an explicit lifecycle notification, initially off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notification: Option<crate::loss::OperationNotificationPlan>,
     /// The exact resource or provider model being affected.
     pub target: FactTarget,
     /// Its current authorized name.
@@ -199,9 +162,6 @@ pub struct ResourceImpact {
     pub application_complete: bool,
     /// A previously accepted stop still has native work to finish.
     pub stopping: bool,
-    /// A provider-wide pause, provider deletion or MCP deletion can notify this current audience.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notification: Option<ResourceOperationNotification>,
     /// Current reader-specific status for visible bound threads with content access.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub thread_displays: std::collections::BTreeMap<Id, crate::threads::ThreadDisplay>,

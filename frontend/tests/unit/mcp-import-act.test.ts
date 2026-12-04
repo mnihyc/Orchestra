@@ -58,7 +58,7 @@ it('refreshes only the owning current thread connection after a native report or
     value: { status: 'ready', definition_source: 'native' }, expected: { state: 'unsupported' },
     changed: false, diverged: false, next_turn: false, turn_id: null, reported_at: AT,
   } }), thread_id: current.id, segment_id: current.current_segment_id };
-  const expected = [{ missing: [{ key: ['environment-mcp', current.environment.id, current.id] }], allObserved: true, cancelPending: true }];
+  const expected = [{ missing: [{ key: ['environment-mcp', current.environment.id, current.id], exact: true }], cancelPending: true }];
   expect(threadMcpChanges(current, current, [report])).toEqual(expected);
   expect(threadMcpChanges(current, current, [{ ...report, stream: 'child' }])).toEqual([]);
   expect(threadMcpChanges(current, current, [{ ...report, segment_id: 'older-native' }])).toEqual([]);
@@ -66,12 +66,7 @@ it('refreshes only the owning current thread connection after a native report or
   expect(threadMcpChanges(current, current, [{ ...report, before_orch: true }])).toEqual([]);
   expect(threadMcpChanges(current, { ...current, current_segment_id: 'older-native' }, [])).toEqual(expected);
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const keys = [
-    ['environment-mcp', current.environment.id, current.id, 'servers', 'pages', ''],
-    ['environment-mcp', current.environment.id, current.id, 'found', 'pages', 'docs'],
-    ['environment-mcp', current.environment.id, 'another-thread', 'found', 'pages', ''],
-    ['environment-mcp', current.environment.id, 'complete'],
-  ];
+  const keys = [['environment-mcp', current.environment.id, current.id], ['environment-mcp', current.environment.id, 'another-thread'], ['environment-mcp', current.environment.id]];
   const reads = keys.map(() => vi.fn(() => Promise.resolve('current')));
   const stops = keys.map((queryKey, index) => {
     cache.setQueryData(queryKey, 'held');
@@ -79,6 +74,6 @@ it('refreshes only the owning current thread connection after a native report or
   });
   try {
     await applyChanges(threadMcpChanges(current, current, [report]), cache);
-    expect(reads.map((read) => read.mock.calls.length)).toEqual([1, 1, 0, 0]);
+    expect(reads.map((read) => read.mock.calls.length)).toEqual([1, 0, 0]);
   } finally { stops.forEach((stop) => stop()); cache.clear(); }
 });

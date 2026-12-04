@@ -24,9 +24,6 @@ mod diagnostics;
 #[path = "everything_scale/hotspots.rs"]
 mod hotspots;
 
-#[path = "everything_scale/resource_lists.rs"]
-mod resource_lists;
-
 use orch_api_contract::everything::EVERYTHING_LIMIT_DEFAULT;
 use orch_authz::{Caller, Principal};
 use orch_db::queries::everything::{self, Query};

@@ -1,5 +1,4 @@
 /** Resource sub-sections use the shared settings navigation and mount only the selected work. */
-import { PathLink } from '@/shell/TrailLink';
 import { Activity, type ComponentProps, type ReactNode, isValidElement, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PageSectionContext } from '@/shell/Page';
@@ -15,7 +14,7 @@ import { DETAIL_PAGE_ROWS } from '@/features/resources/detailPageSize';
 
 export { DETAIL_PAGE_ROWS } from '@/features/resources/detailPageSize';
 
-/** Explicit omissions and rename aliases are removed before the heading adds each visible act by name once. */
+/** Page menus do not repeat a visible primary/editor or an operation already shown in this panel. */
 export function ResourceHeadingActs({ omit = [], ...props }: ComponentProps<typeof HeadingActs> & { omit?: readonly string[] }) {
   const hidden = new Set(omit);
   const primary = props.primary !== null && !hidden.has(props.primary.id) ? props.primary : null;
@@ -67,7 +66,7 @@ export function DetailSections<Value extends string>({ label, sections, value, d
   return <div className={cx('@container min-w-0', className)}>
     <div data-resource-sections className="flex h-full min-w-0 flex-col gap-4 @min-[600px]:flex-row @min-[600px]:items-start">
       <SectionNav label={label} current={selected.value} items={sections.map((section) => ({ id: section.value, label: section.label,
-        link: <PathLink id={`${id}-choice-${section.value}`} href={hrefOf?.(section.value) ?? `#${id}-${section.value}`} aria-controls={`${id}-${section.value}`} aria-disabled={blocked || undefined} onClick={(event) => {
+        link: <a id={`${id}-choice-${section.value}`} href={hrefOf?.(section.value) ?? `#${id}-${section.value}`} aria-controls={`${id}-${section.value}`} aria-disabled={blocked || undefined} onClick={(event) => {
           if (hrefOf !== undefined && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)) return;
           event.preventDefault(); change(section.value);
         }} />,

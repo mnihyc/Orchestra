@@ -67,51 +67,6 @@ async fn world() -> World {
 }
 
 #[tokio::test]
-async fn a_provider_owner_can_change_the_expiry_notice_and_return_to_the_inherited_value() {
-    let world = world().await;
-    let c = company(&world).await;
-    let provider = make(&world, &c.boss, &api_body("Expiry notice", c.acme)).await;
-    let key = "providers.expiry_notice_days";
-    let mut revision = provider.revision;
-    for (config, effective) in [(json!({(key): 7}), 7), (json!({}), 14)] {
-        let changed = world
-            .app
-            .call(ProviderUpdate, &[&provider.base.id])
-            .token(&c.boss.token)
-            .body(&ProviderUpdateBody {
-                relay: None,
-                service_offerings: None,
-                model_group_options: None,
-                name: None,
-                upstreams: None,
-                config: None,
-                arrangements: None,
-                runtime_config: Some(config),
-                expected_revision: revision,
-            })
-            .send()
-            .await
-            .ok()
-            .into_full()
-            .unwrap()
-            .provider;
-        revision = changed.revision;
-        let settings = world
-            .app
-            .call(
-                orch_api_contract::settings::ProviderSettingList,
-                &[&provider.base.id],
-            )
-            .token(&c.boss.token)
-            .send()
-            .await
-            .ok();
-        let notice = settings.iter().find(|row| row.key == key).unwrap();
-        assert_eq!(notice.value, Some(json!(effective)));
-    }
-}
-
-#[tokio::test]
 async fn a_key_can_be_added_after_creation_without_treating_an_absent_key_as_no_authentication() {
     let world = world().await;
     let c = company(&world).await;
@@ -2481,7 +2436,6 @@ async fn a_relay_call_checks_declared_options_before_starting_its_runtime() {
 #[derive(Clone, Copy)]
 enum StreamEnd {
     Complete,
-    Metered,
     Disconnect,
     Revoke,
     ProcessLost,
@@ -2490,11 +2444,6 @@ enum StreamEnd {
 async fn a_public_model_response_arrives_before_its_native_call_ends_and_keeps_no_server_file() {
     public_model_stream(StreamEnd::Complete, false).await;
 }
-#[tokio::test]
-async fn a_completed_public_model_call_is_counted_once_and_its_cap_stops_the_next_request() {
-    public_model_stream(StreamEnd::Metered, false).await;
-}
-
 #[tokio::test]
 async fn disconnecting_a_public_model_reader_closes_its_exact_command_and_fence() {
     public_model_stream(StreamEnd::Disconnect, false).await;
@@ -2628,20 +2577,6 @@ async fn public_model_stream(ending: StreamEnd, interactions: bool) {
         .ok();
     world.app.call(ProviderUpdate,&[&provider.base.id]).token(&c.boss.token)
         .raw_body(&json!({"expected_revision":current.revision,"relay":{"enabled":true,"models":["chosen"]}})).send().await.ok();
-    if matches!(ending, StreamEnd::Metered) {
-        world
-            .app
-            .call(orch_api_contract::usage::UsageCapCreate, &[])
-            .token(&c.boss.token)
-            .raw_body(&json!({
-                "provider_id": provider.base.id, "subject": {"kind":"everyone"}, "split":"each",
-                "models":["chosen"], "purposes":["relay"], "meter":"tokens", "period":"day",
-                "amount":"1", "at_limit":"finish_turn"
-            }))
-            .send()
-            .await
-            .ok();
-    }
     let finish = Arc::new(tokio::sync::Notify::new());
     let played = world.app.play(
         keeper,
@@ -2684,7 +2619,7 @@ async fn public_model_stream(ending: StreamEnd, interactions: bool) {
             state, "accepted",
             "the first response piece precedes native completion"
         );
-        if matches!(ending,StreamEnd::Complete | StreamEnd::Metered) {
+        if matches!(ending,StreamEnd::Complete) {
         sqlx::query("UPDATE provider_models SET parameters=jsonb_set(parameters,'{offered}',$2,true) WHERE provider_id=$1 AND model_name='chosen'")
             .bind(provider.base.id).bind(json!({"cache_lifetimes":["1h"]})).execute(&world.db.pool).await.unwrap();
         finish.notify_one();
@@ -2692,9 +2627,6 @@ async fn public_model_stream(ending: StreamEnd, interactions: bool) {
             body.collect().await.unwrap().to_bytes(),
             Bytes::from_static(b"data: last\n\n")
         );
-        if matches!(ending, StreamEnd::Metered) {
-            check_native_relay_usage(&world, &c.boss, keeper, provider.base.id, command.id).await;
-        }
         } else {
             if matches!(ending,StreamEnd::Disconnect) {drop(body);} else {
                 if matches!(ending,StreamEnd::Revoke) {
@@ -2722,118 +2654,6 @@ async fn public_model_stream(ending: StreamEnd, interactions: bool) {
     })
     .await
     .expect("the SDK stream must progress without waiting for its whole response");
-}
-
-async fn check_native_relay_usage(world: &World, owner: &Who, keeper: Id, provider: Id, call: Id) {
-    use orch_api_contract::{
-        resources::ProviderRelayResponses,
-        usage::{UsageCapList, UsageCapListQuery},
-    };
-    use orch_link::streams::DeliveredEvent;
-    use orch_link_contract::streams::Stream;
-
-    let stream = Stream::Provider {
-        provider_id: provider,
-    };
-    let report = DeliveredEvent {
-        native_opening_id: None,
-        seq: 1,
-        at: orch_types::Time::new(world.now()),
-        kind: "lease.usage".into(),
-        body: json!({
-            "lease_id":call, "model":"chosen", "request_ref":"upstream-response",
-            "usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}
-        }),
-    };
-    // Only the usage of the admitted model belongs to this public call. A relay has no turn lease to deny.
-    let mut other_model = report.body.clone();
-    other_model["model"] = json!("different-model");
-    for (kind, body) in [
-        ("lease.usage", &other_model),
-        ("lease.denied", &report.body),
-    ] {
-        let mut tx = world.db.pool.begin().await.unwrap();
-        assert!(
-            !orch_db::queries::machine_reports::accepts(&mut tx, keeper, &stream, &[(kind, body)])
-                .await
-                .unwrap()
-        );
-        tx.rollback().await.unwrap();
-    }
-    // A provider move leaves the already completed call with the machine that executed it.
-    let mut tx = world.db.pool.begin().await.unwrap();
-    let later =
-        orch_db::queries::resources::testing::insert_machine(&mut tx, "next keeper", "connected")
-            .await
-            .unwrap();
-    sqlx::query("UPDATE providers SET key_machine_id=$2 WHERE id=$1")
-        .bind(provider)
-        .bind(later)
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    for (source, expected) in [(keeper, true), (later, false)] {
-        assert_eq!(
-            orch_db::queries::machine_reports::accepts(
-                &mut tx,
-                source,
-                &stream,
-                &[("lease.usage", &report.body)]
-            )
-            .await
-            .unwrap(),
-            expected,
-        );
-    }
-    tx.rollback().await.unwrap();
-    // The native spool can redeliver the report after the HTTP response has finished.
-    for _ in 0..2 {
-        let mut tx = world.db.pool.begin().await.unwrap();
-        world
-            .app
-            .app
-            .engine
-            .apply_stream_events(&mut tx, keeper, &stream, std::slice::from_ref(&report))
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-    }
-    let tokens: Vec<i64> = sqlx::query_scalar(
-        "SELECT total_tokens FROM usage_events WHERE provider_id=$1 AND purpose='relay'",
-    )
-    .bind(provider)
-    .fetch_all(&world.db.pool)
-    .await
-    .unwrap();
-    assert_eq!(tokens, [2]);
-    let caps = world
-        .app
-        .call(UsageCapList, &[])
-        .token(&owner.token)
-        .query(&UsageCapListQuery {
-            provider_id: Some(provider),
-            ..Default::default()
-        })
-        .send()
-        .await
-        .ok();
-    assert_eq!(caps.len(), 1);
-    assert_eq!(caps[0].used, "2");
-    let refused = world
-        .app
-        .call(ProviderRelayResponses, &[&provider])
-        .token(&owner.token)
-        .body(&json!({"model":"chosen","input":"A second call"}))
-        .send_bytes()
-        .await;
-    assert_eq!(refused.problem().code, ErrorCode::ProviderRelayUnavailable);
-    let calls: Vec<Id> =
-        sqlx::query_scalar("SELECT id FROM provider_relay_calls WHERE provider_id=$1")
-            .bind(provider)
-            .fetch_all(&world.db.pool)
-            .await
-            .unwrap();
-    assert_eq!(calls, [call]);
 }
 
 #[tokio::test]
@@ -2937,387 +2757,6 @@ async fn ordinary_provider_use_does_not_open_relay_and_both_all_purpose_and_rela
 }
 
 #[tokio::test]
-async fn a_provider_stops_even_if_its_optional_notice_audience_has_expired() {
-    let world = world().await;
-    let company = company(&world).await;
-    let provider = make(
-        &world,
-        &company.boss,
-        &api_body("Unavailable audience", company.acme),
-    )
-    .await;
-    let stale = orch_types::new_id();
-    world
-        .app
-        .call(ProviderDisable, &[&provider.base.id])
-        .token(&company.boss.token)
-        .raw_query(&format!("notify=true&notification_review={stale}"))
-        .send()
-        .await
-        .ok();
-    let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM notifications WHERE data->>'operation_kind'='provider_disable'",
-    )
-    .fetch_one(&world.db.pool)
-    .await
-    .unwrap();
-    assert_eq!(count, 0);
-}
-
-#[tokio::test]
-async fn a_provider_pause_or_removal_notifies_each_affected_person_once_only_when_chosen() {
-    for (remove, notify) in [
-        (false, None),
-        (false, Some(false)),
-        (false, Some(true)),
-        (true, None),
-        (true, Some(false)),
-        (true, Some(true)),
-    ] {
-        let world = world().await;
-        let c = company(&world).await;
-        let provider = make(&world, &c.boss, &api_body("Shared key", c.acme)).await;
-        name_on_page(
-            &world,
-            "provider",
-            provider.base.id,
-            "provider.manage",
-            ("user", Some(c.admin.id()), None),
-        )
-        .await;
-        let first = bind_thread(&world, &c, provider.base.id).await;
-        let second = bind_thread(&world, &c, provider.base.id).await;
-        sqlx::query("UPDATE nodes SET owner_id=$2 WHERE id=ANY($1)")
-            .bind(vec![first, second])
-            .bind(c.viewer.id())
-            .execute(&world.db.pool)
-            .await
-            .unwrap();
-        let review = world
-            .app
-            .call(orch_api_contract::resource_facts::ResourceImpactRead, &[])
-            .query(&serde_json::json!({"operation_notice":true}))
-            .token(&c.boss.token)
-            .raw_body(&json!({"object":{"kind":"provider","id":provider.base.id},"model_id":null}))
-            .send()
-            .await
-            .ok()
-            .notification
-            .unwrap();
-        let query = match notify {
-            Some(true) => format!("notify=true&notification_review={}", review.preview_id),
-            Some(false) => "notify=false".into(),
-            None => String::new(),
-        };
-        if remove {
-            let reply = world
-                .app
-                .call(ProviderDelete, &[&provider.base.id])
-                .token(&c.boss.token)
-                .raw_query(&query)
-                .send()
-                .await;
-            assert_eq!(reply.status, 204, "{:?}", reply.body);
-        } else {
-            world
-                .app
-                .call(ProviderDisable, &[&provider.base.id])
-                .token(&c.boss.token)
-                .raw_query(&query)
-                .send()
-                .await
-                .ok();
-        }
-        let notices: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM notifications WHERE user_id=$1 AND kind='environment.attention'",
-        )
-        .bind(c.viewer.id())
-        .fetch_one(&world.db.pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            notices,
-            i64::from(notify.unwrap_or(false)),
-            "the same person owns two affected threads"
-        );
-        if notify == Some(true) {
-            let data: Json = sqlx::query_scalar(
-                "SELECT data FROM notifications WHERE user_id=$1 AND kind='environment.attention'",
-            )
-            .bind(c.viewer.id())
-            .fetch_one(&world.db.pool)
-            .await
-            .unwrap();
-            assert_eq!(
-                data["actor"],
-                json!(c.boss.id()),
-                "the affected person can see who acted"
-            );
-        }
-        if remove && notify == Some(true) {
-            let data: Json = sqlx::query_scalar(
-                "SELECT data FROM notifications WHERE user_id=$1 AND kind='environment.attention'",
-            )
-            .bind(c.admin.id())
-            .fetch_one(&world.db.pool)
-            .await
-            .unwrap();
-            assert_eq!(
-                data["path"], "/resources/providers",
-                "a removed provider's managers are not linked to its missing page"
-            );
-        }
-        let duplicates: i64 = sqlx::query_scalar("SELECT count(*) FROM (SELECT user_id FROM notifications WHERE kind='environment.attention' GROUP BY user_id HAVING count(*)>1) repeated")
-            .fetch_one(&world.db.pool).await.unwrap();
-        assert_eq!(duplicates, 0);
-        let actor: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM notifications WHERE user_id=$1 AND kind='environment.attention'",
-        )
-        .bind(c.boss.id())
-        .fetch_one(&world.db.pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            actor, 0,
-            "the confirming person is not part of Notify others"
-        );
-    }
-}
-
-#[tokio::test]
-async fn a_provider_confirmation_reads_distinct_people_and_its_inherited_notice_default_without_sending()
- {
-    let world = world().await;
-    let c = company(&world).await;
-    let provider = make(&world, &c.boss, &api_body("Shared key", c.acme)).await;
-    name_on_page(
-        &world,
-        "provider",
-        provider.base.id,
-        "provider.manage",
-        ("user", Some(c.admin.id()), None),
-    )
-    .await;
-    let first = bind_thread(&world, &c, provider.base.id).await;
-    let second = bind_thread(&world, &c, provider.base.id).await;
-    sqlx::query("UPDATE nodes SET owner_id=$2 WHERE id=ANY($1)")
-        .bind(vec![first, second])
-        .bind(c.viewer.id())
-        .execute(&world.db.pool)
-        .await
-        .unwrap();
-    for (choice, expected) in [("when_blocking", true), ("never", false)] {
-        world
-            .set_at(
-                Target::Node(c.acme),
-                orch_settings_contract::registry::keys::NOTIFY_OPERATIONS,
-                json!(choice),
-            )
-            .await;
-        let read = world
-            .app
-            .call(orch_api_contract::resource_facts::ResourceImpactRead, &[])
-            .query(&serde_json::json!({"operation_notice":true}))
-            .token(&c.boss.token)
-            .raw_body(&json!({"object":{"kind":"provider","id":provider.base.id},"model_id":null}))
-            .send()
-            .await;
-        assert_eq!(read.status, 200, "{:?}", read.body);
-        let data: Json = serde_json::from_slice(&read.raw).unwrap();
-        assert_eq!(data["notification"]["default_on"], expected);
-        let people = data["notification"]["audience"]["people"]
-            .as_array()
-            .unwrap();
-        assert_eq!(
-            people
-                .iter()
-                .filter(|person| person["id"] == json!(c.viewer.id()))
-                .count(),
-            1
-        );
-        assert!(
-            !people
-                .iter()
-                .any(|person| person["id"] == json!(c.boss.id()))
-        );
-        let review: Id =
-            serde_json::from_value(data["notification"]["preview_id"].clone()).unwrap();
-        let recipients = world
-            .app
-            .call(orch_api_contract::loss::OperationRecipientsGet, &[&review])
-            .token(&c.boss.token)
-            .query(&orch_api_contract::common::PageQuery::default())
-            .send()
-            .await
-            .ok();
-        assert_eq!(
-            recipients.total,
-            data["notification"]["people"].as_i64().unwrap()
-        );
-        assert_eq!(
-            recipients.hidden,
-            data["notification"]["audience"]["hidden"].as_i64().unwrap()
-        );
-        assert!(
-            recipients
-                .people
-                .items
-                .iter()
-                .any(|person| person.id == c.viewer.id())
-        );
-        assert!(
-            !recipients
-                .people
-                .items
-                .iter()
-                .any(|person| person.id == c.admin.id())
-        );
-    }
-    let notices: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM notifications WHERE kind='environment.attention'")
-            .fetch_one(&world.db.pool)
-            .await
-            .unwrap();
-    assert_eq!(notices, 0);
-}
-
-#[tokio::test]
-async fn a_model_pause_or_removal_notifies_its_own_threads_once_only_when_explicitly_chosen() {
-    use orch_api_contract::resource_facts::{FactTarget, ResourceImpactRead};
-    use orch_api_contract::resources::{
-        ProviderModelCreate, ProviderModelCreateBody, ProviderModelDelete, ProviderModelUpdate,
-        ProviderModelUpdateBody,
-    };
-    for (remove, notify) in [
-        (false, None),
-        (false, Some(false)),
-        (false, Some(true)),
-        (true, None),
-        (true, Some(false)),
-        (true, Some(true)),
-    ] {
-        let world = world().await;
-        let c = company(&world).await;
-        let provider = make(&world, &c.boss, &api_body("Model notices", c.acme)).await;
-        let mut models = Vec::new();
-        for name in ["chosen-model", "other-model"] {
-            models.push(
-                world
-                    .app
-                    .call(ProviderModelCreate, &[&provider.base.id])
-                    .token(&c.boss.token)
-                    .body(&ProviderModelCreateBody {
-                        model_name: name.into(),
-                        display_name: Some(name.into()),
-                        parameters: None,
-                        groups: None,
-                    })
-                    .send()
-                    .await
-                    .ok()
-                    .into_full()
-                    .unwrap(),
-            );
-        }
-        sqlx::query("UPDATE provider_models SET enabled=true WHERE provider_id=$1")
-            .bind(provider.base.id)
-            .execute(&world.db.pool)
-            .await
-            .unwrap();
-        let first = bind_thread(&world, &c, provider.base.id).await;
-        let second = bind_thread(&world, &c, provider.base.id).await;
-        let unrelated = bind_thread(&world, &c, provider.base.id).await;
-        for (thread, model, owner) in [
-            (first, &models[0], c.viewer.id()),
-            (second, &models[0], c.viewer.id()),
-            (unrelated, &models[1], c.stranger.id()),
-        ] {
-            sqlx::query("INSERT INTO settings(node_id,key,value) VALUES($1,$2,$3) ON CONFLICT(node_id,key) DO UPDATE SET value=excluded.value")
-                .bind(thread).bind(orch_settings_contract::registry::keys::AGENT_MODEL).bind(json!(model.model_name)).execute(&world.db.pool).await.unwrap();
-            sqlx::query("UPDATE nodes SET owner_id=$2 WHERE id=$1")
-                .bind(thread)
-                .bind(owner)
-                .execute(&world.db.pool)
-                .await
-                .unwrap();
-        }
-        let target = FactTarget {
-            object: orch_access_contract::decisions::ObjectRef {
-                kind: orch_access_contract::permissions::ObjectKind::Provider,
-                id: provider.base.id,
-            },
-            model_id: Some(models[0].id),
-        };
-        let preview = world
-            .app
-            .call(ResourceImpactRead, &[])
-            .query(&serde_json::json!({"operation_notice":true}))
-            .token(&c.boss.token)
-            .body(&target)
-            .send()
-            .await
-            .ok();
-        assert!(
-            preview.notification.is_some(),
-            "the exact model exposes its own optional audience"
-        );
-        let query = match notify {
-            Some(true) => "notify=true",
-            Some(false) => "notify=false",
-            None => "",
-        };
-        if remove {
-            let response = world
-                .app
-                .call(ProviderModelDelete, &[&provider.base.id, &models[0].id])
-                .token(&c.boss.token)
-                .raw_query(query)
-                .send()
-                .await;
-            assert_eq!(response.status, 204, "{:?}", response.body);
-        } else {
-            for _ in 0..2 {
-                world
-                    .app
-                    .call(ProviderModelUpdate, &[&provider.base.id, &models[0].id])
-                    .token(&c.boss.token)
-                    .raw_query(query)
-                    .body(&ProviderModelUpdateBody {
-                        enabled: Some(false),
-                        ..Default::default()
-                    })
-                    .send()
-                    .await
-                    .ok();
-            }
-        }
-        let notices: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM notifications WHERE user_id=$1 AND kind='environment.attention'",
-        )
-        .bind(c.viewer.id())
-        .fetch_one(&world.db.pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            notices,
-            i64::from(notify.unwrap_or(false)),
-            "two threads and a repeated pause produce one chosen notice"
-        );
-        let unrelated_notices: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM notifications WHERE user_id=$1 AND kind='environment.attention'",
-        )
-        .bind(c.stranger.id())
-        .fetch_one(&world.db.pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            unrelated_notices, 0,
-            "another model on this provider is a different audience"
-        );
-    }
-}
-
-#[tokio::test]
 async fn provider_deletion_tells_its_affected_people_only_when_this_operation_was_chosen() {
     use orch_access_contract::{decisions::ObjectRef, permissions::ObjectKind};
     use orch_api_contract::resource_facts::{
@@ -3333,18 +2772,9 @@ async fn provider_deletion_tells_its_affected_people_only_when_this_operation_wa
         )
         .await;
         let id = provider.base.id;
-        name_on_page(
-            &world,
-            "provider",
-            id,
-            "provider.manage",
-            ("user", Some(company.admin.id()), None),
-        )
-        .await;
         let plan = world
             .app
             .call(ResourceImpactRead, &[])
-            .query(&serde_json::json!({"operation_notice":true}))
             .token(&company.boss.token)
             .body(&FactTarget {
                 object: ObjectRef {
@@ -3365,12 +2795,12 @@ async fn provider_deletion_tells_its_affected_people_only_when_this_operation_wa
             .token(&company.boss.token)
             .query(&ResourceNotificationQuery {
                 notify: Some(notify),
-                notification_review: Some(plan.preview_id),
+                notification_review: plan.preview_id,
             })
             .send()
             .await
             .ok();
-        let count:i64=sqlx::query_scalar("SELECT count(*) FROM notifications WHERE user_id=$1 AND data->'provider_ids' @> $2 AND data->>'operation_kind'='provider_delete'").bind(company.admin.id()).bind(json!([id])).fetch_one(&world.db.pool).await.unwrap();
+        let count:i64=sqlx::query_scalar("SELECT count(*) FROM notifications WHERE user_id=$1 AND data->'provider_ids' @> $2 AND data->>'operation_kind'='provider_delete'").bind(company.boss.id()).bind(json!([id])).fetch_one(&world.db.pool).await.unwrap();
         assert_eq!(count, i64::from(notify));
     }
 }

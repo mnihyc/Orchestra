@@ -665,7 +665,7 @@ pub struct PathVersion {
     /// The device on which the path was observed.
     pub device: u64,
     /// Its filesystem identity, where the platform has one.
-    pub inode: crate::platform::FileNumber,
+    pub inode: u64,
     /// The last metadata/content change time, where the platform has one.
     pub changed_at: i64,
 }

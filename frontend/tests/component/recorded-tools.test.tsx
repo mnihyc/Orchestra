@@ -7,7 +7,6 @@ import type * as ThreadsApi from '@/api/threads';
 import type * as NodesApi from '@/api/nodes';
 import { ApiError } from '@/api/client';
 import { NOT_PICKING, TimelineContextValue, type TimelineContext } from '@/features/timeline/context';
-import { useBrowserRequests } from '@/features/browser/store';
 import { OrchDisplay } from '@/features/timeline/tools/Orch';
 import { AnnouncementCard } from '@/features/timeline/items/Announcement';
 import { ToolCallRow } from '@/features/timeline/items/ToolCall';
@@ -52,22 +51,6 @@ beforeEach(() => {
   threadWriter.reset(native.id, { thread: native, segments: [ended] }, false);
 });
 afterEach(async () => { cleanup(); threadWriter.evict(native.id); timelineUi.forget(native.id); vi.useRealTimers(); await setLocale('en'); document.documentElement.removeAttribute('data-theme'); });
-
-it.each([
-  { tool: 'use_browser', field: 'browser', request: 'front', label: 'browser.tool.open' },
-  { tool: 'use_display', field: 'display', request: 'display', label: 'vnc.tool.open' },
-] as const)('opens the target named in the recorded $tool result', async ({ tool, field, request, label }) => {
-  const item = toolCall('recorded-target', { kind: 'orch', tool, arguments: {}, result: { [field]: 'chosen-target' } }, { title: tool });
-  if (item.kind !== 'tool_call') throw new Error('A recorded tool step is required');
-  show(<OrchDisplay item={item} />);
-  try {
-    await userEvent.click(screen.getByRole('button', { name: i18n.t(label) }));
-    expect(useBrowserRequests.getState()[request]).toBe('chosen-target');
-  } finally {
-    useBrowserRequests.getState().takeFront();
-    useBrowserRequests.getState().takeDisplay();
-  }
-});
 
 it.each(['en', 'zh-CN'] as const)('keeps the applied announcement fallback and an older missing decision apart in %s', async (locale) => {
   await setLocale(locale);

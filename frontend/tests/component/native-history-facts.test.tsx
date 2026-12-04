@@ -15,9 +15,9 @@ for (const locale of ['en', 'zh-CN'] as const) it(`shows only a positive native 
   const view = show(<NativeHistoryFacts lifetime={retained} />);
   await userEvent.click(screen.getByRole('button', { name: i18n.t('common.details') }));
   const body = await screen.findByRole('dialog', { name: i18n.t('common.details') });
-  expect(body).toHaveTextContent(locale === 'en' ? 'Session files kept' : '会话文件已保留');
+  expect(body).toHaveTextContent(locale === 'en' ? 'Native history retained' : '原生历史已保留');
   view.rerender(<NativeHistoryFacts lifetime={{ ...retained, state: 'removed', removed_at: at }} />);
-  expect(body).toHaveTextContent(locale === 'en' ? 'Session files removed' : '会话文件已移除');
+  expect(body).toHaveTextContent(locale === 'en' ? 'Native history removed' : '原生历史已移除');
   expect(body.querySelector(`time[datetime="${at}"]`)).not.toBeNull();
   expect(body).not.toHaveTextContent(locale === 'en' ? 'Conversation removed' : '对话已删除');
   view.rerender(<NativeHistoryFacts lifetime={undefined} />);

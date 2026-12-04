@@ -2294,7 +2294,7 @@ async fn fork_into_a_new_environment(
             ..ForkTo::default()
         }),
         environment: Some(ForkEnvironment::New {
-            new: Box::new(ForkNewEnvironment {
+            new: ForkNewEnvironment {
                 name: Some(name.to_owned()),
                 template_id: Some(template),
                 files: Some(FileSelection::Selection {
@@ -2302,7 +2302,7 @@ async fn fork_into_a_new_environment(
                     exclude: None,
                 }),
                 ..ForkNewEnvironment::default()
-            }),
+            },
         }),
         ..rig.fork()
     };
@@ -2648,7 +2648,7 @@ async fn a_switch_to_another_environment_keeps_the_session_moves_the_files_and_s
         let mut conn = rig.world.pool.acquire().await.unwrap();
         let changed = sqlx::query(
             "UPDATE environments SET template_id = $2,
-                    config = config || jsonb_build_object('env.host_id', jsonb_build_object('type','single','resource',jsonb_build_object('kind','host','id',$3::text)))
+                    config = config || jsonb_build_object('env.host_id', $3::text)
               WHERE id = $1 AND deleted_at IS NULL",
         )
         .bind(rig.world.environment)
@@ -3524,7 +3524,7 @@ fn shared_batch_request(
     ForkBatchPreflightBody {
         thread_ids: Some(sources),
         environment: Some(ForkEnvironment::New {
-            new: Box::new(ForkNewEnvironment {
+            new: ForkNewEnvironment {
                 name: Some(name.to_owned()),
                 template_id: Some(template),
                 files: Some(FileSelection::Selection {
@@ -3532,7 +3532,7 @@ fn shared_batch_request(
                     exclude: None,
                 }),
                 ..Default::default()
-            }),
+            },
         }),
         ..Default::default()
     }
@@ -4478,11 +4478,7 @@ impl Remembering {
         });
         for kind in [CommandKind::TurnStart, CommandKind::TurnStartFenced] {
             handler.on(kind, {
-                let (harness, machine, pool) = (
-                    Arc::clone(&harness),
-                    Arc::clone(&rig.world.machine),
-                    rig.world.pool.clone(),
-                );
+                let (harness, machine) = (Arc::clone(&harness), Arc::clone(&rig.world.machine));
                 move |command| {
                     let start = match command {
                         Command::TurnStart(start) => start,
@@ -4504,47 +4500,23 @@ impl Remembering {
                     };
                     let (thread, turn, machine) =
                         (start.thread_id, start.turn_id, Arc::clone(&machine));
-                    let pool = pool.clone();
                     tokio::spawn(async move {
-                        let opening = orch_testkit::doubles::sessions::first_turn_opening(
-                            pool.pool(),
-                            thread,
-                            segment,
-                            turn,
-                        )
-                        .await
-                        .expect("the original turn command is readable")
-                        .expect("the remembered answer has its own admitted opening");
                         let stream = Stream::Session {
                             thread_id: thread,
                             segment_id: segment,
                         };
+                        machine.publish(&stream, &common::turn_began(turn)).await;
                         machine
-                            .publish_from(Some(opening), &stream, &common::turn_began(turn))
+                            .publish(&stream, &common::message_began(turn, "m"))
                             .await;
                         machine
-                            .publish_from(Some(opening), &stream, &common::message_began(turn, "m"))
+                            .publish(&stream, &common::message_grew("m", 0, &reply))
                             .await;
                         machine
-                            .publish_from(
-                                Some(opening),
-                                &stream,
-                                &common::message_grew("m", 0, &reply),
-                            )
+                            .publish(&stream, &common::message_done("m", &reply))
                             .await;
                         machine
-                            .publish_from(
-                                Some(opening),
-                                &stream,
-                                &common::message_done("m", &reply),
-                            )
-                            .await;
-                        machine
-                            .publish_from(
-                                Some(opening),
-                                &stream,
-                                &common::turn_ended(turn, TurnOutcome::Completed),
-                            )
+                            .publish(&stream, &common::turn_ended(turn, TurnOutcome::Completed))
                             .await;
                     });
                     Ok(if kind == CommandKind::TurnStart {

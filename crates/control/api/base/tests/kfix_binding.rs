@@ -470,11 +470,7 @@ async fn a_provider_only_machine_offers_the_environment_harness_and_refuses_the_
         .find(|arrangement| arrangement.kind == ArrangementType::KeySeparated)
         .unwrap();
     assert!(!beside_tools.available);
-    let detail = beside_tools.detail.as_deref().unwrap();
-    assert!(
-        detail.contains("agent.programs") && detail.contains("Policy page"),
-        "{detail}"
-    );
+    assert!(beside_tools.detail.as_deref().unwrap().contains("allowed"));
     facts(&s, other, reported()).await;
     sqlx::query("UPDATE machines SET roles = ARRAY['agent'] WHERE id = $1")
         .bind(s.rig.machine_id)

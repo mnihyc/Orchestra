@@ -140,7 +140,6 @@ Nothing here is contacted unless someone set it up: the worker reaches a mail se
 
 | Operation | Source | Internal alternative |
 | --- | --- | --- |
-| Human check | The configured hCaptcha or reCAPTCHA service | Leave the check off on a disconnected installation |
 | Install or update Orch | A release site | A release directory passed to `deploy/update.sh --from` |
 | Start the Compose services | The pinned Debian, PostgreSQL and nginx images | Saved images loaded on the Docker daemon before the start |
 | Create or update an environment or managed provider | The template's image registry | Preloaded images, an internal registry, or a template's image archive |

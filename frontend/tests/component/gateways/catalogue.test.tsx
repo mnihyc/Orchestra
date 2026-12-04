@@ -29,7 +29,6 @@ it.each(modes)('shows labels, regions and aliases, and keeps the revision it bin
   const endpoints = within(first).getByRole('list', { name: i18n.t('regionalGateways.endpointsFor', { label: 'Europe gateway' }) });
   expect(within(endpoints).getAllByRole('listitem')).toHaveLength(catalogue.gateways[0]!.endpoints.length);
   expect(within(first).getByRole('textbox', { name: i18n.t('regionalGateways.label') })).toHaveValue('Europe gateway');
-  expect(within(first).getAllByRole('textbox')[0]).toBe(within(first).getByRole('textbox', { name: i18n.t('regionalGateways.label') }));
   expect(within(first).getByRole('textbox', { name: i18n.t('regionalGateways.endpointNumber', { number: 1 }) })).toHaveValue(catalogue.gateways[0]!.endpoints[0]!.url);
   await userEvent.click(within(dialog).getByRole('button', { name: i18n.t('common.cancel') }));
   expect(save).not.toHaveBeenCalled();

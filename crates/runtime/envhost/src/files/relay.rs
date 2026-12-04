@@ -904,9 +904,6 @@ impl Files {
                 if commit.body != body { return Err(HostError::Changed("this upload was already committed to another destination".into())); }
                 return Ok(receipt.clone());
             }
-            let verified = stage.verified.as_ref().ok_or_else(|| {
-                HostError::Busy("the upload has not finished verification".into())
-            })?;
             let asked = this.parse(&body.path)?;
             let target = this.ws().locate(&asked, Locate::FOR_WRITE)?;
             this.check_visible(&asked, &target, false)?;
@@ -925,7 +922,7 @@ impl Files {
                         .ok_or_else(|| HostError::NotFound("the upload's temporary file is not there".into()))?;
                     let file = target.parent.open_read(&target_name).map_err(|e| HostError::io("checking an interrupted upload publication", e))?;
                     let meta = file_meta(&file).map_err(|e| HostError::io("checking an interrupted publication's identity", e))?;
-                    let identity_matches = intent.before.ino == crate::platform::FileNumber::ZERO || (meta.ino == intent.before.ino && meta.dev == intent.before.dev);
+                    let identity_matches = intent.before.ino == 0 || (meta.ino == intent.before.ino && meta.dev == intent.before.dev);
                     if !identity_matches || i64::try_from(meta.size).ok() != Some(body.size) || hash_file(&file).map_err(|e| HostError::io("checking an interrupted publication's content", e))? != body.hash {
                         return Err(HostError::Changed("the interrupted upload publication cannot be proved from its destination".into()));
                     }
@@ -939,7 +936,7 @@ impl Files {
                 Err(error) => return Err(HostError::io("opening the upload to commit", error)),
             };
             let meta = file_meta(&file).map_err(|e| HostError::io("checking the upload to commit", e))?;
-            if i64::try_from(meta.size).ok() != Some(body.size) || stage.size != body.size || verified.hash != body.hash || verified.meta.identity() != meta.identity() {
+            if i64::try_from(meta.size).ok() != Some(body.size) || stage.size != body.size || stage.verified.as_ref().is_none_or(|verified| verified.hash != body.hash || verified.meta.identity() != meta.identity()) {
                 return Err(HostError::Changed("the received upload is no longer the complete content that was checked".into()));
             }
             if !this.matches_expected(&target.parent, &target_name, &target.real, body.expected_hash)? {
