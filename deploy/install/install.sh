@@ -3,13 +3,15 @@
 #
 #   curl -fsSL 'https://orch.example.com/api/v1/downloads/install.sh' | sh -s -- \
 #     --url 'https://orch.example.com' --token 'oenr_….<pin>' \
-#     [--name NAME] [--data-dir DIR] [--roles environment,agent] \
+#     [--name NAME] [--data-dir DIR] [--roles environment,agent] [--folder DIR] [--programs found] [--tool-access keep|workspace|full] \
 #     [--delegate environment,agent | --delegate-policy] [--dedicated] [--no-service]
 #
 # It fetches the connector for this system and processor from the Orch system named by --url,
 # checks its size and SHA-256 against the system's release manifest (and its BLAKE3 too where
 # `b3sum` is installed), places it in ~/.local/bin, enrolls this machine with the token, hands
-# every limit over to Orch when --delegate-policy is given, and keeps the connector running as a
+# every limit over to Orch when --delegate-policy is given, makes the folder --folder names (if it
+# is not there) and offers it as the directory environments may be made in, lists the agent programs found on this
+# computer in the machine's own limits when --programs found is given, and keeps the connector running as a
 # per-user service: a systemd user unit on Linux, a launchd agent on macOS. It never needs
 # administrator rights. Run again, it changes only what is not right yet: the same connector is
 # left in place, a bound Enroll again token replaces its retained identity, and the
@@ -24,6 +26,9 @@ GATEWAY=""
 ROLES=""
 DELEGATE_SECTIONS=""
 DATA_DIR=""
+FOLDER=""
+PROGRAMS=""
+TOOL_ACCESS=""
 DELEGATE=0
 DEDICATED=0
 SERVICE=1
@@ -41,8 +46,8 @@ usage() {
 为你的账号安装 Orch 连接器并注册这台机器；请勿使用 sudo。
 
   install.sh --url <系统地址> --token <注册令牌>
-             [--name <名称>] [--data-dir <绝对路径>] [--roles environment,agent]
-             [--delegate environment,agent | --delegate-policy] [--dedicated] [--no-service]
+             [--name <名称>] [--data-dir <绝对路径>] [--roles environment,agent] [--folder <目录>]
+             [--programs found] [--tool-access keep|workspace|full] [--delegate environment,agent | --delegate-policy] [--dedicated] [--no-service]
 
 程序：~/.local/bin/orch-connector。数据：Linux 为 ~/.local/share/orch-connector
 （遵循 XDG_DATA_HOME），macOS 为 ~/Library/Application Support/Orch/connector。
@@ -61,6 +66,9 @@ usage() {
   --name             机器在系统中的名称；省略时使用主机名
   --gateway          automatic 或网关 ID；可交互时显示标签、区域和实测延迟；手选网关保持固定
   --roles            environment、agent、provider，使用逗号分隔
+  --folder           工作目录：不存在则创建，并设为环境目录（~ 表示主目录）
+  --tool-access      keep（这台电脑上所有已列入的程序都能保持的最严格级别）、workspace 或 full：智能体在此可用工具的最宽范围
+  --programs         found：把这台机器上找到的智能体程序列入本机限制（agent.harnesses）
   --delegate         将选中角色的设置交给 Orch；本机保留值仍然优先
   --data-dir         数据目录；指定路径的实例使用独立服务
   --delegate-policy  将所有设置交给 Orch；本机保留值仍然优先
@@ -75,8 +83,8 @@ EOF
 Installs an Orch connector for your account and enrolls this machine; do not use sudo.
 
   install.sh --url <system address> --token <enrollment token>
-             [--name <name>] [--data-dir <dir>] [--roles environment,agent]
-             [--delegate environment,agent | --delegate-policy] [--dedicated] [--no-service]
+             [--name <name>] [--data-dir <dir>] [--roles environment,agent] [--folder <dir>]
+             [--programs found] [--tool-access keep|workspace|full] [--delegate environment,agent | --delegate-policy] [--dedicated] [--no-service]
 
 Program: ~/.local/bin/orch-connector. Data: ~/.local/share/orch-connector on Linux
 (respects XDG_DATA_HOME), or ~/Library/Application Support/Orch/connector on macOS.
@@ -96,6 +104,9 @@ Uninstall without --purge keeps data and identity; nested instances block their 
   --name             what the machine is called in the system (the host's name if left out)
   --gateway          automatic or a gateway ID; interactive setup shows labels, regions and RTT; selected gateways stay fixed
   --roles            environment,agent,provider (choose one or more, separated by commas)
+  --folder           a folder to work in: made if it is not there, and offered as the directory for environments (~ is your home)
+  --tool-access      keep (as strict as every listed program can keep on this computer), workspace or full: the widest tool access the agents may have here
+  --programs         found: list the agent programs found on this computer in the machine's own limits (agent.harnesses)
   --delegate         the selected role sections handed to Orch, separated by commas
   --data-dir         another data directory, identity and service (platform default if left out)
   --delegate-policy  let every limit of this machine be changed from Orch
@@ -182,6 +193,12 @@ while [ $# -gt 0 ]; do
     --roles=*) ROLES=${1#--roles=}; shift ;;
     --delegate) needs_value "$1" $#; DELEGATE_SECTIONS=$2; shift 2 ;;
     --delegate=*) DELEGATE_SECTIONS=${1#--delegate=}; shift ;;
+    --folder) needs_value "$1" $#; FOLDER=$2; [ -n "$FOLDER" ] || die "--folder needs a directory"; shift 2 ;;
+    --folder=*) FOLDER=${1#--folder=}; [ -n "$FOLDER" ] || die "--folder needs a directory"; shift ;;
+    --programs) needs_value "$1" $#; PROGRAMS=$2; shift 2 ;;
+    --programs=*) PROGRAMS=${1#--programs=}; shift ;;
+    --tool-access) needs_value "$1" $#; TOOL_ACCESS=$2; shift 2 ;;
+    --tool-access=*) TOOL_ACCESS=${1#--tool-access=}; shift ;;
     --data-dir) needs_value "$1" $#; DATA_DIR=$2; shift 2 ;;
     --data-dir=*) DATA_DIR=${1#--data-dir=}; shift ;;
     --delegate-policy) DELEGATE=1; shift ;;
@@ -194,6 +211,8 @@ done
 [ -n "$URL" ] || die "--url is needed: the address of the Orch system"
 [ -n "$TOKEN" ] || die "--token is needed: the enrollment token the system showed"
 [ "$DELEGATE" = 0 ] || [ -z "$DELEGATE_SECTIONS" ] || die "use --delegate or --delegate-policy, not both"
+case "$TOOL_ACCESS" in ''|keep|workspace|full) ;; *) die "--tool-access takes keep, workspace or full" ;; esac
+[ -z "$PROGRAMS" ] || [ "$PROGRAMS" = found ] || die "--programs takes found: list the agent programs found on this computer"
 case ",$ROLES," in
   *,node,*|*,Node,*|*,NODE,*) die "The node role is hosted by orch-node: add this computer as a host as well." ;;
 esac
@@ -380,6 +399,43 @@ while [ -n "$PENDING_SECTIONS" ]; do
   connector policy delegate "$SECTION" > /dev/null
 done
 
+# The folder to work in: made if it is not there, then the machine's directory for environments (the connector's own
+# command, which stores the absolute path). A leading ~ is this person's home. Nothing else of the machine's policy changes.
+if [ -n "$FOLDER" ]; then
+  # shellcheck disable=SC2088  # a literal tilde, given quoted so that the shell did not expand it
+  case "$FOLDER" in
+    '~') FOLDER=$HOME ;;
+    '~/'*) FOLDER="$HOME/${FOLDER#??}" ;;
+  esac
+  if mkdir -p "$FOLDER" && connector env add-root "$FOLDER" > /dev/null; then
+    say "The folder $FOLDER is the directory for environments on this machine"
+  else
+    # The page can add a directory only where this machine's limits were handed to Orch; this command always can.
+    say "The folder $FOLDER could not be made a directory for environments; to add one, run: $BIN --data-dir $DATA_DIR env add-root <folder>"
+  fi
+fi
+
+# The agent programs found on this computer: the connector's own search (the one it makes when it runs) names each in the
+# machine's own limits, one line per program. Finding none, or failing to list them, never fails the install.
+if [ "$PROGRAMS" = found ]; then
+  if FOUND_PROGRAMS=$(connector programs use-found 2>&1); then
+    printf '%s\n' "$FOUND_PROGRAMS" | while IFS= read -r LINE; do say "$LINE"; done
+  else
+    say "The agent programs on this computer could not be listed; to list them, run: $BIN --data-dir $DATA_DIR programs use-found"
+  fi
+fi
+
+# How widely the agents may use their tools here: the machine's own ceiling, set by the connector's own command after the
+# programs are listed (keep: Workspace where every listed program can keep it on this computer, Full access where not).
+# It prints one line that says what it set and why. Failing to set it never fails the install.
+if [ -n "$TOOL_ACCESS" ]; then
+  if SET_ACCESS=$(connector tool-access "$TOOL_ACCESS" 2>&1); then
+    printf '%s\n' "$SET_ACCESS" | while IFS= read -r LINE; do say "$LINE"; done
+  else
+    say "The tool access of this computer could not be set; to set it, run: $BIN --data-dir $DATA_DIR tool-access $TOOL_ACCESS"
+  fi
+fi
+
 record_installation
 
 # The service's name: one for the platform's own data directory, and one for each other directory.
@@ -423,7 +479,6 @@ install_systemd_unit() {
   unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   if ! command -v systemctl > /dev/null 2>&1 || ! systemctl --user show-environment > /dev/null 2>&1; then
     say "No systemd user manager is reachable here, so no service was installed."
-    say "Start the connector yourself: $BIN --data-dir '$DATA_DIR' run"
     return 0
   fi
   mkdir -p "$unit_dir"
@@ -441,6 +496,7 @@ install_systemd_unit() {
   systemctl --user enable "$unit" > /dev/null 2>&1
   systemctl --user restart "$unit"
   PLACED_SERVICE=""
+  STARTED=1
   say "The connector runs as the systemd user unit $unit"
   if command -v loginctl > /dev/null 2>&1 && [ "$(loginctl show-user "$(id -un)" -p Linger --value 2> /dev/null)" != yes ]; then
     say "  It stops when you log out. To keep it running: loginctl enable-linger $(id -un)"
@@ -483,17 +539,24 @@ EOF
   record_installation --service
   launchctl bootstrap "$domain" "$plist"
   PLACED_SERVICE=""
+  STARTED=1
   say "The connector runs as the launchd agent $label"
 }
 
+# Whether a service now runs the connector: only then is the machine connected when this ends.
+STARTED=0
 if [ "$SERVICE" = 1 ]; then
   if [ "$OS" = macos ]; then install_launchd_agent; else install_systemd_unit; fi
 else
-  say "No service was installed (--no-service). Start the connector with: $BIN --data-dir '$DATA_DIR' run"
+  say "No service was installed (--no-service)."
 fi
 
 case ":${PATH:-}:" in
   *":$BIN_DIR:"*) ;;
   *) say "$BIN_DIR is not on your PATH; add it to run orch-connector by name" ;;
 esac
-say "Done: this machine is connected to $URL. Its page in Orch shows it within a minute."
+if [ "$STARTED" = 1 ]; then
+  say "Done: this machine is connected to $URL. Its page in Orch shows it within a minute."
+else
+  say "Done: this machine is enrolled with $URL and is not connected yet. Start the connector, which runs in the foreground: $BIN --data-dir '$DATA_DIR' run"
+fi

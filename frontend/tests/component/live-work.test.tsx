@@ -380,15 +380,28 @@ it('shows a finished volume count while the other location is still counting', a
 });
 
 it('uses one migration line in the banner and keeps native detail in its title', () => {
-  const rendered=show(<MigrationLine observation={observation} elapsed={130000} />);
+  const rendered=show(<MigrationLine observation={observation} elapsed={130000} updated />);
   const line=rendered.container.querySelector('[data-migration-progress]');
   expect(line).toHaveTextContent('Updating database · migration 0016 (3 of 5) · 1,204,000 rows · 2:10');
   expect(line).toHaveAttribute('title','Background counts · building index');
   expect(rendered.container.querySelector('p')).toBeNull();
-  rendered.rerender(<MigrationLine observation={{...observation,step:'failed'}} elapsed={130000} />);
+  rendered.rerender(<MigrationLine observation={{...observation,step:'failed'}} elapsed={130000} updated />);
   expect(line).toHaveTextContent("Database update failed · see the server's update log");
-  rendered.rerender(<MigrationLine observation={{...observation,step:'complete'}} elapsed={130000} />);
+  rendered.rerender(<MigrationLine observation={{...observation,step:'complete'}} elapsed={130000} updated />);
   expect(line).toHaveTextContent('Database updated · reconnecting…');
+});
+
+it('calls a plain restart of the server a restart, not a database update', () => {
+  // Every start writes its steps, an update or not: waiting, repair, complete, within a moment when nothing is to update.
+  const start = { ...observation, migration: null, description: null, detail: null, rows_done: null, migrations_done: null };
+  const rendered = show(<MigrationLine observation={{ ...start, step: 'waiting' }} elapsed={1000} updated={false} />);
+  const line = rendered.container.querySelector('[data-migration-progress]');
+  expect(line).toHaveTextContent(/^Server starting…$/u);
+  rendered.rerender(<MigrationLine observation={{ ...start, step: 'repair', migrations_done: 5 }} elapsed={1000} updated={false} />);
+  expect(line).toHaveTextContent(/^Server starting…$/u);
+  rendered.rerender(<MigrationLine observation={{ ...start, step: 'complete', migrations_done: 5, rows_done: 0 }} elapsed={1000} updated={false} />);
+  expect(line).toHaveTextContent(/^Server restarted · reconnecting…$/u);
+  expect(line).not.toHaveTextContent('Database updated');
 });
 
 it('offers Stop counting for a new count after stopping an earlier count in the same plan row', async () => {
