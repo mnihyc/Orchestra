@@ -1,0 +1,4 @@
+test -p orch-adapter-codex --test real_corrections
+test -p orch-adapter-codex --test upgrade_controls
+test -p orch-adapter-codex --test upgrade_tolerance
+test -p orch-adapter-claude-code --test interface

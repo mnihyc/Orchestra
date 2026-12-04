@@ -23,6 +23,7 @@ orch-db.workspace = true
 orch-model-contract.workspace = true
 orch-protocol-openai-responses.workspace = true
 orch-protocol-anthropic-messages.workspace = true
+orch-protocol-google-interactions.workspace = true
 orch-testkit.workspace = true
 orch-types.workspace = true
 serde_json.workspace = true
