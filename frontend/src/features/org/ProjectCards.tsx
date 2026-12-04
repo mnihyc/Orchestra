@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 
 import { NodeMenuButton } from '@/features/navigation/NodeMenu';
 import { PlaceDetails } from '@/features/navigation/PlaceDetails';
-import { type PlaceStats, PlaceLink, placeOfNode } from '@/features/navigation/places';
+import { atLeast, type PlaceStats, PlaceLink, placeOfNode } from '@/features/navigation/places';
 import type { Org, Project } from '@/generated/api-types';
 import { cx } from '@/ui/cx';
 import { NodeIcon } from '@/ui/NodeIcon';
@@ -24,15 +24,17 @@ import { Tooltip } from '@/ui/Tooltip';
 import { onOwnControl } from '@/ui/RowSelection';
 
 /** What needs a look in a place, as the chips a card, a row and a board's card share: nothing is drawn where nothing needs it. */
-export function AttentionChips({ stats, className }: { stats: Pick<PlaceStats, 'running' | 'waiting' | 'approvals' | 'blocked'>; className?: string }) {
+export function AttentionChips({ stats, className, partial = false }: { stats: Pick<PlaceStats, 'running' | 'waiting' | 'approvals' | 'blocked'>; className?: string;
+  /** The rows the counts come from are not all there are: the counts are lower bounds. */
+  partial?: boolean }) {
   const { t } = useTranslation();
   const approvals = Math.max(stats.approvals, stats.waiting);
   if (stats.running + approvals + stats.blocked === 0) return null;
   return (
     <div className={cx('flex flex-wrap items-center gap-2', className)}>
-      {stats.blocked > 0 && <StateChip state="blocked" label={t('places.attention.blocked', { count: stats.blocked })} />}
-      {approvals > 0 && <StateChip state="waiting_approval" label={t('places.attention.approvals', { count: approvals })} />}
-      {stats.running > 0 && <StateChip state="running" label={t('places.attention.running', { count: stats.running })} />}
+      {stats.blocked > 0 && <StateChip state="blocked" label={atLeast(t('places.attention.blocked', { count: stats.blocked }), partial)} />}
+      {approvals > 0 && <StateChip state="waiting_approval" label={atLeast(t('places.attention.approvals', { count: approvals }), partial)} />}
+      {stats.running > 0 && <StateChip state="running" label={atLeast(t('places.attention.running', { count: stats.running }), partial)} />}
     </div>
   );
 }
@@ -47,7 +49,9 @@ function Mark({ children }: { children: ReactNode }) {
   return <span className="flex h-(--control-sm) w-5 shrink-0 items-center justify-center text-text-muted">{children}</span>;
 }
 
-export function ProjectCard({ project, stats, select, onPick }: { project: Project; stats: PlaceStats;
+export function ProjectCard({ project, stats, partial = false, select, onPick }: { project: Project; stats: PlaceStats;
+  /** The rows the counts come from are not all there are. */
+  partial?: boolean;
   /** The box that ticks the row, first in it, in a list that picks rows. */
   select?: ReactNode;
   /** A click on the row outside its own controls, for `Shift` and `Ctrl`/`⌘` picking. */
@@ -65,10 +69,10 @@ export function ProjectCard({ project, stats, select, onPick }: { project: Proje
               {project.name}
             </PlaceLink>
           </h3>
-      <AttentionChips stats={stats} />
+      <AttentionChips stats={stats} partial={partial} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text-muted">
-        <span>{t('places.cards.openTopics', { count: stats.openTopics })}</span>
-        {stats.folders > 0 && <span>{t('places.cards.folders', { count: stats.folders })}</span>}
+        <span>{atLeast(t('places.cards.openTopics', { count: stats.openTopics }), partial)}</span>
+        {stats.folders > 0 && <span>{atLeast(t('places.cards.folders', { count: stats.folders }), partial)}</span>}
         {stats.lastActivity !== null && (
           <RelativeTime at={stats.lastActivity} />
         )}
@@ -79,7 +83,7 @@ export function ProjectCard({ project, stats, select, onPick }: { project: Proje
   );
 }
 
-export function DepartmentCard({ org, stats }: { org: Org; stats: PlaceStats }) {
+export function DepartmentCard({ org, stats, partial = false }: { org: Org; stats: PlaceStats; partial?: boolean }) {
   const { t } = useTranslation();
   return (
     <article className={CARD}>
@@ -92,7 +96,7 @@ export function DepartmentCard({ org, stats }: { org: Org; stats: PlaceStats }) 
               {org.name}
             </Link>
           </h3>
-      <AttentionChips stats={stats} />
+      <AttentionChips stats={stats} partial={partial} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text-muted">
         <span>{t('places.cards.projects', { count: org.project_count })}</span>
         {org.people_count !== undefined && org.people_count !== null && <Tooltip content={t('places.cards.peopleIncludingInherited')}>
