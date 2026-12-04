@@ -1,0 +1,4 @@
+test -p orch-api-core --lib
+test -p orch-api-core --test agent_reach
+test -p orch-api-core --test personal
+test -p orch-api-core --test resource_resume
