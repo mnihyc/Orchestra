@@ -130,11 +130,11 @@ function RuntimeRows({ host }: { host: Host }) {
         return (
           <div className="flex min-w-0 flex-col gap-1">
             <span className="flex min-w-0 flex-wrap items-center gap-2">
-              {runtime.environment !== null ? (
+              {runtime.environment !== null && runtime.in_trash !== true ? (
                 <Link to="/resources/environments/$id" params={{ id: runtime.environment.id }} className="truncate font-medium text-text hover:underline">
                   {runtime.environment.name}
                 </Link>
-              ) : runtime.provider !== null ? (
+              ) : runtime.environment === null && runtime.provider !== null ? (
                 <Link to="/resources/providers/$id" params={{ id: runtime.provider.id }} className="truncate font-medium text-text hover:underline">
                   {runtime.provider.name}
                 </Link>
@@ -142,6 +142,8 @@ function RuntimeRows({ host }: { host: Host }) {
                 <span className="truncate font-medium text-text">{runtimeName(runtime, t)}</span>
               )}
               <Badge>{t(`templates.kind.${runtime.kind}`)}</Badge>
+              {/* Its page opens again once its place is restored; the unit is stopped or removed here meanwhile. */}
+              {runtime.in_trash === true && <Badge>{t('hosts.runtimes.inTrash')}</Badge>}
             </span>
             {withoutState && <StatusDot tone={stateTone(runtime.state)} label={words(runtime.state)} showLabel />}
           </div>
