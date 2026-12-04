@@ -15,3 +15,13 @@ export function turnActiveMs(turn: Timing, now: number): number | null {
 export function turnWaiting(turn: Pick<Timing, 'waiting_since'>): boolean {
   return Boolean(turn.waiting_since);
 }
+
+/**
+ * The one clock of the status line while a turn is at it: how long the agent has worked since the turn started, and, while the
+ * turn waits for a person, how long the oldest waiting request has waited. Both come from times the server holds, so the clock
+ * reads the same after the page is opened again.
+ */
+export function turnClockMs(turn: Timing, now: number): number | null {
+  const since = turn.waiting_since ?? turn.started_at;
+  return since === null ? null : Math.max(0, now - Date.parse(since));
+}
