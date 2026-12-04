@@ -1,0 +1,200 @@
+/** Add machine also sets up the agent programs the machine lists: a profile for each, once, the sign-in as a provider on one press, and a thread that starts with them. */
+import type * as EnrollmentApi from '@/api/enrollment';
+import type * as GatewayApi from '@/api/gateways';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { StrictMode, useState, type ReactNode } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { createMachineToken, hostsQuery, machinesQuery, refreshProvider, registerAgent, registerProvider } from '@/api/resources';
+import type * as ResourcesApi from '@/api/resources';
+import type * as EnvironmentsApi from '@/api/environments';
+import { registerEnvironment } from '@/api/environments';
+import { applyChanges, resourceChanges, userEventChanges } from '@/api/acts';
+import { resourceRows } from '@/api/listed';
+import type { HomePickerProps } from '@/features/resources/HomePicker';
+import { AddMachineDialog } from '@/features/resources/machines/Enrollment';
+import { openNodeDialog } from '@/features/navigation/NodeDialogs';
+import type { EnrollmentProgress, EnrollmentToken, Host, Machine } from '@/generated/api-types';
+import { i18n, setLocale } from '@/i18n';
+import { Toaster } from '@/ui/Toast';
+import { TooltipProvider } from '@/ui/Tooltip';
+import { enrollmentMachine } from '../doubles/enrollment-row';
+
+const live = vi.hoisted(() => ({
+  navigate: vi.fn(() => Promise.resolve()),
+  progress: vi.fn<(receipt: string) => Promise<EnrollmentProgress>>(),
+  place: { id: 'topic-1', kind: 'topic', name: 'Landing page', parentId: 'project-1', archived: false, status: 'open', folder: false } as const,
+}));
+vi.mock('@tanstack/react-router', async (loadOriginal) => ({ ...await loadOriginal<object>(),
+  useNavigate: () => live.navigate,
+  Link: ({ children, params }: { children: ReactNode; params?: { id: string } }) => <a href={`#${params?.id ?? 'link'}`}>{children}</a>,
+}));
+vi.mock('@/api/gateways', async (load) => ({ ...await load<typeof GatewayApi>(),
+  gatewayCatalogueQuery: { queryKey: ['first-folder-gateways'], queryFn: () => Promise.resolve({ revision: 'fixture', gateways: [] }) },
+}));
+vi.mock('@/features/help/open', async (loadOriginal) => ({ ...await loadOriginal<object>(), useHelpOpener: () => vi.fn() }));
+vi.mock('@/features/help/Hint', () => ({ Hint: () => null }));
+vi.mock('@/features/resources/harnesses', async (loadOriginal) => ({ ...await loadOriginal<object>(), useHarnessTitle: () => (kind: string) => kind === 'claude-code' ? 'Claude Code' : 'Other agent',
+  useHarnessNames: () => ({ kinds: { isSuccess: true, isError: false }, title: (kind: string) => kind === 'claude-code' ? 'Claude Code' : 'Other agent' }) }));
+vi.mock('@/features/resources/HomePicker', () => ({
+  useHomeChoices: () => ({ choices: [{ id: 'org', label: 'Acme' }] }),
+  HomePicker: ({ value, onChange }: Pick<HomePickerProps, 'value' | 'onChange'>) => (
+    <select aria-label="Home" value={value} onChange={(event) => onChange(event.target.value)}><option value="">Personal</option></select>
+  ),
+}));
+vi.mock('@/api/resources', async (load) => {
+  const actual = await load<typeof ResourcesApi>();
+  return { ...actual, createMachineToken: vi.fn(), createHostToken: vi.fn(), registerAgent: vi.fn(), registerProvider: vi.fn(), refreshProvider: vi.fn(),
+    machineEnrollmentInfoQuery: { ...actual.machineEnrollmentInfoQuery, queryFn: () => Promise.resolve({ secure: true, public_url: 'https://orch.example' }) },
+    // The machine's own row is the one the live feed keeps in the cache.
+    machineQuery: (id: string) => ({ ...actual.machineQuery(id), queryFn: () => Promise.reject(new Error('read from the cache only')) }),
+  };
+});
+vi.mock('@/api/environments', async (load) => ({ ...await load<typeof EnvironmentsApi>(), registerEnvironment: vi.fn() }));
+vi.mock('@/api/enrollment', async (load) => {
+  const actual = await load<typeof EnrollmentApi>();
+  return { ...actual, enrollmentProgressQuery: (receipt: string) => ({ ...actual.enrollmentProgressQuery(receipt), queryFn: () => live.progress(receipt) }) };
+});
+vi.mock('@/features/navigation/NodeDialogs', async (load) => ({ ...await load<object>(), openNodeDialog: vi.fn() }));
+vi.mock('@/features/resources/machines/useNewThreadPlace', () => ({ useNewThreadPlace: (enabled: boolean) => enabled ? live.place : null }));
+
+const RECEIPT = 'd'.repeat(64);
+const token = (): EnrollmentToken => ({ receipt: RECEIPT, token: 'oenr_programs.pin', expires_at: new Date(Date.now() + 600_000).toISOString(), commands: { linux: 'INSTALL', macos: 'INSTALL', windows: 'INSTALL' } });
+const claude = { kind: 'claude-code', path: '/home/ada/.local/bin/claude', version: '2.1.9', daemon: false };
+const installation = { program: 'orch-connector', executable: '/home/ada/.local/bin/orch-connector', data_dir: '/home/ada/.local/share/orch-connector', config_file: '/c.toml', system: false, user: 'ada', service: null,
+  commands: { policy: "'/home/ada/.local/bin/orch-connector' --data-dir '/d' policy", roles: null, start: 's', stop: 'x', update: 'u', uninstall: null } };
+/** The machine as it reports once the installer has run: its directories, the programs it lists, and the profiles and providers registered from it. */
+const machine = (online: boolean, more: Partial<Machine> & { harnesses?: unknown[]; reported?: boolean } = {}): Machine => {
+  const { harnesses = [claude], reported = true, ...rest } = more;
+  return { ...enrollmentMachine('new-machine', online), home: { id: 'home-1', name: 'Ada' } as never, roles: ['environment', 'agent', 'provider'],
+    facts: reported ? { policy: { 'environment.roots': ['/home/ada/orch'], 'agent.harnesses': harnesses }, harnesses, adapters: [{ kind: 'claude-code', builtin: false }], installation } : {}, ...rest };
+};
+const profile = { id: 'agent-1', name: 'Claude Code on build-vm', harness_kind: 'claude-code' };
+
+const clients: QueryClient[] = [];
+beforeEach(() => {
+  vi.clearAllMocks();
+  live.progress.mockImplementation((receipt) => Promise.resolve({ receipt, machine: null, host: null }));
+  vi.mocked(createMachineToken).mockReset().mockResolvedValue(token());
+  vi.mocked(registerEnvironment).mockReset().mockResolvedValue({ environment_id: 'env-1' } as never);
+  vi.mocked(registerAgent).mockReset().mockResolvedValue({ id: 'agent-1', name: profile.name, harness_kind: 'claude-code' } as never);
+  vi.mocked(registerProvider).mockReset().mockResolvedValue({ id: 'prov-1', status: 'needs_setup' } as never);
+  vi.mocked(refreshProvider).mockReset().mockResolvedValue({ id: 'prov-1', status: 'ready' } as never);
+});
+afterEach(async () => { cleanup(); for (const client of clients.splice(0)) client.clear(); await setLocale('en'); });
+
+function open() {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false }, mutations: { retry: false } } });
+  clients.push(client);
+  client.setQueryData(machinesQuery.queryKey, []);
+  client.setQueryData(hostsQuery(null).queryKey, resourceRows<Host>([]));
+  const closed = vi.fn();
+  function Dialog() { const [shown, setShown] = useState(true); return shown ? <AddMachineDialog onClose={() => { closed(); setShown(false); }} /> : null; }
+  render(<StrictMode><QueryClientProvider client={client}><TooltipProvider overflow={false}><Toaster><Dialog /></Toaster></TooltipProvider></QueryClientProvider></StrictMode>);
+  return { client, closed };
+}
+async function show() {
+  const button = screen.getByRole('button', { name: i18n.t('machineInstallation.showCommand') });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
+}
+const announce = (client: QueryClient, row: Machine) => act(async () => { await applyChanges(userEventChanges('enrollment', { receipt: RECEIPT, status: { receipt: RECEIPT, machine: row, host: null } }), client); await Promise.resolve(); });
+const changed = (client: QueryClient, row: Machine) => act(async () => { await applyChanges(resourceChanges('machine', row.id, { what: 'changed', row: { kind: 'machine', value: row } }), client); await Promise.resolve(); });
+
+for (const language of ['en', 'zh-CN'] as const) it(`carries the choice in the command, on by default (${language})`, async () => {
+  await setLocale(language);
+  const user = userEvent.setup();
+  open();
+  const programs = screen.getByRole('switch', { name: i18n.t('machines.add.programs') });
+  expect(programs).toBeChecked();
+  await show();
+  await screen.findByText("INSTALL --gateway automatic --folder '~/orch' --programs found");
+  await user.click(programs);
+  expect(await screen.findByText("INSTALL --gateway automatic --folder '~/orch'")).toBeVisible();
+  await user.click(screen.getByRole('tab', { name: 'Windows' }));
+  await user.click(programs);
+  expect(await screen.findByText("INSTALL -Gateway automatic -Folder '%USERPROFILE%\\orch' -Programs found")).toBeVisible();
+});
+
+for (const language of ['en', 'zh-CN'] as const) it(`registers one profile per listed program, once, and asks for the sign-in as one press (${language})`, async () => {
+  await setLocale(language);
+  const { client, closed } = open();
+  await show();
+  await announce(client, machine(false));
+  await changed(client, machine(true, { reported: false }));
+  expect(await screen.findByText(i18n.t('machines.add.programsChecking'))).toBeVisible();
+  expect(registerAgent).not.toHaveBeenCalled();
+  await changed(client, machine(true));
+  const dialog = screen.getByRole('dialog');
+  await waitFor(() => expect(registerAgent).toHaveBeenCalledExactlyOnceWith('new-machine', { home_id: 'home-1', harness_kind: 'claude-code', name: expect.stringContaining('build-vm') as string,
+    profile: { attach: { binary: claude.path } } }, expect.any(String)));
+  // A second report of the same machine makes nothing again; once its row holds the profile, the sign-in is the person's press.
+  await changed(client, { ...machine(true), revision: 2, agents: [profile as never] });
+  expect(registerAgent).toHaveBeenCalledTimes(1);
+  expect(await within(dialog).findByText(/2\.1\.9/u)).toBeVisible();
+  expect(registerProvider).not.toHaveBeenCalled();
+  await userEvent.click(within(dialog).getByRole('button', { name: i18n.t('machines.add.useSignIn') }));
+  await waitFor(() => expect(registerProvider).toHaveBeenCalledExactlyOnceWith('new-machine', { kind: 'subscription', home_id: 'home-1', agent_id: 'agent-1', name: profile.name }, expect.any(String)));
+  expect(refreshProvider).toHaveBeenCalledExactlyOnceWith('prov-1');
+  expect(await within(dialog).findByText(i18n.t('machines.add.signedIn', { program: 'Claude Code 2.1.9', machine: 'build-vm' }), { exact: false })).toBeVisible();
+  expect(closed).not.toHaveBeenCalled();
+  // New thread here takes the environment, the profile and the provider that was made.
+  await changed(client, machine(true));
+  await userEvent.click(within(dialog).getByRole('button', { name: i18n.t('machines.add.newThreadHere') }));
+  expect(openNodeDialog).toHaveBeenCalledExactlyOnceWith({ type: 'new-thread', parent: live.place, environment: 'env-1', agent: 'agent-1', provider: 'prov-1' });
+});
+
+it('says what the machine reports when the program is not signed in, and asks again on Check again', async () => {
+  vi.mocked(refreshProvider).mockResolvedValueOnce({ id: 'prov-1', status: 'needs_setup' } as never).mockResolvedValueOnce({ id: 'prov-1', status: 'ready' } as never);
+  const { client } = open();
+  await show();
+  await announce(client, machine(false));
+  await changed(client, machine(true, { agents: [profile as never] }));
+  const dialog = screen.getByRole('dialog');
+  await userEvent.click(await within(dialog).findByRole('button', { name: i18n.t('machines.add.useSignIn') }));
+  expect(await within(dialog).findByText(/run `claude` there once and sign in/u)).toBeVisible();
+  await userEvent.click(within(dialog).getByRole('button', { name: i18n.t('machines.add.checkAgain') }));
+  expect(await within(dialog).findByText(/is signed in on build-vm/u)).toBeVisible();
+  expect(registerProvider).toHaveBeenCalledTimes(1);
+  expect(refreshProvider).toHaveBeenCalledTimes(2);
+});
+
+it('uses a profile the machine already has, and registers nothing for it', async () => {
+  const { client } = open();
+  await show();
+  await announce(client, machine(false));
+  await changed(client, machine(true, { agents: [profile as never] }));
+  expect(await within(screen.getByRole('dialog')).findByRole('button', { name: i18n.t('machines.add.useSignIn') })).toBeVisible();
+  expect(registerAgent).not.toHaveBeenCalled();
+});
+
+it('ends with what it has when the machine lists no program, with the command that lists one', async () => {
+  const { client, closed } = open();
+  await show();
+  await announce(client, machine(false));
+  await changed(client, machine(true, { harnesses: [] }));
+  const dialog = screen.getByRole('dialog');
+  expect(await within(dialog).findByText(i18n.t('machines.add.programsNone', { machine: 'build-vm' }))).toBeVisible();
+  expect(within(dialog).getByText("'/home/ada/.local/bin/orch-connector' --data-dir '/d' programs use-found")).toBeVisible();
+  expect(within(dialog).getByRole('button', { name: i18n.t('machines.add.checkAgain') })).toBeVisible();
+  // The environment is there all the same.
+  await waitFor(() => expect(registerEnvironment).toHaveBeenCalledTimes(1));
+  expect(registerAgent).not.toHaveBeenCalled();
+  expect(closed).not.toHaveBeenCalled();
+});
+
+it('does nothing about programs when the choice is off', async () => {
+  const user = userEvent.setup();
+  const { client, closed } = open();
+  await user.click(screen.getByRole('switch', { name: i18n.t('machines.add.programs') }));
+  await show();
+  await announce(client, machine(false));
+  await changed(client, machine(true));
+  await waitFor(() => expect(live.navigate).not.toHaveBeenCalled());
+  await waitFor(() => expect(registerEnvironment).toHaveBeenCalledTimes(1));
+  expect(registerAgent).not.toHaveBeenCalled();
+  expect(screen.queryByText(i18n.t('machines.add.programsChecking'))).toBeNull();
+  expect(closed).not.toHaveBeenCalled();
+});

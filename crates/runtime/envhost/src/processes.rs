@@ -486,6 +486,24 @@ impl Processes {
         let alive: BTreeSet<(u32, i64)> = rows.iter().map(|row| (row.pid, row.start_ms)).collect();
         let mut state = self.state();
         state.environments.retain(|key, _| alive.contains(key));
+        // The library keeps what it read of a process (and, on Linux, the process's `stat` file open)
+        // until it is asked about that process again after it ended; a process that ended between two
+        // listings is asked about here, so that nothing of it stays whoever listed it last.
+        let present: BTreeSet<u32> = rows.iter().map(|row| row.pid).collect();
+        let gone: Vec<Pid> = state
+            .system
+            .processes()
+            .keys()
+            .copied()
+            .filter(|pid| !present.contains(&pid.as_u32()))
+            .collect();
+        if !gone.is_empty() {
+            state.system.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&gone),
+                true,
+                ProcessRefreshKind::nothing(),
+            );
+        }
         state
             .seen
             .retain(|pid, start| alive.contains(&(*pid, *start)));
@@ -807,6 +825,13 @@ impl Processes {
         }
         out.sort_by_key(|listed| listed.info.pid);
         out
+    }
+
+    /// How many processes the host holds details of between listings: what a listing read and has not
+    /// yet been told has ended.
+    #[must_use]
+    pub fn tracked(&self) -> usize {
+        self.state().system.processes().len()
     }
 
     /// When the list was taken.
