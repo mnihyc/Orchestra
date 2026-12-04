@@ -7,8 +7,7 @@
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 
-import { useBrowserRequests } from '@/features/browser/store';
-import { revealView } from '@/features/workbench/openView';
+import { OpenFromTool } from '@/features/browser/View';
 import { CapabilityHelper } from '@/features/timeline/tools/CapabilityHelper';
 import { CapabilityFailure } from '@/features/timeline/tools/CapabilityFailure';
 import { RecordedSettingSourceLink } from '@/features/settings/RecordedSettingSourceLink';
@@ -16,7 +15,6 @@ import { useFormatContext } from '@/lib/appearance';
 import { formatNumber } from '@/lib/format';
 import { formatSpan } from '@/lib/time';
 import type { Item } from '@/generated/api-types';
-import { Button } from '@/ui/Button';
 import { FactDisclosure } from '@/ui/FactDisclosure';
 import { RelativeTime } from '@/ui/RelativeTime';
 import { JsonTree } from '@/ui/JsonTree';
@@ -57,32 +55,5 @@ export function OrchDisplay({ item }: { item: OrchItem }) {
       {tool.result !== null && tool.result !== undefined && <JsonTree value={tool.result} label={t('timeline.mcp.result')} />}
       {SHOWS_A_VIEW.includes(tool.tool) && <div><OpenFromTool tool={tool.tool} result={tool.result} /></div>}
     </div>
-  );
-}
-
-/** "Open" on the row of the agent's tool: the browser or display the answer names, in front of its view. */
-function OpenFromTool({ tool, result }: { tool: string; result: unknown }) {
-  const { t } = useTranslation();
-  if (typeof result !== 'object' || result === null) return null;
-  const record = result as Record<string, unknown>;
-  const browser = tool === 'use_browser' && typeof record.browser === 'string' ? record.browser : null;
-  const display = tool === 'use_display' && typeof record.display === 'string' ? record.display : null;
-  if (browser === null && display === null) return null;
-  return (
-    <Button
-      action="open"
-      size="sm"
-      onClick={() => {
-        if (browser !== null) {
-          useBrowserRequests.getState().showBrowser(browser);
-          revealView('browser');
-        } else if (display !== null) {
-          useBrowserRequests.getState().showDisplay(display);
-          revealView('vnc');
-        }
-      }}
-    >
-      {browser !== null ? t('browser.tool.open') : t('vnc.tool.open')}
-    </Button>
   );
 }

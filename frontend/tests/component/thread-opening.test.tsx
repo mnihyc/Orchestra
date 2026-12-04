@@ -214,17 +214,13 @@ async function delayedPageOpening(kind: 'thread' | 'topic' | 'org', full = false
   const trip = 700;
   let wave = 1;
   const phase = () => wave;
-  let replayRequested = false;
   const following = vi.spyOn(live.socket, 'subscribe').mockImplementation((feed, listener) => {
     cursors.push({ feed, since: listener.since(), stage: phase() });
     if (full && feed === `thread:${id}`) queueMicrotask(() => {
       const held = threadViewOf(read);
       listener.onFrame({ op: 'subscribed', id: 1, feed, seq: held.lastSeq, mode: 'delta', projection: held.read?.projection ?? null });
       // The server requires one replay after its admitted opening cursor.
-      if (!replayRequested) {
-        replayRequested = true;
-        listener.onFrame({ op: 'resync', id: 1, feed, reload: false });
-      }
+      listener.onFrame({ op: 'resync', id: 1, feed, reload: false });
     });
     return { unsubscribe: () => undefined };
   });
@@ -358,9 +354,6 @@ async function delayedPageOpening(kind: 'thread' | 'topic' | 'org', full = false
       expect(screen.getByTestId('thread-knowledge')).toBeVisible();
       expect(screen.getByTestId('outline-panel')).toBeVisible();
       expect(view?.container.querySelector('[data-screen="thread"]')).toBeVisible();
-      // Reading the conversation needs no parent item or turn from a deep link.
-      expect(cache.getQueryCache().findAll({ queryKey: ['thread-item', id, ''] })).toHaveLength(0);
-      expect(cache.getQueryCache().findAll({ queryKey: ['thread-items', id, { turn: 0 }] })).toHaveLength(0);
       expect(cache.getQueryCache().getAll().filter((query) => query.state.status === 'error').map((query) => ({ key: query.queryKey, error: query.state.error }))).toEqual([]);
     }
     if (kind === 'thread') {

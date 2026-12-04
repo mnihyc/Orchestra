@@ -17,7 +17,7 @@ import type { ThreadDisplay, ThreadStopping } from '@/generated/api-types';
 import { useCallback, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 
-import type { Item, PresenceUser, RetainedInput, RetainedInputContinuation, Segment, Thread, ThreadContinuationProjection, ThreadInput, ThreadInputPage, ThreadPromptSummary, ThreadPromptVersion, Turn } from '@/generated/api-types';
+import type { Item, PresenceUser, Segment, Thread, ThreadContinuationProjection, ThreadInput, ThreadInputPage, ThreadPromptSummary, ThreadPromptVersion, Turn } from '@/generated/api-types';
 import { matchesThreadCapture, matchesThreadProjection, newThreadReadScope, planThreadOpening, projectionFitsSelection, promptReceipt, sameThreadProjection, stampThreadReceipt, threadReceipt, type ThreadReadCapture, type ThreadReadScope, type ThreadReadRef, type ThreadReadTarget, sameThreadRead, threadReadCacheKey, threadReadTarget } from '@/realtime/threadScope';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { newOutputCounts, observeOutput, type OutputCounts } from '@/realtime/outputCounts';
@@ -34,8 +34,6 @@ import {
 
 /** The rows of a thread as a sync answer or a frame carries them: each member there only when rows of its kind changed. */
 export interface ThreadRows {
-  retained_inputs?: readonly RetainedInput[] | null | undefined;
-  retained_inputs_next?: readonly RetainedInputContinuation[] | null | undefined;
   /** Sequence of the admitted opening or socket cut, independent of optional thread-row changes. */
   seq?: number | undefined;
   projection?: ThreadContinuationProjection | null | undefined;
@@ -49,13 +47,6 @@ export interface ThreadRows {
   turns?: readonly Turn[] | null | undefined;
   inputs?: readonly ThreadInput[] | null | undefined;
   segments?: readonly Segment[] | null | undefined;
-}
-
-type RetainedPage = Pick<ThreadRows, 'retained_inputs' | 'retained_inputs_next'>;
-
-function applyRetainedPage(view: ThreadView, page: RetainedPage): ThreadView {
-  if (!page.retained_inputs?.length && !page.retained_inputs_next?.length) return view;
-  return applyRows(view, { retained_inputs: page.retained_inputs, retained_inputs_next: page.retained_inputs_next });
 }
 
 export type Loaded = 'none' | 'tail' | 'window';
@@ -80,8 +71,6 @@ const EMPTY_QUEUE: QueuePageState = { nextAfter: null, headNextAfter: null, revi
   error: null, restartRequired: false, tail: new Set(), request: null };
 
 export interface ThreadView {
-  retainedInputs: ReadonlyMap<string, RetainedInput>;
-  retainedCursors: ReadonlyMap<string | null, string>;
   ref: ThreadReadRef | null;
   read: ThreadReadScope | null;
   promptSummaries: ReadonlyMap<string, ThreadPromptSummary>;
@@ -126,16 +115,9 @@ export interface ThreadView {
   error: unknown;
   /** The server ended the feed: the reader may no longer see the thread, or it is gone. */
   closed: 'revoked' | 'deleted' | null;
-  /**
-   * The rows are those of a read that was retired (a reload, a changed history, a gap): they stay on screen, read-only,
-   * until the next whole answer replaces them, so a reload never blanks the conversation. Nothing is merged into them.
-   */
-  retired?: boolean;
 }
 
 export const EMPTY_VIEW: ThreadView = {
-  retainedInputs: new Map(),
-  retainedCursors: new Map(),
   ref: null,
   read: null,
   promptSummaries: new Map(),
@@ -242,20 +224,6 @@ export function applyRows(view: ThreadView, rows: ThreadRows): ThreadView {
     } else if (stopping !== (held.stopping ?? null)) {
       update({ thread: { ...held, stopping } });
     }
-  }
-
-  if (rows.retained_inputs?.length) {
-    const records = new Map(next.retainedInputs);
-    for (const input of rows.retained_inputs) {
-      const held = records.get(input.id);
-      if (held === undefined || input.seq_updated >= held.seq_updated) records.set(input.id, input);
-    }
-    update({ retainedInputs: records });
-  }
-  if (rows.retained_inputs_next?.length) {
-    const cursors = new Map(next.retainedCursors);
-    for (const group of rows.retained_inputs_next) cursors.set(group.after_item, group.cursor);
-    update({ retainedCursors: cursors });
   }
 
   if (rows.turns !== undefined && rows.turns !== null && rows.turns.length > 0) {
@@ -599,22 +567,6 @@ function withoutHistory(view: ThreadView, read: ThreadReadScope): ThreadView {
     ...(read.reader === view.read?.reader ? { stopping: view.stopping ?? null } : {}) };
 }
 
-/**
- * A retired read keeps what it showed until a whole answer replaces it: its tickets, waiting pieces and queue page are
- * retired at once, its rows stay on screen read-only. A view that showed nothing, or that ended, has nothing to keep.
- */
-function keptUntilReplaced(view: ThreadView, read: ThreadReadScope): ThreadView {
-  if (view.loaded === 'none' || view.closed !== null || read.reader !== view.read?.reader) return withoutHistory(view, read);
-  return { ...view, read, retired: true, held: new Map(), gaps: new Set(),
-    queuePage: { ...view.queuePage, loading: false, request: null } };
-}
-
-/** A refusal of the reader (gone, or no longer theirs) ends what a retired read kept; a failure of the line keeps it, greyed. */
-function refusesReader(error: unknown): boolean {
-  const status = typeof error === 'object' && error !== null && 'status' in error ? error.status : null;
-  return status === 403 || status === 404;
-}
-
 /** A requested locator is not authority: retain it while replacing every reader/content ticket. */
 function rebasedRead(view: ThreadView, ref: ThreadReadRef, reader: number | undefined): ThreadReadScope {
   const fresh = newThreadReadScope(reader,ref), before = view.read;
@@ -633,7 +585,7 @@ function accepts(view: ThreadView, threadId: ThreadReadTarget, rows: ThreadRows,
     && row.continuation_id !== projected.viewed_continuation_id)) return false;
   if (captured !== undefined) return sameThreadRead(captured.ref,threadId) && matchesThreadCapture(scope, captured)
     && scope !== null && matchesThreadProjection(scope, captured);
-  const objects: object[] = [...(rows.items ?? []), ...(rows.turns ?? []), ...(rows.inputs ?? []), ...(rows.segments ?? []), ...(rows.retained_inputs ?? []), ...(rows.retained_inputs_next ?? [])];
+  const objects: object[] = [...(rows.items ?? []), ...(rows.turns ?? []), ...(rows.inputs ?? []), ...(rows.segments ?? [])];
   if (rows.thread !== undefined && rows.thread !== null) objects.push(rows.thread);
   for (const row of objects) {
     const receipt = threadReceipt(row);
@@ -655,31 +607,17 @@ export function threadStopReadOnly(view: ThreadView): boolean {
     || view.read.projection !== null && view.read.projection.viewed_continuation_id !== view.read.projection.active_continuation_id);
 }
 
-/**
- * The conversation of the active history is on screen while its read is being taken again (a reload, a reconnect, a
- * changed history) or after taking it again failed: the page keeps showing it, read-only, and swaps in the new answer when
- * it arrives. Only a first opening, an ended thread or an explicitly selected older version has nothing kept to show.
- */
-export function threadKeepsContent(view: ThreadView): boolean {
-  const read = view.read;
-  return view.closed === null && view.loaded !== 'none' && view.thread !== null && read !== null
-    && (!read.ready || view.error !== null) && read.selection === null
-    && (read.projection === null || read.projection.viewed_continuation_id === read.projection.active_continuation_id);
-}
-
 /** Read readiness is not native preparation status; viewedPrompt supplies that independent fact. */
 export function threadReadState(view: ThreadView): {
   selection: string | null;
   projection: ThreadContinuationProjection | null;
   readiness: 'loading' | 'ready' | 'failed' | 'closed';
   readOnly: boolean;
-  /** What is shown stays shown while it is read again (`threadKeepsContent`); acts still wait for the fresh read. */
-  kept: boolean;
 } {
   const readiness = view.closed !== null ? 'closed' : view.error !== null ? 'failed'
     : view.loaded === 'none' || view.read?.ready === false ? 'loading' : 'ready';
   return { selection: view.read?.selection ?? null, projection: view.read?.projection ?? null,
-    readiness, readOnly: readiness !== 'ready' || threadReadOnly(view), kept: threadKeepsContent(view) };
+    readiness, readOnly: readiness !== 'ready' || threadReadOnly(view) };
 }
 
 /** Asked to read an item again, when a piece of its growing text began beyond what was held. */
@@ -776,11 +714,11 @@ export const threadWriter = {
     onReadChange(threadReadTarget(threadId).threadId,threadReadTarget(threadId));
   },
 
-  /** A known gap/scope reset retires outstanding receipts before the new bounded opening; what is shown stays until it arrives. */
+  /** A known gap/scope reset retires outstanding receipts before the new bounded opening. */
   invalidate(threadId: ThreadReadTarget, notify = true): void {
     queued.delete(threadReadCacheKey(threadId));
     threadViewOf(threadId).read?.controller.abort();
-    update(threadId, (view) => view.read === null ? view : keptUntilReplaced(view,
+    update(threadId, (view) => view.read === null ? view : withoutHistory(view,
       { ...view.read, epoch: view.read.epoch + 1, projection: null, ready: false, switched: true,
         provisional: false, opening: false, controller: new AbortController() }));
     if (notify) onReadChange(threadReadTarget(threadId).threadId,threadReadTarget(threadId));
@@ -803,8 +741,7 @@ export const threadWriter = {
         const changed = next.epoch !== read.epoch;
         if (changed) read.controller.abort();
         read = next;
-        // Rows kept from a retired read are replaced whole by this answer, never merged with it.
-        if (changed || view.retired === true) base = withoutHistory(view, read);
+        if (changed) base = withoutHistory(view, read);
         accepted = { ref: read.ref,threadId: read.ref.threadId, scope: read };
       }
       return viewFromRows({ ...base, read }, rows, hasOlder);
@@ -945,20 +882,11 @@ export const threadWriter = {
     });
   },
 
-  retainedPage(threadId: ThreadReadTarget, group: RetainedInputContinuation, page: RetainedPage, captured: ThreadReadCapture): void {
-    update(threadId, (view) => {
-      if (!accepts(view, threadId, page, captured) || view.retainedCursors.get(group.after_item) !== group.cursor) return view;
-      const cursors = new Map(view.retainedCursors);
-      cursors.delete(group.after_item);
-      return applyRetainedPage({ ...view, retainedCursors: cursors }, page);
-    });
-  },
-
   /** Older items, read when the reader came to the top. */
-  older(threadId: ThreadReadTarget, rows: readonly Item[], hasOlder: boolean, captured?: ThreadReadCapture, page?: RetainedPage): void {
+  older(threadId: ThreadReadTarget, rows: readonly Item[], hasOlder: boolean, captured?: ThreadReadCapture): void {
     update(threadId, (view) => {
       if (!accepts(view, threadId, { items: rows }, captured)) return view;
-      const merged = applyItems(page === undefined ? view : applyRetainedPage(view, page), rows);
+      const merged = applyItems(view, rows);
       let order = merged.order;
       if (view.loaded === 'window' && view.hasNewer) {
         // Live rows outside an around-item window stay hidden. A requested history
@@ -972,15 +900,11 @@ export const threadWriter = {
   },
 
   /** A stretch around an item, read for a link to it: it takes the place of what was held, and is not the end. */
-  window(threadId: ThreadReadTarget, rows: readonly Item[], hasOlder: boolean, hasNewer: boolean, captured?: ThreadReadCapture, page?: RetainedPage): void {
+  window(threadId: ThreadReadTarget, rows: readonly Item[], hasOlder: boolean, hasNewer: boolean, captured?: ThreadReadCapture): void {
     update(threadId, (view) => {
       if (!accepts(view, threadId, { items: rows }, captured)) return view;
-      // Only the opening supplies the group before the first item. An item window supplies its other groups.
-      const initialCursor = view.retainedCursors.get(null);
       const base: ThreadView = {
         ...view,
-        retainedInputs: new Map([...view.retainedInputs].filter(([, input]) => input.after_item === null)),
-        retainedCursors: initialCursor === undefined ? EMPTY_VIEW.retainedCursors : new Map([[null, initialCursor]]),
         loaded: hasNewer ? 'window' : 'tail',
         hasOlder,
         hasNewer,
@@ -993,7 +917,7 @@ export const threadWriter = {
       };
       // A window shows its own items, whatever the stream says about being at the end.
       const filled = applyItems({ ...base, hasNewer: false, loaded: 'tail' }, rows);
-      return prunePromptMetadata({ ...applyRetainedPage(filled, page ?? {}), loaded: base.loaded, hasNewer, hasOlder });
+      return prunePromptMetadata({ ...filled, loaded: base.loaded, hasNewer, hasOlder });
     });
   },
 
@@ -1001,13 +925,9 @@ export const threadWriter = {
     update(threadId, (view) => ({ ...view, presence: users }));
   },
 
-  /** Records that the thread could not be loaded. What is held stays, to be read greyed; a refusal of the reader ends rows a retired read kept. */
+  /** Records that the thread could not be loaded. What is held stays, to be read greyed. */
   failed(threadId: ThreadReadTarget, error: unknown): void {
-    update(threadId, (view) => {
-      const read = view.read === null ? null : { ...view.read, opening: false };
-      if (view.retired === true && read !== null && refusesReader(error)) return { ...withoutHistory(view, read), error };
-      return { ...view, error, read };
-    });
+    update(threadId, (view) => ({ ...view, error, read: view.read === null ? null : { ...view.read, opening: false } }));
   },
 
   /** Losing the required protocol identity retires controls/tickets, without discarding greyed rows. */

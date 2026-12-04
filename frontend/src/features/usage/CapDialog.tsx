@@ -52,7 +52,7 @@ import { RadioGroup } from '@/ui/RadioGroup';
 import { Select } from '@/ui/Select';
 import { Textarea } from '@/ui/Textarea';
 import { toast } from '@/ui/Toast';
-import type { CapRequest } from '@/features/usage/capRequest';
+import type { CapRequest } from '@/features/usage/AddCap';
 
 // ---------------------------------------------------------------- the sentence, in the order the language says it
 

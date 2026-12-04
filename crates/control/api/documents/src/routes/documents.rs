@@ -270,8 +270,9 @@ async fn record(
     entry.org_id = Some(document.org_id);
     entry.details = details;
     if action == AuditAction::DocumentDeleted {
-        let days = orch_settings::retention::deleted_keep_days(conn).await?;
-        entry.details["purge_at"] = json!(orch_settings::retention::purge_at(ctx.now, days));
+        let days =
+            i64::try_from(ctx.app.config.retention.soft_delete_days).map_err(ApiError::internal)?;
+        entry.details["purge_at"] = json!(ctx.now + chrono::Duration::days(days));
     }
     audit::append(conn, &entry, &origin(ctx), ctx.now).await?;
     Ok(())
@@ -691,14 +692,13 @@ async fn update(mut ctx: Ctx, (): (), body: DocumentUpdateBody) -> ApiResult<Doc
             request_ref: orch_types::new_id().to_string(),
             version: None,
         };
-        let options = crate::routes::document_tree::options(&ctx, &mut tx).await?;
         let renamed = document_tree_domain::execute_in(
             &mut tx,
             document_tree_domain::Actor::Person(&principal),
             &request,
             None,
             Time::new(ctx.now),
-            options,
+            crate::routes::document_tree::options(&ctx),
         )
         .await;
         crate::routes::document_tree::result(&mut tx, renamed).await?;
@@ -745,7 +745,7 @@ async fn delete(mut ctx: Ctx, (): (), (): ()) -> ApiResult<()> {
         request_ref: orch_types::new_id().to_string(),
         version: None,
     };
-    let options = crate::routes::document_tree::options(&ctx, &mut tx).await?;
+    let options = crate::routes::document_tree::options(&ctx);
     let plan = document_tree_domain::plan_delete_in(
         &mut tx,
         document_tree_domain::Actor::Person(&principal),

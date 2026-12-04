@@ -1328,28 +1328,15 @@ impl Recreating {
             .acquire()
             .await
             .map_err(EngineError::from)?;
-        // The forced Stop or removal settles the old unit under the provider lock.
-        // Its original registration must survive the undo until that decision detaches it.
-        if !kept_stopped {
-            envs::set_runtime_state(
-                &mut conn,
-                old.id,
-                &envs::runtime_state::LIVE,
-                if resume { "running" } else { "stopped" },
-                None,
-                job.now(),
-            )
-            .await?;
-            if let Target::Provider(id) = self.recipe.target {
-                providers::set_machine(
-                    &mut conn,
-                    id,
-                    if resume { old.machine_id } else { None },
-                    job.now(),
-                )
-                .await?;
-            }
-        }
+        envs::set_runtime_state(
+            &mut conn,
+            old.id,
+            &envs::runtime_state::LIVE,
+            if resume { "running" } else { "stopped" },
+            None,
+            job.now(),
+        )
+        .await?;
         if let Target::Environment(id) = self.recipe.target {
             envs::set_status(
                 &mut conn,
@@ -1368,6 +1355,15 @@ impl Recreating {
                     .old_facts
                     .get("workspace_root")
                     .and_then(Json::as_str),
+                job.now(),
+            )
+            .await?;
+        }
+        if let Target::Provider(id) = self.recipe.target {
+            providers::set_machine(
+                &mut conn,
+                id,
+                if resume { old.machine_id } else { None },
                 job.now(),
             )
             .await?;

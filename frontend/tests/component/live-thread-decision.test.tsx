@@ -111,7 +111,7 @@ describe.each([['en', 'light'], ['en', 'dark'], ['zh-CN', 'light'], ['zh-CN', 'd
     expect(document.querySelector('[data-status-line]')).toHaveTextContent(i18n.t('thread.now.needsInput'));
     expect(document.querySelector('[data-status-item="elapsed"]')).toHaveTextContent(clock(7_000));
     // The work line of a turn that is still at it names no clock of its own: the live line has the one.
-    expect(document.querySelector('[data-fold="turn-1"]')).toHaveTextContent(i18n.t('timeline.group.steps'));
+    expect(document.querySelector('[data-fold="turn-1"]')).toHaveTextContent(i18n.t('timeline.group.working'));
     expect(document.querySelector('[data-fold="turn-1"]')).not.toHaveTextContent(clock(7_000));
     expect(document.querySelector('[data-fold="turn-1"] .animate-spin')).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });

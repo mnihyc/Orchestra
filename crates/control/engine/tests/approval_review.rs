@@ -175,27 +175,11 @@ async fn auto_is_refused_before_opening_a_session_for_an_unproved_harness() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn auto_names_the_unrun_or_failed_build_check_before_opening_any_native_session() {
-    // A machine a person connected is checked on a build host of the system; only with none online does Auto say
-    // that a build host is missing.
-    for (has_node, build_host, failed, detail) in [
-        (true, false, false, "Auto: Not proven on this machine yet."),
-        (
-            false,
-            false,
-            false,
-            "No build host is online to run the Auto approval check.",
-        ),
-        (false, true, false, "Auto: Not proven on this machine yet."),
-        (
-            false,
-            false,
-            true,
-            "Auto: Failed its check on this machine.",
-        ),
+    for (failed, detail) in [
+        (false, "Auto: Not proven on this machine yet."),
+        (true, "Auto: Failed its check on this machine."),
     ] {
-        // The provider's first scheduled read would start the harness with the world's first declaration and can
-        // save that answer after this case's own; the read of an observed world starts nothing.
-        let world = World::observed().await;
+        let world = World::new().await;
         let thread = world.thread("Auto check state").await;
         let mut descriptor = common::descriptor();
         descriptor["kind"] = json!("codex");
@@ -212,11 +196,10 @@ async fn auto_names_the_unrun_or_failed_build_check_before_opening_any_native_se
             .execute(world.pool.pool())
             .await
             .unwrap();
-        sqlx::query("UPDATE machines SET placement='connected',roles=array_remove(roles,'node') || $3::text[],facts=facts || $2 WHERE id=$1")
+        sqlx::query("UPDATE machines SET facts=facts || $2 WHERE id=$1")
             .bind(world.machine_id)
             .bind(json!({"policy":{"agent.harnesses":[{"kind":"codex","path":"/selected/codex"}]},
                 "harnesses":[{"kind":"codex","path":"/selected/codex","version":"1.0.0","sha256":"c".repeat(64)}]}))
-            .bind(if has_node { vec!["node"] } else { vec![] })
             .execute(world.pool.pool()).await.unwrap();
         let check = failed.then(|| {
             json!({"at":world.clock.time(),"machine":"test machine","missing":[],
@@ -231,23 +214,6 @@ async fn auto_names_the_unrun_or_failed_build_check_before_opening_any_native_se
             "status":if failed {"failed"} else {"untested"},"check":check
         }),world.clock.now()).await.unwrap();
         drop(conn);
-        if build_host {
-            let mut conn = world.pool.acquire().await.unwrap();
-            let host = orch_db::queries::resources::access_fixtures::insert_resource(
-                &mut conn,
-                "host",
-                None,
-                None,
-                "check-host",
-            )
-            .await
-            .unwrap();
-            sqlx::query("UPDATE machines SET online=true WHERE id=(SELECT machine_id FROM hosts WHERE id=$1)")
-                .bind(host)
-                .execute(&mut *conn)
-                .await
-                .unwrap();
-        }
         world.set(thread, keys::APPROVAL_MODE, json!("auto")).await;
         world
             .engine()

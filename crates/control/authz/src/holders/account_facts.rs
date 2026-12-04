@@ -45,10 +45,10 @@ impl AccountFacts {
         if let Some(facts) = crate::read_facts::account(conn, user, native_reach, now) {
             return Ok(facts);
         }
-        let facts = access::account_memberships(conn, user)
+        let facts = access::principal(conn, user)
             .await?
             .ok_or(Error::NoSuchUser(user))?;
-        let memberships = Memberships::from_rows(facts.memberships.0);
+        let memberships = Memberships::load(conn, user).await?;
         let sets =
             kept::holder_sets(conn, user, now, facts.is_system_admin && native_reach).await?;
         let member_of = memberships.member_of();

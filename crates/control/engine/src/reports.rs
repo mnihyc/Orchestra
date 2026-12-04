@@ -17,8 +17,8 @@ use crate::unit::Unit;
 use orch_db::queries::environments::hosting::{self as environments, runtime_state, status};
 use orch_db::queries::resources::hosting as hosts;
 use orch_link::streams::DeliveredEvent;
-use orch_link_contract::events::{Event, NodeFacts, NodeHook, NodeNetwork, NodeRuntime};
-use orch_types::Id;
+use orch_link_contract::events::{Event, NodeFacts, NodeHook, NodeLoad, NodeNetwork, NodeRuntime};
+use orch_types::{Id, Json};
 use serde_json::json;
 
 impl Engine {
@@ -43,16 +43,6 @@ impl Engine {
                 }
             };
             match decoded {
-                Event::NodeServerUpdate(report) => {
-                    crate::jobs::server_update::report(
-                        &mut *unit.conn,
-                        host,
-                        machine,
-                        &report,
-                        orch_types::Time::new(at),
-                    )
-                    .await?
-                }
                 Event::NodeRuntime(report) => self.on_node_runtime(unit, host, &report).await?,
                 Event::NodeNetwork(report) => self.on_node_network(unit, host, &report).await?,
                 Event::NodeFacts(facts) => {
@@ -60,16 +50,7 @@ impl Engine {
                     self.reconcile_host_networks(&mut *unit.conn, host, Some(event.seq))
                         .await?;
                 }
-                Event::NodeLoad(load) if event.at.get() <= at => {
-                    // A node may deliver buffered measurements after it reconnects.
-                    hosts::record_node_load(
-                        unit.conn,
-                        host,
-                        &serde_json::to_value(load)?,
-                        event.at.get(),
-                    )
-                    .await?;
-                }
+                Event::NodeLoad(load) => self.on_node_load(unit, host, &load).await?,
                 Event::NodeKeptImages(report) => {
                     self.on_kept_images(unit, host, &report, event.seq).await?
                 }
@@ -120,62 +101,9 @@ impl Engine {
                 return Ok(());
             };
             current
-        } else if let Some(environment) = runtime.environment_id {
-            environments::lock_environment(&mut *unit.conn, environment).await?;
-            let Some(current) = environments::runtime(&mut *unit.conn, runtime.id).await? else {
-                return Ok(());
-            };
-            current
         } else {
             runtime
         };
-        let gone = matches!(report.state.as_str(), "absent" | "stopped" | "failed");
-        if !orch_db::queries::runtime_incarnations::observe(
-            &mut *unit.conn,
-            host,
-            runtime.id,
-            report.source,
-            gone,
-        )
-        .await?
-        {
-            return Ok(());
-        }
-        let pending =
-            orch_db::queries::runtime_incarnations::stop(&mut *unit.conn, runtime.id).await?;
-        let same_source = pending.as_ref().is_some_and(|stop| {
-            stop.source == report.source
-                || report
-                    .source
-                    .incarnation
-                    .is_some_and(|id| stop.control.pending().contains(&id))
-        });
-        let original_stop = if let Some(stop) = &pending
-            && same_source
-        {
-            stop.registration
-                .matches(&mut *unit.conn, &stop.control)
-                .await?
-                && orch_db::queries::runtime_controls::is_current(&mut *unit.conn, &stop.control)
-                    .await?
-        } else {
-            false
-        };
-        if gone
-            && same_source
-            && let Some(stop) = &pending
-            && (!original_stop
-                || (stop.forced && !stop.ready)
-                || !orch_db::queries::runtime_incarnations::pending_terminal(
-                    &mut *unit.conn,
-                    &stop.control,
-                )
-                .await?)
-        {
-            // The host's physical observation is retained. Publication still belongs
-            // to the matching registration after all admitted openings are accounted for.
-            return Ok(());
-        }
         let missing_changed = sqlx::query(
             "UPDATE runtimes SET loss_missing=$2 WHERE id=$1 AND loss_missing IS DISTINCT FROM $2",
         )
@@ -191,6 +119,7 @@ impl Engine {
             let now = unit.now();
             orch_db::queries::jobs::stamp_environment(unit.conn, environment, now).await?;
         }
+        let gone = matches!(report.state.as_str(), "absent" | "stopped" | "failed");
         let detail = report
             .detail
             .clone()
@@ -229,28 +158,31 @@ impl Engine {
                 report.state.as_str(),
                 "running" | "stopped" | "absent" | "failed"
             );
-        if gone
-            && runtime.state != runtime_state::STOPPED
-            && (original_stop || (stopped_while_stopping && !in_a_job && pending.is_none()))
-        {
+        if stopped_while_stopping && !in_a_job {
+            let deliberate = runtime.state_detail.as_deref().filter(|why| {
+                orch_db::queries::resources::provider_runtime::INTENTIONAL_STOP_DETAILS
+                    .contains(why)
+            });
             let moved = environments::set_runtime_state(
                 &mut *unit.conn,
                 runtime.id,
-                &[
-                    runtime_state::RUNNING,
-                    runtime_state::CREATING,
-                    runtime_state::STOPPING,
-                    runtime_state::FAILED,
-                ],
+                &[runtime_state::STOPPING],
                 runtime_state::STOPPED,
-                runtime.state_detail.as_deref().filter(|why| {
-                    orch_db::queries::resources::provider_runtime::INTENTIONAL_STOP_DETAILS
-                        .contains(why)
-                }),
+                deliberate,
                 now,
             )
             .await?;
-            if moved && let Some(provider) = runtime.provider_id {
+            if moved {
+                tracing::info!(
+                    runtime = %runtime.id, provider = ?runtime.provider_id,
+                    environment = ?runtime.environment_id, %host, reported = %report.state,
+                    "a unit that was being stopped is stopped: its host says so ({detail})"
+                );
+            }
+            if moved
+                && runtime.kind == "provider"
+                && let Some(provider) = runtime.provider_id
+            {
                 self.provider_unit_failed(
                     &mut *unit.conn,
                     provider,
@@ -261,15 +193,13 @@ impl Engine {
                 .await?;
             }
             if moved
+                && runtime.kind == "environment"
                 && let Some(environment) = runtime.environment_id
-                && environments::live_runtime(&mut *unit.conn, environment)
-                    .await?
-                    .is_some_and(|current| current.id == runtime.id)
             {
                 environments::set_status(
                     &mut *unit.conn,
                     environment,
-                    &[status::RUNNING, status::OFFLINE, status::PROVISIONING],
+                    &[status::RUNNING, status::OFFLINE],
                     status::STOPPED,
                     None,
                     now,
@@ -284,10 +214,6 @@ impl Engine {
         if runtime.state == runtime_state::STOPPED
             && runtime.state_detail.as_deref()
                 == Some(orch_db::queries::resources::provider_runtime::STOPPED_FORCED)
-            && original_stop
-            && pending
-                .as_ref()
-                .is_some_and(|stop| stop.forced && stop.ready)
             && gone
         {
             let moved = environments::set_runtime_state(
@@ -548,6 +474,23 @@ impl Engine {
         Ok(())
     }
 
+    async fn on_node_load(
+        &self,
+        unit: &mut Unit<'_>,
+        host: Id,
+        load: &NodeLoad,
+    ) -> Result<(), EngineError> {
+        let load: Json = json!({
+            "cpu_percent": load.cpu_percent,
+            "memory_used_mb": load.memory_used_mb,
+            "disk_used_gb": load.disk_used_gb,
+            "disk_free_gb": load.disk_free_gb,
+        });
+        let at = unit.now();
+        hosts::record_node_load(&mut *unit.conn, host, &load, at).await?;
+        Ok(())
+    }
+
     /// Applies what an environment's connector reported.
     pub(crate) async fn apply_env_events(
         &self,
@@ -684,101 +627,6 @@ fn hook_summary(run: &NodeHook) -> String {
 
 #[cfg(test)]
 mod provider_runtime_tests;
-
-#[cfg(test)]
-mod load_tests {
-    use super::{DeliveredEvent, Unit};
-    use crate::test_common::World;
-    use chrono::Duration;
-    use orch_db::queries::{placement_room::host_samples, resources::testing::insert_machine};
-    use orch_types::{Time, new_id};
-    use serde_json::json;
-
-    #[tokio::test]
-    async fn host_choices_use_the_latest_observed_load_from_the_current_session()
-    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let world = World::observed().await;
-        let receipt = Time::new(world.clock.now()).get();
-        let observed = |seconds| Time::new(receipt + Duration::seconds(seconds));
-        let host = new_id();
-        let mut tx = world.pool.begin().await?;
-        let machine = insert_machine(&mut tx, "Load report node", "connected").await?;
-        sqlx::query("UPDATE machines SET online=true, session_started_at=$2 WHERE id=$1")
-            .bind(machine)
-            .bind(observed(-10).get())
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("INSERT INTO hosts(id,machine_id,name) VALUES($1,$2,'Load report host')")
-            .bind(host)
-            .bind(machine)
-            .execute(&mut *tx)
-            .await?;
-        let event = |seq, seconds, pids: Option<i64>| {
-            let mut body = json!({"cpu_percent": 10.0, "memory_used_mb": 8,
-                                  "disk_used_gb": 2, "disk_free_gb": 12});
-            if let Some(count) = pids {
-                body["pids"] = json!(count);
-            }
-            DeliveredEvent {
-                native_opening_id: None,
-                seq,
-                at: observed(seconds),
-                kind: "node.load".into(),
-                body,
-            }
-        };
-        let engine = world.engine();
-        let mut unit = Unit::new(&mut tx, receipt);
-        // A buffered report from before the connection cannot make the host eligible.
-        engine
-            .apply_node_events(&mut unit, machine, &[event(1, -11, Some(0))])
-            .await?;
-        assert!(host_samples(unit.conn, &[host]).await?.is_empty());
-
-        // An older arrival and a future-dated report cannot displace a real observation.
-        engine
-            .apply_node_events(
-                &mut unit,
-                machine,
-                &[
-                    event(2, -3, Some(7)),
-                    event(3, -4, Some(1)),
-                    event(4, 1, Some(99)),
-                ],
-            )
-            .await?;
-        let current = host_samples(unit.conn, &[host])
-            .await?
-            .pop()
-            .ok_or("missing host sample")?;
-        assert_eq!(current.load_at, observed(-3).get());
-        assert_eq!(current.load["pids"], 7);
-
-        engine
-            .apply_node_events(&mut unit, machine, &[event(5, -2, Some(0))])
-            .await?;
-        let idle = host_samples(unit.conn, &[host])
-            .await?
-            .pop()
-            .ok_or("missing idle sample")?;
-        assert_eq!(idle.load["pids"], 0);
-
-        engine
-            .apply_node_events(&mut unit, machine, &[event(6, -1, None)])
-            .await?;
-        let unknown = host_samples(unit.conn, &[host])
-            .await?
-            .pop()
-            .ok_or("missing scoped sample")?;
-        assert!(unknown.load.get("pids").is_none());
-        assert_eq!(unknown.load["memory_used_mb"], 8);
-        unit.finish().await?;
-        tx.commit().await?;
-        drop(engine);
-        world.shutdown().await;
-        Ok(())
-    }
-}
 
 #[cfg(test)]
 #[allow(

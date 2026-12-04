@@ -356,7 +356,7 @@ test('the parameters show the model with where it comes from, change one that is
   await expect(choices.getByText('Not allowed here', { exact: true }).locator('..').getByRole('listitem')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(panel.getByTestId('parameter-row')).toHaveCount(1);
-  await expect(panel).not.toContainText('Takes effect from the next turn.');
+  await expect(panel).toContainText('Takes effect from the next turn.');
   const verbosity = panel.getByRole('combobox', { name: 'Verbosity', exact: true });
   await expect(verbosity).toHaveValue('Normal');
   await verbosity.click();

@@ -64,7 +64,6 @@ pub async fn issue(ctx: &Ctx, mut command: Outgoing) -> Result<crate::dispatch::
             .link
             .dispatcher()
             .issue_stored(crate::dispatch::StoredCommand {
-                native_target: command.native_target,
                 id: Some(command.id),
                 machine: command.machine,
                 kind: command.kind.as_str().to_owned(),
@@ -113,7 +112,6 @@ pub async fn issue(ctx: &Ctx, mut command: Outgoing) -> Result<crate::dispatch::
             .dispatcher()
             .issue_stored_before(
                 crate::dispatch::StoredCommand {
-                    native_target: command.native_target,
                     id: Some(command.id),
                     machine: command.machine,
                     kind: command.kind.as_str().to_owned(),

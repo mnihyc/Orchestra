@@ -6,7 +6,6 @@
 
 mod budget;
 mod completion;
-pub(crate) use completion::effort_is_offered;
 mod headroom;
 pub(crate) use completion::program::Source as ProgramSource;
 pub(crate) use completion::program::scope_checks as with_program_source_checks;
@@ -14,7 +13,6 @@ mod estimate;
 pub(crate) mod facts;
 pub(crate) mod goal_check;
 mod handoff;
-pub mod once;
 pub mod options;
 pub mod resource;
 pub mod sources;

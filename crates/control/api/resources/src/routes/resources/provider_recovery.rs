@@ -274,7 +274,6 @@ pub(super) async fn create(ctx: &Ctx, body: ForkCreateBody) -> ApiResult<Job> {
         crate::key_operations::native::http_origin::capture_operation(&ctx, &mut tx, &captured)
             .await?;
     let operation = notifications::NotificationOperation {
-        actor: principal.user(),
         id: body.preflight_id,
         kind: "provider_recover".into(),
         name: state.name,

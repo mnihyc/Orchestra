@@ -1,6 +1,5 @@
 /** The existing build check, offered at an unavailable Auto choice to a current system administrator. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
@@ -8,7 +7,6 @@ import { checkHarnessBuild } from '@/api/admin';
 import { adminModeQuery } from '@/api/adminMode';
 import { meQuery } from '@/api/auth';
 import { client } from '@/api/client';
-import { checkErrorWords } from '@/features/resources/agents/buildChecks';
 import { programBuildsQuery } from '@/api/harnesses';
 import type { ApprovalCheckTarget, ResolvedSetting, RunningHarnessBuild, ThreadParameters } from '@/generated/api-types';
 import { Button } from '@/ui/Button';
@@ -19,15 +17,6 @@ const readerOf = () => {
   const state = client.session.getState();
   return JSON.stringify([state.status, state.userId, state.readerVersion]);
 };
-
-/** Where no build host is online to run the check, a current system administrator is led to the hosts. */
-export function AutoCheckHostLead() {
-  const { t } = useTranslation();
-  const me = useQuery({ ...meQuery, enabled: false }).data;
-  const mode = useQuery({ ...adminModeQuery, enabled: false }).data;
-  if (me?.is_system_admin !== true || mode?.as_admin !== true) return <span className="text-xs text-text-muted">{t('composer.approvalUnavailable.askAdmin')}</span>;
-  return <Link to="/admin/$section" params={{ section: 'hosts' }} className="w-fit text-xs font-medium text-accent-text hover:underline" data-auto-check-hosts>{t('admin.sections.hosts.title')}</Link>;
-}
 
 export function AutoApprovalCheckAction({ target, source, refresh, onChecked, installed = false }: { target: ApprovalCheckTarget; source: readonly unknown[]; refresh: readonly (readonly unknown[])[]; onChecked?: (() => void) | undefined; installed?: boolean }) {
   const { t } = useTranslation();
@@ -77,7 +66,7 @@ export function AutoApprovalCheckAction({ target, source, refresh, onChecked, in
   return <span className="inline-flex min-w-0 flex-wrap items-center gap-1" data-auto-check>
     <Button size="sm" variant="ghost" pending={check.isPending && check.variables.scope === scope || follows && checking} onClick={() => check.mutate({ owner: reader, scope })}>{t('admin.harnesses.check')}</Button>
     {check.variables?.scope === scope && check.error !== null && <ErrorAlert error={check.error} />}
-    {following === null && check.data?.scope === scope && check.data.result !== null && build?.check?.error && <span className="text-xs text-text-muted">{checkErrorWords(build.check.error, t)}</span>}
+    {following === null && check.data?.scope === scope && check.data.result !== null && build?.check?.error && <span className="text-xs text-text-muted">{build.check.error}</span>}
     {follows && <ReadFeedback reads={[builds]} pending={builds.isPending} />}
   </span>;
 }

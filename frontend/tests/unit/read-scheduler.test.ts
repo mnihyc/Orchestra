@@ -1,6 +1,6 @@
 /** Admission/aggregate ownership controls, independent of HTTP timing and screen counts. */
 import { expect, it, vi } from 'vitest';
-import { scheduledReads, ReadScheduler } from '@/api/readScheduler';
+import { ReadScheduler } from '@/api/readScheduler';
 import { LiveQueryClient } from '@/api/query';
 import { publishInRead, supersededRead } from '@/api/reads';
 import { QueryObserver } from '@tanstack/react-query';
@@ -55,18 +55,6 @@ it('binds a reused query function to the native answer of each overlapping read'
     expect(await firstRead).toBe('Newer first answer');
     expect(await secondRead).toBe('Second answer');
   } finally { one.resolve(''); two.resolve(''); cache.clear(); }
-});
-
-it('reuses prepared options for a returning query and honors a page that subsequently supplies it', () => {
-  const cache = new LiveQueryClient();
-  const key = ['thread-opening', 'retained-fixture'];
-  const owner = ['page-read', 'retained-fixture'];
-  const options = cache.defaultQueryOptions({ queryKey: key, queryFn: () => Promise.resolve(1), staleTime: 0 });
-  try {
-    expect(cache.defaultQueryOptions(options)).toBe(options);
-    scheduledReads.supply(owner, [key]);
-    expect(cache.defaultQueryOptions(options)).toMatchObject({ staleTime: Infinity, refetchOnMount: false, retryOnMount: false });
-  } finally { scheduledReads.release(owner); cache.clear(); }
 });
 
 it('shares overlapping suppliers and releases a failed supplier for an explicit retry', async () => {

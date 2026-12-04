@@ -3,7 +3,7 @@ use super::*;
 use orch_access_contract::{decisions::ObjectRef, permissions::ObjectKind};
 use orch_authz::ownership::{NewAccess, start_resource};
 
-pub(super) async fn model_pool(world: &World) -> Id {
+async fn model_pool(world: &World) -> Id {
     let mut conn = world.pool.acquire().await.unwrap();
     let pool = orch_db::queries::resources::access_fixtures::insert_resource(
         &mut conn,
@@ -280,8 +280,6 @@ async fn disabling_a_pool_stops_its_admitted_turn_without_stopping_a_direct_user
     let direct_turn = world.turn_start(direct, 0).await;
     assert_eq!(direct_turn.model, picked.model);
     world.say(direct, turn_began(direct_turn.turn_id)).await;
-    world.wait_turn(picked.turn_id, "running").await;
-    world.wait_turn(direct_turn.turn_id, "running").await;
     let mut tx = world.pool.begin().await.unwrap();
     orch_db::queries::transaction_guard::lock_authority(&mut tx)
         .await
@@ -322,13 +320,7 @@ async fn disabling_a_pool_stops_its_admitted_turn_without_stopping_a_direct_user
     eventually("only the pooled turn receives the accepted resource interrupt", || async {
         world.count("SELECT count(*) FROM turns WHERE id=$1 AND interrupt_cause='resource_disabled'", picked.turn_id).await == 1
     }).await;
-    let direct_state: (String, Option<String>) =
-        sqlx::query_as("SELECT state,interrupt_cause FROM turns WHERE id=$1")
-            .bind(direct_turn.turn_id)
-            .fetch_one(world.pool.pool())
-            .await
-            .unwrap();
-    assert_eq!(direct_state, ("running".to_owned(), None));
+    assert_eq!(world.count("SELECT count(*) FROM turns WHERE id=$1 AND state='running' AND interrupt_cause IS NULL", direct_turn.turn_id).await, 1);
     assert_eq!(
         world
             .count(

@@ -9,7 +9,7 @@ import { setThreadSetting, threadKeys } from '@/api/threads';
 import { reportedMode, type ModeKind } from '@/features/composer/nativeModes';
 import { useRunsWith } from '@/features/composer/runsWith';
 import { approvalUnavailableWords } from '@/features/composer/approvalAvailability';
-import { AutoApprovalCheckAction, AutoCheckHostLead } from '@/features/composer/AutoApprovalCheck';
+import { AutoApprovalCheckAction } from '@/features/composer/AutoApprovalCheck';
 import { DisabledBuildFeatures } from '@/features/resources/agents/ProgramBuild';
 import { programNameIn } from '@/features/resources/programNames';
 import { nativeChangeValue } from '@/features/timeline/items/Marker';
@@ -132,10 +132,9 @@ function NativeModePicker({ thread, readOnly = false, kind, sandbox }: { thread:
             {!choice.available && choice.reason === 'auto_not_proven' && !choice.check && <span className="text-xs text-text-muted">{t('composer.approvalUnavailable.selectBuild')}</span>}
             {!choice.available && choice.requirement !== 'auto_check' && <FactDisclosureBody groups={[{ key: `approval-${choice.mode}`, facts: [{ key: 'required', label: t('composer.requirements.required'), value: requirementWords(choice.requirement) }] }]} />}
             {!choice.available && choice.check !== null && choice.check !== undefined && <AutoApprovalCheckAction target={choice.check} source={threadKeys.parameters(thread.id)} refresh={[settingsKey(thread.id), threadKeys.parameters(thread.id)]} onChecked={() => refreshThread(thread.id)} />}
-            {!choice.available && choice.reason === 'auto_check_needs_host' && <AutoCheckHostLead />}
           </li>)}
         </ul>
-        <p className="text-xs text-text-muted">{t('composer.mode.requestPolicies')}</p>
+        <p className="text-xs text-text-muted">{t('composer.mode.applies')}</p>
         {kind === 'approval' && runs.parameters?.approval_reviewer !== null && runs.parameters?.approval_reviewer !== undefined && <p className="text-xs text-text-muted">{t('inspector.parameters.reviewer', { model: runs.parameters.approval_reviewer.model })}</p>}
         {runs.refusal !== null && <p role="status" className="text-sm text-warning">{runs.refusal.name === null ? t('composer.mode.stale', { mode: words }) : t('composer.mode.changedBy', { name: runs.refusal.name, mode: words })}</p>}
         {choose.error !== null && runs.refusal === null && <ErrorAlert error={choose.error} />}

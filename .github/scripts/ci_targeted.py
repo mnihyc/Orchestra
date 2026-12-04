@@ -9,9 +9,8 @@ Each non-empty line that is not a comment is one check:
   release-checks                release helper tests, workflow lint and updater script fixtures
   release-first-start           install the release of this checkout with the packaged first-start scenario
 
-Rust and web checks run on independent runners. The platform group runs the named environment and connector
-checks on Windows and macOS. For first start, --prepare-first-start builds the native inputs and --group install
-packages and installs the same checkout with those inputs. With no group, run all checks locally.
+The workflow runs Rust and web independently. For first start, --prepare-first-start builds the native inputs;
+--group install packages the same checkout with those inputs and installs it. With no group, run all checks locally.
 """
 
 import argparse
@@ -54,33 +53,7 @@ def prepare_native_fixtures(path):
     return passed, environment
 
 
-# This case drives the candidate binary and a local adapter on loopback on every OS.
-NATIVE_CONNECTOR_CHECKS = {
-    "test -p orch-connector --test program -- platform_observations::a_connected_machine_completes_a_turn_with_its_own_registered_agent_program",
-    "test -p orch-connector --test program -- platform_observations::a_machine_reviews_its_native_build_before_it_serves_a_shared_directory",
-}
-
-
-def native_checks(checks):
-    """Only an explicitly selected environment package belongs on a native desktop runner."""
-    selected = []
-    for check in checks:
-        word, _, rest = check.partition(" ")
-        if word != "test":
-            continue
-        arguments = shlex.split(rest)
-        packages = []
-        for index, argument in enumerate(arguments):
-            if argument in {"-p", "--package"} and index + 1 < len(arguments):
-                packages.append(arguments[index + 1])
-            elif argument.startswith("--package="):
-                packages.append(argument.partition("=")[2])
-        if (packages == ["orch-envhost"] and "--workspace" not in arguments) or check in NATIVE_CONNECTOR_CHECKS:
-            selected.append(check)
-    return selected
-
-
-def main(path, group="all", plan_native=False, *, prepare_first_start=False):
+def main(path, group="all", *, prepare_first_start=False):
     with open(path, encoding="utf-8") as targets:
         lines = [line.strip() for line in targets]
     checks = [line for line in lines if line and not line.startswith("#")]
@@ -93,12 +66,7 @@ def main(path, group="all", plan_native=False, *, prepare_first_start=False):
         for check in unknown:
             print(f"unknown check: {check}", file=sys.stderr)
         return 2
-    if plan_native:
-        print("native=" + ("true" if native_checks(checks) else "false"))
-        return 0
-    if group == "platform":
-        checks = native_checks(checks)
-    elif group == "install":
+    if group == "install":
         checks = [check for check in checks if check == "release-first-start"]
     elif group != "all":
         checks = [check for check in checks
@@ -108,7 +76,7 @@ def main(path, group="all", plan_native=False, *, prepare_first_start=False):
         return 0
     results = []
     fixture_environment = {}
-    if group != "platform" and any(check.startswith("test ") for check in checks):
+    if any(check.startswith("test ") for check in checks):
         passed, fixture_environment = prepare_native_fixtures(path)
         results.append(("prepare native Docker fixtures", passed))
     first_start_inputs = Path(ROOT) / ".tmp" / "first-start-inputs"
@@ -117,17 +85,14 @@ def main(path, group="all", plan_native=False, *, prepare_first_start=False):
     for check in checks:
         word, _, rest = check.partition(" ")
         if word == "test":
-            if not connector and group != "platform":
+            if not connector:
                 connector = True
                 results.append((
                     "build the connector the tests start",
                     run("build the connector", ["cargo", "build", "--locked", "-p", "orch-connector"]),
                 ))
-            environment = fixture_environment
-            if check in NATIVE_CONNECTOR_CHECKS:
-                environment = {**environment, "ORCH_PLATFORM_PYTHON": sys.executable}
             results.append((check, run(check, ["cargo", "test", "--locked", "--no-fail-fast", *shlex.split(rest)],
-                                       env=environment)))
+                                       env=fixture_environment)))
         elif check == "release-checks":
             for label, command in [
                 ("release helpers", [sys.executable, "-I", "-B", "-m", "unittest", "discover",
@@ -192,9 +157,7 @@ def main(path, group="all", plan_native=False, *, prepare_first_start=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path")
-    parser.add_argument("--group", choices=("all", "rust", "web", "platform", "install"), default="all")
-    parser.add_argument("--plan-native", action="store_true")
+    parser.add_argument("--group", choices=("all", "rust", "web", "install"), default="all")
     parser.add_argument("--prepare-first-start", action="store_true", help="build native inputs for the installation runner")
     arguments = parser.parse_args()
-    sys.exit(main(arguments.path, arguments.group, arguments.plan_native,
-                  prepare_first_start=arguments.prepare_first_start))
+    sys.exit(main(arguments.path, arguments.group, prepare_first_start=arguments.prepare_first_start))

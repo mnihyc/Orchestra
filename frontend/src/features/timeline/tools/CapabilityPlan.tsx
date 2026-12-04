@@ -5,7 +5,6 @@ import { ApiError } from '@/api/client';
 import { providerQuery } from '@/api/resources';
 import { ProviderUsageCard } from '@/features/resources/providers/ProviderUsageCard';
 import { privateProvider } from '@/features/resources/providers/plan';
-import { PathLink } from '@/shell/TrailLink';
 import { ErrorState } from '@/ui/ErrorState';
 
 export function CapabilityPlan({ providerId }: { providerId: string }) {
@@ -16,7 +15,7 @@ export function CapabilityPlan({ providerId }: { providerId: string }) {
   if (read.isError) return <ErrorState compact error={read.error} retrying={read.isRefetching} onRetry={() => void read.refetch()} />;
   if (read.data !== undefined && read.data.kind !== 'subscription') return <span className="text-xs text-text-muted">{t('providerPlan.notReported')}</span>;
   return <div className="flex max-h-64 min-w-0 flex-col gap-2 overflow-y-auto">
-    {read.data !== undefined && <PathLink className="w-fit text-sm text-accent-text hover:underline" href={`/resources/providers/${providerId}`}>{read.data.name}</PathLink>}
+    {read.data !== undefined && <a className="w-fit text-sm text-accent-text hover:underline" href={`/resources/providers/${providerId}`}>{read.data.name}</a>}
     <ProviderUsageCard provider={read.data} compact allWindows loading={read.isPending} />
   </div>;
 }

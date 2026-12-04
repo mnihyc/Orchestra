@@ -42,8 +42,7 @@ export function viewReadState(cache: QueryClient): { pending: boolean; failed: b
   const candidates = scope === undefined ? queries.getAll() : Array.from(scope.keys, (key) => queries.get(key));
   let pending = false, failed = false;
   for (const query of candidates) {
-    // What follows the content (a summary beside it) never holds the content back.
-    if (query === undefined || query.state.data !== undefined || query.meta?.afterContent === true) continue;
+    if (query === undefined || query.state.data !== undefined) continue;
     const shown = query.observers.some((observer) => {
       if (scope !== undefined && !scope.options.has(observer.options)) return false;
       const enabled = observer.options.enabled;
@@ -85,37 +84,34 @@ class KeptQueries {
       const prior = this.options.get(options);
       if (prior?.mode === this.mode && prior.answered && options.queryHash !== undefined) {
         const current = cache.get(options.queryHash)?.state;
-        if (current?.status === 'success' && current.data !== undefined && startingRead(options.queryKey) === undefined) return nativeDefaults(options);
+        if (current?.status === 'success' && current.data !== undefined && startingRead(options.queryKey).staleTime === undefined) return nativeDefaults(options);
       }
       // Resolve the caller's current native policy again on return. The opening that once
       // supplied this answer may have retired. The adapter keeps its other observer fields.
       const defaults = prior === undefined ? owner.defaultQueryOptions(options) : nativeDefaults({ ...options, ...prior.policy() });
-      const { queryHash } = defaults;
-      this.keys.add(queryHash);
+      this.keys.add(defaults.queryHash);
       // A failed part gets its own native read again on return, even when an aggregate supplied it.
-      const state = cache.get(queryHash)?.state;
+      const state = cache.get(defaults.queryHash)?.state;
       const bootstrap = bootstraps.first;
       const suppliedSoon = state?.data === undefined && bootstrap !== undefined && bootstrap.state.data === undefined && isBootstrapRead(defaults.queryKey);
       const paused = this.mode === 'hidden' || this.mode === 'paint' && state?.data !== undefined || suppliedSoon;
       const retry = defaults.retry;
       const guarded = typeof retry !== 'function' ? defaults : { ...defaults, retry: (...args: Parameters<typeof retry>) => {
-        const query = owner.getQueryCache().get(queryHash);
+        const query = owner.getQueryCache().get(defaults.queryHash);
         return (this.shown() || query !== undefined && hasReadConsumer(query)) && retry(...args);
       } };
       const result = paused ? { ...guarded, enabled: false as const, refetchInterval: false as const }
         : state?.status === 'error'
           ? { ...guarded, ...READ_NOW, retryOnMount: true, refetchOnMount: 'always' as const } : guarded;
       const policy = prior?.policy ?? (() => {
-        const { enabled, refetchInterval, retry, staleTime, retryOnMount, refetchOnMount } = owner.defaultQueryOptions({ ...options, queryHash });
+        const { enabled, refetchInterval, retry, staleTime, retryOnMount, refetchOnMount } = owner.defaultQueryOptions(options);
         return { enabled, refetchInterval, retry, staleTime, retryOnMount, refetchOnMount };
       });
       const answered = state?.status === 'success' && state.data !== undefined
-        && !(defaults.refetchOnMount === false && defaults.retryOnMount === false && defaults.staleTime === Infinity && startingRead(defaults.queryKey) !== undefined);
-      // Prepared inputs can also belong to another visible pane.
-      const owned = result === options && prior === undefined ? { ...result } : result;
-      this.options.set(owned, { mode: this.mode, answered, policy });
-      readVisibility(owned, this.shown);
-      return owned;
+        && !(defaults.refetchOnMount === false && defaults.retryOnMount === false && defaults.staleTime === Infinity && startingRead(defaults.queryKey).staleTime !== undefined);
+      this.options.set(result, { mode: this.mode, answered, policy });
+      readVisibility(result, this.shown);
+      return result;
     };
     client.defaultQueryOptions = remember;
     client.defaultMutationOptions = owner.defaultMutationOptions.bind(owner);

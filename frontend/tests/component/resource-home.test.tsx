@@ -1,6 +1,4 @@
 /** Native root metadata keeps a department move separate from taking an object to another org. */
-import type * as SearchApi from '@/api/search';
-import { namedPlace, placeNamePage } from './picker-name-fixture';
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -16,11 +14,6 @@ import { treeNode } from '../doubles/tree-node';
 import { show } from './support';
 
 const calls = vi.hoisted(() => ({ judge: vi.fn<typeof Destinations.judgeCopyDestinations>(), move: vi.fn<typeof Homes.moveResourceHome>(), tree: vi.fn<typeof Nodes.fetchTreePage>(), current: vi.fn<() => boolean>() }));
-vi.mock('@/api/search', async (original) => ({ ...await original<typeof SearchApi>(), pickerNamesQuery: (search: SearchApi.NameSearch) => {
-  const team = namedPlace('root','org','Team');
-  const places = [team,namedPlace('department','org','Department',team),namedPlace('other-root','org','Other org')];
-  return placeNamePage(search, places);
-} }));
 vi.mock('@/api/resourceHome', () => ({ moveResourceHome: calls.move }));
 vi.mock('@/api/resourceLibrary', async (original) => ({ ...await original<typeof Library>(), sameLibraryReader: () => calls.current() }));
 vi.mock('@/api/copyDestinations', async (original) => ({ ...await original<typeof Destinations>(),

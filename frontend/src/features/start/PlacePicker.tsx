@@ -6,12 +6,11 @@
  * list; the list scrolls inside its own frame, so twelve environments and two thousand take the same room on the screen.
  * The dialog that starts a thread and the dialog that changes where one runs both stand on it.
  */
-import { MachineCapacityLine } from '@/features/resources/machines/MachineCapacityLine';
 import { Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { EnvironmentStatus, MachineCapacity, PlaceRoom, UserRef } from '@/generated/api-types';
+import type { EnvironmentStatus, PlaceRoom, UserRef } from '@/generated/api-types';
 import { useFormatContext } from '@/lib/appearance';
 import { Combobox, type ComboboxGroup, type ComboboxOption } from '@/ui/Combobox';
 import { EnvironmentDot } from '@/ui/EnvironmentDot';
@@ -25,7 +24,6 @@ export const NEW_PLACE = '\u0000new-environment';
 export type PlaceGroup = 'ready' | 'ask' | 'unavailable';
 
 export interface PlaceRow {
-  capacity?: MachineCapacity | null | undefined;
   id: string;
   name: string;
   /** The host or machine it is on, drawn quietly after the name. */
@@ -93,7 +91,6 @@ export function PlacePicker({ label, hideLabel = true, value, rows, onPick, newR
       value: row.id,
       label: row.name,
       text: row.name,
-      ...(row.capacity ? {description:<MachineCapacityLine facts={row.capacity} />} : {}),
       icon: <EnvironmentDot status={row.status} />,
       accessory,
       disabled: unavailable,

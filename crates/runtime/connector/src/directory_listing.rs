@@ -25,7 +25,7 @@ type Key = (usize, String);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Version {
     device: u64,
-    inode: orch_envhost::platform::FileNumber,
+    inode: u64,
     modified: i64,
     changed: i64,
 }

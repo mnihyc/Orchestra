@@ -108,22 +108,6 @@ pub async fn node(conn: &mut Conn, id: Id) -> ApiResult<KeyResolvedTarget> {
     target_result(conn, result).await
 }
 
-/// Existing nodes, each as [`node`] resolves it, from one Graph read: the first of `ids` that is not there is refused
-/// as [`node`] refuses it.
-pub async fn nodes(conn: &mut Conn, ids: &[Id]) -> ApiResult<BTreeMap<Id, KeyResolvedTarget>> {
-    let mut found = BTreeMap::new();
-    if ids.is_empty() {
-        return Ok(found);
-    }
-    let loaded = Graph::load(conn, ids).await;
-    let graph = authz_result(conn, loaded).await?;
-    for id in ids {
-        let site = graph.site_of(*id).ok_or_else(ApiError::not_found)?;
-        found.insert(*id, from_site(&graph, &site)?);
-    }
-    Ok(found)
-}
-
 /// Resolve only the stored typed identity and current path, including a retained node.
 /// This grants no visibility or restoration authority; the same ordinary inspection
 /// producer still decides whether a selected retained operation may read it.

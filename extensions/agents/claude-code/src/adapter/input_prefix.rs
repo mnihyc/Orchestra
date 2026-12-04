@@ -361,7 +361,6 @@ impl ClaudeCodeAdapter {
             }
         }
         let segment = spec.settings.segment_id;
-        let opening_id = spec.opening_id;
         let mut sources = crate::sessions::documented_instruction_sources(&started.setup, &spec);
         if let Ok(reported) = handle
             .ask(|reply| Command::InstructionSources { reply })
@@ -381,12 +380,10 @@ impl ClaudeCodeAdapter {
         );
         let _ = started
             .sink
-            .for_opening(opening_id)
             .session(
                 thread,
                 segment,
                 SessionEvent::SessionOpened(SessionOpenedEvent {
-                    opening_id,
                     native_session_ref: session_id.clone(),
                     resumed,
                 }),

@@ -33,8 +33,6 @@ use orch_engine::inputs::InputError;
 use orch_engine::views::ReadError;
 
 use orch_types::Id;
-
-mod session_skills;
 /// Binds this module's requests.
 pub fn mount(registry: &mut Registry) {
     make::mount(registry);
@@ -56,7 +54,6 @@ pub fn mount(registry: &mut Registry) {
     model_inputs::mount(registry);
     native::mount(registry);
     instructions::mount(registry);
-    session_skills::mount(registry);
     context::mount(registry);
     continuations::mount(registry);
 }
@@ -76,16 +73,7 @@ fn model_refusal(model: &str, why: orch_engine::models::NotAllowed) -> ApiError 
 /// The thread `thread` as the caller sees it.
 pub async fn one(ctx: &Ctx, conn: &mut Conn, thread: Id) -> ApiResult<Thread> {
     let principal = authorization::principal(ctx, conn).await?;
-    one_for(ctx, conn, &principal, thread).await
-}
-
-async fn one_for(
-    ctx: &Ctx,
-    conn: &mut Conn,
-    principal: &orch_authz::Principal,
-    thread: Id,
-) -> ApiResult<Thread> {
-    match crate::routes::nodes::view::one(conn, principal, thread, ctx.now, Policy::default())
+    match crate::routes::nodes::view::one(conn, &principal, thread, ctx.now, Policy::default())
         .await?
     {
         Some(Node::Thread(thread)) => Ok(thread),

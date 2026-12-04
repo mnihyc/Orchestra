@@ -338,14 +338,6 @@ impl Engine {
         &self,
         provider: Id,
     ) -> Result<Result<(), String>, EngineError> {
-        if orch_db::queries::runtime_incarnations::provider_withdrawn(
-            &mut *self.inner.db.acquire().await?,
-            provider,
-        )
-        .await?
-        {
-            return Ok(Err("its original runtime is being stopped".into()));
-        }
         Ok(
             match self.ensure_provider_started(Id::nil(), provider).await? {
                 crate::providers::Keeping::Up => Ok(()),

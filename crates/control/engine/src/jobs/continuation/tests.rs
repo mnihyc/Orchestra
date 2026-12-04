@@ -193,8 +193,7 @@ impl Fixture {
                 thread,
                 common::queued("Original retained words"),
             )
-            .await
-            .map_err(|error| format!("submitting the source input: {error}"))?;
+            .await?;
         let turn = world.run_turn(thread, 0, "Retained original answer").await;
         common::eventually("the source turn's native accounting finishes", || async {
             match world.pool.acquire().await {
@@ -216,8 +215,7 @@ impl Fixture {
                 row.active_continuation_id,
                 row.current_segment_id.ok_or("source segment missing")?,
             )
-            .await
-            .map_err(|error| format!("reading the source lane: {error}"))?
+            .await?
             .0;
             let input = threads::turn(&mut conn, turn.turn_id)
                 .await?
@@ -278,8 +276,7 @@ impl Fixture {
                     thread,
                     common::queued("Valid current generation"),
                 )
-                .await
-                .map_err(|error| format!("submitting the selected input: {error}"))?;
+                .await?;
             world.run_turn(thread, 1, "Valid current answer").await;
             common::eventually(
                 "the selected generation finishes its native accounting",
@@ -320,8 +317,7 @@ impl Fixture {
                 row.active_continuation_id,
                 row.current_segment_id.ok_or("current segment missing")?,
             )
-            .await
-            .map_err(|error| format!("reading the selected lane: {error}"))?
+            .await?
             .0
         };
         let mut descriptor = common::descriptor();
@@ -331,7 +327,14 @@ impl Fixture {
             .bind(&descriptor)
             .execute(world.pool.pool())
             .await?;
-        let engine = world.recovery_worker();
+        let engine = Engine::new(EngineParts {
+            db: world.pool.clone(),
+            clock: world.clock.clone(),
+            config: common::config(),
+            commands: world.commands.as_engine(),
+            access: world.access.clone(),
+            live: world.live.clone(),
+        });
         let current = Arc::new(Mutex::new(Some(original.source.clone())));
         let known = Arc::new(Mutex::new(HashSet::from([
             source.source.native_session_ref.clone(),
@@ -482,18 +485,16 @@ impl Fixture {
                 thread,
                 common::queued("Unrelated retained queued input"),
             )
-            .await
-            .map_err(|error| format!("submitting the retained queue input: {error}"))?;
+            .await?;
         let latest = {
             let mut conn = world.pool.acquire().await?;
-            threads::latest_active_turn(&mut conn, thread)
+            threads::latest_turn(&mut conn, thread)
                 .await?
                 .ok_or("latest turn absent")?
         };
         let stopped = engine
             .stop_thread(&Caller::session(world.ada), thread, Some(latest.id))
-            .await
-            .map_err(|error| format!("stopping the retained queue: {error}"))?;
+            .await?;
         assert!(
             stopped.turn.is_none(),
             "the queued input has no native turn"
@@ -1422,11 +1423,6 @@ async fn an_actual_recovered_started_journal_refusal_never_authorizes_another_pr
         .await,
     )?;
     let command = orch_link_contract::commands::Cmd {
-        authority_until: None,
-        native_members: None,
-        native_revision: None,
-
-        native_target: None,
         id: outgoing.id,
         kind: outgoing.kind.as_str().into(),
         key: Some(fixture.thread.to_string()),

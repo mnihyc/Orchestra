@@ -261,12 +261,9 @@ export class UploadTask {
           this.ranges = merged([...this.ranges, range]); report(); received = true; failures = 0;
         } catch (error) {
           this.current(signal);
-          const rolledBack = error instanceof ApiError && error.is('conflict.concurrent_change');
-          if ((!rolledBack && !(error instanceof NetworkError)) || failures >= READ_RETRY_PAUSES_MS.length) throw error;
-          if (error instanceof NetworkError && error.failure === 'silent') this.window.stoodStill();
+          if (!(error instanceof NetworkError) || failures >= READ_RETRY_PAUSES_MS.length) throw error;
+          if (error.failure === 'silent') this.window.stoodStill();
           await pause(READ_RETRY_PAUSES_MS[failures] ?? 0, signal); failures += 1;
-          // The server rolled this piece back. Only a lost response needs a read of its durable ranges.
-          if (rolledBack) continue;
           try {
             const status = await this.requests.status(id, signal);
             this.accept([...this.ranges, ...status.ranges]); report();

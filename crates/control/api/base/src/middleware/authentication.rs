@@ -315,8 +315,6 @@ async fn resolve(
             error
         });
     }
-    // The handler can reuse this established connection immediately after authentication.
-    conn.return_to_pool().await;
     Ok(Caller::User(Arc::new(Authed {
         user,
         via,

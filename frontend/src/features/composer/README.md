@@ -96,7 +96,6 @@ sees the choices read-only.
 - `ThreadAgent.tsx`: The agent of a thread as a control of its own.
 - `modelRows.tsx`: The rows of the lists of a model and of its effort.
 - `Withheld.tsx`: A speed, an access program or a context size that the thread cannot use, shown off with why and what lifts it.
-- `GoneLine.tsx`: What the thread runs with that is gone (a deleted provider, model, agent profile or machine, a removed environment), in one line above the controls with Choose another; a blocked banner for the same cause yields to it.
 - `SpeedAndAccess.tsx`: Speed and access: the faster speeds and the access programs that a manager of the provider enabled for this model, and nothing that was only offered.
 - `QueueTray.tsx`: One queue for every waiting input: author edits, delivery, Send now, removal and pointer or keyboard ordering.
 - `queue.ts`: Waiting-input text edits, stable reorder targets and the delivery of an explicit Send now.

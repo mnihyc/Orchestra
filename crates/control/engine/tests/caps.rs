@@ -949,7 +949,6 @@ async fn a_report_applied_again_after_a_rolled_back_try_still_stops_the_turn_its
     clock.advance(Duration::from_std(check_every).unwrap());
     let event = reported(start.turn_id, 1_500);
     let delivered = orch_link::streams::DeliveredEvent {
-        native_opening_id: None,
         seq: 1_000,
         at: orch_types::Time::new(world.clock.now()),
         kind: event.kind().as_str().to_owned(),

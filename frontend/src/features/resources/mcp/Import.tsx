@@ -1,9 +1,9 @@
 import { useEnvironmentFeed } from '@/realtime/environmentFeed';
 /** Discoveries are reviewed and imported through their actual environment; private definitions stay on the machine. */
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { environmentMcpPageQuery, environmentsQuery, importEnvironmentMcp } from '@/api/environments';
+import { environmentMcpQuery, environmentsQuery, importEnvironmentMcp } from '@/api/environments';
 import { mcpKey } from '@/api/resource-tools';
 import { libraryReader, sameLibraryReader } from '@/api/resourceLibrary';
 import type { EnvironmentMcp, EnvironmentRef, McpFound } from '@/generated/api-types';
@@ -16,9 +16,7 @@ import { Dialog } from '@/ui/Dialog';
 import { EmptyState } from '@/ui/EmptyState';
 import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
 import { Input } from '@/ui/Input';
-import { ResourcePicker } from '@/ui/ResourcePicker';
-import { Pagination } from '@/ui/Pagination';
-import { useCollectionSearch } from '@/lib/collectionSearch';
+import { Select } from '@/ui/Select';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { Switch } from '@/ui/Switch';
 import { Table, type Column } from '@/ui/Table';
@@ -106,24 +104,32 @@ export function ImportMcp({ environment, found, right, onClose, onImported, mach
   </Dialog>;
 }
 
-export function FoundMcp({ environment, machineId, threadId }: { environment: Pick<EnvironmentRef, 'id'> & Partial<Pick<EnvironmentRef, 'name'>>; machineId?: string | undefined; threadId?: string | undefined }) {
-  const { t } = useTranslation();
+export function FoundMcp({ environment, machineId, threadId }: { environment: Pick<EnvironmentRef, 'id' | 'name'>; machineId?: string; threadId?: string }) {
   useEnvironmentFeed(environment.id);
-  const search = useCollectionSearch('mcp-found:' + environment.id);
-  const current = useInfiniteQuery(environmentMcpPageQuery(environment.id, 'found', search.q, threadId));
+  const current = useQuery(environmentMcpQuery(environment.id, threadId));
+  if (current.isError) return <ErrorState compact error={current.error} retrying={current.isRefetching} onRetry={() => void current.refetch()} />;
+  if (current.data === undefined) return <SkeletonRows rows={3} />;
+  return <FoundMcpRows key={JSON.stringify([environment.id, threadId])} environment={environment} machineId={machineId} value={current.data} />;
+}
+
+/** Native configuration has the same rows in a machine's Tools and a thread's Environment panel. */
+export function FoundMcpRows({ environment, machineId, value }: { environment: Pick<EnvironmentRef, 'id'> & Partial<Pick<EnvironmentRef, 'name'>>; machineId?: string; value: EnvironmentMcp }) {
+  const { t } = useTranslation();
   const [chosen, setChosen] = useState<McpFound | null>(null);
+  const [search, setSearch] = useState('');
   const state = useImportState(environment.id, machineId ?? null);
-  const found = current.data?.pages.flatMap(programRows) ?? [];
-  const managedNames = new Set(current.data?.pages.flatMap((page) => page.servers.map((row) => row.server.name)));
-  const right = current.data?.pages.at(-1)?.import ?? { allowed: false, reason: null };
+  const { import: right } = value;
+  const found = programRows(value);
+  const query = search.trim().toLocaleLowerCase();
   const scopeLabel = (row: ProgramMcpRow) => row.scope === null ? t('mcpImport.notReported') : t(`mcpImport.scopes.${row.scope}`);
+  const rows = found.filter((row) => [row.name, row.profile?.name ?? discoveryProgram(row.source), scopeLabel(row), row.directory ?? ''].some((part) => part.toLocaleLowerCase().includes(query)));
   const reason = !right.allowed ? t(right.reason === 'not_owner' ? 'mcpImport.notOwner' : right.reason === 'policy' ? 'mcpImport.policyOff' : 'mcpImport.unavailable') : environment.name === undefined ? t('mcpImport.unavailable') : undefined;
   const imported = (row: ProgramMcpRow) => row.imported ?? (row.found === null ? null : state.accepted[discoveryKey(row.found)]) ?? null;
   const columns: Column<ProgramMcpRow>[] = [
     { id: 'name', header: t('resources.listName'), cell: (row, shown) => {
       const id = row.imported;
       const scopeShown = shown.has('scope');
-      const using = row.using === 'native' ? t('mcpImport.usingNative') : row.using === 'orch' ? t('mcpImport.usingOrch') : row.imported !== null || managedNames.has(row.name) ? t('mcpImport.definitionNotReported') : null;
+      const using = row.using === 'native' ? t('mcpImport.usingNative') : row.using === 'orch' ? t('mcpImport.usingOrch') : row.imported !== null || value.servers.some((server) => server.server.name === row.name) ? t('mcpImport.definitionNotReported') : null;
       return <div className="flex min-w-0 flex-col gap-1">
         {id === null ? <span className="wrap-anywhere font-medium">{row.name}</span> : <ResourceChip subject={{ kind: 'mcp_server', server: { id, name: row.name } }} hint={false} />}
         {!scopeShown && <span className="text-sm text-text-muted">{scopeLabel(row)}</span>}
@@ -140,9 +146,8 @@ export function FoundMcp({ environment, machineId, threadId }: { environment: Pi
   ];
   return <section className="flex min-w-0 flex-col gap-3" aria-label={t('mcpImport.found')}>
     <h3 className="font-medium">{t('mcpImport.found')}</h3>
-    <Input type="search" label={t('mcpImport.search')} value={search.text} onChange={(event) => search.onText(event.target.value)} />
-    {current.isPending ? <SkeletonRows read={current} rows={3} /> : current.isError && !current.isFetchNextPageError ? <ErrorState compact error={current.error} onRetry={() => void current.refetch()} /> : found.length === 0 ? <EmptyState compact title={t(search.q !== '' ? 'mcpImport.noMatches' : right.reason === 'policy' ? 'mcpImport.policyOff' : 'mcpImport.empty')} /> : <Table label={t('mcpImport.found')} columns={columns} rows={found} rowKey={(row) => row.key} virtual key={search.q} />}
-    <Pagination hasMore={current.hasNextPage} loading={current.isFetchingNextPage} error={current.isFetchNextPageError ? current.error : null} onMore={() => void current.fetchNextPage()} />
+    {(found.length > 10 || search !== '') && <Input label={t('mcpImport.search')} value={search} onChange={(event) => setSearch(event.target.value)} />}
+    {found.length === 0 ? <EmptyState compact title={t(right.reason === 'policy' ? 'mcpImport.policyOff' : 'mcpImport.empty')} /> : rows.length === 0 ? <EmptyState compact title={t('mcpImport.noMatches')} /> : <Table label={t('mcpImport.found')} columns={columns} rows={rows} rowKey={(row) => row.key} className="max-h-80 overflow-y-auto" />}
     {chosen !== null && environment.name !== undefined && <ImportMcp environment={{ id: environment.id, name: environment.name }} machineId={machineId} found={chosen} right={right} onClose={() => setChosen(null)}
       onImported={(id) => state.acknowledge(chosen, id)} />}
   </section>;
@@ -158,7 +163,7 @@ export function ImportFromMachine({ onClose }: { onClose: () => void }) {
     <div className="flex min-w-0 flex-col gap-4">
       {environments.isPending ? <SkeletonRows rows={3} /> : environments.isError ? <ErrorState compact error={environments.error} onRetry={() => void environments.refetch()} />
         : rows.length === 0 ? <EmptyState compact title={t('mcpImport.noEnvironment')} /> : <>
-          <ResourcePicker pickerKey="mcp-import.environment" label={t('mcpImport.environment')} value={environment?.id ?? NO_ENVIRONMENT} onValueChange={setSelected}
+          <Select label={t('mcpImport.environment')} value={environment?.id ?? NO_ENVIRONMENT} onValueChange={setSelected}
             options={[{ value: NO_ENVIRONMENT, label: t('mcpImport.chooseEnvironment'), disabled: true }, ...rows.map((row) => ({ value: row.id, label: `${row.machine?.name ?? ''} / ${row.name}` }))]} />
           {environment !== undefined && <FoundMcp key={environment.id} environment={environment} machineId={environment.machine?.id} />}
         </>}

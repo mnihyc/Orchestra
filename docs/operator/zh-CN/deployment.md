@@ -58,7 +58,7 @@ cd ~/orch/deploy
    ```
 
    密码至少 24 个字符，只含字母、数字、`-` 和 `_`。`update.sh` 会拒绝过短的密码、含其他字符的密码（它会写进 URL）和占位符。让 `.env` 只有所有者可读。
-2. 在 `config/orch.toml` 的 `[system]` 中，把 `public_url` 设为人们打开的 HTTPS 地址（仅试用时设为 `"http://127.0.0.1:5180"`）。本机试用时，如果推送服务要求提供发送方联系方式，可在同一节中将 `web_push_contact` 设为你的公开 HTTPS 联系页面或 `mailto:` 地址。
+2. 在 `config/orch.toml` 的 `[system]` 中，把 `public_url` 设为人们打开的 HTTPS 地址（仅试用时设为 `"http://127.0.0.1:5180"`）。
 3. 在同一个文件中，把 `[[gateway.endpoints]]` 里的示例地址换成机器能在网关端口上访问、且在服务内部也能解析的地址。示例地址还在时，**添加机器**不会给出命令，环境也无法连接；随附的节点不受影响，可以上线。地址见 [HTTPS 前端](../edge.md)，`.env` 的其他设置见[配置](../configuration.md#set-the-stacks-env)。
 
 ## 4. 启动

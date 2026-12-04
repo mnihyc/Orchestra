@@ -31,7 +31,7 @@ import { HoverActions } from '@/features/timeline/HoverActions';
 import { ItemStorageFacts } from '@/features/timeline/ItemStorageFacts';
 import { useTimelineContext } from '@/features/timeline/context';
 import { ViewRouteContext } from '@/features/workbench/viewOpening';
-import { copyableParts } from '@/lib/content';
+import { isForwarded } from '@/lib/content';
 import { threadViewOf, threadWriter, useThreadPart } from '@/realtime/stores/thread';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { defaultThreadRead, type ThreadReadTarget } from '@/realtime/threadScope';
@@ -46,7 +46,7 @@ import { toast } from '@/ui/Toast';
 export function itemText(item: Item): string {
   switch (item.kind) {
     case 'user_message':
-      return copyableParts(item.payload.parts);
+      return item.payload.parts.map((part) => (isForwarded(part) ? part.text : part.type === 'text' ? part.text : part.name)).join('\n');
     case 'agent_message':
       return item.payload.text;
     case 'reasoning':

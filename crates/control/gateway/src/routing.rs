@@ -96,12 +96,6 @@ pub(crate) fn to_machine(gateway: &Gateway, down: Down) {
         return;
     };
     let Down { machine_id, frame } = down;
-    if let DownFrame::ToolSessionControl(control) = &frame {
-        gateway
-            .inner
-            .sessions
-            .tool_sync(machine_id, control.available && !control.refreshing);
-    }
     let command = match &frame {
         DownFrame::Cmd(cmd) => Some(cmd.id),
         _ => None,

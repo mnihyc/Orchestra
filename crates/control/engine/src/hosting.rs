@@ -468,10 +468,6 @@ pub(crate) async fn build_limits_on(
             .next(),
         None => None,
     };
-    let connected_without_node = frozen.is_none()
-        && platform.as_ref().is_some_and(|machine| {
-            machine.placement == "connected" && !machine.roles.iter().any(|role| role == "node")
-        });
     let checker = frozen
         .as_ref()
         .map(|(_, host_machine, _)| *host_machine)
@@ -557,35 +553,10 @@ pub(crate) async fn build_limits_on(
         }
     }
     apply_auto_proof(&mut descriptor, &exact, &auto_cases);
-    // A machine a person connected has no runner of its own: the same bytes are checked on a build host of the
-    // system. Only when no such host is online can the check run nowhere, and Auto says that instead.
-    let no_check_host = match platform.as_ref() {
-        Some(machine)
-            if connected_without_node
-                && selected.is_some()
-                && !exact.is_empty()
-                && descriptor
-                    .pointer("/approval_auto/state")
-                    .and_then(orch_types::Json::as_str)
-                    == Some("not_proven") =>
-        {
-            !orch_db::queries::resources::hosting::check_host_online(
-                conn,
-                &machine.platform_os,
-                &machine.platform_arch,
-            )
-            .await?
-        }
-        _ => false,
-    };
     if let (Some(proof), Some(machine), Some(sha256)) =
         (descriptor.get_mut("approval_auto"), checker, selected)
         && !exact.is_empty()
     {
-        if no_check_host {
-            proof["state"] =
-                serde_json::json!(orch_agent_contract::descriptor::AutoApprovalState::NeedsHost);
-        }
         proof["machine_id"] = serde_json::json!(machine);
         proof["sha256"] = serde_json::json!(sha256);
     }

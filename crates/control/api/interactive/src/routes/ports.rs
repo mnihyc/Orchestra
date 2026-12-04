@@ -215,8 +215,8 @@ orch_api_base::__api_bind_3dde7fe764!();
 
 pub(crate) fn entries(
     ctx: &Ctx,
-    public_url: &str,
-    (env, port): (Id, u16),
+    env: Id,
+    port: u16,
     methods: &[PortEntryMethod],
     transports: &[PortTransport],
     needs: PortEntryNeeds,
@@ -234,9 +234,9 @@ pub(crate) fn entries(
                 identity_methods:vec![PortIdentityMethod::HttpHeaders,PortIdentityMethod::PeerLookup],
             }),
             PortEntryMethod::Helper=>Some(PortEntry {
-                method:*method,transports:transports.to_vec(),address:Some(public_url.to_owned()),
+                method:*method,transports:transports.to_vec(),address:Some(ctx.app.config.system.public_url.clone()),
                 command:Some(if needs==PortEntryNeeds::Link {format!("orch-connector port forward --link-stdin --transport {transport}")}
-                    else {format!("orch-connector port forward --environment {env} --port {port} --transport {transport} --token-stdin --url {}", crate::public_addresses::shell_word(public_url.trim_end_matches('/')))}),
+                    else {format!("orch-connector port forward --environment {env} --port {port} --transport {transport} --token-stdin --url {}", ctx.app.config.system.public_url.trim_end_matches('/'))}),
                 needs,identity_methods:if program.proxy_protocol && transports.contains(&PortTransport::Tcp) {vec![PortIdentityMethod::ProxyV2Tcp,PortIdentityMethod::PeerLookup]} else {vec![PortIdentityMethod::PeerLookup]},
             }),
             PortEntryMethod::Browser|PortEntryMethod::Host=>None,
@@ -426,11 +426,8 @@ async fn opening_view_prepared(
         entry_methods: methods.clone(),
         entries: entries(
             ctx,
-            &crate::public_addresses::read(&ctx.app, conn)
-                .await?
-                .addresses
-                .public_url,
-            (env.id, port),
+            env.id,
+            port,
             &methods,
             &transports,
             if kind == PortOpeningKind::Link {
@@ -699,11 +696,8 @@ async fn target_captured(
         reason,
         own_entries: entries(
             ctx,
-            &crate::public_addresses::read(&ctx.app, conn)
-                .await?
-                .addresses
-                .public_url,
-            (env.id, port),
+            env.id,
+            port,
             &[PortEntryMethod::Browser, PortEntryMethod::Helper],
             &[PortTransport::Tcp, PortTransport::Udp],
             PortEntryNeeds::SignIn,
@@ -786,7 +780,7 @@ pub(crate) async fn list_view(
     let mut targets = Vec::new();
     for port in ports.into_iter().take(limit(query.limit)) {
         let mut row = target(ctx, conn, principal, env, port).await?;
-        declare_personal_target(&mut row, declared.contains(&port));
+        declare_personal_target(ctx, &mut row, declared.contains(&port));
         targets.push(row);
     }
     let cursor = if truncated {
@@ -966,19 +960,22 @@ async fn policy_holders(
 }
 
 /// Personal declarations have TCP entries even before a socket has been observed.
-fn declare_personal_target(row: &mut PortTarget, declared: bool) {
+fn declare_personal_target(ctx: &Ctx, row: &mut PortTarget, declared: bool) {
     row.named_loopback = declared;
     if declared && row.listeners.is_empty() {
         if row.state == PortTargetState::NotListening {
             row.state = PortTargetState::Unavailable;
             row.reason = None;
         }
-        // The entries already carry the configured public URL and their TCP commands.
-        for entry in &mut row.own_entries {
-            entry
-                .transports
-                .retain(|transport| *transport == PortTransport::Tcp);
-        }
+        row.own_entries = entries(
+            ctx,
+            row.environment_id,
+            row.port,
+            &[PortEntryMethod::Browser, PortEntryMethod::Helper],
+            &[PortTransport::Tcp],
+            PortEntryNeeds::SignIn,
+            &row.program,
+        );
     }
 }
 
@@ -1001,7 +998,7 @@ async fn get(ctx: Ctx, query: EnvironmentPortGetQuery, (): ()) -> ApiResult<Port
     let declared = core::named_listeners(&mut conn, &principal, &env)
         .await
         .map_err(ApiError::internal)?;
-    declare_personal_target(&mut row, declared.contains(&port));
+    declare_personal_target(&ctx, &mut row, declared.contains(&port));
     Ok(row)
 }
 
@@ -1603,12 +1600,6 @@ async fn carried(
         return Err(ApiError::new(
             ErrorCode::PortsUnavailable,
             "the environment is stopped or unavailable",
-        ));
-    }
-    if orch_db::queries::runtime_incarnations::environment_withdrawn(conn, env.id).await? {
-        return Err(ApiError::new(
-            ErrorCode::PortsUnavailable,
-            "the environment is stopping",
         ));
     }
     let supported = env

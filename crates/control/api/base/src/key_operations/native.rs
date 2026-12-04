@@ -601,16 +601,6 @@ pub trait Selected: Send + Sync + 'static {
         query: &'a Self::Query,
     ) -> SourceFuture<'a, Self::Value, Self::Source>;
 
-    /// Prepare an ordinary response after its required permission passed on this snapshot.
-    fn select_ordinary<'a>(
-        ctx: &'a Ctx,
-        conn: &'a mut Conn,
-        principal: &'a Principal,
-        query: &'a Self::Query,
-    ) -> SourceFuture<'a, Self::Value, Self::Source> {
-        Self::select(ctx, conn, principal.caller(), query)
-    }
-
     /// Refresh the original native selection before binding its current publication facts.
     /// Bounded factories can keep the exact emitted ids/address origins instead of opening
     /// a replacement cursor window. Return fresh native association/ordinary-gate operands
@@ -966,7 +956,7 @@ async fn selected_read_with<F: Selected, Output: EncodeReply<F::Reply>>(
                     ))
                 } else {
                     F::require(ctx, conn, principal).await?;
-                    let (value, facts) = F::select_ordinary(ctx, conn, principal, &query).await?;
+                    let (value, facts) = F::select(ctx, conn, principal.caller(), &query).await?;
                     let reply = F::render(ctx, conn, principal, &value).await?;
                     let opened = if F::WATCH_ORDINARY {
                         let response = bind(ctx, F::declaration(&query, &value), &facts)?;
@@ -1280,16 +1270,11 @@ where
 {
     Box::pin(async move {
         let ctx = ctx.for_read_preparation();
-        let mut tx = if matches!(ctx.route.name, "ThreadOpeningGet" | "OrgTreeGet") {
-            ctx.page_read_snapshot().await?
-        } else {
-            ctx.app.db.begin_snapshot().await?
-        };
+        let mut tx = ctx.app.db.begin_snapshot().await?;
         let prepared: ApiResult<(ReadFrame, ApiResult<T>)> =
             orch_authz::read_facts::scope(&mut tx, move |conn| {
                 Box::pin(async move {
                     let frame = current_read_frame(&ctx, conn).await?;
-                    crate::testing::hold_boundary(ctx.route.name, "page.project").await;
                     let reads = frame
                         .ctx
                         .inspection

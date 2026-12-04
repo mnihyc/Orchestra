@@ -466,18 +466,16 @@ fn reference_reader(tool: &str, kind: &str) -> ApiResult<Route> {
 
 /// Use exactly the deployment addresses advertised to LINKS and the address of
 /// this request. Gateway URLs are converted to their corresponding web origins.
-async fn own_address(ctx: &Ctx, conn: &mut Conn, value: &str) -> ApiResult<url::Url> {
-    let addresses = crate::public_addresses::read(&ctx.app, conn).await?;
-    own_address_with(&ctx.app, Some(&ctx.headers), value, &addresses.addresses)
+fn own_address(ctx: &Ctx, value: &str) -> ApiResult<url::Url> {
+    own_address_with(&ctx.app, Some(&ctx.headers), value)
 }
 
 fn own_address_with(
     app: &crate::state::App,
     headers: Option<&http::HeaderMap>,
     value: &str,
-    addresses: &orch_api_contract::public_addresses::PublicAddresses,
 ) -> ApiResult<url::Url> {
-    let public = super::addresses::web(&addresses.public_url)
+    let public = super::addresses::web(&app.config.system.public_url)
         .ok_or_else(|| ApiError::internal("the public deployment address is invalid"))?;
     let host = headers
         .and_then(|headers| headers.get(http::header::HOST))
@@ -496,7 +494,7 @@ fn own_address_with(
         })
         .unwrap_or_else(|| public.clone());
     let mut declared = vec![public.to_string()];
-    declared.extend(addresses.alternate_urls.iter().cloned());
+    declared.extend(app.config.system.alternate_urls.iter().cloned());
     for endpoint in app
         .link
         .certificates()
@@ -522,21 +520,19 @@ fn own_address_with(
         .ok_or_else(|| denied("Use an Orch address or reference"))
 }
 
-pub(crate) async fn own_path(ctx: &Ctx, conn: &mut Conn, value: &str) -> ApiResult<String> {
-    Ok(own_address(ctx, conn, value).await?.path().to_owned())
+pub(crate) fn own_path(ctx: &Ctx, value: &str) -> ApiResult<String> {
+    Ok(own_address(ctx, value)?.path().to_owned())
 }
 
 /// Parse only relative pages or the current deployment origin. Never fetch an address.
-pub(crate) async fn reference(ctx: &Ctx, value: &str) -> ApiResult<Reference> {
-    let addresses = crate::public_addresses::current(&ctx.app).await?;
-    reference_with(&ctx.app, Some(&ctx.headers), value, &addresses.addresses)
+pub(crate) fn reference(ctx: &Ctx, value: &str) -> ApiResult<Reference> {
+    reference_with(&ctx.app, Some(&ctx.headers), value)
 }
 
 fn reference_with(
     app: &crate::state::App,
     headers: Option<&http::HeaderMap>,
     value: &str,
-    addresses: &orch_api_contract::public_addresses::PublicAddresses,
 ) -> ApiResult<Reference> {
     let value = value.trim();
     if let Some((kind, id)) = value.split_once(':').filter(|(kind, _)| {
@@ -549,7 +545,7 @@ fn reference_with(
         }
         return Err(denied("Use a complete Orch reference"));
     }
-    let address = own_address_with(app, headers, value, addresses)?;
+    let address = own_address_with(app, headers, value)?;
     references::address(&address)
 }
 
@@ -560,8 +556,7 @@ pub(crate) async fn reference_id(
     conn: &mut Conn,
     value: &str,
 ) -> ApiResult<(String, Id, String)> {
-    let addresses = crate::public_addresses::read(&ctx.app, conn).await?;
-    let reference = reference_with(&ctx.app, Some(&ctx.headers), value, &addresses.addresses)?;
+    let reference = reference(ctx, value)?;
     let (kind, id) = match reference.target {
         ReferenceTarget::Object { kind, id } if kind == "node" => (
             hierarchy::node(conn, id)
@@ -650,7 +645,6 @@ async fn execute_for(
             .and_then(Json::as_str)
             .ok_or_else(|| denied(format!("Missing {key}")))
     };
-    let addresses = crate::public_addresses::current(origin.app()).await?;
     let mut context_node = None;
     let (operation, parameters) = match name {
         "read" => {
@@ -663,13 +657,9 @@ async fn execute_for(
         }
         "open" | "history" => {
             if name == "open"
-                && let Ok(address) = own_address_with(
-                    origin.app(),
-                    origin.headers(),
-                    string("reference")?,
-                    &addresses.addresses,
-                )
-                .map(|address| address.path().to_owned())
+                && let Ok(address) =
+                    own_address_with(origin.app(), origin.headers(), string("reference")?)
+                        .map(|address| address.path().to_owned())
             {
                 let parts: Vec<_> = address.trim_matches('/').split('/').collect();
                 if parts.len() == 7
@@ -696,12 +686,7 @@ async fn execute_for(
                     return Ok((present(&trace, reply), Some(trace)));
                 }
             }
-            let reference = reference_with(
-                origin.app(),
-                origin.headers(),
-                string("reference")?,
-                &addresses.addresses,
-            )?;
+            let reference = reference_with(origin.app(), origin.headers(), string("reference")?)?;
             let url = reference.url;
             let (kind, id) = match reference.target {
                 ReferenceTarget::Object { kind, id } => (kind, id),

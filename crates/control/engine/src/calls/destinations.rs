@@ -12,54 +12,6 @@ pub(crate) struct DestinationRequest {
     pub root: Id,
     pub attempt: Id,
     pub retained_route: Option<BackendRef>,
-    pub demand: Option<RequestDemand>,
-}
-
-/// The work a summary will submit, captured before ranking any of its destinations.
-pub(crate) struct RequestDemand {
-    tokens: orch_db::usage::ledger::Tokens,
-    params: Option<Json>,
-    protocol: Option<String>,
-}
-
-impl RequestDemand {
-    pub(crate) fn summary(
-        system: &str,
-        input: &str,
-        output: i64,
-        params: Option<&Json>,
-        protocol: Option<&str>,
-    ) -> Self {
-        use orch_summarizer_model::context::estimated_tokens;
-        let input = i64::from(estimated_tokens(system)) + i64::from(estimated_tokens(input));
-        Self {
-            tokens: orch_db::usage::ledger::Tokens {
-                input,
-                output,
-                total: input.saturating_add(output),
-                ..Default::default()
-            },
-            params: params.cloned(),
-            protocol: protocol.map(str::to_owned),
-        }
-    }
-
-    fn fits_model(
-        &self,
-        model: &orch_db::queries::resources::thread_engine::ModelRow,
-        protocol: Option<&str>,
-    ) -> Result<bool, EngineError> {
-        let parameters = orch_provider_contract::models::composed_model_parameters(
-            &model.parameters,
-            &model.groups,
-            &model.option_layers,
-            protocol,
-        )?;
-        let window = parameters
-            .context_open()
-            .or(parameters.context_window.filter(|limit| *limit > 0));
-        Ok(window.is_none_or(|limit| self.tokens.total <= limit))
-    }
 }
 pub(crate) struct CandidateResolution {
     pub selected: Option<SelectedCandidate>,
@@ -181,129 +133,9 @@ struct Facts<'a> {
     chain: Id,
     failure: Json,
     first_failure: Json,
-    rates: Option<crate::rates::RateBook>,
 }
 #[async_trait::async_trait]
 impl Requirements for Facts<'_> {
-    async fn measurements(
-        &mut self,
-        conn: &mut Conn,
-        _: &Principal,
-        leaf: &Leaf,
-        _: &[Hop],
-    ) -> Result<crate::resource_choice::Measurements, EngineError> {
-        let mut facts = crate::resource_choice::Measurements::default();
-        let Some(demand) = &self.request.demand else {
-            return Ok(facts);
-        };
-        let Some(candidate) = SelectedCandidate::from_leaf(
-            self.intent,
-            leaf,
-            self.retained_model,
-            self.request.retained_route.as_ref(),
-            None,
-        ) else {
-            return Ok(facts);
-        };
-        let model = candidate
-            .route
-            .as_ref()
-            .and_then(|route| route.offering.as_ref())
-            .map_or(candidate.model.as_str(), |offering| {
-                offering.offering.as_str()
-            });
-        use orch_db::queries::resources::thread_engine as resources;
-        use orch_model_contract::parameters;
-        let Some(provider) = resources::provider(conn, candidate.provider_id).await? else {
-            return Ok(facts);
-        };
-        let (rate, tier, alias) = if candidate.route.is_none() {
-            let Some(protocol) = crate::summaries::resource::recovery_protocol(
-                &provider.protocols,
-                demand.protocol.as_deref().unwrap_or_default(),
-            )?
-            else {
-                return Ok(facts);
-            };
-            let Some(entry) = resources::model(conn, provider.id, model).await? else {
-                return Ok(facts);
-            };
-            let parameters = orch_provider_contract::models::composed_model_parameters(
-                &entry.parameters,
-                &entry.groups,
-                &entry.option_layers,
-                Some(&protocol),
-            )?;
-            let endpoint =
-                resources::provider_request_defaults(conn, provider.id, &protocol).await?;
-            let Ok(resolved) =
-                parameters::resolve(&protocol, &parameters, &endpoint, &candidate.params)
-            else {
-                return Ok(facts);
-            };
-            if parameters::requested_capacity_tier(&protocol, &resolved)
-                .is_some_and(|class| !parameters::ordinary_capacity_tier(&protocol, &class))
-            {
-                return Ok(facts);
-            }
-            let tier = parameters::requested_tier_for_caps(&protocol, &resolved);
-            let alias = tier
-                .as_deref()
-                .and_then(|value| parameters::service_tier_price_alias(&protocol, value));
-            (parameters.rate, tier, alias)
-        } else {
-            let Some(agent) = provider.agent_id else {
-                return Ok(facts);
-            };
-            let Some(agent) = resources::agent(conn, agent).await? else {
-                return Ok(facts);
-            };
-            let Some(descriptor) = crate::harnesses::descriptor_of(&agent)? else {
-                return Ok(facts);
-            };
-            let params = if self.request.retained_route.is_some()
-                && candidate
-                    .params
-                    .as_object()
-                    .is_some_and(|params| params.is_empty())
-            {
-                demand.params.as_ref()
-            } else {
-                Some(&candidate.params)
-            };
-            let tier = params
-                .and_then(|params| crate::providers::service_tier(&descriptor.parameters, params));
-            (
-                crate::caps::own_rate(conn, provider.id, model).await?,
-                tier,
-                None,
-            )
-        };
-        if self.rates.is_none() {
-            self.rates = Some(crate::rates::RateBook::load(conn, self.request.node).await?);
-        }
-        let Some(rates) = &self.rates else {
-            return Ok(facts);
-        };
-        let priced = rates
-            .price_with_alias(
-                conn,
-                rate.as_ref(),
-                model,
-                &demand.tokens,
-                Some(demand.tokens.input),
-                (tier.as_deref(), alias),
-            )
-            .await?;
-        if let Some(mut quote) = crate::resource_choice::Quote::from_priced(priced) {
-            quote.basis["input_tokens"] = json!(demand.tokens.input);
-            quote.basis["output_allowance"] = json!(demand.tokens.output);
-            quote.basis["requested_tier"] = json!(tier);
-            quote.basis["estimate"] = json!("uncached_request");
-            facts.quote = Some(quote);
-        }
-        Ok(facts)
-    }
     async fn model(
         &mut self,
         _: &mut Conn,
@@ -369,18 +201,8 @@ impl Requirements for Facts<'_> {
         {
             return Ok(Some("member_already_tried".into()));
         }
-        if self.request.purpose == Purpose::Summary
-            && candidate.route.as_ref().map(|route| &route.route)
-                != self
-                    .request
-                    .retained_route
-                    .as_ref()
-                    .map(|route| &route.route)
-        {
-            return Ok(Some("candidate_purpose".into()));
-        }
         if candidate.route.is_some() || self.request.retained_route.is_some() {
-            let reason = crate::tools::capability_service::recovery_candidate_reason(
+            return crate::tools::capability_service::recovery_candidate_reason(
                 self.engine,
                 conn,
                 self.request.node,
@@ -389,28 +211,7 @@ impl Requirements for Facts<'_> {
                 &candidate,
                 (leaf, path),
             )
-            .await?;
-            if reason.is_none()
-                && let Some(demand) = &self.request.demand
-                && let Some(offering) = candidate
-                    .route
-                    .as_ref()
-                    .and_then(|route| route.offering.as_ref())
-            {
-                let model = orch_db::queries::resources::thread_engine::model(
-                    conn,
-                    offering.provider,
-                    &offering.offering,
-                )
-                .await?;
-                let Some(model) = model.filter(|model| model.enabled) else {
-                    return Ok(Some("candidate_unavailable".into()));
-                };
-                if !demand.fits_model(&model, None)? {
-                    return Ok(Some("candidate_parameters".into()));
-                }
-            }
-            return Ok(reason);
+            .await;
         }
         if self.request.purpose == Purpose::Embedding
             && (candidate.model != self.retained_model
@@ -450,25 +251,11 @@ impl Requirements for Facts<'_> {
         else {
             return Ok(Some("candidate_unavailable".into()));
         };
-        let Some(model) = resources::model(conn, candidate.provider_id, &candidate.model)
+        if resources::model(conn, candidate.provider_id, &candidate.model)
             .await?
-            .filter(|model| model.enabled)
-        else {
+            .is_none_or(|model| !model.enabled)
+        {
             return Ok(Some("candidate_unavailable".into()));
-        };
-        if let Some(demand) = &self.request.demand {
-            let Some(protocol) = crate::summaries::resource::recovery_protocol(
-                &provider.protocols,
-                demand.protocol.as_deref().unwrap_or_default(),
-            )?
-            else {
-                return Ok(Some("candidate_unavailable".into()));
-            };
-            if !crate::summaries::effort_is_offered(&candidate.params, &model.parameters)
-                || !demand.fits_model(&model, Some(&protocol))?
-            {
-                return Ok(Some("candidate_parameters".into()));
-            }
         }
         if self.request.purpose != Purpose::Agent
             && (provider.protocols.is_empty()
@@ -538,7 +325,7 @@ impl Engine {
             .bind(chain.to_string()).fetch_optional(&mut *conn).await.map_err(DbError::from)?;
         let first_failure = first_failure.unwrap_or_else(|| failed.clone());
         let principal = Principal::load(conn, first.clone(), self.inner.clock.time()).await?;
-        let choice = Database::new(conn, &principal, Facts { engine: self, request, intent, retained_model, callers, chain, failure: failed, first_failure: first_failure.clone(), rates: None }).reserve(&ChoiceRequest {
+        let choice = Database::new(conn, &principal, Facts { engine: self, request, intent, retained_model, callers, chain, failure: failed, first_failure: first_failure.clone() }).reserve(&ChoiceRequest {
             id: request.attempt, target: intent.target.clone(), source: json!({"kind":"call_recovery","node":request.node,"purpose":request.purpose,"root":request.root,"reference":row.reference,"cursor":row.cursor,"chain":chain,"first_failed":first_failure}),
         }).await?;
         let selected = choice.leaf.as_ref().and_then(|leaf| {

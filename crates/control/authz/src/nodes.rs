@@ -221,7 +221,11 @@ pub struct Listed {
 fn listed_for(frame: &Frame<'_>, site: &Site, name: PermissionName, act: Act) -> Option<Listed> {
     let kind = site.kind.node()?;
     let permission = name.on(site.kind)?;
-    if !may_list(frame, site, permission, act) {
+    let principal = frame.principal();
+    if principal.suspension().applies(&site.orgs)
+        || !principal.caller().reaches(site.path.as_deref())
+        || !holds_for_act(frame, site, permission, act)
+    {
         return None;
     }
     Some(Listed {
@@ -233,45 +237,6 @@ fn listed_for(frame: &Frame<'_>, site: &Site, name: PermissionName, act: Act) ->
         restricted: frame.restricted(site),
         archived: site.is_archived(),
     })
-}
-
-fn may_list(frame: &Frame<'_>, site: &Site, permission: Permission, act: Act) -> bool {
-    let principal = frame.principal();
-    !principal.suspension().applies(&site.orgs)
-        && principal.caller().reaches(site.path.as_deref())
-        && holds_for_act(frame, site, permission, act)
-}
-
-/// Names for tree navigation. True means the page is readable, false that only its access can be managed.
-/// Navigation applies the same listing rules as the full row without reading participation for a name.
-pub async fn tree_names(
-    conn: &mut Conn,
-    principal: &Principal,
-    graph: &Graph,
-    ids: &[Id],
-) -> Result<std::collections::HashMap<Id, (String, bool)>, Error> {
-    let sites: Vec<_> = ids.iter().filter_map(|id| graph.site_of(*id)).collect();
-    let mut permissions = permissions_for(&sites, PermissionName::OfNode(NodePermission::View));
-    permissions.push(Permission::AccessManage);
-    let frame = Frame::load_with_participation(
-        conn,
-        principal,
-        Policy::default(),
-        graph.clone(),
-        &sites,
-        &permissions,
-        &[],
-    )
-    .await?;
-    Ok(sites
-        .iter()
-        .filter_map(|site| {
-            let view = NodePermission::View.on(site.kind.node()?)?;
-            let readable = may_list(&frame, site, view, Act::Use);
-            (readable || may_list(&frame, site, Permission::AccessManage, Act::Use))
-                .then(|| (site.id, (site.name.clone(), readable)))
-        })
-        .collect())
 }
 
 fn permissions_for(sites: &[Site], name: PermissionName) -> Vec<Permission> {
@@ -313,9 +278,7 @@ pub async fn holding(
         }
     }
     let wanted = permissions_for(&sites, name);
-    let frame =
-        Frame::load_with_participation(conn, principal, policy, graph, &sites, &wanted, &sites)
-            .await?;
+    let frame = Frame::load(conn, principal, policy, graph, &sites, &wanted).await?;
     Ok(sites
         .iter()
         .filter_map(|site| listed_for(&frame, site, name, act))
@@ -380,9 +343,7 @@ pub async fn children(
         let mut sites = sites;
         sites.sort_by_key(|site| site.id);
         let wanted = permissions_for(&sites, name);
-        let frame =
-            Frame::load_with_participation(conn, principal, policy, graph, &sites, &wanted, &sites)
-                .await?;
+        let frame = Frame::load(conn, principal, policy, graph, &sites, &wanted).await?;
         items.extend(
             sites
                 .iter()
@@ -441,9 +402,7 @@ pub async fn ancestors(
         .filter_map(|ancestor| graph.site_of(ancestor.id))
         .collect();
     let everything = every_permission(sites.iter().map(|site| site.kind));
-    let frame =
-        Frame::load_with_participation(conn, principal, policy, graph, &sites, &everything, &[])
-            .await?;
+    let frame = Frame::load(conn, principal, policy, graph, &sites, &everything).await?;
     Ok(sites
         .iter()
         .map(|site| {
@@ -513,9 +472,7 @@ pub async fn effective_many(
         return Ok(Vec::new());
     }
     let everything = every_permission(sites.iter().map(|site| site.kind));
-    let frame =
-        Frame::load_with_participation(conn, principal, policy, graph, &sites, &everything, &[])
-            .await?;
+    let frame = Frame::load(conn, principal, policy, graph, &sites, &everything).await?;
     Ok(sites
         .iter()
         .map(|site| Effective {
@@ -546,14 +503,13 @@ pub async fn is_restricted(
         .and_then(|kind| NodePermission::View.on(kind))
         .into_iter()
         .collect::<Vec<_>>();
-    let frame = Frame::load_with_participation(
+    let frame = Frame::load(
         conn,
         principal,
         policy,
         graph,
         std::slice::from_ref(&site),
         &view,
-        &[],
     )
     .await?;
     Ok(frame.restricted(&site))
@@ -585,8 +541,7 @@ pub async fn restricted_below(
             views.push(view);
         }
     }
-    let frame =
-        Frame::load_with_participation(conn, principal, policy, graph, &sites, &views, &[]).await?;
+    let frame = Frame::load(conn, principal, policy, graph, &sites, &views).await?;
     Ok(sites
         .iter()
         .filter(|site| frame.restricted_below(site, place))

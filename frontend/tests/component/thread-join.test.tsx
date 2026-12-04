@@ -173,7 +173,7 @@ it('draws the status line once, in the dock, with the turn’s one clock, and th
   expect(view.container.querySelectorAll('[data-status-item="elapsed"]')).toHaveLength(1);
   expect(view.container.querySelector('[data-dock] [data-status-item="elapsed"]')).toHaveTextContent(clock);
   const line = view.container.querySelector('[data-conversation] [data-fold="run"]');
-  expect(line).toHaveTextContent(i18n.t('timeline.group.steps'));
+  expect(line).toHaveTextContent(i18n.t('timeline.group.working'));
   expect(line).not.toHaveTextContent(clock);
 });
 
@@ -235,10 +235,7 @@ it('counts the rows as they are drawn for the round button: a group of work is o
   const follows: FollowState[] = [];
   show(<Timeline threadId={THREAD} item={null} empty={null} onFollow={(state) => follows.push(state)} />);
   await screen.findByText('Hi.');
-  // The resting tail mounts one adjacent row. Reading earlier turns restores the list's scroll buffer.
-  expect(drawn.list?.overscan).toBe(1);
   act(() => drawn.list?.onAtEnd?.(false));
-  expect(drawn.list?.overscan).toBeUndefined();
   expect(follows.at(-1)).toMatchObject({ atEnd: false, away: 0 });
   const later = (items: Item[], seq: number) => items.map((item, index) => ({ ...item, thread_id: THREAD, seq_created: seq + index, seq_updated: seq + index }));
   const second = turn('t2', { ordinal: 2, state: 'running', inputId: 'second-input', startedAt: at(10) });

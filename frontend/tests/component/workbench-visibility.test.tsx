@@ -595,25 +595,6 @@ it('applies a kept reader’s resolved options without restarting option resolut
   } finally { stop(); resolve.mockRestore(); off(); hook.unmount(); owner.clear(); }
 });
 
-it('keeps a pending thread reader’s cache address when its retry policy changes before the answer arrives', () => {
-  const owner = new LiveQueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: { children: ReactNode }) =>
-    <QueryClientProvider client={owner}><KeptQueryScope shown>{children}</KeptQueryScope></QueryClientProvider>;
-  const hook = renderHook(() => useQueryClient(), { wrapper });
-  const hash = vi.fn((key: readonly unknown[]) => JSON.stringify(key));
-  try {
-    const client = hook.result.current;
-    const options = client.defaultQueryOptions({ queryKey: ['thread', 'opening'], queryKeyHashFn: hash });
-    expect(hash).toHaveBeenCalledOnce();
-    expect(options.retry).toBe(false);
-    owner.setDefaultOptions({ queries: { retry: true } });
-    const updated = client.defaultQueryOptions(options);
-    expect(updated.queryHash).toBe(options.queryHash);
-    expect(updated.retry).toBe(true);
-    expect(hash).toHaveBeenCalledOnce();
-  } finally { hook.unmount(); owner.clear(); }
-});
-
 it('rechecks a missing answer when the shell starts supplying it before the observer attaches', () => {
   const owner = new LiveQueryClient();
   const wrapper = ({ children }: { children: ReactNode }) =>
@@ -674,17 +655,6 @@ it('checks the returning page’s own pending read without enumerating the other
   } finally { all.mockRestore(); hook.unmount(); owner.clear(); }
 });
 
-it('shows a page as drawn while the summary beside it is still being read', () => {
-  const owner = new QueryClient();
-  const hook = renderHook(() => {
-    useQuery({ queryKey: ['summary-beside'], queryFn: () => new Promise<string>(() => undefined), meta: { afterContent: true } });
-    return useQueryClient();
-  }, { wrapper: ({ children }) => <QueryClientProvider client={owner}><KeptQueryScope shown>{children}</KeptQueryScope></QueryClientProvider> });
-  try {
-    expect(viewReadState(hook.result.current)).toEqual({ pending: false, failed: false });
-  } finally { hook.unmount(); owner.clear(); }
-});
-
 it('publishes catch-up thresholds from admitted answers through the shared reading preferences', () => {
   const client = new QueryClient();
   const metadata = meta();
@@ -693,14 +663,14 @@ it('publishes catch-up thresholds from admitted answers through the shared readi
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const hook = renderHook(() => useInterfaceReading(), { wrapper });
   try {
-    expect(hook.result.current).toMatchObject({ ready: true, catch_up_above_items: 3, catch_up_above_items_own: 3 });
+    expect(hook.result.current).toMatchObject({ ready: true, catch_up_above_items: 3, catch_up_source: 'personal' });
     const personal = client.getQueryCache().find({ queryKey: ['me-state'], exact: true })!;
     act(() => { personal.setState({ status: 'error', error: new Error('The current reader was refused') }); });
-    expect(hook.result.current).toMatchObject({ ready: false, personalReady: false, catch_up_above_items: null, catch_up_above_items_own: null, catch_up_above_items_default: 24 });
+    expect(hook.result.current).toMatchObject({ ready: false, catch_up_above_items: undefined, catch_up_source: null });
     act(() => { client.setQueryData(['me-state'], { interface: {} }); });
-    expect(hook.result.current).toMatchObject({ ready: true, catch_up_above_items: 24, catch_up_above_items_own: null, catch_up_above_items_source: metadata.interface_defaults.catch_up_above_items_source });
+    expect(hook.result.current).toMatchObject({ ready: true, catch_up_above_items: 24, catch_up_source: 'system' });
     act(() => { client.setQueryData(['me-state'], { interface: { catch_up_above_items: 24 } }); });
-    expect(hook.result.current).toMatchObject({ ready: true, catch_up_above_items: 24, catch_up_above_items_own: 24 });
+    expect(hook.result.current).toMatchObject({ ready: true, catch_up_above_items: 24, catch_up_source: 'personal' });
   } finally { hook.unmount(); client.clear(); }
 });
 

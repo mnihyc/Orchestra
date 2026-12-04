@@ -2,6 +2,7 @@
 //! Each query serves only checks already waiting when that query starts.
 use super::{Authed, Caller, Via, bearer, invalid_token, on_surface, token_hash};
 use crate::middleware::requests::{ApiError, ApiResult};
+use crate::registry::Ctx;
 use crate::state::AppState;
 use orch_api_contract::{common::ErrorCode, surface::HttpSurface};
 use orch_db::{
@@ -89,7 +90,6 @@ impl Check<'_> {
             let row = identity::browser_session(&mut conn, &self.key.token_hash)
                 .await?
                 .map(Arc::new);
-            conn.return_to_pool().await;
             (before_query, row)
         };
         crate::testing::note_boundary(ROUTE, "opening.identity_sampled");
@@ -139,4 +139,17 @@ pub(crate) async fn at_entry(
         })),
         Some(Time::new(row.credential_expires_at)),
     ))
+}
+
+pub(crate) async fn check_delivery(ctx: &Ctx) -> ApiResult<()> {
+    let row = current(&ctx.app, bearer(&ctx.headers).ok_or_else(invalid_token)?).await?;
+    for user in [ctx.authenticated_user()?, ctx.user()?] {
+        if user.id() != row.user.id
+            || !matches!(user.via, Via::Session { session_id } if session_id == row.session_id)
+        {
+            return Err(invalid_token());
+        }
+    }
+    ctx.publication
+        .retain_deadline(Some(Time::new(row.credential_expires_at)))
 }

@@ -14,7 +14,6 @@ const WATCHDOG: Duration = Duration::from_secs(5);
 
 fn stored(command: orch_engine::commands::Outgoing) -> StoredCommand {
     StoredCommand {
-        native_target: command.native_target,
         id: Some(command.id),
         machine: command.machine,
         kind: command.kind.as_str().into(),

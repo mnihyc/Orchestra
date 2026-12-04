@@ -24,9 +24,7 @@ export function selectContentTab(id: string): void {
   const current = useWorkbench.getState();
   if (current.activeContent !== id) return;
   const tab = findTab(current.layout, id)?.tab;
-  if (tab === undefined) return;
-  startPageReads(tab);
-  const href = contentAddress(tab);
+  const href = tab === undefined ? null : contentAddress(tab);
   if (href !== null) navigator?.(id, href, true);
 }
 
@@ -73,10 +71,9 @@ export function openContent(address: string | ContentLocation, mode: 'normal' | 
     state.focus(id);
   } else id = state.openTab(target.view, target.of, mode);
   const current = findTab(useWorkbench.getState().layout, id);
-  if (current !== null) {
-    startPageReads(current.tab);
-    mark('tab/opened', { tab: current.tab.id });
-  }
+  // A tab opened now reads what its address names at once, not when its screen has been drawn.
+  if (existing === undefined && current !== null) startPageReads(current.tab);
+  if (current !== null) mark('tab/opened', { tab: current.tab.id });
   if (history !== 'none' && current !== null) {
     const href = contentAddress(current.tab);
     if (href !== null) navigator?.(id, href, history === 'replace');

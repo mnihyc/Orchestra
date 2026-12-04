@@ -605,7 +605,6 @@ impl Authority {
         command: &CommandRow,
     ) -> Result<bool, EngineError> {
         let native = NewCommand {
-            native_target: None,
             id: command.id,
             machine_id: command.machine_id,
             kind: &command.kind,
@@ -646,7 +645,6 @@ impl Authority {
         }
         let native = NewCommand {
             content_transit: false,
-            native_target: None,
             id: command.id,
             machine_id: command.machine_id,
             kind: &command.kind,

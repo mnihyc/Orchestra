@@ -39,13 +39,7 @@ export function MemberDialog({ pool, member, onClose, onSaved }: { pool: Pool; m
     if (!valid || rule === null) throw new Error(t('pools.form.invalid'));
     return putPoolMember(pool.id, { expected_revision: pool.revision, position: position === '' ? null:Number(position), member: { id, rule, enabled,
       priority: priority === '' ? null : Number(priority), weight: weight === '' ? null : weight } });
-  }, onSuccess: async () => {
-    if (member !== undefined) {
-      await readPoolAfterWrite(cache, pool.id);
-      onSaved?.();
-    }
-    onClose();
-  } });
+  }, onSuccess: async () => { await readPoolAfterWrite(cache,pool.id);onSaved?.(); onClose(); } });
   return <EditDialog admin={adminSpec(pool, 'pool.manage')} title={t(member === undefined ? 'pools.addMember' : 'pools.editMember')} changed valid={valid} pending={save.isPending} error={save.error} onClose={onClose} onSave={() => save.mutate()}>
     {member === undefined && <><Select label={t('pools.member')} value={mode} disabled={save.isPending} onValueChange={(value) => { setMode(value); setResource(''); }}
       options={[{ value: 'single', name: t(pool.kind === 'model' ? 'pools.rules.provider_models' : 'pools.rules.single') }, { value: 'pool', name: t('pools.rules.pool') }, ...(pool.kind === 'model' ? [{ value: 'exact', name: t('pools.exactModel') }] : []), ...(pool.kind === 'environment' ? [{value:'host_environments',name:t('pools.rules.host_environments')},{value:'template_on_host',name:t('pools.rules.template_on_host')}] : [])]} />

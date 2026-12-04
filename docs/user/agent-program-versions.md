@@ -70,7 +70,7 @@ The system sets the policy. An organization can override it, then a project or a
 - The program's own import of history with Codex needs a passing check of that exact build. Without one, the conversation is carried as items.
 - A program older than the oldest build Orch tests does not start. The release notes name that build.
 
-An environment names each program it reports, even when its build has no check in the catalogue. On a connected machine such a program is checked on that machine: **Check** in its row runs the program to read its version and the options its adapter needs, and the row shows what was found (**Checked**, **Failed** with what is missing, or **Could not run check** with the reason) for as long as the program file stays the same. A program built into the connector is checked with the connector. Elsewhere an unknown check says **Check unavailable**, and a program whose name was never declared says **Program name not reported**.
+An environment names each program it reports, even when its build has no check in the catalogue. An unknown check says **Check unavailable**, and a program whose name was never declared says **Program name not reported**.
 
 ## Upgrade or downgrade
 
@@ -99,13 +99,7 @@ An update keeps the persistent files and the conversations of the environment. T
 
 When the hosts of the vendors cannot be reached, set **Release mirror**. The mirror serves the host and path of the vendor under its own address. Exact fetches use the same mirror. The release channels are read on a schedule for the policies that ask for newer builds and for the programs that connected machines report. A release-check interval of zero turns that schedule off.
 
-An administrator can instead copy a build to an internal file server, then
-add it through Agent programs with that URL and its SHA-256. Orch's existing
-build-registration API accepts the same metadata. Run **Check**. A fresh node
-prepares the isolated-check image from the recipe shipped with its release,
-then reuses its ordinary image cache. A host configured to forbid builds can
-use its explicitly configured trusted preloaded check image. The check itself
-has no network, shared home or provider credentials.
+An administrator can instead copy a build to an internal file server and add it in **Agent programs** with its URL and its SHA-256. The API for registering builds takes the same details. Then run **Check**. The node needs the image for isolated checks already loaded to finish the checks of the program.
 
 ## Built-in programs
 

@@ -230,10 +230,8 @@ mod tests {
             VersionOverride {
                 path: program.path.clone(),
                 version: program.version.clone(),
-                confirmation: orch_agent_programs::confirmation::Confirmation {
-                    by: Id::nil(),
-                    at: "2026-10-31T00:00:00.000Z".parse().unwrap(),
-                },
+                by: Id::nil(),
+                at: "2026-10-31T00:00:00.000Z".parse().unwrap(),
             },
         )])
     }

@@ -1083,8 +1083,6 @@ pub const RECIPIENTS_FACETS: [FacetSpec; 1] = [FacetSpec::required(
     KeyAction::Read,
     &[
         KeyTargetKind::Object(ObjectKind::Host),
-        KeyTargetKind::Object(ObjectKind::McpServer),
-        KeyTargetKind::Object(ObjectKind::Mount),
         KeyTargetKind::Object(ObjectKind::Environment),
         KeyTargetKind::Object(ObjectKind::Provider),
         KeyTargetKind::Object(ObjectKind::Machine),

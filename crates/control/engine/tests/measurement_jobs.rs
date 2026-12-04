@@ -53,7 +53,6 @@ async fn host_reported_copy_provision_and_count_phases_accept_live_counters_with
             &mut tx,
             &link::NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: command,
                 machine_id: host.machine,
                 kind: "node.mount.measure",
@@ -328,7 +327,6 @@ async fn a_directory_count_uses_its_environment_feed_only_for_its_declared_comma
         &mut tx,
         &link::NewCommand {
             content_transit: false,
-            native_target: None,
             id: command,
             machine_id: world.machine_id,
             kind: "fs.data.measure",

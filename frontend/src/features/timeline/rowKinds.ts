@@ -155,17 +155,6 @@ export function hiddenConversationItems(order: readonly string[], items: Readonl
       const key = noticeKey(item);
       if (rowKind(item) === 'diagnostics' || key !== null && told.has(inStream(item, key))) hidden.add(id);
     }
-    // A wake's instruction to the agent (which background work finished and where its output is kept) is the agent's:
-    // the marker of the wake tells the person, so the instruction stands only in Diagnostics.
-    const woken = new Set<string>();
-    for (const id of order) {
-      const item = items.get(id);
-      if (item?.kind === 'marker' && item.payload.marker === 'background_wake' && item.payload.data.admitted) woken.add(item.payload.data.input_id);
-    }
-    if (woken.size > 0) for (const id of order) {
-      const item = items.get(id);
-      if (item?.kind === 'user_message' && item.payload.source === 'system' && item.payload.input_id !== null && woken.has(item.payload.input_id)) hidden.add(id);
-    }
     // Only exact adjacent completed commentary/final echoes stand once. Intervening native work
     // and meaningful whitespace keep reports distinct; Diagnostics keeps every original message.
     for (let at = 1; at < order.length; at++) {

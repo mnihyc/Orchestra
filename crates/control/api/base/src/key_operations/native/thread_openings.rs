@@ -146,9 +146,8 @@ struct Flight {
     reply: watch::Sender<ResultSlot>,
 }
 
-/// Tracks overlapping reads for the direct and session-restoring routes to the same thread opening.
 #[derive(Default)]
-pub struct Openings(Mutex<HashMap<Arc<Key>, Flight>>);
+pub(crate) struct Openings(Mutex<HashMap<Arc<Key>, Flight>>);
 
 enum Read<'a> {
     Produce(Producer<'a>),
@@ -228,24 +227,20 @@ impl Openings {
             Read::Produce(producer) => {
                 let body = super::selected_read::<F>(ctx.clone(), query, ()).await?;
                 let reply = producer.seal();
-                let shared = reply.receiver_count() != 0;
-                // Encoding the whole screen need not occupy the executor that returns
-                // the snapshot connection and runs the delivery checks.
-                let encoded = tokio::task::spawn_blocking(move || EncodedOpening::new(&body));
-                if shared {
-                    // Enrollment has closed. No encoded bytes can be published unless
-                    // the group's fresh Thread View check commits.
+                if reply.receiver_count() != 0 {
+                    // All subscribers have the producer's exact inputs and were already
+                    // in this HTTP read before its selection. Check their common Thread
+                    // View once more on a fresh snapshot after the last enrollment.
                     super::read(ctx.clone(), F::require).await?;
                     crate::testing::note_boundary(ctx.route.name, "opening.view_checked");
-                }
-                let body = Arc::new(encoded.await.map_err(ApiError::internal)??);
-                if shared {
+                    let body = Arc::new(EncodedOpening::new(&body)?);
                     drop(reply.send_replace(Some(Arc::new(CheckedOpening {
                         body: body.clone(),
                         deadline: ctx.publication.retained_deadline()?,
                     }))));
+                    return Ok(JsonBody::Opening(body));
                 }
-                Ok(JsonBody::Opening(body))
+                Ok(JsonBody::Typed(body))
             }
             Read::Follow(mut receiver) => {
                 // Keep this waiter's entry restrictions and lifetime while its checked group renders.

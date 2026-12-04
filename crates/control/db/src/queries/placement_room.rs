@@ -61,20 +61,12 @@ fn host_room(capacity: &Json, load: &Json, at: DateTime<Utc>) -> PlaceRoom {
     }
 }
 
-#[derive(sqlx::FromRow)]
-pub struct HostSample {
-    pub id: Id,
-    pub capacity: Json,
-    pub load: Json,
-    pub load_at: DateTime<Utc>,
-}
-
-/// Only the current online session can report room or load for these hosts.
-pub async fn host_samples(conn: &mut Conn, ids: &[Id]) -> Result<Vec<HostSample>, DbError> {
+/// Samples from the latest online session of each admitted host.
+pub async fn hosts(conn: &mut Conn, ids: &[Id]) -> Result<HashMap<Id, PlaceRoom>, DbError> {
     if ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok(HashMap::new());
     }
-    Ok(sqlx::query_as(
+    let rows: Vec<(Id, Json, Json, DateTime<Utc>)> = sqlx::query_as(
         "SELECT h.id,h.capacity,h.load,h.load_at FROM hosts h JOIN machines m ON m.id=h.machine_id
          WHERE h.id=ANY($1) AND m.status='active' AND m.online AND m.deleted_at IS NULL
            AND m.lost_at IS NULL AND h.load_at IS NOT NULL
@@ -82,20 +74,10 @@ pub async fn host_samples(conn: &mut Conn, ids: &[Id]) -> Result<Vec<HostSample>
     )
     .bind(ids)
     .fetch_all(conn)
-    .await?)
-}
-
-/// Samples from the latest online session of each admitted host.
-pub async fn hosts(conn: &mut Conn, ids: &[Id]) -> Result<HashMap<Id, PlaceRoom>, DbError> {
-    Ok(host_samples(conn, ids)
-        .await?
+    .await?;
+    Ok(rows
         .into_iter()
-        .map(|sample| {
-            (
-                sample.id,
-                host_room(&sample.capacity, &sample.load, sample.load_at),
-            )
-        })
+        .map(|(id, capacity, load, at)| (id, host_room(&capacity, &load, at)))
         .collect())
 }
 
@@ -137,24 +119,15 @@ pub async fn running_threads(conn: &mut Conn, ids: &[Id]) -> Result<HashMap<Id, 
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows: Vec<(Id, i64)> = sqlx::query_as(
+    let rows: Vec<(Id,i64)> = sqlx::query_as(
         "WITH units AS (
              SELECT DISTINCT host_id,environment_id FROM runtimes
              WHERE host_id=ANY($1) AND kind='environment' AND successor_of IS NULL
                AND state NOT IN ('removed','retired')
-         ), counts AS (
-             SELECT u.host_id, count(*) AS running FROM units u
-             JOIN environments e ON e.id=u.environment_id AND e.deleted_at IS NULL
-             JOIN threads t ON t.environment_id=e.id AND t.state='running' AND t.side_of IS NULL
-             JOIN nodes n ON n.id=t.node_id AND n.deleted_at IS NULL
-             GROUP BY u.host_id
          )
-         SELECT h.id, COALESCE(c.running,0) FROM hosts h
-         JOIN machines m ON m.id=h.machine_id AND m.deleted_at IS NULL
-         LEFT JOIN counts c ON c.host_id=h.id WHERE h.id=ANY($1)",
-    )
-    .bind(ids)
-    .fetch_all(conn)
-    .await?;
+         SELECT u.host_id,count(*) FROM units u
+         JOIN threads t ON t.environment_id=u.environment_id AND t.state='running' AND t.side_of IS NULL
+         JOIN nodes n ON n.id=t.node_id AND n.deleted_at IS NULL GROUP BY u.host_id",
+    ).bind(ids).fetch_all(conn).await?;
     Ok(rows.into_iter().collect())
 }

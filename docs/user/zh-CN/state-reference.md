@@ -89,7 +89,6 @@ heading_id.导入: importstate
 heading_id.人员与共享: people-and-sharing
 heading_id.组织设置: firststepsstate
 heading_id.页面访问: pagestate
-heading_id.快捷方式: shortcuttargetstate
 heading_id.谁能使用共享资源: agentsharecurrentstate
 heading_id.共享给会话的文件: agentsharesnapshotstate
 heading_id.活动历史中的对象: auditobjectstate
@@ -641,7 +640,6 @@ heading_id.重新试用提供方: trying-a-provider-again
 
 | 页面上的文字 | 含义 |
 | --- | --- |
-| [没有在线的构建主机可以运行自动审批检查。](#state:ApprovalChoiceReason.auto_check_needs_host) | 已连接机器上的程序在系统的构建主机上检查，而当前没有与其平台相符的构建主机在线。系统管理员可打开“主机”让一台上线，之后即可运行检查。 |
 | [此机器上的自动审批检查尚未通过。](#state:ApprovalChoiceReason.auto_not_proven) | 此版本尚未在这台机器上通过自动审批检查。可选用其他可用模式，或请管理者检查。 |
 | [此机器上的自动审批检查失败。](#state:ApprovalChoiceReason.auto_check_failed) | 此版本未通过自动审批检查。可选用其他模式，并查看检查结果。 |
 | [此程序没有可用的自动审批检查。](#state:ApprovalChoiceReason.auto_check_unavailable) | 此程序没有可用的自动审批检查。请选择受支持的审批模式。 |
@@ -650,7 +648,6 @@ heading_id.重新试用提供方: trying-a-provider-again
 
 | 页面上的文字 | 含义 |
 | --- | --- |
-| [没有在线的构建主机可以运行自动审批检查。](#state:AutoApprovalState.needs_host) | 已连接机器上的程序在系统的构建主机上检查，而当前没有与其平台相符的构建主机在线。系统管理员可打开“主机”让一台上线，之后即可运行检查。 |
 | [自动：尚未在此机器上验证。](#state:AutoApprovalState.not_proven) | 所选版本尚未在这台机器上通过自动审批检查。管理者可运行检查。 |
 | [自动：未通过此机器上的检查。](#state:AutoApprovalState.failed) | 此版本未通过自动审批检查。可查看结果或使用其他可用模式。 |
 | [已检查](#state:AutoApprovalState.passed) | 此版本已通过自动审批检查。能否使用还取决于审核者权限和会话限制。 |
@@ -854,13 +851,6 @@ heading_id.重新试用提供方: trying-a-provider-again
 | [继承 所在位置 的权限](#state:PageState.follows) | 此页沿用上级共享设置。可在上级查看谁能使用。 |
 | [自定义](#state:PageState.custom) | 此页使用单独的共享设置。打开本页的共享设置可查看。 |
 | [私有](#state:PageState.restricted) | 此页限制访问。如需使用，可向所有者申请。 |
-
-### 快捷方式
-
-| 页面上的文字 | 含义 |
-| --- | --- |
-| [不可用](#state:ShortcutTargetState.unavailable) | 你无法打开此快捷方式指向的内容。可向其所有者申请访问，或移除此快捷方式。 |
-| [已删除](#state:ShortcutTargetState.deleted) | 此快捷方式指向的内容已被删除。恢复后，快捷方式会重新可用。 |
 
 ### 谁能使用共享资源
 

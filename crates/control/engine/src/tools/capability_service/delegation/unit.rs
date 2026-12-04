@@ -423,11 +423,6 @@ impl Engine {
                     .await?
                     .ok_or(EngineError::ToolCallIdentity)?;
                 Outgoing {
-                    native_target: orch_db::queries::session_dependencies::command_native_target(
-                        unit.conn,
-                        original.id,
-                    )
-                    .await?,
                     content_transit: original.content_transit,
                     session_offer: None,
                     input_facts: None,
@@ -722,7 +717,6 @@ impl Engine {
                 .current_issue_callers(
                     &mut tx,
                     &link::NewCommand {
-                        native_target: command.native_target.as_ref(),
                         content_transit: command.content_transit,
                         id: command.id,
                         machine_id: command.machine,

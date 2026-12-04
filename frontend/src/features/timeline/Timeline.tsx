@@ -9,7 +9,7 @@
  */
 import { useCompactControls } from '@/features/workbench/Narrow';
 import { Bot, LoaderCircle } from 'lucide-react';
-import { type ReactNode, type Ref, useCallback, useDeferredValue, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type Ref, useCallback, useDeferredValue, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StateLine } from '@/ui/StateLine';
 import { useStore } from 'zustand';
@@ -30,7 +30,7 @@ import { isCancellation } from '@/realtime/sync';
 import { retryPause } from '@/lib/requests';
 import { ThreadReadProvider, useThreadReadRef } from '@/realtime/threadReadContext';
 import { resultThreadRead, threadReceipt, type ThreadReadRef } from '@/realtime/threadScope';
-import { threadKeepsContent, threadReadOnly, threadTimelineFrame, threadViewOf, threadWriter, useThreadPart, useThreadView } from '@/realtime/stores/thread';
+import { threadReadOnly, threadTimelineFrame, threadViewOf, threadWriter, useThreadPart, useThreadView } from '@/realtime/stores/thread';
 import { holds } from '@/lib/permissions';
 import { useAfterDelay } from '@/lib/afterDelay';
 import { Button } from '@/ui/Button';
@@ -60,7 +60,7 @@ function StoredHistory({ snapshot, read }: { snapshot: ThreadSync; read: ThreadR
     threadWriter.reset(read, snapshot, snapshot.has_older);
     return () => threadWriter.evict(read);
   }, [read, snapshot]);
-  const rows = buildRows(view, { detail: preferences.detail, hideHistory: preferences.hideHistory, meId: null }).filter((row) => row.kind !== 'divider' && row.kind !== 'retainedMore');
+  const rows = buildRows(view, { detail: preferences.detail, hideHistory: preferences.hideHistory, meId: null }).filter((row) => row.kind !== 'divider');
   const context: TimelineContext = { threadId: key, threadName: snapshot.thread.name,
     inspection: { threadId: snapshot.thread.id, ...(snapshot.projection === undefined || snapshot.projection === null ? {} : { continuationId: snapshot.projection.viewed_continuation_id }) },
     detail: preferences.detail, hideHistory: preferences.hideHistory, layout: preferences.layout, setLayout: preferences.setLayout, meId: null, canInteract: false, canManage: false, live: false, lit: null, selection: NOT_PICKING };
@@ -92,8 +92,6 @@ export interface TimelineHandle {
 export interface TimelineProps {
   /** Main thread controls and rows can share their view viewport. */
   viewport?: HTMLDivElement | null;
-  /** The opening has painted and may now read earlier history to fill its pane. */
-  fillAfterPaint?: boolean;
   threadId: string;
   /** A retained tab behind another does not mark its items read. */
   shown?: boolean;
@@ -147,7 +145,7 @@ function Skeletons() {
   );
 }
 
-export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = true, item: linked, items: alsoLinked = null, empty, onVisible, onTop, onFollow, follow = true, selection = NOT_PICKING, onVersionSelect, focusPrompt, highlightLink = true, pinApprovals = false, ref }: TimelineProps) {
+export function Timeline({ viewport, threadId, shown = true, item: linked, items: alsoLinked = null, empty, onVisible, onTop, onFollow, follow = true, selection = NOT_PICKING, onVersionSelect, focusPrompt, highlightLink = true, pinApprovals = false, ref }: TimelineProps) {
   const compact = useCompactControls();
   const { t } = useTranslation();
   const read = useThreadReadRef(threadId);
@@ -158,8 +156,6 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
   const socket = useSocketStatus();
   const thread = view.thread;
   const readOnly = threadReadOnly(view);
-  // Rows stay while the conversation is read again; decisions that need the fresh read wait for it.
-  const kept = threadKeepsContent(view);
   const list = useRef<VirtualListHandle>(null);
   const root = useRef<HTMLDivElement>(null);
   const bringing = useRef<AbortController | null>(null);
@@ -178,14 +174,9 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
   const linkActive = linked !== null && (linkIntent.key !== linkKey || !linkIntent.dismissed);
   const [failedLink, setFailedLink] = useState<string | null>(null);
   const requestScope = `${view.read?.lifetime ?? 0}:${view.read?.epoch ?? 0}`;
-  const tail = viewport !== undefined && viewport !== null && view.loaded === 'tail' && linked === null && follow && restored?.atEnd !== false;
-  const [partialOpening, setPartialOpening] = useState<string | null>(null);
-  if (tail && view.hasOlder && partialOpening !== requestScope) setPartialOpening(requestScope);
-  const alignTail = tail && partialOpening === requestScope;
   const [older, setOlder] = useState({ scope: requestScope, loading: false, failed: false });
   const olderRequest = useRef<{ scope: string; before: number } | null>(null);
   const firstSeq = view.items.get(view.order[0] ?? '')?.seq_created;
-  const historyReady = view.read === null || view.read.ready || view.read.provisional;
   const loadingOlder = older.scope === requestScope && older.loading;
   const olderFailed = older.scope === requestScope && older.failed;
   // After a read of older items really failed, the reader's next scroll to the top does not ask again at once: it waits as long as
@@ -203,7 +194,7 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
     () => buildRows(view, { detail: preferences.detail, hideHistory: preferences.hideHistory, meId, ...(revealedIds === undefined ? {} : { revealed: revealedIds }) }),
     // The rows depend on these parts of the view and on nothing else.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [view.order, view.items, view.retainedInputs, view.retainedCursors, view.turns, view.thread, view.read, view.hasOlder, view.hasNewer, view.openedReadSeq, view.openedSeq, preferences.detail, preferences.hideHistory, meId, revealedIds],
+    [view.order, view.items, view.turns, view.thread, view.read, view.hasOlder, view.hasNewer, view.openedReadSeq, view.openedSeq, preferences.detail, preferences.hideHistory, meId, revealedIds],
   );
   // A new row can be expensive or suspend on its renderer. Commit Stop and the current
   // rows first, then let React render appended rows as interruptible work.
@@ -228,7 +219,7 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
     const controller = new AbortController();
     fetchItems(read, { around: restoredItem }, undefined, controller.signal).then((reply) => {
       if (!isCurrentThreadRead(captured) || controller.signal.aborted) return;
-      threadWriter.window(read, reply.items, reply.has_older, reply.has_newer, threadReceipt(reply) ?? captured, reply);
+      threadWriter.window(read, reply.items, reply.has_older, reply.has_newer);
       setPositionRead('done');
     }).catch(() => { if (isCurrentThreadRead(captured) && !controller.signal.aborted) setPositionRead('failed'); });
     return () => controller.abort();
@@ -243,7 +234,7 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
       detail: preferences.detail,
       hideHistory: preferences.hideHistory,
       ...(revealedIds === undefined ? {} : { revealed: revealedIds }),
-      pinApprovals: pinApprovals && (!readOnly || kept),
+      pinApprovals: pinApprovals && !readOnly,
       layout: preferences.layout,
       setLayout: preferences.setLayout,
       meId,
@@ -251,11 +242,11 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
       canManage,
       readOnly,
       onVersionSelect,
-      live: socket.phase === 'ready' && !kept,
+      live: socket.phase === 'ready',
       lit,
       selection: readOnly ? NOT_PICKING : selection,
     }),
-    [threadId, threadName, canInteract, canManage, preferences.detail, preferences.layout, preferences.setLayout, meId, socket.phase, lit, selection, readOnly, kept, onVersionSelect, pinApprovals, preferences.hideHistory, revealedIds],
+    [threadId, threadName, canInteract, canManage, preferences.detail, preferences.layout, preferences.setLayout, meId, socket.phase, lit, selection, readOnly, onVersionSelect, pinApprovals, preferences.hideHistory, revealedIds],
   );
 
   // New rows below the reader's place: counted since they were last at the end.
@@ -269,7 +260,7 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
   // history was replaced) is no failure and leaves nothing on the screen; one that failed leaves a small line, and the
   // conversation stays where it is.
   const readOlder = useCallback(() => {
-    if (!historyReady || !view.hasOlder || loadingOlder || firstSeq === undefined || olderRequest.current?.scope === requestScope) return;
+    if (!view.hasOlder || loadingOlder || firstSeq === undefined || olderRequest.current?.scope === requestScope) return;
     const captured = captureThreadRead(read);
     const request = { scope: requestScope, before: firstSeq };
     olderRequest.current = request;
@@ -287,7 +278,7 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
           throw new Error('The older page did not advance its position');
         }
         olderPause.current = { failures: 0, until: 0 };
-        threadWriter.older(read, reply.items, reply.has_older, receipt, reply);
+        threadWriter.older(read, reply.items, reply.has_older, receipt);
       })
       .catch((error: unknown) => {
         if (!current() || isCancellation(error)) return;
@@ -299,62 +290,11 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
         olderRequest.current = null;
         setOlder((held) => held.scope === requestScope ? { ...held, loading: false } : held);
       });
-  }, [historyReady, view.hasOlder, firstSeq, loadingOlder, read, requestScope]);
+  }, [view.hasOlder, firstSeq, loadingOlder, read, requestScope]);
   const loadOlder = useCallback(() => {
     if (Date.now() < olderPause.current.until) return;
     readOlder();
   }, [readOlder]);
-  // A full page of tool steps can fold to just one line above the final answer. When
-  // there is room above that answer, bring in an earlier page without a wheel gesture.
-  // A page that adds no visible height ends automatic paging of a long run of folded work.
-  const filled = useRef<{ scope: string; cursor: number; height: number } | null>(null);
-  const pinEnd = useRef<{ scope: string; cursor: number } | null>(null);
-  useLayoutEffect(() => {
-    const pending = pinEnd.current;
-    if (pending === null) return;
-    if (!shown || !alignTail || pending.scope !== requestScope || olderFailed) {
-      pinEnd.current = null;
-    } else if (firstSeq !== undefined && firstSeq < pending.cursor) {
-      // Prepending can replace the first folded row, so the virtualizer can lose its
-      // anchor. The page filled from the bottom; hold that end while new rows measure.
-      pinEnd.current = null;
-      list.current?.scrollToEnd();
-    }
-  }, [shown, alignTail, requestScope, olderFailed, firstSeq]);
-  useEffect(() => {
-    if (viewport === undefined || viewport === null) return;
-    const release = () => { pinEnd.current = null; };
-    const events = ['wheel', 'touchstart', 'keydown', 'pointerdown', 'focusin'] as const;
-    for (const event of events) viewport.addEventListener(event, release, { passive: true });
-    return () => {
-      release();
-      for (const event of events) viewport.removeEventListener(event, release);
-    };
-  }, [viewport]);
-  useEffect(() => {
-    const list = root.current;
-    const space = list?.parentElement ?? null;
-    if (!alignTail || !fillAfterPaint || !shown || !historyReady || !view.hasOlder || firstSeq === undefined
-      || loadingOlder || olderFailed || list === null || space === null) return;
-    const fill = () => {
-      // A short folded page cannot be scrolled away from, even if the virtual list last
-      // reported its end before the rows and the surrounding controls were measured.
-      if (!atEnd && viewport.scrollHeight > viewport.clientHeight + 1) return;
-      const height = list.offsetHeight;
-      if (height === 0 || space.clientHeight <= height + 1) return;
-      const last = filled.current;
-      if (last?.scope === requestScope && (last.cursor === firstSeq || height <= last.height)) return;
-      filled.current = { scope: requestScope, cursor: firstSeq, height };
-      pinEnd.current = filled.current;
-      loadOlder();
-    };
-    const frame = requestAnimationFrame(fill);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fill);
-    observer?.observe(viewport);
-    observer?.observe(space);
-    observer?.observe(list);
-    return () => { cancelAnimationFrame(frame); observer?.disconnect(); };
-  }, [alignTail, fillAfterPaint, shown, atEnd, viewport, historyReady, view.hasOlder, firstSeq, loadingOlder, olderFailed, requestScope, loadOlder]);
   const loadOlderAgain = useCallback(() => {
     olderPause.current.until = 0;
     readOlder();
@@ -388,7 +328,7 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
       fetchItems(read, { around: itemId }, undefined, controller.signal)
         .then((reply) => {
           if (!current()) return;
-          threadWriter.window(read, reply.items, reply.has_older, reply.has_newer, threadReceipt(reply) ?? captured, reply);
+          threadWriter.window(read, reply.items, reply.has_older, reply.has_newer);
           show();
         })
         .catch((error: unknown) => { if (current() && !isCancellation(error)) setFailedLink(itemId); });
@@ -545,7 +485,7 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
 
   return (
     <TimelineContextValue.Provider value={context}>
-      <div ref={root} className={viewport === undefined ? "relative flex h-full min-h-0 flex-col" : alignTail ? "relative mt-auto flex min-h-16 flex-col" : "relative flex min-h-16 flex-col"}>
+      <div ref={root} className={viewport === undefined ? "relative flex h-full min-h-0 flex-col" : "relative flex min-h-16 flex-col"}>
         {failedLink !== null && <InlineAlert tone="info">{t('timeline.itemUnavailable')}</InlineAlert>}
         {(loadingOlder || olderFailed) && (
           <div className="absolute top-2 left-1/2 z-(--layer-sticky) -translate-x-1/2">
@@ -565,15 +505,12 @@ export function Timeline({ viewport, fillAfterPaint = false, threadId, shown = t
           label={t('timeline.label')}
           className={viewport === undefined ? "h-full min-h-0 overflow-y-auto" : "min-h-16"}
           count={displayedCount}
-          // A folded turn can mount a whole toolbar. Keep one neighbour at the latest answer
-          // for keyboard travel, and the normal scroll buffer while reading older turns.
-          {...(atEnd && follow && !linkActive && positionRead === 'done' ? { overscan: 1 } : {})}
           startAtEnd={!linkActive || failedLink === linked}
           initialPosition={linked === null && positionRead === 'done' ? restored : null}
           keyOf={rowKey}
           estimate={estimateSize}
           render={renderRow}
-          olderCursor={historyReady && view.hasOlder && !loadingOlder && !olderFailed ? firstSeq : undefined}
+          olderCursor={view.hasOlder && !loadingOlder && !olderFailed ? firstSeq : undefined}
           onNearStart={loadOlder}
           onAtEnd={setAtEnd}
           follow={follow}
@@ -610,12 +547,6 @@ function rowItem(row: Row | undefined): string | null {
       return row.ids[0] ?? null;
     case 'footer':
       return row.inputItemId ?? null;
-    case 'retained':
-      return row.input.after_item;
-    case 'retainedMore':
-      return row.group.after_item;
-    case 'unsent':
-      return null;
     default:
       return null;
   }

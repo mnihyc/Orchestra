@@ -65,5 +65,3 @@ pub mod test_observers;
 pub mod tunnels;
 pub mod upstream;
 pub mod websocket;
-
-pub mod native_fences;

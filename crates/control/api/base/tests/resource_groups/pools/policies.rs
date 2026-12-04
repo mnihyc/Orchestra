@@ -186,19 +186,14 @@ impl Requirements for Priced {
         let priced = RateBook::with_card(card)
             .price(conn, None, "Example", &tokens, Some(20), Some("fast"))
             .await?;
-        let quote = Quote::from_priced(priced).map(|mut quote| {
-            quote.basis["estimate"] = json!("uncached_request");
-            quote.basis["input_tokens"] = json!(tokens.input);
-            quote
-        });
         Ok(orch_engine::resource_choice::Measurements {
-            quote,
+            quote: Quote::from_priced(priced),
             ..Default::default()
         })
     }
 }
 #[tokio::test]
-async fn least_cost_prices_each_eligible_provider_once_and_never_treats_an_unknown_price_as_free() {
+async fn an_unknown_request_price_never_compares_as_free() {
     let world = World::new().await;
     let owner = person(&world, "priced-pool-owner").await;
     let root = make_org(&world, &owner, "Request cost", "request-cost")
@@ -208,7 +203,6 @@ async fn least_cost_prices_each_eligible_provider_once_and_never_treats_an_unkno
     let pool = resource(&world, &owner, root, "pool", "Priced providers").await;
     let unknown = resource(&world, &owner, root, "provider", "Unknown price").await;
     let known = resource(&world, &owner, root, "provider", "Known price").await;
-    let child = resource(&world, &owner, root, "pool", "Nested providers").await;
     let mut tx = world.db.pool.begin().await.unwrap();
     sqlx::query("UPDATE pools SET kind='provider',definition=$2 WHERE id=$1").bind(pool).bind(json!({"kind":"provider","enabled":true,"policy":{"type":"least_cost"},"lend_members":false,"members":[],"config":{}})).execute(&mut *tx).await.unwrap();
     for (position, id) in [unknown, known].iter().enumerate() {
@@ -219,31 +213,6 @@ async fn least_cost_prices_each_eligible_provider_once_and_never_treats_an_unkno
         .bind(orch_types::new_id())
         .bind(i64::try_from(position).unwrap())
         .bind(json!({"type":"single","resource":{"kind":"provider","id":id}}))
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    }
-    sqlx::query("UPDATE pools SET kind='provider',definition=$2 WHERE id=$1")
-        .bind(child)
-        .bind(json!({"kind":"provider","enabled":true,"policy":{"type":"ordered"},"lend_members":false,"members":[],"config":{}}))
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    for (parent, position, rule) in [
-        (pool, 2, json!({"type":"pool","kind":"provider","id":child})),
-        (
-            child,
-            0,
-            json!({"type":"single","resource":{"kind":"provider","id":known}}),
-        ),
-    ] {
-        sqlx::query(
-            "INSERT INTO pool_members(pool_id,id,position,rule,enabled) VALUES($1,$2,$3,$4,true)",
-        )
-        .bind(parent)
-        .bind(orch_types::new_id())
-        .bind(i64::from(position))
-        .bind(rule)
         .execute(&mut *tx)
         .await
         .unwrap();
@@ -264,331 +233,16 @@ async fn least_cost_prices_each_eligible_provider_once_and_never_treats_an_unkno
         .await
         .unwrap();
     assert_eq!(choice.leaf, Some(Leaf::Provider { id: known }));
-    let prices: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT reason,cost::text FROM pool_choice_members WHERE choice_id=$1 AND leaf->>'id'=$2 ORDER BY ordinal",
+    let price: Option<String> = sqlx::query_scalar(
+        "SELECT cost::text FROM pool_choice_members WHERE choice_id=$1 AND leaf->>'id'=$2",
     )
     .bind(id)
     .bind(known.to_string())
-    .fetch_all(&mut *tx)
+    .fetch_one(&mut *tx)
     .await
     .unwrap();
-    assert_eq!(
-        prices,
-        vec![
-            (None, Some("0.000260".into())),
-            (Some("duplicate_member".into()), None)
-        ],
-        "the skipped second path must not carry a price into choice history"
-    );
-    let read_id: Id = sqlx::query_scalar("SELECT read_id FROM pool_choices WHERE id=$1")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
+    assert_eq!(price.as_deref(), Some("0.000260"));
     tx.commit().await.unwrap();
-
-    use orch_api_contract::pools::{PoolChoiceDetailsGet, PoolChoiceDetailsQuery};
-    let pool_only = key(
-        &world,
-        &owner,
-        vec![rule(
-            "PoolChoiceDetailsGet",
-            "pool",
-            pool,
-            &["pool"],
-            "read",
-        )],
-    )
-    .await;
-    for (token, can_read_member) in [(&owner.token, true), (&pool_only, false)] {
-        let details = world
-            .app
-            .call(PoolChoiceDetailsGet, &[&pool, &read_id])
-            .token(token)
-            .query(&PoolChoiceDetailsQuery::default())
-            .send()
-            .await
-            .ok();
-        assert_eq!(details.items.len(), 3);
-        assert!(details.next.is_none());
-        assert_eq!(
-            details
-                .items
-                .iter()
-                .filter(|row| row.cost.is_some())
-                .count(),
-            usize::from(can_read_member)
-        );
-        for row in details.items {
-            let basis = serde_json::to_value(&row).unwrap()["cost_basis"].clone();
-            if can_read_member
-                && row.reason.is_none()
-                && row.resource == Some(Leaf::Provider { id: known })
-            {
-                assert_eq!(basis, json!({"source":"rate_card","uncached_input":true}));
-            } else {
-                assert!(row.cost.is_none() && basis.is_null());
-            }
-        }
-    }
-}
-
-#[tokio::test]
-async fn an_idle_environment_reports_zero_running_threads_without_inventing_machine_load() {
-    let world = World::new().await;
-    let owner = person(&world, "environment-load-owner").await;
-    let root = make_org(&world, &owner, "Environment load", "environment-load")
-        .await
-        .base
-        .id;
-    let id = resource(&world, &owner, root, "environment", "Idle environment").await;
-    let mut conn = world.conn().await;
-    let now = Time::new(world.now());
-    let principal = Principal::load(&mut conn, Caller::session(owner.id()), now)
-        .await
-        .unwrap();
-    let measured = Eligible
-        .measurements(&mut conn, &principal, &Leaf::Environment { id }, &[])
-        .await
-        .unwrap();
-    assert_eq!(measured.loads, json!({"threads":{"score":0.0,"at":now}}));
-    let missing = Eligible
-        .measurements(
-            &mut conn,
-            &principal,
-            &Leaf::Environment {
-                id: orch_types::new_id(),
-            },
-            &[],
-        )
-        .await
-        .unwrap();
-    assert!(missing.loads.get("threads").is_none());
-}
-
-#[tokio::test]
-async fn only_a_fresh_sample_from_the_environments_current_machine_session_and_attachment_ranks_load()
- {
-    use orch_db::queries::{environments, resources};
-    use orch_link_contract::events::EnvironmentSample;
-    let world = World::new().await;
-    let owner = person(&world, "attached-environment-owner").await;
-    let home = make_org(
-        &world,
-        &owner,
-        "Attached environment",
-        "attached-environment",
-    )
-    .await
-    .base
-    .id;
-    let environment = resource(&world, &owner, home, "environment", "Attached").await;
-    let machine = resource(&world, &owner, home, "machine", "Reporting machine").await;
-    let mut conn = world.conn().await;
-    sqlx::query("UPDATE environments SET machine_id=$2,generation=1,status='running' WHERE id=$1")
-        .bind(environment)
-        .bind(machine)
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-    let first = new_id();
-    let second = new_id();
-    let at = Time::new(world.now());
-    resources::set_session_presence(&mut conn, machine, true, None, Some(first), at.get())
-        .await
-        .unwrap();
-    let mut reported: EnvironmentSample = serde_json::from_value(json!({
-        "generation":1,"cpu_interval_started_at":at, "sample":{"at":at,"cpu_percent":0.0,"cpu_limit_millis":2000,
-        "memory_bytes":256,"memory_limit_bytes":1024,"disk_used_bytes":null,"disk_limit_bytes":null,
-        "net_rx_bps":0,"net_tx_bps":0,"pids":3}
-    }))
-    .unwrap();
-    let principal = Principal::load(&mut conn, Caller::session(owner.id()), at)
-        .await
-        .unwrap();
-    let leaf = Leaf::Environment { id: environment };
-    let save = environments::record_load_sample;
-    assert!(
-        save(&mut conn, environment, machine, first, &reported, at, 60)
-            .await
-            .unwrap()
-    );
-    let read = Eligible
-        .measurements(&mut conn, &principal, &leaf, &[])
-        .await
-        .unwrap();
-    assert_eq!(
-        read.loads,
-        json!({"cpu":{"score":0.0,"at":at},"memory":{"score":25.0,"at":at},
-        "combined":{"score":25.0,"at":at},"processes":{"score":3.0,"at":at},"threads":{"score":0.0,"at":at}})
-    );
-
-    world.advance(chrono::Duration::seconds(1));
-    let later = Time::new(world.now());
-    let principal = Principal::load(&mut conn, Caller::session(owner.id()), later)
-        .await
-        .unwrap();
-    resources::set_session_presence(&mut conn, machine, true, None, Some(second), later.get())
-        .await
-        .unwrap();
-    let no_sample = json!({"threads":{"score":0.0,"at":later}});
-    assert_eq!(
-        Eligible
-            .measurements(&mut conn, &principal, &leaf, &[])
-            .await
-            .unwrap()
-            .loads,
-        no_sample
-    );
-    reported.sample.at = later;
-    assert!(
-        !save(&mut conn, environment, machine, first, &reported, later, 60)
-            .await
-            .unwrap()
-    );
-    assert!(
-        save(
-            &mut conn,
-            environment,
-            machine,
-            second,
-            &reported,
-            later,
-            60
-        )
-        .await
-        .unwrap()
-    );
-
-    let after_reconnect = Eligible
-        .measurements(&mut conn, &principal, &leaf, &[])
-        .await
-        .unwrap();
-    assert_eq!(
-        after_reconnect.loads,
-        json!({"memory":{"score":25.0,"at":later},
-        "processes":{"score":3.0,"at":later},"threads":{"score":0.0,"at":later}}),
-        "a CPU interval starting on the disconnected session cannot rank the new session"
-    );
-
-    sqlx::query("UPDATE environments SET generation=2 WHERE id=$1")
-        .bind(environment)
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-    assert_eq!(
-        Eligible
-            .measurements(&mut conn, &principal, &leaf, &[])
-            .await
-            .unwrap()
-            .loads,
-        no_sample
-    );
-    assert!(
-        !save(
-            &mut conn,
-            environment,
-            machine,
-            second,
-            &reported,
-            later,
-            60
-        )
-        .await
-        .unwrap()
-    );
-    reported.generation = 2;
-    reported.cpu_interval_started_at = None;
-    assert!(
-        save(
-            &mut conn,
-            environment,
-            machine,
-            second,
-            &reported,
-            later,
-            60
-        )
-        .await
-        .unwrap()
-    );
-    let baseline = Eligible
-        .measurements(&mut conn, &principal, &leaf, &[])
-        .await
-        .unwrap();
-    assert_eq!(
-        baseline.loads,
-        json!({"memory":{"score":25.0,"at":later},
-        "processes":{"score":3.0,"at":later},"threads":{"score":0.0,"at":later}})
-    );
-    reported.sample.at = at;
-    assert!(
-        !save(
-            &mut conn,
-            environment,
-            machine,
-            second,
-            &reported,
-            later,
-            60
-        )
-        .await
-        .unwrap()
-    );
-    assert_eq!(
-        Eligible
-            .measurements(&mut conn, &principal, &leaf, &[])
-            .await
-            .unwrap()
-            .loads["processes"]["at"],
-        json!(later)
-    );
-    world.advance(chrono::Duration::seconds(61));
-    let expired = Time::new(world.now());
-    let principal = Principal::load(&mut conn, Caller::session(owner.id()), expired)
-        .await
-        .unwrap();
-    assert_eq!(
-        Eligible
-            .measurements(&mut conn, &principal, &leaf, &[])
-            .await
-            .unwrap()
-            .loads,
-        json!({"threads":{"score":0.0,"at":expired}})
-    );
-}
-
-#[tokio::test]
-async fn an_idle_host_shows_its_placement_thread_count_before_a_machine_sample_arrives() {
-    let world = World::new().await;
-    let owner = person(&world, "host-thread-owner").await;
-    let root = make_org(&world, &owner, "Host activity", "host-activity")
-        .await
-        .base
-        .id;
-    let host = resource(&world, &owner, root, "host", "Idle host").await;
-    let mut conn = world.conn().await;
-    let now = Time::new(world.now());
-    let principal = Principal::load(&mut conn, Caller::session(owner.id()), now)
-        .await
-        .unwrap();
-    let read = Eligible
-        .measurements(&mut conn, &principal, &Leaf::Host { id: host }, &[])
-        .await
-        .unwrap();
-    assert_eq!(read.loads, json!({"threads":{"score":0.0,"at":now}}));
-    let missing = Eligible
-        .measurements(
-            &mut conn,
-            &principal,
-            &Leaf::Host {
-                id: orch_types::new_id(),
-            },
-            &[],
-        )
-        .await
-        .unwrap();
-    assert_eq!(missing.loads, json!({}));
 }
 
 #[tokio::test]
@@ -629,34 +283,6 @@ async fn an_observed_zero_load_is_ready_while_an_unreported_load_is_not_zero() {
     .await
     .unwrap();
     tx.commit().await.unwrap();
-    assert_eq!(
-        choose(&world, &owner, pool, orch_types::new_id())
-            .await
-            .leaf,
-        Some(Leaf::Host { id: known })
-    );
-    // A reconnect invalidates the previous session's sample, even when it reported zero.
-    world.advance(chrono::Duration::seconds(1));
-    sqlx::query(
-        "UPDATE machines SET session_started_at=$2 WHERE id=(SELECT machine_id FROM hosts WHERE id=$1)",
-    )
-    .bind(known)
-    .bind(world.now())
-    .execute(&world.db.pool)
-    .await
-    .unwrap();
-    assert!(
-        choose(&world, &owner, pool, orch_types::new_id())
-            .await
-            .leaf
-            .is_none()
-    );
-    sqlx::query("UPDATE hosts SET load_at=$2 WHERE id=$1")
-        .bind(known)
-        .bind(world.now())
-        .execute(&world.db.pool)
-        .await
-        .unwrap();
     assert_eq!(
         choose(&world, &owner, pool, orch_types::new_id())
             .await

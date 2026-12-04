@@ -319,17 +319,6 @@ impl native::Selected for Details {
                 } else {
                     None
                 };
-                let cost_basis =
-                    if readable && leaf.is_some() && row.cost.is_some() && row.reason.is_none() {
-                        row.rate_source
-                            .and_then(|source| serde_json::from_value(source).ok())
-                            .map(|source| api::PoolCostBasis {
-                                source,
-                                uncached_input: row.uncached_input,
-                            })
-                    } else {
-                        None
-                    };
                 items.push(api::PoolChoiceDetail {
                     ordinal: row.ordinal,
                     resource: if readable { leaf } else { None },
@@ -340,7 +329,6 @@ impl native::Selected for Details {
                         Some("member_hidden".into())
                     },
                     cost: if readable { row.cost } else { None },
-                    cost_basis,
                 });
             }
             Ok((

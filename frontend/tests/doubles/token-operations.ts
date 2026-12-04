@@ -638,60 +638,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
     ]
   },
   {
-    "operation_id": "AdminBundledNodeEnrollmentGet",
-    "method": "GET",
-    "path": "/admin/bundled-node/enrollment",
-    "title": "Shows bundled host enrollment to a system administrator.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": false,
-        "operation": "AdminBundledNodeEnrollmentGet",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "read",
-            "resources": [
-              "system"
-            ],
-            "target": {
-              "kind": "system"
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "AdminBundledNodeEnrollmentRetry",
-    "method": "POST",
-    "path": "/admin/bundled-node/enrollment/retry",
-    "title": "Wakes the automatic registration task after the administrator corrects a failure.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": false,
-        "operation": "AdminBundledNodeEnrollmentRetry",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "manage",
-            "resources": [
-              "system"
-            ],
-            "target": {
-              "kind": "system"
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
     "operation_id": "AdminCapabilityDelete",
     "method": "DELETE",
     "path": "/admin/capabilities/{key}",
@@ -2210,70 +2156,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
             "target": {
               "kind": "path",
               "value": "id"
-            },
-            "usage": "response_content"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "AdminServerUpdateGet",
-    "method": "GET",
-    "path": "/admin/server-update",
-    "title": "Reads the current server release, native update condition and retained job.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": false,
-        "operation": "AdminServerUpdateGet",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "read",
-            "resources": [
-              "system"
-            ],
-            "target": {
-              "kind": "system"
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "AdminServerUpdateStart",
-    "method": "POST",
-    "path": "/admin/server-update",
-    "title": "Runs the selected release through the bundled node's existing host updater, or joins its open job.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": false,
-        "operation": "AdminServerUpdateStart",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "manage",
-            "resources": [
-              "system"
-            ],
-            "target": {
-              "kind": "system"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "system"
-            ],
-            "target": {
-              "kind": "system"
             },
             "usage": "response_content"
           }
@@ -6672,26 +6554,10 @@ export const TOKEN_OPERATIONS: Operation[] = [
     "variants": []
   },
   {
-    "operation_id": "AuthSessionOpen",
-    "method": "POST",
-    "path": "/auth/session/open",
-    "title": "Restores the cookie session and answers the page's first native reads with it, as lines of JSON: the session first (null without a cookie), then each read as it is ready, by its position in the query.",
-    "delegation": "authentication_protocol",
-    "variants": []
-  },
-  {
     "operation_id": "AuthSessionRestore",
     "method": "POST",
     "path": "/auth/session",
     "title": "Restores this browser's cookie session, or answers null when no cookie is present.",
-    "delegation": "authentication_protocol",
-    "variants": []
-  },
-  {
-    "operation_id": "AuthSessionThreadOpen",
-    "method": "POST",
-    "path": "/auth/session/thread/{id}",
-    "title": "Restores the cookie session and opens its addressed thread with the same access as the native read.",
     "delegation": "authentication_protocol",
     "variants": []
   },
@@ -7583,6 +7449,51 @@ export const TOKEN_OPERATIONS: Operation[] = [
               "value": "message_name_groups"
             },
             "usage": "required"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "operation_id": "ChatDuplicatePreview",
+    "method": "POST",
+    "path": "/chats/{id}/duplicate/preview",
+    "title": "Counts the original contributors eligible for the existing optional explicit notice.",
+    "delegation": "business",
+    "variants": [
+      {
+        "legacy_tokens": true,
+        "operation": "ChatDuplicatePreview",
+        "name": "",
+        "selector": "",
+        "facets": [
+          {
+            "action": "read",
+            "resources": [
+              "chat"
+            ],
+            "target": {
+              "kind": "typed_path",
+              "value": {
+                "parameter": "id",
+                "kind": "chat"
+              }
+            },
+            "usage": "required"
+          },
+          {
+            "action": "read",
+            "resources": [
+              "chat"
+            ],
+            "target": {
+              "kind": "typed_path",
+              "value": {
+                "parameter": "id",
+                "kind": "chat"
+              }
+            },
+            "usage": "response_content"
           }
         ]
       }
@@ -25422,37 +25333,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
     ]
   },
   {
-    "operation_id": "MachineGatewaySet",
-    "method": "PUT",
-    "path": "/machines/{machine_id}/gateway",
-    "title": "Saves the primary gateway choice on its actual machine; the native reply is durable before reconnect.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "MachineGatewaySet",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "manage",
-            "resources": [
-              "machine"
-            ],
-            "target": {
-              "kind": "typed_path",
-              "value": {
-                "parameter": "machine_id",
-                "kind": "machine"
-              }
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
     "operation_id": "MachineGet",
     "method": "GET",
     "path": "/machines/{id}",
@@ -28177,7 +28057,7 @@ export const TOKEN_OPERATIONS: Operation[] = [
     "operation_id": "MeFavoriteList",
     "method": "GET",
     "path": "/me/favorites",
-    "title": "Lists the caller's own shortcuts (what they starred), in order: places and threads, documents and chats.",
+    "title": "Lists the caller's favorites, in order.",
     "delegation": "business",
     "variants": [
       {
@@ -28627,14 +28507,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
         ]
       }
     ]
-  },
-  {
-    "operation_id": "MeLandingGet",
-    "method": "GET",
-    "path": "/me/landing",
-    "title": "Continues a browser sign-in with the shell and its remembered thread's authorized first screen.",
-    "delegation": "authentication_protocol",
-    "variants": []
   },
   {
     "operation_id": "MeLimitsGet",
@@ -29111,60 +28983,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
         "facets": [
           {
             "action": "manage",
-            "resources": [
-              "account"
-            ],
-            "target": {
-              "kind": "current_account"
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "MePickerRecentCreate",
-    "method": "POST",
-    "path": "/me/picker-recents",
-    "title": "Promotes one key atomically without replacing another device's choices.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "MePickerRecentCreate",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "write",
-            "resources": [
-              "account"
-            ],
-            "target": {
-              "kind": "current_account"
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "MePickerRecentsGet",
-    "method": "GET",
-    "path": "/me/picker-recents",
-    "title": "Reads this person's recent picker choices in one preference read.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "MePickerRecentsGet",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "read",
             "resources": [
               "account"
             ],
@@ -30215,222 +30033,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
     "variants": []
   },
   {
-    "operation_id": "MountCopyCreate",
-    "method": "POST",
-    "path": "/mounts/{id}/copy",
-    "title": "Accepts the reviewed standalone copy, keeping displaced data and joining a repeated acceptance.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "MountCopyCreate",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "write",
-            "resources": [
-              "mount"
-            ],
-            "target": {
-              "kind": "path",
-              "value": "id"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "manage",
-            "resources": [
-              "machine"
-            ],
-            "target": {
-              "kind": "resolved",
-              "value": "mount_copy_reader"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "manage",
-            "resources": [
-              "machine"
-            ],
-            "target": {
-              "kind": "resolved",
-              "value": "mount_copy_writer"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "mount"
-            ],
-            "target": {
-              "kind": "path",
-              "value": "id"
-            },
-            "usage": "response_content"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "machine"
-            ],
-            "target": {
-              "kind": "resolved",
-              "value": "mount_copy_reader"
-            },
-            "usage": "response_content"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "machine"
-            ],
-            "target": {
-              "kind": "resolved",
-              "value": "mount_copy_writer"
-            },
-            "usage": "response_content"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "MountCopyLatest",
-    "method": "GET",
-    "path": "/mounts/{id}/copy",
-    "title": "Reads this person's latest durable copy job without exposing its native recipe.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "MountCopyLatest",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "read",
-            "resources": [
-              "mount"
-            ],
-            "target": {
-              "kind": "path",
-              "value": "id"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "job"
-            ],
-            "target": {
-              "kind": "resolved_collection",
-              "value": "mount_copy_jobs"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "machine"
-            ],
-            "target": {
-              "kind": "resolved_collection",
-              "value": "mount_copy_machine_names"
-            },
-            "usage": "response_content"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "MountCopyPreflight",
-    "method": "POST",
-    "path": "/mounts/{id}/copy-plan",
-    "title": "Reviews a standalone copy of one location's data to another allowed machine.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "MountCopyPreflight",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "write",
-            "resources": [
-              "mount"
-            ],
-            "target": {
-              "kind": "path",
-              "value": "id"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "manage",
-            "resources": [
-              "machine"
-            ],
-            "target": {
-              "kind": "resolved",
-              "value": "mount_copy_reader"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "manage",
-            "resources": [
-              "machine"
-            ],
-            "target": {
-              "kind": "resolved",
-              "value": "mount_copy_writer"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "mount"
-            ],
-            "target": {
-              "kind": "path",
-              "value": "id"
-            },
-            "usage": "response_content"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "machine"
-            ],
-            "target": {
-              "kind": "resolved",
-              "value": "mount_copy_reader"
-            },
-            "usage": "response_content"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "machine"
-            ],
-            "target": {
-              "kind": "resolved",
-              "value": "mount_copy_writer"
-            },
-            "usage": "response_content"
-          }
-        ]
-      }
-    ]
-  },
-  {
     "operation_id": "MountCreate",
     "method": "POST",
     "path": "/mounts",
@@ -30539,7 +30141,7 @@ export const TOKEN_OPERATIONS: Operation[] = [
     "operation_id": "MountDelete",
     "method": "DELETE",
     "path": "/mounts/{id}",
-    "title": "Deletes the definition through the common cleanup job, keeping data unless its displayed fate is confirmed.",
+    "title": "Deletes a mount that no scope enables.",
     "delegation": "business",
     "variants": [
       {
@@ -30551,319 +30153,12 @@ export const TOKEN_OPERATIONS: Operation[] = [
           {
             "action": "manage",
             "resources": [
-              "org",
-              "project",
-              "topic",
-              "thread",
-              "document",
-              "document_container",
-              "environment",
-              "provider",
-              "host",
-              "machine",
-              "mount",
-              "skill",
-              "template",
-              "agent",
-              "mcp_server",
-              "account",
-              "system",
-              "export",
-              "import",
-              "upload"
+              "mount"
             ],
             "target": {
-              "kind": "resolved",
-              "value": "storage_namespace"
+              "kind": "permission_object"
             },
             "usage": "required"
-          },
-          {
-            "action": "manage",
-            "resources": [
-              "org",
-              "project",
-              "topic",
-              "thread",
-              "document",
-              "document_container",
-              "environment",
-              "provider",
-              "host",
-              "machine",
-              "mount",
-              "skill",
-              "template",
-              "agent",
-              "mcp_server",
-              "account",
-              "system",
-              "export",
-              "import",
-              "upload"
-            ],
-            "target": {
-              "kind": "resolved_collection",
-              "value": "storage_records"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "manage",
-            "resources": [
-              "org",
-              "project",
-              "topic",
-              "thread",
-              "document",
-              "document_container",
-              "environment",
-              "provider",
-              "host",
-              "machine",
-              "mount",
-              "skill",
-              "template",
-              "agent",
-              "mcp_server",
-              "account",
-              "system",
-              "export",
-              "import",
-              "upload"
-            ],
-            "target": {
-              "kind": "resolved_collection",
-              "value": "cleanup_destinations"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "org",
-              "project",
-              "topic",
-              "thread",
-              "document",
-              "document_container",
-              "environment",
-              "provider",
-              "host",
-              "machine",
-              "mount",
-              "skill",
-              "template",
-              "agent",
-              "mcp_server",
-              "account",
-              "system",
-              "export",
-              "import",
-              "upload"
-            ],
-            "target": {
-              "kind": "resolved_collection",
-              "value": "cleanup_content"
-            },
-            "usage": "response_content"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "org",
-              "project",
-              "topic",
-              "thread",
-              "document",
-              "document_container",
-              "environment",
-              "provider",
-              "host",
-              "machine",
-              "mount",
-              "skill",
-              "template",
-              "agent",
-              "mcp_server",
-              "account",
-              "system",
-              "export",
-              "import",
-              "upload"
-            ],
-            "target": {
-              "kind": "resolved_collection",
-              "value": "storage_names"
-            },
-            "usage": "response_content"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "MountDeletePreflight",
-    "method": "POST",
-    "path": "/mounts/{id}/delete-plan",
-    "title": "Previews removal of the definition, its next-start consequences and the fates of owned data.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "MountDeletePreflight",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "manage",
-            "resources": [
-              "org",
-              "project",
-              "topic",
-              "thread",
-              "document",
-              "document_container",
-              "environment",
-              "provider",
-              "host",
-              "machine",
-              "mount",
-              "skill",
-              "template",
-              "agent",
-              "mcp_server",
-              "account",
-              "system",
-              "export",
-              "import",
-              "upload"
-            ],
-            "target": {
-              "kind": "resolved",
-              "value": "storage_namespace"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "manage",
-            "resources": [
-              "org",
-              "project",
-              "topic",
-              "thread",
-              "document",
-              "document_container",
-              "environment",
-              "provider",
-              "host",
-              "machine",
-              "mount",
-              "skill",
-              "template",
-              "agent",
-              "mcp_server",
-              "account",
-              "system",
-              "export",
-              "import",
-              "upload"
-            ],
-            "target": {
-              "kind": "resolved_collection",
-              "value": "storage_records"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "manage",
-            "resources": [
-              "org",
-              "project",
-              "topic",
-              "thread",
-              "document",
-              "document_container",
-              "environment",
-              "provider",
-              "host",
-              "machine",
-              "mount",
-              "skill",
-              "template",
-              "agent",
-              "mcp_server",
-              "account",
-              "system",
-              "export",
-              "import",
-              "upload"
-            ],
-            "target": {
-              "kind": "resolved_collection",
-              "value": "cleanup_destinations"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "org",
-              "project",
-              "topic",
-              "thread",
-              "document",
-              "document_container",
-              "environment",
-              "provider",
-              "host",
-              "machine",
-              "mount",
-              "skill",
-              "template",
-              "agent",
-              "mcp_server",
-              "account",
-              "system",
-              "export",
-              "import",
-              "upload"
-            ],
-            "target": {
-              "kind": "resolved_collection",
-              "value": "cleanup_content"
-            },
-            "usage": "response_content"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "org",
-              "project",
-              "topic",
-              "thread",
-              "document",
-              "document_container",
-              "environment",
-              "provider",
-              "host",
-              "machine",
-              "mount",
-              "skill",
-              "template",
-              "agent",
-              "mcp_server",
-              "account",
-              "system",
-              "export",
-              "import",
-              "upload"
-            ],
-            "target": {
-              "kind": "resolved_collection",
-              "value": "storage_names"
-            },
-            "usage": "response_content"
           }
         ]
       }
@@ -36236,76 +35531,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
     ]
   },
   {
-    "operation_id": "NodeShortcutCreate",
-    "method": "POST",
-    "path": "/nodes/{id}/shortcuts",
-    "title": "Keeps a shortcut to a thing the caller may open in a place where they may add documents; the one kept there already answers.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "NodeShortcutCreate",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "write",
-            "resources": [
-              "org",
-              "project",
-              "topic"
-            ],
-            "target": {
-              "kind": "permission_object"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "org",
-              "project",
-              "topic"
-            ],
-            "target": {
-              "kind": "permission_object"
-            },
-            "usage": "response_content"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "NodeShortcutList",
-    "method": "GET",
-    "path": "/nodes/{id}/shortcuts",
-    "title": "Lists the shortcuts kept in a place, in order, each with its target as the caller may see it now.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "NodeShortcutList",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "read",
-            "resources": [
-              "org",
-              "project",
-              "topic"
-            ],
-            "target": {
-              "kind": "permission_object"
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
     "operation_id": "NodeSubscriptionDelete",
     "method": "DELETE",
     "path": "/nodes/{id}/subscription",
@@ -37512,8 +36737,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
             "action": "read",
             "resources": [
               "host",
-              "mcp_server",
-              "mount",
               "environment",
               "provider",
               "machine",
@@ -44965,68 +44188,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
     ]
   },
   {
-    "operation_id": "PublicAddressGet",
-    "method": "GET",
-    "path": "/admin/public-address",
-    "title": "Reads the revision and effective addresses in Management.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "PublicAddressGet",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "read",
-            "resources": [
-              "system"
-            ],
-            "target": {
-              "kind": "system"
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "PublicAddressProofGet",
-    "method": "GET",
-    "path": "/public-address/proof",
-    "title": "Proves that this browser origin reaches the same installation without signing anyone in.",
-    "delegation": "public",
-    "variants": []
-  },
-  {
-    "operation_id": "PublicAddressUpdate",
-    "method": "PUT",
-    "path": "/admin/public-address",
-    "title": "Prepares the edge and publishes one current-revision address draft.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "PublicAddressUpdate",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "manage",
-            "resources": [
-              "system"
-            ],
-            "target": {
-              "kind": "system"
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
     "operation_id": "ReferencePreviewGet",
     "method": "GET",
     "path": "/references/preview",
@@ -45131,17 +44292,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
             "target": {
               "kind": "resolved",
               "value": "requested_resources"
-            },
-            "usage": "required"
-          },
-          {
-            "action": "read",
-            "resources": [
-              "environment"
-            ],
-            "target": {
-              "kind": "resolved_collection",
-              "value": "library_owned_environments"
             },
             "usage": "required"
           },
@@ -47816,60 +46966,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
               "value": "node_sources"
             },
             "usage": "response_content"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "ShortcutDelete",
-    "method": "DELETE",
-    "path": "/shortcuts/{id}",
-    "title": "Removes a shortcut; its target is not touched.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "ShortcutDelete",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "write",
-            "resources": [
-              "account"
-            ],
-            "target": {
-              "kind": "current_account"
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "ShortcutMove",
-    "method": "POST",
-    "path": "/shortcuts/{id}/move",
-    "title": "Moves a shortcut to another place, or into the caller's own list; its target is not touched.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "ShortcutMove",
-        "name": "",
-        "selector": "",
-        "facets": [
-          {
-            "action": "write",
-            "resources": [
-              "account"
-            ],
-            "target": {
-              "kind": "current_account"
-            },
-            "usage": "required"
           }
         ]
       }
@@ -54935,51 +54031,6 @@ export const TOKEN_OPERATIONS: Operation[] = [
       {
         "legacy_tokens": true,
         "operation": "ThreadSegmentList.inspect_deleted",
-        "name": "inspect_deleted",
-        "selector": "inspect_deleted is true; apply the stored thread restoration rule",
-        "facets": [
-          {
-            "action": "manage",
-            "resources": [
-              "thread"
-            ],
-            "target": {
-              "kind": "permission_object"
-            },
-            "usage": "required"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "operation_id": "ThreadSessionSkillsGet",
-    "method": "GET",
-    "path": "/threads/{id}/session-skills",
-    "title": "Actual accepted session skills under current thread and nested resource/source authority.",
-    "delegation": "business",
-    "variants": [
-      {
-        "legacy_tokens": true,
-        "operation": "ThreadSessionSkillsGet.read",
-        "name": "read",
-        "selector": "inspect_deleted is not true",
-        "facets": [
-          {
-            "action": "read",
-            "resources": [
-              "thread"
-            ],
-            "target": {
-              "kind": "permission_object"
-            },
-            "usage": "required"
-          }
-        ]
-      },
-      {
-        "legacy_tokens": true,
-        "operation": "ThreadSessionSkillsGet.inspect_deleted",
         "name": "inspect_deleted",
         "selector": "inspect_deleted is true; apply the stored thread restoration rule",
         "facets": [

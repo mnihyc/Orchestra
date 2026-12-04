@@ -63,7 +63,7 @@ cd ~/orch/deploy
    ```
 
    The password has at least 24 characters of letters, digits, `-` and `_`. `update.sh` refuses a short one, one with other characters (it goes into a URL) and a placeholder. Keep `.env` readable by its owner alone.
-2. In `config/orch.toml`, set `public_url` in `[system]` to the HTTPS address people open (for a trial, `"http://127.0.0.1:5180"`). For a loopback trial, set `web_push_contact` in the same section to your public HTTPS contact page or `mailto:` address for delivery through push services that require a sender contact.
+2. In `config/orch.toml`, set `public_url` in `[system]` to the HTTPS address people open (for a trial, `"http://127.0.0.1:5180"`).
 3. In the same file, replace the example address in `[[gateway.endpoints]]` with an address that machines can reach on the gateway port, and that also answers from inside the stack. While the example is there, **Add machine** gives no command and environments cannot connect. The bundled node comes online without it. See [The HTTPS front](edge.md) for the addresses, and [Configuration](configuration.md#set-the-stacks-env) for the other settings of `.env`.
 
 ## 4. Start

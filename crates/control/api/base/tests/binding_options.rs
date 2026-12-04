@@ -1323,35 +1323,6 @@ async fn a_translated_pairing_shows_its_actual_interfaces_and_limits_before_poli
 }
 
 #[tokio::test]
-async fn a_directory_choice_reads_updated_capacity_with_its_machine_view_permission() {
-    let s = Scene::new().await;
-    let thread = s.thread().await.base.id;
-    let directory = a_directory_on_a_machine(&s, "Measured directory").await;
-    names(
-        &s,
-        "machine",
-        s.rig.machine_id,
-        "machine.view",
-        &s.ada,
-        json!({}),
-    )
-    .await;
-    for memory in [42_764_201_984_i64, 41_696_751_616] {
-        sqlx::query("UPDATE machines SET facts=COALESCE(facts,'{}'::jsonb) || $2 WHERE id=$1")
-            .bind(s.rig.machine_id)
-            .bind(json!({"cpus":4,"memory_bytes":memory,"data_volume_bytes":128_000_000_000_i64,"capacity_refresh_secs":600}))
-            .execute(&mut *s.rig.db.acquire().await.unwrap()).await.unwrap();
-        let options = options_for(&s, &s.ada, thread).await;
-        let shown = options
-            .environments
-            .iter()
-            .find(|p| p.environment.id == directory)
-            .unwrap();
-        assert_eq!(shown.capacity.as_ref().unwrap().memory_bytes, Some(memory));
-    }
-}
-
-#[tokio::test]
 async fn each_creation_default_names_only_its_own_lock() {
     use orch_api_contract::settings::{NodeSettingSet, NodeSettingSetBody};
     for key in [

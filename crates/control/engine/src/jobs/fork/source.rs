@@ -1447,12 +1447,6 @@ pub(super) async fn freeze_target(
         .await?;
     }
     check_target(&mut tx, recipe, &target).await?;
-    orch_db::queries::session_dependencies::prepare(
-        &mut tx,
-        &snapshot.segment,
-        snapshot.key.machine,
-    )
-    .await?;
     tx.commit().await.map_err(orch_db::DbError::from)?;
     Ok(())
 }
@@ -1623,7 +1617,6 @@ pub(super) async fn save(
         &mut tx,
         &orch_db::queries::link::NewCommand {
             content_transit: false,
-            native_target: None,
             id: saved.id,
             machine_id: saved.machine,
             kind: saved.kind.as_str(),

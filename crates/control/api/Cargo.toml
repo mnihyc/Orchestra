@@ -1897,10 +1897,6 @@ name = "shares_manage"
 path = "base/tests/shares_manage.rs"
 
 [[test]]
-name = "shortcuts"
-path = "base/tests/shortcuts.rs"
-
-[[test]]
 name = "sign_in"
 path = "base/tests/sign_in.rs"
 
@@ -2059,10 +2055,6 @@ path = "base/tests/thread_environment_readers.rs"
 [[test]]
 name = "thread_goal_scopes"
 path = "base/tests/thread_goal_scopes.rs"
-
-[[test]]
-name = "thread_gone_references"
-path = "base/tests/thread_gone_references.rs"
 
 [[test]]
 name = "thread_history_pages"

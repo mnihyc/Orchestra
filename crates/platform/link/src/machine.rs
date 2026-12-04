@@ -158,7 +158,6 @@ enum Input {
         reply: oneshot::Sender<Result<(), PublishError>>,
     },
     Publish {
-        native_opening_id: Option<Id>,
         stream: Stream,
         // Environment facts carry discovery lists; keep other queue entries small.
         event: Box<Event>,
@@ -251,21 +250,11 @@ impl Input {
                     .ok()
                     .map(|bytes| bytes.len())
             }
-            Self::Publish {
-                stream,
-                event,
-                native_opening_id,
-                ..
-            } => {
+            Self::Publish { stream, event, .. } => {
                 let body = event.body().ok()?;
-                serde_json::to_vec(&(
-                    stream.to_string(),
-                    event.kind().as_str(),
-                    body,
-                    native_opening_id,
-                ))
-                .ok()
-                .map(|bytes| bytes.len())
+                serde_json::to_vec(&(stream.to_string(), event.kind().as_str(), body))
+                    .ok()
+                    .map(|bytes| bytes.len())
             }
             Self::Report { eph } => serde_json::to_vec(eph).ok().map(|bytes| bytes.len()),
             Self::Ready(start) => serde_json::to_vec(&start.ready)
@@ -749,22 +738,11 @@ impl MachineLink {
         stream: &Stream,
         event: &Event,
     ) -> impl std::future::Future<Output = Result<(), PublishError>> + Send + 'static {
-        self.publish_from_now(None, stream, event)
-    }
-
-    /// Keeps the native producer with its observation before handing either to the queue.
-    pub fn publish_from_now(
-        &self,
-        native_opening_id: Option<Id>,
-        stream: &Stream,
-        event: &Event,
-    ) -> impl std::future::Future<Output = Result<(), PublishError>> + Send + 'static {
         let handed = if event.kind().travels_on(stream) {
             let (reply, answer) = oneshot::channel();
             let _ = send_input(
                 &self.shared.inputs,
                 Input::Publish {
-                    native_opening_id,
                     stream: *stream,
                     event: Box::new(event.clone()),
                     reply,
@@ -814,16 +792,6 @@ impl MachineLink {
                 &self.shared.observed_inputs,
             );
         }
-    }
-
-    /// Whether this instance durably completed this exact native command successfully.
-    #[must_use]
-    pub fn command_succeeded(
-        &self,
-        id: Id,
-        kind: orch_link_contract::commands::CommandKind,
-    ) -> bool {
-        self.shared.commands.succeeded(id, kind)
     }
 
     /// Registers what carries the system's commands out.
@@ -1613,12 +1581,11 @@ async fn core(
                     let _ = reply.send(streams.raw_after(&stream, after));
                 }
                 Input::Publish {
-                    native_opening_id,
                     stream,
                     event,
                     reply,
                 } => {
-                    publications.push(native_opening_id, stream, &event, clock.time(), reply);
+                    publications.push(stream, &event, clock.time(), reply);
                 }
                 Input::Report { eph } => {
                     if let Some(open) = session.as_ref() {
@@ -1762,7 +1729,6 @@ async fn core(
                 Input::Data(data) => tunnels.on_data(data),
                 Input::Datagram(packet) => tunnels.on_datagram(packet),
                 Input::Ended => {
-                    commands.on_tool_session_refresh();
                     publications.session_changed();
                     if let Some(ended) = session.take() {
                         *shared.meter.lock().unwrap_or_else(PoisonError::into_inner) =
@@ -1888,14 +1854,6 @@ async fn dispatch(
         },
         Frame::Cmd(cmd) => commands.on_cmd(cmd).await,
         Frame::CmdCancel(cancel) => commands.on_cancel(cancel).await,
-        Frame::ToolSessionUpdate(update) => commands.on_tool_session_update(update).await,
-        Frame::ToolSessionControl(control) => {
-            if control.refreshing {
-                commands.on_tool_session_refresh();
-            } else {
-                commands.on_tool_session_control(control.available);
-            }
-        }
         other => tunnels.on_frame(other),
     }
 }

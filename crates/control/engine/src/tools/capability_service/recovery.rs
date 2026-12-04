@@ -440,7 +440,6 @@ pub(super) async fn execute(
                                     root,
                                     attempt: command,
                                     retained_route: Some(configured.reference.clone()),
-                                    demand: None,
                                 },
                                 origins.callers(),
                                 &intent,

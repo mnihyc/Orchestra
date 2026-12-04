@@ -18,7 +18,7 @@ import { StateLine } from '@/ui/StateLine';
 import { Switch } from '@/ui/Switch';
 import { Textarea } from '@/ui/Textarea';
 import { chooseAuthentication, chooseTransport, connection, definitionIssue, secretWrites, strings, type Authentication, type Definition, type Transport } from './definition';
-import { ApplicationTip } from '@/features/storage/Impact';
+import { ApplicationPreview, useApplicationImpact } from '@/features/storage/Impact';
 
 export function EditMcp({ server: offered, onClose, onCreated }: { server?: McpServer; onClose: () => void; onCreated?: (server: McpServer) => void }) {
   const { t } = useTranslation();
@@ -51,6 +51,7 @@ export function EditMcp({ server: offered, onClose, onCreated }: { server?: McpS
   const saved = { name: server?.name, description: server?.description, enabled: server?.enabled };
   const changed = name !== saved.name || description !== saved.description || enabled !== saved.enabled || (!imported && (specChanged || Object.keys(secrets).length > 0));
   const runtimeChanged=server!==undefined&&(name.trim()!==server.name||enabled!==server.enabled||!imported&&(specChanged||Object.keys(secrets).length>0));
+  const application=useApplicationImpact({object:{kind:'mcp_server',id:server?.id??''},model_id:null},runtimeChanged);
   const valid = nameValid && (server !== undefined || home !== '') && (imported || spec !== null && (!specChanged && server !== undefined || issue === null) && !needsValue && !namesMissing);
   const save = useMutation({ mutationFn: () => {
     if (!valid || spec === null) throw new Error(t('resourceDetails.mcp.form.invalidDefinition'));
@@ -77,7 +78,7 @@ export function EditMcp({ server: offered, onClose, onCreated }: { server?: McpS
     onValueChange={(value) => { setValues((before) => ({ ...before, [key]: value })); save.reset(); }} onBlur={() => touch('secret:' + key)}
     error={touched.has('secret:' + key) && !retained.has(key) && (values[key] ?? '').trim() === '' ? t('resourceDetails.mcp.form.secretRequired') : undefined} />;
   return <EditDialog admin={adminSpec(server, server?.environment === null ? 'mcp.manage' : 'environment.manage')} title={server === undefined ? t('resourceDetails.mcp.add') : t('resources.edit.title', { name: server.name })}
-    submitLabel={server === undefined ? t('common.add') : undefined} changed={changed} valid={valid} pending={save.isPending} error={unplaced ? save.error : null} onSave={() => save.mutate()} onClose={onClose}>
+    submitLabel={server === undefined ? t('common.add') : undefined} changed={changed} valid={valid&&application.ready} pending={save.isPending} error={unplaced ? save.error : null} onSave={() => save.mutate()} onClose={onClose}>
     <Input label={t('resources.edit.name')} value={name} disabled={save.isPending} maxLength={32} onChange={(event) => { setName(event.target.value); save.reset(); }} onBlur={() => touch('name')}
       error={fieldError('name') ?? (touched.has('name') && !nameValid ? t('resourceDetails.mcp.form.nameInvalid') : undefined)} data-autofocus />
     {server === undefined && <HomePicker value={home} onChange={setHome} disabled={save.isPending} />}
@@ -120,6 +121,6 @@ export function EditMcp({ server: offered, onClose, onCreated }: { server?: McpS
       </div>}
     </details>
     {server !== undefined && <Switch label={t('resourceDetails.enabled')} checked={enabled} disabled={save.isPending} onCheckedChange={setEnabled} />}
-    {runtimeChanged&&<ApplicationTip target={{object:{kind:'mcp_server',id:server.id},model_id:null}} kind={enabled?'change':'disable'} interrupts={server.enabled&&!enabled}/>}
+    {runtimeChanged&&<ApplicationPreview read={application.read} kind={enabled?'change':'disable'}/>}
   </EditDialog>;
 }

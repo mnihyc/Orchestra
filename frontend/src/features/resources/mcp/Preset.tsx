@@ -1,4 +1,5 @@
 import { resourceImpactQuery } from '@/api/resource-impact';
+import { NotifyPeople } from '@/features/notifications/NotifyPeople';
 import { homeMoveEntries } from '@/features/duplicate/move';
 import { resourceDuplicateEntries } from '@/features/duplicate/target';
 import { CopySetupResult, mcpCopySetup } from '@/features/duplicate/CopySetup';
@@ -13,9 +14,6 @@ import { Plug, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { deleteMcp, mcpQuery, reimportMcp } from '@/api/resource-tools';
-import type { McpServer } from '@/generated/api-types';
-import { UpdateNotify } from '@/features/change/UpdateNotify';
-import { LibraryCounts } from '@/features/resources/Library';
 import { copyLinkAct, entriesOf, managedAct, shareAct } from '@/features/resources/acts';
 import { ResourceDetails, ResourceTabs as Tabs, ResourceHeadingActs as HeadingActs } from '@/features/resources/DetailSections';
 import { Facts } from '@/features/resources/Facts';
@@ -52,8 +50,13 @@ export function McpScreen({ id, tab, onTab }: { id: string; tab?: McpTab; onTab?
   const back = useResourceHeading('mcp', Plug, query.data?.name ?? t('common.loading'), query.data?.id);
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [notifyChoice,setNotifyChoice]=useState<{review:string;value:boolean}|null>(null);
+  const impact=useQuery({...resourceImpactQuery({object:{kind:'mcp_server',id},model_id:null}),enabled:removing});
+  const notify=notifyChoice!==null&&notifyChoice.review===impact.data?.notification?.preview_id?notifyChoice.value:impact.data?.notification?.default_on??false;
+  const setNotify=(value:boolean)=>{const review=impact.data?.notification?.preview_id;if(review!==null&&review!==undefined)setNotifyChoice({review,value});};
   const [localTab, setLocalTab] = useState<McpTab>('overview');
   const reimport = useMutation({ mutationFn: () => reimportMcp(id) });
+  const remove = useMutation({ mutationFn: () => notify ? deleteMcp(id,{notify:true,...(impact.data?.notification?.preview_id===undefined||impact.data.notification.preview_id===null?{}:{notification_review:impact.data.notification.preview_id})}) : deleteMcp(id), onSuccess: () => { void navigate({ to: '/resources/mcp' }); } });
   if (query.data === undefined) return query.error === null ? <SkeletonRows read={query} rows={6} /> : <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   const server = query.data;
   const entry = connection(readObject(JSON.stringify(server.spec)) ?? {});
@@ -91,7 +94,7 @@ export function McpScreen({ id, tab, onTab }: { id: string; tab?: McpTab; onTab?
       ]),
     ]} /><JsonTree value={server.spec} label={t('resourceDetails.mcp.form.json')} /></ResourceDetails>
   </>;
-  return <Page><PageHeader compactResource facts={[t(server.enabled ? 'resourceDetails.on' : 'resourceDetails.off')]} adminAccess={server.access.admin_access} ownership={server} opening={{ kind: 'mcp_server', id: server.id }} back={back} title={server.name} lead={server.description} mark={<PlaceMark><Plug aria-hidden /></PlaceMark>}
+  return <Page><PageHeader adminAccess={server.access.admin_access} ownership={server} opening={{ kind: 'mcp_server', id: server.id }} back={back} title={server.name} lead={server.description} mark={<PlaceMark><Plug aria-hidden /></PlaceMark>}
     actions={<HeadingActs admin={admin} name={server.name} primary={null} edit={shown === 'settings' ? null : edit} menu={menu} />} />
     <Tabs label={t('resourceDetails.layout.tabs')} value={shown} onValueChange={onTab ?? setLocalTab} panelClassName="pt-4" tabs={[
       { value: 'overview', label: t('resourceDetails.overview'), panel: overview },
@@ -102,30 +105,6 @@ export function McpScreen({ id, tab, onTab }: { id: string; tab?: McpTab; onTab?
       { value: 'access', label: t('agents.tabs.access'), panel: <ResourceAccess access={server.access} target={target} /> },
     ]} />
     {editing && <EditMcp server={server} onClose={() => setEditing(false)} />}
-    {removing && <DeleteMcpDialog server={server} onClose={() => setRemoving(false)} onRemoved={() => { void navigate({ to: '/resources/mcp' }); }} />}
+    <ConfirmDialog admin={admin} open={removing} onOpenChange={(open)=>{if(!open)setNotifyChoice(null);setRemoving(open);}} title={t(server.imported === null ? 'resourceDetails.removeTitle' : 'mcpWords.forgetTitle', { name: server.name })} confirmLabel={t(server.imported === null ? 'resourceDetails.remove' : 'mcpWords.forget')} danger footerStart={<NotifyPeople plan={impact.data?.notification} value={notify} onChange={setNotify} disabled={remove.isPending||impact.isFetching}/>} disabled={impact.isPending||impact.isError} pending={remove.isPending} error={remove.error??impact.error} onConfirm={() => remove.mutate()}><span className="flex min-w-0 flex-col gap-2"><span>{t(server.imported === null ? 'resourceDetails.mcp.removeHelp' : 'resourceDetails.mcp.forgetHelp')}</span><ApplicationPreview read={impact} kind="delete"/></span></ConfirmDialog>
   </Page>;
-}
-
-export function DeleteMcpDialog({ server, onClose, onRemoved }: { server: McpServer; onClose: () => void; onRemoved: () => void }) {
-  const { t } = useTranslation();
-  const impact = useQuery(resourceImpactQuery({ object: { kind: 'mcp_server', id: server.id }, model_id: null }, {operation_notice:true}));
-  const [notifyChoice,setNotifyChoice]=useState<{review:string;value:boolean}|null>(null);
-  const notice = impact.isSuccess ? impact.data.notification ?? null : null;
-  const notify = notice !== null && (notifyChoice?.review === notice.preview_id ? notifyChoice.value : notice.default_on);
-  const setNotify=(value:boolean)=>{const review=notice?.preview_id;if(review!==undefined)setNotifyChoice({review,value});};
-  const remove = useMutation({ mutationFn: () => notify
-    ? deleteMcp(server.id, {notify:true, notification_review:notice.preview_id})
-    : deleteMcp(server.id), onSuccess: onRemoved });
-  return <ConfirmDialog open onOpenChange={(next) => { if (!next) onClose(); }}
-    admin={adminSpec(server, server.environment === null ? 'mcp.manage' : 'environment.manage')}
-    title={t(server.imported === null ? 'resourceDetails.removeTitle' : 'mcpWords.forgetTitle', { name: impact.data?.name ?? server.name })}
-    confirmLabel={t(server.imported === null ? 'resourceDetails.remove' : 'mcpWords.forget')} danger
-    pending={remove.isPending} error={remove.error}
-    onConfirm={() => remove.mutate()}
-    footerStart={<UpdateNotify audience={notice?.audience} checked={notify} onChange={setNotify} disabled={remove.isPending} />}>
-    <div className="flex flex-col gap-2">
-      <span>{t(server.imported === null ? 'resourceDetails.mcp.removeHelp' : 'resourceDetails.mcp.forgetHelp')}</span>
-      {impact.isPending ? <SkeletonRows read={impact} rows={2} /> : impact.isError ? <ErrorState compact error={impact.error} onRetry={() => void impact.refetch()} /> : <><LibraryCounts facts={impact.data.facts} /><ApplicationPreview read={impact} kind="delete" /></>}
-    </div>
-  </ConfirmDialog>;
 }

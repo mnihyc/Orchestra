@@ -925,7 +925,7 @@ impl Files {
                         .ok_or_else(|| HostError::NotFound("the upload's temporary file is not there".into()))?;
                     let file = target.parent.open_read(&target_name).map_err(|e| HostError::io("checking an interrupted upload publication", e))?;
                     let meta = file_meta(&file).map_err(|e| HostError::io("checking an interrupted publication's identity", e))?;
-                    let identity_matches = intent.before.ino == crate::platform::FileNumber::ZERO || (meta.ino == intent.before.ino && meta.dev == intent.before.dev);
+                    let identity_matches = intent.before.ino == 0 || (meta.ino == intent.before.ino && meta.dev == intent.before.dev);
                     if !identity_matches || i64::try_from(meta.size).ok() != Some(body.size) || hash_file(&file).map_err(|e| HostError::io("checking an interrupted publication's content", e))? != body.hash {
                         return Err(HostError::Changed("the interrupted upload publication cannot be proved from its destination".into()));
                     }

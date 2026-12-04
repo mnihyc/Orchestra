@@ -13,7 +13,7 @@
  * the first thing the reader does. And it is not led astray by a window that is taller than all the
  * rows: there is nothing to scroll then, and every row is drawn.
  */
-import { observeElementOffset, useVirtualizer, type VirtualItem, type Virtualizer } from '@tanstack/react-virtual';
+import { useVirtualizer, type VirtualItem, type Virtualizer } from '@tanstack/react-virtual';
 import { memo, type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 export interface VirtualListHandle {
@@ -154,30 +154,11 @@ export function VirtualList({
   /** What holds the end in view while the rows are measured, and how to let go of it. */
   const holding = useRef<(() => void) | null>(null);
 
-  const endOffset = useCallback((element: HTMLDivElement, totalSize: number) => {
-    const maximum = Math.max(0, element.scrollHeight - element.clientHeight);
-    if (viewport === undefined) return maximum;
-    const tail = Math.min(element.scrollHeight, scrollMargin + totalSize);
-    // Keep the conversation's existing CSS minimum visible when controls exceed the view.
-    // Remaining controls stay reachable by scrolling the same owner.
-    const minimum = content.current === null ? 0 : Number.parseFloat(getComputedStyle(content.current).minHeight) || 0;
-    const footer = Math.max(0, element.scrollHeight - tail);
-    return Math.max(0, Math.min(maximum, tail + Math.min(footer, Math.max(0, element.clientHeight - minimum)) - element.clientHeight));
-  }, [viewport, scrollMargin]);
-
   // The virtualizer hands out functions that change with the list; this component uses them only here.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () => scroller.current,
-    observeElementOffset: (instance, report) => {
-      // A native scroll event comes after layout. Give the virtualizer the same initial
-      // destination as the shared viewport before it chooses its first rows to mount.
-      if (viewport && count > 0 && follow && startAtEnd && !positioned.current && initialPosition?.atEnd !== false) {
-        report(endOffset(viewport, instance.getTotalSize()), false);
-      }
-      return observeElementOffset(instance, report);
-    },
     scrollMargin,
     estimateSize: estimate,
     getItemKey: keyOf,
@@ -196,6 +177,17 @@ export function VirtualList({
       { offset: instance.scrollOffset ?? 0, adjustments: instance.scrollAdjustments, backward: instance.scrollDirection === 'backward' },
       scroller.current?.scrollTop ?? null,
     );
+
+  const endOffset = useCallback((element: HTMLDivElement) => {
+    const maximum = Math.max(0, element.scrollHeight - element.clientHeight);
+    if (viewport === undefined) return maximum;
+    const tail = Math.min(element.scrollHeight, scrollMargin + virtualizer.getTotalSize());
+    // Keep the conversation's existing CSS minimum visible when controls exceed the view.
+    // Remaining controls stay reachable by scrolling the same owner.
+    const minimum = content.current === null ? 0 : Number.parseFloat(getComputedStyle(content.current).minHeight) || 0;
+    const footer = Math.max(0, element.scrollHeight - tail);
+    return Math.max(0, Math.min(maximum, tail + Math.min(footer, Math.max(0, element.clientHeight - minimum)) - element.clientHeight));
+  }, [viewport, scrollMargin, virtualizer]);
 
   /**
    * Goes to the end, and stays there while the rows that come into view are measured and change how far the end is.
@@ -221,7 +213,7 @@ export function VirtualList({
     for (const kind of LET_GO_BY) element.addEventListener(kind, release, { once: true, passive: true });
     element.setAttribute('aria-busy', 'true');
     const step = () => {
-      const target = endOffset(element, virtualizer.getTotalSize());
+      const target = endOffset(element);
       if (Math.abs(target - element.scrollTop) > 1) {
         element.scrollTop = target;
         quiet = 0;
@@ -231,9 +223,9 @@ export function VirtualList({
       else release();
     };
     // The first step is now: the rows that stand at the end are drawn from this position.
-    element.scrollTop = endOffset(element, virtualizer.getTotalSize());
+    element.scrollTop = endOffset(element);
     frame = requestAnimationFrame(step);
-  }, [scroller, endOffset, virtualizer]);
+  }, [scroller, endOffset]);
 
   useImperativeHandle(
     ref,
@@ -338,44 +330,15 @@ export function VirtualList({
       : Math.max(0, element.scrollHeight - element.clientHeight);
     return believed > furthest + 1 && believed > element.scrollTop + 1;
   }, [virtualizer, scroller, viewport]);
-  /**
-   * The page can move a view to another place of itself (a phone's layout holds it elsewhere than a desk's): its element leaves
-   * the document for a moment and comes back with its scroll at the top, which no scroll event says, while the list still
-   * believes it is where it was. The reader is put back there: at the end where they followed it, else on the row they read.
-   * A reader who goes to the top is heard (the scroll tells the list so) and stays there; a list with nothing to scroll is
-   * left to the resync below.
-   */
-  const restoreMoved = useCallback((): boolean => {
-    const element = scroller.current;
-    const believed = virtualizer.scrollOffset;
-    if (element === null || believed === null || believed <= 1 || element.scrollTop > 1 || element.clientHeight === 0
-      || element.scrollHeight <= element.clientHeight + 1) return false;
-    if (follow && atEnd.current) {
-      toEnd();
-      return true;
-    }
-    const first = virtualizer.getVirtualItems().find((row) => row.end > believed);
-    if (first === undefined) return false;
-    restorePosition(first.index, Math.max(0, believed - first.start));
-    return true;
-  }, [scroller, virtualizer, follow, toEnd, restorePosition]);
   const resyncing = useRef(false);
   useLayoutEffect(() => {
     if (resyncing.current || !resync()) return;
     resyncing.current = true;
     queueMicrotask(() => {
       resyncing.current = false;
-      if (resync() && !restoreMoved()) scroller.current?.dispatchEvent(new Event('scroll'));
+      if (resync()) scroller.current?.dispatchEvent(new Event('scroll'));
     });
   });
-  // A move comes back in another size: the list asks then whether its scroll was taken back to the top.
-  useEffect(() => {
-    const element = scroller.current;
-    if (element === null || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => { restoreMoved(); });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [scroller, restoreMoved]);
 
   const checkEnd = useCallback((element: HTMLDivElement) => {
     const tail = viewport === undefined ? element.scrollHeight : Math.min(element.scrollHeight, scrollMargin + virtualizer.getTotalSize());
@@ -405,7 +368,7 @@ export function VirtualList({
       // And asked again when the frame comes, for the reader may have gone elsewhere by then. The rows are measured
       // by now: this is one step to the end, not a hold on it.
       frame = requestAnimationFrame(() => {
-        if (atEnd.current) element.scrollTop = endOffset(element, virtualizer.getTotalSize());
+        if (atEnd.current) element.scrollTop = endOffset(element);
       });
     });
     observer.observe(element);
@@ -414,7 +377,7 @@ export function VirtualList({
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [checkEnd, follow, scroller, viewport, endOffset, virtualizer]);
+  }, [checkEnd, follow, scroller, viewport, endOffset]);
 
   const reachedCursor = useRef<number | undefined>(undefined);
   const checkStart = useCallback((element: HTMLDivElement) => {
@@ -480,15 +443,6 @@ export function VirtualList({
     viewport.addEventListener('scroll', check, { passive: true });
     return () => viewport.removeEventListener('scroll', check);
   }, [viewport, check]);
-
-  // While the list does not follow its end (a sent message is held at the top of the view), rows that come or grow
-  // under the still view can bring the end into it, or take it out, without a scroll: the end is asked again whenever
-  // the rows' height changes, so that what stands on the end (the round button, its count) is never stale. A list that
-  // follows keeps its own way of staying at the end.
-  useEffect(() => {
-    const element = scroller.current;
-    if (element !== null && !follow) checkEnd(element);
-  }, [total, follow, checkEnd, scroller]);
 
   // Which rows are in view, for whoever asked.
   const range = virtualizer.range;

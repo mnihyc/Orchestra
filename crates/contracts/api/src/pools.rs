@@ -433,19 +433,7 @@ pub struct PoolChoiceDetail {
     pub reason: Option<String>,
     /// The recorded request estimate in credits; absent means unknown, never zero.
     pub cost: Option<String>,
-    /// How the saved estimate was calculated for this readable member.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cost_basis: Option<PoolCostBasis>,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct PoolCostBasis {
-    /// Where the rate used for this estimate came from.
-    pub source: crate::usage::RateSource,
-    /// Whether the estimate explicitly priced all input at the uncached rate.
-    pub uncached_input: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PoolChoiceDetailsReply {
     pub id: Id,

@@ -10,7 +10,7 @@ import { ThreadStateIcon } from '@/ui/ThreadState';
 import type { ThreadDisplay } from '@/generated/api-types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, MessagesSquare, Star } from 'lucide-react';
-import { type KeyboardEvent, type MouseEventHandler, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EmptyState } from '@/ui/EmptyState';
 
@@ -36,6 +36,7 @@ import { useAnswers, useEnv } from '@/features/finder/sources';
 import { useHelpOpener } from '@/features/help/open';
 import { destinationOfHit, excerptOf, wayOfHit } from '@/features/search/hits';
 import { openResult, targetOfHit } from '@/features/search/ResultView';
+import { WorkbenchChoiceRow } from '@/features/workbench/OpenViews';
 import { labelsAlongPath, labelsOfHits } from '@/features/search/labels';
 import type { NameHit } from '@/generated/api-types';
 import { useNodeColor, useNodeOwnColor } from '@/features/navigation/places';
@@ -426,18 +427,6 @@ function RowView({ row, onSelect, howRef }: { row: FinderRow; onSelect: () => vo
       </span>
     </PaletteItem>
   );
-}
-
-/** View choices use one named row with its container at the right. */
-function WorkbenchChoiceRow({ row, onSelect, onClick }: { row: FinderRow; onSelect: () => void; onClick: MouseEventHandler<HTMLSpanElement> }) {
-  const Icon = row.icon;
-  return <PaletteItem aria-label={row.title} aria-description={row.disabled ?? row.note} value={row.id} disabled={row.disabled !== undefined} onSelect={onSelect} className="min-w-0">
-    <span className="flex min-w-0 flex-1 items-start gap-3" onClick={onClick}>
-      <span className="flex h-5 shrink-0 items-center text-text-muted"><Icon aria-hidden /></span><span className="min-w-0 flex-1 leading-5 wrap-break-word"><Marked text={row.title} ranges={row.marks} /></span>
-      {row.note !== undefined && <span data-view-group className="min-w-0 max-w-1/2 text-right text-sm leading-5 wrap-break-word text-text-muted">{row.note}</span>}
-      {row.shortcut !== undefined && <Kbd shortcut={row.shortcut} />}
-    </span>
-  </PaletteItem>;
 }
 
 /** What the keys do now, for the row that is chosen. */

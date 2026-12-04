@@ -1,23 +1,22 @@
 /** Native forks confirm agent access; built-in forks retain the program in a new Private thread. */
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { client } from '@/api/client';
 import { planFork } from '@/api/forks';
+import { ForkProgram } from '@/features/ask/Keep';
 import { initialChoices, requestOf } from '@/features/change/choices';
 import type { AccessSummary, AgentAccessChoice, Thread } from '@/generated/api-types';
 import { NewAudienceSummary } from '@/features/access/NewPage';
+import { CreationAgentAccess } from '@/features/start/AgentAccess';
 import { offeredAgentAccess, useAgentAccessSelection } from '@/features/start/agentAccessOffer';
 import { Button } from '@/ui/Button';
 import { Dialog } from '@/ui/Dialog';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { useForkNow } from './forkNow';
 import { useThreadPart } from '@/realtime/stores/thread';
-
-const CreationAgentAccess = lazy(async () => ({ default: (await import('@/features/start/AgentAccess')).CreationAgentAccess }));
-const ForkProgram = lazy(async () => ({ default: (await import('@/features/ask/Keep')).ForkProgram }));
 
 function CurrentAudience({ thread, summary }: { thread: Thread; summary: AccessSummary | undefined }) {
   const { t } = useTranslation();
@@ -46,7 +45,7 @@ export function ImmediateForkChoice({ thread, through, onConfirm, onClose }: {
     <div className="flex flex-col gap-4">
       <CurrentAudience thread={thread} summary={preview.data?.access.summary} />
       {through !== undefined && <p className="text-sm text-text-muted">{t('agentAccess.forkThrough', { turn: through })}</p>}
-      <Suspense fallback={<SkeletonRows rows={2} />}><CreationAgentAccess access={access} /></Suspense>
+      <CreationAgentAccess access={access} />
     </div>
   </Dialog>;
 }
@@ -54,11 +53,8 @@ export function ImmediateForkChoice({ thread, through, onConfirm, onClose }: {
 /** Fork entrances mount this one dialog; closed owners run no creation readers. */
 function ProgramConfirmation({ thread, through, close }: { thread: Thread; through: number | undefined; close: () => void }) {
   const navigate = useNavigate();
-  const { t } = useTranslation();
-  return <Suspense fallback={<Dialog open title={t('ask.forkTitle', { name: thread.name })} onOpenChange={(open) => { if (!open) close(); }}><SkeletonRows rows={2} /></Dialog>}>
-    <ForkProgram thread={thread} through={through} onClose={close}
-    onKept={(id) => { close(); void navigate({ to: '/thread/$threadId', params: { threadId: id } }); }} />
-  </Suspense>;
+  return <ForkProgram thread={thread} through={through} onClose={close}
+    onKept={(id) => { close(); void navigate({ to: '/thread/$threadId', params: { threadId: id } }); }} />;
 }
 
 function useForkOpening(threadId: string | null) {

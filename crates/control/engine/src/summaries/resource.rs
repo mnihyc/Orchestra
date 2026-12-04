@@ -326,7 +326,7 @@ async fn select_with_backend_snapshot(
     })
 }
 
-pub(crate) fn completion_protocol(protocols: &[String]) -> Result<Option<String>, EngineError> {
+pub(super) fn completion_protocol(protocols: &[String]) -> Result<Option<String>, EngineError> {
     let interfaces = orch_provider_contract::capabilities::protocol_interfaces()?;
     Ok(protocols
         .iter()
@@ -337,18 +337,6 @@ pub(crate) fn completion_protocol(protocols: &[String]) -> Result<Option<String>
                     .is_some_and(|interface| interface.kind == "generation")
         })
         .cloned())
-}
-
-/// Recovery keeps the previous wire interface while the chosen provider still offers it.
-pub(crate) fn recovery_protocol(
-    protocols: &[String],
-    previous: &str,
-) -> Result<Option<String>, EngineError> {
-    if !previous.is_empty() && protocols.iter().any(|protocol| protocol == previous) {
-        Ok(Some(previous.to_owned()))
-    } else {
-        completion_protocol(protocols)
-    }
 }
 
 /// The native ordinary provider door, retaining this exact caller and its Use restrictions.
@@ -394,28 +382,7 @@ pub async fn judge_model(
     judge_model_at(conn, principal, Some(place), config).await
 }
 
-/// The judgment of a model choice, once in a read that is deciding once (see [`super::once`]).
 async fn judge_model_at(
-    conn: &mut Conn,
-    principal: &Principal,
-    place: Option<Id>,
-    config: &Config,
-) -> Result<Result<Option<Id>, Reason>, EngineError> {
-    let choice = super::once::ModelChoice {
-        caller: principal.caller().clone(),
-        place,
-        backend: serde_json::to_string(&config.backend)?,
-        params: serde_json::to_string(&config.params)?,
-    };
-    if let Some(known) = super::once::model(&choice) {
-        return Ok(known);
-    }
-    let judged = judge_model_now(conn, principal, place, config).await?;
-    super::once::keep_model(choice, judged);
-    Ok(judged)
-}
-
-async fn judge_model_now(
     conn: &mut Conn,
     principal: &Principal,
     place: Option<Id>,
@@ -464,8 +431,8 @@ async fn judge_model_now(
         return Ok(Err(Reason::NoInterface));
     }
     if let Some(place) = place {
-        let allowed = crate::resolved::models_allowed(conn, place).await?;
-        if allowed.as_ref().is_some_and(|patterns| {
+        let effective = crate::resolved::load(conn, place).await?;
+        if effective.models_allowed.as_ref().is_some_and(|patterns| {
             !crate::models::allowed_by(patterns, &offering.offering, &model.groups)
         }) {
             return Ok(Err(Reason::ModelNotAllowed));

@@ -1,5 +1,4 @@
 /** Captured recording facts use one disclosure; routine preparation stays in message actions. */
-import { PathLink } from '@/shell/TrailLink';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { indexingProgress } from '@/features/files/indexWords';
@@ -36,9 +35,9 @@ export function RecordingNotice({ environmentId, reason, indexing, placement = '
         ? recordingIndexingWords(t, indexing, format.locale) : t(reason === 'too_large' ? 'largeTree.recordingTooLarge' : 'largeTree.recordingLive') },
       { key: 'recovery', label: t('largeTree.recoverableFiles'), value: t('largeTree.recordingFileTools') },
       ...(environmentId !== null && environmentId !== undefined ? [{ key: 'setting', label: t('largeTree.recordingPolicy'), value:
-        <PathLink className="rounded-sm text-accent-text underline underline-offset-2" href={`/resources/environments/${encodeURIComponent(environmentId)}?tab=settings&setting=${setting}`}>
+        <a className="rounded-sm text-accent-text underline underline-offset-2" href={`/resources/environments/${encodeURIComponent(environmentId)}?tab=settings&setting=${setting}`}>
           {t(reason === 'indexing' ? 'largeTree.recordingWait' : 'largeTree.recordingSetting')}
-        </PathLink> }] : []),
+        </a> }] : []),
     ] }]} />;
   return placement === 'actions' ? disclosure : <p className="text-sm text-text-muted" data-recording-notice>{disclosure}</p>;
 }

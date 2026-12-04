@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/client';
-import { collectionQuery } from '@/api/collection';
 import { removeHostRuntime, stopHostRuntime } from '@/api/resources';
 import { HostRuntimes } from '@/features/resources/hosts/Runtimes';
 import type { Runtime } from '@/generated/api-types';
@@ -13,13 +12,7 @@ import { detailEnvironment, detailHost, detailTemplate, detailUnitProvider } fro
 import { show } from './support';
 
 const reads = vi.hoisted(() => ({ runtimes: vi.fn<() => Promise<Runtime[]>>() }));
-vi.mock('@/api/resources', async (load) => ({
-  ...await load<object>(),
-  removeHostRuntime: vi.fn(),
-  stopHostRuntime: vi.fn(),
-  hostRuntimesPageQuery: (id: string, q: string) =>
-    collectionQuery(['host-runtime-force', id], q, async () => ({ items: await reads.runtimes(), next_cursor: null })),
-}));
+vi.mock('@/api/resources', async (load) => ({ ...await load<object>(), removeHostRuntime: vi.fn(), stopHostRuntime: vi.fn(), hostRuntimesQuery: () => ({ queryKey: ['host-runtime-force'], queryFn: reads.runtimes, staleTime: Infinity }) }));
 vi.mock('@tanstack/react-router', async (load) => ({ ...await load<object>(), Link: ({ to, params, children }: { to: string; params: { id: string }; children: ReactNode }) => <a href={to.replace('$id', params.id)}>{children}</a> }));
 vi.mock('@/features/help/Hint', () => ({ Hint: () => null }));
 beforeEach(() => { vi.clearAllMocks(); });

@@ -257,9 +257,6 @@ impl JsonSchema for Stream {
 /// One event of a stream.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Ev {
-    /// The physical producer captured before queuing; absent on non-session observations.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub native_opening_id: Option<orch_types::Id>,
     /// The stream.
     #[serde(rename = "s")]
     pub stream: String,
@@ -279,9 +276,6 @@ pub struct Ev {
 /// One event of a batch.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct EvbEntry {
-    /// The original physical producer, independently retained for each event in a batch.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub native_opening_id: Option<orch_types::Id>,
     /// The event's number in its stream.
     #[serde(rename = "q")]
     pub seq: Seq,
@@ -382,7 +376,6 @@ pub struct Eph {
 impl From<Ev> for EvbEntry {
     fn from(event: Ev) -> Self {
         Self {
-            native_opening_id: event.native_opening_id,
             seq: event.seq,
             at: event.at,
             kind: event.kind,
@@ -808,30 +801,6 @@ mod tests {
             "s": format!("env:{A}"), "k": "fs.changed", "at": "2026-10-08T17:04:05.000Z",
             "b": { "watch_id": B, "changed": [], "removed": ["tmp/a.txt"] }
         }));
-    }
-
-    #[test]
-    fn individual_and_batched_reports_keep_their_original_opening_on_the_same_stream() {
-        let stream = format!("session:{A}:{B}");
-        round_trip::<Ev>(json!({
-            "s":stream,"q":1,"at":"2026-10-08T17:04:05.000Z","native_opening_id":A,
-            "k":"session.title","b":{"title":"Original conversation"}
-        }));
-        let batch: Evb = round_trip(json!({"s":stream,"e":[
-            {"q":2,"at":"2026-10-08T17:04:05.100Z","native_opening_id":A,
-                "k":"turn.completed","b":{"turn_id":A,"status":"completed","error":null}},
-            {"q":3,"at":"2026-10-08T17:04:05.200Z","native_opening_id":B,
-                "k":"session.title","b":{"title":"Replacement conversation"}}
-        ]}));
-        assert_eq!(batch.stream, stream);
-        assert_eq!(
-            batch
-                .events
-                .iter()
-                .map(|event| event.seq)
-                .collect::<Vec<_>>(),
-            vec![2, 3]
-        );
     }
 
     #[test]

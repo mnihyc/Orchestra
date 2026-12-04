@@ -759,7 +759,6 @@ fn issue_admitting<'a>(
                 .transpose()?;
             let proposed = link::NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine,
                 kind: command.kind.as_str(),
@@ -904,7 +903,6 @@ pub(crate) async fn download_state(
     Ok(Some((
         Outgoing {
             content_transit: false,
-            native_target: None,
             authority: None,
             input_facts: None,
             session_offer: None,
@@ -1030,7 +1028,6 @@ async fn fence(engine: &Engine, id: Id) -> Result<(), EngineError> {
                 &mut tx,
                 &link::NewCommand {
                     content_transit: false,
-                    native_target: None,
                     id: fence_id,
                     machine_id: owned.machine_id,
                     kind: CommandKind::MachineProbe.as_str(),

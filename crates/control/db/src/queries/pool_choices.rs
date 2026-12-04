@@ -69,8 +69,6 @@ pub struct RecordedDetail {
     pub path: Json,
     pub reason: Option<String>,
     pub cost: Option<String>,
-    pub rate_source: Option<Json>,
-    pub uncached_input: bool,
 }
 pub async fn details(
     conn: &mut Conn,
@@ -79,11 +77,8 @@ pub async fn details(
     limit: i64,
 ) -> Result<Vec<RecordedDetail>, DbError> {
     Ok(sqlx::query_as("SELECT * FROM (
-        SELECT ordinal,leaf,path,reason,cost::text,measurement #> '{quote,basis,source}' AS rate_source,
-               COALESCE(measurement #>> '{quote,basis,estimate}' = 'uncached_request', false) AS uncached_input
-          FROM pool_choice_members WHERE choice_id=$1 AND ($2::bigint IS NULL OR ordinal>$2)
-        UNION ALL SELECT ordinal,NULL::jsonb,path,reason,NULL::text,NULL::jsonb,false
-          FROM pool_choice_skips WHERE choice_id=$1 AND ($2::bigint IS NULL OR ordinal>$2)
+        SELECT ordinal,leaf,path,reason,cost::text FROM pool_choice_members WHERE choice_id=$1 AND ($2::bigint IS NULL OR ordinal>$2)
+        UNION ALL SELECT ordinal,NULL::jsonb,path,reason,NULL::text FROM pool_choice_skips WHERE choice_id=$1 AND ($2::bigint IS NULL OR ordinal>$2)
         ) details ORDER BY ordinal LIMIT $3")
         .bind(choice).bind(after).bind(limit).fetch_all(conn).await?)
 }
@@ -129,29 +124,25 @@ pub struct Member<'a> {
     pub measurement: &'a Json,
     pub loads: &'a Json,
 }
-/// Whether an earlier eligible path already admitted this leaf to the same choice.
-pub async fn has_eligible_member(
-    conn: &mut Conn,
-    choice: Id,
-    leaf: &Json,
-) -> Result<bool, DbError> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM pool_choice_members WHERE choice_id=$1 AND leaf_hash=md5($2::jsonb::text) AND leaf=$2 AND reason IS NULL)",
-    )
-    .bind(choice)
-    .bind(leaf)
-    .fetch_one(conn)
-    .await?)
-}
 pub async fn member(
     conn: &mut Conn,
     choice: Id,
     member: &Member<'_>,
     ancestors: &[Id],
 ) -> Result<(), DbError> {
+    let duplicate: bool = if member.reason.is_none() {
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pool_choice_members WHERE choice_id=$1 AND leaf_hash=md5($2::jsonb::text) AND leaf=$2 AND reason IS NULL)").bind(choice).bind(member.leaf).fetch_one(&mut *conn).await?
+    } else {
+        false
+    };
+    let reason = if duplicate {
+        Some("duplicate_member")
+    } else {
+        member.reason
+    };
     sqlx::query("INSERT INTO pool_choice_members(choice_id,ordinal,parent_id,member_id,priority,weight,leaf,path,reason,cost,measurement,loads) VALUES($1,$2,$3,$4,$5::text::numeric,$6,$7,$8,$9,$10::text::numeric,$11,$12)")
-        .bind(choice).bind(member.ordinal).bind(member.parent).bind(member.member).bind(member.priority.to_string()).bind(member.weight).bind(member.leaf).bind(member.path).bind(member.reason).bind(member.cost).bind(member.measurement).bind(member.loads).execute(&mut *conn).await?;
-    if member.reason.is_none() {
+        .bind(choice).bind(member.ordinal).bind(member.parent).bind(member.member).bind(member.priority.to_string()).bind(member.weight).bind(member.leaf).bind(member.path).bind(reason).bind(member.cost).bind(member.measurement).bind(member.loads).execute(&mut *conn).await?;
+    if reason.is_none() {
         sqlx::query("UPDATE pool_choice_nodes SET feasible=true WHERE choice_id=$1 AND id=ANY($2) AND NOT feasible").bind(choice).bind(ancestors).execute(conn).await?;
     }
     Ok(())

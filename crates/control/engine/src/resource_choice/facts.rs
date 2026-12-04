@@ -41,111 +41,58 @@ fn put(
         loads.insert(key.into(), serde_json::json!({"score":score,"at":at}));
     }
 }
-fn load_scores(
-    at: orch_types::Time,
-    cpu: Option<(f64, i64)>,
-    memory: Option<(i64, i64)>,
-    pids: i64,
-) -> serde_json::Map<String, Json> {
-    let cpu = cpu
-        .filter(|(_, limit)| *limit > 0)
-        .and_then(|(percent, limit)| valid(percent * 1000.0 / limit as f64));
-    let memory = memory
-        .filter(|(_, limit)| *limit > 0)
-        .and_then(|(bytes, limit)| valid(bytes as f64 * 100.0 / limit as f64));
-    let mut loads = serde_json::Map::new();
-    put(&mut loads, "cpu", cpu, at);
-    put(&mut loads, "memory", memory, at);
-    put(
-        &mut loads,
-        "combined",
-        cpu.zip(memory).map(|(cpu, memory)| cpu.max(memory)),
-        at,
-    );
-    put(
-        &mut loads,
-        "processes",
-        (pids >= 0).then_some(pids as f64),
-        at,
-    );
-    loads
-}
-
 /// Raw native observations use their actual denominator and keep counts as counts.
 pub fn measured_environment_load(
     sample: &orch_driver_contract::units::ResourceSample,
     threads: Option<i64>,
 ) -> Json {
-    let mut loads = load_scores(
+    let cpu = sample
+        .cpu_limit_millis
+        .filter(|value| *value > 0)
+        .and_then(|limit| valid(sample.cpu_percent * 1000.0 / limit as f64));
+    let memory = sample
+        .memory_limit_bytes
+        .filter(|value| *value > 0)
+        .and_then(|limit| valid(sample.memory_bytes as f64 * 100.0 / limit as f64));
+    let mut loads = serde_json::Map::new();
+    put(&mut loads, "cpu", cpu, sample.at);
+    put(&mut loads, "memory", memory, sample.at);
+    put(
+        &mut loads,
+        "combined",
+        cpu.zip(memory).map(|(cpu, memory)| cpu.max(memory)),
         sample.at,
-        sample
-            .cpu_limit_millis
-            .map(|limit| (sample.cpu_percent, limit)),
-        sample
-            .memory_limit_bytes
-            .map(|limit| (sample.memory_bytes, limit)),
-        sample.pids,
+    );
+    put(
+        &mut loads,
+        "processes",
+        (sample.pids >= 0).then_some(sample.pids as f64),
+        sample.at,
     );
     put(
         &mut loads,
         "threads",
-        threads.map(|count| count as f64),
+        threads
+            .filter(|count| *count >= 0)
+            .map(|count| count as f64),
         sample.at,
     );
     Json::Object(loads)
 }
-
-/// Loads come from native observations and the engine's activity records.
+/// This reads only current native host telemetry and DB activity, with no source-directory IO.
 pub(super) async fn native_loads(
     conn: &mut orch_db::Conn,
     leaf: &orch_provider_contract::pools::Leaf,
     now: orch_types::Time,
 ) -> Result<Json, crate::EngineError> {
     use orch_provider_contract::pools::Leaf;
-    if let Leaf::Environment { id } = leaf {
-        let Some(activity) = orch_db::queries::environments::current_load(conn, *id, now).await?
-        else {
-            return Ok(serde_json::json!({}));
-        };
-        let mut loads = activity
-            .sample
-            .as_ref()
-            .map(|sample| {
-                load_scores(
-                    sample.at,
-                    sample
-                        .cpu_limit_millis
-                        .filter(|_| activity.cpu_interval_measured)
-                        .map(|limit| (sample.cpu_percent, limit)),
-                    sample
-                        .memory_limit_bytes
-                        .map(|limit| (sample.memory_bytes, limit)),
-                    sample.pids,
-                )
-            })
-            .unwrap_or_default();
-        put(&mut loads, "threads", Some(activity.threads as f64), now);
-        return Ok(Json::Object(loads));
-    }
     let Leaf::Host { id } = leaf else {
         return Ok(serde_json::json!({}));
     };
-    let mut loads = serde_json::Map::new();
-    let counts = orch_db::queries::placement_room::running_threads(conn, &[*id]).await?;
-    put(
-        &mut loads,
-        "threads",
-        counts.get(id).map(|count| *count as f64),
-        now,
-    );
-    let Some(sample) = orch_db::queries::placement_room::host_samples(conn, &[*id])
-        .await?
-        .pop()
-    else {
-        return Ok(Json::Object(loads));
+    let row:Option<(Json,Json,Option<chrono::DateTime<chrono::Utc>>,bool)>=sqlx::query_as("SELECT h.load,h.capacity,h.load_at,m.online FROM hosts h JOIN machines m ON m.id=h.machine_id WHERE h.id=$1 AND m.deleted_at IS NULL").bind(id).fetch_optional(&mut *conn).await.map_err(orch_db::DbError::from)?;
+    let Some((load, capacity, Some(at), true)) = row else {
+        return Ok(serde_json::json!({}));
     };
-    let capacity = sample.capacity;
-    let load = sample.load;
     let cpu = load
         .get("cpu_percent")
         .and_then(Json::as_f64)
@@ -173,7 +120,8 @@ pub(super) async fn native_loads(
                 .filter(|value| *value > 0),
         )
         .and_then(|(used, limit)| valid(used * 100.0 / limit as f64));
-    let observed = orch_types::Time::new(sample.load_at);
+    let mut loads = serde_json::Map::new();
+    let observed = orch_types::Time::new(at);
     put(&mut loads, "cpu", cpu, observed);
     put(&mut loads, "memory", memory, observed);
     put(
@@ -191,5 +139,7 @@ pub(super) async fn native_loads(
             .map(|count| count as f64),
         observed,
     );
+    let threads:i64=sqlx::query_scalar("SELECT count(*) FROM threads t JOIN nodes n ON n.id=t.node_id JOIN environments e ON e.id=t.environment_id WHERE t.state='running' AND n.deleted_at IS NULL AND e.deleted_at IS NULL AND (e.machine_id=(SELECT machine_id FROM hosts WHERE id=$1) OR EXISTS(SELECT 1 FROM runtimes r WHERE r.environment_id=e.id AND r.host_id=$1 AND r.successor_of IS NULL AND r.state NOT IN ('retired','removed')))").bind(id).fetch_one(conn).await.map_err(orch_db::DbError::from)?;
+    put(&mut loads, "threads", Some(threads as f64), now);
     Ok(Json::Object(loads))
 }

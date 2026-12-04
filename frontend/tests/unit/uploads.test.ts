@@ -39,22 +39,6 @@ describe('resumable uploads', () => {
     expect(progress.at(-1)).toBe(10);
   });
 
-  it('finishes the same file when a concurrent change rolls back a piece', async () => {
-    vi.useFakeTimers();
-    const conflict = new ApiError({ type: 'orch:error:conflict.concurrent_change', title: 'Try again', detail: '', code: 'conflict.concurrent_change', status: 409, request_id: 'retry' }, null);
-    const put = vi.fn((_id: string, offset: number, bytes: Blob) => Promise.resolve({ received: offset + bytes.size, expires_at: session.expires_at }))
-      .mockRejectedValueOnce(conflict);
-    const begin = vi.fn(() => Promise.resolve(session));
-    const status = vi.fn(() => Promise.resolve({ received: 0, ranges: [], policy: smallPolicy }));
-    const task = new UploadTask(new File(['abcdefghij'], 'plan.txt'), { begin, put, status, complete: () => Promise.resolve(blob) });
-    const result = expect(task.run(new AbortController().signal)).resolves.toEqual(blob);
-    await vi.runAllTimersAsync();
-    await result;
-    expect(begin).toHaveBeenCalledTimes(1);
-    expect(put.mock.calls.map(([, offset]) => offset)).toEqual([0, 0, 4, 8]);
-    expect(status).not.toHaveBeenCalled();
-  });
-
   it('keeps a failed session so Retry goes on from the last received bytes', async () => {
     vi.useFakeTimers();
     let stored = '';

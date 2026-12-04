@@ -175,9 +175,7 @@ pub fn widest_sandbox(
     sandbox_ceiling(environment, template).0
 }
 
-/// One truthful capability/ceiling comparison for turn admission and resource readiness. `agent_reason` is the
-/// program's own sentence on why its sandbox enforces no more where it runs ([`AgentDescriptor::sandbox_reason`]),
-/// the reason of a turn on its own tools, as an executor's report is the reason of a turn on that executor's.
+/// One truthful capability/ceiling comparison for turn admission and resource readiness.
 pub fn sandbox_readiness(
     requested: SandboxMode,
     agent_modes: Option<&[SandboxMode]>,
@@ -185,7 +183,6 @@ pub fn sandbox_readiness(
     machine: &orch_db::queries::environment_facts::EnvironmentMachine,
     template: Option<&Json>,
     executor: Option<&str>,
-    agent_reason: Option<&str>,
 ) -> orch_api_contract::environment::SandboxReadiness {
     let (widest, source, machine_limit, template_limit) = sandbox_ceiling(machine, template);
     let (enforceable, reason) = if let Some(kind) = executor {
@@ -224,10 +221,7 @@ pub fn sandbox_readiness(
             ),
         }
     } else {
-        (
-            agent_modes.unwrap_or_default().to_vec(),
-            agent_reason.map(str::to_owned),
-        )
+        (agent_modes.unwrap_or_default().to_vec(), None)
     };
     let usable: Vec<_> = enforceable
         .iter()
@@ -353,7 +347,6 @@ pub const APPROVAL_NOT_ALLOWED: &str = "This approval mode is not allowed here";
 /// The selected adapter cannot use the requested approval mode.
 pub const APPROVAL_UNSUPPORTED: &str = "This approval mode is not supported by this agent";
 pub const AUTO_NOT_PROVEN: &str = "Auto: Not proven on this machine yet.";
-pub const AUTO_CHECK_NEEDS_HOST: &str = "No build host is online to run the Auto approval check.";
 pub const AUTO_CHECK_FAILED: &str = "Auto: Failed its check on this machine.";
 pub const AUTO_CHECK_UNAVAILABLE: &str = "Auto: No Auto check is available for this program.";
 /// No supported sandbox fits all the current ceilings.
@@ -375,7 +368,6 @@ pub fn unavailable_approval_detail(mode: ApprovalMode, descriptor: &AgentDescrip
     use orch_agent_contract::descriptor::AutoApprovalState as State;
     if mode == ApprovalMode::Auto {
         return match descriptor.approval_auto.as_ref().map(|proof| proof.state) {
-            Some(State::NeedsHost) => AUTO_CHECK_NEEDS_HOST,
             Some(State::Failed) => AUTO_CHECK_FAILED,
             Some(State::Unavailable) => AUTO_CHECK_UNAVAILABLE,
             Some(State::Passed) => return unsupported_approval_detail(mode),
@@ -412,7 +404,6 @@ pub fn is_approval_mode_refusal(detail: &str) -> bool {
         APPROVAL_NOT_ALLOWED
             | APPROVAL_UNSUPPORTED
             | AUTO_NOT_PROVEN
-            | AUTO_CHECK_NEEDS_HOST
             | AUTO_CHECK_FAILED
             | AUTO_CHECK_UNAVAILABLE
     ) || detail
@@ -451,7 +442,6 @@ pub fn confinement(
         machine,
         template,
         executor,
-        descriptor.sandbox_reason.as_deref(),
     );
     // Pre-flight must let an unmade/detached environment start and probe its tools. This
     // provisional comparison does not start a turn: session admission repeats it with the
@@ -1696,7 +1686,6 @@ mod tests {
             &machine,
             None,
             Some("orch-exec"),
-            None,
         );
         assert!(ready.ready);
         assert_eq!(ready.widest, SandboxMode::Open);
@@ -1710,7 +1699,6 @@ mod tests {
             &machine,
             None,
             Some("orch-exec"),
-            None,
         );
         let words = sandbox_explanation("world-box", &denied);
         assert!(!denied.ready);
@@ -1728,7 +1716,6 @@ mod tests {
             &machine,
             Some(&json!({"sandbox":{"max":"read_only"}})),
             Some("orch-exec"),
-            None,
         );
         assert!(!template.ready);
         assert_eq!(template.source, Source::Template);
@@ -1740,7 +1727,6 @@ mod tests {
             &machine,
             Some(&json!({})),
             Some("orch-exec"),
-            None,
         );
         assert!(!cautious.ready);
         assert_eq!(cautious.source, Source::Default);
@@ -1751,7 +1737,6 @@ mod tests {
             &machine,
             None,
             Some("orch-exec"),
-            None,
         );
         assert!(!requested.ready);
         assert!(sandbox_explanation("world-box", &requested).contains("place's Sandbox setting"));
@@ -1762,7 +1747,6 @@ mod tests {
             &machine,
             None,
             Some("orch-exec"),
-            None,
         );
         assert!(!unknown.ready);
         assert!(unknown.enforceable.is_empty());
@@ -1775,65 +1759,11 @@ mod tests {
             &machine,
             None,
             Some("orch-exec"),
-            None,
         );
         assert!(!default.ready);
         assert_eq!(default.source, Source::Default);
         assert_eq!(default.widest, SandboxMode::Workspace);
         assert!(default.template_limit.is_none());
-    }
-
-    #[test]
-    fn a_programs_own_reason_explains_a_workspace_it_cannot_enforce_where_it_runs() {
-        // Claude Code on a machine without bubblewrap and socat declares Open alone, with why: the turn is refused
-        // at once, before anything starts, in the program's words and with the way on.
-        let machine = orch_db::queries::environment_facts::EnvironmentMachine {
-            machine_id: Some(new_id()),
-            descriptor: Some(json!({"confinement":"none","lifecycle":"attach"})),
-            policy: Some(json!({"agent.max_sandbox":"open"})),
-        };
-        let reason = "Claude Code's sandbox needs bubblewrap (bwrap) and socat, which are not installed on this machine.";
-        let refused = sandbox_readiness(
-            SandboxMode::Workspace,
-            Some(&[SandboxMode::Open]),
-            &json!({}),
-            &machine,
-            None,
-            None,
-            Some(reason),
-        );
-        assert!(!refused.ready);
-        assert_eq!(refused.enforceable, [SandboxMode::Open]);
-        assert_eq!(refused.reason.as_deref(), Some(reason));
-        let words = sandbox_explanation("Lab workspace", &refused);
-        assert!(words.starts_with("Sandbox: Lab workspace: "), "{words}");
-        assert!(words.contains(reason), "{words}");
-        assert!(
-            words.contains("Allow Full access in this place's Sandbox setting."),
-            "{words}"
-        );
-        assert!(is_sandbox_refusal(&words));
-        // Where its sandbox starts, the same choice is ready, and an executor's report keeps its own reason.
-        let ready = sandbox_readiness(
-            SandboxMode::Workspace,
-            Some(&[SandboxMode::Workspace, SandboxMode::Open]),
-            &json!({}),
-            &machine,
-            None,
-            None,
-            None,
-        );
-        assert!(ready.ready && ready.reason.is_none());
-        let through = sandbox_readiness(
-            SandboxMode::Open,
-            Some(&[SandboxMode::Open]),
-            &json!({"executors":[{"kind":"orch-exec","available":true,"sandbox_modes":["open"],"reason":"Executor words."}]}),
-            &machine,
-            None,
-            Some("orch-exec"),
-            Some(reason),
-        );
-        assert_eq!(through.reason.as_deref(), Some("Executor words."));
     }
 
     #[test]

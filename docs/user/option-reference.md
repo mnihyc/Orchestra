@@ -15,131 +15,6 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 
 | Reference | Meaning |
 | --- | --- |
-| `option:ThreadOutlineGetQuery.q` | Words in the same projected outline title, goal condition or turn number, matched before the output page. Native history membership and frozen text stay unchanged. Message and subagent lists search their selected source text and sender before paging. |
-| `option:ThreadOutlineGetQuery.kinds` | Comma-separated outline kinds, applied before the output page; omitted means all native kinds. |
-| `option:ThreadHistoryListQuery.q` | Words in the projected segment agent/provider names and ordinal, or a turn’s model, state and ordinal, before the page fills. |
-| `option:ThreadRawListQuery.q` | Words in protocol frame payloads after current masking; hidden original secrets never supply a match. |
-| `option:ThreadRawListQuery.direction` | Select the direction before the matching frame page fills. |
-| `option:ThreadRawListReply.next_before` | Continue below this original event number, including an empty search-progress page; absent when no older page remains. |
-| `option:ModelInputListQuery.q` | Words in block keys, source labels and stored previews before paging, under the original source permissions. This finder does not search unread full blobs; Read the full text and Copy retain every byte. |
-| `option:NotificationListQuery.q` | Literal stored title/body and currently disclosed place/actor words, after the native readable projection and before output paging. Place grouping retains full-group read/Undo counts; its continuation binds the search. |
-| `option:AdminProgramBuildListQuery.q` | Literal version, operating system, architecture and effective check-state words, matched in every native build source before its page limit. |
-| `option:AdminSearch.buildQ` | The build list’s current search in an administration address. A changed query clears that list’s continuation; other program filters remain independent. |
-| `option:StorageQuery.q` | Literal words in disclosed record/native handle, place, host, owner and dependency labels, after the original storage authority/name projection and before totals or paging. Hidden host names never match. |
-| `option:StorageQuery.limit` | Records per page; fifty by default, any positive u32. The work buffer is not a total inventory cutoff. |
-| `option:StorageQuery.cursor` | Continue the same filtered native retained-record selection. |
-| `option:PkiInfo.machines_next_cursor` | Continue the same administrator, machine-name words and captured certificate-expiry window. The report keeps the complete thirty-day due count while showing one page. |
-| `option:HistoryListQuery.q` | Literal words in the same currently permitted History text, action, actor and disclosed thread/path fields. Filtering follows native projection before the output page fills; hidden raw details never match. With upload, match filenames/paths before the file window, preserving original immutable positions. |
-| `option:HistoryListQuery.kinds` | Environment history uses its existing HistoryKind values. Nodes and other resource histories use the exact AuditKind catalogue, including kinds absent from the loaded page. Selection precedes the result limit and Summary grouping. |
-| `option:DocumentRelatedListQuery.q` | Current readable item-name words, matched before the ranked page fills. Native related scores, reasons and eligibility remain unchanged. |
-| `option:DocumentRelatedListQuery.limit` | Entries per page; any positive u32, the place's existing related-count default when omitted. |
-| `option:DocumentRelatedListQuery.cursor` | Continue the same source, actor, words and ranked visible observation. A changed source or search starts fresh. |
-| `option:DocumentReferencesListQuery.q` | Literal words in a readable source/target name or context, or the label/path already written in the document. With of, search rendered mention lines throughout that source. Hidden target names never match. |
-| `option:DocumentReferencesListQuery.limit` | Sources/targets, or matching mentions with of, per page; any positive u32. Defaults come from the place's existing Links page/occurrence settings. Native access-work budgets yield continuation rather than capping the list. |
-| `option:NodeTagListQuery.q` | Visible tag-name words, matched before paging; exact names precede partial matches. |
-| `option:NodeTagListQuery.picker` | On an empty opening, put this person's recent currently available tag definitions first. Other reads keep their ordinary defining-place order. |
-| `option:NodeTagListQuery.limit` | Tag definitions per page; fifty by default, any positive u32. |
-| `option:NodeTagListQuery.cursor` | Continue the same actor, place, words and personal order. A changed order starts a fresh read. |
-| `option:HolderSearchQuery.picker` | Open a holder chooser with this person's recent people and groups; search starts on the first character while retaining the native placed-locator grammar. |
-| `option:HolderSearchQuery.kinds` | Comma-separated holder kinds; native selection applies them before the page fills. Omitted means all kinds. |
-| `option:HolderSearchQuery.limit` | Holder candidates per page; fifty by default, any positive u32. This does not cap discoverable people or groups. |
-| `option:HolderSearchQuery.cursor` | Continue the same actor, source place, tree, requested kinds and exact locator search. A changed visible source starts fresh. |
-| `option:HolderSearchReply.next_cursor` | Native continuation of the same visible source; absent at its end. |
-| `option:SemanticSearchOverview.orgs_next_cursor` | Continue the same administrator and root-org name query. Eligibility and name matching precede the page; detailed live index state is read only for its rows. |
-| `option:CapabilityListQuery.q` | Literal visible definition-name, key or description words, matched before paging. |
-| `option:CapabilityListQuery.limit` | Entries in one capability page; fifty by default, any positive u32. |
-| `option:CapabilityListQuery.cursor` | Continue the same administrator, words and public alias-key selection. |
-| `option:CapabilityListQuery.aliases` | Comma-separated public capability keys whose shipped localized name or description also matches. This supplements ordinary stored text search before paging and never bypasses system administrator authority. |
-| `option:MePickerRecentReceipt.count` | Current system group length, returned with the write acknowledgement. No stored private history is returned by a write-only operation. |
-| `option:MePickerRecentReceipt.remembered` | True when this selection was recorded; false when remembering is off. Off neither records this choice nor erases earlier preferences. |
-| `option:UserSearchQuery.include_external` | With an explicit org, also offer the existing shared-org and exact public people search outside it. False by default; the same native org view and account scopes apply before paging. |
-| `option:UserSearchReply.org_member_ids` | When include_external is true, IDs among this page's people who actually belong to the selected org. Otherwise absent; a picker does not infer guest status from loaded pages. |
-| `option:UserSearchQuery.picker` | A choice picker accepts one character; empty input offers this person's recent active people and shared-org people. An org selection still restricts membership; current account scopes are checked before paging. |
-| `option:UserSearchQuery.limit` | People in one page; twenty by default, any positive u32. This never caps the people that can be found. |
-| `option:UserSearchQuery.cursor` | Continue the same actor, org, picker mode and literal words. A changed opening order starts a fresh page. |
-| `option:MePickerRecentChoice.kind` | Native resource kind or model. All screens share one private history per kind. |
-| `option:MePickerRecentChoice.key` | Stable opaque choice key; model choices include their provider. Records a deliberate selection, never a permission or a name. |
-| `option:MePickerRecents.count` | Current system default for entries remembered and shown per kind; zero disables remembering. |
-| `option:MePickerRecents.choices` | This person's newest-first distinct keys by kind, read in one batch. The current native picker still decides which entries are available. |
-| `option:PersonalStateKey.picker_recents` | Private server preference used by all pickers. POST /me/picker-recents atomically promotes one kind/key; PUT /me/state/picker_recents with an empty object clears all of it. |
-| `option:NameSearchListQuery.picker` | Picker mode: empty words include all currently available names, with this person's recent selections first. A single typed character filters natively. |
-| `option:NameSearchListQuery.cursor` | Continue the same actor, scope, kinds, participation, starred selection and words. A changed recent order starts a fresh read. |
-| `option:NameSearchPage.next_cursor` | Continue beyond this currently authorized name page; absent at the end. |
-| `option:ProviderModelSuggestionListQuery.refresh` | When true, explicitly reread the source. Otherwise pages and searches use its last successful catalogue; an unread source is loaded once. Refreshing remains available through the provider’s Refresh act. |
-| `option:ProviderModelSuggestionListQuery.q` | Words in a visible source proposal’s model name; matched before paging. |
-| `option:ProviderModelSuggestionListQuery.limit` | Entries in this proposal page: 50 by default; every continuation remains available. |
-| `option:ProviderModelSuggestionListQuery.cursor` | The previous next_cursor from the same provider, search and unlisted choice. |
-| `option:ProviderModelSuggestionListQuery.unlisted` | When true, omit model names already saved on this provider before paging. The complete discovered catalogue remains available with false or omission. |
-| `option:AdminRuntimeListQuery.q` | Words in the visible unit, resource or template name, matched before paging. |
-| `option:AdminRuntimeListQuery.limit` | Entries in one page; 50 by default, any positive u32. |
-| `option:AdminRuntimeListQuery.cursor` | Continue the same host, kind and name search. |
-| `option:EverythingListQuery.resource_kind` | Select a template’s unit kind, an environment’s machine or template origin, or a pool’s model, provider, environment or host family. For agent profiles without a home, select system. The filter applies before name search and paging. |
-| `option:NativeSessionListQuery.q` | Words in a native session title or folder, matched within the captured source before paging. |
-| `option:NativeSessionListQuery.limit` | Entries in this page; 50 by default, any positive u32. |
-| `option:NativeSessionListQuery.cursor` | Continue the same source and search; it cannot select another catalogue. |
-| `option:NativeSessionListQuery.source` | The opaque source returned by the first page. Omit it to discover afresh. It is bound to the caller, provider, profile and credential/configuration generation; expiry or a changed source returns a field fault and the UI restarts that read. |
-| `option:InvitationListQuery.active` | When true, exclude expired, revoked and used-up links before paging; false or omission retains the full governed history. |
-| `option:InvitationListQuery.q` | Words of the visible destination, email address, note or inviter. |
-| `option:InvitationListQuery.limit` | Entries in one page; 50 by default, any positive u32. |
-| `option:InvitationListQuery.cursor` | Continue the same org, active choice and search. |
-| `option:NotificationChannelListQuery.q` | Words in the visible channel name or notifier kind, before paging. |
-| `option:NotificationChannelListQuery.limit` | Entries in one page; 50 by default, any positive u32. |
-| `option:NotificationChannelListQuery.cursor` | Continue the same owner selection and search. |
-| `option:EnvironmentMcpGetQuery.thread_id` | Read the current native MCP connection observations of this thread in its present environment. The caller must also hold View on that thread; omission shows discoveries without borrowing any thread’s runtime state. |
-| `option:EnvironmentMcpGetQuery.collection` | The native catalogue: servers by default, or found definitions. |
-| `option:EnvironmentMcpGetQuery.q` | Words in the selected catalogue’s visible names, program or directory. |
-| `option:EnvironmentMcpGetQuery.limit` | Entries in a page; 50 by default, any positive u32. |
-| `option:EnvironmentMcpGetQuery.cursor` | Continue the same environment, thread selection, catalogue and search. |
-| `option:HostRuntimeListQuery.q` | Words in the readable environment/provider name, driver or state. |
-| `option:HostRuntimeListQuery.limit` | Entries in a page; 50 by default, any positive u32. |
-| `option:HostRuntimeListQuery.cursor` | Continue the same host, kind and search. |
-| `option:MachineMountListQuery.collection` | Locations by default, available additions, or environments attached to mount_id. |
-| `option:MachineMountListQuery.mount_id` | The located mount whose readable attachments are selected with collection=environments. |
-| `option:MachineMountListQuery.q` | Words in visible mount names/paths or attached environment names. |
-| `option:MachineMountListQuery.limit` | Entries in a page; 50 by default, any positive u32. |
-| `option:MachineMountListQuery.cursor` | Continue the same machine, collection, mount and search. |
-| `option:NotificationRouteListQuery.retained` | Keep only removed-channel routes when true, current routes when false, or all stored routes when omitted. |
-| `option:NotificationRouteListQuery.q` | Words in the safe channel name, kind or connected label, before paging. |
-| `option:NotificationRouteListQuery.limit` | Entries in a page; 50 by default, any positive u32. |
-| `option:NotificationRouteListQuery.cursor` | Continue the same person, retained choice and search. |
-| `option:NodeChildListQuery.q` | Visible child-name words, matched with the indexed native name predicate before paging. |
-| `option:NodeDocumentListQuery.q` | Visible title words in both readable and administrative-name phases, before paging. |
-| `option:InputScheduleListQuery.q` | Visible schedule-name words before paging. |
-| `option:InputScheduleListQuery.thread_id` | Keep only schedules whose readable destination and agent origin address this thread. |
-| `option:SharedListQuery.q` | Visible name, description and disclosed path words, matched after native projection and before paging. |
-| `option:SharedListQuery.kind` | Only org, project, topic, thread, document or document_container; omission includes all. |
-| `option:SharedListQuery.limit` | Entries requested in this page; 50 by default, any positive u32. |
-| `option:SharedListQuery.cursor` | Continue the same actor, kind and search with the returned cursor. |
-| `option:PermissionPeopleListQuery.q` | Visible person-name or username words before paging; actual directories include everyone eligible beyond bounded refusal previews. |
-| `option:OrgChatListQuery.include_empty` | With the nodes scope, include current readable place chats before their first message, so they remain forwarding destinations. False by default; ordinary activity lists keep their existing meaning. |
-| `option:OrgChatListQuery.ids` | Optional comma-separated chat identities, resolved in one batch through the same native org, scope, participation and current account admission. Unavailable chats are omitted; supplied IDs grant no access. |
-| `option:OrgChatListQuery.limit` | Chats per page; fifty by default, any positive u32. |
-| `option:OrgChatListQuery.cursor` | Continue the same actor, root, scope, participation, identity filter and words. A changed read starts a fresh page. |
-| `option:OrgChatListQuery.q` | Visible conversation title, participant names or disclosed node name; matched through the native name projection before the result page fills. |
-| `option:ChatGetQuery.members_q` | Visible group-member names and usernames, projected by ChatGet before paging. Omission preserves the complete ordinary metadata view. |
-| `option:ChatGetQuery.members_limit` | Entries in a requested member page; any positive u32, with 50 supplied by the roster screen. |
-| `option:ChatGetQuery.members_cursor` | The members_next_cursor from the same chat and search. |
-| `option:CollectionQuery.q` | Words or quoted phrases in disclosed collection text, matched on the server without a minimum length. Spaces inside a quoted phrase remain literal. A changed search starts a fresh continuation. Sent-message lists match their headings and recorded sender names. Active document notice work matches state, phase, progress text and date. |
-| `option:CollectionQuery.limit` | Entries requested in this page: 50 by default, any positive u32 when supplied. This changes a page, never the collection’s total. |
-| `option:CollectionQuery.cursor` | The opaque next_cursor returned by the same collection and search. Follow it until null; it cannot be reused for another parent or search. |
-| `option:ChildCollectionQuery.collection` | The child directory: MachineGet agents/providers/environments; HostGet kept_layers/kept_data; MountGet locations/kept/lost_locations. Only that child directory is returned; unselected child arrays are empty. Omit all child-query fields for the complete native resource read. |
-| `option:ChildCollectionQuery.q` | Words in the chosen child directory’s disclosed names and location text. Hidden names and paths never participate. |
-| `option:ChildCollectionQuery.limit` | Positive entries in one child page; fifty by default, without a total-result cutoff. |
-| `option:ChildCollectionQuery.cursor` | The same reader/resource/child/search continuation. A changed child or search starts at its first page. |
-| `option:HostKeptLayers.latest` | Whether this is the newest visible kept generation for its workspace. The native complete observation decides it before paging. |
-| `option:EnvironmentGetQuery.inspect_deleted` | Use the workspace’s current restoration authority when inspecting kept data. The normal live read is unchanged. |
-| `option:EnvironmentGetQuery.threads_q` | Words in disclosed bound-thread, topic, owner or directory text. The server searches the complete native visible projection before selecting its page. |
-| `option:EnvironmentGetQuery.threads_limit` | Positive size of one explicit bound-thread page (50 by default). Omitting all threads_* fields preserves the complete environment read used for functional inputs. |
-| `option:EnvironmentGetQuery.threads_cursor` | The next bound-thread continuation from the same reader, workspace and search. Clear it when the search changes. |
-| `option:AdminTokenListQuery.q` | Words in the administrative token inventory’s visible name. Search runs before paging; continuations belong to the same administrator, owner and search. |
-| `option:NodeDeletedEnvironmentListQuery.q` | Words in a kept workspace’s current name, matched on the server before its page is selected. Clear the cursor when the search changes. |
-| `option:OrgGroupListQuery.q` | Words of the group name, searched before paging. |
-| `option:OrgGroupListQuery.limit` | Entries in one page; 50 by default, any positive value. |
-| `option:OrgGroupListQuery.cursor` | Continue the same org, descendant choice and search. |
-| `option:JobRef.clone` | Received bytes and objects for the current source clone and its idle allowance. |
-| `option:CloneProgress.bytes` | Repository transfer bytes received by this attempt. |
-| `option:CloneProgress.objects` | Objects Git has received during this attempt. |
-| `option:CloneProgress.idle_seconds` | Seconds without progress that stop this attempt. |
 | `option:Problem.allowed_upstreams` | Allowed upstream addresses disclosed by the machine-policy refusal only to a current machine manager; an empty list means none, while omission withholds the list. |
 | `option:Problem.field` | The exact request field associated with structured refusal facts; a machine-upstream refusal points to its upstream URL field. |
 | `option:Problem.reason` | A machine_upstream refusal reports the provider.upstreams policy and, for a machine manager, its allowed addresses; a harness_error retains its native startup cause. |
@@ -210,252 +85,6 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:ExecutionSupport.read_tools` | True only when a source-bound read-tool bridge is implemented. This does not grant source Read. |
 | `option:ExecutionSupport.confined_tools` | True only when native execution is verified to confine tools to the admitted consumer catalogue. An instruction asking the program to behave is insufficient. |
 | `option:Resolution.reason` | A safe reason why the chosen capability route is unavailable. execution_codec_unavailable means its installed executor lacks a required codec or facility; program_execution_unavailable means the native adapter has not verified this consumer. No other provider is selected automatically. |
-| `state:TerminalNotAllowedReason.environment_stopping` | An accepted Stop prevents new shells and ends access to existing shell sessions. |
-| `state:BrowsersOff.environment_stopping` | An accepted Stop ends browser and display access while the environment finishes stopping. |
-| `state:BundledNodeEnrollment.waiting_for_administrator` | Waiting for the first administrator to register the bundled host. |
-| `state:BundledNodeEnrollment.waiting_for_node` | Bundled host registered · waiting for the node to enroll. |
-| `state:BundledNodeEnrollment.token_file_unreadable` | The API cannot read the bundled host token file. |
-| `state:BundledNodeEnrollment.invalid_token_file` | The bundled host token file is invalid. |
-| `state:BundledNodeEnrollment.different_authority` | The bundled host token was issued by another installation. |
-| `state:BundledNodeEnrollment.registration_unavailable` | The bundled host could not register with the database. |
-| `option:MachineFacts.data_volume_bytes` | Capacity in bytes of the filesystem holding the connector data directory. |
-| `option:MachineFacts.capacity_refresh_secs` | Maximum ordinary reporting interval while this machine is connected. A probe takes a fresh measurement. |
-| `option:BindingEnvironment.capacity` | Latest readable capacity of the connected machine providing this thread environment. |
-| `option:MoveMachine.capacity` | Latest readable machine capacity for this directory destination. |
-| `option:PlaceEnvironment.capacity` | Latest readable capacity of the connected machine providing this directory. |
-| `option:MachineCapacity.cpus` | Processor count available to the connector. |
-| `option:MachineCapacity.memory_bytes` | Total machine RAM in bytes. |
-| `option:MachineCapacity.data_volume_bytes` | Capacity of the connector data filesystem in bytes. |
-| `option:MachineCapacity.capacity_refresh_secs` | Ordinary capacity reporting interval in seconds. |
-| `option:EnvironmentDisplayCreateBody.desktop` | Share the local desktop where the machine offers a sharing program. |
-| `option:EnvironmentSupportVnc.desktop` | The connected machine can share its local desktop. |
-| `option:EnvironmentFactsVnc.desktop` | The machine observed a local X11 desktop and an installed sharing program. |
-| `option:DisplayAdopt.target` | Select the local endpoint or the machine desktop. |
-| `option:DisplayAdoptResult.endpoint` | The local port, socket or desktop name selected on the machine. |
-| `state:DisplayTarget.desktop` | Share the local desktop with admitted display viewers. |
-| `state:DisplayTarget.endpoint` | Use the specified machine-local RFB server. |
-| `option:EnvironmentDisplayCreateBody.attach` | Attach an existing VNC server on the machine. |
-| `option:DisplayServer.port` | Use this nonzero TCP port on the machine’s loopback interface. |
-| `option:DisplayServer.password` | The machine uses the optional sealed password for each RFB connection. Viewers receive a display ticket. |
-| `option:Machine.execution_approvals` | Current execution decisions verified by the server for this Machine view; native facts cannot supply their people. The Programs screen reuses this projection without another request. |
-| `option:MachinePrograms.approvals` | Current execution decisions whose manager and time the server can verify; a machine report cannot supply people for this list. |
-| `option:MachineExecutionApproval.subject` | The exact currently selected program kind and path. |
-| `option:MachineExecutionApproval.by` | The manager recorded by the server, shown as a person reference. |
-| `option:MachineExecutionApproval.at` | When that manager recorded the decision. |
-| `option:ExecutionApproval.by` | The actual manager; a missing historical name does not manufacture a new author. |
-| `option:ExecutionApproval.at` | The recorded decision time, retained when the decision is unchanged. |
-| `state:MachineExecutionSubject.system` | A manager reviewed the exact connector binary on this operating system and architecture. |
-| `option:MachineExecutionSubject.build` | Native build covered by this system decision. |
-| `option:MachineFacts.runtime_platform` | Current native build offered for review on an unverified system. |
-| `option:CleanupPlan.mount_switch_off_blocked` | Visible places where the mount cannot be switched off and the count of other restricted places. |
-| `option:Problem.mount_switch_off_blocked` | When a mount deletion is refused, an account can see the reviewed places it can still name and the count of other restricted places. Read the deletion plan again for the current list. |
-| `option:MachinePolicy.platform_review` | Current reviewable build and the decision in force on this machine. |
-| `option:MachinePlatformReview.build` | System, architecture and executable being offered for review. |
-| `option:MachinePlatformReview.approved` | Whether the actual connector build matches the current approval. |
-| `option:MachinePlatformReview.approval` | Verified manager and time of a delegated decision. |
-| `option:EnvironmentContext.reviewed_native_system` | The local connector has a matching review for this unverified native build. |
-| `option:PlatformBuild.os` | Operating system of the running connector. |
-| `option:PlatformBuild.arch` | Processor architecture of the running connector. |
-| `option:PlatformBuild.executable` | BLAKE3 digest of the connector executable. |
-| `option:PlatformConsent.state` | Whether this machine has an active build review. |
-| `state:PlatformConsent.off` | No unverified native build has been approved. |
-| `state:PlatformConsent.approved` | The machine owner or manager reviewed the specified native build. |
-| `option:PlatformConsent.build` | The specific OS, architecture and connector digest reviewed. |
-| `option:PlatformConsent.confirmation` | Manager and time verified by the server for a delegated decision. |
-| `option:LocalPolicy.exec.platform` | Native system approval under the machine’s own policy. |
-| `state:PolicyKey.exec.platform` | Machine policy for confirming the running connector on an unverified system. |
-| `option:MachineExecutionSubject.kind` | The kind of confirmed machine execution subject. |
-| `option:MachineExecutionSubject.harness_kind` | The adapter whose selected program this decision covers. |
-| `option:MachineExecutionSubject.path` | The current selected program path; another path cannot inherit its attribution. |
-| `state:MachineExecutionSubject.program` | A program selected on this machine under its actual local policy. |
-| `option:PolicyHarness.confirmation` | The server-recorded manager and moment; absence means a local selection without an invented person. Attribution grants no permission. |
-| `option:Confirmation.by` | The actual manager recorded by the server, never inferred from local configuration. |
-| `option:Confirmation.at` | When the manager made the unchanged factual decision. |
-| `option:MachineProgramsRequest.request` | The original native program act; the HTTP request does not supply attribution. |
-| `option:MachineProgramsRequest.confirmation` | Server-recorded manager and time for confirming a program; null for other program acts. |
-| `option:McpBinding.server_id` | The same registered MCP UUID carried by the machine-link binding; the adapter-facing mirror preserves it through a read/write round trip. |
-| `option:Job.kind` | A mount_copy job performs a reviewed standalone data copy through the normal progress and outcome rows; server_update runs the release updater on the bundled node. Notify on mount_copy keeps one renewable Inbox notice per affected person through progress and outcome; leaving it off sends none. Copy progress names a waiting machine only when the current reader may read that machine. |
-| `option:JobProgress.message` | `mount_copy_custody_pending` means cleanup keeps the job running until remaining copy data has a durable kept-data record. Its progress line and tooltip use the reader’s language. |
-| `option:MountCopyPreflightBody.source_machine_id` | The existing machine holding this mount location; the server retains its exact membership, path or owned volume. |
-| `option:MountCopyPreflightBody.target_machine_id` | The allowed destination machine; the server chooses native storage from its current data-making declaration. |
-| `option:MountCopyPreflightBody.into` | Replace or New location when the destination already holds data; either choice keeps the displaced data. |
-| `option:MountCopyPlan.preflight_id` | The saved copy plan used to start the transfer. |
-| `option:MountCopyPlan.expires_at` | When this review expires; a changed native source requires a fresh review sooner. |
-| `option:MountCopyPlan.mount` | The current readable mount being copied. |
-| `option:MountCopyPlan.source` | The original readable machine from which data is copied. |
-| `option:MountCopyPlan.target` | The readable destination machine. |
-| `option:MountCopyPlan.copy` | The shared measured copy plan, including destination data and its preservation; unfinished counts remain unknown. |
-| `option:MountCopyPlan.blockers` | Current reasons that stop acceptance; reviewing a blocked copy mutates no data. |
-| `option:MountCopyPlanReceipt.projection` | A restricted acknowledgement of the saved review, without existing resource content. |
-| `option:MountCopyPlanReceipt.mount_id` | The exact mount named by this request. |
-| `option:MountCopyPlanReceipt.preflight_id` | The saved review identity, without its measured or private location details. |
-| `option:MountCopyPlanReceipt.expires_at` | The deadline to accept this review. |
-| `option:MountCopyCreateBody.preflight_id` | The exact current review to accept; repeating its acceptance joins the durable job. |
-| `option:AdapterEvent.native_opening_id` | The producer's physical opening, captured from its admitted SessionSpec before output waits; null is reserved for unscoped history and cannot control a live session. |
-| `option:ModelRequestReport.native_opening_id` | The physical opening that observed a request; delivery and replay preserve it, and measured usage remains attached to its original logical turn. |
-| `option:Ev.native_opening_id` | The original producer carried beside a durable session event; earlier reports retain their facts without controlling a replacement. |
-| `option:EvbEntry.native_opening_id` | Each batched observation keeps its own producer; batching, coalescing and restart cannot relabel it from a current session. |
-| `option:SessionOpenMcp.server_id` | Every offered session MCP server carries its registered UUID alongside its current name; a name alone is refused. |
-| `option:Cmd.native_members` | The member names and nonces frozen with an accepted session configuration. MCP and model changes compare their own members at the native effect boundary; another independent member can change without blocking them. |
-| `option:Cmd.native_revision` | The factual revision captured with the original session members. A retry retains it; delivery does not stamp the command from a newer configuration. |
-| `option:ToolSessionControl.refreshing` | A primary is synchronizing current scope facts. Local access waits; independent retained remote carriers keep their own live relay admission. |
-| `option:Frame.tool_session_update` | Committed session and member withdrawals reach only the original source machine’s authenticated primary connection; the notice installs no native route. |
-| `option:Frame.tool_session_control` | Current API control availability suspends local tool exchanges while retaining their native conversation. |
-| `option:ToolSessionUpdate.machine_id` | The original source machine of this physical opening; another machine’s primary or a tunnel-only attachment cannot receive its native control. |
-| `option:ToolSessionUpdate.thread_id` | The exact thread whose committed physical scope changed. |
-| `option:ToolSessionUpdate.segment_id` | The original logical segment; an update never selects a newer segment as its target. |
-| `option:ToolSessionUpdate.opening_id` | The physical opening whose access changed, including when its segment is removed. |
-| `option:ToolSessionUpdate.revision` | Monotone membership facts; an older notice cannot restore access or retire a successor. |
-| `option:ToolSessionUpdate.live` | False withdraws the whole opening; true preserves only the existing members whose nonces still match. |
-| `option:ToolSessionUpdate.members` | The remaining factual member names and nonces; this list grants no new route or permission. |
-| `option:ToolSessionMember.member` | The exec, llm or stable MCP member identity within one physical opening. |
-| `option:ToolSessionMember.nonce` | An unchanged member’s identity; removing and adding it again produces a different nonce. |
-| `option:ToolSessionControl.available` | Whether the live API can currently validate this installation’s session tools. |
-| `option:ToolSessionControl.admission_timeout_ms` | The positive configurable allowance for an API admission question, from tunnels.control_timeout_ms. |
-| `option:ToolSessionQuery.n` | One pending admission question; a later answer cannot be reused for another channel. |
-| `option:ToolSessionQuery.claims` | The exact original verified ticket claims presented for Open or Resume. |
-| `option:ToolSessionQuery.ticket` | The original signed ticket, verified again by the API and never included in diagnostic output. |
-| `option:ToolSessionReply.n` | The one pending question this answer settles, once. |
-| `option:ToolSessionReply.allowed` | Whether the current native opening and member admit this exact request. |
-| `option:ToolSessionReply.revision` | The committed native revision actually read for that admission. |
-| `option:Cmd.native_target` | The original physical operand accepted for a native act. A known absent session remains absent for that act; later execution never looks up a replacement. It grants no permission. |
-| `option:LifecycleTarget.observed` | The earlier observed physical source in this original act. Explicit null is required where this act has no earlier observed source; an untracked runtime is never converted to known absence. |
-| `option:LifecycleTarget.opening` | The distinct proposed opening of a fresh Create or a new Start, recorded before its first effect. Fresh Create never adopts an existing observed or pending unit; a genuine running Start reuse keeps its actual earlier source. |
-| `option:LifecycleTarget.pending` | The exact earlier admitted births or starts that may already have performed their effect before their replies. Required explicit array, empty when none; it grants no permission and never includes a later unrelated source. |
-| `state:LifecycleAction.create` | An original fresh allocation with its own opening and no observed or inherited pending unit. It must prove a fresh slot before effect; null alone is no absence proof. |
-| `option:RuntimeSpec.labels.orch.birth` | Native fresh-allocation marker set from the admitted birth opening. Drivers refuse to reuse or rewrite an existing unit for it; exact canonical retries retain their recorded physical reference. |
-| `option:NodeRuntimeStopResult.outcome` | A Stop reports its actual stopped source or proves its exact original targets absent. An empty or unknown result cannot confirm physical absence. |
-| `option:NodeRuntimeStopResult.source` | The actual tracked native source confirmed stopped under the native effect lock, retained for the next Start and original-only reconciliation. |
-| `option:NodeRuntimeStopResult.originals` | The exact original or admitted opening identities proven absent; this does not select or clear an unrelated current unit. |
-| `state:NodeRuntimeStopResult.stopped` | The named actual native source is stopped; data is retained according to the existing reviewed choice. |
-| `state:NodeRuntimeStopResult.absent` | The exact original targets are proven absent or closed; an untracked source is not such proof. |
-| `option:NativeTarget.session` | A captured session operand carried by the current machine-link protocol; an older receiver cannot silently ignore it. |
-| `option:SessionTarget.thread_id` | The exact thread of the accepted native operation, matched against its ordinary command body. |
-| `option:SessionTarget.segment_id` | Its captured logical segment, or null when the act was accepted without one. |
-| `option:SessionTarget.opening_id` | The immutable physical opening; null records an already absent target, rather than a request to close a later session. |
-| `option:SessionTarget.opening_epoch` | The accepted opening order across a thread’s segments, independent from timestamps and process IDs. Native retirement keeps that order across an empty slot and restart. |
-| `option:ToolSessionScope.opening_epoch` | The signed accepted opening order; an older segment cannot regain access after a provisional successor is removed. |
-| `option:ToolSessionUpdate.opening_epoch` | Orders physical opening changes across logical segments; a delayed older update cannot close its successor. |
-| `option:McpServerCreateBody.name` | The added server's name; exec and orch belong to builtin tool servers and cannot name an added definition. |
-| `option:EnvironmentMcpServerCreateBody.name` | The environment-owned server's name, distinct from the builtin exec and orch services. |
-| `option:SessionSpec.opening_id` | The accepted physical opening command passed to the adapter; it is separate from logical settings and from the private loopback key. |
-| `option:SessionOpened.opening_id` | The physical opening that produced this report. A delayed earlier report cannot fill or reopen its replacement. |
-| `option:SessionLost.expected` | A planned idle retirement closes the old physical opening quietly while retaining its conversation. A turn that was running still receives its actual loss and recovery outcome. |
-| `option:SessionLost.opening_id` | The physical opening that actually ended, also retained across connector restart; only its matching live admission closes and recovers. |
-| `option:TicketClaims.tool_session` | The immutable physical opening, segment, thread, member nonce and admitted revision of a session tool ticket; every Open and Resume also asks the API for current admission. |
-| `option:ToolSessionScope.opening_id` | The accepted physical opening command; a reopen takes a new identity and transport refresh preserves the existing one. |
-| `option:ToolSessionScope.member` | The native exec member (including the builtin MCP executor transport), the llm member, or mcp followed by the stable server UUID; a server name cannot stand for its identity. |
-| `option:ToolSessionScope.nonce` | The unchanged member keeps its nonce; withdrawal and re-add issue a new one, leaving other members usable. |
-| `option:ToolSessionScope.revision` | The durable ordering of session and membership facts; older replies cannot restore a closed or withdrawn channel. |
-| `option:ToolSessionScope.thread_id` | The exact thread of this physical session, checked against both the signed ticket and the current segment. |
-| `option:ToolSessionScope.segment_id` | The existing logical segment containing the physical opening; it alone does not identify a reopen. |
-| `option:CleanupPlan.effects` | Current consequences from the shared usage-facts service: mount references switch off now; existing environment attachments end at their next start. Names follow current visibility; hidden consumers remain counts. |
-| `option:CleanupStart.plan_id` | The exact current preview read by this person; replacing a mount location invalidates its old preview even at the same timestamp. |
-| `option:CleanupStart.choices` | One displayed fate per selected item. Mount Delete can proceed with every item kept, including an empty mount. |
-| `option:CleanupStart.confirmation_name` | The exact mount or plan name when selected owned data is destroyed; keeping data never asks for a typed name. |
-| `option:CleanupStart.notify` | An explicit notification choice for the whole operation, narrowed by each recipient's preferences and grouped once per person. |
-| `option:CleanupItem.record.blocker` | The actual reason a physical fate is unavailable, including not_permitted when data-management authority is absent; deleting the definition and keeping data remain possible. |
-| `option:NotificationOperation.kind` | mount_delete identifies one accepted mount deletion and updates its existing grouped notice as cleanup ends. mount_enable and mount_disable identify a committed availability change, with one notice per affected person and no notice to the actor. |
-| `option:ServerUpdateStart.release` | The exact currently offered semantic release selected by a system administrator; no path, command, URL or argument list is accepted. |
-| `option:ServerUpdateView.installed_version` | The release of the API answering this read, including after an update or rollback. |
-| `option:ServerUpdateView.offered_version` | The last validated release offer, or null before one is available. |
-| `option:ServerUpdateView.update_available` | Whether that offer is newer than the API answering now; a cached earlier check never claims the new server is still behind. |
-| `option:ServerUpdateView.availability` | The actual bundled-node, connection and local Docker condition for the Management update action. |
-| `option:ServerUpdateView.command` | The same update.sh operator command remains available when the native bundled-node path cannot run. |
-| `option:ServerUpdateView.job` | The most recent durable server update job, retained across API restart and page reload; another press joins an open job. |
-| `option:ServerUpdateView.observation` | The latest safe phase and outcome recorded by the host updater, without native logs or credentials. |
-| `option:ServerUpdateObservation.stage` | The phase recorded by the release updater; updated and rolled_back are confirmed outcomes. |
-| `option:ServerUpdateObservation.reason` | A fixed safe failure reason, separate from the phase and from unfiltered native output. |
-| `option:ServerUpdateObservation.from_version` | The release being left, once the existing updater journal records it. |
-| `option:ServerUpdateObservation.to_version` | The exact release admitted for this job, unchanged by reconnection or another release check. |
-| `option:NodeServerUpdate.timeout_secs` | The positive native preparation allowance captured from server.update_prepare_timeout_secs; it overrides the command kind’s default and does not time-limit the detached release transaction. |
-| `option:NodeServerUpdate.command_id` | The exact successful native command behind this job’s prepared helper; observations without the same stored job, machine, release and private source are ignored. |
-| `option:NodeServerUpdate.job_id` | The same durable update job on its authenticated bundled node; another node cannot supply its outcome. |
-| `option:NodeServerUpdate.release` | The exact validated release for the fixed installation updater; native paths and host commands are never request fields. |
-| `option:NodeServerUpdate.observation` | The bundled node reports only its own operation’s safe updater record through its durable node stream. |
-| `option:MachineFacts.server_update` | A locally reported fixed updater capability, present only on the physical bundled installation with local Docker access. |
-| `option:AuditAction.server.update_requested` | Records who requested the server release, its durable job and the exact bundled host and node. |
-| `option:update.sh.ORCH_UPDATE_JOB` | The native helper attaches its durable job UUID for phase recording and recovery. Ordinary shell updates omit it; it contains no credential and chooses no host command. |
-| `error:server_update_rolled_back` | The selected release failed readiness and the existing updater confirmed that the earlier release is running again. |
-| `error:server_update_failed` | The existing updater could not finish; the retained observation says whether the original recovery command is needed. |
-| `state:ServerUpdateAvailability.ready` | The connected bundled node offers the fixed local updater. |
-| `state:ServerUpdateAvailability.no_bundled_node` | No active node is marked as bundled with the server; use the shown shell command. |
-| `state:ServerUpdateAvailability.ambiguous_bundled_nodes` | More than one active node claims the server bundle, so no host is guessed. |
-| `state:ServerUpdateAvailability.node_offline` | The bundled node must reconnect before it can receive an update job. |
-| `state:ServerUpdateAvailability.docker_unavailable` | The bundled node lacks the installation’s local Docker updater path; the operator command remains. |
-| `state:ServerUpdateStage.queued` | The admitted job has not started fetching. |
-| `state:ServerUpdateStage.fetching` | The existing updater is fetching its manifest and assets. |
-| `state:ServerUpdateStage.verifying` | The fetched release has reached its native verification step. |
-| `state:ServerUpdateStage.applying` | The verified payload generations are being prepared. |
-| `state:ServerUpdateStage.stopping` | The application services are stopping for the transaction. |
-| `state:ServerUpdateStage.dumping` | The existing updater is taking the rollback database snapshot. |
-| `state:ServerUpdateStage.activating` | The existing updater is selecting the new payload generations. |
-| `state:ServerUpdateStage.starting` | The application services are restarting on the selected release. |
-| `state:ServerUpdateStage.checking` | The existing updater is probing service and browser-route readiness. |
-| `state:ServerUpdateStage.rolling_back` | The existing updater is restoring the previous payloads and database. |
-| `state:ServerUpdateStage.recovering` | The same operation is recovering its existing journal after interruption. |
-| `state:ServerUpdateStage.updated` | The selected release is running and passed readiness. |
-| `state:ServerUpdateStage.rolled_back` | The previous release is confirmed running again after the attempted update. |
-| `state:ServerUpdateStage.failed` | The updater did not confirm an updated or restored release; retain its recovery path. |
-| `state:ServerUpdateFailure.health_check_failed` | The selected release did not pass service or browser readiness. |
-| `state:ServerUpdateFailure.update_failed` | The updater ended before confirming its requested release or rollback. |
-| `state:ServerUpdateFailure.recovery_required` | The original journal remains and the same update.sh recover path applies. |
-| `option:PublicAddressUpdateBody.expected_revision` | The applied address revision used to prepare this draft. A concurrent publication or local reset refuses the stale draft without returning another system projection. |
-| `option:PublicAddressUpdateBody.public_url` | The complete proposed primary origin, published only after certificate and installation checks succeed. |
-| `option:PublicAddressUpdateBody.alternate_urls` | The complete proposed alternate origin set; omission is invalid, and an empty list clears it atomically with the primary. |
-| `option:PublicAddressSnapshot.using_example` | The effective primary is still the shipped example address, rather than an installation-specific browser origin. |
-| `option:PublicAddressUpdated.projection` | An intrinsic receipt of a prepared address publication. It carries no prior file seed or general system configuration. |
-| `option:PublicAddressUpdated.revision` | The revision committed by this publication. |
-| `option:PublicAddressUpdated.public_url` | The accepted canonical primary origin, derived from this caller’s draft. |
-| `option:PublicAddressUpdated.alternate_urls` | The accepted alternate origins, normalized together with the primary. |
-| `option:PublicAddressUpdated.using_example` | Whether the accepted primary is the shipped example. |
-| `option:Meta.public_address_revision` | The committed revision read atomically with public_url and alternate_urls. A changed revision refreshes readers and a one-line browser notice, without reloading other browsers. |
-| `option:orchctl.public-address.reset` | Restore the validated file primary and alternate seed through the local database, clear the stored override and advance its revision. Restoring an already admitted seed or current address set needs no HTTP hostname. A novel file origin uses the same certificate/origin preparation before commit. No credential is printed. |
-| `option:orchctl.public-address.get` | Print only the committed effective primary address for local scripts. The file is used only if the system store has not been seeded; later file edits do not replace it. |
-| `option:orchctl.doctor.only` | Includes public-address for the stored primary, alternates, revision and seed/override state. Without an explicit --url, selected browser checks use the committed address; default local checks probe the page and API. |
-| `option:headers.X-Orch-Frontend-Generation` | The shipped frontend’s loaded worker certificate generation. Publication verifies this marker, the served TLS leaf and the installation proof before changing the effective addresses. |
-| `option:PublicAddressProofQuery.challenge` | A fresh noncredential UUID challenge for one browser-origin check. |
-| `option:PublicAddressProof.challenge` | The exact challenge given to this origin; a proof for another attempt is refused. |
-| `option:PublicAddressProof.proof` | A purpose-bound keyed proof from this installation’s existing private authority. It signs nobody in and reveals no key or credential. |
-| `option:PublicAddresses.public_url` | The primary HTTP(S) browser origin, validated with its alternates and read from one committed system-store revision for new links, commands and deliveries. |
-| `option:PublicAddresses.alternate_urls` | Other explicit browser origins of this installation. Publication replaces the whole set atomically; a file edit does not replace an already seeded value. |
-| `option:PublicAddressSnapshot.public_url` | The primary address in force at this revision. Already admitted logins, issued claims and exported packages keep their admitted address. |
-| `option:PublicAddressSnapshot.alternate_urls` | The alternate origins committed together with the primary address. |
-| `option:PublicAddressSnapshot.revision` | The monotone revision checked before publishing a prepared address candidate; a stale draft changes nothing. |
-| `option:PublicAddressSnapshot.from_file_seed` | The stored initial seed is in force. The configuration file is read only to create the first snapshot or for an explicit local reset. |
-| `option:MachineGatewaySetBody.selection` | Choose Automatic or a selected advertised gateway without reenrolling or replacing the machine identity. |
-| `option:MachineGatewaySetBody.gateway_id` | Required only for Selected; Automatic omits or clears this value. Addresses outside the installation catalogue are refused. |
-| `option:MachineGatewaySetReceipt.projection` | A receipt for the accepted native choice, without existing machine content. |
-| `option:MachineGatewaySetReceipt.machine_id` | The same enrolled machine named by the request. |
-| `option:MachineGatewaySetReceipt.selection` | The accepted primary selection; actual connection state remains in gateway status. |
-| `option:MachineGatewaySetReceipt.gateway_id` | The selected advertised gateway identity, or null for Automatic. |
-| `option:MachineGatewaySetReceipt.changed` | Whether this native write changed the saved choice; its reply is journaled before reconnecting. |
-| `option:MachineGatewaySet.choice` | Native primary selection, validated against the machine’s deployment-bound advertisement. |
-| `option:MachineGatewaySetResult.choice` | The exact native choice that was saved. |
-| `option:MachineGatewaySetResult.changed` | Whether the saved configuration changed; this does not claim the new connection is already online. |
-| `option:AuditAction.machine.gateway_changed` | Records who changed the primary gateway, its machine, saved choice and native command. |
-| `option:Host.bundled_with_server` | Immutable origin recorded only by the protected server bootstrap token; never inferred from a host name or chosen home. |
-| `option:HostRuntimeStopReceipt.projection` | The exact unit's Stop request was accepted without disclosing existing runtime content. This does not confirm physical absence. |
-| `option:HostRuntimeStopReceipt.host_id` | The Host selected by this request. Runtime content requires the same operation's Read in addition to Manage. |
-| `option:HostRuntimeStopReceipt.runtime_id` | The exact selected unit; a later runtime or native start cannot replace its acknowledgement. |
-| `option:ProviderStopReceipt.projection` | The selected provider's Stop request completed without disclosing existing provider content. This does not assert physical absence. |
-| `option:ProviderStopReceipt.provider_id` | The provider selected by this operation. Existing provider content additionally requires the same operation's Read. |
-| `option:Cmd.authority_until` | Server-stamped absolute expiry of the original command's credential and operation. Native queue or preparation time never extends it. Explicit null means no finite time bound; it supplies no permission. |
-| `option:PagePreview.server_host_use` | Current warning and exact acknowledgement for a Host Use, Manage or ownership grant on the host installed with the server; absent when it gains no new grant. |
-| `option:ServerHostUseDisclosure.hosts` | How many protected server hosts gain or change a native grant through this page or its defaults; no host identities or names are disclosed. |
-| `option:ServerHostUseDisclosure.confirmation` | Acknowledge the exact permission change and current native grants with the orch-server-host-use-confirmed header. Changed intent asks again; this proof grants no access. |
-| `option:ProviderModelPauseQuery.note` | A short note beside the disabled model, visible in its affected threads. |
-| `option:ProviderModelPauseQuery.run_waiting` | Enable runs eligible waiting messages only with true; omitted or false keeps them held for Resume. |
-| `option:ProviderModelPauseQuery.notify` | Disable explicitly sends one renewable lifecycle notice per affected person for this exact model; omitted is silent. The dialog starts from Operation notices. |
-| `option:Notification.data` | Model lifecycle notices use operation_kind provider_model_disable or provider_model_delete with running, done or failed; the same grouped item records progress and outcome. |
-| `option:ResourceDeleteQuery.notify` | Explicitly send one grouped lifecycle notice per affected person when deleting a provider, one of its models or an MCP definition; omitted is silent. Provider child-job progress updates the same Inbox item. MCP removal records the definition change while durable machine cleanup continues. |
-| `option:EnvironmentListRow.lifecycle` | The reported unit or attached-directory lifecycle used by Start and Stop in the environment list. |
-| `option:HostListRow.bundled_with_server` | Identifies the protected host enrolled with this server in a compact list. |
-| `option:ResourceImpact.notification` | The reviewed recipients, their count, and the initial Notify choice for this provider, model, mount, or MCP server. A person can inspect the audience before confirming. |
-| `option:ResourceOperationNotification.preview_id` | Caller-bound review of this operation’s affected people. |
-| `option:ResourceOperationNotification.people` | Total number of eligible people across the reviewed places. |
-| `option:ResourceOperationNotification.audience` | Visible affected people and the count whose association remains private; the confirming person is excluded and each person is counted once. |
-| `option:ResourceOperationNotification.default_on` | The inherited Operation notices default for this consequence; the confirmer may change the choice before acting. |
 | `option:ExportLimits.max_file_bytes` | The current server allowance for one exported file, shown beside the archive allowance in the plan. A larger file is omitted and reported; this does not raise or replace the place's total archive allowance. |
 | `option:ExportJobResult.omitted_items` | The completed archive's actual omission count. Unknown stays unknown when final metadata cannot be read. A ready archive with omissions says Partial; its download keeps the omission report, also offered beside it when the saved report is available. |
 | `option:SystemComponent.issue` | A diagnosed operational issue beside the service's existing reason. It does not replace its own detail or imply that the API has stopped serving. |
@@ -598,7 +227,6 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:TurnLost.turn_id` | Identifies the admitted turn the connector could no longer follow after restart. |
 | `option:ThreadSideCreateBody.acting` | Choose an independent session that can act in the parent workspace. Omit for a verified read-only side. |
 | `option:ThreadSides.acting` | The parent has a bound agent, provider and environment for an acting side session. The ordinary side-thread policy also applies. |
-| `option:system.web_push_contact` | In the deployment’s `orch.toml`, the public HTTPS page or `mailto:` address sent to browser push services. The default uses the public HTTPS origin. A local HTTP installation offers browser registration without a sender contact. Some push services require a contact for delivery. |
 | `option:NoticeDecision.requested_but_suppressed` | True for a withheld turn notice when the reader had manually followed at a matching level, allowed that notice kind and was away from the thread at the decision. |
 | `option:AskMoveOutPlan.preflight_id` | A caller-owned review of the full built-in conversation copy and original native Delete. Confirmation rechecks current Copy, Export, destination creation, ownership and every deleted resource. |
 | `option:AskMoveOutPlan.delete_plan` | The same native original-deletion footprint used by other thread moves. A changed footprint requires a fresh review and creates no copy. |
@@ -627,6 +255,7 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:McpImport.profile` | The actual provider and agent profile selected by discovery for a native definition copy. The connector reads that exact hosted profile instead of choosing another program with the same server name. |
 | `option:McpImportAsk.profile` | A local machine import keeps the same selected native profile on its authenticated request channel. |
 | `option:EnvironmentFactsMcp.profile` | The hosting connector’s private provider/profile association for a discovered native definition. It separates same-named servers without publishing their launch data. |
+| `option:EnvironmentMcpGetQuery.thread_id` | Read the current native MCP connection observations of this thread in its present environment. The caller must also hold View on that thread; omission shows discoveries without borrowing any thread’s runtime state. |
 | `option:McpFound.state` | The program’s last reported connection state in the requested thread’s selected native segment. No report remains unreported; an old segment, child conversation or before-Orch history cannot supply its current state. |
 | `option:McpFound.using` | The supplied definition behind that program connection: native configuration or an Orch server. Importing alone does not change the program’s own definition. |
 | `state:McpDefinitionSource.native` | The local program retains its own global or directory definition. A shared name keeps this native definition; the Orch copy can still be used in other environments. |
@@ -721,11 +350,11 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:RawFrame.text` | Adapter-declared semantic text streams, fragment JSON pointers and native end markers. Their operands are private; masking joins fragments before ordinary diagnostic storage. |
 | `option:RawFrame.text_complete` | The adapter certifies that all other frame text is complete. Unclassified continuity is hidden while native masking is enabled. |
 | `option:ResourceNotificationQuery.notify` | Notify the reviewed affected people once for this deletion. Absent or false leaves notification off; personal routes remain a separate choice. |
-| `option:ResourceNotificationQuery.notification_review` | The notice applies only to the reviewed audience. If the review expires or that audience changes, the operation proceeds silently. |
+| `option:ResourceNotificationQuery.notification_review` | The caller-bound audience from the current impact review, required when Notify is selected. A changed audience requires a fresh review. |
 | `option:ResourceStopQuery.note` | An optional one-line note for threads waiting on the disabled provider. |
 | `option:ResourceStopQuery.notify` | Notify the reviewed affected people once for this provider stop. Absent or false leaves notification off. |
-| `option:ResourceStopQuery.notification_review` | The notice applies only to the reviewed audience. If the review expires or that audience changes, the operation proceeds silently. |
-| `option:ResourceImpactQuery.operation_notice` | Include the optional notice recipients for a stop or removal. |
+| `option:ResourceStopQuery.notification_review` | The caller-bound audience from the current impact review, required when Notify is selected. |
+| `option:ResourceImpact.notification` | The unique current audience for the operation choice, initially off; its preview supplies the people list. |
 | `option:ResourceImpactQuery.skill_publication` | For a skill publication, count current delivered thread contexts whose effective choice follows Latest, including personal choices and inherited locks. Pins are excluded even when pinned to the current Latest. Absent or false counts all current deliveries for a resource-wide change. Valid only for skills. |
 | `option:CreateThread.workspace_edits` | File edits saved in the thread's start plan. Opening the editor creates no workspace. Creation applies these after source and environment initialization, before the first agent input; a conflict retains both texts and holds the start. Applied edits are consumed and future turns read the real shared files. |
 | `option:WorkspaceFileEdit.path` | A distinct file path relative to the selected thread directory, with no absolute path or parent traversal. The shared instructions editor uses AGENTS.md. |
@@ -751,6 +380,7 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `state:ResourceApplicationWhen.updated` | These running units still hold an earlier mount or recipe. Apply the offered Update or Recreate plan; restarting the same unit does not apply a different definition. |
 | `state:ResourceApplicationAction.update` | The existing Update plan reviews and applies the pending configuration, including unit replacement when required. This is not the same-unit Restart act. |
 | `option:ThreadOutlineGetQuery.selection` | Choose conversation for the ordinary outline, messages for human prompts with sender and turn-change facts, or agents for compact child records including older history. Omitting it selects conversation. |
+| `option:ThreadOutlineGetQuery.q` | A literal text or sender search within the selected readable history, applied before paging. A matching prompt may contain the words after its displayed first line. |
 | `option:ThreadOutlineGetQuery.include_changes` | Include admitted whole-turn added and removed line counts for a messages list, on by default for that selection. False leaves these optional counts unreported and avoids reading changes for navigation. |
 | `option:SearchListQuery.stream` | Limit item matches to one conversation stream, such as main or a reported child stream, inside the authorized search scope before paging. |
 | `option:SearchStreamListQuery.stream` | The streamed search uses the same conversation-stream selection as ordinary search; other conversations do not fill its result pages. |
@@ -788,78 +418,6 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:InterfaceDefaults.kept_closed_tabs` | Additional recently closed views to retain. Open views are always retained. |
 | `option:InterfaceDefaults.progress_delay_ms` | Milliseconds before a read shows its spinner. |
 | `option:InterfaceDefaults.catch_up_above_items` | Effective installation threshold for the automatic catch-up card. A missing fact stays Not reported; it is not zero. The reader’s saved Interface choice overrides it. |
-| `option:InterfaceDefaults.catch_up_above_items_source` | Captured system/default provenance for the same catch-up count. An absent source remains unreported. |
-| `option:ThreadBinding.session_skills` | Small actual accepted-session state, absent when no decision was captured. It never contains skill material. |
-| `option:SessionSkillsSummary.session_revision` | Immutable accepted opening identity fencing the detail pages. |
-| `option:SessionSkillsSummary.segment_id` | The segment that owns the accepted session. |
-| `option:SessionSkillsSummary.applied_at` | Actual accepted application time, not a later resource edit. |
-| `option:SessionSkillsSummary.supported` | Whether the accepted program takes skills; false is distinct from unreported. |
-| `option:SessionSkillsSummary.selected` | Count actually given to this session. |
-| `option:SessionSkillsSummary.skipped` | Candidates omitted at that recorded selection decision. |
-| `option:SessionSkillRef.id` | Currently readable skill identity. |
-| `option:SessionSkillRef.name` | Current safely projected resource name, never a retained private fallback. |
-| `option:SessionSkillVersion.id` | Exact accepted version identity, only when its skill is currently readable. |
-| `option:SessionSkillVersion.number` | Number captured for the accepted version, never the current resource latest. |
-| `option:SessionSkillSource.kind` | Recorded source category: place or personal. |
-| `option:SessionSkillSource.setting` | Current safe place/source projection; an unreadable source remains Not shared. |
-| `option:SessionSkillDecision.kind` | Recorded decision category: selected or skipped. |
-| `option:SessionSkillDecision.version` | Accepted version reference, withheld when the skill cannot currently be read. |
-| `option:SessionSkillDecision.reason` | Typed reason captured when the candidate was skipped. |
-| `option:SessionSkillEntry.skill` | Current readable identity, or null without a private identifier/name fallback. |
-| `option:SessionSkillEntry.contributor` | Safe current person reference for the actual giver checked at decision time. |
-| `option:SessionSkillEntry.source` | Recorded personal/place choice under current source-name authority. |
-| `option:SessionSkillEntry.decision` | Actual selected or skipped decision, independent of later edits. |
-| `option:ThreadSessionSkills.projection` | The exact selected continuation read scope for this answer. |
-| `option:ThreadSessionSkills.summary` | Small actual accepted-session state. |
-| `option:ThreadSessionSkills.entries` | One authorized reference-only page; use its cursor for all later entries. |
-| `option:ThreadSessionSkills.next_session_changed` | Current metadata-only proposal differs from this active session; null for unreported or inapplicable comparisons. |
-| `option:ThreadSessionSkills.observed_at` | Actual observation time for this current proposal and projection. |
-| `option:ThreadSessionSkillsQuery.continuation_id` | Explicit thread read selection; omitted follows active execution. |
-| `option:ThreadSessionSkillsQuery.projection_revision` | Read projection fence for continued pages. |
-| `option:ThreadSessionSkillsQuery.inspect_deleted` | Uses the existing current restoration authority for retained deleted content. |
-| `option:ThreadSessionSkillsQuery.segment_id` | The exact segment owning the captured outcome. |
-| `option:ThreadSessionSkillsQuery.session_revision` | Immutable accepted opening, not an automatic latest lookup. |
-| `option:ThreadSessionSkillsQuery.cursor` | Continuation tied to the same immutable session and position. |
-| `option:ThreadSessionSkillsQuery.limit` | Positive requested page count; ordinary list default when omitted, with no extra product ceiling. |
-| `option:SessionSkillEntryPage.items` | Current safe decision entries on this immutable page. |
-| `option:SessionSkillEntryPage.next_cursor` | Native continuation or null only after all decisions have been served. |
-| `option:ThreadSkill.contributor` | Native contributor checked for Use; the public projection separately masks its safe reference. |
-| `option:SkippedSkill.contributor` | Native contributor associated with the recorded omission. |
-| `state:SessionSkillSource.place` | The choice came from a recorded place row. |
-| `state:SessionSkillSource.personal` | The choice came from the starter’s personal skills. |
-| `state:SessionSkillDecision.selected` | This version was actually given to the accepted session. |
-| `state:SessionSkillDecision.skipped` | The selection decision omitted this candidate for its captured reason. |
-| `state:SkillSkip.missing` | Not found. |
-| `state:SkillSkip.disabled` | Off. |
-| `state:SkillSkip.deleted` | Deleted. |
-| `state:SkillSkip.no_version` | No version. |
-| `state:SkillSkip.version_not_found` | Version unavailable. |
-| `state:SkillSkip.not_usable` | Contributor lacks current Use at the decision. |
-| `state:SkillSkip.name_taken` | Another selected skill uses this name; a winner is named only when readable. |
-| `option:SystemInfo.effective_configuration` | Optional captured safe running values for the actual reporting process. Missing data is unreported, never assumed compiled defaults. |
-| `option:EffectiveConfiguration.service` | The process whose values were applied; another service’s environment is never inferred. |
-| `option:EffectiveConfiguration.process_revision` | Opaque identity of this startup observation, used as a reader fence and not displayed as a setting. |
-| `option:EffectiveConfiguration.measured_at` | Actual configuration capture time, independent of a later file edit. |
-| `option:EffectiveConfiguration.values` | Complete authorized page of allowlisted safe rows; the current API process reports only its applied database deadlines. |
-| `option:EffectiveConfigurationValue.public_key` | Name from the explicit safe allowlist, rendered with a public label rather than raw loader data. |
-| `option:EffectiveConfigurationValue.typed_value` | Finite deadline or an explicitly disabled deadline; absence is not an indefinite deadline. |
-| `option:EffectiveConfigurationValue.origin` | Captured compiled, file or applied environment origin; unknown provenance remains unreported. |
-| `option:EffectiveConfigurationValue.application` | Whether a later change needs process restart or is applied live by that consumer. |
-| `option:EffectiveConfigurationValuePage.items` | Safe running rows on this authorized page. |
-| `option:EffectiveConfigurationValuePage.next_cursor` | Native continuation, or null when every reported safe row is included. |
-| `option:ConfigurationValue.kind` | A captured finite deadline or explicitly indefinite deadline; missing configuration is unreported. |
-| `option:ConfigurationValue.milliseconds` | Exact unsigned decimal millisecond text, preserving the native range without browser-number rounding. |
-| `state:ConfigurationValue.finite` | A finite captured deadline with its exact millisecond value. |
-| `state:ConfigurationValue.indefinite` | This deadline was explicitly disabled at startup. |
-| `state:ConfigurationOrigin.compiled` | The compiled default was used, with no explicit file/environment override. |
-| `state:ConfigurationOrigin.file` | The file explicitly supplied this member, even if equal to its compiled default. |
-| `state:ConfigurationOrigin.environment` | The loader actually applied an environment override. |
-| `state:ConfigurationApplication.restart` | The consumer is constructed at startup; changes require restarting that process. |
-| `state:ConfigurationApplication.live` | The actual consumer applies changes while running. |
-| `state:ConfigurationKey.database.acquire_timeout_ms` | Safe public deadline key; only the reporting process’s actual applied value is served. |
-| `state:ConfigurationKey.database.request_statement_timeout_ms` | Safe public deadline key; only the reporting process’s actual applied value is served. |
-| `state:ConfigurationKey.database.background_statement_timeout_ms` | Safe public deadline key; only the reporting process’s actual applied value is served. |
-| `state:ConfigurationKey.database.idle_transaction_timeout_ms` | Safe public deadline key; only the reporting process’s actual applied value is served. |
 | `option:InterfaceDefaults.read_freshness_ms` | Freshness windows for directory, lookup, report and status reads, in milliseconds. |
 | `option:PersonalState.interface` | The signed-in person’s reading choices. Omitted fields use the installation defaults; changing a preference preserves the other fields. Showing a tab changes none of them. |
 | `option:PersonalState.interface.kept_closed_tabs` | This person’s retained closed views, presentation and Reopen-history count. Zero keeps only the last Reopen locator. |
@@ -922,13 +480,6 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:SearchListQuery.source_details` | Read only the serving facts captured for this streamed query's receipt cursor. It starts neither another search nor a model request; current search access and safe names are checked again. |
 | `option:SearchListQuery.source_offset` | Continue within the same query's captured serving sources. Use the returned next offset; a native sequence gap is not an omitted source. |
 | `option:SearchListQuery.source_filter` | Filter captured serving sources by their currently shared place or captured model name before paging. Withheld names and identifiers are not searched. |
-| `option:MeLandingQuery.thread` | The thread remembered on this device. Without it the signed-in landing uses the conversation in the person's saved interface state. |
-| `option:MeLandingReply.shell` | The person's shell from the usual authorized bootstrap read. |
-| `option:MeLandingReply.thread_id` | The conversation selected for opening, or null when the saved place is another kind of page. |
-| `option:MeLandingReply.thread` | The conversation's authorized first screen, its native refusal, or an omitted section when no conversation was selected. |
-| `option:AuthSessionOpenQuery.read` | One native read of the page being opened, as its path and query below /api/v1, given once for each read. POST /auth/session/open restores the browser session and answers a line of JSON for the session, then one for each read as it is ready, with the read's own answer or its own refusal. A browser without a session cookie receives only `{"session":null}`. |
-| `option:AuthThreadOpening.session` | A thread address restores the browser session with POST /auth/session/thread/{id}. A browser without a session cookie receives null. |
-| `option:AuthThreadOpening.opening` | The signed-in reader's native thread opening, or its individual problem if that thread is unavailable. |
 | `option:ThreadOpeningGetQuery.limit` | Positive item count for this opening, overriding the resolved threads.opening_items default. Older items remain available through history cursors. |
 | `option:ThreadOpeningGetQuery.continuation_id` | Choose the history continuation for this read without changing which continuation executes. |
 | `option:ThreadOpeningGetQuery.projection_revision` | Name the known history projection. A stale value returns the native reset with sync.complete=false and the current selector, which can be used to open a fresh window. |
@@ -1101,7 +652,6 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:SettingParameterFormBody.provider_kind` | The selected provider kind, api or subscription, used to evaluate declared parameter conditions. |
 | `option:SettingParameterFormBody.scope` | Optional org, project, topic or thread scope; the form includes only parameters writable at that scope. |
 | `option:SettingParameterFormBody.harness_version` | The selected program’s reported version when known, used for version-dependent parameter conditions. |
-| `option:Problem.ceiling` | On a refused setting write, the readable inherited maximum and its source at the time of the decision (SettingInheritance). Operation-scoped keys receive only the field refusal. |
 | `option:ResolvedSetting.inherited` | The effective value and its source with this place’s contribution omitted; supplied when the reader has the place context. The own contribution remains the stored choice. |
 | `option:SettingInheritance.value` | The value the inherited choice gives; null means no scope supplies one. It is computed by the same native merge and default rules. |
 | `option:SettingInheritance.source` | The place or declared default supplying the inherited value; concealed names retain their ordinary privacy boundary. |
@@ -1580,6 +1130,7 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `state:PoolMember.member_unavailable` | The current saved target or offering is missing. A continued preview checks this again before showing its row. |
 | `state:PoolMember.request_required` | Inspected facts are available; actual eligibility still needs the accepted request's purpose, placement, limits and native capability checks. Inspection spends nothing. |
 | `option:Pool.target` | The canonical typed selection intent for this pool; it grants no Use and is distinct from the eventual admitted member. |
+| `option:EverythingListQuery.resource_kind` | A template's unit kind, an environment's machine/template origin, or a pool's model/provider/environment/host family. Filtering happens before pagination. |
 | `option:PoolPolicy.least_cost` | Compares known request-credit estimates within the first feasible priority tier. Unknown prices follow known prices and use the saved weights. Nested pools propose under their own policy first; unchosen rotation never advances. |
 | `option:PoolPolicy.least_loaded` | Compares the selected actual observation with its native denominator; missing data is unavailable. Combined is the greater of normalized CPU and memory, while threads/processes remain counts. Native capacity is still rechecked at admission. |
 | `option:NodeLoad.pids` | Actual process count in the reporting host scope, supplied with native load observations; missing is unknown. This is a count without a percentage denominator. |
@@ -1629,9 +1180,6 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:PoolChoiceView.details_expired_at` | When verbose expansion details expired; the original selection, policy receipt and native execution association remain. |
 | `option:PoolChoiceDetailsReply.expired_at` | An explicit expired detail receipt, rather than an invented empty expansion. No member is selected again. |
 | `option:PoolChoiceDetail.cost` | The recorded request estimate in credits, available only with the candidate Read sources. Absent means unknown, never free; this is not a usage bill. |
-| `option:PoolChoiceDetail.cost_basis` | Details shows the saved rate source and cache assumption alongside a readable estimate. |
-| `option:PoolCostBasis.source` | The rate source used when the choice was made. |
-| `option:PoolCostBasis.uncached_input` | True when the estimate explicitly priced all input at the uncached rate. |
 | [Choosing](state-reference.md#state:PoolChoiceState.building) | The accepted choice is still being recorded; inspection starts no work. |
 | [Selected](state-reference.md#state:PoolChoiceState.selected) | One exact saved leaf was selected by the native consumer. Current Read still controls disclosure. |
 | [No eligible member](state-reference.md#state:PoolChoiceState.exhausted) | The recorded attempt found no eligible member. Inspection does not retry it. |

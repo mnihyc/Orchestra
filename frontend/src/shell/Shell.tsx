@@ -5,25 +5,43 @@
  * small screen it is one view at a time. The screen of the route is handed to whichever of the two
  * is in use, and shown in the view its reader put it in.
  */
+import { PanelTargetChoice } from '@/features/workbench/panelScope';
+import { CloseViews } from '@/features/workbench/CloseViews';
+import { WorkspaceCommands } from '@/features/workbench/workspaceActions';
 import { useRouterState } from '@tanstack/react-router';
 import { PanelBottom, PanelLeft, PanelRight } from 'lucide-react';
-import { Activity, Suspense, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Activity, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 
 import { client } from '@/api/client';
 import { unclaimedFileDrop } from '@/lib/drop';
 import '@/features/chat/register';
+import { useChatLinks } from '@/features/chat/links';
 import '@/features/documents/register';
+import { ExportHost } from '@/features/export/ExportHost';
 import { ExportStatus } from '@/features/export/ExportStatus';
+import { ImportHost } from '@/features/people/ImportHost';
 import { ImportStatus } from '@/features/people/ImportStatus';
 import { closeFinder } from '@/features/finder/store';
+import { ShellCommands } from '@/features/finder/shellCommands';
 import { registerHelpView } from '@/features/help/register';
 import { registerAskView } from '@/features/ask/register';
-import { HelpWork } from '@/features/help/HelpWork';
+import { TutorialHost } from '@/features/help/Tutorial';
+import { HelpOverlayHost, HelpWork } from '@/features/help/HelpOverlay';
 import { useHelpState } from '@/features/help/state';
+import { AccessHost } from '@/features/access/AccessDialog';
 import { registerInspectorViews } from '@/features/inspector/Inspector';
-import type { ViewMenuProps, ViewProps } from '@/features/workbench/views';
+import { usePortsRegistration } from '@/features/ports/View';
+import { useBrowserRegistration } from '@/features/browser/View';
+import { useVncRegistration } from '@/features/vnc/View';
+import { DuplicateHost } from '@/features/duplicate/DuplicateHost';
+import { ChangeHost } from '@/features/change/ChangeHost';
+import { useRememberPlace } from '@/features/navigation/lastPlace';
+import { NodeDialogHost } from '@/features/navigation/NodeDialogs';
+import { CapHost } from '@/features/usage/AddCap';
+import { NavigationActions, Sidebar } from '@/features/navigation/Sidebar';
+import { useVisitRecorder } from '@/features/navigation/visits';
 import { ArrangementMenu } from '@/features/workbench/Arrangements';
 import { useWorkbenchChoiceHelp } from '@/features/workbench/choiceHelp';
 import { clearViewOpenings } from '@/features/workbench/viewOpening';
@@ -34,19 +52,20 @@ import { registerShippedViews } from '@/features/workbench/shippedViews';
 import { ConnectionPart, ThreadStatusParts } from '@/features/workbench/StatusParts';
 import { useWorkbench } from '@/features/workbench/store';
 import { type BarId, barHasViews } from '@/features/workbench/layout';
+import { useChatActivity } from '@/realtime/stores/chat';
 import { Banners } from '@/shell/Banners';
 import { MobileNavigation } from '@/shell/MobileNavigation';
 import { clearSelectedOrg } from '@/shell/org';
 import { Rail } from '@/shell/Rail';
 import { type KeyActionId, keysAct } from '@/shell/keyActions';
 import { useKeyChoices } from '@/shell/keys';
+import { Shortcuts } from '@/shell/Shortcuts';
 import { IconButton } from '@/ui/IconButton';
 import { ScreenTitleBar } from '@/shell/TitleBar';
 import { useVisibleLayout, useWorkbenchBars } from '@/features/workbench/availability';
 import { StatusBar } from '@/ui/StatusBar';
 import { SkipMain } from '@/shell/SkipMain';
-import { mark, whenContentShown } from '@/lib/marks';
-import { pageHtmlReads } from '@/api/htmlReads';
+import { mark } from '@/lib/marks';
 import { useShellBootstrap } from '@/shell/bootstrap';
 import { useKeepShell } from '@/shell/keepShell';
 import { uncover } from '@/shell/keptShell';
@@ -56,19 +75,6 @@ import { OverlayChoices } from '@/features/workbench/OverlayChoices';
 import { PageRouting } from '@/features/workbench/PageRouting';
 import { holdViewReveals } from '@/features/workbench/openView';
 import { FrameReadiness, useFrameReadiness } from '@/shell/FrameReadiness';
-
-import { lazyPart } from '@/features/files/lazy';
-import { ContentBoundary } from '@/ui/ContentBoundary';
-import type { FrameServicesProps } from '@/shell/FrameServices';
-
-const FrameServices = lazyPart<FrameServicesProps>(() => import('@/shell/FrameServices'));
-
-const Sidebar = lazyPart<ViewProps>(() => import('@/features/navigation/Sidebar').then((module) => ({ default: module.Sidebar })));
-const SidebarActions = lazyPart<Partial<ViewMenuProps>>(() => import('@/features/navigation/Sidebar').then((module) => ({ default: module.NavigationActions })));
-
-function NavigationActions(props: Partial<ViewMenuProps>) {
-  return <ContentBoundary><Suspense fallback={null}><SidebarActions {...props} /></Suspense></ContentBoundary>;
-}
 
 registerShippedViews(Sidebar, NavigationActions, NavigationActions);
 // Each feature supplies its own views; only registered views are offered.
@@ -158,6 +164,17 @@ function AdmittedServices({ ready, children }: { ready: boolean; children: React
   return <Activity mode={ready ? 'visible' : 'hidden'}>{children}</Activity>;
 }
 
+function FrameServices() {
+  useChatLinks();
+  usePortsRegistration();
+  useBrowserRegistration();
+  useVncRegistration();
+  useVisitRecorder();
+  useRememberPlace();
+  useChatActivity();
+  return <><ShellCommands /><WorkspaceCommands /><TutorialHost /></>;
+}
+
 function HostedViews() {
   const layout = useVisibleLayout();
   return <ViewHost layout={layout} />;
@@ -167,10 +184,7 @@ function CloseHelpOnNavigation() {
   const href = useRouterState({ select: (state) => state.location.href });
   const previousHref = useRef(href);
   useLayoutEffect(() => {
-    if (previousHref.current !== href) {
-      pageHtmlReads()?.contentShown?.();
-      if (useHelpState.getState().overlay) useHelpState.setState({ overlay: false });
-    }
+    if (previousHref.current !== href && useHelpState.getState().overlay) useHelpState.setState({ overlay: false });
     previousHref.current = href;
   }, [href]);
   return null;
@@ -189,22 +203,6 @@ const ShellFrame = memo(function ShellFrame({ userId, leavingAdmin, ready }: { u
   useEffect(() => { if (pageAdmitted) uncover(); }, [pageAdmitted]);
   useKeepShell(userId, admitted);
   const readerVersion = useStore(client.session, (state) => state.readerVersion ?? 0);
-  useEffect(() => {
-    if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
-    const away = new AbortController();
-    // The conversation can paint while its optional summary is still loading.
-    const startup = pageHtmlReads();
-    const address = window.location.href;
-    const pageShown = () => whenContentShown(userId, readerVersion, away.signal);
-    const content = startup?.afterThreadContent?.then(() => {
-      if (startup === pageHtmlReads() && address === window.location.href) return true;
-      return pageShown();
-    }) ?? pageShown();
-    void content.then((shown) => {
-      if (shown && !away.signal.aborted) return navigator.serviceWorker.register('/sw.js');
-    }).catch(() => undefined);
-    return () => away.abort();
-  }, [userId, readerVersion]);
   const empty = useWorkbench((state) => state.activeContent === null);
   useLayoutEffect(() => {
     if (admitted && empty) mark('page/content', { user: userId, reader: String(readerVersion), view: '', address: '/workbench', outcome: 'ready' });
@@ -229,10 +227,15 @@ const ShellFrame = memo(function ShellFrame({ userId, leavingAdmin, ready }: { u
       <PageRouting onAddressed={admitAddress} />
       <CloseHelpOnNavigation />
       <FrameReadiness.Provider value={readiness}>
-      <AdmittedServices ready={admitted}>
-        <ContentBoundary>
-          <Suspense fallback={null}><FrameServices shortcutList={shortcutList} onShortcutList={setShortcutList} /></Suspense>
-        </ContentBoundary>
+      <AdmittedServices ready={admitted}><FrameServices />
+      <HelpOverlayHost />
+      <Shortcuts listOpen={shortcutList} onListOpenChange={setShortcutList} />
+      <NodeDialogHost />
+      <CapHost />
+      <ChangeHost />
+      <DuplicateHost />
+      <AccessHost />
+      <ExportHost /><ImportHost /><CloseViews /><PanelTargetChoice />
       </AdmittedServices>
       <OpenViewCommands />
       <HelpWork>

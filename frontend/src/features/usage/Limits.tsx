@@ -17,7 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError } from '@/api/client';
 import { capsQuery, deleteCap, myLimitsQuery, placeLimitsQuery, updateCap, waitingQuery } from '@/api/usage';
 import type { CapStatus, Metering, UsageCap } from '@/generated/api-types';
-import { openCap } from '@/features/usage/capRequest';
+import { openCap } from '@/features/usage/AddCap';
 import { amountText } from '@/features/usage/capForm';
 import { decimal, formatCredits } from '@/features/usage/figures';
 import { allowanceWords, capSentence, capTitle, usedWords } from '@/features/usage/words';

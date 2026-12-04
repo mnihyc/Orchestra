@@ -78,7 +78,7 @@ async fn marks(conn: &mut Conn, f: &Fixture, focus: &Focus) -> BTreeSet<(String,
         .map(|id| PageKey::new("node", *id, "live"))
         .collect();
     pages.push(PageKey::new("document", f.document, "live"));
-    let all: BTreeSet<_> = access::participation::marks(
+    access::participation::marks(
         conn,
         f.person,
         &focus.groups,
@@ -96,34 +96,7 @@ async fn marks(conn: &mut Conn, f: &Fixture, focus: &Focus) -> BTreeSet<(String,
     .unwrap()
     .into_iter()
     .map(|m| (m.kind, m.id))
-    .collect();
-    // The single-node page must reflect the same descendant grants as the full
-    // inventory through group changes, expiry, suspensions and transactional moves.
-    for node in [f.branch, f.destination] {
-        let selected = access::participation::marks(
-            conn,
-            f.person,
-            &focus.groups,
-            &[f.root],
-            focus.at.unwrap_or(f.at),
-            &[node],
-            &[PageKey::new("node", node, "live")],
-            focus.members.as_deref().unwrap_or(&[f.root]),
-            &focus.closed,
-            focus.subtree,
-            &[f.root],
-            true,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            selected
-                .iter()
-                .any(|mark| mark.kind == "node" && mark.id == node),
-            all.contains(&("node".to_owned(), node))
-        );
-    }
-    all
+    .collect()
 }
 fn expected(f: &Fixture, parent: Id) -> BTreeSet<(String, Id)> {
     [
@@ -135,50 +108,6 @@ fn expected(f: &Fixture, parent: Id) -> BTreeSet<(String, Id)> {
     .into_iter()
     .map(|(kind, id)| (kind.to_owned(), id))
     .collect()
-}
-
-#[tokio::test]
-async fn a_follow_returns_with_its_branch_while_a_role_elsewhere_stays_visible() {
-    let db = TestDb::fresh().await;
-    let mut conn = db.pool.acquire().await.unwrap();
-    let f = fixture(&mut conn).await;
-    sqlx::query("INSERT INTO subscriptions (user_id,node_id,level,source) VALUES ($1,$2,'important','manual')")
-        .bind(f.person).bind(f.deep).execute(&mut *conn).await.unwrap();
-    access::testing::give_role(
-        &mut conn,
-        f.destination,
-        "user",
-        f.person,
-        "viewer",
-        f.person,
-        None,
-    )
-    .await
-    .unwrap();
-    let focus = Focus::default();
-    let before = marks(&mut conn, &f, &focus).await;
-    let nodes = |ids: &[Id]| {
-        ids.iter()
-            .map(|id| ("node".to_owned(), *id))
-            .collect::<BTreeSet<_>>()
-    };
-    assert_eq!(before, nodes(&[f.root, f.branch, f.deep, f.destination]));
-    sqlx::query("UPDATE nodes SET deleted_at=$2 WHERE id=$1")
-        .bind(f.branch)
-        .bind(f.at.get())
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-    assert_eq!(
-        marks(&mut conn, &f, &focus).await,
-        nodes(&[f.root, f.destination])
-    );
-    sqlx::query("UPDATE nodes SET deleted_at=NULL WHERE id=$1")
-        .bind(f.branch)
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-    assert_eq!(marks(&mut conn, &f, &focus).await, before);
 }
 
 #[tokio::test]

@@ -74,7 +74,7 @@ A message to the agent of a thread makes it act in the environment of the thread
 
 A refusal names everything that is missing at once, and one request for access asks for all of it. Each part reaches only the people who may give it.
 
-**Use Environment** lies between **View** and **Manage**, so whoever manages the environment holds it. It starts with the Interactors where the environment is managed, and with nobody but its owners on a person's machine. Its row can also name work in a place: whoever may send to a thread there can then have that thread's agent act in the environment. To put a thread into an environment and to choose its directory there, **Manage Environment** is still needed. How far the thread's agent is confined (its **Tool access**) is chosen by whoever manages the thread, within the widest the environment allows: its machine's policy and its template, which stay with whoever manages them.
+**Use Environment** lies between **View** and **Manage**, so whoever manages the environment holds it. It starts with the Interactors where the environment is managed, and with nobody but its owners on a person's machine. Its row can also name work in a place: whoever may send to a thread there can then have that thread's agent act in the environment. To put a thread into an environment, to choose its directory there and to decide how far its agent is confined, **Manage Environment** is still needed.
 
 ## Name the holder you mean
 

@@ -32,7 +32,7 @@ export function ProviderSettings({ provider }: { provider: Provider }) {
         <ErrorState compact error={settings.error} retrying={settings.isRefetching} onRetry={() => void settings.refetch()} />
       ) : (
         <>
-          <SettingsTable settings={settings.data} label={t('providers.settings.title')} target={{ kind: 'provider', id: provider.id }} place={{ name: provider.name, owner: provider.owner, access: provider.access, kind: null }} />
+          <SettingsTable settings={settings.data} label={t('providers.settings.title')} target={{ kind: 'provider', id: provider.id }} place={{ name: provider.name, owner: provider.owner, access: provider.access, kind: null }} runtime={provider.runtime_changes} />
         </>
       )}
     </Section>

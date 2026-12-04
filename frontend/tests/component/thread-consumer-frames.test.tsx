@@ -33,7 +33,7 @@ const calls = vi.hoisted(() => ({ reload: vi.fn(), feed: vi.fn<typeof Live.useTh
 vi.mock('@/realtime/live', async (load) => ({ ...await load<typeof Live>(), useThreadFeed: calls.feed, useOrgTreeFeed: () => undefined, reloadThread: calls.reload }));
 vi.mock('@/shell/screen', async (load) => ({ ...await load<typeof Screen>(), useScreenHeading: () => undefined }));
 vi.mock('@/shell/org', async (loadOriginal) => ({ ...await loadOriginal<object>(), selectOrg: () => undefined }));
-vi.mock('@/features/thread/Header', () => ({ ThreadHeader: ({ thread, notes }: { thread: Thread; notes: HTMLElement | null }) => { calls.header(notes); return <header><h1>{thread.name}</h1></header>; } }));
+vi.mock('@/features/thread/Header', () => ({ ThreadHeader: ({ thread }: { thread: Thread }) => { calls.header(); return <header><h1>{thread.name}</h1></header>; } }));
 vi.mock('@/features/composer/Composer', () => ({ Composer: () => { calls.composer(); return <textarea aria-label="Thread draft" />; } }));
 vi.mock('@/features/composer/QueueTray', () => ({ QueueTray: () => null }));
 vi.mock('@/features/schedules/PendingAgentSchedules', () => ({ PendingAgentSchedules: () => null }));
@@ -64,24 +64,6 @@ beforeEach(() => {
   threadWriter.reset(native.id, { thread: native, items: [{ ...agentMessage('answer', 'The redirect has been checked.'), thread_id: native.id, seq_created: 1, seq_updated: 1 }] }, false);
 });
 afterEach(async () => { threadWriter.evict(native.id); await setLocale('en'); if (theme === null) document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', theme); });
-
-it('keeps the reading area from loading through the first answer, with its header notes ready on the first draw', () => {
-  threadWriter.evict(native.id);
-  calls.header.mockClear();
-  calls.native = true;
-  const view = show(<ThreadScreen threadId={native.id} item={null} />);
-  const viewport = view.container.querySelector('[data-scroll-area]');
-  expect(viewport).toBeInstanceOf(HTMLElement);
-  expect(screen.queryByRole('heading', { name: native.name })).toBeNull();
-  act(() => {
-    threadWriter.reset(native.id, { thread: native, items: [
-      { ...agentMessage('answer', 'The redirect has been checked.'), thread_id: native.id, seq_created: 1, seq_updated: 1 },
-    ] }, false);
-  });
-  expect(view.container.querySelector('[data-scroll-area]')).toBe(viewport);
-  expect(viewport).toContainElement(screen.getByText('The redirect has been checked.'));
-  expect(calls.header.mock.calls[0]?.[0]).toBe(viewport?.querySelector('[data-thread-notes]'));
-});
 
 it.each([['en', 'light'], ['en', 'dark'], ['zh-CN', 'light'], ['zh-CN', 'dark']] as const)('retains the conversation without capability guesses, and contains an incomplete frame with Retry in %s/%s', async (locale, look) => {
   await setLocale(locale); document.documentElement.setAttribute('data-theme', look);

@@ -1,8 +1,6 @@
 //! Environment services and the policy of their hosting machine, resolved without placement assumptions.
 
-use super::read_facts::{with_opening, with_snapshot};
 use crate::{Conn, DbError};
-use orch_access_contract::permissions::Placement;
 use orch_types::{Id, Json};
 
 /// The policy member of one machine report; null alone means no policy was reported.
@@ -24,21 +22,6 @@ pub struct EnvironmentMachine {
 }
 
 impl EnvironmentMachine {
-    fn from_report(
-        machine_id: Option<Id>,
-        descriptor: Option<Json>,
-        policy: Option<Json>,
-        runtime: Option<&str>,
-    ) -> Self {
-        Self {
-            machine_id,
-            descriptor: descriptor.map(|declared| {
-                orch_driver_contract::isolation::effective_json(&declared, runtime)
-            }),
-            policy,
-        }
-    }
-
     /// Unreported confinement never counts as isolation.
     #[must_use]
     pub fn confinement(&self) -> &str {
@@ -83,79 +66,15 @@ pub fn environment_delegated(policy: Option<&Json>) -> bool {
         })
 }
 
-fn machine_profile(machine: Option<&EnvironmentMachine>) -> Placement {
-    if machine.is_some_and(|machine| {
-        machine.makes_units() || environment_delegated(machine.policy.as_ref())
-    }) {
-        Placement::Managed
-    } else {
-        Placement::Connected
-    }
-}
-
-/// A connected directory without a runtime is served by its registered machine. Only a
-/// directory with a possible current runtime needs the full host and generation selection.
-async fn opening_profile(conn: &mut Conn, id: Id) -> Result<Option<Placement>, DbError> {
-    type Directory = (
-        bool,
-        bool,
-        Option<Id>,
-        Option<Json>,
-        Option<Json>,
-        Option<String>,
-    );
-    let row: Option<Directory> = sqlx::query_as(
-        "SELECT e.placement='managed' OR e.template_id IS NOT NULL,
-                EXISTS (SELECT 1 FROM runtimes r WHERE r.environment_id=e.id
-                        AND r.state NOT IN ('retired','removed') AND r.successor_of IS NULL),
-                e.machine_id, m.facts -> 'environment_descriptor', m.facts -> 'policy',
-                e.config ->> 'env.runtime'
-           FROM environments e LEFT JOIN machines m ON m.id=e.machine_id WHERE e.id=$1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some((unit, has_runtime, machine_id, descriptor, policy, runtime)) = row else {
-        return Ok(None);
-    };
-    let placement = if unit {
-        Placement::Managed
-    } else if has_runtime {
-        machine_profile(of(conn, id).await?.as_ref())
-    } else {
-        let machine =
-            EnvironmentMachine::from_report(machine_id, descriptor, policy, runtime.as_deref());
-        let placement = machine_profile(Some(&machine));
-        let _ = with_snapshot(conn, |last| last.machine = Some((id, machine)));
-        placement
-    };
-    let _ = with_snapshot(conn, |last| last.profile = Some((id, placement)));
-    Ok(Some(placement))
-}
-
 /// Permission columns for a frame's environments, from one batch of their physical machine facts.
 /// Actual placement is retained elsewhere: only the defaults profile changes for a handed-over directory.
 pub async fn access_profiles(
     conn: &mut Conn,
     environments: &[Id],
-) -> Result<Vec<(Id, Placement)>, DbError> {
+) -> Result<Vec<(Id, orch_access_contract::permissions::Placement)>, DbError> {
+    use orch_access_contract::permissions::Placement;
     if environments.is_empty() {
         return Ok(Vec::new());
-    }
-    if let [id] = environments
-        && let Some(row) =
-            with_snapshot(conn, |last| last.profile.filter(|(known, _)| known == id)).flatten()
-    {
-        return Ok(vec![row]);
-    }
-    if let [id] = environments
-        && with_opening(conn, |_| ()).is_some()
-    {
-        return Ok(opening_profile(conn, *id)
-            .await?
-            .map(|profile| (*id, profile))
-            .into_iter()
-            .collect());
     }
     let units: Vec<(Id, bool)> = sqlx::query_as(
         "SELECT id, placement='managed' OR template_id IS NOT NULL FROM environments WHERE id=ANY($1)",
@@ -169,23 +88,30 @@ pub async fn access_profiles(
     } else {
         of_many(conn, &directories).await?.into_iter().collect()
     };
-    let profiles: Vec<_> = units
+    Ok(units
         .into_iter()
         .map(|(id, unit)| {
+            let reported = facts.get(&id);
+            let controlled = unit
+                || reported.is_some_and(|facts| {
+                    facts
+                        .descriptor
+                        .as_ref()
+                        .and_then(|descriptor| descriptor.get("lifecycle"))
+                        .and_then(Json::as_str)
+                        == Some("unit")
+                        || environment_delegated(facts.policy.as_ref())
+                });
             (
                 id,
-                if unit {
+                if controlled {
                     Placement::Managed
                 } else {
-                    machine_profile(facts.get(&id))
+                    Placement::Connected
                 },
             )
         })
-        .collect();
-    if let [profile] = profiles.as_slice() {
-        let _ = with_snapshot(conn, |last| last.profile = Some(*profile));
-    }
-    Ok(profiles)
+        .collect())
 }
 
 /// Current environment services; a unit connector never substitutes its policy for its host's.
@@ -204,24 +130,13 @@ pub async fn of_many(
     conn: &mut Conn,
     environments: &[Id],
 ) -> Result<Vec<(Id, EnvironmentMachine)>, DbError> {
-    if let [id] = environments
-        && let Some(row) = with_snapshot(conn, |last| {
-            last.machine
-                .as_ref()
-                .filter(|(known, _)| known == id)
-                .cloned()
-        })
-        .flatten()
-    {
-        return Ok(vec![row]);
-    }
     type ReportRow = (Id, Option<Id>, Option<Json>, Option<Json>, Option<String>);
     let rows:Vec<ReportRow> = sqlx::query_as(
         "SELECT e.id,CASE WHEN r.id IS NOT NULL OR e.template_id IS NOT NULL THEN h.machine_id ELSE e.machine_id END AS machine_id,
                 CASE WHEN r.id IS NOT NULL THEN jsonb_build_object('lifecycle','unit') || COALESCE(h.drivers -> r.driver,'{}'::jsonb)
                      WHEN e.template_id IS NULL THEN m.facts -> 'environment_descriptor'
                      ELSE jsonb_build_object('lifecycle','unit') ||
-                         COALESCE(CASE WHEN h.id IS NOT NULL THEN h.drivers -> t.driver ELSE offered.descriptor END,'{}'::jsonb) END AS descriptor,
+                         CASE WHEN h.id IS NOT NULL THEN h.drivers -> t.driver ELSE offered.descriptor END END AS descriptor,
                 m.facts -> 'policy' AS policy,
                 COALESCE((SELECT c.body #>> '{spec,runtime}' FROM commands c WHERE r.id IS NOT NULL AND c.kind = 'node.runtime.create'
                            AND c.body ->> 'runtime_id' = r.id::text AND c.state IN ('queued','sent','accepted','succeeded')
@@ -252,20 +167,27 @@ pub async fn of_many(
                ORDER BY target.schedulable DESC,target.id LIMIT 1) offered ON true
            LEFT JOIN machines m ON m.id=CASE WHEN r.id IS NOT NULL OR e.template_id IS NOT NULL THEN h.machine_id ELSE e.machine_id END
           WHERE e.id=ANY($1)",
-    ).bind(environments).fetch_all(&mut *conn).await?;
-    let machines: Vec<_> = rows
+    ).bind(environments).fetch_all(conn).await?;
+    Ok(rows
         .into_iter()
         .map(|(id, machine_id, descriptor, policy, runtime)| {
             (
                 id,
-                EnvironmentMachine::from_report(machine_id, descriptor, policy, runtime.as_deref()),
+                EnvironmentMachine {
+                    machine_id,
+                    // What the driver declares, laid over by the runtime the unit is made under (or will be): what
+                    // holds for this environment, not for the driver as a whole.
+                    descriptor: descriptor.map(|declared| {
+                        orch_driver_contract::isolation::effective_json(
+                            &declared,
+                            runtime.as_deref(),
+                        )
+                    }),
+                    policy,
+                },
             )
         })
-        .collect();
-    if let [machine] = machines.as_slice() {
-        let _ = with_snapshot(conn, |last| last.machine = Some(machine.clone()));
-    }
-    Ok(machines)
+        .collect())
 }
 
 /// The host that is the facade of the physical machine `machine`, if it is one.
@@ -523,17 +445,7 @@ pub async fn ownership_sources(
     conn: &mut Conn,
     environments: &[Id],
 ) -> Result<Vec<(Id, String, Id)>, DbError> {
-    use super::read_facts::with_opening;
-    if environments.is_empty() {
-        return Ok(Vec::new());
-    }
-    if let [id] = environments
-        && let Some(rows) =
-            with_opening(conn, |facts| facts.ownership_sources.get(id).cloned()).flatten()
-    {
-        return Ok(rows);
-    }
-    let rows: Vec<(Id, String, Id)> = sqlx::query_as(
+    Ok(sqlx::query_as(
         "SELECT e.id,CASE WHEN h.id IS NULL THEN 'machine' ELSE 'host' END,COALESCE(h.id,m.id)
          FROM environments e JOIN machines m ON m.id=e.machine_id
          LEFT JOIN hosts h ON h.machine_id=m.id
@@ -542,12 +454,6 @@ pub async fn ownership_sources(
            AND m.deleted_at IS NULL AND m.status='active'",
     )
     .bind(environments)
-    .fetch_all(&mut *conn)
-    .await?;
-    if let [id] = environments {
-        let _ = with_opening(conn, |facts| {
-            facts.ownership_sources.insert(*id, rows.clone())
-        });
-    }
-    Ok(rows)
+    .fetch_all(conn)
+    .await?)
 }

@@ -23,7 +23,7 @@ export interface LineCounts {
 
 /** What this turn's file changes added and removed, and how many distinct paths were changed. */
 export function turnLineCounts(items: ReadonlyMap<string, Item>, order: readonly string[], turnId: string): LineCounts {
-  const changes = turnChanges(items, order, turnId, { stream: 'main' });
+  const changes = turnChanges(new Map([...items].filter(([, item]) => item.stream === 'main')), order, turnId);
   return { files: changes.files.length, added: changes.added, removed: changes.removed };
 }
 

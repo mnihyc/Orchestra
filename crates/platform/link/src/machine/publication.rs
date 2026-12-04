@@ -55,7 +55,6 @@ impl Publications {
 
     pub fn push(
         &mut self,
-        native_opening_id: Option<orch_types::Id>,
         stream: Stream,
         event: &Event,
         at: Time,
@@ -65,7 +64,6 @@ impl Publications {
             Ok(body) => self.pending.push_back(Pending {
                 stream,
                 event: SpoolEvent {
-                    native_opening_id,
                     at,
                     kind: event.kind().as_str().into(),
                     body,
@@ -90,8 +88,7 @@ impl Publications {
         }
         self.append_blocked = false;
         while let Some(next) = self.pending.front() {
-            match streams.publish_from(
-                next.event.native_opening_id,
+            match streams.publish(
                 &next.stream,
                 next.event.at,
                 &next.event.kind,

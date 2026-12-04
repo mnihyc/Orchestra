@@ -285,12 +285,10 @@ async fn subscription_title(run: TitleRun) -> Proof {
         )
         .await?;
         sqlx::query("UPDATE pools SET definition=$2 WHERE id=$1").bind(pool)
-            .bind(json!({"kind":"model","enabled":true,"policy":{"type":"least_cost"},"lend_members":false,"members":[],"config":{}}))
+            .bind(json!({"kind":"model","enabled":true,"policy":{"type":"ordered"},"lend_members":false,"members":[],"config":{}}))
             .execute(&mut *conn).await?;
-        sqlx::query("INSERT INTO provider_models(id,provider_id,model_name,display_name,parameters,groups,enabled,source,created_by) SELECT $1,provider_id,'title-fallback','Title fallback',jsonb_set(parameters,'{rate}',$4),groups,true,source,created_by FROM provider_models WHERE provider_id=$2 AND model_name=$3")
-             .bind(orch_types::new_id()).bind(provider).bind(common::MODEL)
-            .bind(json!({"input_per_mtok":"1","cached_input_per_mtok":"1","output_per_mtok":"2"}))
-            .execute(&mut *conn).await?;
+        sqlx::query("INSERT INTO provider_models(id,provider_id,model_name,display_name,parameters,groups,enabled,source,created_by) SELECT $1,provider_id,'title-fallback','Title fallback',parameters,groups,true,source,created_by FROM provider_models WHERE provider_id=$2 AND model_name=$3")
+            .bind(orch_types::new_id()).bind(provider).bind(common::MODEL).execute(&mut *conn).await?;
         sqlx::query("INSERT INTO pool_members(pool_id,id,position,rule,enabled) VALUES ($1,$2,0,$3,true)")
             .bind(pool).bind(orch_types::new_id())
             .bind(json!({"type":"single","resource":{"kind":"model","backend":{"route":"summary.delegation","offering":{"provider":provider,"offering":"title-fallback"}}}}))
@@ -479,20 +477,6 @@ async fn subscription_title(run: TitleRun) -> Proof {
         let choices: i64 = sqlx::query_scalar("SELECT count(DISTINCT c.id) FROM pool_choices c JOIN pool_attempt_scopes a ON a.choice_id=c.id WHERE c.source->>'node'=$1 AND c.source->>'purpose'='summary' AND a.attempt_id=c.id AND a.settled_at IS NOT NULL")
             .bind(thread.to_string()).fetch_one(world.pool.pool()).await?;
         assert_eq!(choices, 1);
-        let quote: Json = sqlx::query_scalar(
-            "SELECT m.measurement->'quote'->'basis' FROM pool_choice_members m
-             JOIN pool_choices c ON c.id=m.choice_id
-             WHERE c.id=$1 AND m.leaf=c.leaf AND m.cost>0",
-        )
-        .bind(call)
-        .fetch_one(world.pool.pool())
-        .await?;
-        assert!(
-            quote["input_tokens"]
-                .as_i64()
-                .is_some_and(|value| value > 0)
-        );
-        assert_eq!(quote["output_allowance"], 120);
         assert_eq!(world.began(CommandKind::ProviderComplete), 0);
         assert_eq!(world.turn_starts(next).len(), 1);
         return Ok(());

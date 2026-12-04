@@ -304,8 +304,6 @@ CREATE TABLE node_roles (
 CREATE UNIQUE INDEX node_roles_active_key ON node_roles USING btree (node_id, subject_kind, subject_id, subject_role, role) NULLS NOT DISTINCT WHERE (removed_at IS NULL);
 CREATE UNIQUE INDEX node_roles_lasting_key ON node_roles USING btree (node_id, subject_kind, subject_id, subject_role) NULLS NOT DISTINCT WHERE (removed_at IS NULL AND expires_at IS NULL);
 
-CREATE INDEX node_roles_viewer_subject_idx ON node_roles (subject_id) WHERE subject_role='viewer' AND removed_at IS NULL;
-
 CREATE INDEX node_roles_ending_idx ON node_roles USING btree (expires_at) WHERE ((removed_at IS NULL) AND (expires_at IS NOT NULL));
 
 CREATE INDEX node_roles_subject_idx ON node_roles USING btree (subject_kind, subject_id) WHERE (removed_at IS NULL);
@@ -366,9 +364,6 @@ CREATE TABLE group_members (
     CONSTRAINT group_members_member_org_id_fkey FOREIGN KEY (member_org_id) REFERENCES nodes(id) ON DELETE CASCADE,
     CONSTRAINT group_members_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
-
--- A viewer-derived membership makes page viewing an input to the holder walk.
-CREATE INDEX group_members_viewer_idx ON group_members (member_node_id) WHERE member_role='viewer';
 
 CREATE INDEX group_members_nested_idx ON group_members USING btree (member_group_id) WHERE (member_group_id IS NOT NULL);
 

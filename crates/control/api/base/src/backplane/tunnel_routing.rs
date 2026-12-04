@@ -130,7 +130,7 @@ impl Link {
                     <= self
                         .inner
                         .settings
-                        .placement_sample_max_age_secs
+                        .gateway_sample_max_age_secs
                         .saturating_mul(1_000)
             })
     }
@@ -364,7 +364,7 @@ impl Link {
             destination_measured_at: destination_samples
                 .as_ref()
                 .map(|samples| samples.measured_at),
-            max_sample_age_secs: self.inner.settings.placement_sample_max_age_secs,
+            max_sample_age_secs: self.inner.settings.gateway_sample_max_age_secs,
             combined_round_trip_ms: combined(&preferred_gateway.id, source_rtts, destination_rtts)
                 .and_then(|score| u64::try_from(score).ok()),
         };

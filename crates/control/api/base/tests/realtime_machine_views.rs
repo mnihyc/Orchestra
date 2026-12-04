@@ -169,8 +169,8 @@ async fn grant(rig: &Rig, person: Id, kind: &str, object: Id, permission: &str) 
 }
 
 fn sample(rig: &Rig, cpu: f64) -> Json {
-    json!({"generation":1,"cpu_interval_started_at":null,"sample":{"at":rig.clock.time(),"cpu_percent":cpu,"cpu_limit_millis":null,"memory_bytes":123,
-        "memory_limit_bytes":null,"disk_used_bytes":null,"disk_limit_bytes":null,"net_rx_bps":0,"net_tx_bps":0,"pids":1}})
+    json!({"at":rig.clock.time(),"cpu_percent":cpu,"cpu_limit_millis":null,"memory_bytes":123,
+        "memory_limit_bytes":null,"disk_used_bytes":null,"disk_limit_bytes":null,"net_rx_bps":0,"net_tx_bps":0,"pids":1})
 }
 
 fn entry(rig: &Rig, name: &str) -> Json {

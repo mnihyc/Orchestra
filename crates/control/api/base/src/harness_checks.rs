@@ -635,10 +635,23 @@ async fn run(
     let Some(interface) = checks.interface.as_ref() else {
         return (HarnessBuildStatus::Untested, found);
     };
-    let host = match host_for(app, build, work).await {
-        Ok(host) => host,
-        Err(reason) => {
-            found.error = Some(reason);
+    let host = match host_for(app, build, work.requested_machine()).await {
+        Ok(Some(host)) => host,
+        Ok(None) => {
+            let (_, os, arch) = platform(build);
+            if work.requested_machine().is_some() {
+                found.error = Some(format!(
+                    "the selected machine must be an online {os} {arch} build host outside a personal home to run this check"
+                ));
+                return (HarnessBuildStatus::Untested, found);
+            }
+            found.error = Some(format!(
+                "no host of {os} {arch} outside a personal home is online to check it on; it is checked when one is"
+            ));
+            return (HarnessBuildStatus::Untested, found);
+        }
+        Err(error) => {
+            found.error = Some(format!("the hosts could not be read: {error}"));
             return (HarnessBuildStatus::Untested, found);
         }
     };
@@ -913,7 +926,6 @@ async fn run_within<B: orch_link_contract::commands::CommandBody>(
     let issued = dispatcher
         .issue_stored(crate::dispatch::StoredCommand {
             content_transit: false,
-            native_target: None,
             id: Some(id),
             machine,
             key: key.wire(),
@@ -1050,23 +1062,17 @@ fn preserve_unproved_limits(
     }
 }
 
-/// Select the requested build host or explain how to run this check.
-async fn host_for(app: &App, build: &HarnessBuild, work: &Work) -> Result<HostState, String> {
+/// A host to check `build` on: online, active, switched on, of the build's system and processor, and in nobody's
+/// personal home (a person's machine runs what its owner chose); the system's own before an org's, and one that
+/// takes new units first.
+async fn host_for(
+    app: &App,
+    build: &HarnessBuild,
+    machine: Option<orch_types::Id>,
+) -> Result<Option<HostState>, DbError> {
     let (_, os, arch) = platform(build);
-    let read_error = |error: DbError| format!("the hosts could not be read: {error}");
-    let mut conn = app.db.acquire().await.map_err(read_error)?;
-    if let Some(host) = work.select_host(&mut conn).await.map_err(read_error)? {
-        return Ok(host);
-    }
-    // A check of a machine a person connected is never pinned to it (it has no runner); a pinned one names a host.
-    if work.requested_machine().is_none() {
-        return Err(format!(
-            "no host of {os} {arch} outside a personal home is online to check it on; it is checked when one is"
-        ));
-    }
-    Err(format!(
-        "Check that the selected machine is online and enabled as a {os} {arch} build host. A personal build host must be checked by its owner."
-    ))
+    let mut conn = app.db.acquire().await?;
+    orch_engine::build_checks::host_for_machine(&mut conn, &os, &arch, machine).await
 }
 
 /// The builds a check is asked for by a system admin: every kept build of `kind` at `version`, with its key.

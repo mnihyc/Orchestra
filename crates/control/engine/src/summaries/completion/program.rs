@@ -606,16 +606,6 @@ impl Host {
                     .map_err(internal)?,
                 None => Caller::session(writer).with_admin_mode(false),
             };
-            let demand = super::pool_demand(
-                &mut tx,
-                node,
-                &intent.target,
-                (&request.system, &request.input),
-                request.max_output_tokens,
-                request.params.as_ref(),
-                None,
-            )
-            .await?;
             let resolved = self
                 .engine
                 .resolve_recovery_candidate(
@@ -626,7 +616,6 @@ impl Host {
                         root: self.call,
                         attempt: call,
                         retained_route: Some(request.backend.clone()),
-                        demand,
                     },
                     std::slice::from_ref(&caller),
                     &intent,
@@ -749,15 +738,16 @@ impl Host {
             .map_err(|_| SummarizeError::Config("The requested model effort is invalid.".into()))?;
         let thread = threads::thread(&mut tx, node).await.map_err(internal)?;
         let topic = thread.as_ref().map_or(node, |thread| thread.topic_id);
-        let material = super::masked_material(
+        let material = crate::raw_events::mask_summary(
             &mut tx,
             node,
             topic,
             thread.as_ref().and_then(|thread| thread.environment_id),
-            &request.system,
-            &request.input,
+            json!({"system":request.system,"input":request.input}),
         )
-        .await?;
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| SummarizeError::Skipped("Redaction is unavailable.".into()))?;
         request.system = material["system"].as_str().unwrap_or_default().to_owned();
         request.input = material["input"].as_str().unwrap_or_default().to_owned();
         let model = resources::model(&mut tx, offering.provider, &offering.offering)

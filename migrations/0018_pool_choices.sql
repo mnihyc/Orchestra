@@ -74,15 +74,3 @@ CREATE TABLE pool_choice_skips (
     reason text NOT NULL,
     PRIMARY KEY(choice_id,ordinal)
 );
-
--- Keep one native observation per environment, separately from configuration and event history.
-CREATE TABLE environment_load_samples (
-    environment_id uuid PRIMARY KEY REFERENCES environments(id) ON DELETE CASCADE,
-    machine_id uuid NOT NULL,
-    session_id uuid NOT NULL,
-    generation integer NOT NULL,
-    observed_at timestamptz NOT NULL,
-    expires_at timestamptz NOT NULL,
-    sample jsonb NOT NULL,
-    cpu_interval_measured boolean NOT NULL
-);

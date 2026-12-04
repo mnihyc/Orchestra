@@ -8,7 +8,7 @@ import type * as Router from '@tanstack/react-router';
 import { TitleField, type DocumentFieldSave } from '@/features/documents/Document';
 import { NameNewDocument } from '@/features/documents/NameNewDocument';
 import { useMakeDocument } from '@/features/documents/useMakeDocument';
-import { NewDocumentDialog } from '@/features/navigation/NodeDialogHost';
+import { NewDocumentDialog } from '@/features/navigation/NodeDialogs';
 import { i18n, setLocale } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
 import { NetworkError } from '@/lib/requests';

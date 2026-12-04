@@ -352,49 +352,6 @@ impl Work {
             Origin::Scheduled => None,
         }
     }
-    /// Select the physical machine named by this request, or use the shared fleet for unpinned work.
-    pub async fn select_host(&self, conn: &mut Conn) -> Result<Option<HostState>, DbError> {
-        let Some(machine) = self.requested_machine() else {
-            return host_for(conn, &self.claim.build.os, &self.claim.build.arch).await;
-        };
-        let Some(id) = hosting::host_of_machine(conn, machine).await? else {
-            return Ok(None);
-        };
-        let Some(host) = hosting::host(conn, id).await? else {
-            return Ok(None);
-        };
-        Ok(self.eligible_host(conn, &host).await?.then_some(host))
-    }
-
-    async fn eligible_host(&self, conn: &mut Conn, host: &HostState) -> Result<bool, DbError> {
-        if !candidate(host, &self.claim.build.os, &self.claim.build.arch) {
-            return Ok(false);
-        }
-        let Some(org) = host.org_id else {
-            return Ok(true);
-        };
-        if management::personal_orgs(conn, &[org]).await?.is_empty() {
-            return Ok(true);
-        }
-        let Origin::Requested { request } = &self.claim.origin else {
-            return Ok(false);
-        };
-        let actor = request.origin.user();
-        if request.origin.operation() != "AdminHarnessCheck"
-            || request.machine != Some(host.machine_id)
-            || host.owner_id != Some(actor)
-        {
-            return Ok(false);
-        }
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND personal_org_id=$2)",
-        )
-        .bind(actor)
-        .bind(org)
-        .fetch_one(conn)
-        .await?)
-    }
-
     /// Start only from the claim actually returned by the native claimant.
     #[must_use]
     pub fn new(claim: Claim) -> Self {
@@ -532,7 +489,7 @@ async fn factual(conn: &mut Conn, work: &Work) -> Result<(), Error> {
             || host.machine_id != old.machine
             || host.home_id != old.home
             || host.org_id != old.org
-            || !work.eligible_host(conn, &host).await?
+            || !eligible_host(conn, &host, &work.claim.build.os, &work.claim.build.arch).await?
         {
             return Err(Error::Refused);
         }
@@ -559,6 +516,18 @@ async fn locks(conn: &mut Conn, work: &Work) -> Result<(), Error> {
     }
     Ok(())
 }
+/// The original native checker eligibility, also used when retaining a selected host.
+pub async fn eligible_host(
+    conn: &mut Conn,
+    host: &HostState,
+    os: &str,
+    arch: &str,
+) -> Result<bool, DbError> {
+    Ok(candidate(host, os, arch)
+        && management::personal_orgs(conn, &host.org_id.into_iter().collect::<Vec<_>>())
+            .await?
+            .is_empty())
+}
 fn candidate(host: &HostState, os: &str, arch: &str) -> bool {
     host.online
         && host.machine_status == "active"
@@ -568,10 +537,20 @@ fn candidate(host: &HostState, os: &str, arch: &str) -> bool {
 }
 /// The original fleet selector and ordering, shared with retained physical-host validation.
 pub async fn host_for(conn: &mut Conn, os: &str, arch: &str) -> Result<Option<HostState>, DbError> {
+    host_for_machine(conn, os, arch, None).await
+}
+
+/// Apply the ordinary fleet eligibility to a retry pinned to one physical machine.
+pub async fn host_for_machine(
+    conn: &mut Conn,
+    os: &str,
+    arch: &str,
+    machine: Option<Id>,
+) -> Result<Option<HostState>, DbError> {
     let hosts = hosting::hosts(conn, None)
         .await?
         .into_iter()
-        .filter(|host| candidate(host, os, arch))
+        .filter(|host| machine.is_none_or(|id| host.machine_id == id) && candidate(host, os, arch))
         .collect::<Vec<_>>();
     let personal = management::personal_orgs(
         conn,
@@ -805,7 +784,6 @@ impl CheckCommand {
             conn,
             &orch_db::queries::link::NewCommand {
                 content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine_id,
                 kind: &command.kind,

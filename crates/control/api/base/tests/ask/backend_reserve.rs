@@ -288,7 +288,6 @@ async fn reading_one_conversation_checks_only_its_ancestry_and_the_requested_pri
     let s = Scene::new().await;
     let conversation = create_unseeded(&s, &s.ada).await.conversation_id;
     let helper = s.thread_by(&s.eve, "A private model helper").await.base.id;
-    let ordinary = s.thread_by(&s.eve, "A team conversation").await.base.id;
     let mut tx = s.rig.db.begin().await.unwrap();
     // One real thread has a journal whose source has been deleted. The other rows are
     // unrelated retired helpers awaiting collection, with no remaining thread or source.
@@ -301,30 +300,10 @@ async fn reading_one_conversation_checks_only_its_ancestry_and_the_requested_pri
         .execute(&mut *tx)
         .await
         .unwrap();
-    let requested = [ordinary, conversation, helper];
+    let requested = [conversation, helper];
     let ancestors = hierarchy::with_ancestor_governance(&mut tx, &requested)
         .await
         .unwrap();
-    assert!(
-        ancestors
-            .iter()
-            .any(|(node, governance)| node.id == ordinary && governance.is_none())
-    );
-    let ordinary_plan = hierarchy::explain_ancestors(&mut tx, &[ordinary])
-        .await
-        .unwrap();
-    fn plans_source_calls(node: &Json) -> bool {
-        node["Relation Name"] == "ask_calls"
-            || node["Plans"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(plans_source_calls)
-    }
-    assert!(
-        !plans_source_calls(&ordinary_plan[0]["Plan"]),
-        "an ordinary conversation need not plan the source calls of private helpers"
-    );
     let boundary = |id| {
         ancestors
             .iter()

@@ -93,32 +93,6 @@ fn issuing_deadlines_allow(
     })
 }
 
-fn issuing_until(callers: &[(Option<orch_authz::Caller>, Option<Time>)]) -> Option<Time> {
-    callers
-        .iter()
-        .flat_map(|(caller, until)| {
-            until.iter().copied().chain(
-                caller
-                    .as_ref()
-                    .and_then(orch_authz::Caller::grant)
-                    .and_then(orch_authz::TokenGrant::expires_at),
-            )
-        })
-        .min()
-}
-
-/// Tightening an authority fact changes no admitted work or physical operand.
-fn same_command_work(a: &Cmd, b: &Cmd) -> bool {
-    a.id == b.id
-        && a.kind == b.kind
-        && a.key == b.key
-        && a.deadline == b.deadline
-        && a.body == b.body
-        && a.native_target == b.native_target
-        && a.native_members == b.native_members
-        && a.native_revision == b.native_revision
-}
-
 fn provider_request(kind: CommandKind, body: &Json) -> Result<(Id, String), serde_json::Error> {
     if kind == CommandKind::ProviderEmbed {
         let request: orch_link_contract::commands::ProviderEmbed =
@@ -242,8 +216,6 @@ pub enum RunError {
 /// A command as the system keeps it, to be issued.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredCommand {
-    /// The physical operand already captured by the native producer.
-    pub native_target: Option<orch_link_contract::commands::NativeTarget>,
     /// Its identifier; one is made when none is given, and a command asked
     /// for twice under one identifier is made once.
     pub id: Option<Id>,
@@ -270,10 +242,6 @@ pub fn cmd_of(row: &CommandRow) -> Cmd {
     let body = row.body.clone();
     let key = row.serial_key().map(str::to_owned);
     Cmd {
-        authority_until: row.authority_until.map(Time::new),
-        native_members: None,
-        native_revision: None,
-        native_target: row.native_target.as_ref().map(|target| target.0.clone()),
         id: row.id,
         kind: row.kind.clone(),
         key,
@@ -316,13 +284,12 @@ impl Dispatcher {
         self.link.is_online(machine)
     }
 
-    /// Replaces only an open session's forwarded transport, without storing its new ticket. A refusal of
-    /// the machine is its answer (the inner error), not an outage of the link.
+    /// Replaces only an open session's forwarded transport, without storing its new ticket.
     pub async fn observe_transport(
         &self,
         machine: Id,
         body: &orch_link_contract::commands::SessionOpen,
-    ) -> Result<Result<Json, CommandError>, DispatchError> {
+    ) -> Result<Json, DispatchError> {
         if !body.transport_only
             || !matches!(
                 &body.provider,
@@ -333,17 +300,12 @@ impl Dispatcher {
                 "only a forwarded session transport rebind uses this transient call".to_owned(),
             ));
         }
-        match self
+        let rebound = self
             .link
             .session_transport(machine, body)
             .await
-            .map_err(|_| DispatchError::Unavailable)?
-        {
-            Ok(rebound) => Ok(Ok(
-                serde_json::to_value(rebound).map_err(DispatchError::Body)?
-            )),
-            Err(refused) => Ok(Err(refused)),
-        }
+            .map_err(|_| DispatchError::Unavailable)?;
+        serde_json::to_value(rebound).map_err(DispatchError::Body)
     }
 
     /// Reads only live native session facts, bypassing durable command storage.
@@ -402,7 +364,6 @@ impl Dispatcher {
     ) -> Result<Issued, DispatchError> {
         self.issue_stored(StoredCommand {
             content_transit: false,
-            native_target: None,
             authority: None,
             id: None,
             machine,
@@ -426,7 +387,6 @@ impl Dispatcher {
     ) -> Result<Issued, DispatchError> {
         self.issue_stored(StoredCommand {
             content_transit: false,
-            native_target: None,
             authority: None,
             id: Some(id),
             machine,
@@ -588,18 +548,12 @@ impl Dispatcher {
                 .transpose()?;
             // A new scoped issuer cannot affect an already retained different origin.
             // Keep the same post-insert comparison too for a concurrent first insertion.
-            let scoped = command
-                .authority
-                .as_ref()
-                .is_some_and(orch_engine::commands::CommandAuthority::is_scoped_native);
-            let saved = if guarded && scoped || command.native_target.is_some() {
-                queries::lock_command_with_authority(&mut tx, id).await?
-            } else {
-                None
-            };
             if guarded
-                && scoped
-                && let Some(saved) = saved.as_ref()
+                && command
+                    .authority
+                    .as_ref()
+                    .is_some_and(orch_engine::commands::CommandAuthority::is_scoped_native)
+                && let Some(saved) = queries::lock_command_with_authority(&mut tx, id).await?
                 && (saved.command.machine_id != command.machine
                     || saved.command.kind != kind.as_str()
                     || saved.command.serial_key() != command.key.as_deref()
@@ -607,14 +561,6 @@ impl Dispatcher {
                     || !same_private_origin(saved.authority.as_ref(), command.authority.as_ref()))
             {
                 return Err(DispatchError::AuthorityMismatch);
-            }
-            if command.native_target.is_some() && saved.is_some() {
-                let original =
-                    orch_db::queries::session_dependencies::command_native_target(&mut tx, id)
-                        .await?;
-                if original != command.native_target {
-                    return Err(DispatchError::AuthorityMismatch);
-                }
             }
             // Entry/provider/parent preparation and retained-command comparison can wait.
             // New native queue work keeps its actual original operation on this transaction.
@@ -649,7 +595,6 @@ impl Dispatcher {
                         &mut tx,
                         &NewCommand {
                             content_transit: command.content_transit,
-                            native_target: command.native_target.as_ref(),
                             id,
                             machine_id: command.machine,
                             kind: kind.as_str(),
@@ -679,7 +624,6 @@ impl Dispatcher {
                 &mut tx,
                 &NewCommand {
                     content_transit: command.content_transit,
-                    native_target: command.native_target.as_ref(),
                     id,
                     machine_id: command.machine,
                     kind: kind.as_str(),
@@ -691,15 +635,6 @@ impl Dispatcher {
                 authority.as_ref(),
             )
             .await?;
-            let mut original_until = issue_callers.as_deref().and_then(issuing_until);
-            if !inserted && command.native_target.is_some() {
-                let original =
-                    orch_db::queries::session_dependencies::command_native_target(&mut tx, id)
-                        .await?;
-                if original != command.native_target {
-                    return Err(DispatchError::AuthorityMismatch);
-                }
-            }
             if inserted && let Some(facts) = input_facts.as_deref() {
                 orch_engine::commands::retain_input_facts(&mut tx, facts, id, &body)
                     .await
@@ -782,7 +717,7 @@ impl Dispatcher {
                         .map_err(DbError::from)?;
                 }
             }
-            let mut row = queries::command(&mut tx, id)
+            let row = queries::command(&mut tx, id)
                 .await?
                 .ok_or(DispatchError::UnknownCommand)?;
             if (guarded
@@ -819,10 +754,6 @@ impl Dispatcher {
                     }
                 }
                 .map_err(|error| DispatchError::BeforeEffect(Box::new(error)))?;
-                original_until = original_until
-                    .into_iter()
-                    .chain(current.as_deref().and_then(issuing_until))
-                    .min();
                 let allowed = current
                     .is_some_and(|callers| issuing_deadlines_allow(&callers, inner.clock.as_ref()));
                 if !allowed {
@@ -830,14 +761,6 @@ impl Dispatcher {
                 }
             }
 
-            if inserted {
-                row.authority_until = queries::narrow_command_authority_until(
-                    &mut tx,
-                    id,
-                    original_until.map(Time::get),
-                )
-                .await?;
-            }
             crate::middleware::idempotency::commands::observe(&mut tx, &row)
                 .await
                 .map_err(|error| DispatchError::BeforeEffect(Box::new(error)))?;
@@ -1221,11 +1144,6 @@ impl Link {
             .into());
         }
         prepared.deadline = canonical.deadline;
-        prepared.authority_until = prepared
-            .authority_until
-            .into_iter()
-            .chain(canonical.authority_until)
-            .min();
         if matches!(
             canonical.kind.as_str(),
             "provider.complete" | "provider.embed"
@@ -1500,9 +1418,7 @@ impl Link {
                 entry.reconcile_terminal(original.id, terminal);
                 return Ok(None);
             }
-            if current.machine_id != row.machine_id
-                || !same_command_work(&cmd_of(&current), &canonical)
-            {
+            if current.machine_id != row.machine_id || cmd_of(&current) != canonical {
                 return Err(CommandError::new(
                     ErrorCode::Conflict,
                     "the canonical native command changed before current publication",
@@ -1682,21 +1598,6 @@ impl Link {
             }
             #[cfg(any(test, feature = "test-support"))]
             crate::backplane::command_admission_tests::before_admission_commit(original.id).await;
-            let until = prepared
-                .authority_until
-                .into_iter()
-                .chain(issuing_until(&callers))
-                .min();
-            prepared.authority_until =
-                queries::narrow_command_authority_until(&mut tx, original.id, until.map(Time::get))
-                    .await
-                    .map_err(|_| {
-                        CommandError::new(
-                            ErrorCode::Internal,
-                            "the original command expiry could not be retained",
-                        )
-                    })?
-                    .map(Time::new);
             tx.commit().await.map_err(DbError::from)?;
         }
         #[cfg(any(test, feature = "test-support"))]
@@ -1714,9 +1615,7 @@ impl Link {
         session_fingerprint: Option<&str>,
         mut cmd: Cmd,
     ) -> Result<Cmd, CommandError> {
-        if !has_references(&cmd.body)
-            && orch_link_contract::native_target::session_action(&cmd.kind, &cmd.body).is_none()
-        {
+        if !has_references(&cmd.body) {
             return Ok(cmd);
         }
         let mut wanted: Vec<Id> = Vec::new();
@@ -1772,79 +1671,6 @@ impl Link {
         // Resolve transport policy before the synchronous substitution, with exact reference identities.
         // Every occurrence still receives its own newly signed ticket and frozen plan.
         let mut routed_tickets = std::collections::VecDeque::new();
-        let session_facts = if let Some(facts) = entry.observation_facts(cmd.id) {
-            Some(facts)
-        } else if ticket_requests.is_empty()
-            && orch_link_contract::native_target::session_action(&cmd.kind, &cmd.body).is_none()
-        {
-            None
-        } else {
-            let mut conn = inner
-                .db
-                .acquire()
-                .await
-                .map_err(|error| CommandError::new(ErrorCode::Internal, error.to_string()))?;
-            orch_db::queries::session_dependencies::command_tool_session(&mut conn, cmd.id)
-                .await
-                .map_err(|error| CommandError::new(ErrorCode::Internal, error.to_string()))?
-        };
-        if session_facts.is_none()
-            && orch_link_contract::native_target::session_action(&cmd.kind, &cmd.body).is_some()
-            && !entry.owns_observation(cmd.id)
-        {
-            let mut conn = inner
-                .db
-                .acquire()
-                .await
-                .map_err(|error| CommandError::new(ErrorCode::Internal, error.to_string()))?;
-            if queries::command(&mut conn, cmd.id)
-                .await
-                .map_err(|error| CommandError::new(ErrorCode::Internal, error.to_string()))?
-                .is_none()
-            {
-                return Err(CommandError::new(
-                    ErrorCode::NotFound,
-                    "The durable command is no longer available.",
-                ));
-            }
-        }
-        if let Some(facts) = &session_facts {
-            cmd.set_session_facts(facts).map_err(|_| {
-                CommandError::new(
-                    ErrorCode::Internal,
-                    "the accepted session member facts cannot be read",
-                )
-            })?;
-        }
-        if cmd.native_target.is_none()
-            && orch_link_contract::native_target::session_action(&cmd.kind, &cmd.body).is_some()
-        {
-            cmd.native_target = session_facts
-                .as_ref()
-                .and_then(|facts| facts.get("native_target"))
-                .cloned()
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|_| {
-                    CommandError::new(ErrorCode::Internal, "the native target cannot be read")
-                })?;
-            if cmd.native_target.is_none() {
-                return Err(CommandError::new(
-                    ErrorCode::SessionNotFound,
-                    "the command has no accepted native session target",
-                ));
-            }
-        }
-        if let Some(orch_link_contract::commands::NativeTarget::Session(target)) =
-            &cmd.native_target
-            && let Some(segment) = target.segment_id
-            && orch_link_contract::native_target::session_action(&cmd.kind, &cmd.body)
-                != Some(orch_link_contract::native_target::SessionAction::Use)
-        {
-            self.publish_tool_session(segment)
-                .await
-                .map_err(|error| CommandError::new(ErrorCode::Internal, error.to_string()))?;
-        }
         for more in ticket_requests {
             let wanted: TicketWanted =
                 serde_json::from_value(Json::Object(more.clone())).map_err(|error| {
@@ -1853,28 +1679,10 @@ impl Link {
                         format!("a ticket cannot be asked for: {error}"),
                     )
                 })?;
-            crate::tickets::Tickets::check_kind(&wanted)
+            let ticket = inner
+                .tickets
+                .for_request(&wanted, machine)
                 .map_err(|error| CommandError::new(ErrorCode::Internal, error.to_string()))?;
-            let session_tool = matches!(
-                wanted.kind,
-                orch_link_contract::tunnels::TunnelKind::Exec
-                    | orch_link_contract::tunnels::TunnelKind::Llm
-                    | orch_link_contract::tunnels::TunnelKind::Mcp
-            ) && wanted.more.get("src").and_then(Json::as_str) != Some("api");
-            let ticket = if session_tool {
-                let facts = session_facts.as_ref().ok_or_else(|| {
-                    CommandError::new(
-                        ErrorCode::SessionNotFound,
-                        "the command has no accepted physical tool session",
-                    )
-                })?;
-                let scope = crate::tickets::Tickets::command_scope(facts, &wanted, machine)
-                    .map_err(|error| CommandError::new(ErrorCode::Conflict, error.to_string()))?;
-                inner.tickets.for_session_request(&wanted, machine, &scope)
-            } else {
-                inner.tickets.for_request(&wanted, machine)
-            }
-            .map_err(|error| CommandError::new(ErrorCode::Internal, error.to_string()))?;
             routed_tickets.push_back((more, self.routed_ticket_value(ticket).await?));
         }
         resolve_reference_values(&mut cmd.body, &mut |reference| match reference {
@@ -2035,11 +1843,6 @@ pub mod tests {
 
     fn command(body: Json) -> Cmd {
         Cmd {
-            authority_until: None,
-            native_members: None,
-            native_revision: None,
-
-            native_target: None,
             id: new_id(),
             kind: "provider.start".to_owned(),
             key: None,
@@ -2051,9 +1854,7 @@ pub mod tests {
     #[cfg(any(test, feature = "test-support"))]
     fn a_stored_command_carries_its_key_and_gives_it_back() {
         let mut row = CommandRow {
-            native_target: None,
             content_transit: false,
-            authority_until: None,
             id: new_id(),
             machine_id: new_id(),
             kind: "machine.probe".into(),
@@ -2098,101 +1899,10 @@ pub mod tests {
     async fn a_ticket_request_in_a_command_is_signed_when_the_command_is_sent() {
         let setup = setup().await;
         let entry = setup.link.entry(setup.machine).await.unwrap();
-        let (home, project, topic, thread, segment) =
-            (new_id(), new_id(), new_id(), new_id(), new_id());
-        let mut conn = setup.db.acquire().await.unwrap();
-        let owner = testing::insert_user(&mut conn, "ticket-owner")
-            .await
-            .unwrap();
-        for (id, kind, parent) in [
-            (home, "org", None),
-            (project, "project", Some(home)),
-            (topic, "topic", Some(project)),
-        ] {
-            hierarchy::testing::insert_node(&mut conn, id, kind, parent, "Ticket session", owner)
-                .await
-                .unwrap();
-        }
-        orch_db::queries::threads::insert_thread(
-            &mut conn,
-            thread,
-            topic,
-            "Ticket session",
-            owner,
-            setup.clock.now(),
-        )
-        .await
-        .unwrap();
-        let environment = resources::access_fixtures::insert_resource(
-            &mut conn,
-            "environment",
-            Some(owner),
-            Some(home),
-            "Ticket environment",
-        )
-        .await
-        .unwrap();
-        let provider = resources::access_fixtures::insert_resource(
-            &mut conn,
-            "provider",
-            Some(owner),
-            Some(home),
-            "Ticket provider",
-        )
-        .await
-        .unwrap();
-        let agent = resources::access_fixtures::insert_resource(
-            &mut conn,
-            "agent",
-            Some(owner),
-            Some(home),
-            "Ticket agent",
-        )
-        .await
-        .unwrap();
-        orch_db::queries::threads::insert_segment(
-            &mut conn,
-            &orch_db::queries::threads::NewSegment {
-                id: segment,
-                thread_id: thread,
-                agent_id: agent,
-                provider_id: provider,
-                environment_id: environment,
-                env_generation: 3,
-                arrangement: "separated",
-                executor: Some("codex"),
-                tool_set: None,
-                credential_path: "forwarded",
-                native_session_ref: None,
-                started_by: Some(owner),
-                started_at: setup.clock.now(),
-            },
-            1,
-        )
-        .await
-        .unwrap();
-        let mut stored = command(json!({
-            "thread_id":thread, "segment_id":segment,
-            "exec": { "ticket": { "$ticket": { "kind": "exec", "service": "exec/codex", "dst": environment, "thread_id":thread, "environment_id": environment, "environment_generation": 3 } } }
+        let environment = new_id();
+        let stored = command(json!({
+            "exec": { "ticket": { "$ticket": { "kind": "exec", "service": "exec/codex", "dst": environment, "environment_id": environment, "environment_generation": 3 } } }
         }));
-        stored.kind = "session.open".into();
-        queries::insert_command(
-            &mut conn,
-            &NewCommand {
-                content_transit: false,
-                native_target: None,
-                id: stored.id,
-                machine_id: setup.machine,
-                kind: &stored.kind,
-                body: &stored.body,
-                serial_key: None,
-                deadline_at: stored.deadline.get(),
-            },
-            setup.clock.now(),
-        )
-        .await
-        .unwrap();
-        drop(conn);
         assert!(has_references(&stored.body));
         let sent = setup.link.prepare(&entry, None, stored).await.unwrap();
         assert!(
@@ -2216,9 +1926,6 @@ pub mod tests {
         );
         assert_eq!(claims.tool_environment_id, Some(environment));
         assert_eq!(claims.tool_environment_generation, Some(3));
-        let scope = claims.tool_session.unwrap();
-        assert_eq!((scope.thread_id, scope.segment_id), (thread, segment));
-        assert!(scope.opening_epoch > 0);
     }
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]

@@ -60,7 +60,7 @@ fn lowest_first(efforts: &[String]) -> Vec<&str> {
     ranked.into_iter().map(|(_, effort)| effort).collect()
 }
 
-pub(crate) fn effort_is_offered(params: &Json, model: &Json) -> bool {
+fn effort_is_offered(params: &Json, model: &Json) -> bool {
     match orch_provider_contract::calls::requested_effort(params) {
         Ok(None) => true,
         Ok(Some(effort)) => model["efforts"]
@@ -153,51 +153,6 @@ pub(super) struct Host {
     pub(super) goal_capture: Option<super::facts::GoalCapture>,
 }
 
-async fn masked_material(
-    conn: &mut Conn,
-    node: Id,
-    topic: Id,
-    environment: Option<Id>,
-    system: &str,
-    input: &str,
-) -> Result<Json, SummarizeError> {
-    crate::raw_events::mask_summary(
-        conn,
-        node,
-        topic,
-        environment,
-        json!({"system": system, "input": input}),
-    )
-    .await
-    .map_err(internal)?
-    .ok_or_else(|| SummarizeError::Skipped("Redaction is unavailable.".into()))
-}
-
-async fn pool_demand(
-    conn: &mut Conn,
-    node: Id,
-    target: &orch_provider_contract::pools::Target,
-    text: (&str, &str),
-    output: i64,
-    params: Option<&Json>,
-    protocol: Option<&str>,
-) -> Result<Option<crate::calls::RequestDemand>, SummarizeError> {
-    if !matches!(target, orch_provider_contract::pools::Target::Pool { .. }) {
-        return Ok(None);
-    }
-    let thread = threads::thread(conn, node).await.map_err(internal)?;
-    let topic = thread.as_ref().map_or(node, |thread| thread.topic_id);
-    let environment = thread.as_ref().and_then(|thread| thread.environment_id);
-    let material = masked_material(conn, node, topic, environment, text.0, text.1).await?;
-    Ok(Some(crate::calls::RequestDemand::summary(
-        material["system"].as_str().unwrap_or_default(),
-        material["input"].as_str().unwrap_or_default(),
-        output,
-        params,
-        protocol,
-    )))
-}
-
 impl Host {
     async fn recovery_context(
         &self,
@@ -209,7 +164,6 @@ impl Host {
         writer: Id,
     ) -> Result<orch_types::Json, EngineError> {
         let mut context = json!({"root_input":root,"root_call":root,"configured_provider":configured.0,"configured_model":configured.1,"provider_id":call.provider_id,"model":call.model_name,"author_id":writer,"workflow_id":self.workflow,"task":self.task});
-        context["failed_protocol"] = json!(request.protocol);
         let retained = crate::calls::read_root(
             conn,
             call.node_id,
@@ -532,15 +486,16 @@ impl Host {
             return Err(SummarizeError::Skipped("Resource switched off".into()));
         }
         let topic = thread.as_ref().map_or(node, |thread| thread.topic_id);
-        let material = masked_material(
+        let material = crate::raw_events::mask_summary(
             &mut tx,
             node,
             topic,
             thread.as_ref().and_then(|thread| thread.environment_id),
-            &request.system,
-            &request.input,
+            json!({"system":request.system,"input":request.input}),
         )
-        .await?;
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| SummarizeError::Skipped("redaction is unavailable".to_owned()))?;
         request.system = material["system"].as_str().unwrap_or_default().to_owned();
         request.input = material["input"].as_str().unwrap_or_default().to_owned();
         if !already_issued {
@@ -1168,26 +1123,6 @@ impl Complete for Host {
                 original = orch_authz::Caller::session(writer).with_admin_mode(false);
                 &original
             };
-            let mut recovery = crate::calls::read_root(&mut tx, node, Purpose::Summary, self.call)
-                .await
-                .map_err(internal)?;
-            if request.protocol.is_empty()
-                && let Some(previous) = recovery
-                    .as_ref()
-                    .and_then(|row| row.context["failed_protocol"].as_str())
-            {
-                request.protocol = previous.to_owned();
-            }
-            let demand = pool_demand(
-                &mut tx,
-                node,
-                &intent.target,
-                (&request.system, &request.input),
-                request.max_output_tokens,
-                request.params.as_ref(),
-                Some(&request.protocol),
-            )
-            .await?;
             let resolved = self
                 .engine
                 .resolve_recovery_candidate(
@@ -1198,7 +1133,6 @@ impl Complete for Host {
                         root: self.call,
                         attempt: call,
                         retained_route: None,
-                        demand,
                     },
                     std::slice::from_ref(caller),
                     &intent,
@@ -1231,12 +1165,11 @@ impl Complete for Host {
                 .await
                 .map_err(internal)?
                 .filter(|model| model.enabled);
-            let protocol = match target.as_ref() {
-                Some(provider) => {
-                    super::resource::recovery_protocol(&provider.protocols, &request.protocol)
-                        .map_err(internal)?
-                }
-                None => None,
+            let supported = match target.as_ref() {
+                Some(provider) => super::resource::completion_protocol(&provider.protocols)
+                    .map_err(internal)?
+                    .is_some(),
+                None => false,
             };
             let reason = if !self
                 .engine
@@ -1253,7 +1186,7 @@ impl Complete for Host {
                     || target.deleted_at.is_some()
                     || target.protocols.is_empty()
             }) || model.is_none()
-                || protocol.is_none()
+                || !supported
             {
                 Some("candidate_unavailable")
             } else if model
@@ -1271,14 +1204,26 @@ impl Complete for Host {
                     "The configured model candidate is unavailable".to_owned(),
                 ));
             }
+            let target = target.ok_or_else(|| {
+                SummarizeError::Skipped("The configured provider is unavailable".to_owned())
+            })?;
+            let mut recovery = crate::calls::read_root(&mut tx, node, Purpose::Summary, self.call)
+                .await
+                .map_err(internal)?;
             let retained_protocol = recovery
                 .as_ref()
                 .filter(|row| row.context["next_call"] == json!(call))
                 .and_then(|row| row.context["next_protocol"].as_str())
                 .map(str::to_owned);
-            request.protocol = retained_protocol.or(protocol).ok_or_else(|| {
-                SummarizeError::Skipped("The provider offers no generation interface".into())
-            })?;
+            request.protocol = retained_protocol.unwrap_or_else(|| {
+                if target.protocols.contains(&request.protocol) {
+                    return request.protocol.clone();
+                }
+                super::resource::completion_protocol(&target.protocols)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default()
+            });
             request.provider_id = candidate.provider_id;
             request.model_name = candidate.model.clone();
             request.params = Some(candidate.params.clone());

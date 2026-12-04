@@ -501,35 +501,8 @@ async fn a_recording_found_behind_stop_on_restart_returns_its_input_until_resume
 /// for a busy machine not to use it up before the test has looked.
 const FORCE_AFTER: Duration = Duration::from_secs(4);
 
-/// What became of an input once it left the start a person stopped: its state, whether the Stop holds it, and
-/// how many turns were made of it. It is read as soon as the input's turn is no longer the stopped one, so an
-/// input that the system took up again by itself shows here as one more turn and no hold.
-async fn left_its_stopped_start(
-    world: &World,
-    input: orch_types::Id,
-    stopped: orch_types::Id,
-) -> (String, bool, i64) {
-    eventually("the input to leave the start that was stopped", || async {
-        world
-            .scalar::<Option<orch_types::Id>>(
-                "SELECT turn_id FROM thread_inputs WHERE id=$1",
-                input,
-            )
-            .await
-            != Some(stopped)
-    })
-    .await;
-    sqlx::query_as(
-        "SELECT state, queue_held, (SELECT count(*) FROM turns WHERE input_id=$1) FROM thread_inputs WHERE id=$1",
-    )
-    .bind(input)
-    .fetch_one(world.pool.pool())
-    .await
-    .unwrap()
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_stop_during_setup_keeps_the_input_stopped_until_someone_resumes_it() {
+async fn stopping_during_setup_keeps_the_delivering_input_unheld_and_fences_the_old_start() {
     let world = World::new().await;
     let thread = world.thread("Stop during setup").await;
     let caller = Caller::session(world.ada);
@@ -552,33 +525,10 @@ async fn a_stop_during_setup_keeps_the_input_stopped_until_someone_resumes_it() 
         .await
         .unwrap();
     world.wait_turn(old, "interrupted").await;
-    assert_eq!(
-        left_its_stopped_start(&world, submitted.input.id, old).await,
-        ("pending".to_owned(), true, 1),
-        "the stopped input waits under the Stop's hold and is not started again"
-    );
-    // What the start waited for comes free: still nothing starts the input behind the person's back.
+    world.wait_input(submitted.input.id, "pending").await;
+    let queue = world.sync(thread).await.thread.queue;
+    assert!(!queue.held);
     world.machine.handler.release();
-    meanwhile(Duration::from_millis(300)).await;
-    let sync = world.sync(thread).await;
-    assert!(sync.thread.queue.held);
-    assert_eq!(sync.thread.queue.held_inputs, 1);
-    assert!(world.turn_starts(thread).is_empty());
-    assert_eq!(
-        world
-            .count(
-                "SELECT count(*) FROM turns WHERE input_id=$1",
-                submitted.input.id
-            )
-            .await,
-        1,
-        "the system does not try the stopped input again by itself"
-    );
-    world
-        .engine()
-        .resume_queue(&caller, thread, sync.thread.queue.revision)
-        .await
-        .unwrap();
     let next = world.turn_start(thread, 0).await;
     assert_ne!(next.turn_id, old);
     assert!(next.text.contains("Do not start yet"));
@@ -589,8 +539,7 @@ async fn a_stop_during_setup_keeps_the_input_stopped_until_someone_resumes_it() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_stop_during_a_retried_start_keeps_the_original_input_stopped_instead_of_failing_or_retrying_it()
- {
+async fn stopping_a_retried_start_keeps_the_original_input_instead_of_failing_it() {
     let world = World::new().await;
     let thread = world.thread("Stop a retried start").await;
     let caller = Caller::session(world.ada);
@@ -639,34 +588,12 @@ async fn a_stop_during_a_retried_start_keeps_the_original_input_stopped_instead_
         .await
         .unwrap();
     world.wait_turn(retry, "interrupted").await;
-    assert_eq!(
-        left_its_stopped_start(&world, first.input.id, retry).await,
-        ("pending".to_owned(), true, 2),
-        "after its failed start and its stopped retry the input waits under the Stop's hold"
-    );
+    assert_eq!(world.input_state(first.input.id).await.0, "pending");
     assert_eq!(world.input_state(later.input.id).await.0, "pending");
+    let queue = world.sync(thread).await.thread.queue;
+    assert!(queue.held);
+    assert_eq!(queue.held_inputs, 1);
     world.machine.handler.release();
-    meanwhile(Duration::from_millis(300)).await;
-    let sync = world.sync(thread).await;
-    assert!(sync.thread.queue.held);
-    assert_eq!(sync.thread.queue.held_inputs, 2);
-    assert_eq!(
-        world
-            .count(
-                "SELECT count(*) FROM turns WHERE input_id=$1",
-                first.input.id
-            )
-            .await,
-        2,
-        "the system does not retry the stopped input a third time"
-    );
-    world
-        .engine()
-        .resume_queue(&caller, thread, sync.thread.queue.revision)
-        .await
-        .unwrap();
-    let resumed = world.turn_start(thread, 1).await;
-    assert!(resumed.text.contains("Original work"));
 }
 
 async fn a_starting_input_survives_a_resource_pause(run_waiting: bool) {

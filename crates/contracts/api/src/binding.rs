@@ -394,9 +394,6 @@ pub struct BindingEnvironment {
     /// Most recently measured room on this choice's visible placement source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<crate::environment::PlaceRoom>,
-    /// Last reported capacity of a visible machine providing this directory.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub capacity: Option<crate::environment::MachineCapacity>,
     /// Its first owner, using the resource's existing protected owner reference.
     #[serde(default)]
     pub owner: Option<crate::users::UserRef>,
