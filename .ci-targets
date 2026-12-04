@@ -1,0 +1,3 @@
+web typecheck
+web lint
+web-e2e tests/e2e/machine-first-programs.spec.ts tests/e2e/thread-start.spec.ts tests/e2e/ffix-start.spec.ts tests/e2e/start-choice-origins.spec.ts tests/e2e/model.spec.ts tests/e2e/implicit-availability.spec.ts --retries=0 --reporter=line

@@ -402,6 +402,12 @@ export async function acceptSuggestions(providerId: string, modelNames: string[]
   return answer.added;
 }
 
+/** What the program behind a provider lists of models, those it names itself (the first page, as the Models tab's own list begins). */
+export async function listedSuggestions(providerId: string): Promise<ModelSuggestion[]> {
+  const page = await ok(api.GET('/providers/{id}/models/suggestions', { params: { path: { id: providerId }, query: { limit: RESOURCE_PAGE_SIZE } } }));
+  return page.items.filter((row) => row.listed);
+}
+
 /** The arrangement types ticked, which is all a provider's arrangements are written as. */
 export function arrangementsBody(types: readonly ArrangementType[]): Pick<ProviderUpdateBody, 'arrangements'> {
   return { arrangements: [...types] };
