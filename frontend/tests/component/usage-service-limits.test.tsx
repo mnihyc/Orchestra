@@ -7,7 +7,7 @@ import type {CapStatus} from '@/generated/api-types';
 import {Limits} from '@/features/usage/Limits';
 import {i18n,setLocale} from '@/i18n';
 import {useAppearance} from '@/lib/appearance';
-import {formatExact} from '@/lib/time';
+import {startsAgain} from '@/features/usage/words';
 import {show} from './support';
 
 const fixture=vi.hoisted(()=>({unpriced:0,rows:null as CapStatus[]|null}));
@@ -35,7 +35,7 @@ for(const locale of ['en','zh-CN'] as const) for(const theme of ['light','dark']
   expect(within(replacement.parentElement!).getByRole('button',{name:'Ada'})).toBeVisible();
   expect(screen.getByText(locale==='en'?'Personal allowance takes priority':'个人限额优先')).toBeVisible();
   expect(screen.getAllByText(locale==='en'?'Stop at limit · Unmeasured use blocked':'达到限额时停止 · 无法计量时阻止')).toHaveLength(2);
-  const reset=screen.getByText(i18n.t('caps.startsAgain',{when:formatExact(personal.period_ends_at,{locale,timeZone:'UTC'})}));
+  const reset=screen.getByText(startsAgain(personal.period_ends_at,personal.cap.period,locale,i18n.t.bind(i18n)));
   expect(reset).toHaveAttribute('datetime',personal.period_ends_at);
   await userEvent.click(screen.getByRole('button',{name:i18n.t('caps.row.passed',{count:1})}));
   expect(await screen.findByText(locale==='en'?'Rechecked at turn start':'轮次开始时重新核验')).toBeVisible();

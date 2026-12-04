@@ -20,8 +20,25 @@ const UNLISTED: [&str; 3] = [
     "--json",
 ];
 
-/// The code of every source file, without its tests.
-fn code() -> String {
+/// The flags of bubblewrap, the sandbox tool the adapter starts to prove that Claude Code's own sandbox can start
+/// where it runs (`sandbox.rs`): another program's, so no build of Claude Code is checked for them, and they are
+/// listed here apart from Claude Code's, so that neither list hides a flag of the other.
+const BUBBLEWRAP: [&str; 7] = [
+    "--die-with-parent",
+    "--dev",
+    "--new-session",
+    "--proc",
+    "--ro-bind",
+    "--unshare-net",
+    "--unshare-pid",
+];
+
+/// The source file that starts the sandbox tool.
+const SANDBOX: &str = "sandbox.rs";
+
+/// The code of every source file, without its tests; `sandbox` says whether the file that starts the sandbox
+/// tool is the one wanted, or every other.
+fn code(sandbox: bool) -> String {
     let mut all = String::new();
     let mut pending = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
     while let Some(dir) = pending.pop() {
@@ -29,7 +46,9 @@ fn code() -> String {
             let path = entry.path();
             if path.is_dir() {
                 pending.push(path);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
+            } else if path.extension().is_some_and(|ext| ext == "rs")
+                && (path.file_name().is_some_and(|name| name == SANDBOX) == sandbox)
+            {
                 let text = std::fs::read_to_string(&path).unwrap();
                 all.push_str(text.split("#[cfg(test)]").next().unwrap());
                 all.push('\n');
@@ -61,7 +80,7 @@ fn flags(code: &str) -> BTreeSet<String> {
 
 #[test]
 fn every_flag_the_adapter_passes_is_checked_in_each_build_and_every_flag_checked_is_passed() {
-    let code = code();
+    let code = code(false);
     let manifest = orch_adapter_claude_code::descriptor::manifest();
     let needs: &[Need] = &manifest.checks.interface.as_ref().unwrap().needs;
     let listed: BTreeSet<&str> = needs.iter().map(|need| need.name.as_str()).collect();
@@ -81,5 +100,15 @@ fn every_flag_the_adapter_passes_is_checked_in_each_build_and_every_flag_checked
     assert!(
         unused.is_empty(),
         "flags checked that the adapter does not pass: {unused:?}"
+    );
+}
+
+#[test]
+fn the_flags_of_the_sandbox_tool_are_listed_apart_from_those_of_claude_code() {
+    let started: BTreeSet<String> = flags(&code(true));
+    let listed: BTreeSet<String> = BUBBLEWRAP.iter().map(|flag| (*flag).to_owned()).collect();
+    assert_eq!(
+        started, listed,
+        "the sandbox tool's flags in sandbox.rs and the list of them here must be the same"
     );
 }

@@ -399,6 +399,18 @@ async fn replay_actor(corpus: &Corpus, name: &str) -> Vec<Observation> {
     rows
 }
 
+/// What the observations hold besides the opening's own report of the tool configuration the program received
+/// (b06b3b61e7): each opening makes one.
+fn after_the_opening_report(observed: Vec<Observation>) -> Vec<Observation> {
+    observed
+        .into_iter()
+        .filter(|row| {
+            !(row.name == "item.completed"
+                && row.body["payload"]["data"]["change"] == "mcp_configuration")
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn both_published_sdk_corpora_replay_every_supported_scenario_through_its_real_consumer() {
     for version in VERSIONS {
@@ -413,6 +425,9 @@ async fn both_published_sdk_corpora_replay_every_supported_scenario_through_its_
             } else {
                 replay_mapper(&corpus, name)
             };
+            // The recorded corpora are of the program's own exchange: each opening's report of the tool
+            // configuration the program received (b06b3b61e7) is Orch's, and is set aside before they are compared.
+            let observed = after_the_opening_report(observed);
             scenario
                 .assert_observed(&observed, &mut Bindings::new())
                 .unwrap_or_else(|error| panic!("{version}/{name}: {error}; actual {observed:#?}"));
