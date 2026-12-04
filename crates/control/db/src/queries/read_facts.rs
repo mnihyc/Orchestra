@@ -15,15 +15,27 @@ use std::{cell::RefCell, collections::HashMap};
 #[derive(Default)]
 pub(super) struct SnapshotFacts {
     opening: Option<OpeningFacts>,
-    pub participation:
-        HashMap<super::access::participation::MarkSources, Vec<super::access::participation::Mark>>,
-    pub audiences: HashMap<(DateTime<Utc>, super::access::HolderPeopleQuery), Vec<Id>>,
+    pub authority: AuthorityFacts,
     pub chats: HashMap<Id, Option<super::chats::ChatRow>>,
     pub machine: Option<(Id, EnvironmentMachine)>,
     pub profile: Option<(Id, Placement)>,
     pub display: Option<(Option<Id>, Time, ThreadDisplayFacts)>,
+}
+
+/// The facts a permission decision reads. A read-only snapshot remembers them, and so does a writer's attempt
+/// (see [`with_authority`]): nothing else is remembered for a writer, since a writer changes the thread row,
+/// schedules, projections, environments, people, display and model names in the same attempt and nothing
+/// bumps an authority epoch when it does.
+#[derive(Default)]
+pub(super) struct AuthorityFacts {
+    pub participation:
+        HashMap<super::access::participation::MarkSources, Vec<super::access::participation::Mark>>,
+    pub audiences: HashMap<(DateTime<Utc>, super::access::HolderPeopleQuery), Vec<Id>>,
     pub owners: HashMap<(String, Id), Vec<EntryRow>>,
     pub roles: HashMap<(DateTime<Utc>, Id), Vec<RoleRow>>,
+    /// The governed ancestors of each node read by the writer's own statement (the one that arms the watch)
+    /// or, in a read-only snapshot, by the plain one.
+    pub ancestors: HashMap<Id, GovernedNode>,
 }
 
 /// Only a database-enforced read-only snapshot can reuse queries that would
@@ -32,7 +44,6 @@ pub(super) struct SnapshotFacts {
 pub(super) struct OpeningFacts {
     pub people: HashMap<Id, Option<super::identity::UserBrief>>,
     pub settings: super::settings::OpeningSettings,
-    pub ancestors: HashMap<Id, GovernedNode>,
     /// The kind is absent when all resource tables have been read for this ID.
     pub resources: HashMap<(Id, Option<&'static str>), Vec<AccessFacts>>,
     pub thread: Option<ThreadRow>,
@@ -76,6 +87,90 @@ pub(crate) async fn sharing<T>(
     SNAPSHOT
         .scope((connection, RefCell::new(facts)), work)
         .await
+}
+
+/// What a writer's attempt remembers of the stored settings: all rows of each node asked, and the rows of the
+/// system place for the keys asked (the system place holds many rows that no resolution reads).
+#[derive(Default)]
+pub(super) struct AttemptSettings {
+    pub nodes: HashMap<Id, Vec<super::settings::SettingRow>>,
+    pub system: HashMap<String, Option<super::settings::SettingRow>>,
+}
+
+#[derive(Default)]
+struct AttemptStore {
+    generation: u64,
+    authority: AuthorityFacts,
+    settings_generation: u64,
+    settings: AttemptSettings,
+}
+
+tokio::task_local! { static ATTEMPT_FACTS: RefCell<AttemptStore>; }
+
+pub(crate) async fn attempt<T>(work: impl Future<Output = T>) -> T {
+    ATTEMPT_FACTS
+        .scope(RefCell::new(AttemptStore::default()), work)
+        .await
+}
+
+/// The authority facts of a read-only snapshot, or of a writer's attempt: the attempt's store is dropped
+/// whenever its generation has moved (a discard, or a new attempt), and is used only from the connection
+/// of the open guarded transaction.
+pub(super) fn with_authority<T>(
+    conn: &Conn,
+    use_facts: impl FnOnce(&mut AuthorityFacts) -> T,
+) -> Option<T> {
+    if SNAPSHOT.try_with(|_| ()).is_ok() {
+        return with_snapshot(conn, |facts| use_facts(&mut facts.authority));
+    }
+    let generation = crate::pool::attempt_generation(conn)?;
+    ATTEMPT_FACTS
+        .try_with(|store| {
+            let mut store = store.borrow_mut();
+            if store.generation != generation {
+                store.generation = generation;
+                store.authority = AuthorityFacts::default();
+            }
+            use_facts(&mut store.authority)
+        })
+        .ok()
+}
+
+/// The stored settings a writer's attempt remembers, dropped when a setting has been written (or a new attempt
+/// began). A read-only snapshot has its own (`OpeningSettings`).
+pub(super) fn with_attempt_settings<T>(
+    conn: &Conn,
+    use_facts: impl FnOnce(&mut AttemptSettings) -> T,
+) -> Option<T> {
+    if SNAPSHOT.try_with(|_| ()).is_ok() {
+        return None;
+    }
+    let generation = crate::pool::attempt_settings_generation(conn)?;
+    ATTEMPT_FACTS
+        .try_with(|store| {
+            let mut store = store.borrow_mut();
+            if store.settings_generation != generation {
+                store.settings_generation = generation;
+                store.settings = AttemptSettings::default();
+            }
+            use_facts(&mut store.settings)
+        })
+        .ok()
+}
+
+/// Like [`with_authority`] for the governed ancestors, which a read-only snapshot keeps only when it is
+/// effect-free (the plain statement is the one it reads with).
+pub(super) fn with_ancestry<T>(
+    conn: &Conn,
+    use_facts: impl FnOnce(&mut AuthorityFacts) -> T,
+) -> Option<T> {
+    if SNAPSHOT.try_with(|_| ()).is_ok() {
+        return with_snapshot(conn, |facts| {
+            facts.opening.is_some().then(|| use_facts(&mut facts.authority))
+        })
+        .flatten();
+    }
+    with_authority(conn, use_facts)
 }
 
 pub(super) fn with_snapshot<T>(
