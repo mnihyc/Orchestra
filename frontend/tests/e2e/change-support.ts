@@ -6,7 +6,7 @@ import type { Job } from '../../src/generated/api-types.ts';
 import { id as fixtureId, KIND } from '../doubles/fixtures.ts';
 import { ACME, emit, playScene, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** The second host of the team: a machine of Ada's that takes no new environments until a test opens it. */
 export const BUILD_HOST = fixtureId(KIND.host, 2);
