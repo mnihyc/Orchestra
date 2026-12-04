@@ -1,0 +1,1 @@
+test -p orch-protocol-anthropic-messages -p orch-provider-openai -p orch-provider-contract -p orch-telemetry -p orch-driver-kubernetes
