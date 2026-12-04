@@ -402,7 +402,8 @@ async fn register(
 /// second step.
 async fn login(
     ctx: Ctx,
-    (): (),
+    // The reads that follow a success are the route's own wrapper's to answer; the sign-in itself ignores them.
+    _reads: orch_api_contract::auth::AuthSessionOpenQuery,
     body: orch_api_contract::auth::AuthLoginBody,
 ) -> ApiResult<Answer<AuthResult>> {
     // Every call asks for it, the second step's too: it carries the password again, and one that did not
