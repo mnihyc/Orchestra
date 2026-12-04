@@ -1,0 +1,4 @@
+web typecheck
+web lint
+web-e2e tests/e2e/thread-title-priority.spec.ts tests/e2e/composer-layout.spec.ts tests/e2e/layout-pane-resize.spec.ts tests/e2e/provider-status-layout.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/sign-in.spec.ts tests/e2e/openings.spec.ts tests/e2e/last-place.spec.ts tests/e2e/first-wave-edge.spec.ts --retries=0 --reporter=line
