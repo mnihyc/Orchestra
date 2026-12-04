@@ -1082,7 +1082,15 @@ async fn the_program_enrolls_takes_its_limits_holds_a_session_hosts_a_turn_and_s
         .await;
     assert!(ended);
     step(began, "the turn ended");
-    let events = controller.applied(&stream);
+    let (sandboxes, events): (Vec<_>, Vec<_>) = controller
+        .applied(&stream)
+        .into_iter()
+        .partition(|e| e.kind == "session.sandbox");
+    // The sandbox the session, and then the turn, were given is kept with each command once the harness took it, so
+    // it is reported beside the harness's own events rather than in a fixed place among them.
+    let applied_to: Vec<&serde_json::Value> =
+        sandboxes.iter().map(|e| &e.body["turn_id"]).collect();
+    assert_eq!(applied_to, [&serde_json::Value::Null, &json!(turn.turn_id)]);
     let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
     assert!(kinds.len() >= 9, "{kinds:?}");
     assert_eq!(
@@ -1316,3 +1324,7 @@ async fn local_http_enrollment_finishes_and_its_machine_uses_the_pinned_tls_gate
 
 #[path = "program/platform_observations.rs"]
 mod platform_observations;
+
+#[cfg(target_os = "linux")]
+#[path = "program/soak.rs"]
+mod soak;
