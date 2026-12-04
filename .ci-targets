@@ -1,0 +1,3 @@
+test -p orch-adapter-claude-code --test managed_readback
+test -p orch-adapter-claude-code --test upgrade_compatibility
+test -p orch-adapter-claude-code --test upgrade_tolerance
