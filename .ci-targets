@@ -1,0 +1,1 @@
+test -p orch-api-core --test realtime_usage --test removal --test resource_pages --test schedule_operation_scopes --test security_skill_source --test session_others --test shares --test summaries --test terminal_close_scopes --test thread_child_windows --test thread_continuation_summaries --test thread_engine

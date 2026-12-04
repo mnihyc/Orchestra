@@ -3,10 +3,13 @@
  * Who created the thread and when it began are under the pointer. The line opens, on a click, into the
  * lines it stands for: the thread was created, its source was prepared, its agent was started.
  */
+import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { parametersQuery } from '@/api/threads';
+import { fittedWords } from '@/features/composer/SandboxShortfall';
 import { useFormatContext } from '@/lib/appearance';
 import { formatExact } from '@/lib/time';
 import { useItem, useThreadPart } from '@/realtime/stores/thread';
@@ -26,6 +29,9 @@ export function StartLine({ ids }: { ids: readonly string[] }) {
   const context = useFormatContext();
   const { threadId } = useTimelineContext();
   const [open, setOpen] = useState(false);
+  // Read only from what the thread's opening or its composer already holds: the line asks for nothing.
+  const fitted = useQuery({ ...parametersQuery(threadId), enabled: false }).data?.composer?.sandbox_fitted ?? null;
+  const environmentName = useThreadPart(threadId, (view) => view.thread?.environment?.name);
   // Selectors answer with an id, which is the same value each time, rather than with a list made anew.
   const startedId = useThreadPart(threadId, (view) => ids.find((id) => {
     const item = view.items.get(id);
@@ -50,6 +56,7 @@ export function StartLine({ ids }: { ids: readonly string[] }) {
         <span className="wrap-anywhere">{t('timeline.start.line', { agent: agent.name, provider: provider.name })}</span>
         <ChevronRight className={cx('size-4 shrink-0 transition-transform', open && 'rotate-90')} aria-hidden />
       </button>
+      {fitted !== null && <span className="max-w-full px-2 text-xs wrap-anywhere" data-tool-access-fitted>{fittedWords(t, fitted, environmentName)}</span>}
       {open && (
         <NativeHistoryInline.Provider value><ol aria-label={t('timeline.start.open')} className="flex w-full list-none flex-col">
           {ids.map((id) => <li key={id}><Part id={id} /></li>)}
