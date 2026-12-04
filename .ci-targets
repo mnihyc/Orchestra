@@ -1,0 +1,4 @@
+test -p orch-api-core --test resource_resume --test agent_list_scopes
+test -p orch-adapter-codex --test interface --test upgrade_controls
+test -p orch-adapter-claude-code --test interface --test upgrade_compatibility
+fmt
