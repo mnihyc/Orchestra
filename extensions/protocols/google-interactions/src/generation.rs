@@ -72,12 +72,12 @@ pub fn output(reply: Json) -> Result<GenerationOutput, WireError> {
         .and_then(Json::as_str)
         .ok_or_else(|| bad("Gemini did not report a terminal status"))?;
     let mut content = Vec::new();
-    let mut steps = reply
+    let steps = reply
         .get("steps")
         .and_then(Json::as_array)
         .cloned()
         .unwrap_or_default();
-    for step in &mut steps {
+    for step in &steps {
         match step.get("type").and_then(Json::as_str) {
             Some("model_output") => {
                 for part in step
@@ -94,13 +94,6 @@ pub fn output(reply: Json) -> Result<GenerationOutput, WireError> {
                 }
             }
             Some("function_call") => {
-                // The stream carries argument fragments as strings. Stateless replay
-                // uses the completed native step, whose arguments must be an object.
-                if let Some(text) = step["arguments"].as_str() {
-                    let parsed: Json = serde_json::from_str(text)
-                        .map_err(|_| bad("Gemini returned incomplete function arguments"))?;
-                    step["arguments"] = parsed;
-                }
                 let text = |key| {
                     step.get(key)
                         .and_then(Json::as_str)
@@ -108,11 +101,12 @@ pub fn output(reply: Json) -> Result<GenerationOutput, WireError> {
                         .map(str::to_owned)
                         .ok_or_else(|| bad("Gemini returned an unfinished function call"))
                 };
-                let arguments = step
-                    .get("arguments")
-                    .filter(|value| value.is_object())
-                    .ok_or_else(|| bad("Gemini omitted the function argument object"))?
-                    .clone();
+                let arguments = match step.get("arguments") {
+                    Some(Json::String(text)) => serde_json::from_str(text)
+                        .map_err(|_| bad("Gemini returned incomplete function arguments"))?,
+                    Some(value) => value.clone(),
+                    None => return Err(bad("Gemini omitted function arguments")),
+                };
                 content.push(GenerationPart::ToolCall {
                     id: text("id")?,
                     name: text("name")?,
@@ -182,27 +176,7 @@ impl GenerationStream for GoogleStream {
                         .get_mut(&index)
                         .ok_or_else(|| bad("Gemini changed a step before starting it"))?;
                     let delta = &value["delta"];
-                    if delta["type"] == "thought_signature" {
-                        if let Some(signature) = delta.get("signature").and_then(Json::as_str) {
-                            let before = step
-                                .get("signature")
-                                .and_then(Json::as_str)
-                                .unwrap_or_default();
-                            step["signature"] = json!(format!("{before}{signature}"));
-                        }
-                    } else if delta["type"] == "thought_summary" {
-                        if let Some(content) =
-                            delta.get("content").filter(|content| !content.is_null())
-                        {
-                            if step.get("summary").is_none() {
-                                step["summary"] = json!([]);
-                            }
-                            step.get_mut("summary")
-                                .and_then(Json::as_array_mut)
-                                .ok_or_else(|| bad("Gemini returned a malformed thought summary"))?
-                                .push(content.clone());
-                        }
-                    } else if delta["type"] == "text"
+                    if delta["type"] == "text"
                         && let Some(text) = delta.get("text").and_then(Json::as_str)
                     {
                         if step.get("content").is_none() {
@@ -219,43 +193,10 @@ impl GenerationStream for GoogleStream {
                             parts.push(json!({"type":"text","text":text}));
                         }
                         deltas.push(GenerationDelta::Text { text: text.into() });
-                    } else if delta["type"] == "text_annotation_delta" {
-                        let annotations = delta["annotations"]
-                            .as_array()
-                            .ok_or_else(|| bad("Gemini returned malformed text annotations"))?;
-                        let text = step
-                            .get_mut("content")
-                            .and_then(Json::as_array_mut)
-                            .and_then(|parts| parts.last_mut())
-                            .filter(|part| part["type"] == "text")
-                            .ok_or_else(|| bad("Gemini annotated missing text"))?;
-                        if text.get("annotations").is_none() {
-                            text["annotations"] = json!([]);
-                        }
-                        text["annotations"]
-                            .as_array_mut()
-                            .ok_or_else(|| bad("Gemini returned malformed text annotations"))?
-                            .extend(annotations.iter().cloned());
-                    } else if delta["type"] == "image" && step["type"] == "model_output" {
-                        if !delta["data"].is_string() {
-                            return Err(bad("Gemini returned malformed image data"));
-                        }
-                        if step.get("content").is_none() {
-                            step["content"] = json!([]);
-                        }
-                        let parts = step["content"]
-                            .as_array_mut()
-                            .ok_or_else(|| bad("Gemini returned malformed image content"))?;
-                        // Each image delta carries independently decodable base64 data.
-                        parts.push(delta.clone());
                     } else if let (Some(fields), Some(target)) =
                         (delta.as_object(), step.as_object_mut())
                     {
                         for (key, part) in fields {
-                            // A delta names the field it extends, not a replacement native step.
-                            if key == "type" {
-                                continue;
-                            }
                             if let Some(old) = target.get_mut(key) {
                                 if key == "arguments" {
                                     match (old, part) {

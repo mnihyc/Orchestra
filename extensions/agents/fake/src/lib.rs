@@ -200,12 +200,6 @@ impl Shared {
         lock(&self.credentials)
     }
 
-    /// Keeps the sign-in in the home as it is now, so that a harness started again has it.
-    pub(crate) fn keep_signin(&self) -> Result<(), AdapterError> {
-        let kept = self.credentials_lock().kept();
-        self.home.keep_signin(kept.as_ref())
-    }
-
     /// Tells the host that what the provider reports changed.
     pub(crate) async fn facts_changed(&self) {
         let facts = self.credentials_lock().facts(self.clock.time());
@@ -362,7 +356,6 @@ async fn interrupt_shared(
     Shared::end_turn(&session).await;
     let _ = shared
         .sink
-        .for_opening(session.spec.opening_id)
         .session(
             thread,
             session.segment_id,
@@ -417,7 +410,6 @@ impl AgentAdapter for FakeAdapter {
             None => std::env::temp_dir().join("orch-fake-home"),
         };
         let home = Home::open(&home)?;
-        let kept = home.load_signin()?;
         let version = start
             .profile
             .harness_version
@@ -444,7 +436,7 @@ impl AgentAdapter for FakeAdapter {
             harness_version: version.clone(),
             sink,
             sessions: Mutex::new(HashMap::new()),
-            credentials: Mutex::new(Credentials::restored(kept)),
+            credentials: Mutex::new(Credentials::default()),
             credentials_changed: Notify::new(),
             signin,
             faults,
@@ -555,18 +547,16 @@ impl AgentAdapter for FakeAdapter {
             .unwrap_or_default();
         shared.home.save(&file)?;
         let native_session_ref = file.native_session_ref.clone();
-        let supplied_mcp = spec.mcp.clone();
         let live = LiveSession::new(shared.home.clone(), file, spec, notes);
         lock(&shared.sessions).insert(live.thread_id, Arc::clone(&live));
         events::announce(
-            &shared.sink.for_opening(live.spec.opening_id),
+            &shared.sink,
             live.thread_id,
             live.segment_id,
-            events::session_opened(live.spec.opening_id, &native_session_ref, resumed),
+            events::session_opened(&native_session_ref, resumed),
         )
         .await;
         Ok(SessionOpened {
-            mcp: Some(supplied_mcp),
             native_session_ref,
             resumed,
             import_report: report,
@@ -796,7 +786,6 @@ impl AgentAdapter for FakeAdapter {
         for event in told {
             let _ = shared
                 .sink
-                .for_opening(session.spec.opening_id)
                 .session(session.thread_id, session.segment_id, event)
                 .await;
         }
@@ -897,7 +886,6 @@ impl AgentAdapter for FakeAdapter {
             .map(|server| {
                 let definition = definition_of(server);
                 Ok(McpFound {
-                    profile: None,
                     definition_fingerprint: Some(definition.definition_fingerprint()),
                     name: server.name.clone(),
                     source: KIND.to_owned(),
@@ -929,7 +917,6 @@ impl AgentAdapter for FakeAdapter {
     async fn login(&mut self, request: LoginRequest) -> Result<(), AdapterError> {
         let shared = self.call("login")?;
         shared.signin.start(&request, &shared.credentials).await?;
-        shared.keep_signin()?;
         if shared.credentials_lock().signed_in.is_some() {
             shared.facts_changed().await;
         }
@@ -939,7 +926,6 @@ impl AgentAdapter for FakeAdapter {
     async fn login_input(&mut self, values: LoginValues) -> Result<(), AdapterError> {
         let shared = self.call("login_input")?;
         shared.signin.input(&values, &shared.credentials).await?;
-        shared.keep_signin()?;
         if shared.credentials_lock().signed_in.is_some() {
             shared.facts_changed().await;
         }
@@ -955,7 +941,7 @@ impl AgentAdapter for FakeAdapter {
     async fn logout(&mut self) -> Result<(), AdapterError> {
         let shared = self.call("logout")?;
         shared.signin.sign_out(&shared.credentials).await;
-        shared.keep_signin()
+        Ok(())
     }
 
     async fn provider_facts(&mut self) -> Result<ProviderFacts, AdapterError> {
@@ -972,10 +958,7 @@ impl AgentAdapter for FakeAdapter {
         let shared = self.call("issue_credential")?;
         let issued = shared.descriptor.credentials.issues.clone();
         let now = shared.clock.time();
-        let credential = shared.credentials_lock().issue(form, &issued, now)?;
-        // A login that moves away is unusable here until it comes back, after a restart as well.
-        shared.keep_signin()?;
-        Ok(credential)
+        shared.credentials_lock().issue(form, &issued, now)
     }
 
     async fn set_credential(&mut self, credential: GivenCredential) -> Result<(), AdapterError> {
@@ -995,7 +978,6 @@ impl AgentAdapter for FakeAdapter {
     async fn accept_credential(&mut self, credential: GivenCredential) -> Result<(), AdapterError> {
         let shared = self.call("accept_credential")?;
         shared.credentials_lock().take_back(credential)?;
-        shared.keep_signin()?;
         shared.credentials_changed.notify_waiters();
         Ok(())
     }
@@ -1021,7 +1003,7 @@ async fn scripted_background_end(
             reason: Some("this session never observed that scripted command".to_owned()),
         };
     };
-    let _=shared.sink.for_opening(session.spec.opening_id).session(session.thread_id,session.segment_id,orch_agent_contract::events::SessionEvent::ItemCompleted(orch_agent_contract::events::ItemCompleted {
+    let _=shared.sink.session(session.thread_id,session.segment_id,orch_agent_contract::events::SessionEvent::ItemCompleted(orch_agent_contract::events::ItemCompleted {
         native_ref:command.native_item_ref.unwrap_or_else(||id.to_owned()),status:orch_agent_contract::events::ItemStatus::Failed,
         payload:serde_json::json!({"title":"Scripted command ended","duration_ms":null,
             "tool":{"kind":"command","command":command.command.unwrap_or_default(),"cwd":command.cwd.unwrap_or_default(),"exit_code":-1,"background":true,"process_id":id,"actions":[],"output":{"inline":"","total_len":0,"truncated":false,"blob":null}},
@@ -1062,7 +1044,6 @@ fn definition_of(server: &descriptor::ConfiguredServer) -> McpDefinition {
 #[must_use]
 pub fn status(harness_version: &str, sessions_open: u32) -> HarnessStatus {
     HarnessStatus {
-        home: None,
         status: HarnessState::Online,
         detail: None,
         harness_version: Some(harness_version.to_owned()),

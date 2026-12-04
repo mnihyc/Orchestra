@@ -38,12 +38,7 @@ impl Watches {
     pub(super) fn take(&self) -> Self {
         let mut watches = std::mem::take(&mut *lock(&self.0));
         for watch in watches.values_mut() {
-            // The old attachment owns the task behind these flags and will abort it.
-            // Keep subscriber intent, and give the replacement its own worker ownership.
             watch.last = None;
-            watch.gate = Arc::default();
-            watch.dirty = Arc::default();
-            watch.running = Arc::default();
         }
         Self(Mutex::new(watches))
     }

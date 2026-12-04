@@ -197,14 +197,6 @@ fn unsendable_reply(refused: Refused) -> CommandError {
 /// What a handler is told about the command it runs.
 #[derive(Debug, Clone)]
 pub struct CommandContext {
-    /// The immutable original time bound, using the live machine/gateway clock offset.
-    pub authority_deadline: Option<AuthorityDeadline>,
-    pub native_members: Option<Vec<orch_link_contract::tool_sessions::ToolSessionMember>>,
-    pub native_revision: Option<i64>,
-    /// Persistent native ordering facts; direct stateless test handlers need none.
-    pub native_fences: Option<Arc<crate::native_fences::NativeFences>>,
-    /// The original physical operand; it never grants an operation or a permission.
-    pub native_target: Option<orch_link_contract::commands::NativeTarget>,
     /// The command.
     pub id: Id,
     /// Its serial key.
@@ -216,129 +208,9 @@ pub struct CommandContext {
     pub cancel: CancellationToken,
 }
 
-/// An original absolute expiry, not an actor, a permission or an extensible work budget.
-#[derive(Clone)]
-pub struct AuthorityDeadline {
-    until: Time,
-    clock: Arc<dyn Clock>,
-    offset: Arc<AtomicI64>,
-}
-impl std::fmt::Debug for AuthorityDeadline {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("AuthorityDeadline")
-            .field(&self.until)
-            .finish()
-    }
-}
-impl AuthorityDeadline {
-    /// Check immediately before a new native effect, including after native IO waits.
-    pub fn check(&self) -> Result<(), CommandError> {
-        let offset = self.offset.load(Ordering::Relaxed);
-        let now = Time::new(self.clock.now() - chrono::Duration::milliseconds(offset));
-        if now >= self.until {
-            Err(CommandError::new(
-                TIMEOUT,
-                "the original authority expired before native work could start",
-            ))
-        } else {
-            Ok(())
-        }
-    }
-}
-impl CommandContext {
-    /// Reuse the real command's cancellation and absolute bound after a handler's waits.
-    pub fn check_authority(&self) -> Result<(), CommandError> {
-        if self.cancel.is_cancelled() {
-            return Err(CommandError::new(
-                ErrorCode::Conflict,
-                "cancelled before the native effect",
-            ));
-        }
-        if let Some(deadline) = &self.authority_deadline {
-            deadline.check()?;
-        }
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod original_deadline_wait_tests {
-    #![allow(clippy::unwrap_used, reason = "test assertions fail by panicking")]
-    use super::*;
-    use orch_link_contract::commands::SessionClose;
-    use orch_types::{ManualClock, new_id};
-
-    #[tokio::test]
-    async fn a_native_command_waiting_for_its_handler_finishes_at_its_original_authority_expiry() {
-        let clock = ManualClock::new(orch_testkit::clock::start());
-        let shared: Arc<dyn Clock> = Arc::new(clock.clone());
-        let dir = tempfile::tempdir().unwrap();
-        let journal = Journal::open(dir.path(), Duration::from_secs(3_600), clock.time()).unwrap();
-        let server = CommandServer::new(
-            journal,
-            shared,
-            ServerOptions {
-                roles: vec![Role::Agent],
-                connected: true,
-            },
-        );
-        let id = new_id();
-        let mut command = Cmd::new(
-            id,
-            &SerialKey::None,
-            Time::new(clock.now() + chrono::Duration::seconds(300)),
-            &SessionClose {
-                thread_id: new_id(),
-            },
-        )
-        .unwrap();
-        command.authority_until = Some(Time::new(clock.now() + chrono::Duration::seconds(1)));
-        server.on_cmd(command).await;
-        tokio::time::timeout(Duration::from_secs(10), async {
-            let mut observation = tokio::time::interval(Duration::from_millis(10));
-            while server.inner.handler.receiver_count() == 0 {
-                observation.tick().await;
-            }
-        })
-        .await
-        .unwrap();
-        clock.advance(chrono::Duration::seconds(2));
-        let result = tokio::time::timeout(Duration::from_secs(10), async {
-            let mut observation = tokio::time::interval(Duration::from_millis(10));
-            loop {
-                if let Some(result) = server.entry(id).and_then(|entry| entry.result().cloned()) {
-                    break result;
-                }
-                observation.tick().await;
-            }
-        })
-        .await
-        .unwrap();
-        assert!(matches!(result.outcome, Err(error) if error.known() == Some(ErrorCode::Timeout)));
-        assert!(
-            server.inner.handler.borrow().is_none(),
-            "no handler ever appeared or performed work"
-        );
-    }
-}
-
 /// Something that carries out the commands of a machine.
 #[async_trait]
 pub trait CommandHandler: Send + Sync {
-    /// Immediate restrictions take effect before the native marker waits for disk.
-    fn tool_session_restrict(
-        &self,
-        _update: &orch_link_contract::tool_sessions::ToolSessionUpdate,
-    ) {
-    }
-    /// Committed withdrawal facts may close local exchanges; they never install a route.
-    fn tool_session_update(&self, _update: &orch_link_contract::tool_sessions::ToolSessionUpdate) {}
-    /// Losing API control suspends local tools while keeping native conversations.
-    fn tool_session_control(&self, _available: bool) {}
-    /// A primary refresh suspends local access while independent retained carriers may continue.
-    fn tool_session_refresh(&self) {
-        self.tool_session_control(false);
-    }
     /// Settles external work from a started journal entry before its interrupted result is sent.
     async fn interrupted(&self, _id: Id, _command: &Command) -> Result<(), CommandError> {
         Ok(())
@@ -410,8 +282,6 @@ struct InHand {
 }
 
 struct ServerInner {
-    tool_available: Mutex<(bool, bool)>,
-    native_fences: Arc<crate::native_fences::NativeFences>,
     journal: Arc<Mutex<Journal>>,
     /// What carries commands out, once the machine has said what it is.
     handler: watch::Sender<Option<Arc<dyn CommandHandler>>>,
@@ -420,7 +290,7 @@ struct ServerInner {
     state: Mutex<ServerState>,
     /// How far this machine's clock is ahead of the gateway's, in
     /// milliseconds: deadlines are in the system's time.
-    clock_offset_ms: Arc<AtomicI64>,
+    clock_offset_ms: AtomicI64,
     recordings_stopped: AtomicBool,
     changed: tokio::sync::Notify,
 }
@@ -453,13 +323,8 @@ impl CommandServer {
     /// A server that writes its journal to `journal`.
     #[must_use]
     pub fn new(journal: Journal, clock: Arc<dyn Clock>, options: ServerOptions) -> Self {
-        let native_fences = Arc::new(crate::native_fences::NativeFences::new(
-            journal.native_fences_directory(),
-        ));
         Self {
             inner: Arc::new(ServerInner {
-                tool_available: Mutex::new((true, false)),
-                native_fences,
                 journal: Arc::new(Mutex::new(journal)),
                 handler: watch::channel(None).0,
                 clock,
@@ -471,7 +336,7 @@ impl CommandServer {
                     working: HashSet::new(),
                     in_hand: HashMap::new(),
                 }),
-                clock_offset_ms: Arc::new(AtomicI64::new(0)),
+                clock_offset_ms: AtomicI64::new(0),
                 recordings_stopped: AtomicBool::new(false),
                 changed: tokio::sync::Notify::new(),
             }),
@@ -481,13 +346,7 @@ impl CommandServer {
     /// Registers what carries commands out. A command that reached the machine before this was called
     /// waits for it.
     pub fn serve(&self, handler: Arc<dyn CommandHandler>) {
-        let available = lock(&self.inner.tool_available);
-        self.inner.handler.send_replace(Some(Arc::clone(&handler)));
-        if available.1 {
-            handler.tool_session_refresh();
-        } else {
-            handler.tool_session_control(available.0);
-        }
+        self.inner.handler.send_replace(Some(handler));
     }
 
     /// What carries commands out. A machine opens its link before it has built what carries them (the
@@ -527,16 +386,6 @@ impl CommandServer {
         }
     }
 
-    /// A deferred native effect may recover only its own successfully completed command.
-    /// This reports a journal fact; it neither starts nor re-admits any command.
-    #[must_use]
-    pub fn succeeded(&self, id: Id, kind: CommandKind) -> bool {
-        lock(&self.inner.journal).get(id).is_some_and(|entry| {
-            entry.cmd.kind == kind.as_str()
-                && entry.result().is_some_and(|result| result.outcome.is_ok())
-        })
-    }
-
     /// Tells the server which session its answers go to, and how far the
     /// machine's clock is ahead of the system's.
     pub fn set_session(&self, session: Option<SessionSender>, clock_offset_ms: i64) {
@@ -544,51 +393,6 @@ impl CommandServer {
             .clock_offset_ms
             .store(clock_offset_ms, Ordering::Relaxed);
         lock(&self.inner.state).session = session;
-    }
-
-    pub fn on_tool_session_control(&self, available: bool) {
-        let mut saved = lock(&self.inner.tool_available);
-        *saved = (available, false);
-        self.inner.native_fences.set_tool_control(available);
-        if let Some(handler) = self.inner.handler.borrow().as_ref() {
-            handler.tool_session_control(available);
-        }
-    }
-
-    pub fn on_tool_session_refresh(&self) {
-        let mut saved = lock(&self.inner.tool_available);
-        *saved = (false, true);
-        self.inner.native_fences.set_tool_control(false);
-        if let Some(handler) = self.inner.handler.borrow().as_ref() {
-            handler.tool_session_refresh();
-        }
-    }
-
-    pub async fn on_tool_session_update(
-        &self,
-        update: orch_link_contract::tool_sessions::ToolSessionUpdate,
-    ) {
-        if let Some(handler) = self.inner.handler.borrow().as_ref() {
-            handler.tool_session_restrict(&update);
-        }
-        let fences = Arc::clone(&self.inner.native_fences);
-        let saved = tokio::task::spawn_blocking(move || {
-            if fences.observe_tools(&update)? {
-                fences.tools(update.thread_id)
-            } else {
-                Ok(None)
-            }
-        })
-        .await;
-        match saved {
-            Ok(Ok(Some(update))) => {
-                if let Some(handler) = self.inner.handler.borrow().as_ref() {
-                    handler.tool_session_update(&update);
-                }
-            }
-            Ok(Ok(None)) => {}
-            _ => self.on_tool_session_control(false),
-        }
     }
 
     /// How far this machine's clock is ahead of the system's, in milliseconds,
@@ -858,15 +662,7 @@ impl CommandServer {
         drop(state);
         let keyed = cmd.key.is_some();
         let server = self.clone();
-        if transport_only
-            || (written
-                && !matches!(
-                    &cmd.native_target,
-                    Some(orch_link_contract::native_target::NativeTarget::Lifecycle(
-                        _
-                    ))
-                ))
-        {
+        if written || transport_only {
             self.send_ack(id);
             if keyed {
                 let _ = admit.send(true);
@@ -907,7 +703,8 @@ impl CommandServer {
                 hand.cancel.clone()
             })
         };
-        let mut refused = if cmd.deadline <= now {
+        self.send_ack(id);
+        let refused = if cmd.deadline <= now {
             Some(CommandError::new(
                 TIMEOUT,
                 "the deadline had passed when the command arrived",
@@ -920,10 +717,6 @@ impl CommandServer {
         } else {
             None
         };
-        if refused.is_none() {
-            refused = self.observe_lifecycle(&cmd).await.err();
-        }
-        self.send_ack(id);
         if let Some(error) = refused {
             if let Some(admit) = admit {
                 let _ = admit.send(false);
@@ -936,75 +729,6 @@ impl CommandServer {
                 let _ = admit.send(true);
             }
             None => self.execute(cmd).await,
-        }
-    }
-
-    /// Commits the canonical command's factual control order before releasing its key queue.
-    /// The same check is repeated after the queue; roles still match identity after native waits.
-    async fn observe_lifecycle(&self, cmd: &Cmd) -> Result<(), CommandError> {
-        use orch_link_contract::native_target::{LifecycleAction, LifecycleSubject, NativeTarget};
-        let action = match cmd.kind.as_str() {
-            "node.runtime.create" => Some(LifecycleAction::Create),
-            "node.runtime.start" => Some(LifecycleAction::Start),
-            "node.runtime.stop" => Some(LifecycleAction::Stop),
-            "node.runtime.remove" => Some(LifecycleAction::Remove),
-            _ => None,
-        };
-        let Some(target) = &cmd.native_target else {
-            return Ok(());
-        };
-        let NativeTarget::Lifecycle(target) = target else {
-            return if action.is_some() {
-                Err(CommandError::new(
-                    ErrorCode::Conflict,
-                    "the native runtime control has another kind of target",
-                ))
-            } else {
-                Ok(())
-            };
-        };
-        let invalid = || {
-            CommandError::new(
-                ErrorCode::Conflict,
-                "the native lifecycle target does not match the command's original operands",
-            )
-        };
-        let action = action.ok_or_else(invalid)?;
-        let LifecycleSubject::Runtime { runtime_id } = target.subject else {
-            return Err(invalid());
-        };
-        let key = SerialKey::Runtime(runtime_id).wire();
-        if !target.coherent_for(action)
-            || cmd.body.get("runtime_id") != Some(&serde_json::json!(runtime_id))
-            || cmd.key != key
-            || !cmd
-                .kind
-                .parse::<CommandKind>()
-                .map_err(|_| invalid())?
-                .addressee()
-                .serves(&self.inner.options.roles, self.inner.options.connected)
-        {
-            return Err(invalid());
-        }
-        let target = target.clone();
-        let fences = Arc::clone(&self.inner.native_fences);
-        let current =
-            tokio::task::spawn_blocking(move || fences.observe_lifecycle(&target, action))
-                .await
-                .map_err(|_| {
-                    CommandError::new(
-                        ErrorCode::Internal,
-                        "native control ordering could not be saved",
-                    )
-                })?
-                .map_err(|error| CommandError::new(ErrorCode::Internal, error.to_string()))?;
-        if current {
-            Ok(())
-        } else {
-            Err(CommandError::new(
-                ErrorCode::Conflict,
-                "a newer native control superseded this command; the current unit was unchanged",
-            ))
         }
     }
 
@@ -1149,14 +873,6 @@ impl CommandServer {
         cancel: CancellationToken,
         deadline: Time,
     ) -> Result<(CommandKind, CommandExecution), CommandError> {
-        let authority_deadline = cmd.authority_until.map(|until| AuthorityDeadline {
-            until,
-            clock: self.inner.clock.clone(),
-            offset: self.inner.clock_offset_ms.clone(),
-        });
-        if let Some(authority) = &authority_deadline {
-            authority.check()?;
-        }
         if cancel.is_cancelled() {
             return Err(CommandError::new(
                 ErrorCode::Conflict,
@@ -1188,19 +904,9 @@ impl CommandServer {
                 format!("this machine does not take {kind} commands"),
             ));
         }
-        let waiting_deadline = cmd
-            .authority_until
-            .map_or(deadline, |until| deadline.min(until));
-        let handler = self.handler_for(waiting_deadline, &cancel).await?;
-        if let Some(authority) = &authority_deadline {
-            authority.check()?;
-        }
+        let handler = self.handler_for(deadline, &cancel).await?;
         if deadline <= self.system_now() {
             return Err(too_late());
-        }
-        self.observe_lifecycle(cmd).await?;
-        if let Some(authority) = &authority_deadline {
-            authority.check()?;
         }
         let id = cmd.id;
         if !is_transport_rebind(&cmd.kind, &cmd.body) && self.write_started(id).await.is_err() {
@@ -1209,15 +915,7 @@ impl CommandServer {
                 "the journal cannot be written",
             ));
         }
-        if let Some(authority) = &authority_deadline {
-            authority.check()?;
-        }
         let context = CommandContext {
-            authority_deadline,
-            native_members: cmd.native_members.clone(),
-            native_revision: cmd.native_revision,
-            native_fences: Some(Arc::clone(&self.inner.native_fences)),
-            native_target: cmd.native_target.clone(),
             id,
             key: cmd.key.clone(),
             deadline,

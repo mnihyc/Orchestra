@@ -17,7 +17,7 @@ still follows the setting's permission, inheritance and lock.
 Other zero values keep their numeric meaning. Read the question mark beside
 the setting before changing it:
 
-- **Removed files:** zero makes files eligible for removal when their container is
+- **Removed files:** zero makes files eligible for removal when their unit is
   removed. It does not shorten an existing recovery promise.
 - **Recycle idle time:** zero applies no minimum idle time.
 - **Recreate grace:** zero interrupts running turns immediately.

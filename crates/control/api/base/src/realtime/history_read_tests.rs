@@ -79,7 +79,7 @@ use crate::native_close_support as close_fixture;
 use crate::thread_history_scope;
 #[cfg(any(test, feature = "test-support"))]
 async fn document_changes_held_projection_rechecks_actual_sources_before_publication() -> Proof {
-    use crate::middleware::authentication::{new_api_token, token_hash};
+    use crate::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
     use crate::routes::documents::build::WrittenLabelSource;
     use orch_access_contract::key_scope::KeyScope;
     use orch_api_contract::common::ErrorCode;
@@ -117,7 +117,7 @@ async fn document_changes_held_projection_rechecks_actual_sources_before_publica
     };
     let scope: KeyScope = serde_json::from_value(json!({"rules":[rule(document),rule(foreign)]}))?;
     let token = orch_types::new_id();
-    let secret = new_api_token(token);
+    let secret = new_token(API_TOKEN_PREFIX);
     identity::create_api_token_scoped(
         &mut *desk.world.conn().await,
         &NewApiToken {
@@ -192,7 +192,7 @@ pub fn __api_run_document_changes_held_projection_rechecks_actual_sources_before
 
 #[cfg(any(test, feature = "test-support"))]
 async fn document_list_held_page_rechecks_its_actual_named_sources() -> Proof {
-    use crate::middleware::authentication::{new_api_token, token_hash};
+    use crate::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
     use crate::routes::documents::build::WrittenLabelSource;
     use orch_access_contract::key_scope::KeyScope;
     use orch_api_contract::documents::{NodeDocumentList, NodeDocumentListQuery};
@@ -215,7 +215,7 @@ async fn document_list_held_page_rechecks_its_actual_named_sources() -> Proof {
         rule("document",document),rule("topic",desk.topic)
     ]}))?;
     let token = orch_types::new_id();
-    let secret = new_api_token(token);
+    let secret = new_token(API_TOKEN_PREFIX);
     identity::create_api_token_scoped(
         &mut *desk.world.conn().await,
         &NewApiToken {
@@ -286,7 +286,7 @@ pub fn __api_run_document_list_held_page_rechecks_its_actual_named_sources()
 
 #[cfg(any(test, feature = "test-support"))]
 async fn legacy_document_reply_rechecks_held_sources_after_the_same_key_becomes_modern() -> Proof {
-    use crate::middleware::authentication::{new_api_token, token_hash};
+    use crate::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
     use crate::routes::documents::build::WrittenLabelSource;
     use orch_access_contract::key_scope::KeyScope;
     use orch_api_contract::common::ErrorCode;
@@ -338,7 +338,7 @@ async fn legacy_document_reply_rechecks_held_sources_after_the_same_key_becomes_
         .ok();
 
     let token = orch_types::new_id();
-    let secret = new_api_token(token);
+    let secret = new_token(API_TOKEN_PREFIX);
     let scopes = vec!["*".to_owned()];
     identity::create_api_token_scoped(
         &mut *desk.world.conn().await,

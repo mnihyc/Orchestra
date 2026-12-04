@@ -62,7 +62,6 @@ async fn first_setup_offers_browser_notifications_without_subscribing_the_admini
         .await
         .ok();
     let push = channels
-        .items
         .iter()
         .find(|channel| channel.kind == "push")
         .unwrap();
@@ -820,7 +819,7 @@ async fn a_routes_minutes_outside_the_contracts_bounds_are_refused_at_their_fiel
 #[tokio::test]
 async fn a_link_creation_key_reads_only_its_current_kept_generation_and_never_rotates_it() {
     use orch_access_contract::key_scope::KeyScope;
-    use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+    use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
     use orch_db::queries::identity;
     let o = Outside::new().await;
     let bot = o
@@ -849,12 +848,11 @@ async fn a_link_creation_key_reads_only_its_current_kept_generation_and_never_ro
     let scope:KeyScope=serde_json::from_value(json!({"rules":[{"target":{"kind":"account","id":o.cai.id(),"reach":"self"},
         "resources":["account"],"allow":[{"operation":"MeNotificationRouteLinkCreate","actions":["read"]}]}]})).unwrap();
     assert!(scope.validate().is_empty());
-    let issued_key_id = orch_types::new_id();
-    let secret = new_api_token(issued_key_id);
+    let secret = new_token(API_TOKEN_PREFIX);
     identity::create_api_token_scoped(
         &mut *o.world.conn().await,
         &identity::NewApiToken {
-            id: issued_key_id,
+            id: orch_types::new_id(),
             user_id: o.cai.id(),
             name: "Current native bot link",
             token_hash: &token_hash(&secret),
@@ -919,157 +917,4 @@ async fn a_link_creation_key_reads_only_its_current_kept_generation_and_never_ro
             .contains(first["url"].as_str().unwrap())
     );
     assert!(!serde_json::to_string(&record).unwrap().contains(&next.url));
-}
-
-#[tokio::test]
-async fn own_delivery_facts_keep_an_abandoned_attempt_and_use_the_current_pause() {
-    use orch_db::queries::notifications::outbox;
-    let o = Outside::new().await;
-    let (channel, _far) = system_webhook(&o).await;
-    let route = set(&o, &o.ada, channel.id, &on()).await.ok();
-    let route = route.id.unwrap();
-    let now = o.world.now();
-    let id = new_id();
-    let mut conn = o.world.conn().await;
-    outbox::insert(
-        &mut conn,
-        &outbox::NewRow {
-            id,
-            channel: &channel.kind,
-            route_id: Some(route),
-            destination_id: None,
-            channel_id: None,
-            payload: &json!({"notifications":[]}),
-            at: now,
-        },
-    )
-    .await
-    .unwrap();
-    outbox::reserve_as(
-        &mut conn,
-        id,
-        new_id(),
-        new_id(),
-        now + Duration::minutes(5),
-        now,
-    )
-    .await
-    .unwrap();
-    drop(conn);
-    o.world.advance(Duration::minutes(6));
-    let list = o
-        .world
-        .app
-        .call(
-            orch_api_contract::notifications::MeNotificationRouteList,
-            &[],
-        )
-        .token(&o.ada.token)
-        .send()
-        .await
-        .ok();
-    let value = serde_json::to_value(&list).unwrap();
-    let fact = &value["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["id"] == json!(route))
-        .unwrap()["pending_delivery"];
-    assert_eq!(fact["acceptance"], "unknown");
-    assert_eq!(fact["attempts"], 1);
-    let first = fact["last_attempt_at"].clone();
-    let mut conn = o.world.conn().await;
-    outbox::recover_abandoned(&mut conn, now + Duration::minutes(6))
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO notification_prefs(user_id,pause_until) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET pause_until=EXCLUDED.pause_until").bind(o.ada.id()).bind(now+Duration::minutes(10)).execute(&mut *conn).await.unwrap();
-    drop(conn);
-    let list = o
-        .world
-        .app
-        .call(
-            orch_api_contract::notifications::MeNotificationRouteList,
-            &[],
-        )
-        .token(&o.ada.token)
-        .send()
-        .await
-        .ok();
-    let value = serde_json::to_value(&list).unwrap();
-    let fact = &value["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["id"] == json!(route))
-        .unwrap()["pending_delivery"];
-    assert_eq!(fact["acceptance"], "unknown");
-    assert_eq!(fact["last_attempt_at"], first);
-    assert_eq!(
-        chrono::DateTime::parse_from_rfc3339(fact["next_eligible_at"].as_str().unwrap()).unwrap(),
-        now + Duration::minutes(10)
-    );
-    // A stored Retry-After can itself end inside a later quiet window.
-    let backoff = now
-        .date_naive()
-        .succ_opt()
-        .unwrap()
-        .and_hms_opt(12, 0, 0)
-        .unwrap()
-        .and_utc();
-    let quiet_ends = backoff
-        .date_naive()
-        .and_hms_opt(23, 59, 0)
-        .unwrap()
-        .and_utc();
-    let mut conn = o.world.conn().await;
-    sqlx::query("UPDATE users SET timezone='UTC' WHERE id=$1")
-        .bind(o.ada.id())
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE notification_prefs SET pause_until=NULL,quiet_start_minute=0,quiet_end_minute=1439 WHERE user_id=$1").bind(o.ada.id()).execute(&mut *conn).await.unwrap();
-    sqlx::query("UPDATE outbox SET next_attempt_at=$2 WHERE id=$1")
-        .bind(id)
-        .bind(backoff)
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-    drop(conn);
-    let next = o
-        .world
-        .app
-        .call(
-            orch_api_contract::notifications::MeNotificationRouteList,
-            &[],
-        )
-        .token(&o.ada.token)
-        .send()
-        .await
-        .ok();
-    let fact = next
-        .items
-        .iter()
-        .find(|r| r.id == Some(route))
-        .unwrap()
-        .pending_delivery
-        .as_ref()
-        .unwrap();
-    assert_eq!(
-        fact.next_eligible_at,
-        Some(orch_types::Time::new(quiet_ends))
-    );
-    assert_eq!(fact.attempts, 1);
-    let other = o
-        .world
-        .app
-        .call(
-            orch_api_contract::notifications::MeNotificationRouteList,
-            &[],
-        )
-        .token(&o.bea.token)
-        .send()
-        .await
-        .ok();
-    assert!(other.next_cursor.is_none());
-    assert!(other.items.iter().all(|r| r.id != Some(route)));
 }

@@ -247,12 +247,12 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await askSetting.scrollIntoViewIfNeeded();
     await expect(askSetting).toContainText(words.settingRegistry.ask.max_steps.description);
     await help.getByRole('link', { name: locale === 'en' ? 'state reference' : '状态参考', exact: true }).click();
-    const closed = help.getByRole('row').filter({ has: page.getByRole('link', { name: words.ask.closed, exact: true }).and(page.locator('[href="#state:AskState.closed"]')) });
+    const closed = help.getByRole('row').filter({ has: page.getByText('state:AskState.closed', { exact: true }) });
     await closed.scrollIntoViewIfNeeded();
-    await expect(closed).toContainText(locale === 'en' ? 'You no longer have access to this conversation\'s organization. Ask an owner about access.' : '你已无法访问此对话所属的组织。可向所有者询问访问权限。');
-    const unfinished = help.getByRole('row').filter({ has: page.getByRole('link', { name: words.adminArtifacts.uploadStates.partial, exact: true }).and(page.locator('[href="#state:UploadInventoryState.partial"]')) });
+    await expect(closed).toContainText(locale === 'en' ? 'The owner can no longer enter the conversation’s root organization.' : '所有者已无法进入此会话的根组织。');
+    const unfinished = help.getByRole('row').filter({ has: page.getByText('state:UploadInventoryState.partial', { exact: true }) });
     await unfinished.scrollIntoViewIfNeeded();
-    await expect(unfinished).toContainText(locale === 'en' ? 'Only part of the file was received. Check the upload before deciding whether to resume.' : '只收到了部分文件。可查看上传情况，再决定是否继续。');
+    await expect(unfinished).toContainText(locale === 'en' ? 'The upload is unfinished; this does not claim that a sender is active now.' : '上传尚未完成；不能据此认定发送方此刻仍在活动。');
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
   });
 }

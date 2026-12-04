@@ -6,11 +6,6 @@
 )]
 
 use orch_link::spool::{Relief, Spool, SpoolEvent, SpoolOptions};
-use orch_link::streams::StreamSender;
-use orch_link_contract::frames::Frame;
-use orch_link_contract::session::Role;
-use orch_link_contract::streams::{Ack, ResetReason};
-use orch_link_contract::version::Limits;
 use orch_types::Time;
 use serde_json::json;
 use std::path::Path;
@@ -33,7 +28,6 @@ fn at(second: i64) -> Time {
 
 fn event(kind: &str, n: i64, body: serde_json::Value) -> SpoolEvent {
     SpoolEvent {
-        native_opening_id: None,
         at: at(n),
         kind: kind.to_owned(),
         body,
@@ -46,43 +40,6 @@ fn plain(n: i64) -> SpoolEvent {
 
 fn open(dir: &Path, options: SpoolOptions) -> Spool {
     Spool::open(dir, options).unwrap().0
-}
-
-#[test]
-fn a_restart_keeps_each_physical_producer_and_the_continuous_session_sequence() {
-    let dir = tempfile::tempdir().unwrap();
-    let session = format!("session:{}:{}", orch_types::new_id(), orch_types::new_id());
-    let original = orch_types::new_id();
-    let replacement = orch_types::new_id();
-    {
-        let mut spool = open(dir.path(), options());
-        for (opening, text) in [
-            (original, "Original output"),
-            (replacement, "Replacement output"),
-        ] {
-            let mut report = event("session.title", 0, json!({"title":text}));
-            report.native_opening_id = Some(opening);
-            spool.append(&session, &report).unwrap();
-        }
-        let numbered = spool.number(&session, 2).unwrap();
-        assert_eq!(
-            numbered.iter().map(|report| report.seq).collect::<Vec<_>>(),
-            [1, 2]
-        );
-        spool.sync().unwrap();
-    }
-    let (mut spool, recovery) = Spool::open(dir.path(), options()).unwrap();
-    assert!(recovery.damaged.is_empty());
-    let again = spool.read(&session, 1, 2).unwrap();
-    assert_eq!(
-        again
-            .iter()
-            .map(|report| report.event.native_opening_id)
-            .collect::<Vec<_>>(),
-        [Some(original), Some(replacement)]
-    );
-    assert_eq!(again[0].event.body["title"], "Original output");
-    assert_eq!(again[1].event.body["title"], "Replacement output");
 }
 
 #[test]
@@ -444,138 +401,6 @@ fn a_record_that_was_torn_by_a_crash_is_cut_off_and_what_came_before_is_kept() {
         "the last event was torn, the six before it are whole"
     );
     assert_eq!(spool.read(STREAM, 1, 10).unwrap().len(), 2);
-}
-
-#[test]
-fn a_cut_nonfinal_segment_preserves_the_complete_prefix_and_later_original_sequences() {
-    for header_cut in [false, true] {
-        let dir = tempfile::tempdir().unwrap();
-        let limits = SpoolOptions {
-            segment_bytes: 128,
-            ..options()
-        };
-        let mut spool = open(dir.path(), limits);
-        for n in 1..=7 {
-            spool.append(STREAM, &plain(n)).unwrap();
-        }
-        let original = spool.number(STREAM, 10).unwrap();
-        spool.sync().unwrap();
-        drop(spool);
-        let path = dir.path().join(STREAM.replace(':', "_"));
-        let mut files: Vec<_> = std::fs::read_dir(path)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "seg"))
-            .collect();
-        files.sort();
-        assert!(
-            files.len() >= 7,
-            "the fixture gives each event its own independent segment"
-        );
-        let damaged = &files[1];
-        let length = std::fs::metadata(damaged).unwrap().len();
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(damaged)
-            .unwrap()
-            .set_len(if header_cut { 8 } else { length - 1 })
-            .unwrap();
-        let (mut spool, recovery) = Spool::open(dir.path(), limits).unwrap();
-        assert_eq!(recovery.damaged, [STREAM]);
-        for complete in &files[2..] {
-            assert!(
-                complete.exists(),
-                "a later complete segment must not be deleted"
-            );
-        }
-        assert_eq!(spool.read(STREAM, 1, 10).unwrap(), original[..1]);
-        assert!(
-            spool.read(STREAM, 2, 10).is_err(),
-            "the missing sequence is explicit"
-        );
-        assert_eq!(spool.read(STREAM, 3, 10).unwrap(), original[2..]);
-        spool.append(STREAM, &plain(8)).unwrap();
-        assert_eq!(
-            spool
-                .number(STREAM, 10)
-                .unwrap()
-                .iter()
-                .map(|event| event.seq)
-                .collect::<Vec<_>>(),
-            [8]
-        );
-        spool.sync().unwrap();
-        drop(spool);
-        let mut again = open(dir.path(), limits);
-        assert_eq!(
-            again
-                .read(STREAM, 3, 10)
-                .unwrap()
-                .iter()
-                .map(|event| event.seq)
-                .collect::<Vec<_>>(),
-            [3, 4, 5, 6, 7, 8]
-        );
-        drop(again);
-        let now = tokio::time::Instant::now();
-        let (mut sender, _) =
-            StreamSender::open(dir.path(), limits, vec![Role::Environment], now).unwrap();
-        let ready = sender
-            .on_ready(
-                &std::collections::BTreeMap::from([(STREAM.to_owned(), 0)]),
-                Limits::default(),
-                now,
-            )
-            .unwrap();
-        assert!(
-            ready.is_empty(),
-            "the damage notice must not skip the complete prefix"
-        );
-        let prefix = sender.pump(Limits::default().frame_bytes(), now).unwrap();
-        assert_eq!(frame_numbers(&prefix), [1]);
-        assert!(
-            sender
-                .pump(Limits::default().frame_bytes(), now)
-                .unwrap()
-                .is_empty(),
-            "a gap waits for the peer to commit that prefix"
-        );
-        sender
-            .on_ack(
-                &Ack {
-                    stream: STREAM.into(),
-                    seq: 1,
-                },
-                now,
-            )
-            .unwrap();
-        let gap = sender.pump(Limits::default().frame_bytes(), now).unwrap();
-        assert!(
-            matches!(&gap[..],[Frame::Reset(reset)] if reset.from==3 && reset.reason==ResetReason::SpoolLost)
-        );
-        sender
-            .on_ack(
-                &Ack {
-                    stream: STREAM.into(),
-                    seq: 2,
-                },
-                now,
-            )
-            .unwrap();
-        let suffix = sender.pump(Limits::default().frame_bytes(), now).unwrap();
-        assert_eq!(frame_numbers(&suffix), [3, 4, 5, 6, 7, 8]);
-    }
-}
-
-fn frame_numbers(frames: &[Frame]) -> Vec<i64> {
-    frames
-        .iter()
-        .flat_map(|frame| match frame {
-            Frame::Ev(event) => vec![event.seq],
-            Frame::Evb(batch) => batch.events.iter().map(|event| event.seq).collect(),
-            _ => Vec::new(),
-        })
-        .collect()
 }
 
 #[test]

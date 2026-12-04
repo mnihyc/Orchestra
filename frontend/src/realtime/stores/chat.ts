@@ -498,7 +498,7 @@ function chatFeed(chatId: string): DurableFeed<ChatFeedData> {
       if (held?.chat === undefined || held.chat === null || held.loaded !== 'tail' || held.closed !== null) return null;
       return { seq: held.lastSeq, complete: true, data: { chat: held.chat, messages: [...held.messages.values()], hasOlder: held.hasOlder } };
     },
-    // A full resync reads the chat again whole; its messages stay on screen until that answer replaces them.
+    invalidated: () => chatWriter.evict(chatId),
     load: async (since, signal) => {
       const reply = await loadWithRetries(() => fetchChatSync(chatId, since, signal), signal);
       return {
@@ -518,7 +518,7 @@ function chatFeed(chatId: string): DurableFeed<ChatFeedData> {
     }),
     failed: (error) => chatWriter.failed(chatId, error),
     closed: (reason) => chatWriter.closed(chatId, reason),
-    subscribed: (frame) => { if (frame.mode !== 'reload') chatWriter.failed(chatId, null); tellVisible(chatId); },
+    subscribed: () => tellVisible(chatId),
     other: (frame) => {
       if (frame.op === 'presence') chatWriter.presence(chatId, frame.users);
       else if (frame.op === 'event' && frame.data.what === 'typing' && isUserRef(frame.data.user)) {

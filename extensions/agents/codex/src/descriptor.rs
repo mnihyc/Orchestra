@@ -7,7 +7,7 @@
 //! * the exact pinned harness **0.167.2** is supported; newer versions are **untested** and older ones unsupported;
 //! * it can run in the environment itself (`key_separated`, `together`) or with its provider, reaching the
 //!   tools of the environment through its own executor (`separated`); it needs no copy of a credential to do
-//!   so; an explicitly allowed access-token copy can also run beside its environment's tools;
+//!   so, which is why it declares neither `credential_shared` nor `handed_over`;
 //! * its memory is one store for a whole home and is always off (`memory: home`);
 //! * a session is held to the MCP servers it is given (`mcp.strict`), though a changed set reaches a session
 //!   only when it is opened again (`mcp.reload` is not claimed);
@@ -222,7 +222,6 @@ pub fn arrangements() -> Vec<ArrangementEntry> {
             tool_sets: None,
         },
         plain(ArrangementType::KeySeparated),
-        plain(ArrangementType::CredentialShared),
         plain(ArrangementType::Together),
     ]
 }
@@ -252,12 +251,8 @@ pub fn descriptor(version: &str) -> AgentDescriptor {
         native_providers: Vec::new(),
         forwarded_protocols: vec![FORWARDED_PROTOCOL.to_owned()],
         direct_protocols: Vec::new(),
-        credentials: orch_agent_contract::credentials::CredentialSupport {
-            issues:vec![orch_agent_contract::credentials::CredentialForm {form:crate::copied_token::FORM.into(),custody:orch_agent_contract::credentials::Custody::Shared,lifetime_secs:None,expires:true}],
-            accepts:vec![crate::copied_token::FORM.into()],
-        },
+        credentials: orch_agent_contract::credentials::CredentialSupport::default(),
         runtime_template: None,
-        approval_auto: None,
         approval_modes: vec![
             ApprovalMode::Ask,
             ApprovalMode::OnRequest,
@@ -272,7 +267,6 @@ pub fn descriptor(version: &str) -> AgentDescriptor {
             SandboxMode::Workspace,
             SandboxMode::Open,
         ],
-        sandbox_reason: None,
         // A side conversation's reading boundary is offered only once its conformance cases have proved it
         // on the pinned build and loaded configuration; the app server accepting a read-only selection
         // proves no boundary. Until then an aside is refused with why, never opened with writable tools.
@@ -285,7 +279,6 @@ pub fn descriptor(version: &str) -> AgentDescriptor {
         parameters: parameters::definitions(),
         text: text(),
         extensions: serde_json::from_value(serde_json::json!({
-            "x_program_work": {"origins":["https://chatgpt.com/","https://auth.openai.com/"]},
             "x_capability_program": serde_json::from_str::<orch_types::Json>(include_str!("capability-program.json")).unwrap_or(orch_types::Json::Null),
             "x_profile_parameters": crate::parameters::profile_parameters(),
             "x_turn_end_delays": {"version":1,"delays":[{
@@ -649,17 +642,9 @@ mod tests {
                 && declared.supports(ArrangementType::Together)
         );
         assert!(
-            declared.supports(ArrangementType::CredentialShared),
-            "an explicitly chosen access-token copy is available"
-        );
-        assert!(
-            !declared.supports(ArrangementType::HandedOver),
-            "an access-token copy does not move the full native sign-in"
-        );
-        assert_eq!(
-            declared.native_provider.as_ref().unwrap().arrangements,
-            [ArrangementType::Separated],
-            "new native connections keep the credential where it is by default"
+            !declared.supports(ArrangementType::CredentialShared)
+                && !declared.supports(ArrangementType::HandedOver),
+            "a harness that can be separated from its tools needs neither copy of a credential"
         );
         let first = &declared.arrangements[0];
         assert_eq!(first.executor.as_deref(), Some(EXECUTOR));

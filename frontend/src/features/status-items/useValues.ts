@@ -1,5 +1,4 @@
 /** Visible status values observe the thread and existing resource feeds; clocks never make HTTP reads. */
-import { useStopRequest } from '@/features/composer/stopState';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { parametersQuery } from '@/api/threads';
@@ -17,7 +16,6 @@ import { STATUS_ITEMS, type StatusContext, type StatusPlace } from './registry';
 
 export function useStatusValues(threadId: string, place: StatusPlace, activeLabel?: string) {
   const { t } = useTranslation(), format = useFormatContext();
-  const stopping = useStopRequest(threadId).pending;
   const thread = useThreadPart(threadId, (view) => view.thread);
   const turn = useThreadPart(threadId, runningTurn);
   const arrangement = useWorkbench((state) => state.statusItems);
@@ -44,7 +42,7 @@ export function useStatusValues(threadId: string, place: StatusPlace, activeLabe
   const host = useQuery({ ...hostQuery(hostId), enabled: hostNeeded && hostId !== '' });
   const now = useRunningClock(turn !== null && thread?.state === 'running' && selected.some((entry) => entry.id === 'speed' || entry.id === 'elapsed'));
   if (thread === null) return [];
-  const context: StatusContext = { ...format, t, now, thread, turn, outputCounts, tokenEstimate, provider: provider.data ?? supplied, environment: environment.data, sample, host: host.data, activeLabel, stopping };
+  const context: StatusContext = { ...format, t, now, thread, turn, outputCounts, tokenEstimate, provider: provider.data ?? supplied, environment: environment.data, sample, host: host.data, activeLabel };
   return selected.flatMap((entry) => {
     const definition = STATUS_ITEMS.find((item) => item.id === entry.id);
     if (!definition?.places.includes(place)) return [];

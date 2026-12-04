@@ -235,8 +235,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
       const label = state === 'missing' ? words.machines.overview.linkPending : words.machines.overview.link;
       const value = page.locator('[data-resource-facts] [data-item]').filter({ has: page.locator('dt').filter({ hasText: label }) }).locator('dd');
       const expected = state === 'missing' ? '–' : state === 'partial'
-        ? words.machines.overview.linkValue.replace('{{trip}}', words.machines.overview.linkTrip.replace('{{value}}', '16')).replace('{{up}}', '0 bit/s').replace('{{down}}', '–')
-        : words.machines.overview.linkValue.replace('{{trip}}', words.machines.overview.linkTrip.replace('{{value}}', state === 'zero' ? '0' : '200')).replace('{{up}}', state === 'zero' ? '0 bit/s' : '8 kbit/s').replace('{{down}}', state === 'zero' ? '0 bit/s' : '16 kbit/s');
+        ? words.machines.overview.linkPartial.replace('{{trip}}', words.machines.overview.linkTrip.replace('{{value}}', '16')).replace('{{up}}', '0 bit/s').replace('{{down}}', '–')
+        : words.machines.overview.linkValue.replace('{{trip}}', state === 'zero' ? '0' : '200').replace('{{up}}', state === 'zero' ? '0 bit/s' : '8 kbit/s').replace('{{down}}', state === 'zero' ? '0 bit/s' : '16 kbit/s');
       await expect(value).toContainText(expected);
       if (state === 'missing') {
         await expect(value).toHaveText('–');
@@ -420,15 +420,15 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
 
   test(`agent parameter descriptions ${locale}/${width}/${theme}`, async ({ page }, info) => {
     await scenario(); await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: theme });
-    const description = 'How much of a thread Example agent keeps, in tokens';
-    const translated = '示例智能体保留的对话长度，以词元计';
+    const description = 'How much of a conversation Example agent keeps, in tokens';
+    const translated = '示例代理保留的对话长度，以词元计';
     // Supply the report to the native producer, including joined and live resource projections.
     expect((await page.request.post(`${DOUBLE}/__double/resources/report`, { data: {
       agent: RUNS_ON.codexOnLaptop,
       descriptor: {
         harness: { name: 'Example agent', status: 'supported', version: '1.0.0' },
         parameters: [{ key: 'context', type: 'integer', title: 'Context', description, default: { from_model: 'default_context' } }],
-        text: { 'zh-CN': { 'harness.name': '示例智能体', 'parameters.context.title': '上下文', 'parameters.context.description': translated } },
+        text: { 'zh-CN': { 'harness.name': '示例代理', 'parameters.context.title': '上下文', 'parameters.context.description': translated } },
       },
     } })).ok()).toBe(true);
     await signIn(page); await language(page, locale);

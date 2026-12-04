@@ -1,14 +1,12 @@
 /** The page as its two halves stand together: the rows of a turn drawn by the conversation, and the frame round them (the dock's one status line, the moves between people's messages, the round button's count, the message on its way). */
-import { Suspense, use, useContext, useImperativeHandle, useRef, useState } from 'react';
+import { useImperativeHandle, useRef, useState } from 'react';
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as Personal from '@/api/personal';
 import type * as Live from '@/realtime/live';
 import { client } from '@/api/client';
-import * as threadsApi from '@/api/threads';
 import { captureThreadRead } from '@/api/threadRead';
-import { TimelineContextValue, type TimelineContext } from '@/features/timeline/context';
 import { useMessageNav } from '@/features/thread/messageMoves';
 import { StickyPrompt } from '@/features/thread/MessageParts';
 import { SentMessageBlock } from '@/features/thread/SentMessageBlock';
@@ -18,7 +16,7 @@ import type { Item, Turn } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { useAppearance } from '@/lib/appearance';
 import { formatSpan } from '@/lib/time';
-import { flushDeltas, threadWriter } from '@/realtime/stores/thread';
+import { threadWriter } from '@/realtime/stores/thread';
 import type { VirtualListProps } from '@/ui/VirtualList';
 import { me, userRef } from '../doubles/fixtures';
 import { ALLOW_DENY, agentMessage, approvalItem, command, harnessApproval, turn, userMessage } from '../doubles/thread-rows';
@@ -28,9 +26,7 @@ import { show, skipOverflowFallback } from './support';
 
 skipOverflowFallback();
 
-const drawn = vi.hoisted(() => ({ list: undefined as VirtualListProps | undefined, scrolled: [] as { key: string; align: string | undefined }[],
-  context: undefined as TimelineContext | undefined,
-  waiting: null as { row: string; ready: Promise<void> } | null }));
+const drawn = vi.hoisted(() => ({ list: undefined as VirtualListProps | undefined, scrolled: [] as { key: string; align: string | undefined }[] }));
 vi.mock('@/api/personal', async (original) => ({ ...await original<typeof Personal>(),
   meStateQuery: { queryKey: ['me-state'], queryFn: () => Promise.resolve({}), staleTime: Infinity },
   setMeState: () => Promise.resolve(),
@@ -38,12 +34,10 @@ vi.mock('@/api/personal', async (original) => ({ ...await original<typeof Person
 vi.mock('@/realtime/live', async (original) => ({ ...await original<typeof Live>(), useSocketStatus: () => ({ phase: 'ready' }) }));
 // Geometry belongs to the browser controls: the list draws every row, keeps what it was given for the case to call, and says which rows it was asked to go to.
 vi.mock('@/ui/VirtualList', () => ({ VirtualList: (props: VirtualListProps) => {
-  drawn.context = useContext(TimelineContextValue);
   drawn.list = props;
   const keys = Array.from({ length: props.count }, (_, index) => props.keyOf(index));
   useImperativeHandle(props.ref, () => ({ scrollToEnd: () => undefined, isAtEnd: () => true, element: () => null,
     scrollToKey: (key: string, align?: string) => { drawn.scrolled.push({ key, align }); return keys.includes(key); } }));
-  if (drawn.waiting !== null && keys.includes(drawn.waiting.row)) use(drawn.waiting.ready);
   return <ol aria-label={props.label}>{keys.map((key, index) => <li key={key}>{props.render(index)}</li>)}</ol>;
 } }));
 
@@ -79,88 +73,6 @@ function Page() {
   </>;
 }
 
-it('keeps row measurements and reading controls when the surrounding page redraws', async () => {
-  hold([userMessage('same', 'Still here', { author: ADA })], []);
-  const page = show(<Page />);
-  expect(await screen.findByText('Still here')).toBeVisible();
-  const list = drawn.list, context = drawn.context;
-  expect(list).toBeDefined();
-  page.rerender(<Page />);
-  expect(drawn.list?.keyOf).toBe(list?.keyOf);
-  expect(drawn.list?.estimate).toBe(list?.estimate);
-  expect(drawn.list?.render).toBe(list?.render);
-  expect(drawn.context).toBe(context);
-});
-
-it('shows Stop and keeps the conversation readable while a newly arriving row is still rendering', async () => {
-  hold([userMessage('earlier', 'Earlier message', { author: ADA })], []);
-  show(<Suspense fallback={<p>Waiting for the row</p>}><Timeline threadId={THREAD} item={null} empty={null} />
-    <StatusLine threadId={THREAD} withStop /></Suspense>);
-  expect(await screen.findByText('Earlier message')).toBeVisible();
-  let release!: () => void;
-  const ready = new Promise<void>((resolve) => { release = resolve; });
-  const stop = vi.spyOn(threadsApi, 'interruptTurn').mockResolvedValue({ state: 'stopping', requested_at: at(1) });
-  drawn.waiting = { row: 'new-answer', ready };
-  try {
-    act(() => threadWriter.apply(THREAD, {
-      thread: { ...source.thread, seq: 100, state: 'running', display: executionDisplay('running'), current_turn_id: 'new-turn' },
-      turns: [turn('new-turn', { ordinal: 2, state: 'running', inputId: 'next' })],
-      items: [{ ...agentMessage('new-answer', 'Here is the answer.', { turn: 'new-turn', status: 'in_progress' }),
-        thread_id: THREAD, seq_created: 100, seq_updated: 100 }],
-    }));
-    const control = screen.getByRole('button', { name: i18n.t('composer.stop') });
-    expect(control).toBeEnabled();
-    expect(screen.getByText('Earlier message')).toBeVisible();
-    expect(screen.queryByText('Waiting for the row')).not.toBeInTheDocument();
-    await userEvent.click(control);
-    expect(stop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ threadId: THREAD }), 'new-turn');
-  } finally {
-    stop.mockRestore();
-    drawn.waiting = null;
-    await act(async () => { release(); await ready; });
-  }
-  expect(await screen.findByText('Here is the answer.')).toBeVisible();
-});
-
-it('moves the earlier reply into work at the first word, then updates the growing answer without rebuilding its list', async () => {
-  hold([
-    agentMessage('earlier', 'One moment', { turn: 'run', phase: 'commentary', status: 'in_progress' }),
-    agentMessage('growing', '', { turn: 'run', phase: 'commentary', status: 'in_progress' }),
-  ], [turn('run', { ordinal: 1, state: 'running', inputId: 'input', startedAt: at(0) })], 'running');
-  show(<Timeline threadId={THREAD} item={null} empty={null} />);
-  const keys = () => Array.from({ length: drawn.list?.count ?? 0 }, (_, index) => drawn.list?.keyOf(index));
-  expect(keys()).toContain('earlier');
-  const append = (offset: number, data: string) => act(() => {
-    threadWriter.delta(THREAD, { item_id: 'growing', field: 'text', offset, len: data.length, data }, captureThreadRead(THREAD));
-    flushDeltas();
-  });
-  append(0, ' ');
-  expect(keys()).toContain('earlier');
-  append(1, 'Here');
-  expect(keys()).toContain('work:earlier');
-  await screen.findByText('Here');
-  const list = drawn.list;
-  append(5, ' is the answer');
-  expect(await screen.findByText('Here is the answer')).toBeVisible();
-  expect(drawn.list === list).toBe(true);
-});
-
-it('shows completed commentary again when a late piece makes the final answer different', () => {
-  hold([
-    agentMessage('commentary', 'Reported', { turn: 'done', phase: 'commentary', status: 'completed' }),
-    agentMessage('final', 'Reported', { turn: 'done', phase: 'final', status: 'completed' }),
-  ], [turn('done', { ordinal: 1, state: 'completed', inputId: 'input', startedAt: at(0), completedAt: at(1) })]);
-  show(<Timeline threadId={THREAD} item={null} empty={null} />);
-  const keys = () => Array.from({ length: drawn.list?.count ?? 0 }, (_, index) => drawn.list?.keyOf(index));
-  expect(keys()).not.toContain('work:commentary');
-  act(() => {
-    threadWriter.delta(THREAD, { item_id: 'final', field: 'text', offset: 8, len: 1, data: '.' }, captureThreadRead(THREAD));
-    flushDeltas();
-  });
-  expect(keys()).toContain('work:commentary');
-  expect(screen.getByText('Reported.')).toBeVisible();
-});
-
 it('draws the status line once, in the dock, with the turn’s one clock, and the work line of the running turn carries none', async () => {
   vi.useFakeTimers(); vi.setSystemTime(START + 75_000);
   hold([userMessage('ask', 'Run the checks', { turn: 'run', author: ADA }), command('c1', { turn: 'run', command: 'make', exit: 0 }),
@@ -173,7 +85,7 @@ it('draws the status line once, in the dock, with the turn’s one clock, and th
   expect(view.container.querySelectorAll('[data-status-item="elapsed"]')).toHaveLength(1);
   expect(view.container.querySelector('[data-dock] [data-status-item="elapsed"]')).toHaveTextContent(clock);
   const line = view.container.querySelector('[data-conversation] [data-fold="run"]');
-  expect(line).toHaveTextContent(i18n.t('timeline.group.steps'));
+  expect(line).toHaveTextContent(i18n.t('timeline.group.working'));
   expect(line).not.toHaveTextContent(clock);
 });
 
@@ -235,10 +147,7 @@ it('counts the rows as they are drawn for the round button: a group of work is o
   const follows: FollowState[] = [];
   show(<Timeline threadId={THREAD} item={null} empty={null} onFollow={(state) => follows.push(state)} />);
   await screen.findByText('Hi.');
-  // The resting tail mounts one adjacent row. Reading earlier turns restores the list's scroll buffer.
-  expect(drawn.list?.overscan).toBe(1);
   act(() => drawn.list?.onAtEnd?.(false));
-  expect(drawn.list?.overscan).toBeUndefined();
   expect(follows.at(-1)).toMatchObject({ atEnd: false, away: 0 });
   const later = (items: Item[], seq: number) => items.map((item, index) => ({ ...item, thread_id: THREAD, seq_created: seq + index, seq_updated: seq + index }));
   const second = turn('t2', { ordinal: 2, state: 'running', inputId: 'second-input', startedAt: at(10) });

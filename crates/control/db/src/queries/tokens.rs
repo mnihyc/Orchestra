@@ -21,7 +21,7 @@ pub async fn lock_session_state(
 ) -> Result<Option<(bool, DateTime<Utc>)>, DbError> {
     Ok(sqlx::query_as(
         "SELECT as_admin, expires_at FROM sessions WHERE id=$1 AND user_id=$2
-         AND revoked_at IS NULL FOR KEY SHARE",
+         AND revoked_at IS NULL FOR SHARE",
     )
     .bind(session)
     .bind(user)

@@ -15,7 +15,7 @@ import { type ContentMatches, type Door, searchContent, searchNames, workspaceKe
 import { useDebounced } from '@/lib/debounce';
 import { cx } from '@/ui/cx';
 import { EmptyState } from '@/ui/EmptyState';
-import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
+import { ErrorState } from '@/ui/ErrorState';
 import { IconButton } from '@/ui/IconButton';
 import { Input } from '@/ui/Input';
 import { Button } from '@/ui/Button';
@@ -159,14 +159,8 @@ export function SearchResults({ door, state, directory, onOpenPath, onOpenFolder
     return [...groups];
   }, [content.data]);
 
-  const retainedFailure = query.data !== undefined && query.isFetchNextPageError
-    && !(query.error instanceof ApiError && (query.error.status === 403 || query.error.status === 404));
-  const restart = query.error instanceof ApiError && query.error.is('conflict.stale_revision');
-  const continuation = retainedFailure ? <ErrorAlert error={query.error} action={<Button size="sm" variant="ghost" pending={query.isFetching}
-    onClick={() => { if (restart) void query.refetch(); else void query.fetchNextPage(); }}>{t(restart ? 'files.search.restart' : 'files.search.retry')}</Button>} /> : null;
-
   if (!ready) return <EmptyState compact className="flex-1" icon={<Search aria-hidden />} title={t('files.search.tooShort', { count: SEARCH_LEAST_CHARS })} />;
-  if (query.error !== null && !retainedFailure) {
+  if (query.error !== null) {
     if (query.error instanceof ApiError && query.error.is('source.offline')) {
       return <EmptyState compact className="flex-1" icon={<Search aria-hidden />} title={t('files.search.offline')} />;
     }
@@ -198,7 +192,7 @@ export function SearchResults({ door, state, directory, onOpenPath, onOpenFolder
           </li>
         ))}
       </ul>
-      {continuation ?? (names.hasNextPage && <Button size="sm" variant="ghost" pending={names.isFetchingNextPage} onClick={() => void names.fetchNextPage()}>{t('files.search.more')}</Button>)}
+      {names.hasNextPage && <Button size="sm" variant="ghost" pending={names.isFetchingNextPage} onClick={() => void names.fetchNextPage()}>{t('files.search.more')}</Button>}
       </div>
     );
   }
@@ -240,7 +234,7 @@ export function SearchResults({ door, state, directory, onOpenPath, onOpenFolder
           </li>
         ))}
       </ul>
-      {continuation ?? (content.hasNextPage && <Button size="sm" variant="ghost" pending={content.isFetchingNextPage} onClick={() => void content.fetchNextPage()}>{t('files.search.more')}</Button>)}
+      {content.hasNextPage && <Button size="sm" variant="ghost" pending={content.isFetchingNextPage} onClick={() => void content.fetchNextPage()}>{t('files.search.more')}</Button>}
     </div>
   );
 }

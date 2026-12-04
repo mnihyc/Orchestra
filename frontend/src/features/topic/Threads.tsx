@@ -1,23 +1,13 @@
 /** Live topic threads, searched by name in one measured table.
  *
  * Every thread of the topic, archived ones included, as a table: its state, when something last
- * happened in it and how many approvals wait. Native pages select names and the live tree overlays facts; the provider,
+ * happened in it and how many approvals wait. The threads come from the topic's live tree; the provider,
  * the model, the effort and the environment of each belong to the thread and show with the thread
- * screen. Starting a thread opens the dialog of the thread part, which makes one from the defaults of the topic. On the
- * Threads tab rows are picked (a box, Shift for a range, Ctrl or ⌘ to add one) to delete them together.
+ * screen. Starting a thread opens the dialog of the thread part, which makes one from the defaults of the topic.
  */
 import { useListChoice } from '@/lib/listState';
-import { MessageSquarePlus, MessagesSquare, Trash2 } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { useInfiniteQuery } from '@tanstack/react-query';
-import { useStore } from 'zustand';
-import { client } from '@/api/client';
-import { everythingQuery } from '@/api/everything';
-import { useDebounced } from '@/lib/debounce';
-import { Pagination } from '@/ui/Pagination';
-import { participates } from '@/features/access/participation';
-import { useListingRetired } from '@/features/navigation/useRecentUpdates';
-import { useViewShown } from '@/features/workbench/viewOpening';
+import { MessageSquarePlus, MessagesSquare } from 'lucide-react';
+import { type ReactNode, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useSearchText } from '@/features/resources/ResourceList';
@@ -26,11 +16,12 @@ import { Input } from '@/ui/Input';
 import { ErrorAlert } from '@/ui/ErrorState';
 import { StateLine } from '@/ui/StateLine';
 import { openNodeDialog } from '@/features/navigation/NodeDialogs';
+import { participates } from '@/features/access/participation';
 import { ParticipationFilter } from '@/features/access/ParticipationFilter';
 import { FilterBar } from '@/ui/FilterBar';
 import { AsAdminMark, adminAccessOf } from '@/ui/AsAdminMark';
 import { PlaceLink, type PlaceRef } from '@/features/navigation/places';
-import type { TreeNode, TreeThread, AdminAccess } from '@/generated/api-types';
+import type { TreeNode } from '@/generated/api-types';
 import { denial } from '@/lib/permissions';
 import { useOrgTree } from '@/realtime/stores/tree';
 import { Badge } from '@/ui/Badge';
@@ -41,8 +32,6 @@ import { RelativeTime } from '@/ui/RelativeTime';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { ThreadStateChip } from '@/ui/ThreadState';
 import { type Column, Table } from '@/ui/Table';
-import { AllBox, type PickingClick, RowBox, SelectedBar, useRowSelection } from '@/ui/RowSelection';
-import { usePlaceTrash } from '@/features/trash/usePlaceTrash';
 
 /** The threads directly in a topic, in the order they were made, from the rows of its tree. */
 export function threadsOfTopic(rows: ReadonlyMap<string, TreeNode>, topicId: string): TreeNode[] {
@@ -76,72 +65,41 @@ export function TopicThreads(props: TopicThreadsProps) {
   const { t } = useTranslation();
   const [participating, setParticipating] = useListChoice('threads', 'participating', false);
   const [text, setText] = useSearchText(props.q ?? '', (query) => props.onQuery?.(query));
-  const controls = <FilterBar search={<Input type="search" hideLabel label={t('places.topic.findThreads')} placeholder={t('ui.collection.search')} value={text} onChange={(event) => setText(event.target.value)} autoComplete="off" />}
+  const controls = <FilterBar search={<Input type="search" hideLabel label={t('places.topic.findThreads')} placeholder={t('ui.combobox.search')} value={text} onChange={(event) => setText(event.target.value)} autoComplete="off" />}
     participation={<ParticipationFilter checked={participating} onCheckedChange={setParticipating} />}
     action={props.creation === false ? undefined : <NewThreadButton topic={props.topic} allowed={props.allowed} owner={props.owner} />} />;
   const rows = <TopicThreadRows {...props} text={text} participating={participating} compact={props.frame !== undefined} />;
   return props.frame === undefined ? <div className="flex flex-col gap-3">{controls}{rows}</div> : props.frame(controls, rows);
 }
 
-interface TopicRow {
-  id: string; kind: 'thread'; name: string; archived: boolean;
-  thread: Partial<Pick<TreeThread, 'display' | 'attention' | 'pending_approvals' | 'last_activity_at'>>;
-  admin_access: AdminAccess | null | undefined;
-}
-
 function TopicThreadRows({ orgId, topicId, participating, text, compact }: TopicThreadsProps & { participating: boolean; text: string; compact: boolean }) {
   const { t } = useTranslation();
-  const tree = useOrgTree(orgId), shown = useViewShown();
-  const reader = useStore(client.session, (state) => String(state.userId) + ':' + String(state.readerVersion));
-  const match = useDebounced(text.trim());
-  const options = everythingQuery(reader, topicId, { scope: 'mine', kinds: ['thread'], q: match,
-    owner: null, createdFrom: '', createdTo: '', sort: 'created', direction: 'asc', showArchived: true, participating });
-  const list = useInfiniteQuery({ ...options, enabled: shown });
-  const retired = useListingRetired(options.queryKey, list.error);
-  const membership = useMemo(() => JSON.stringify(threadsOfTopic(tree.nodes, topicId).map((row) => [row.id, row.name, row.archived, participates(row)])), [tree.nodes, topicId]);
-  const scope = reader + ':' + topicId;
-  const previous = useRef({ scope, membership });
-  const refresh = list.refetch;
-  useEffect(() => {
-    if (!shown) return;
-    const before = previous.current; previous.current = { scope, membership };
-    if (before.scope === scope && before.membership !== membership) void refresh();
-  }, [shown, scope, membership, refresh]);
-  const threads = useMemo<TopicRow[]>(() => {
-    if (retired) return [];
-    const seen = new Set<string>();
-    return (list.data?.pages.flatMap((page) => page.items) ?? []).flatMap((row): TopicRow[] => {
-      if (row.kind !== 'thread' || row.my_access === 'path_only' || row.name === null || seen.has(row.id)) return [];
-      seen.add(row.id);
-      const live = tree.nodes.get(row.id);
-      if (live?.deleted === true) return [];
-      return [{ id: row.id, kind: 'thread', name: live?.name ?? row.name, archived: live?.archived ?? false,
-        thread: live?.thread ?? { ...(row.thread_display === undefined || row.thread_display === null ? {} : { display: row.thread_display }), last_activity_at: row.last_activity },
-        admin_access: row.admin_access }];
+  const tree = useOrgTree(orgId);
+  const tokens = text.trim().normalize('NFKC').toLocaleLowerCase().split(/\s+/u).filter(Boolean);
+  const match = tokens.join(' ');
+  const threads = useMemo(() => {
+    const words = match.split(' ').filter(Boolean);
+    return threadsOfTopic(tree.nodes, topicId).filter((thread) => {
+      const name = thread.name.normalize('NFKC').toLocaleLowerCase();
+      return (!participating || participates(thread)) && words.every((word) => name.includes(word));
     });
-  }, [list.data, tree.nodes, retired]);
-  const error = list.error ?? tree.error;
-  const selection = useRowSelection(compact ? [] : threads, (thread) => thread.id);
-  const trash = usePlaceTrash();
-  const [trashing, setTrashing] = useState(false);
-  const trashSelected = async () => {
-    setTrashing(true);
-    try {
-      const result = await trash(selection.selected.map((thread) => ({ id: thread.id, kind: 'thread' as const, name: thread.name, parentId: topicId, archived: thread.archived, status: null, folder: false })));
-      if (result.done.length > 0) selection.clear();
-    } finally { setTrashing(false); }
-  };
-  if (list.isPending) return <SkeletonRows read={list} rows={3} />;
+  }, [tree.nodes, topicId, participating, match]);
+
+  if (!tree.loaded && tree.error === null) return <SkeletonRows read={tree} rows={3} />;
   if (threads.length === 0) {
-    if (error !== null) return <ErrorAlert error={error} />;
+    if (tree.error !== null) return <ErrorAlert error={tree.error} />;
     if (match !== '') return <StateLine compact title={t('places.topic.noMatchingThreads')} />;
     if (compact) return <StateLine compact title={t('places.topic.noThreads')} />;
-    return <EmptyState icon={<MessagesSquare aria-hidden />} title={t('places.topic.noThreads')} description={t('places.topic.noThreadsAbout')} />;
+    return (
+      <EmptyState
+        icon={<MessagesSquare aria-hidden />}
+        title={t('places.topic.noThreads')}
+        description={t('places.topic.noThreadsAbout')}
+      />
+    );
   }
 
-  const columns: Column<TopicRow>[] = [
-    ...(compact ? [] : [{ id: 'select', grow: false, className: 'w-px', header: <AllBox checked={selection.all} onChange={selection.toggleAll} />,
-      cell: (thread: TopicRow) => <RowBox name={thread.name} checked={selection.isTicked(thread)} onChange={(on, range) => selection.toggle(thread, on, range)} /> }]),
+  const columns: Column<TreeNode>[] = [
     {
       id: 'name',
       header: t('places.topics.name'),
@@ -153,21 +111,21 @@ function TopicThreadRows({ orgId, topicId, participating, text, compact }: Topic
           <div className="flex min-w-0 flex-col gap-1">
             <span className="flex min-w-0 items-center gap-2"><PlaceLink place={thread} className="truncate font-medium text-text hover:underline">
               {thread.name}
-            </PlaceLink>{withoutApprovals && (thread.thread.pending_approvals ?? 0) > 0 && <Badge tone="warning" count={thread.thread.pending_approvals ?? 0} label={t('navigation.approvalsWaiting', { count: thread.thread.pending_approvals ?? 0 })} />}<AsAdminMark of={adminAccessOf(thread)?.place} responsive /></span>
-            {withoutState && <span className="flex flex-wrap items-center gap-2"><ThreadStateChip display={thread.thread.display} /><WorkChips attention={attentionOf(thread.thread)} compact context="card" /></span>}
-            {withoutActivity && thread.thread.last_activity_at !== null && thread.thread.last_activity_at !== undefined && <span className="text-sm text-text-muted">{t('places.cards.active')} <RelativeTime at={thread.thread.last_activity_at} /></span>}
+            </PlaceLink>{withoutApprovals && (thread.thread?.pending_approvals ?? 0) > 0 && <Badge tone="warning" count={thread.thread?.pending_approvals ?? 0} label={t('navigation.approvalsWaiting', { count: thread.thread?.pending_approvals ?? 0 })} />}<AsAdminMark of={adminAccessOf(thread)?.place} responsive /></span>
+            {withoutState && <span className="flex flex-wrap items-center gap-2"><ThreadStateChip display={thread.thread?.display} /><WorkChips attention={attentionOf(thread.thread)} compact context="card" /></span>}
+            {withoutActivity && thread.thread?.last_activity_at !== null && thread.thread?.last_activity_at !== undefined && <span className="text-sm text-text-muted">{t('places.cards.active')} <RelativeTime at={thread.thread.last_activity_at} /></span>}
           </div>
         );
       },
     },
-    { id: 'state', header: t('places.topic.state'), from: 'sm', cell: (thread) => <span className="flex flex-wrap items-center gap-2"><ThreadStateChip display={thread.thread.display} /><WorkChips attention={attentionOf(thread.thread)} compact context="card" /></span> },
+    { id: 'state', header: t('places.topic.state'), from: 'sm', cell: (thread) => <span className="flex flex-wrap items-center gap-2"><ThreadStateChip display={thread.thread?.display} /><WorkChips attention={attentionOf(thread.thread)} compact context="card" /></span> },
     {
       id: 'approvals',
       header: t('places.topic.approvals'),
       from: 'md',
       cell: (thread) =>
-        (thread.thread.pending_approvals ?? 0) > 0 ? (
-          <Badge tone="warning" count={thread.thread.pending_approvals ?? 0} label={t('navigation.approvalsWaiting', { count: thread.thread.pending_approvals ?? 0 })} />
+        (thread.thread?.pending_approvals ?? 0) > 0 ? (
+          <Badge tone="warning" count={thread.thread?.pending_approvals ?? 0} label={t('navigation.approvalsWaiting', { count: thread.thread?.pending_approvals ?? 0 })} />
         ) : null,
     },
     {
@@ -175,19 +133,14 @@ function TopicThreadRows({ orgId, topicId, participating, text, compact }: Topic
       header: t('places.topics.activity'),
       from: 'sm',
       className: 'whitespace-nowrap text-text-muted',
-      cell: (thread) => (thread.thread.last_activity_at === null || thread.thread.last_activity_at === undefined ? null : <RelativeTime at={thread.thread.last_activity_at} />),
+      cell: (thread) => (thread.thread?.last_activity_at === null || thread.thread?.last_activity_at === undefined ? null : <RelativeTime at={thread.thread.last_activity_at} />),
     },
   ];
 
   return (
     <div className="flex flex-col gap-3">
-      {error !== null && <ErrorAlert error={error} />}
-      {selection.selected.length > 0 && <SelectedBar count={selection.selected.length} busy={trashing} onClear={selection.clear}>
-        <Button size="sm" variant="danger-ghost" icon={<Trash2 aria-hidden />} pending={trashing} onClick={() => void trashSelected()}>{t('trash.delete')}</Button>
-      </SelectedBar>}
-      <Table key={`${participating}:${match}`} virtual boundedIdentity label={t('places.topic.threads')} columns={columns} rows={threads} rowKey={(thread) => thread.id} rowClassName={(thread) => (thread.archived || error !== null ? 'opacity-60' : undefined)}
-        {...(compact ? {} : { onRowClick: (thread: TopicRow, event: PickingClick) => { selection.click(thread, event); } })} />
-      <Pagination hasMore={list.hasNextPage} loading={list.isFetchingNextPage} error={list.isFetchNextPageError ? list.error : undefined} onMore={() => void list.fetchNextPage()} />
+      {tree.error !== null && <ErrorAlert error={tree.error} />}
+      <Table key={`${participating}:${match}`} virtual boundedIdentity label={t('places.topic.threads')} columns={columns} rows={threads} rowKey={(thread) => thread.id} rowClassName={(thread) => (thread.archived || tree.error !== null ? 'opacity-60' : undefined)} />
     </div>
   );
 }

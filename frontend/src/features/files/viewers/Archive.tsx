@@ -9,14 +9,13 @@ import { ChevronRight, File as FileIcon, Folder, Link2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { ApiError } from '@/api/client';
 import { archivePage, readArchiveEntry, workspaceKeys } from '@/api/workspace';
 import type { ArchiveEntry, ArchiveListing } from '@/generated/api-types';
 import { useFormatContext } from '@/lib/appearance';
 import { formatBytes } from '@/lib/format';
 import { cx } from '@/ui/cx';
 import { CodeView } from '@/ui/CodeView';
-import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
+import { ErrorState } from '@/ui/ErrorState';
 import { InlineAlert } from '@/ui/InlineAlert';
 import { Input } from '@/ui/Input';
 import { Button } from '@/ui/Button';
@@ -62,10 +61,7 @@ function Listing({ shared, inside, depth }: { shared: Shared; inside: string; de
   const onInfo = shared.info;
   useEffect(() => { if (depth === 0 && first !== undefined) onInfo(first); }, [depth, first, onInfo]);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const retainedFailure = listing.data !== undefined && listing.isFetchNextPageError
-    && !(listing.error instanceof ApiError && (listing.error.status === 403 || listing.error.status === 404));
-  const restart = listing.error instanceof ApiError && listing.error.is('conflict.stale_revision');
-  if (listing.error !== null && !retainedFailure) return <ErrorState compact error={listing.error} onRetry={() => void listing.refetch()} />;
+  if (listing.error !== null) return <ErrorState compact error={listing.error} onRetry={() => void listing.refetch()} />;
   if (listing.data === undefined) return <SkeletonRows read={listing} rows={3} />;
   const rows = [...new Map(listing.data.pages.flatMap((page) => page.entries.map((entry) => [entry.path, entry] as const))).values()]
     .sort((one, other) => Number(one.kind !== 'dir') - Number(other.kind !== 'dir') || one.path.localeCompare(other.path, locale));
@@ -102,9 +98,7 @@ function Listing({ shared, inside, depth }: { shared: Shared; inside: string; de
         );
       })}
     </ul>
-    {retainedFailure ? <ErrorAlert error={listing.error} action={<Button size="sm" variant="ghost" pending={listing.isFetching}
-      onClick={() => { if (restart) void listing.refetch(); else void listing.fetchNextPage(); }}>{t(restart ? 'files.archive.restart' : 'files.archive.retry')}</Button>} />
-      : listing.hasNextPage && <Button size="sm" variant="ghost" pending={listing.isFetchingNextPage} onClick={() => void listing.fetchNextPage()}>{t('files.archive.more')}</Button>}
+    {listing.hasNextPage && <Button size="sm" variant="ghost" pending={listing.isFetchingNextPage} onClick={() => void listing.fetchNextPage()}>{t('files.archive.more')}</Button>}
     </div>
   );
 }

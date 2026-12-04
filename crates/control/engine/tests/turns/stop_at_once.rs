@@ -18,7 +18,7 @@ async fn hold_row(world: &World, thread: orch_types::Id) -> orch_db::Tx {
 async fn open_stops(world: &World, thread: orch_types::Id) -> i64 {
     world
         .count(
-            "SELECT count(*) FROM thread_stops WHERE thread_id = $1 AND applied_at IS NULL",
+            "SELECT count(*) FROM thread_stops WHERE thread_id = $1",
             thread,
         )
         .await
@@ -57,10 +57,9 @@ async fn a_stop_is_answered_while_another_change_holds_the_threads_row_and_is_ca
         world.commands.issued_of("turn.interrupt") == 1
     })
     .await;
-    eventually(
-        "the Stop application commits while acceptance remains",
-        || async { open_stops(&world, thread).await == 0 },
-    )
+    eventually("the Stop is carried out and forgotten", || async {
+        open_stops(&world, thread).await == 0
+    })
     .await;
     let marked: Option<chrono::DateTime<chrono::Utc>> = world
         .scalar(
@@ -376,15 +375,6 @@ async fn a_stopped_thread_leaves_the_shared_process_start_and_its_next_turn_can_
         .await
         .unwrap();
     world.wait_turn(old, "interrupted").await;
-    // The stopped input waits for a person; resuming it makes the next turn.
-    let queue = world.sync(thread).await.thread.queue;
-    assert!(queue.held);
-    assert_eq!(queue.held_inputs, 1);
-    world
-        .engine()
-        .resume_queue(&caller, thread, queue.revision)
-        .await
-        .unwrap();
     tokio::time::timeout(ANSWERED_WITHIN, eventually("the new turn reaches its own harness wait", || async {
         sqlx::query_scalar::<_, bool>("SELECT current_turn_id IS DISTINCT FROM $2 AND current_turn_id IS NOT NULL AND starting_step='harness' FROM threads WHERE node_id=$1")
             .bind(thread).bind(old).fetch_one(world.pool.pool()).await.unwrap()
@@ -402,13 +392,13 @@ async fn a_stopped_thread_leaves_the_shared_process_start_and_its_next_turn_can_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_stopped_session_open_is_cancelled_and_the_input_opens_it_again_only_on_resume() {
+async fn a_stopped_session_open_is_cancelled_before_the_next_opening_takes_its_place() {
     use orch_engine::commands::Outcome;
     let world = World::new().await;
     let thread = world.thread("Stop an actual session opening").await;
     let caller = Caller::session(world.ada);
     world.machine.handler.hold(CommandKind::SessionOpen);
-    let sent = world
+    world
         .engine()
         .submit_input(&caller, thread, queued("Continue after the opening stops"))
         .await
@@ -447,21 +437,6 @@ async fn a_stopped_session_open_is_cancelled_and_the_input_opens_it_again_only_o
     )
     .await
     .expect("Stop cancels the actual ordinal-derived opening, not another attempt");
-    // Nothing opens the session again behind the Stop's back: the input waits for a person.
-    meanwhile(Duration::from_millis(300)).await;
-    assert_eq!(world.began(CommandKind::SessionOpen), 1);
-    let sync = world.sync(thread).await;
-    assert!(sync.thread.queue.held);
-    assert!(
-        sync.inputs.iter().any(|row| row.id == sent.input.id
-            && row.state == InputState::Pending
-            && row.queue_held)
-    );
-    world
-        .engine()
-        .resume_queue(&caller, thread, sync.thread.queue.revision)
-        .await
-        .unwrap();
     tokio::time::timeout(
         ANSWERED_WITHIN,
         world.wait_began(CommandKind::SessionOpen, 2),
@@ -471,10 +446,6 @@ async fn a_stopped_session_open_is_cancelled_and_the_input_opens_it_again_only_o
     world.machine.handler.release();
     let next = world.turn_start(thread, 0).await;
     assert_ne!(next.turn_id, old);
-    let input: orch_types::Id = world
-        .scalar("SELECT input_id FROM turns WHERE id=$1", next.turn_id)
-        .await;
-    assert_eq!(input, sent.input.id, "Resume starts the same input");
 }
 
 async fn stop_before_native_start(ended: bool) {
@@ -545,186 +516,4 @@ async fn a_stop_is_sent_again_when_the_program_begins_after_answering_its_early_
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_late_native_start_cannot_reuse_an_already_answered_stop_command() {
     stop_before_native_start(true).await;
-}
-
-/// The isolated test database uses one advisory gate to park a receipt writer, never a timer.
-async fn stop_write_gate(world: &World, at_admission: bool) -> orch_db::Tx {
-    sqlx::raw_sql("CREATE FUNCTION pause_stop_writer() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(81723,1); IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF; END; $$;")
-        .execute(world.pool.pool()).await.unwrap();
-    let trigger = if at_admission {
-        "CREATE TRIGGER pause_stop_writer BEFORE INSERT ON thread_stops FOR EACH ROW EXECUTE FUNCTION pause_stop_writer()"
-    } else {
-        "CREATE TRIGGER pause_stop_writer AFTER UPDATE OR DELETE ON thread_stops FOR EACH ROW EXECUTE FUNCTION pause_stop_writer()"
-    };
-    sqlx::query(trigger)
-        .execute(world.pool.pool())
-        .await
-        .unwrap();
-    let mut gate = world.pool.begin().await.unwrap();
-    sqlx::query("SELECT pg_advisory_xact_lock(81723,1)")
-        .execute(&mut *gate)
-        .await
-        .unwrap();
-    gate
-}
-
-async fn wait_stop_writer(world: &World, pid: i32) {
-    eventually("the exact receipt writer reached its database gate", || async {
-        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE pid=$1 AND locktype='advisory' AND NOT granted)")
-            .bind(pid).fetch_one(world.pool.pool()).await.unwrap()
-    }).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_preparation_stop_follows_its_input_when_the_native_turn_begins_before_receipt_admission()
-{
-    let world = World::tuned(|config| config.interrupt_force = Duration::from_secs(30)).await;
-    let thread = world
-        .thread("Stop the preparation that became a turn")
-        .await;
-    world.machine.handler.hold(CommandKind::FsRecord);
-    let sent = world
-        .engine()
-        .submit_input(
-            &Caller::session(world.ada),
-            thread,
-            queued("Original preparation"),
-        )
-        .await
-        .unwrap();
-    world.wait_began(CommandKind::FsRecord, 1).await;
-    assert_eq!(
-        world
-            .count("SELECT count(*) FROM turns WHERE thread_id=$1", thread)
-            .await,
-        0
-    );
-    let gate = stop_write_gate(&world, true).await;
-    let mut tx = world.pool.begin().await.unwrap();
-    let pid = sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid()")
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
-    let principal = orch_authz::Principal::load(
-        &mut tx,
-        Caller::session(world.ada),
-        orch_types::Time::new(world.clock.now()),
-    )
-    .await
-    .unwrap();
-    let engine = world.engine();
-    let stopping =
-        tokio::spawn(async move { engine.stop_guarded(tx, principal, thread, None).await });
-    wait_stop_writer(&world, pid).await;
-    world.machine.handler.release();
-    let started = world.turn_start(thread, 0).await;
-    world.say(thread, common::turn_began(started.turn_id)).await;
-    world.wait_turn(started.turn_id, "running").await;
-    gate.commit().await.unwrap();
-    tokio::time::timeout(ANSWERED_WITHIN, stopping)
-        .await
-        .expect("the prepared Stop is answered")
-        .unwrap()
-        .unwrap();
-    tokio::time::timeout(
-        ANSWERED_WITHIN,
-        world.wait_ran(CommandKind::TurnInterrupt, 1),
-    )
-    .await
-    .expect("the same preparation is stopped even after its native running report");
-    let sync = world.sync(thread).await;
-    assert!(sync.thread.queue.held);
-    assert!(sync.turns.iter().any(|turn| turn.id == started.turn_id
-        && turn.input_id == sent.input.id
-        && turn.interrupted_by.is_some()));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn another_persons_stop_is_answered_while_a_send_is_still_committing_the_first_stop() {
-    let world = World::tuned(|config| config.interrupt_force = Duration::from_secs(30)).await;
-    let thread = world
-        .thread("Two accepted Stops with a parked consumer")
-        .await;
-    let bob = world.person("bob").await;
-    world.give(bob, "interactor").await;
-    let (start, _) = world.running_turn(thread, "Begin").await;
-    let mut consumer = hold_row(&world, thread).await;
-    let pid = sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid()")
-        .fetch_one(&mut *consumer)
-        .await
-        .unwrap();
-    let principal = orch_authz::Principal::load(
-        &mut consumer,
-        Caller::session(world.ada),
-        orch_types::Time::new(world.clock.now()),
-    )
-    .await
-    .unwrap();
-    let first = world
-        .engine()
-        .stop_thread(&Caller::session(world.ada), thread, Some(start.turn_id))
-        .await
-        .unwrap();
-    assert!(!first.applied);
-    let gate = stop_write_gate(&world, false).await;
-    let engine = world.engine();
-    let sending = tokio::spawn(async move {
-        engine
-            .submit_input_guarded(consumer, principal, thread, queued("After the first Stop"))
-            .await
-    });
-    wait_stop_writer(&world, pid).await;
-    let second = tokio::time::timeout(
-        ANSWERED_WITHIN,
-        world
-            .engine()
-            .stop_thread(&Caller::session(bob), thread, Some(start.turn_id)),
-    )
-    .await
-    .expect("a second Stop does not wait for the consumer's receipt write")
-    .unwrap();
-    assert!(!second.applied);
-    assert!(second.turn.unwrap().interrupted_by.is_some());
-    gate.commit().await.unwrap();
-    let sent = sending.await.unwrap().unwrap();
-    assert!(sent.input.queue_held);
-    tokio::time::timeout(
-        ANSWERED_WITHIN,
-        world.wait_ran(CommandKind::TurnInterrupt, 1),
-    )
-    .await
-    .unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_explicit_stop_applies_its_hold_when_background_reconciliation_is_paused() {
-    let world = World::new().await;
-    let thread = world.thread("Explicit Stop without a supervisor").await;
-    let (start, _) = world.running_turn(thread, "Begin").await;
-    let caller = Caller::session(world.ada);
-    let queued = world
-        .engine()
-        .submit_input(&caller, thread, common::queued("Keep waiting"))
-        .await
-        .unwrap();
-    let engine = world.engine();
-    engine.stop();
-    let stopped = tokio::time::timeout(
-        ANSWERED_WITHIN,
-        engine.stop_thread(&caller, thread, Some(start.turn_id)),
-    )
-    .await
-    .expect("the explicit request owns its short application independently of the background loop")
-    .unwrap();
-    assert!(
-        stopped.applied,
-        "a paused supervisor cannot skip the explicit request's own worker"
-    );
-    let sync = world.sync(thread).await;
-    assert!(sync.thread.queue.held);
-    assert!(
-        sync.inputs
-            .iter()
-            .any(|input| input.id == queued.input.id && input.queue_held)
-    );
 }

@@ -22,7 +22,7 @@ describe('provider guide entrances', () => {
 
   it('explains commands from their control', async () => {
     show(<ProviderGuideLink guide="commands-after-start" />);
-    await userEvent.click(screen.getByRole('button', { name: 'Run commands after a provider starts' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Run commands after a unit starts' }));
     expect(opens).toHaveBeenCalledWith('commands-after-start');
   });
 

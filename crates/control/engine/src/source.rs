@@ -90,9 +90,9 @@ pub(crate) async fn before_ready(
     if !ready(thread)? {
         return Ok(false);
     }
-    // Only the small immutable native seal precedes another turn. Publication and complete
-    // namespace comparison remain independently due in the background.
-    if rows::unsealed_end_turn(&mut *unit.conn, thread.node_id)
+    // The end of the thread's last turn is observed before another turn begins: after that turn's
+    // commit, so its observation may still be due here.
+    if rows::end_due_turn(&mut *unit.conn, thread.node_id)
         .await?
         .is_some()
     {
@@ -135,63 +135,11 @@ fn recording_matches(
     facts: &orch_types::Json,
     directory: &str,
 ) -> bool {
-    covers(manifest, &Coverage::of(generation, root, facts, directory))
-}
-
-/// What a recording of a directory must cover: the directory, absolute on the machine, in the environment's
-/// generation of the moment.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct Coverage {
-    generation: i64,
-    root: String,
-}
-
-impl Coverage {
-    fn of(generation: i32, root: &str, facts: &orch_types::Json, directory: &str) -> Self {
-        let root = crate::sessions::workspace_root(root, facts, generation);
-        Self {
-            generation: i64::from(generation),
-            root: crate::sessions::absolute_directory(root, directory),
-        }
-    }
-}
-
-fn covers(manifest: &Manifest, coverage: &Coverage) -> bool {
-    manifest.header().generation == coverage.generation
-        && manifest.header().root == coverage.root
+    let root = crate::sessions::workspace_root(root, facts, generation);
+    let expected = crate::sessions::absolute_directory(root, directory);
+    manifest.header().generation == i64::from(generation)
+        && manifest.header().root == expected
         && manifest.entries().iter().all(complete_entry)
-}
-
-/// How many manifests [`VerifiedManifests`] remembers: one for each directory of a few hundred threads recorded
-/// lately, a few hundred bytes each.
-const VERIFIED_MANIFESTS: usize = 512;
-
-/// The manifests of recordings before a turn that this process read and found to cover their directory. A machine
-/// whose directory did not change since its last recording answers the next one with the same manifest (the same
-/// content, so the same hash), and reading and parsing it again would be work the size of the directory before
-/// every turn of every thread there. A manifest is immutable, so what it covers is known once; the store is still
-/// asked whether it keeps it. A restart reads each once more.
-#[derive(Debug, Default)]
-pub(crate) struct VerifiedManifests {
-    known: std::collections::HashSet<(Hash, Coverage)>,
-    order: std::collections::VecDeque<(Hash, Coverage)>,
-}
-
-impl VerifiedManifests {
-    fn holds(&self, hash: Hash, coverage: &Coverage) -> bool {
-        self.known.contains(&(hash, coverage.clone()))
-    }
-
-    fn keep(&mut self, hash: Hash, coverage: Coverage) {
-        if self.known.insert((hash, coverage.clone())) {
-            self.order.push_back((hash, coverage));
-            while self.order.len() > VERIFIED_MANIFESTS {
-                if let Some(oldest) = self.order.pop_front() {
-                    self.known.remove(&oldest);
-                }
-            }
-        }
-    }
 }
 
 impl Engine {
@@ -344,26 +292,9 @@ impl Engine {
             let Some(current) = threads::lock(&mut tx, thread.node_id).await? else {
                 return Ok(());
             };
-            if current.state != threads::thread_state::STARTING
-                || current.environment_id != Some(environment.id)
+            if current.environment_id != Some(environment.id)
                 || current.workspace_dir != thread.workspace_dir
                 || current.current_turn_id.is_some()
-            {
-                return Ok(());
-            }
-            let Some(selected) = threads::input(&mut tx, input.id).await? else {
-                return Ok(());
-            };
-            // A human may release a completion while Stop still holds ordinary messages.
-            // Only the same selected, unheld preparation may record its before-state.
-            if selected.thread_id != current.node_id
-                || selected.continuation_id != current.active_continuation_id
-                || selected.state != threads::input_state::PENDING
-                || selected.state_detail.as_deref() != Some(crate::preparation::PREPARING)
-                || selected.is_held()
-                || selected.content != input.content
-                || (current.queue_held && !crate::background_wake::is_wake(&selected))
-                || threads::stop_work_pending(&mut tx, current.node_id).await?
             {
                 return Ok(());
             }
@@ -426,7 +357,6 @@ impl Engine {
             (
                 snapshot,
                 FsRecord {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: environment.id,
                     snapshot_id: snapshot,
                     directory: thread.workspace_dir.clone(),
@@ -541,46 +471,37 @@ impl Engine {
                 (Some(store), Some(hash), Some(_), Some(_))
                     if result.files >= 0 && result.bytes >= 0 =>
                 {
-                    let coverage = Coverage::of(
-                        environment.generation,
-                        &environment.workspace_root,
-                        &environment.facts,
-                        &thread.workspace_dir,
-                    );
-                    // A manifest found to cover this directory before is not read again: only whether the store
-                    // still keeps it is asked.
-                    let verified =
-                        crate::engine::lock(&self.inner.verified_manifests).holds(hash, &coverage);
-                    let read = if verified {
-                        Ok(None)
-                    } else {
-                        self.read_manifest_checked(hash).await.map(Some)
-                    };
-                    match read {
-                        Ok(Some(manifest)) if !covers(&manifest, &coverage) => {
+                    match self.read_manifest_checked(hash).await {
+                        Ok(manifest)
+                            if recording_matches(
+                                &manifest,
+                                environment.generation,
+                                &environment.workspace_root,
+                                &environment.facts,
+                                &thread.workspace_dir,
+                            ) =>
+                        {
+                            match store.size(&hash).await {
+                                Ok(Some(size)) => Some((hash, size)),
+                                Ok(None) => {
+                                    tracing::warn!(command=%command_id, environment=%environment.id,
+                                        "the recorded manifest is missing from the content store");
+                                    None
+                                }
+                                Err(error) => {
+                                    tracing::warn!(%error, command=%command_id, environment=%environment.id,
+                                        "the recorded manifest size could not be read");
+                                    None
+                                }
+                            }
+                        }
+                        Ok(manifest) => {
                             tracing::warn!(command=%command_id, environment=%environment.id,
                                 expected_generation=environment.generation, generation=manifest.header().generation,
-                                root_matches=manifest.header().root == coverage.root,
+                                root_matches=manifest.header().root == crate::sessions::absolute_directory(crate::sessions::workspace_root(&environment.workspace_root, &environment.facts, environment.generation), &thread.workspace_dir),
                                 "the recorded manifest did not match the environment or complete coverage");
                             None
                         }
-                        Ok(_) => match store.size(&hash).await {
-                            Ok(Some(size)) => {
-                                crate::engine::lock(&self.inner.verified_manifests)
-                                    .keep(hash, coverage);
-                                Some((hash, size))
-                            }
-                            Ok(None) => {
-                                tracing::warn!(command=%command_id, environment=%environment.id,
-                                    "the recorded manifest is missing from the content store");
-                                None
-                            }
-                            Err(error) => {
-                                tracing::warn!(%error, command=%command_id, environment=%environment.id,
-                                    "the recorded manifest size could not be read");
-                                None
-                            }
-                        },
                         Err(error) => {
                             tracing::warn!(%error, command=%command_id, environment=%environment.id,
                                 "the recorded manifest could not be read from the content store");
@@ -706,8 +627,9 @@ impl Engine {
     /// a machine or the content store). With nothing to ask (no segment, no environment of the turn's
     /// generation on a machine, no directory) the coverage is explicitly unknown at once; otherwise the
     /// observation is due, and [`Engine::drive_end_observation`] takes it once this transaction has
-    /// committed. Only its small immutable seal precedes the next turn; background publication and
-    /// comparison consume that same durable command receipt after restart, never newer live files.
+    /// committed. The thread's next turn waits for it ([`before_ready`]), so watcher end hashes are still
+    /// stored before another turn, and a restart takes the same durable observation (the command's
+    /// identifier is the turn's) rather than newer live files.
     pub(crate) async fn observe_turn_end(
         &self,
         unit: &mut Unit<'_>,
@@ -733,13 +655,6 @@ impl Engine {
         thread: &ThreadRow,
         turn: &TurnRow,
     ) -> Result<EndPlan, EngineError> {
-        // A producer-owned input that never used a workspace baseline has no change
-        // to observe in the person's directory. Later ordinary turns have their own inputs.
-        if turn.before_snapshot_id.is_none() && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM delegated_program_work WHERE helper_id=$1 AND initial_input_id=$2)"
-        ).bind(thread.node_id).bind(turn.input_id).fetch_one(&mut *conn).await.map_err(orch_db::DbError::from)? {
-            return Ok(EndPlan::Nothing);
-        }
         let Some(segment) = threads::segment(&mut *conn, turn.segment_id).await? else {
             return Ok(EndPlan::Nothing);
         };
@@ -770,13 +685,12 @@ impl Engine {
         // writes nothing, so it never waits behind another thread's recording or change of the
         // environment (C-turns: the end observations of a whole environment queued behind its
         // recordings, and the next turns behind them). This thread's own order is the engine's: its
-        // next turn waits only for this observation's small seal ([`before_ready`]).
+        // next turn waits for this observation ([`before_ready`]).
         let command = Outgoing::new(
             crate::ids::derived("workspace.observe.end-turn", &[turn.id.as_bytes()]),
             machine,
             SerialKey::None,
             &WorkspaceObserve {
-                sealed: None,
                 environment_id: environment,
                 thread_id: thread.node_id,
                 turn_id: Some(turn.id),
@@ -792,106 +706,24 @@ impl Engine {
         })))
     }
 
-    /// Seals only prepared metadata/changed paths before another turn; publishing never owns the start.
+    /// Takes the end observation that a committed turn of `thread_id` left due ([`Engine::observe_turn_end`]):
+    /// the machine is asked and the content store read with no transaction open, and what they said is
+    /// written once, in a short transaction of its own under the thread's lock.
     pub(crate) async fn drive_end_observation(&self, thread_id: Id) -> Result<(), EngineError> {
-        let pending = {
+        let (turn, plan) = {
             let mut conn = self.inner.db.acquire().await?;
-            match rows::unsealed_end_turn(&mut conn, thread_id).await? {
-                Some(id) => {
-                    let turn = threads::turn(&mut conn, id).await?;
-                    let thread = threads::thread(&mut conn, thread_id).await?;
-                    match (turn, thread) {
-                        (Some(turn), Some(thread)) => {
-                            Some((id, self.end_plan(&mut conn, &thread, &turn).await?))
-                        }
-                        _ => None,
-                    }
-                }
-                None => None,
-            }
-        };
-        if let Some((id, plan)) = pending {
-            // The command journal and control-plane result retain the immutable seal across restart.
-            self.read_end_observation(plan).await?;
-            let mut conn = self.inner.db.acquire().await?;
-            rows::seal_end(&mut conn, id).await?;
-        }
-        {
-            let mut conn = self.inner.db.acquire().await?;
-            if rows::end_due_turn(&mut conn, thread_id).await?.is_none() {
+            let Some(turn) = rows::end_due_turn(&mut conn, thread_id).await? else {
                 return Ok(());
-            }
-        }
-        if !crate::engine::lock(&self.inner.end_publications).insert(thread_id) {
-            return Ok(());
-        }
-        let engine = self.clone();
-        tokio::spawn(async move {
-            struct Owner {
-                engine: Engine,
-                thread: Id,
-            }
-            impl Drop for Owner {
-                fn drop(&mut self) {
-                    crate::engine::lock(&self.engine.inner.end_publications).remove(&self.thread);
-                }
-            }
-            let _owner = Owner {
-                engine: engine.clone(),
-                thread: thread_id,
             };
-            let outcome = engine.publish_end_observation(thread_id).await;
-            drop(_owner);
-            match outcome {
-                Ok(()) => engine.wake(thread_id),
-                Err(error) => {
-                    tracing::debug!(%error, %thread_id, "the sealed end publication will be tried again")
-                }
-            }
-        });
-        Ok(())
-    }
-
-    async fn read_published_end(&self, plan: EndPlan) -> Result<ObservedEnd, EngineError> {
-        let EndPlan::Ask(mut observation) = plan else {
-            return self.read_end_observation(plan).await;
+            let Some(turn) = threads::turn(&mut conn, turn).await? else {
+                return Ok(());
+            };
+            let Some(thread) = threads::thread(&mut conn, thread_id).await? else {
+                return Ok(());
+            };
+            let plan = self.end_plan(&mut conn, &thread, &turn).await?;
+            (turn, plan)
         };
-        let known = self.inner.commands.status(observation.command.id).await?;
-        let sealed = match known.and_then(|info| info.outcome) {
-            Some(Outcome::Succeeded(value)) => {
-                serde_json::from_value::<WorkspaceObserveResult>(value).ok()
-            }
-            _ => None,
-        }
-        .unwrap_or(WorkspaceObserveResult {
-            end_patch_blob: None,
-            end_manifest_blob: None,
-            changed_paths: None,
-            changed_paths_complete: false,
-        });
-        if sealed.end_manifest_blob.is_none() && sealed.end_patch_blob.is_none() {
-            // The seal already contains every known path; there are no retained bytes to publish.
-            return Ok(ObservedEnd {
-                environment: Some(observation.environment),
-                before: observation.before,
-                observed: Some(sealed),
-            });
-        }
-        let mut body: WorkspaceObserve = serde_json::from_value(observation.command.body.clone())?;
-        body.sealed = Some(sealed);
-        let turn = body
-            .turn_id
-            .ok_or_else(|| EngineError::unreadable("an end publication has no turn"))?;
-        observation.command = Outgoing::new(
-            crate::ids::derived("workspace.observe.publish", &[turn.as_bytes()]),
-            observation.machine,
-            SerialKey::None,
-            &body,
-        )?;
-        self.read_end_observation(EndPlan::Ask(observation)).await
-    }
-
-    async fn read_end_observation(&self, plan: EndPlan) -> Result<ObservedEnd, EngineError> {
         let (environment, before, observed) = match plan {
             EndPlan::Ask(observation) => {
                 let EndObservation {
@@ -900,14 +732,6 @@ impl Engine {
                     environment,
                     before,
                 } = *observation;
-                let fallback = serde_json::from_value::<WorkspaceObserve>(command.body.clone())
-                    .ok()
-                    .and_then(|body| body.sealed)
-                    .map(|mut sealed| {
-                        sealed.end_manifest_blob = None;
-                        sealed.end_patch_blob = None;
-                        sealed
-                    });
                 let known = self.inner.commands.status(command.id).await?;
                 let outcome = match known.and_then(|info| info.outcome) {
                     Some(outcome) => Ok(outcome),
@@ -929,54 +753,19 @@ impl Engine {
                 // the same durable observation, rather than substituting the newer live files.
                 let observed = match outcome {
                     Ok(Outcome::Succeeded(value)) => {
-                        serde_json::from_value::<WorkspaceObserveResult>(value)
-                            .ok()
-                            .or_else(|| fallback.clone())
+                        serde_json::from_value::<WorkspaceObserveResult>(value).ok()
                     }
                     Err(CommandsError::Stopping) => return Err(CommandsError::Stopping.into()),
-                    _ => fallback,
+                    _ => None,
                 };
                 (Some(environment), before, observed)
             }
             EndPlan::Nothing | EndPlan::Unknown => (None, None, None),
         };
-        Ok(ObservedEnd {
-            environment,
-            before,
-            observed,
-        })
-    }
-
-    /// Takes the end observation that a committed turn of `thread_id` left due ([`Engine::observe_turn_end`]):
-    /// the machine is asked and the content store read with no transaction open, and what they said is
-    /// written once, in a short transaction of its own under the thread's lock.
-    async fn publish_end_observation(&self, thread_id: Id) -> Result<(), EngineError> {
-        let (turn, plan) = {
-            let mut conn = self.inner.db.acquire().await?;
-            let Some(turn) = rows::end_due_turn(&mut conn, thread_id).await? else {
-                return Ok(());
-            };
-            let Some(turn) = threads::turn(&mut conn, turn).await? else {
-                return Ok(());
-            };
-            let Some(thread) = threads::thread(&mut conn, thread_id).await? else {
-                return Ok(());
-            };
-            let plan = self.end_plan(&mut conn, &thread, &turn).await?;
-            (turn, plan)
-        };
-        let ObservedEnd {
-            environment,
-            before,
-            observed,
-        } = self.read_published_end(plan).await?;
         let journal = observed
             .as_ref()
             .and_then(|value| value.changed_paths.as_ref())
             .map(|paths| Changes {
-                complete: observed
-                    .as_ref()
-                    .is_some_and(|value| value.changed_paths_complete),
                 paths: paths
                     .iter()
                     .cloned()
@@ -1022,27 +811,25 @@ impl Engine {
         // Compare large namespaces off the async worker. The journal supplies paths when whole
         // recording is unavailable; no directory-sized value is written into the turn row.
         let has_environment = environment.is_some();
-        let (changes, changed_names, changed_count, complete) =
-            tokio::task::spawn_blocking(move || {
-                let changes = match (&before, &end) {
-                    (Some(before), Some((_, end)))
-                        if has_environment
-                            && before.header().root == end.header().root
-                            && before.header().generation == end.header().generation =>
-                    {
-                        Some(changed_paths(before, end))
-                    }
-                    _ => journal,
-                };
-                let names = changes.as_ref().map(|changes| json!(changes.paths));
-                let count = changes
-                    .as_ref()
-                    .and_then(|changes| i32::try_from(changes.paths.len()).ok());
-                let complete = changes.as_ref().map(|changes| changes.complete);
-                (changes, names, count, complete)
-            })
-            .await
-            .map_err(EngineError::unreadable)?;
+        let (changes, changed_names, changed_count) = tokio::task::spawn_blocking(move || {
+            let changes = match (&before, &end) {
+                (Some(before), Some((_, end)))
+                    if has_environment
+                        && before.header().root == end.header().root
+                        && before.header().generation == end.header().generation =>
+                {
+                    Some(changed_paths(before, end))
+                }
+                _ => journal,
+            };
+            let names = changes.as_ref().map(|changes| json!(changes.paths));
+            let count = changes
+                .as_ref()
+                .and_then(|changes| i32::try_from(changes.paths.len()).ok());
+            (changes, names, count)
+        })
+        .await
+        .map_err(EngineError::unreadable)?;
         if let Some((hash, size)) = retained {
             // Metadata is kept independently of the restore bytes and before taking the thread row.
             let observed_at = turn.completed_at.unwrap_or_else(|| self.inner.clock.now());
@@ -1070,12 +857,7 @@ impl Engine {
         if let Some(changes) = changes
             && let Some(environment) = environment
         {
-            rows::work_pending(
-                &mut *unit.conn,
-                turn.id,
-                !changes.complete || !changes.paths.is_empty(),
-            )
-            .await?;
+            rows::work_pending(&mut *unit.conn, turn.id, !changes.paths.is_empty()).await?;
             if !changes.paths.is_empty() {
                 rows::stale_work(&mut *unit.conn, thread.node_id, now, seq).await?;
                 // The thread is the row's object, so its place is the thread's: the audit takes an
@@ -1115,7 +897,6 @@ impl Engine {
             turn.id,
             changed_count,
             changed_names.as_ref(),
-            complete,
         )
         .await?;
         let finished = unit.finish().await?;
@@ -1159,23 +940,16 @@ impl Engine {
             }
             bytes.extend_from_slice(&part);
         }
-        // Hashing and unpacking a large directory's list is work of its size: off the async workers, which serve
-        // every other thread's start meanwhile.
-        tokio::task::spawn_blocking(move || {
-            if Hash::of(&bytes) != hash {
-                return Err(EngineError::unreadable(
-                    "the end manifest failed its hash check",
-                ));
-            }
-            Manifest::parse(&bytes).map_err(EngineError::unreadable)
-        })
-        .await
-        .map_err(EngineError::unreadable)?
+        if Hash::of(&bytes) != hash {
+            return Err(EngineError::unreadable(
+                "the end manifest failed its hash check",
+            ));
+        }
+        Manifest::parse(&bytes).map_err(EngineError::unreadable)
     }
 }
 
 struct Changes {
-    complete: bool,
     paths: Vec<String>,
     added: Option<usize>,
     removed: Option<usize>,
@@ -1189,12 +963,6 @@ enum EndPlan {
     Unknown,
     /// By asking the machine, after the commit of the transaction that ended the turn.
     Ask(Box<EndObservation>),
-}
-
-struct ObservedEnd {
-    environment: Option<Id>,
-    before: Option<storage::SnapshotRow>,
-    observed: Option<WorkspaceObserveResult>,
 }
 
 struct EndObservation {
@@ -1255,7 +1023,6 @@ fn changed_paths(before: &Manifest, end: &Manifest) -> Changes {
         .collect();
     let names: BTreeSet<&str> = before.keys().chain(end.keys()).copied().collect();
     let mut changes = Changes {
-        complete: true,
         paths: Vec::new(),
         added: Some(0),
         removed: Some(0),
@@ -1326,35 +1093,5 @@ mod identity_tests {
         ));
         assert!(matches(&recorded("/registered/web", 4, true)?, &json!({})));
         Ok(())
-    }
-
-    #[test]
-    fn a_verified_manifest_counts_only_for_what_it_was_found_to_cover_and_the_oldest_is_forgotten()
-    {
-        let facts = json!({});
-        let web = Coverage::of(4, "/work", &facts, "web");
-        let docs = Coverage::of(4, "/work", &facts, "docs");
-        let later = Coverage::of(5, "/work", &facts, "web");
-        let hash = Hash::of(b"manifest");
-        let mut verified = VerifiedManifests::default();
-        verified.keep(hash, web.clone());
-        verified.keep(hash, web.clone());
-        assert!(verified.holds(hash, &web));
-        assert_eq!(verified.order.len(), 1, "one manifest is remembered once");
-        assert!(!verified.holds(hash, &docs), "another directory is read");
-        assert!(!verified.holds(hash, &later), "another generation is read");
-        assert!(
-            !verified.holds(Hash::of(b"another"), &web),
-            "another manifest is read"
-        );
-        for index in 0..VERIFIED_MANIFESTS {
-            verified.keep(Hash::of(index.to_string().as_bytes()), web.clone());
-        }
-        assert!(
-            !verified.holds(hash, &web),
-            "the oldest is forgotten past the bound"
-        );
-        assert_eq!(verified.order.len(), VERIFIED_MANIFESTS);
-        assert_eq!(verified.known.len(), VERIFIED_MANIFESTS);
     }
 }

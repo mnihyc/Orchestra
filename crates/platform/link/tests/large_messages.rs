@@ -58,7 +58,6 @@ async fn every_previously_unbounded_command_kind_crosses_in_parts_past_one_messa
                     CommandKind::AgentDiscoverSessions
                         | CommandKind::AgentHistoryHomeCleanup
                         | CommandKind::ProcList
-                        | CommandKind::NodeRuntimeStop
                         | CommandKind::NodeResourcesList
                 )
             };
@@ -215,7 +214,6 @@ fn answer_with_the_length_of_the_path(command: &Command) -> Result<CommandResult
 
 fn diff(rig: &Rig, path: String) -> GitDiff {
     GitDiff {
-        access: orch_link_contract::commands::FsAccess::roots(),
         cursor: None,
         max_bytes: None,
         environment_id: rig.environment,

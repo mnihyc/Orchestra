@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { StrictMode, useState, type ReactNode } from 'react';
+import { StrictMode, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as Client from '@/api/client';
 import { client } from '@/api/client';
@@ -10,19 +10,14 @@ import { nodeKey } from '@/api/nodes';
 import type { CreationAccessContext, StartOptions } from '@/api/start';
 import type { Node } from '@/generated/api-types';
 import { NO_PICKS, type Picks } from '@/features/start/choices';
-import type { LastSetup } from '@/features/start/lastSetup';
+import { rememberSetup } from '@/features/start/lastSetup';
 import { useStartOptions } from '@/features/start/options';
 import { i18n, setLocale } from '@/i18n';
 import { agent, environment, options, provider } from '../unit/start-fixtures';
 import { deferred } from './deferred';
-import { show as renderWithProviders } from './support';
-import { modelMemoryClient } from './model-memory';
+import { show } from './support';
 import { ACME } from '../doubles/fixtures';
 import { World } from '../doubles/world';
-
-const savedSetups = new Map<string, LastSetup>();
-const seedServerSetup = (person: string, setup: LastSetup) => savedSetups.set(person, setup);
-function show(ui: ReactNode, cache?: QueryClient) { return renderWithProviders(ui, modelMemoryClient(savedSetups.get(client.session.getState().userId ?? '') ?? null, cache)); }
 
 interface Request { params: { path: { id: string }; query: { environment_id?: string; environment_new: boolean; template_id?: string; host_id?: string; host_auto?: boolean } }; signal?: AbortSignal }
 interface Reply { data?: StartOptions; error?: unknown; response: Response }
@@ -53,14 +48,13 @@ function Form({ at = 'topic', known, initial = NO_PICKS, audience }: { at?: stri
     <span data-failed>{state.failed === null ? '' : 'failed'}</span>
     <button onClick={() => setPicks((held) => ({ ...held, environment: 'e2' }))}>Choose e2</button>
     <button onClick={() => setPicks((held) => ({ ...held, model: 'm2', effort: 'low' }))}>Choose model</button>
-    <button onClick={() => setPicks((held) => ({ ...held, environment: 'new', newEnvironment: { template_id: 'alternate', host_id: { type: 'single', resource: { kind: 'host', id: 'quiet' } } } }))}>Choose template</button>
+    <button onClick={() => setPicks((held) => ({ ...held, environment: 'new', newEnvironment: { template_id: 'alternate', host_id: 'quiet' } }))}>Choose template</button>
     <button onClick={() => setPicks((held) => ({ ...held, newEnvironment: { template_id: 'alternate', host_id: null } }))}>Choose scheduler</button>
     <button onClick={state.retry}>Retry</button>
   </section>;
 }
 const before = client.session.getState();
 beforeEach(() => {
-  savedSetups.clear();
   calls.get.mockReset().mockResolvedValue(success(options()));
   client.session.setState({ ...before, userId: 'binding-reader', readerVersion: 1, status: 'signed_in' });
 });
@@ -91,7 +85,6 @@ for (const locale of ['en', 'zh-CN'] as const) {
   it(`waits for the pending topic node and sends its default in the first binding read in ${locale}`, async () => {
     await setLocale(locale);
     const parent = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-    modelMemoryClient(savedSetups.get('binding-reader') ?? null, parent);
     const pending = deferred<Node>();
     const world = new World(), person = world.people.get('ada');
     if (person === undefined) throw new Error('The topic metadata needs its native reader');
@@ -113,7 +106,6 @@ for (const locale of ['en', 'zh-CN'] as const) {
   it(`uses cached topic metadata without another node read in ${locale}`, async () => {
     await setLocale(locale);
     const parent = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-    modelMemoryClient(savedSetups.get('binding-reader') ?? null, parent);
     const world = new World(), person = world.people.get('ada');
     if (person === undefined) throw new Error('The topic metadata needs its native reader');
     const node = world.places.node(person, ACME.fixLogin);
@@ -130,7 +122,6 @@ for (const locale of ['en', 'zh-CN'] as const) {
   it(`judges an explicit environment while topic metadata is pending in ${locale}`, async () => {
     await setLocale(locale);
     const parent = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-    modelMemoryClient(savedSetups.get('binding-reader') ?? null, parent);
     const pending = deferred<Node>();
     const metadata = parent.query({ queryKey: nodeKey(ACME.fixLogin), queryFn: () => pending.promise });
     const world = new World(), person = world.people.get('ada');
@@ -184,7 +175,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
 
   it(`uses a remembered environment in its first request and preserves its source in ${locale}`, async () => {
     await setLocale(locale);
-    seedServerSetup('binding-reader', { place: 'topic', picks: { ...NO_PICKS, environment: 'e2' } });
+    rememberSetup('binding-reader', { place: 'topic', picks: { ...NO_PICKS, environment: 'e2' } });
     calls.get.mockResolvedValue(success(options({ environments: [environment('e1'), environment('e2')] })));
     show(<Form />);
     await waitFor(() => expect(document.querySelector('[data-environment]')).toHaveTextContent('Env e2'));
@@ -237,7 +228,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
     const view = show(<Form known="e1" />);
     await waitFor(() => expect(document.querySelector('[data-provider]')).toHaveTextContent('Provider p1'));
     const pending = deferred<StartOptions>(); calls.get.mockImplementation(() => pending.promise.then(success));
-    if (change === 'reader') act(() => { cache.clear(); client.session.setState({ userId: 'another-binding-reader', readerVersion: 2 }); modelMemoryClient(null, cache); });
+    if (change === 'reader') act(() => { cache.clear(); client.session.setState({ userId: 'another-binding-reader', readerVersion: 2 }); });
     else view.rerender(<Form known="e1" audience={{ threadAccess: 'private' }} />);
     expect(document.querySelector('[data-provider]')).toBeEmptyDOMElement();
     await waitFor(() => expect(calls.get).toHaveBeenCalledTimes(2));

@@ -23,7 +23,7 @@ use crate::error::Result;
 use crate::ignore::IgnoreRules;
 use crate::paths::{Locate, RelPath, Workspace};
 use crate::platform::{Identity, Kind, Meta};
-use crate::walk::{Flow, walk, walk_streamed};
+use crate::walk::{Flow, walk};
 
 /// How many hashes the cache remembers. A hash is 32 bytes and a path about as many again; a
 /// million entries is under a hundred megabytes, which is also far more files than a person's
@@ -123,7 +123,7 @@ pub struct IndexEntry {
 }
 
 impl IndexEntry {
-    pub(crate) fn of(meta: &Meta, link_target: Option<String>) -> Self {
+    fn of(meta: &Meta, link_target: Option<String>) -> Self {
         Self {
             kind: meta.kind,
             size: if meta.is_file() { meta.size } else { 0 },
@@ -210,7 +210,6 @@ struct Inner {
     age: u64,
     dirty: bool,
     ready: bool,
-    journal_ready: bool,
     revision: u64,
     known_since: u64,
     changes: BTreeMap<RelPath, u64>,
@@ -263,7 +262,6 @@ impl Inner {
             self.changes.clear();
             self.change_order.clear();
             self.ready = false;
-            self.journal_ready = false;
             self.dirty = false;
             return None;
         };
@@ -275,8 +273,6 @@ impl Inner {
 /// The index of one workspace.
 #[derive(Debug)]
 pub struct Index {
-    #[cfg(test)]
-    pub(crate) hint_clones: std::sync::atomic::AtomicUsize,
     max_entries: u64,
     scan_max: Duration,
     scan: Mutex<()>,
@@ -308,8 +304,6 @@ impl Index {
             IndexMode::Live => IndexState::Live(LiveReason::Requested),
         };
         Self {
-            #[cfg(test)]
-            hint_clones: std::sync::atomic::AtomicUsize::new(0),
             max_entries,
             scan_max,
             scan: Mutex::new(()),
@@ -321,7 +315,6 @@ impl Index {
                 age: 0,
                 dirty: false,
                 ready: false,
-                journal_ready: false,
                 revision: 0,
                 known_since: 0,
                 changes: BTreeMap::new(),
@@ -345,33 +338,11 @@ impl Index {
         let mut inner = self.inner();
         if inner.state.is_full() {
             inner.state = IndexState::Live(reason);
+            inner.changes.clear();
+            inner.change_order.clear();
             inner.dirty = false;
             inner.ready = false;
-            if matches!(reason, LiveReason::Watches | LiveReason::Unreadable) {
-                let _ = inner.advance();
-                inner.known_since = inner.revision;
-                inner.changes.clear();
-                inner.change_order.clear();
-                inner.journal_ready = false;
-            }
         }
-    }
-
-    /// Complete native coverage and complete metadata remain distinct from scoped observations.
-    #[must_use]
-    pub fn fully_observed(&self) -> bool {
-        let inner = self.inner();
-        inner.state.is_full() && inner.ready
-    }
-
-    /// Starts a new scoped interval after initial attachment or a known gap.
-    pub fn begin_changes(&self) -> Option<u64> {
-        let mut inner = self.inner();
-        if inner.revision == u64::MAX {
-            return None;
-        }
-        inner.journal_ready = true;
-        Some(inner.revision)
     }
 
     /// The watcher cursor a turn remembers before it starts.
@@ -380,13 +351,16 @@ impl Index {
         self.inner().revision
     }
 
-    /// Paths actually reported since a cursor; none across lost/evicted notices.
-    /// A live metadata window retains these scoped observations without promising complete coverage.
+    /// Paths reported by the watcher since a cursor; none when events were lost or the tree is live.
     /// This reads memory only, and never lists a directory or invokes git.
     #[must_use]
     pub fn changes_since(&self, cursor: u64) -> Option<Vec<RelPath>> {
         let inner = self.inner();
-        if !inner.journal_ready || cursor < inner.known_since || cursor > inner.revision {
+        if !inner.state.is_full()
+            || !inner.ready
+            || cursor < inner.known_since
+            || cursor > inner.revision
+        {
             return None;
         }
         if cursor == inner.revision {
@@ -408,7 +382,9 @@ impl Index {
     /// The ordered revision index lets eviction cost logarithmic work too.
     pub fn observe(&self, paths: &[RelPath]) {
         let mut inner = self.inner();
-        inner.journal_ready = true;
+        if !inner.state.is_full() {
+            return;
+        }
         for path in paths {
             let Some(revision) = inner.advance() else {
                 return;
@@ -436,7 +412,6 @@ impl Index {
         inner.changes.clear();
         inner.change_order.clear();
         inner.ready = false;
-        inner.journal_ready = false;
     }
 
     /// How many paths are in the index.
@@ -524,28 +499,22 @@ impl Index {
         let limit = self.max_entries;
         let began = Instant::now();
         let mut reason = None;
-        let outcome = walk_streamed(
-            workspace,
-            Some(rules),
-            &RelPath::root(),
-            &mut || began.elapsed() < self.scan_max && self.state().is_full(),
-            &mut |entry| {
-                if began.elapsed() >= self.scan_max || !self.state().is_full() {
-                    reason = Some(LiveReason::ScanTime);
-                    return Flow::Stop;
-                }
-                found.insert(
-                    entry.path.to_string(),
-                    IndexEntry::of(&entry.meta, entry.link_target.clone()),
-                );
-                if found.len() as u64 > limit {
-                    reason = Some(LiveReason::TooManyEntries { limit });
-                    Flow::Stop
-                } else {
-                    Flow::Continue
-                }
-            },
-        )?;
+        let outcome = walk(workspace, Some(rules), &RelPath::root(), &mut |entry| {
+            if began.elapsed() >= self.scan_max || !self.state().is_full() {
+                reason = Some(LiveReason::ScanTime);
+                return Flow::Stop;
+            }
+            found.insert(
+                entry.path.to_string(),
+                IndexEntry::of(&entry.meta, entry.link_target.clone()),
+            );
+            if found.len() as u64 > limit {
+                reason = Some(LiveReason::TooManyEntries { limit });
+                Flow::Stop
+            } else {
+                Flow::Continue
+            }
+        })?;
         if began.elapsed() >= self.scan_max && reason.is_none() {
             reason = Some(LiveReason::ScanTime);
         }
@@ -570,7 +539,6 @@ impl Index {
         }
         let changed = inner.entries != found;
         inner.ready = outcome.unreadable.is_empty();
-        inner.journal_ready = true;
         if changed {
             inner.entries.clear();
             inner.ages.clear();
@@ -681,17 +649,14 @@ impl Index {
         Ok(changed)
     }
 
-    /// Finds the next recent candidate and reserves its storage before cloning it.
-    /// The index lock is released before visibility checks, output or backpressure waits.
-    pub(crate) fn matching_path_after<C>(
+    /// Recent path candidates for a live search. Callers verify visibility and metadata before use.
+    pub fn matching_paths(
         &self,
         scope: &RelPath,
         query: &str,
         case_sensitive: bool,
-        after: Option<&RelPath>,
-        mut reserve: impl FnMut(usize) -> Result<C>,
-    ) -> Result<Option<(RelPath, C)>> {
-        use std::ops::Bound::{Excluded, Included, Unbounded};
+        limit: u32,
+    ) -> Vec<RelPath> {
         let query = if case_sensitive {
             query.to_owned()
         } else {
@@ -699,29 +664,21 @@ impl Index {
         };
         let scope = scope.as_str();
         let prefix = format!("{scope}/");
-        let lower = after.map_or(Included(scope), |path| Excluded(path.as_str()));
         let inner = self.inner();
-        for (path, _) in inner.entries.range::<str, _>((lower, Unbounded)) {
-            if !scope.is_empty() && path.as_str() != scope && !path.starts_with(&prefix) {
-                if path.as_str() < prefix.as_str() {
-                    continue;
-                }
-                break;
-            }
-            if !(if case_sensitive {
-                path.contains(&query)
-            } else {
-                path.to_lowercase().contains(&query)
-            }) {
-                continue;
-            }
-            let charge = reserve(path.len() + std::mem::size_of::<RelPath>())?;
-            #[cfg(test)]
-            self.hint_clones
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return Ok(Some((RelPath::from_walked(path.clone()), charge)));
-        }
-        Ok(None)
+        inner
+            .entries
+            .keys()
+            .filter(|path| {
+                (scope.is_empty() || path.as_str() == scope || path.starts_with(&prefix))
+                    && if case_sensitive {
+                        path.contains(&query)
+                    } else {
+                        path.to_lowercase().contains(&query)
+                    }
+            })
+            .take(limit as usize)
+            .map(|path| RelPath::from_walked(path.clone()))
+            .collect()
     }
 
     /// Adds a visible directory page to the bounded live metadata window without a tree walk.
@@ -737,9 +694,6 @@ impl Index {
                 DirEntryKind::Dir => Kind::Dir,
                 DirEntryKind::Symlink => Kind::Symlink,
                 DirEntryKind::Other => Kind::Other,
-                DirEntryKind::PermissionDenied
-                | DirEntryKind::Vanished
-                | DirEntryKind::Unreadable => continue,
             };
             inner.remember(
                 entry.path.clone(),
@@ -1024,27 +978,6 @@ mod tests {
                 .changed
         );
         assert!(!index.is_dirty());
-    }
-
-    #[test]
-    fn a_tiny_index_slice_stops_enumerating_a_wide_folder_before_collecting_its_siblings() {
-        let root = tempfile::tempdir().unwrap();
-        for number in 0..20_000 {
-            std::fs::write(root.path().join(format!("child-{number:05}")), b"").unwrap();
-        }
-        let ws = workspace(root.path());
-        let index = Index::new(IndexMode::Full, 3);
-        crate::walk::ENUMERATED_NAMES.with(|count| count.set(0));
-        let result = index.scan(&ws, &rules()).unwrap();
-        assert!(result.went_live);
-        assert_eq!(
-            index.state(),
-            IndexState::Live(LiveReason::TooManyEntries { limit: 3 })
-        );
-        assert!(
-            crate::walk::ENUMERATED_NAMES.with(std::cell::Cell::get) <= 4,
-            "the working slice is checked while names are read, before a sibling vector is allocated"
-        );
     }
 
     #[test]

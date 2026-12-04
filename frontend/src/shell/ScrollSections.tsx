@@ -7,7 +7,7 @@ import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } fr
 
 import { PageSectionContext, Section } from '@/shell/Page';
 import { cx } from '@/ui/cx';
-import { SectionContent, SectionNav, useInsideSectionContent, type SectionNavProps } from '@/ui/SectionNav';
+import { SectionContent, SectionNav, type SectionNavProps } from '@/ui/SectionNav';
 
 export interface ScrollSection {
   id: string;
@@ -60,7 +60,7 @@ const TARGET = {
   group: 'scroll-mt-14 @min-[48rem]:scroll-mt-3',
 } as const;
 
-export interface ScrollSectionsProps extends Pick<SectionNavProps, 'listFrom' | 'finder'> {
+export interface ScrollSectionsProps extends Pick<SectionNavProps, 'listFrom'> {
   /** The name of the list, for a screen reader. */
   label: string;
   sections: readonly ScrollSection[];
@@ -69,9 +69,8 @@ export interface ScrollSectionsProps extends Pick<SectionNavProps, 'listFrom' | 
   className?: string;
 }
 
-export function ScrollSections({ label, sections, level = 3, listFrom = 'page', finder = true, className }: ScrollSectionsProps) {
+export function ScrollSections({ label, sections, level = 3, listFrom = 'page', className }: ScrollSectionsProps) {
   const prefix = useId();
-  const nested = useInsideSectionContent();
   const root = useRef<HTMLDivElement>(null);
   const anchor = (id: string) => `${prefix}-${id}`;
   const spied = useSectionSpy(root, sections.map((section) => anchor(section.id)));
@@ -89,8 +88,8 @@ export function ScrollSections({ label, sections, level = 3, listFrom = 'page', 
     target?.focus({ preventScroll: true });
   };
   return <div className="@container min-w-0">
-    <div ref={root} data-scroll-sections className={cx('flex min-w-0 flex-col gap-4', !nested && ROW[listFrom], className)}>
-      {sections.length > 1 && <SectionNav onThisPage listFrom={listFrom} finder={finder} label={label} current={current}
+    <div ref={root} data-scroll-sections className={cx('flex min-w-0 flex-col gap-4', ROW[listFrom], className)}>
+      {sections.length > 1 && <SectionNav onThisPage listFrom={listFrom} label={label} current={current}
         items={sections.map((section) => ({ id: section.id, label: section.title,
           link: <a href={`#${anchor(section.id)}`} onClick={(event) => { event.preventDefault(); jump(section.id); }} /> }))} />}
       <SectionContent><div className="flex min-w-0 flex-1 flex-col gap-6">

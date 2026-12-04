@@ -1,18 +1,6 @@
 {
-  "relay_request_headers": [
-    "accept",
-    "content-type",
-    "anthropic-version",
-    "anthropic-beta",
-    "openai-beta"
-  ],
   "protocols": {
     "openai-responses": {
-      "relay_paths": [
-        "/responses",
-        "/responses/compact",
-        "/responses/input_tokens"
-      ],
       "title": "OpenAI Responses",
       "web_search": {
         "paths": [
@@ -620,10 +608,6 @@
       }
     },
     "anthropic-messages": {
-      "relay_paths": [
-        "/v1/messages",
-        "/v1/messages/count_tokens"
-      ],
       "title": "Anthropic Messages",
       "web_search": {
         "paths": [
@@ -1066,9 +1050,6 @@
       }
     },
     "openai-chat": {
-      "relay_paths": [
-        "/chat/completions"
-      ],
       "title": "OpenAI Chat Completions",
       "kind": "generation",
       "generation": {
@@ -1077,9 +1058,6 @@
       }
     },
     "openai-embeddings": {
-      "relay_paths": [
-        "/embeddings"
-      ],
       "title": "OpenAI Embeddings",
       "kind": "embedding",
       "generation": {
@@ -1088,9 +1066,6 @@
       }
     },
     "google-interactions": {
-      "relay_paths": [
-        "/interactions"
-      ],
       "title": "Google Gemini Interactions",
       "kind": "generation",
       "generation": {
@@ -1187,18 +1162,14 @@
             "unique_by": "/url",
             "collections": [
               {
-                "pointer": "/steps/*/content/*/annotations/*",
+                "pointer": "/steps/*/result/*",
                 "optional": true,
                 "when": {
                   "type": "object",
                   "required": [
-                    "type",
                     "url"
                   ],
                   "properties": {
-                    "type": {
-                      "const": "url_citation"
-                    },
                     "url": {
                       "type": "string"
                     }
@@ -1213,24 +1184,16 @@
                   },
                   "url": {
                     "from_result": "/url"
+                  },
+                  "snippet": {
+                    "from_result": "/snippet",
+                    "optional": true
                   }
                 }
               }
             ]
           }
         }
-      },
-      "auth_header": "x-goog-api-key",
-      "parameter_format": {
-        "web_search": "web_search",
-        "effort": [
-          "generation_config",
-          "thinking_level"
-        ],
-        "tier": [
-          "service_tier",
-          "standard"
-        ]
       }
     }
   },

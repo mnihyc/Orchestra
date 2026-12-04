@@ -11,14 +11,14 @@ import { i18n, setLocale } from '@/i18n';
 import { change, fileChange } from '../doubles/thread-rows';
 
 describe('a large workspace', () => {
-  it('says the reported reason for live listing and the opened-folder scope', () => {
+  it('says the reported reason for live listing and explains explicit selections', () => {
     for (const reason of ['chosen', 'entries', 'watches', 'scan_time'] as const) {
       const words = i18n.t(liveIndexReasonKey(reason));
       expect(words).not.toBe(liveIndexReasonKey(reason));
       expect(words).toMatch(/live|index|watch|Scanning/);
     }
     expect(i18n.t(liveIndexReasonKey(null))).toContain('has not reported why');
-    expect(i18n.t('files.panel.liveFolders')).toBe('Live · open folders only');
+    expect(i18n.t('largeTree.mountSuggestion')).toContain('Choose explicit paths');
   });
 
   it('says how far a pass over a whole tree has come, only while there is one', () => {
@@ -33,11 +33,11 @@ describe('a large workspace', () => {
     expect(gitReadTooSlow(new Error('git status is too large; use the shell'))).toBe(true);
     expect(gitReadTooSlow(new Error('the connector is offline'))).toBe(false);
     expect(i18n.t('largeTree.gitCut')).toContain('cut at its output limit');
-    expect(i18n.t('largeTree.openShell')).toBe('Open terminal');
+    expect(i18n.t('largeTree.openShell')).toBe('Open shell');
   });
 });
 
-it.each(['en', 'zh-CN'] as const)('explains every Live cause, its reported limit and per-file recovery in %s', async (locale) => {
+it.each(['en', 'zh-CN'] as const)('explains every Live cause, its reported limit and restore cost in %s', async (locale) => {
   await setLocale(locale);
   try {
     for (const reason of ['chosen', 'entries', 'watches', 'scan_time'] as const) {
@@ -49,19 +49,14 @@ it.each(['en', 'zh-CN'] as const)('explains every Live cause, its reported limit
     expect(liveIndexReason(i18n.t, 'entries', {})).toBe(i18n.t('largeTree.reasons.entries'));
     expect(liveIndexReason(i18n.t, null, {})).toBe(i18n.t('largeTree.reasons.unknown'));
     expect(wholeUnavailableReason(i18n.t, 'entries:12345')).toContain('12345');
-    expect(i18n.t('largeTree.recordingLive')).not.toBe('largeTree.recordingLive');
-    if (locale === 'en') {
-      expect(i18n.t('largeTree.recordingLive')).toContain('coverage');
-      expect(i18n.t('largeTree.recordingFileTools')).toContain('file tools');
-    } else {
-      expect(i18n.t('largeTree.recordingLive')).toMatch(/覆盖/u);
-      expect(i18n.t('largeTree.recordingFileTools')).toMatch(/文件工具/u);
-    }
+    expect(i18n.t('largeTree.liveCost')).not.toBe('largeTree.liveCost');
+    if (locale === 'en') expect(i18n.t('largeTree.liveCost')).toMatch(/disk.*requested.*Whole-directory restore/);
+    else expect(i18n.t('largeTree.liveCost')).toMatch(/磁盘.*无法还原整个目录/u);
   } finally { await setLocale('en'); }
 });
 
 it('lists journal paths even when no file tool supplied a patch', () => {
-  const changes = turnChanges(new Map(), [], 'large-turn', { observed: ['shell.txt', 'code.txt', 'shell.txt'] });
+  const changes = turnChanges(new Map(), [], 'large-turn', ['shell.txt', 'code.txt', 'shell.txt']);
   expect(changes.files.map(({ change }) => change.path)).toEqual(['shell.txt', 'code.txt']);
   expect(changes.partial).toBe(true);
 });
@@ -82,14 +77,14 @@ it.each(['en', 'zh-CN'] as const)('explains large recording and Git ignore cover
   } finally { await setLocale('en'); }
 });
 
-it.each(['en', 'zh-CN'] as const)('keeps the captured index progress available in recording details in %s', async (locale) => {
+it.each(['en', 'zh-CN'] as const)('names indexing and per-file restore at the first affected turn in %s', async (locale) => {
   await setLocale(locale);
   try {
-    const words = recordingIndexingWords(i18n.t, { done: 80_000, total: 200_000 }, locale);
+    const words = recordingIndexingWords(i18n.t, { done: 80_000, total: 200_000 });
     expect(words).toContain('200,000');
     expect(words).toContain('40');
     expect(words).not.toContain('largeTree.');
-    expect(recordingIndexingWords(i18n.t, null, locale)).not.toContain('largeTree.');
+    expect(recordingIndexingWords(i18n.t, null)).not.toContain('largeTree.');
     if (locale === 'zh-CN') expect(words).toMatch(/\p{Script=Han}/u);
   } finally { await setLocale('en'); }
 });
@@ -97,10 +92,10 @@ it.each(['en', 'zh-CN'] as const)('keeps the captured index progress available i
 it('uses observed end coverage instead of counting reverted tool edits as directory changes', () => {
   const edit = fileChange('reported-edit', { turn: 'covered-turn', changes: [change('reverted.txt', null)] });
   const items = new Map([[edit.id, edit]]);
-  const known = turnChanges(items, [edit.id], 'covered-turn', { observed: ['shell.txt'] });
+  const known = turnChanges(items, [edit.id], 'covered-turn', ['shell.txt']);
   expect(known.files.map(({ change: file }) => file.path)).toEqual(['shell.txt']);
   expect(known.coverage).toBe('observed');
-  const unchanged = turnChanges(items, [edit.id], 'covered-turn', { observed: [] });
+  const unchanged = turnChanges(items, [edit.id], 'covered-turn', []);
   expect(unchanged.files).toEqual([]);
   expect(unchanged.reported).toBe(1);
 });
@@ -133,14 +128,16 @@ it.each(['en', 'zh-CN'] as const)('names the unapplied exclusion file and line w
 it.each(['en', 'zh-CN'] as const)('names the file-tool coverage of individual restore points in %s', async (locale) => {
   await setLocale(locale);
   try {
-    expect(i18n.t('largeTree.recordingFileTools')).toMatch(locale === 'en' ? /file tools/ : /文件工具/u);
+    for (const key of ['largeTree.recordingTooLarge', 'largeTree.recordingLive', 'largeTree.recordingIndexingUnknown'] as const) {
+      expect(i18n.t(key)).toMatch(locale === 'en' ? /file tools/ : /文件工具/u);
+    }
   } finally { await setLocale('en'); }
 });
 
 it.each(['en', 'zh-CN'] as const)('names observed changed files without a retired view-mode label in %s', async (locale) => {
   await setLocale(locale);
   try {
-    const observed = turnChanges(new Map(), [], 'observed-turn', { observed: ['shell.txt'] });
+    const observed = turnChanges(new Map(), [], 'observed-turn', ['shell.txt']);
     expect(turnFilesLabel(i18n.t, observed)).toBe(locale === 'en' ? '1 file changed' : '更改了 1 个文件');
   } finally { await setLocale('en'); }
 });

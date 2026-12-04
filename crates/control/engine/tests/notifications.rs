@@ -51,7 +51,7 @@ async fn a_grouped_operation_does_not_publish_after_its_recipient_loses_resource
         NotificationOperation, OperationRecipient, attach_operation, notify_operation,
     };
     let world = World::new().await;
-    let person = world.person("formermanager").await;
+    let person = world.person("Former provider manager").await;
     let mut conn = world.pool.acquire().await.unwrap();
     let mut grants = Vec::new();
     for permission in ["provider.view", "provider.manage"] {
@@ -70,7 +70,6 @@ async fn a_grouped_operation_does_not_publish_after_its_recipient_loses_resource
         );
     }
     let operation = NotificationOperation {
-        actor: world.ada,
         id: new_id(),
         kind: "recover".into(),
         name: "Private provider".into(),
@@ -673,41 +672,6 @@ async fn watching_ones_own_success_is_quiet_but_away_authors_other_followers_fai
         "the team's destination still receives the event"
     );
 
-    {
-        let mut conn = world.pool.acquire().await.unwrap();
-        let turn: Id = sqlx::query_scalar(
-            "SELECT id FROM turns WHERE thread_id=$1 ORDER BY ordinal DESC LIMIT 1",
-        )
-        .bind(thread)
-        .fetch_one(&mut *conn)
-        .await
-        .unwrap();
-        let own = orch_db::queries::notifications::decisions::own(
-            &mut conn,
-            world.ada,
-            thread,
-            "turn",
-            &[turn],
-        )
-        .await
-        .unwrap();
-        let other = orch_db::queries::notifications::decisions::own(
-            &mut conn,
-            bob,
-            thread,
-            "turn",
-            &[turn],
-        )
-        .await
-        .unwrap();
-        assert_eq!(own[&turn]["reason"], "already_watching");
-        assert_eq!(other[&turn]["outcome"], "eligible");
-        assert!(
-            other[&turn]["reason"].is_null(),
-            "another viewer never receives the author's private watching decision"
-        );
-    }
-
     world.live.watching(thread, world.ada, false);
     completed_turn(&world, thread, "Ready when you return.").await;
     assert_eq!(
@@ -742,11 +706,6 @@ async fn a_turn_that_failed_is_told_at_important_too_and_one_the_person_stopped_
     assert_eq!(told_of(&world, world.ada, "turn.completed").await, 0);
 
     // The next turn is stopped by its person: they did it, and nobody is told.
-    let requested = viewer(&world, "asked").await;
-    follow(&world, requested, world.project, "all").await;
-    let watching = viewer(&world, "watcher").await;
-    follow(&world, watching, thread, "all").await;
-    world.live.watching(thread, watching, true);
     world
         .engine()
         .submit_input(&Caller::session(world.ada), thread, queued("Again"))
@@ -766,62 +725,6 @@ async fn a_turn_that_failed_is_told_at_important_too_and_one_the_person_stopped_
     world.wait_followed_up(thread).await;
     assert_eq!(told_of(&world, world.ada, "turn.failed").await, 1);
     assert_eq!(told_of(&world, world.ada, "turn.completed").await, 0);
-    // Later bell changes cannot add or erase a request for this finished turn.
-    follow(&world, requested, thread, "off").await;
-    follow(&world, world.ada, thread, "all").await;
-    let mut conn = world.pool.acquire().await.unwrap();
-    for (reader, expected) in [
-        (requested, true),
-        (world.ada, false),
-        (bob, false),
-        (watching, false),
-    ] {
-        let decisions = orch_db::queries::notifications::decisions::own(
-            &mut conn,
-            reader,
-            thread,
-            "turn",
-            &[start.turn_id],
-        )
-        .await
-        .unwrap();
-        let fact = &decisions[&start.turn_id];
-        assert_eq!(fact["reason"], "interrupted");
-        assert_eq!(
-            fact["requested_but_suppressed"].as_bool().unwrap_or(false),
-            expected
-        );
-    }
-    let reason: String = sqlx::query_scalar(
-        "SELECT reason FROM notification_decisions WHERE subject_id=$1 AND user_id IS NULL",
-    )
-    .bind(start.turn_id)
-    .fetch_one(&mut *conn)
-    .await
-    .unwrap();
-    assert_eq!(reason, "interrupted");
-    orch_db::queries::settings::put(
-        &mut conn,
-        Some(world.topic),
-        "calls.notify_on_stop",
-        &orch_db::queries::settings::Stored {
-            value: &json!(true),
-            locked: false,
-            by: Some(world.ada),
-            at: world.clock.now(),
-        },
-        None,
-    )
-    .await
-    .unwrap();
-    let unchanged: String = sqlx::query_scalar(
-        "SELECT reason FROM notification_decisions WHERE subject_id=$1 AND user_id IS NULL",
-    )
-    .bind(start.turn_id)
-    .fetch_one(&mut *conn)
-    .await
-    .unwrap();
-    assert_eq!(unchanged, "interrupted");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -976,13 +879,7 @@ async fn an_approval_that_the_harness_withdrew_is_read_for_everybody_too() {
         )
         .await;
     world.wait_state(thread, "running").await;
-    common::eventually("the withdrawn approval settles its Inbox row", || async {
-        inbox_of(&world, world.ada, "approval.requested")
-            .await
-            .first()
-            .is_some_and(|row| row.2)
-    })
-    .await;
+    assert!(inbox_of(&world, world.ada, "approval.requested").await[0].2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1499,7 +1396,6 @@ async fn a_chosen_operation_uses_an_immediate_push_route_and_keeps_one_inbox_ide
     .await
     .unwrap();
     let operation = NotificationOperation {
-        actor: world.ada,
         id: new_id(),
         kind: "recover".into(),
         name: "Unrelated private initiator".into(),

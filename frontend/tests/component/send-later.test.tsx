@@ -15,9 +15,7 @@ import { NetworkError } from '@/lib/requests';
 import type { ContentPart, CreateThread, InputScheduleCreateBody, InputScheduleWriteResponse } from '@/generated/api-types';
 import { me } from '../doubles/fixtures';
 import { ADA, GRACE } from '../doubles/chat-rows';
-import { show, skipOverflowFallback } from './support';
-
-skipOverflowFallback();
+import { show } from './support';
 const calls = vi.hoisted(() => ({ create: vi.fn<typeof Schedules.createInputSchedule>(), update: vi.fn<typeof Schedules.updateInputSchedule>(), read: vi.fn<() => Promise<Schedules.InputSchedule>>(), same: vi.fn<() => boolean>() }));
 vi.mock('@/api/auth', async (original) => ({ ...await original<typeof Auth>(), meQuery: { queryKey: ['send-later-me'], queryFn: () => Promise.resolve(me(1, 'ada', 'Ada', { id: ADA.id })) } }));
 vi.mock('@/api/inputSchedules', async (original) => ({ ...await original<typeof Schedules>(), createInputSchedule: calls.create, updateInputSchedule: calls.update, inputScheduleQuery: (id: string) => ({ queryKey: ['input-schedule', id], queryFn: calls.read }) }));
@@ -39,23 +37,8 @@ beforeEach(() => {
   calls.update.mockResolvedValue({ projection: 'receipt', schedule_id: 'made-schedule', revision: 2, topic_seq: 4 }); calls.read.mockResolvedValue(definition());
 });
 afterEach(async () => { cleanup(); client.session.setState(previous); useAppearance.setState(appearance); await setLocale('en'); });
-for (const locale of ['en', 'zh-CN'] as const) {
-  it(`keeps recurring civil rules in the preview's one disclosure without saving or running (${locale})`, async () => {
-    await setLocale(locale);
-    show(<ScheduleEditor topic={SCHEDULE_TOPIC} draft={draft} onClose={() => undefined} />);
-    await userEvent.click(screen.getByRole('radio', { name: i18n.t('sendLater.repeat') }));
-    await userEvent.click(screen.getByRole('button', { name: i18n.t('common.details') }));
-    const facts = await screen.findByRole('dialog', { name: i18n.t('common.details') });
-    expect(facts).toHaveTextContent(locale === 'en' ? 'Repeated time' : '重复时刻');
-    expect(facts).toHaveTextContent(locale === 'en' ? 'Earlier instant' : '使用较早时间');
-    expect(facts).toHaveTextContent(locale === 'en' ? 'Missing time' : '不存在的时刻');
-    expect(facts).toHaveTextContent(locale === 'en' ? 'Not replayed' : '不补发');
-    expect(calls.create).not.toHaveBeenCalled();
-    expect(calls.update).not.toHaveBeenCalled();
-  });
-}
-function once() {
-  fireEvent.change(screen.getByRole('textbox', { name: i18n.t('sendLater.date') }), { target: { value: '2030-02-01' } });
+async function once(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(screen.getByRole('textbox', { name: i18n.t('sendLater.date') }), '2030-02-01');
   const time = document.querySelector<HTMLInputElement>('input[type=time]'); if (time === null) throw new Error('Missing time input');
   fireEvent.change(time, { target: { value: '09:30' } });
 }
@@ -65,7 +48,7 @@ it('keeps the authored Plan and delivery choices visible until the person change
   show(<ScheduleEditor topic={SCHEDULE_TOPIC} draft={{ ...draft, plan: true, delivery: 'steer' }} onClose={() => undefined} />);
   expect(screen.getByRole('checkbox', { name: 'Plan' })).toBeChecked();
   expect(screen.getByRole('combobox', { name: 'Delivery' })).toHaveTextContent('Steer');
-  once();
+  await once(user);
   await user.click(screen.getByRole('checkbox', { name: 'Plan' }));
   await user.click(screen.getByRole('combobox', { name: 'Delivery' }));
   await user.click(screen.getByRole('option', { name: 'Interrupt' }));
@@ -83,7 +66,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
   });
   it(`saves only the native schedule and accepts its sparse receipt (${locale})`, async () => {
     await setLocale(locale); const accepted = vi.fn(), close = vi.fn(), user = userEvent.setup();
-    show(<ScheduleEditor topic={SCHEDULE_TOPIC} draft={draft} onClose={close} onAccepted={accepted} />); once();
+    show(<ScheduleEditor topic={SCHEDULE_TOPIC} draft={draft} onClose={close} onAccepted={accepted} />); await once(user);
     await user.click(screen.getByRole('combobox', { name: i18n.t('sendLater.destination') })); await user.click(screen.getByRole('option', { name: i18n.t('sendLater.newThread') }));
     await user.click(screen.getByRole('button', { name: i18n.t('common.save') }));
     await waitFor(() => expect(calls.create).toHaveBeenCalledOnce());
@@ -92,7 +75,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
   });
   it(`a refused save retains full draft, native selection and chosen timing (${locale})`, async () => {
     await setLocale(locale); calls.create.mockRejectedValue(new ApiError({ type: 'orch:error:authz.denied', code: 'authz.denied', title: 'Denied', detail: '', status: 403, request_id: 'schedule-save' }, null));
-    const accepted = vi.fn(), user = userEvent.setup(); show(<ScheduleEditor topic={SCHEDULE_TOPIC} draft={draft} onClose={() => undefined} onAccepted={accepted} />); once();
+    const accepted = vi.fn(), user = userEvent.setup(); show(<ScheduleEditor topic={SCHEDULE_TOPIC} draft={draft} onClose={() => undefined} onAccepted={accepted} />); await once(user);
     await user.click(screen.getByRole('combobox', { name: i18n.t('sendLater.destination') })); await user.click(screen.getByRole('option', { name: i18n.t('sendLater.newThread') }));
     await user.click(screen.getByRole('button', { name: i18n.t('common.save') })); await screen.findByRole('alert');
     expect(screen.getByText('The whole authored draft')).toBeInTheDocument(); expect(screen.getByRole('textbox', { name: i18n.t('sendLater.date') })).toHaveValue('2030-02-01'); expect(document.querySelector('input[type=time]')).toHaveValue('09:30'); expect(accepted).not.toHaveBeenCalled();
@@ -113,14 +96,14 @@ for (const locale of ['en', 'zh-CN'] as const) {
   });
 }
 it('a lost schedule answer retries the same body/key and does not clear the unconfirmed draft', async () => {
-  calls.create.mockRejectedValueOnce(new NetworkError('failed')); const user = userEvent.setup(); show(<ScheduleEditor topic={SCHEDULE_TOPIC} draft={draft} onClose={() => undefined} />); once();
+  calls.create.mockRejectedValueOnce(new NetworkError('failed')); const user = userEvent.setup(); show(<ScheduleEditor topic={SCHEDULE_TOPIC} draft={draft} onClose={() => undefined} />); await once(user);
   await user.click(screen.getByRole('combobox', { name: i18n.t('sendLater.destination') })); await user.click(screen.getByRole('option', { name: i18n.t('sendLater.newThread') }));
   await user.click(screen.getByRole('button', { name: i18n.t('common.save') })); await screen.findByRole('alert'); await user.click(screen.getByRole('button', { name: i18n.t('common.save') }));
   await waitFor(() => expect(calls.create).toHaveBeenCalledTimes(2)); expect(calls.create.mock.calls[1]).toEqual(calls.create.mock.calls[0]);
 });
 for (const locale of ['en', 'zh-CN'] as const) it(`new-thread setup chooses a config without executing its ordinary native creator (${locale})`, async () => {
   await setLocale(locale);
-  const user = userEvent.setup(); show(<ScheduleEditor topic={SCHEDULE_TOPIC} draft={draft} onClose={() => undefined} />); once();
+  const user = userEvent.setup(); show(<ScheduleEditor topic={SCHEDULE_TOPIC} draft={draft} onClose={() => undefined} />); await once(user);
   await user.click(screen.getByRole('combobox', { name: i18n.t('sendLater.destination') })); await user.click(screen.getByRole('option', { name: i18n.t('sendLater.newThread') }));
   await user.click(screen.getByRole('checkbox', { name: i18n.t('sendLater.topicDefaults') })); await user.click(screen.getByRole('button', { name: i18n.t('sendLater.configure') }));
   await user.click(screen.getByRole('button', { name: i18n.t('sendLater.useSetup') })); expect(calls.create).not.toHaveBeenCalled();
@@ -130,7 +113,7 @@ for (const locale of ['en', 'zh-CN'] as const) it(`new-thread setup chooses a co
 it('does not clear or close under a replacement reader after a late accepted save', async () => {
   let finish: ((value: InputScheduleWriteResponse) => void) | undefined;
   calls.create.mockImplementation(() => new Promise((resolve) => { finish = resolve; })); const accepted = vi.fn(), close = vi.fn(), user = userEvent.setup();
-  show(<ScheduleEditor topic={SCHEDULE_TOPIC} draft={draft} onClose={close} onAccepted={accepted} />); once();
+  show(<ScheduleEditor topic={SCHEDULE_TOPIC} draft={draft} onClose={close} onAccepted={accepted} />); await once(user);
   await user.click(screen.getByRole('combobox', { name: i18n.t('sendLater.destination') })); await user.click(screen.getByRole('option', { name: i18n.t('sendLater.newThread') }));
   await user.click(screen.getByRole('button', { name: i18n.t('common.save') })); await waitFor(() => expect(calls.create).toHaveBeenCalledOnce()); calls.same.mockReturnValue(false);
   await act(async () => { finish?.({ projection: 'receipt', schedule_id: 'made', revision: 1, topic_seq: 1 }); await Promise.resolve(); }); expect(accepted).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled();

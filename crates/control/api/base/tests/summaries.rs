@@ -36,7 +36,7 @@ use orch_link_contract::commands::{
 };
 use orch_link_contract::events::TurnOutcome;
 use orch_settings::Target;
-use orch_types::{Id, Json, Time, new_id};
+use orch_types::{Id, Json, new_id};
 use rig::{MODEL, Scene, eventually, turn_began, turn_ended};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -48,7 +48,6 @@ async fn configure(s: &Scene, value: Json) {
         .call(NodeSettingSet, &[&s.tree.topic.base.id, &"auto.summarizer"])
         .token(&s.ada.token)
         .body(&NodeSettingSetBody {
-            model_choice: None,
             value,
             locked: None,
             expected_revision: None,
@@ -180,7 +179,7 @@ async fn switching_off_each_source_or_deleting_its_provider_stops_an_accepted_su
         });
         configure(
             &s,
-            json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+            json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
         )
         .await;
         s.rig
@@ -439,7 +438,7 @@ async fn the_first_turn_updates_auto_fields_defined_tags_and_the_topic_and_count
     let calls = script(&s, false);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     for (key, value) in [
@@ -602,7 +601,7 @@ async fn a_person_wins_a_race_with_a_real_summary_call_and_that_call_does_not_de
     script(&s, false);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     s.rig
@@ -661,21 +660,6 @@ async fn a_person_wins_a_race_with_a_real_summary_call_and_that_call_does_not_de
         panic!("a thread");
     };
     assert_eq!(after.base.name, "The team's chosen title");
-    let captured = serde_json::to_value(&after.base).unwrap();
-    assert_eq!(
-        captured["automatic_fields"]["title"]["last_attempt"]["outcome"],
-        json!("discarded")
-    );
-    assert_eq!(
-        captured["automatic_fields"]["title"]["last_attempt"]["discard_reason"],
-        json!("changed_by_person")
-    );
-    let canonical: Option<Json> = sqlx::query_scalar("SELECT measurement_states->'reported_tokens' FROM usage_events WHERE origin='orch' AND purpose='summary' LIMIT 1")
-        .fetch_one(s.rig.db.pool()).await.unwrap();
-    assert_eq!(
-        captured["automatic_fields"]["title"]["last_attempt"]["captured_usage"],
-        canonical.unwrap_or(Json::Null)
-    );
     assert_eq!(
         after.base.title_source,
         orch_api_contract::nodes::FieldSource::User
@@ -761,7 +745,7 @@ async fn no_chosen_producer_or_a_setting_writer_without_provider_use_makes_no_ca
     let provider = api_provider(&s).await;
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     // A historical writer who has since lost Use remains the writer; authority is read at issue.
@@ -791,17 +775,9 @@ async fn malformed_text_is_charged_and_backed_off_while_a_full_shared_cap_skips_
     script(&s, true);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
-    s.rig
-        .world
-        .set_at(
-            Target::Node(s.tree.topic.base.id),
-            "summary.retry_ceiling_secs",
-            json!(90),
-        )
-        .await;
     s.rig
         .world
         .set_at(
@@ -820,31 +796,7 @@ async fn malformed_text_is_charged_and_backed_off_while_a_full_shared_cap_skips_
     assert_eq!(attempts(&s, id).await.0, 1);
     let delay: i64 = sqlx::query_scalar("SELECT EXTRACT(epoch FROM next_at-last_at)::bigint FROM node_summary_state WHERE node_id=$1")
         .bind(id).fetch_one(s.rig.db.pool()).await.unwrap();
-    assert_eq!(delay, 90);
-    let Node::Thread(captured_node) = places::read(&s.rig.world, &s.ada, id).await else {
-        panic!("a thread");
-    };
-    let captured = serde_json::to_value(captured_node.base).unwrap();
-    assert_eq!(
-        captured["automatic_fields"]["title"]["schedule"]["retry_ceiling"],
-        json!(90)
-    );
-    s.rig
-        .world
-        .set_at(
-            Target::Node(s.tree.topic.base.id),
-            "summary.retry_ceiling_secs",
-            json!(6000),
-        )
-        .await;
-    let Node::Thread(later_node) = places::read(&s.rig.world, &s.ada, id).await else {
-        panic!("a thread");
-    };
-    assert_eq!(
-        serde_json::to_value(later_node.base).unwrap()["automatic_fields"]["title"]["schedule"]["retry_ceiling"],
-        json!(90),
-        "a current default cannot rewrite the captured retry policy"
-    );
+    assert_eq!(delay, 240);
     assert_eq!(s.rig.commands.issued_of("provider.complete"), 1);
     let charged: (i64, i64) = sqlx::query_as("SELECT count(*),sum(total_tokens)::bigint FROM usage_events WHERE origin='orch' AND purpose='summary' AND counted")
         .fetch_one(s.rig.db.pool()).await.unwrap();
@@ -913,26 +865,6 @@ async fn malformed_text_is_charged_and_backed_off_while_a_full_shared_cap_skips_
         attempts(&s, id).await.1.as_deref(),
         Some("A usage cap has no room for summaries")
     );
-    let Node::Thread(current) = places::read(&s.rig.world, &s.ada, id).await else {
-        panic!("a thread")
-    };
-    let recorded = current
-        .base
-        .automatic_fields
-        .expect("automatic work has captured field facts");
-    let schedule = recorded
-        .title
-        .schedule
-        .expect("a skip keeps its attempt schedule");
-    assert_eq!(
-        schedule.reason,
-        Some(orch_api_contract::summary_facts::AutomaticSkipReason::CapNoRoom)
-    );
-    assert_eq!(
-        schedule.last_attempt_at,
-        Some(Time::new(s.rig.world.now())),
-        "an unpaid skip is still an actual field attempt"
-    );
 }
 
 #[tokio::test]
@@ -951,7 +883,7 @@ async fn a_handoff_uses_the_chosen_producer_and_keeps_an_indexed_full_file_and_t
     script(&s, false);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     let text = handoff(&s.rig.engine, id, None, request).await.unwrap();
@@ -984,7 +916,7 @@ async fn material_sent_to_a_different_explicitly_chosen_provider_is_redacted_bef
     let seen = script(&s, false);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     s.rig
@@ -1070,7 +1002,7 @@ async fn recovering_an_already_counted_completion_adds_neither_a_model_call_nor_
     script(&s, false);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     s.rig
@@ -1127,7 +1059,6 @@ async fn set_at_topic(s: &Scene, key: &str, value: Json) {
         .call(NodeSettingSet, &[&s.tree.topic.base.id, &key])
         .token(&s.ada.token)
         .body(&NodeSettingSetBody {
-            model_choice: None,
             value,
             locked: None,
             expected_revision: None,
@@ -1155,7 +1086,7 @@ async fn a_long_threads_handoff_sends_the_newest_turns_in_brief_and_the_older_on
     let seen = script(&s, false);
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     // The model's entry names no window, so the one every such model has (32 000 tokens) is taken; three percent of
@@ -1248,7 +1179,7 @@ async fn the_plan_of_a_summary_shows_what_it_will_send_and_what_that_costs_befor
     let provider = api_provider(&s).await;
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     let with = preflight(&s, id, &request).await;
@@ -1318,7 +1249,7 @@ async fn the_estimate_of_a_summary_counts_the_room_a_model_that_reasons_is_left_
     let provider = api_provider(&s).await;
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}},"answer_max_output_tokens":300,"reasoning_tokens":700}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL,"answer_max_output_tokens":300,"reasoning_tokens":700}),
     )
     .await;
     sqlx::query("UPDATE provider_models SET parameters=parameters || $3::jsonb WHERE provider_id=$1 AND model_name=$2")
@@ -1405,7 +1336,7 @@ async fn a_report_of_met_is_checked_by_the_helper_and_a_not_yet_starts_the_next_
         });
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     let ada = Caller::session(s.ada.id());
@@ -1588,14 +1519,8 @@ async fn a_persons_refresh_of_a_thread_writes_its_paragraph_when_the_providers_k
         .body(&SummaryRefreshBody {
             client_id: new_id(),
             model: Some(SummaryModelChoice {
-                backend: orch_provider_contract::capabilities::BackendRef {
-                    route: "summarizer-model.complete".into(),
-                    offering: Some(orch_provider_contract::capabilities::OfferingRef {
-                        provider,
-                        offering: MODEL.into(),
-                    }),
-                    ..Default::default()
-                },
+                provider_id: provider,
+                model: MODEL.into(),
                 params: None,
             }),
             range: None,
@@ -1630,7 +1555,7 @@ async fn an_automatic_refresh_of_a_thread_writes_its_paragraph_when_the_provider
     let unit = key_in_a_container(&s, provider).await;
     configure(
         &s,
-        json!({"kind":"model","backend":{"route":"summarizer-model.complete","offering":{"provider":provider,"offering":MODEL}}}),
+        json!({"kind":"model","provider_id":provider,"model_name":MODEL}),
     )
     .await;
     s.rig

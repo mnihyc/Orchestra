@@ -13,7 +13,6 @@ import { useTranslation } from 'react-i18next';
 
 import { clearGoal, updateGoal } from '@/api/goals';
 import { openGoalEditor } from '@/features/goal/editor';
-import { GoalHelperFacts } from '@/features/goal/GoalHelperFacts';
 import { chipOf, elapsedMs, figures, isLive, limitStillReached, reasonWords, waitingWords, type GoalChip } from '@/features/goal/model';
 import type { Thread } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
@@ -55,7 +54,8 @@ export function GoalLine({ thread }: { thread: Thread }) {
   const why = chip === 'waiting' && goal.status === 'active'
     ? waitingWords(goal, t)
     : goal.status === 'paused' || goal.status === 'stopped' ? reasonWords(goal, t, locale) : null;
-  const how = goal.status === 'met' && goal.last_report?.checked_by === 'person' ? t('goals.line.byPerson') : null;
+  const how = goal.status === 'met' ? goal.last_report?.checked_by === 'helper' ? t('goals.line.byHelper')
+    : goal.last_report?.checked_by === 'person' ? t('goals.line.byPerson') : null : null;
   const unchecked = goal.status === 'paused' && goal.reason === 'unchecked';
   const checking = goal.checking ? t('goals.checking') : null;
   const condition = t('goals.line.condition', { condition: goal.condition });
@@ -102,7 +102,6 @@ export function GoalLine({ thread }: { thread: Thread }) {
         </span>
         <span className={cx('hidden min-w-0 max-w-[45%] shrink truncate tabular-nums @xl:inline', !quiet && 'text-warning')} data-goal-figures>{side}</span>
         <span className="hidden @xl:flex">{acts}</span>
-        <GoalHelperFacts report={goal.last_report} checking={goal.checking} stateSaid={chip === 'unchecked'} />
       </div>
       {open && (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 @xl:hidden">

@@ -1,12 +1,9 @@
 // @vitest-environment node
 /** A read that was cancelled or overtaken is no failure of a feed, however often the reader changes the demand. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { NetworkError, READ_RETRY_PAUSES_MS } from '@/lib/requests';
-import { supersededRead } from '@/api/reads';
+import { READ_RETRY_PAUSES_MS } from '@/lib/requests';
 import type { RealtimeSocket } from '@/realtime/socket';
-import { type DurableFeed, followFeed, isCancellation, loadWithRetries, type Loaded } from '@/realtime/sync';
-import { client } from '@/api/client';
-import { readAttemptFacts, requestReader } from '@/lib/readAttempts';
+import { type DurableFeed, followFeed, isCancellation, type Loaded } from '@/realtime/sync';
 
 interface Data { words: string[] }
 const socket = { subscribe: () => ({ unsubscribe: () => undefined }) } as unknown as RealtimeSocket;
@@ -35,22 +32,6 @@ it('knows a cancelled read from a failed one', () => {
   expect(isCancellation(cancelled())).toBe(true);
   expect(isCancellation(new DOMException('Timed out', 'TimeoutError'))).toBe(false);
   expect(isCancellation(new Error('The server refused'))).toBe(false);
-  expect(isCancellation(supersededRead())).toBe(true);
-});
-
-it('ends an admitted native retry when its view leaves without making another hidden read', async () => {
-  const error = new NetworkError('failed'), controller = new AbortController();
-  const reader = client.session.getState(), identity = requestReader(reader.userId, reader.readerVersion);
-  const load = vi.fn<() => Promise<string>>().mockRejectedValue(error);
-  let terminal: unknown;
-  const done = loadWithRetries(load, controller.signal).catch((failure: unknown) => { terminal = failure; });
-  try {
-    const at = Date.now(); await vi.advanceTimersByTimeAsync(0);
-    expect(readAttemptFacts(error, identity)).toMatchObject({ read_attempt: 1, phase: 'waiting', scheduled_retry_at: at + READ_RETRY_PAUSES_MS[0] });
-    controller.abort(); await vi.advanceTimersByTimeAsync(0); await done;
-    expect(terminal).toMatchObject({ name: 'AbortError' });
-    await vi.advanceTimersByTimeAsync(10_000); expect(load).toHaveBeenCalledOnce(); expect(readAttemptFacts(error, identity)).toBeNull();
-  } finally { controller.abort(); await vi.advanceTimersByTimeAsync(10_000); await done; }
 });
 
 it('asks again after a cancelled read and does not report it', async () => {
@@ -125,62 +106,4 @@ it('reports a read that really failed at once and does not ask again by itself',
   await vi.advanceTimersByTimeAsync(10_000);
   expect(failed).toHaveBeenCalledTimes(1);
   expect(load).toHaveBeenCalledTimes(1);
-});
-
-it('recovers the current durable window silently when a shared read is superseded', async () => {
-  const load = vi.fn<DurableFeed<Data>['load']>()
-    .mockResolvedValueOnce({ seq: 7, complete: true, data: { words: ['admitted window'] } })
-    .mockRejectedValueOnce(supersededRead())
-    .mockResolvedValueOnce({ seq: 8, complete: true, data: { words: ['newer window'] } });
-  const { follower, held, failed, resetting } = follow(load);
-  await vi.advanceTimersByTimeAsync(0);
-  follower.refresh(); await vi.advanceTimersByTimeAsync(0);
-  expect(failed).not.toHaveBeenCalled(); expect(held).toEqual(['admitted window']);
-  expect(follower.lastSeq()).toBe(7); expect(resetting).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(READ_RETRY_PAUSES_MS[0]);
-  expect(load.mock.calls.map(([since]) => since)).toEqual([null, 7, 7]);
-  expect(held).toEqual(['newer window']); expect(follower.lastSeq()).toBe(8);
-  expect(failed).not.toHaveBeenCalled(); follower.stop();
-});
-
-
-it('joins simultaneous cursor refreshes into one catch-up and still reads a later demand', async () => {
-  let finish: ((value: Loaded<Data>) => void) | undefined;
-  const load = vi.fn<DurableFeed<Data>['load']>()
-    .mockResolvedValueOnce({ seq: 7, complete: true, data: { words: ['admitted window'] } })
-    .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
-    .mockResolvedValue({ seq: 9, complete: true, data: { words: ['later demand'] } });
-  const { follower, held } = follow(load);
-  try {
-    await vi.advanceTimersByTimeAsync(0);
-    follower.refresh(); follower.refresh();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(load.mock.calls.map(([since]) => since)).toEqual([null, 7]);
-    finish?.({ seq: 8, complete: true, data: { words: ['caught up'] } });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(load.mock.calls.map(([since]) => since)).toEqual([null, 7]);
-    expect(held).toEqual(['caught up']);
-    follower.refresh(); await vi.advanceTimersByTimeAsync(0);
-    expect(load.mock.calls.map(([since]) => since)).toEqual([null, 7, 8]);
-    expect(held).toEqual(['later demand']);
-  } finally { follower.stop(); }
-});
-
-
-it('keeps a new refresh received during transport because it can describe a later write', async () => {
-  let finish: ((value: Loaded<Data>) => void) | undefined;
-  const load = vi.fn<DurableFeed<Data>['load']>()
-    .mockResolvedValueOnce({ seq: 7, complete: true, data: { words: ['admitted window'] } })
-    .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
-    .mockResolvedValue({ seq: 9, complete: true, data: { words: ['newly committed write'] } });
-  const { follower, held } = follow(load);
-  try {
-    await vi.advanceTimersByTimeAsync(0);
-    follower.refresh(); await vi.advanceTimersByTimeAsync(0);
-    follower.refresh();
-    finish?.({ seq: 8, complete: true, data: { words: ['earlier snapshot'] } });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(load.mock.calls.map(([since]) => since)).toEqual([null, 7, 8]);
-    expect(held).toEqual(['newly committed write']);
-  } finally { follower.stop(); }
 });

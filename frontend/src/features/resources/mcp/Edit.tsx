@@ -18,7 +18,6 @@ import { StateLine } from '@/ui/StateLine';
 import { Switch } from '@/ui/Switch';
 import { Textarea } from '@/ui/Textarea';
 import { chooseAuthentication, chooseTransport, connection, definitionIssue, secretWrites, strings, type Authentication, type Definition, type Transport } from './definition';
-import { ApplicationTip } from '@/features/storage/Impact';
 
 export function EditMcp({ server: offered, onClose, onCreated }: { server?: McpServer; onClose: () => void; onCreated?: (server: McpServer) => void }) {
   const { t } = useTranslation();
@@ -50,7 +49,6 @@ export function EditMcp({ server: offered, onClose, onCreated }: { server?: McpS
   const nameValid = /^[a-z][a-z0-9_-]{1,31}$/u.test(name.trim());
   const saved = { name: server?.name, description: server?.description, enabled: server?.enabled };
   const changed = name !== saved.name || description !== saved.description || enabled !== saved.enabled || (!imported && (specChanged || Object.keys(secrets).length > 0));
-  const runtimeChanged=server!==undefined&&(name.trim()!==server.name||enabled!==server.enabled||!imported&&(specChanged||Object.keys(secrets).length>0));
   const valid = nameValid && (server !== undefined || home !== '') && (imported || spec !== null && (!specChanged && server !== undefined || issue === null) && !needsValue && !namesMissing);
   const save = useMutation({ mutationFn: () => {
     if (!valid || spec === null) throw new Error(t('resourceDetails.mcp.form.invalidDefinition'));
@@ -120,6 +118,5 @@ export function EditMcp({ server: offered, onClose, onCreated }: { server?: McpS
       </div>}
     </details>
     {server !== undefined && <Switch label={t('resourceDetails.enabled')} checked={enabled} disabled={save.isPending} onCheckedChange={setEnabled} />}
-    {runtimeChanged&&<ApplicationTip target={{object:{kind:'mcp_server',id:server.id},model_id:null}} kind={enabled?'change':'disable'} interrupts={server.enabled&&!enabled}/>}
   </EditDialog>;
 }

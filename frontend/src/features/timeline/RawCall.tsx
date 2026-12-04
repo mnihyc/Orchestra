@@ -10,8 +10,6 @@ import { useTranslation } from 'react-i18next';
 
 import { outputRetention } from './output';
 import { threadQueryRead } from '@/api/threadRead';
-import { readData, useReadRecovery } from '@/api/reads';
-import { useViewShown } from '@/features/workbench/viewOpening';
 import { fetchRaw } from '@/api/threads';
 import { traceRequest } from '@/api/trace';
 import { useTimelineContext } from '@/features/timeline/context';
@@ -19,10 +17,11 @@ import type { Item, RawCall as RawBody } from '@/generated/api-types';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { CodeBlock } from '@/ui/CodeBlock';
 import { CopyButton } from '@/ui/CopyButton';
-import { ReadFeedback } from '@/ui/ReadFeedback';
+import { ErrorState } from '@/ui/ErrorState';
 import { Input } from '@/ui/Input';
 import { InlineAlert } from '@/ui/InlineAlert';
 import { JsonTree } from '@/ui/JsonTree';
+import { SkeletonRows } from '@/ui/Skeleton';
 import { FileAttachment } from '@/features/files/FileChip';
 import { blobSource } from '@/features/files/source';
 
@@ -44,10 +43,8 @@ export function useRawCall(item: RawItem, enabled = true) {
   const { threadId, inspection } = useTimelineContext();
   const read = useThreadReadRef(threadId);
   const reading = threadQueryRead(read, ['thread-raw', threadId, item.id, item.seq_updated]);
-  const shown = useViewShown();
-  const key = inspection === undefined ? reading.key : ['inspection-raw', read.key, threadId, item.id, item.seq_updated, inspection.continuationId ?? null];
-  const query = useQuery({
-    queryKey: key,
+  return useQuery({
+    queryKey: inspection === undefined ? reading.key : ['inspection-raw', read.key, threadId, item.id, item.seq_updated, inspection.continuationId ?? null],
     queryFn: async ({ signal }): Promise<RawBody> => {
       if (inspection !== undefined) {
         const answer = await traceRequest(`/threads/${inspection.threadId}/items/${item.id}/raw?inspect_deleted=true${inspection.continuationId === undefined ? '' : `&continuation_id=${encodeURIComponent(inspection.continuationId)}`}`, { signal });
@@ -55,22 +52,19 @@ export function useRawCall(item: RawItem, enabled = true) {
       }
       return fetchRaw(read, item.id, signal, await reading.capture(signal));
     },
-    enabled: enabled && shown && (inspection !== undefined || reading.enabled),
+    enabled: enabled && (inspection !== undefined || reading.enabled),
     staleTime: Infinity,
   });
-  useReadRecovery(query, shown, key);
-  return query;
 }
 
 /** What it is read as: the call, once it is read; a line where it could not be, with Try again. */
 export function RawCall({ item }: { item: RawItem }) {
   const { t } = useTranslation();
   const raw = useRawCall(item);
-  const body = readData(raw);
-  if (body !== undefined) return <RawCallView item={item} raw={body} />;
+  if (raw.data !== undefined) return <RawCallView item={item} raw={raw.data} />;
   return (
     <div data-raw={item.id}>
-      <ReadFeedback read={raw} title={t('timeline.raw.readFailure')} pending />
+      {raw.isError ? <ErrorState compact title={t('timeline.raw.readFailure')} error={raw.error} retrying={raw.isRefetching} onRetry={() => void raw.refetch()} /> : <SkeletonRows read={raw} rows={3} />}
     </div>
   );
 }

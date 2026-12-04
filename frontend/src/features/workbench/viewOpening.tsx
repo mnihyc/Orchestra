@@ -5,7 +5,7 @@ import { openingId } from '@/lib/opening';
 import { newActKey } from '@/lib/requests';
 import { KeptQueryScope } from '@/features/workbench/KeptQueries';
 import { KeptModelScope } from '@/features/workbench/KeptModels';
-import { clearPageBodies, forgetPageBody, pageReadShown } from '@/features/workbench/pageReads';
+import { pageReadShown } from '@/features/workbench/pageReads';
 
 /** Undefined is a page outside the workbench; null is a kept view with no visible slot. */
 export const ViewOpeningContext = createContext<string | null | undefined>(undefined);
@@ -104,7 +104,6 @@ export function showViewOpening(key: string, route = openingId()): () => void {
 }
 
 export function forgetViewOpening(key: string): void {
-  forgetPageBody(key);
   instanceRoutes.delete(key);
   if (!openings.delete(key)) return;
   for (const listener of listeners) listener();
@@ -112,7 +111,6 @@ export function forgetViewOpening(key: string): void {
 
 /** A new person must not inherit another reader's already-admitted view lifetime. */
 export function clearViewOpenings(): void {
-  clearPageBodies();
   openings.clear();
   instanceRoutes.clear();
   for (const listener of listeners) listener();
@@ -124,14 +122,13 @@ function visibleOpening(key: string, route: string): string | null {
   return entry.route === route ? entry.nonce : route;
 }
 
-export function ViewOpening({ view, route, children, hold = false, covered = false }: { view: string; route: string; children: ReactNode; hold?: boolean; covered?: boolean }) {
+export function ViewOpening({ view, route, children, hold = false }: { view: string; route: string; children: ReactNode; hold?: boolean }) {
   const [work, setWork] = useState<ReadonlySet<symbol>>(new Set());
   const keep = useCallback((owner: symbol) => {
     setWork((before) => new Set([...before, owner]));
     return () => setWork((before) => { const next = new Set(before); next.delete(owner); return next; });
   }, []);
-  // Leaving the front of a group takes effect in its layout commit. Admission still needs a displayed slot.
-  const nonce = useSyncExternalStore(subscribe, () => covered ? null : visibleOpening(view, route), () => null);
+  const nonce = useSyncExternalStore(subscribe, () => visibleOpening(view, route), () => null);
   const started = useSyncExternalStore(subscribe, () => (openings.get(view)?.nonce ?? null) !== null, () => false);
   useLayoutEffect(() => { if (started) pageReadShown(view, nonce !== null); }, [view, nonce, started]);
   // Unseen views must not even render: hidden Activity alone can pre-render Suspense data/code.

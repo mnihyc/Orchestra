@@ -1,4 +1,4 @@
-import { environmentQuery, disableEnvironment, enableEnvironment, keepEnvironmentAwake, startEnvironment, stopEnvironment } from '@/api/environments';
+import { environmentQuery } from '@/api/environments';
 import { currentResourceDetail, ResourceReadDialog, useCurrentResourceDetail } from '@/features/resources/ReadDialog';
 import { homeMoveEntries } from '@/features/duplicate/move';
 import { resourceDuplicateEntries } from '@/features/duplicate/target';
@@ -11,8 +11,10 @@ import { resourceDuplicateEntries } from '@/features/duplicate/target';
  * share. An act that is under way shows on its row, and on the page, until the server has answered.
  */
 import { resourceImpactQuery } from '@/api/resource-impact';
-import { StopTip } from '@/features/storage/Impact';
+import { ImpactCounts } from '@/features/storage/Impact';
 import { useResourceEnable, type EnableResource } from '@/features/storage/Enable';
+import { SkeletonRows } from '@/ui/Skeleton';
+import { ErrorState } from '@/ui/ErrorState';
 import { Input } from '@/ui/Input';
 import { useResourceCleanup } from '@/features/storage/acts';
 import { useMutation,useQuery } from '@tanstack/react-query';
@@ -25,12 +27,13 @@ import { client } from '@/api/client';
 
 import { DeclareLostDialog } from '@/features/resources/DeclareLost';
 import { openChange } from '@/features/change/target';
+import { disableEnvironment, enableEnvironment, keepEnvironmentAwake, startEnvironment, stopEnvironment } from '@/api/environments';
 import { type Act, type BulkAct, BulkNames, entriesOf, managedAct, keysOf, type ListActs, type RowActs, useBusy, useCopyLink, shareAct } from '@/features/resources/acts';
 import { EditEnvironment } from '@/features/resources/environments/Edit';
 import type { EnvironmentTab } from '@/features/resources/environments/Environment';
 import { RemoveEnvironmentDialog } from '@/features/resources/environments/Remove';
 import { RestartEnvironmentDialog } from '@/features/resources/environments/Restart';
-import { environmentDisplayStatus, environmentLifecycle, isBusy } from '@/features/resources/environments/words';
+import { isBusy } from '@/features/resources/environments/words';
 import type { EnvironmentListRow, Environment as FullEnvironment } from '@/generated/api-types';
 import { holds } from '@/lib/permissions';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
@@ -75,8 +78,7 @@ export function useEnvironmentActs(options: { onTab?: (environment: Environment,
   const [pauseDraft,setPauseDraft]=useState({id:'',text:''});
   const pauseNote=pauseDraft.id===asked?.environment.id?pauseDraft.text:'';
   const setPauseNote=(text:string)=>setPauseDraft({id:asked?.environment.id??'',text});
-  // The running count is the only fact read for Disable; it never holds the act up.
-  const impact=useQuery({...resourceImpactQuery({object:{kind:'environment',id:asked?.environment.id??''},model_id:null}),enabled:asked?.what==='disable'});
+  const impact=useQuery({...resourceImpactQuery({object:{kind:'environment',id:asked?.environment.id??''},model_id:null}),enabled:asked?.what==='disable'||asked?.what==='delete'});
   const [updating, setUpdating] = useState<string[] | null>(null);
 
   const toTab = (environment: Environment, tab: EnvironmentTab) => {
@@ -103,24 +105,15 @@ export function useEnvironmentActs(options: { onTab?: (environment: Environment,
     },
   });
 
-  const isUnit = (environment: Environment) => 'facts' in environment ? environmentLifecycle(environment) === 'unit' : environment.lifecycle === 'unit';
-  const startApplicable = (environment: Environment) => {
-    const status = environmentDisplayStatus(environment);
-    return isUnit(environment) && canStartNetwork(environment) && (status === 'stopped' || status === 'none');
-  };
+  const startApplicable = (environment: Environment) => environment.machine === null && canStartNetwork(environment) && (environment.status === 'stopped' || environment.status === 'none');
   const canStart = (environment: Environment) => holds(environment.access, 'environment.manage') && startApplicable(environment);
-  const stopApplicable = (environment: Environment) => {
-    const status = environmentDisplayStatus(environment);
-    const ownProvision = environment.job?.kind === 'environment_provision'
-      && (environment.job.state === 'queued' || environment.job.state === 'running');
-    return isUnit(environment) && (status === 'running' || status === 'offline' || status === 'provisioning' && ownProvision);
-  };
+  const stopApplicable = (environment: Environment) => environment.machine === null && environment.status === 'running';
   const canStop = (environment: Environment) => holds(environment.access, 'environment.manage') && stopApplicable(environment);
 
   const actsOf = (environment: Environment, where: 'row' | 'page'): RowActs & { edit: Act | null } => {
     const manage = holds(environment.access, 'environment.manage');
     const guarded = (act: Act | null) => managedAct(act, manage, t('resources.act.manageRequired'));
-    const working = busy(environment.id) || (isBusy(environmentDisplayStatus(environment)) && !stopApplicable(environment));
+    const working = busy(environment.id) || isBusy(environment.status);
     const open: Act | null =
       where === 'row' ? { id: 'open', label: t('resources.act.open'), icon: <ArrowRight aria-hidden />, run: () => void navigate({ to: '/resources/environments/$id', params: { id: environment.id } }) } : null;
     const startAct: Act | null = guarded(startApplicable(environment) ? {
@@ -159,7 +152,7 @@ export function useEnvironmentActs(options: { onTab?: (environment: Environment,
     const copy: Act = { id: 'copy-link', label: t('resources.act.copyLink'), icon: <Copy aria-hidden />, run: () => copyLink({ kind: 'environment', id: environment.id }) };
     const del: Act | null = guarded({ id: 'delete', label: t('trace.removeEntry'), icon: <Trash2 aria-hidden />, danger: true, run: () => setAsked({ what: 'delete', environment }) });
     // What changes where and on what it runs, each a plan read before anything is done: for one that Orch made.
-    const changed = isUnit(environment) && environment.status !== 'lost';
+    const changed = environment.machine === null && environment.status !== 'lost';
     const target = { kind: 'environment' as const, id: environment.id, name: environment.name };
     const updateAct: Act | null = guarded(changed ? { id: 'update', label: t('change.env.menu.update'), icon: <RefreshCw aria-hidden />, run: () => openChange(target, { kind: 'update' }) } : null);
     const recreateAct: Act | null = guarded(changed ? { id: 'recreate', label: t('change.env.menu.recreate'), icon: <RotateCcw aria-hidden />, run: () => openChange(target, { kind: 'recreate' }) } : null);
@@ -242,6 +235,7 @@ export function useEnvironmentActs(options: { onTab?: (environment: Environment,
       {asked?.what === 'restart' && <RestartEnvironmentDialog environment={asked.environment} onClose={()=>setAsked(null)} />}
       <ConfirmDialog
         open={asked?.what === 'disable'}
+        disabled={impact.isPending||impact.isError}
         admin={adminSpec(asked?.environment, 'environment.manage')}
         onOpenChange={(next) => !next && setAsked(null)}
         title={t('environments.danger.disableTitle', { name: asked?.environment.name ?? '' })}
@@ -251,7 +245,7 @@ export function useEnvironmentActs(options: { onTab?: (environment: Environment,
         error={disable.error ?? undefined}
         onConfirm={() => asked !== null && disable.mutate(asked.environment)}
       >
-        <div className="flex flex-col gap-3"><StopTip read={impact} kind="disable" /><Input label={t('resourceImpact.note')} optional value={pauseNote} onChange={(event)=>setPauseNote(event.target.value)} /></div>
+        <div className="flex flex-col gap-3">{impact.isPending?<SkeletonRows read={impact} rows={2} />:impact.isError?<ErrorState compact error={impact.error} onRetry={()=>void impact.refetch()} />:<ImpactCounts impact={impact.data} kind="disable" />}<Input label={t('resourceImpact.note')} optional value={pauseNote} onChange={(event)=>setPauseNote(event.target.value)} /></div>
       </ConfirmDialog>
     </>
   );
@@ -261,7 +255,7 @@ export function useEnvironmentActs(options: { onTab?: (environment: Environment,
     ask: (what, environment) => setAsked({ what, environment }),
     enable: askEnable,
     keepAwake: (environment) =>
-      holds(environment.access, 'environment.manage') && isUnit(environment) && environment.status === 'running'
+      holds(environment.access, 'environment.manage') && environment.machine === null && environment.status === 'running'
         ? {
             id: 'keep',
             label: t('environments.act.keepButton'),

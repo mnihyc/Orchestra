@@ -1,6 +1,6 @@
 //! An input's files written before a turn, a lease or a model request exists; an input whose files cannot be had is held, each file named with why, until its author recovers it.
 //!
-//! Pre-flight checks the oldest ready input before making a turn. Workspace images are materialized;
+//! Pre-flight checks the oldest ready input before making a turn. Images are always materialized;
 //! when native image input is unavailable the model receives their verified paths instead.
 //! An input that carries files has them written first: the thread is `starting` with the step `files`
 //! and no turn, the input waits with the detail [`PREPARING`], and the supervisor's look at the thread
@@ -15,7 +15,6 @@ use crate::delivery::{self, Delivering, Placement, Slot};
 use crate::engine::Engine;
 use crate::environments::Standing;
 use crate::error::EngineError;
-use crate::tools::capability_service::delegation::ParentLink;
 use crate::unit::Unit;
 use orch_api_contract::source::{SourceInfo, SourceState};
 use orch_api_contract::threads::ContentPart;
@@ -81,8 +80,6 @@ enum Prepared {
     Held(Json),
     /// The input goes back to waiting as it was (it is gone, or its environment is); pre-flight says why.
     Back,
-    /// The input belongs in the held queue until Resume.
-    Stopped,
     /// Its environment cannot be had now, for this reason: the input waits where it stood and the thread
     /// is blocked as `environment_unavailable`, as a turn's start leaves it.
     Unavailable(String),
@@ -146,9 +143,6 @@ impl Engine {
         thread: &ThreadRow,
         input: &mut InputRow,
     ) -> Result<Gate, EngineError> {
-        if ParentLink::uses_frozen_input(unit.conn, thread.node_id, input).await? {
-            return Ok(Gate::Pass);
-        }
         let content: Vec<ContentPart> = serde_json::from_value(input.content.clone())?;
         let before = delivery::plan(input.id, &content);
         let prepared = self.prepare_pastes(unit.conn, thread, &content).await?;
@@ -255,25 +249,11 @@ impl Engine {
                 .await?
                 .into_iter()
                 .find(|input| input.state_detail.as_deref() == Some(PREPARING));
-            if let Some(input) = &input
-                && ParentLink::uses_frozen_input(&mut conn, thread_id, input).await?
-            {
-                let input_id = input.id;
-                drop(conn);
-                return self
-                    .end_preparation(thread_id, Some(input_id), Prepared::Back)
-                    .await;
-            }
             (thread, input)
         };
         let Some(input) = input else {
             return self.end_preparation(thread_id, None, Prepared::Back).await;
         };
-        if input.queue_held || (thread.queue_held && !crate::background_wake::is_wake(&input)) {
-            return self
-                .end_preparation(thread_id, Some(input.id), Prepared::Back)
-                .await;
-        }
         let Some((thread, input)) = self.refresh_preparing_pastes(&thread, &input).await? else {
             return Ok(());
         };
@@ -371,14 +351,12 @@ impl Engine {
             return Ok(Some((snapshot.clone(), input.clone())));
         }
         let cancel = tokio_util::sync::CancellationToken::new();
-        crate::engine::lock(&self.inner.preparation_reads)
-            .insert(snapshot.node_id, (input.id, cancel.clone()));
+        crate::engine::lock(&self.inner.preparation_reads).insert(snapshot.node_id, cancel.clone());
         let loaded = async {
             let mut conn = self.inner.db.acquire().await?;
             let current = threads::thread(&mut conn, snapshot.node_id).await?;
             let current_input = threads::input(&mut conn, input.id).await?;
             if self.is_stopped()
-                || threads::stop_work_pending(&mut conn, snapshot.node_id).await?
                 || !current.is_some_and(|thread| {
                     thread.state == thread_state::STARTING && thread.current_turn_id.is_none()
                 })
@@ -471,32 +449,18 @@ impl Engine {
             }
             let row = match input {
                 Some(id) => threads::input(&mut *unit.conn, id).await?.filter(|row| {
-                    row.continuation_id == thread.active_continuation_id
-                        && row.state == input_state::PENDING
+                    row.state == input_state::PENDING
                         && row.state_detail.as_deref() == Some(PREPARING)
                 }),
                 None => None,
             };
-            // Reclassify an interrupted preparation under the same lock as Resume. Its
-            // pending input keeps the visible Stop hold until the person releases the queue.
-            let prepared = if let Some(row) = &row
-                && (row.queue_held || (thread.queue_held && !crate::background_wake::is_wake(row)))
-            {
-                Prepared::Stopped
-            } else {
-                prepared
-            };
             let blocked = match &prepared {
                 Prepared::Unavailable(why) => Some(("environment_unavailable", why.clone())),
                 Prepared::SourceFailed => Some(("source_failed", SOURCE_FAILED_DETAIL.to_owned())),
-                Prepared::Ready | Prepared::Held(_) | Prepared::Back | Prepared::Stopped => None,
+                Prepared::Ready | Prepared::Held(_) | Prepared::Back => None,
             };
             if let Some(row) = &row {
                 match prepared {
-                    Prepared::Stopped => {
-                        let seq = unit.stamp(thread_id).await?;
-                        threads::hold_returned_preparation(unit.conn, row.id, seq).await?;
-                    }
                     Prepared::Ready => {
                         let seq = unit.stamp(thread_id).await?;
                         threads::hold_input(&mut *unit.conn, row.id, Some(FILES_READY), seq)

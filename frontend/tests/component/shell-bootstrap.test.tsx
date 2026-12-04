@@ -3,7 +3,6 @@ import type * as LiveModule from '@/realtime/live';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { clearSignInLanding, expectSignInLanding } from '@/api/landingOpening';
 import { adminModeQuery } from '@/api/adminMode';
 import { permissionsKey, permissionsQuery } from '@/api/access';
 import { notificationPrefsKey, notificationPrefsQuery, notifiersKey, notifiersQuery } from '@/api/notifications';
@@ -28,10 +27,9 @@ import type { MeBootstrapReply } from '@/generated/api-types';
 import { bootstrap } from '../doubles/bootstrap';
 import { World } from '../doubles/world';
 import { show } from './support';
-import { Wire } from '../unit/continuation-fixtures';
 
-const calls = vi.hoisted(() => ({ get: vi.fn<(path: string, options?: { signal?: AbortSignal }) => Promise<unknown>>(), admitted: vi.fn<(baseline?: boolean) => Promise<void>>(), joined: vi.fn<() => boolean>(), revision: vi.fn<typeof LiveModule.personalSourceRevision>() }));
-vi.mock('@/realtime/live', async (original) => ({ ...await original<typeof LiveModule>(), ensurePersonalSource: calls.admitted, personalSourceJoined: calls.joined, personalSourceRevision: calls.revision }));
+const calls = vi.hoisted(() => ({ get: vi.fn<(path: string, options?: { signal?: AbortSignal }) => Promise<unknown>>(), admitted: vi.fn<(baseline?: boolean) => Promise<void>>(), joined: vi.fn<() => boolean>() }));
+vi.mock('@/realtime/live', async (original) => ({ ...await original<typeof LiveModule>(), ensurePersonalSource: calls.admitted, personalSourceJoined: calls.joined }));
 vi.mock('@/api/client', async (original) => {
   const actual = await original<typeof ClientModule>();
   return { ...actual, api: { ...actual.api, GET: calls.get }, ok: (request: Promise<unknown>) => request };
@@ -47,7 +45,6 @@ beforeEach(async () => {
   calls.get.mockResolvedValue(data);
   calls.admitted.mockReset().mockResolvedValue();
   calls.joined.mockReset().mockReturnValue(false);
-  calls.revision.mockReset().mockImplementation(() => data.personal_revision);
 });
 function Readers() {
   useQuery(permissionsQuery);
@@ -65,112 +62,6 @@ function Gate() {
   return query.data === undefined ? <p>Loading</p> : <Readers />;
 }
 function paintContent() { mark('page/content', { user: data.person.id, reader: String(client.session.getState().readerVersion ?? 0) }); }
-it.each(['shell', 'counters'] as const)('keeps one startup read through actual source admission when %s starts first', async (first) => {
-  vi.useFakeTimers();
-  const session = client.session.getState();
-  const wire = new Wire();
-  vi.stubGlobal('WebSocket', function FakeWebSocket() { return wire; });
-  const live = await vi.importActual<typeof LiveModule>('@/realtime/live');
-  calls.admitted.mockImplementation(live.ensurePersonalSource);
-  calls.joined.mockImplementation(live.personalSourceJoined);
-  calls.revision.mockImplementation(live.personalSourceRevision);
-  applicationQueries.clear();
-  try {
-    client.adopt({ user: data.person, access_token: 'synthetic-startup-token', access_expires_at: new Date(Date.now() + 900_000).toISOString() });
-    const counter = first === 'counters' ? live.ensurePersonalSource() : Promise.resolve();
-    const reading = ensureShellBootstrap(applicationQueries, data.person.id);
-    await vi.waitFor(() => { expect(calls.get).toHaveBeenCalledOnce(); });
-    wire.ready();
-    const source = await wire.subscriptions.next();
-    expect(source.feed).toBe('user');
-    wire.say({ op: 'subscribed', id: source.id, feed: 'user', mode: 'delta', seq: data.personal_revision.inbox, personal_revision: data.personal_revision });
-    await reading; await counter;
-    paintContent();
-    await vi.advanceTimersByTimeAsync(BASELINE_CHECK_AFTER_MS * 5);
-    expect(calls.get.mock.calls.map(([path]) => path)).toEqual(['/me/bootstrap']);
-  } finally {
-    live.socket.stop(); live.feeds.clear(); retirePersonalEvents(); applicationQueries.clear();
-    client.session.setState(session); vi.unstubAllGlobals(); vi.useRealTimers();
-  }
-});
-it('keeps one bootstrap read when the joined live source has missed no personal change', async () => {
-  vi.useFakeTimers();
-  const session = client.session.getState();
-  const cache = new QueryClient({ defaultOptions: applicationQueries.getDefaultOptions() });
-  client.session.setState({ status: 'signed_in', userId: data.person.id });
-  calls.joined.mockReturnValueOnce(false).mockReturnValue(true);
-  try {
-    await ensureShellBootstrap(cache, data.person.id);
-    paintContent();
-    await vi.advanceTimersByTimeAsync(BASELINE_CHECK_AFTER_MS * 5);
-    expect(calls.get.mock.calls.map(([path]) => path)).toEqual(['/me/bootstrap']);
-  } finally { vi.useRealTimers(); retirePersonalEvents(); cache.clear(); client.session.setState(session); }
-});
-it.each(['current', 'behind'] as const)('opens Management from the landing and checks its shell only when its authority revision is behind (landing %s)', async (cut) => {
-  vi.useFakeTimers();
-  const session = client.session.getState();
-  const cache = new QueryClient({ defaultOptions: applicationQueries.getDefaultOptions() });
-  client.session.setState({ status: 'signed_in', userId: data.person.id });
-  calls.joined.mockReturnValueOnce(false).mockReturnValue(true);
-  const revision = { ...data.personal_revision };
-  if (cut === 'behind') revision.authority += 1;
-  calls.revision.mockReturnValue(revision);
-  calls.get.mockResolvedValueOnce({ shell: data, thread_id: null, thread: { status: 'omitted' } });
-  calls.get.mockResolvedValue({ ...data, personal_revision: revision });
-  expectSignInLanding(data.person.id);
-  try {
-    expect(await ensureShellBootstrap(cache, data.person.id)).toEqual(data);
-    expect(cache.getQueryData(adminModeQuery.queryKey)).toEqual({ available: true, as_admin: false });
-    expect(calls.get.mock.calls.map(([path]) => path)).toEqual(['/me/landing']);
-    paintContent();
-    await vi.advanceTimersByTimeAsync(BASELINE_CHECK_AFTER_MS * 5);
-    expect(calls.get.mock.calls.map(([path]) => path)).toEqual(cut === 'behind' ? ['/me/landing', '/me/bootstrap'] : ['/me/landing']);
-  } finally {
-    clearSignInLanding(); vi.useRealTimers(); retirePersonalEvents(); cache.clear(); client.session.setState(session);
-  }
-});
-it.each(['personal', 'inbox', 'meta', 'authority'] as const)('repairs a real gap in %s once without holding up the first content', async (member) => {
-  vi.useFakeTimers();
-  const session = client.session.getState();
-  const cache = new QueryClient({ defaultOptions: applicationQueries.getDefaultOptions() });
-  client.session.setState({ status: 'signed_in', userId: data.person.id });
-  calls.joined.mockReturnValueOnce(false).mockReturnValue(true);
-  calls.revision.mockReturnValue({ ...data.personal_revision, [member]: data.personal_revision[member] + 1 });
-  try {
-    expect((await ensureShellBootstrap(cache, data.person.id)).person.id).toBe(data.person.id);
-    expect(calls.get).toHaveBeenCalledOnce();
-    paintContent();
-    await vi.advanceTimersByTimeAsync(BASELINE_CHECK_AFTER_MS);
-    await vi.waitFor(() => { expect(calls.get).toHaveBeenCalledTimes(2); });
-    await vi.advanceTimersByTimeAsync(BASELINE_CHECK_AFTER_MS * 5);
-    expect(calls.get).toHaveBeenCalledTimes(2);
-  } finally { vi.useRealTimers(); retirePersonalEvents(); cache.clear(); client.session.setState(session); }
-});
-it('uses a baseline newer than admission without another read and drops a former reader’s delayed join', async () => {
-  vi.useFakeTimers();
-  const session = client.session.getState();
-  const cache = new QueryClient({ defaultOptions: applicationQueries.getDefaultOptions() });
-  client.session.setState({ status: 'signed_in', userId: data.person.id });
-  calls.joined.mockReturnValueOnce(false).mockReturnValue(true);
-  const earlier = data.personal_revision;
-  data = { ...data, personal_revision: { personal: earlier.personal + 1, inbox: earlier.inbox + 1, meta: earlier.meta + 1, authority: earlier.authority + 1 } };
-  calls.get.mockResolvedValue(data); calls.revision.mockReturnValue(earlier);
-  try {
-    await ensureShellBootstrap(cache, data.person.id); paintContent();
-    await vi.advanceTimersByTimeAsync(BASELINE_CHECK_AFTER_MS * 5);
-    expect(calls.get).toHaveBeenCalledOnce();
-    cache.clear(); calls.get.mockClear();
-    let joined!: () => void;
-    calls.admitted.mockReturnValueOnce(new Promise<void>((resolve) => { joined = resolve; }));
-    calls.joined.mockReturnValueOnce(false).mockReturnValue(true);
-    calls.revision.mockReturnValue({ ...data.personal_revision, personal: data.personal_revision.personal + 1 });
-    await ensureShellBootstrap(cache, data.person.id);
-    client.session.setState({ userId: 'another-reader', readerVersion: (session.readerVersion ?? 0) + 1 });
-    joined();
-    await vi.advanceTimersByTimeAsync(BASELINE_CHECK_AFTER_MS * 5);
-    expect(calls.get).toHaveBeenCalledOnce();
-  } finally { vi.useRealTimers(); retirePersonalEvents(); cache.clear(); client.session.setState(session); }
-});
 it('loads the aggregate once, seeds all shell readers and leaves the Inbox page unloaded', async () => {
   const session = client.session.getState();
   const user = useUserStore.getState();
@@ -236,7 +127,6 @@ it.each(['nothing was missed', 'a change was missed'] as const)('checks the firs
   client.session.setState({ status: 'signed_in', userId: data.person.id });
   // The first read is made before the feed has joined; by the check it has.
   calls.joined.mockReset().mockReturnValueOnce(false).mockReturnValue(true);
-  if (case_ === 'a change was missed') calls.revision.mockReturnValue({ ...data.personal_revision, personal: data.personal_revision.personal + 1 });
   const later = { ...data, state: { ...data.state, starredElsewhere: 'a place starred on another device' } } as MeBootstrapReply;
   calls.get.mockReset().mockResolvedValueOnce(data).mockResolvedValueOnce(case_ === 'nothing was missed' ? data : later);
   try {
@@ -245,16 +135,15 @@ it.each(['nothing was missed', 'a change was missed'] as const)('checks the firs
     expect(calls.get).toHaveBeenCalledOnce();
     paintContent();
     await vi.advanceTimersByTimeAsync(BASELINE_CHECK_AFTER_MS);
-    const expected = case_ === 'nothing was missed' ? 1 : 2;
-    await vi.waitFor(() => { expect(calls.get).toHaveBeenCalledTimes(expected); });
+    await vi.waitFor(() => { expect(calls.get).toHaveBeenCalledTimes(2); });
     if (case_ === 'nothing was missed') {
       await vi.advanceTimersByTimeAsync(0);
       // What was held already said everything the later read says: nothing was taken again.
       expect(cache.getQueryState(meStateKey)?.dataUpdateCount).toBe(held);
     } else await vi.waitFor(() => { expect(cache.getQueryData(meStateKey)).toEqual(later.state); });
-    // A covered cut causes no check; a real gap repairs once.
+    // However it went, one check was made and no more.
     await vi.advanceTimersByTimeAsync(BASELINE_CHECK_AFTER_MS * 4);
-    expect(calls.get).toHaveBeenCalledTimes(expected);
+    expect(calls.get).toHaveBeenCalledTimes(2);
   } finally { vi.useRealTimers(); retirePersonalEvents(); cache.clear(); client.session.setState(session); }
 });
 
@@ -265,7 +154,6 @@ it.each(['notification preferences', 'public metadata', 'thread positions', 'sub
   const cache = new QueryClient({ defaultOptions: applicationQueries.getDefaultOptions() });
   client.session.setState({ status: 'signed_in', userId: data.person.id });
   calls.joined.mockReset().mockReturnValueOnce(false).mockReturnValue(true);
-  calls.revision.mockReturnValue({ ...data.personal_revision, personal: data.personal_revision.personal + 1 });
   let later: MeBootstrapReply = data;
   if (member === 'notification preferences') {
     const prefs = data.notification_preferences;
@@ -295,7 +183,6 @@ it('waits for the addressed content before sending the extra joined baseline che
   const cache = new QueryClient({ defaultOptions: applicationQueries.getDefaultOptions() });
   client.session.setState({ status: 'signed_in', userId: data.person.id });
   calls.joined.mockReset().mockReturnValueOnce(false).mockReturnValue(true);
-  calls.revision.mockReturnValue({ ...data.personal_revision, meta: data.personal_revision.meta + 1 });
   try {
     await ensureShellBootstrap(cache, data.person.id);
     await vi.advanceTimersByTimeAsync(5_000);
@@ -311,7 +198,6 @@ it('shows a failed joined check and retries that account on the same healthy con
   const cache = new QueryClient({ defaultOptions: applicationQueries.getDefaultOptions() });
   client.session.setState({ status: 'signed_in', userId: data.person.id });
   calls.joined.mockReset().mockReturnValueOnce(false).mockReturnValue(true);
-  calls.revision.mockReturnValue({ ...data.personal_revision, personal: data.personal_revision.personal + 1 });
   const later = { ...data, state: { ...data.state, changedInTheGap: true } };
   calls.get.mockReset().mockResolvedValueOnce(data).mockRejectedValueOnce(new ApiError({ type: 'orch:error:internal', code: 'internal', title: 'Unavailable', status: 500, detail: 'Try again later.', request_id: 'baseline-check' }, null)).mockResolvedValueOnce(later);
   try {

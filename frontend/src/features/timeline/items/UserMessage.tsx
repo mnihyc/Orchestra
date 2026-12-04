@@ -10,11 +10,10 @@ import { useMutation } from '@tanstack/react-query';
 import { Megaphone, Pencil, Settings2, Share, Target } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { i18n } from '@/i18n';
 
 import { continuationOutcomeUnknown, createPromptVersion } from '@/api/continuations';
 import { selectThreadContinuation } from '@/api/threadRead';
-import type { Author, ContentPart, Item, ThreadPromptVersionCreateBody, NativeImageReceipt } from '@/generated/api-types';
+import type { Author, ContentPart, Item, ThreadPromptVersionCreateBody } from '@/generated/api-types';
 import { newActKey } from '@/lib/requests';
 import { useFormatContext } from '@/lib/appearance';
 import { formatNumber } from '@/lib/format';
@@ -53,7 +52,7 @@ type UserItem = Extract<Item, { kind: 'user_message' }>;
 export const PERSON_BLOCK = 'flex max-w-[80%] min-w-0 flex-col gap-2 rounded-xl bg-bg-muted px-3 py-2';
 
 /** One part of what was said. */
-export function Part({ part, owner, updatedAt, thread: sourceThread, imageDeliveries }: { imageDeliveries?: readonly NativeImageReceipt[] | undefined; part: ContentPart; owner?: Author | undefined; updatedAt?: string | undefined; thread?: string }) {
+export function Part({ part, owner, updatedAt, thread: sourceThread }: { part: ContentPart; owner?: Author | undefined; updatedAt?: string | undefined; thread?: string }) {
   const { t } = useTranslation();
   const context = useTimelineContext();
   const threadId = sourceThread ?? context.threadId;
@@ -70,8 +69,8 @@ export function Part({ part, owner, updatedAt, thread: sourceThread, imageDelive
         </p>
         <Markdown text={part.text} compact />
         <div className="flex flex-wrap gap-1">
-          {part.images.map((image, index) => (
-            <FileAttachment key={image.blob} source={{ ...blobSource('thread', threadId, image.blob, image.name, undefined, image.media_type), imageDelivery: imageDeliveries?.find((receipt) => receipt.forwarded_image === index) ?? null, owner: part.author !== null && 'id' in part.author ? part.author : undefined, updatedAt: part.at }} />
+          {part.images.map((image) => (
+            <FileAttachment key={image.blob} source={{ ...blobSource('thread', threadId, image.blob, image.name, undefined, image.media_type), owner: part.author !== null && 'id' in part.author ? part.author : undefined, updatedAt: part.at }} />
           ))}
           {part.attachments.map((file) => (
             <FileAttachment key={file.blob} source={{ ...blobSource('thread', threadId, file.blob, file.name, file.size, file.media_type), owner: part.author !== null && 'id' in part.author ? part.author : undefined, updatedAt: part.at }} />
@@ -86,29 +85,27 @@ export function Part({ part, owner, updatedAt, thread: sourceThread, imageDelive
     case 'text':
       return part.text.trim() === '' ? null : <Markdown text={part.text} breaks />;
     case 'image':
-      return <FileAttachment source={{ ...blobSource('thread', threadId, part.blob, part.name, undefined, part.media_type), imageDelivery: imageDeliveries?.find((receipt) => receipt.forwarded_image === null) ?? null, owner, updatedAt }} />;
+      return <FileAttachment source={{ ...blobSource('thread', threadId, part.blob, part.name, undefined, part.media_type), owner, updatedAt }} />;
     case 'file':
       return part.blob === null ? <FilePathAttachment path={part.path} name={part.name} size={part.size} /> : <FileAttachment source={{ ...blobSource('thread', threadId, part.blob, part.name, part.size), deliveredPath: part.path, owner, updatedAt }} />;
   }
 }
 
-function useInputRecording(item: UserItem) {
+function InputRecordingNotice({ item }: { item: UserItem }) {
   const { threadId } = useTimelineContext();
   const turn = useThreadPart(threadId, (view) => item.turn_id === null ? undefined : view.turns.get(item.turn_id));
   const environmentId = useThreadPart(threadId, (view) => turn === undefined ? undefined : view.segments.find((segment) => segment.id === turn.segment_id)?.environment?.id);
-  return turn?.input_id === item.payload.input_id ? { environmentId, reason: turn.recording_notice, indexing: turn.recording_indexing } : null;
+  return turn?.input_id === item.payload.input_id ? <RecordingNotice environmentId={environmentId} reason={turn.recording_notice} indexing={turn.recording_indexing} /> : null;
 }
 
 export function UserMessage({ item, named = false }: { item: UserItem; named?: boolean }) {
   const { t } = useTranslation();
-  const recording = useInputRecording(item);
   const { source, parts } = item.payload;
 
   if (source !== 'user' || item.author === null) {
     const Icon = source === 'announcement' ? Megaphone : source === 'goal' ? Target : Settings2;
     return (
-      <ItemFrame item={item} label={t('timeline.user.menu')}
-        messageActions={recording?.reason === 'indexing' ? <RecordingNotice {...recording} placement="actions" /> : undefined}>
+      <ItemFrame item={item} label={t('timeline.user.menu')}>
         <div className="flex items-start gap-2 rounded-md px-3 py-2 text-sm text-text-muted">
           <Icon className="mt-0.5" aria-hidden />
           <div className="min-w-0 flex-1">
@@ -116,19 +113,19 @@ export function UserMessage({ item, named = false }: { item: UserItem; named?: b
             {source === 'goal' && item.payload.goal !== null && item.payload.goal !== undefined
               ? <GoalTurnBlock facts={item.payload.goal} />
               : parts.map((part, index) => (
-                <Part key={index} part={part} imageDeliveries={item.payload.native_image_delivery?.filter((receipt) => receipt.part === index)} owner={item.author ?? undefined} updatedAt={item.created_at} />
+                <Part key={index} part={part} owner={item.author ?? undefined} updatedAt={item.created_at} />
               ))}
-            {recording !== null && <RecordingNotice {...recording} />}
+            <InputRecordingNotice item={item} />
           </div>
         </div>
       </ItemFrame>
     );
   }
 
-  return <HumanMessage item={item} named={named} recording={recording} />;
+  return <HumanMessage item={item} named={named} />;
 }
 
-function HumanMessage({ item, named, recording }: { item: UserItem; named: boolean; recording: ReturnType<typeof useInputRecording> }) {
+function HumanMessage({ item, named }: { item: UserItem; named: boolean }) {
   const { t } = useTranslation();
   const format=useFormatContext();
   const context = useTimelineContext();
@@ -159,10 +156,8 @@ function HumanMessage({ item, named, recording }: { item: UserItem; named: boole
     },
   });
   const mine = context.inspection === undefined && summary !== undefined && summary.author?.id === context.meId;
-  // The reason in the reader's language; the server's English detail only for a reason without words here yet.
-  const editKey = `messageVersions.unavailable.${summary?.edit.reason ?? 'access_required'}`;
-  const unavailable = summary?.edit.available === true ? null
-    : i18n.exists(editKey) ? (t as (key: string) => string)(editKey) : summary?.edit.detail ?? t('messageVersions.unavailable.access_required');
+  const unavailable = summary?.edit.available === true ? null : summary?.edit.detail
+    ?? t(`messageVersions.unavailable.${summary?.edit.reason ?? 'access_required'}`);
   const retryOnly = edit.variables !== undefined && continuationOutcomeUnknown(edit.error);
   const begin = () => { if (!mine || unavailable !== null) return; setPreparationError(null); edit.reset(); setEditing(true); };
   const author = item.author;
@@ -173,7 +168,6 @@ function HumanMessage({ item, named, recording }: { item: UserItem; named: boole
         {mine && <IconButton size="sm" label={t('messageVersions.edit')} icon={<Pencil aria-hidden />} blocked={unavailable !== null} reason={unavailable ?? undefined} onClick={begin} />}
         <CopyButton value={itemText(item)} label={t('timeline.actions.copy')} />
         {ownTurn !== undefined && <RestoreFromTurn threadId={threadId} turn={ownTurn} compact fallback hasChanges={fileChanges.files.length > 0 || fileChanges.reported > 0} readOnly={context.readOnly === true} label={t('thread.turnActions.restoreBefore')} />}
-        {recording?.reason === 'indexing' && <RecordingNotice {...recording} placement="actions" />}
         <TimeOfDay at={item.created_at} className="px-1 text-xs text-text-subtle" />
       </>}>
       <div className="mt-(--message-gap) flex min-w-0 flex-col items-end gap-1" data-user-message>
@@ -195,10 +189,10 @@ function HumanMessage({ item, named, recording }: { item: UserItem; named: boole
             }}>
           </PromptEditForm></div> : <div className={PERSON_BLOCK}>
             {parts.map((part, index) => (
-              <Part key={index} part={part} imageDeliveries={item.payload.native_image_delivery?.filter((receipt) => receipt.part === index)} owner={author} updatedAt={item.created_at} />
+              <Part key={index} part={part} owner={author} updatedAt={item.created_at} />
             ))}
           </div>}
-        {recording !== null && <RecordingNotice {...recording} />}
+        <InputRecordingNotice item={item} />
         <p className="flex flex-wrap items-baseline justify-end gap-x-2 gap-y-1 text-xs text-text-subtle empty:hidden">
           <ScheduleWakeMarker thread={threadId} input={item.payload.input_id} turn={item.turn_id} clientId={inputClient} enabled={shown && context.inspection === undefined && context.readOnly !== true} />
           {delivery !== 'queue' && <span>{delivery === 'steer' ? t(item.status === 'in_progress' ? 'composer.queue.steering' : 'composer.queue.steered') : t(`timeline.user.delivery.${delivery}`)}</span>}

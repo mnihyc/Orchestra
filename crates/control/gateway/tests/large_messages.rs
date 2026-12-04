@@ -108,7 +108,6 @@ async fn ask(world: &World, machine: Id, path: String) -> Id {
             &SerialKey::None,
             later(300),
             &GitDiff {
-                access: orch_link_contract::commands::FsAccess::roots(),
                 cursor: None,
                 max_bytes: None,
                 environment_id: new_id(),

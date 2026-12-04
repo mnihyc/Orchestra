@@ -16,7 +16,6 @@ use crate::{Conn, DbError};
 use chrono::{DateTime, Utc};
 use orch_types::{Id, Json, Seq};
 
-pub mod eligibility;
 pub mod notices;
 /// Native per-turn offline episodes and their retained setting.
 pub mod offline;
@@ -67,7 +66,7 @@ pub mod turn_state {
 // ---------------------------------------------------------------- the thread
 
 /// The columns of a thread and of its node that the engine reads.
-pub(super) const THREAD_COLUMNS: &str = "t.node_id, t.topic_id, t.environment_id, t.workspace_dir, t.state, t.blocked_reason,
+const THREAD_SELECT: &str = "SELECT t.node_id, t.topic_id, t.environment_id, t.workspace_dir, t.state, t.blocked_reason,
         t.source, t.links, t.work_observed,
         t.blocked_detail, t.starting_step, t.starting_step_at, t.starting_command, t.starting_behind, t.agent_id, t.provider_id, t.arrangement, t.executor, t.tool_set,
         t.current_segment_id, t.current_turn_id, t.active_continuation_id, t.execution_revision, t.next_seq, t.seq_state, t.activity_seq,
@@ -75,9 +74,8 @@ pub(super) const THREAD_COLUMNS: &str = "t.node_id, t.topic_id, t.environment_id
           (SELECT notice,position FROM thread_pending_notices WHERE thread_id=t.node_id ORDER BY position LIMIT 64) head),'[]'::jsonb) AS pending_notices,
         t.usage, t.last_activity_at, t.side_of, t.side_from_turn,
         t.queue_held, t.queue_held_by, t.queue_held_at, t.queue_revision, t.side_reading,
-        n.name, n.owner_id, n.org_id, n.parent_id, n.archived_at, n.deleted_at";
-
-pub(super) const THREAD_FROM: &str = "FROM threads t JOIN nodes n ON n.id = t.node_id";
+        n.name, n.owner_id, n.org_id, n.parent_id, n.archived_at, n.deleted_at
+   FROM threads t JOIN nodes n ON n.id = t.node_id";
 
 /// A thread with the facts of its node that the engine needs.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -176,42 +174,18 @@ impl ThreadRow {
     }
 }
 
-/// Whether this read-only opening already found no call recovery of any purpose on the node.
-pub fn no_call_recovery(conn: &Conn, node: Id) -> bool {
-    super::read_facts::with_opening(conn, |facts| facts.no_call_recovery == Some(node))
-        == Some(true)
-}
-
 /// The thread whose node is `id`.
 pub async fn thread(conn: &mut Conn, id: Id) -> Result<Option<ThreadRow>, DbError> {
-    if let Some(row) = super::read_facts::with_opening(conn, |facts| {
-        facts
-            .thread
-            .as_ref()
-            .filter(|row| row.node_id == id)
-            .cloned()
-    })
-    .flatten()
-    {
-        return Ok(Some(row));
-    }
-    let sql = format!("SELECT {THREAD_COLUMNS} {THREAD_FROM} WHERE t.node_id = $1");
-    let row: Option<ThreadRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+    let sql = format!("{THREAD_SELECT} WHERE t.node_id = $1");
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(id)
-        .fetch_optional(&mut *conn)
-        .await?;
-    let _ = super::read_facts::with_opening(conn, |facts| facts.thread.clone_from(&row));
-    Ok(row)
+        .fetch_optional(conn)
+        .await?)
 }
 
 /// The threads whose nodes are `ids`, in one statement: what a plan about many threads reads instead of a query for each.
 pub async fn threads_among(conn: &mut Conn, ids: &[Id]) -> Result<Vec<ThreadRow>, DbError> {
-    if let [id] = ids
-        && super::read_facts::with_opening(conn, |_| ()).is_some()
-    {
-        return Ok(thread(conn, *id).await?.into_iter().collect());
-    }
-    let sql = format!("SELECT {THREAD_COLUMNS} {THREAD_FROM} WHERE t.node_id = ANY($1)");
+    let sql = format!("{THREAD_SELECT} WHERE t.node_id = ANY($1)");
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(ids)
         .fetch_all(conn)
@@ -222,7 +196,7 @@ pub async fn threads_among(conn: &mut Conn, ids: &[Id]) -> Result<Vec<ThreadRow>
 /// ends: whoever changes a thread's rows takes this first, and so the changes
 /// of a thread are made one after the other.
 pub async fn lock(conn: &mut Conn, id: Id) -> Result<Option<ThreadRow>, DbError> {
-    let sql = format!("SELECT {THREAD_COLUMNS} {THREAD_FROM} WHERE t.node_id = $1 FOR UPDATE OF t");
+    let sql = format!("{THREAD_SELECT} WHERE t.node_id = $1 FOR UPDATE OF t");
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(id)
         .fetch_optional(conn)
@@ -580,8 +554,7 @@ pub async fn threads_in_state(
 pub async fn threads_with_waiting_inputs(conn: &mut Conn, limit: i64) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
         "SELECT t.node_id FROM threads t JOIN nodes n ON n.id = t.node_id
-          WHERE (t.state='idle' OR (t.state='blocked' AND t.blocked_reason IS DISTINCT FROM 'quota_exceeded'))
-            AND n.deleted_at IS NULL
+          WHERE t.state IN ('idle', 'blocked') AND n.deleted_at IS NULL
             AND EXISTS (SELECT 1 FROM thread_inputs i WHERE i.thread_id = t.node_id AND i.state = 'pending')
           ORDER BY t.node_id LIMIT $1",
     )
@@ -741,28 +714,12 @@ pub async fn offline_threads_with_a_turn(conn: &mut Conn) -> Result<Vec<Id>, DbE
 
 pub(crate) const SEGMENT_SELECT: &str = "SELECT id, thread_id, continuation_id, ordinal, agent_id, provider_id, environment_id, machine_id, env_generation,
         arrangement, executor, tool_set, credential_path, native_session_ref, started_by, started_at, ended_at,
-        end_reason, import_fidelity, import_report, session_skills, session_outcome, sandbox_resolution, seq_updated,
-        CASE WHEN native_session_ref IS NULL THEN NULL ELSE jsonb_build_object(
-            'state',CASE WHEN agent_history_removed_at IS NOT NULL THEN 'removed' WHEN agent_history_measured_at IS NOT NULL THEN 'retained' ELSE 'unreported' END,
-            'idle_eligible_at',COALESCE(agent_history_policy->'eligible_at','{\"state\":\"unreported\"}'::jsonb),
-            'policy_days',agent_history_policy->'days','policy_source',agent_history_policy->'source',
-            'policy_observed_at',agent_history_policy->'observed_at','removed_at',agent_history_removed_at,
-            'observed_at',agent_history_measured_at) END AS native_history
+        end_reason, import_fidelity, import_report, seq_updated
    FROM segments";
 
 /// One segment with required execution bindings, or optional historical bindings.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct SegmentRow<Binding = Id> {
-    /// Small actual-session projection, never its skill manifests.
-    pub session_skills: Option<Json>,
-    /// Last confirmed outcome, never a persisted claim of current native liveness.
-    #[sqlx(default)]
-    pub session_outcome: Option<Json>,
-    /// Captured physical cache and retention facts, without raw native paths or references.
-    pub native_history: Option<Json>,
-    /// The connector's captured sandbox decision for the current native session.
-    #[sqlx(default)]
-    pub sandbox_resolution: Option<Json>,
     /// Its identifier.
     pub id: Id,
     /// The thread.
@@ -790,7 +747,6 @@ pub struct SegmentRow<Binding = Id> {
     /// How its harness reached the model.
     pub credential_path: String,
     /// The harness's own name for the conversation.
-    #[sqlx(try_from = "crate::storage::OptionalText")]
     pub native_session_ref: Option<String>,
     /// Who started it.
     pub started_by: Option<Id>,
@@ -865,7 +821,7 @@ pub async fn insert_segment_in(
                        $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,COALESCE($15,(SELECT active_continuation_id FROM threads WHERE node_id=$2)))
                RETURNING id, thread_id, continuation_id, ordinal, agent_id, provider_id, environment_id, machine_id, env_generation,
                     arrangement, executor, tool_set, credential_path, native_session_ref, started_by, started_at,
-                    ended_at, end_reason, import_fidelity, import_report, session_skills, seq_updated, NULL::jsonb AS native_history";
+                    ended_at, end_reason, import_fidelity, import_report, seq_updated";
     Ok(sqlx::query_as(sql)
         .bind(new.id)
         .bind(new.thread_id)
@@ -877,7 +833,7 @@ pub async fn insert_segment_in(
         .bind(new.executor)
         .bind(new.tool_set)
         .bind(new.credential_path)
-        .bind(new.native_session_ref.map(orch_types::storable::encode_key))
+        .bind(new.native_session_ref)
         .bind(new.started_by)
         .bind(new.started_at)
         .bind(seq)
@@ -990,7 +946,7 @@ pub async fn set_native_session_ref(
           WHERE id = $1 AND native_session_ref IS NULL",
     )
     .bind(segment)
-    .bind(orch_types::storable::encode_key(native_ref))
+    .bind(native_ref)
     .bind(seq)
     .execute(conn)
     .await?;
@@ -1020,23 +976,14 @@ pub async fn end_segment(
 
 // ---------------------------------------------------------------- inputs
 
-pub(crate) const INPUT_SELECT: &str = "SELECT id, thread_id, continuation_id, author_id, source, content, native_image_delivery, native_action, delivery, state, state_detail, cancellation, delivery_resolution, limit_bypass,
-        position::text AS position, turn_id, client_id, created_at, delivered_at, cancelled_by, seq_created, seq_updated,
-        attachment_issues, queue_held, run_as, plan, submission_authority, run_as_authority, approval_id, text_replacements
+pub(crate) const INPUT_SELECT: &str = "SELECT id, thread_id, continuation_id, author_id, source, content, native_action, delivery, state, state_detail, limit_bypass,
+        position::text AS position, turn_id, client_id, created_at, delivered_at, cancelled_by, seq_updated,
+        attachment_issues, queue_held, run_as, plan, submission_authority, run_as_authority, approval_id
    FROM thread_inputs";
 
 /// What a person said to an agent, queued for it.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct InputRow {
-    /// Immutable applied fallback facts, if this input required one.
-    #[sqlx(default)]
-    pub delivery_resolution: Option<Json>,
-    /// Captured native image decisions, absent when not reported.
-    #[sqlx(default)]
-    pub native_image_delivery: Option<Json>,
-    /// Replacement operations applied when the input entered storage.
-    #[sqlx(default)]
-    pub text_replacements: i64,
     /// Its identifier.
     pub id: Id,
     /// The thread.
@@ -1051,7 +998,6 @@ pub struct InputRow {
     pub content: Json,
     /// Explicit native selection, with arguments kept only in the conversation.
     #[sqlx(default)]
-    #[sqlx(try_from = "crate::storage::OptionalJson")]
     pub native_action: Option<Json>,
     /// `queue`, `steer` or `interrupt`.
     pub delivery: String,
@@ -1059,9 +1005,6 @@ pub struct InputRow {
     pub state: String,
     /// More about the state.
     pub state_detail: Option<String>,
-    /// Captured cause and time, never reconstructed from a later permission check.
-    #[sqlx(default)]
-    pub cancellation: Option<Json>,
     /// Who let it past which limits.
     pub limit_bypass: Option<Json>,
     /// Its place in the queue, as a decimal string.
@@ -1069,7 +1012,6 @@ pub struct InputRow {
     /// The turn it started or joined.
     pub turn_id: Option<Id>,
     /// What its sender chose to make sending it again safe.
-    #[sqlx(try_from = "crate::storage::OptionalText")]
     pub client_id: Option<String>,
     /// When it was made.
     pub created_at: DateTime<Utc>,
@@ -1077,9 +1019,6 @@ pub struct InputRow {
     pub delivered_at: Option<DateTime<Utc>>,
     /// Who cancelled it.
     pub cancelled_by: Option<Id>,
-    /// Immutable submission order, shared with the conversation's item sequence.
-    #[sqlx(default)]
-    pub seq_created: i64,
     /// The sequence at which it last changed.
     pub seq_updated: i64,
     /// The files that hold it before delivery (`AttachmentIssue[]`), empty when it is ready.
@@ -1102,18 +1041,6 @@ pub struct InputRow {
     /// The canonical approval for this model-use wait, retained after it is decided.
     #[sqlx(default)]
     pub approval_id: Option<Id>,
-}
-
-/// Keeps one decision per admitted command; replay cannot replace it and a new command gets its own receipt.
-pub async fn keep_native_image_delivery(
-    conn: &mut Conn,
-    input: Id,
-    command: Id,
-    receipt: &Json,
-) -> Result<(), DbError> {
-    sqlx::query("UPDATE thread_inputs SET native_image_delivery=$2,native_image_delivery_command=$3 WHERE id=$1 AND native_image_delivery_command IS DISTINCT FROM $3")
-        .bind(input).bind(receipt).bind(command).execute(conn).await?;
-    Ok(())
 }
 
 impl InputRow {
@@ -1348,10 +1275,6 @@ pub async fn insert_input_in(
     continuation: Option<Id>,
     seq: Seq,
 ) -> Result<Option<InputRow>, DbError> {
-    let mut content = new.content.clone();
-    let replacements = orch_types::storable::normalize_json(&mut content)
-        .saturating_add(crate::pool::source_text_replacements());
-    let client_id = new.client_id.map(orch_types::storable::encode_key);
     let end_position = "(SELECT COALESCE(MAX(position), 0) + 1 FROM thread_inputs WHERE thread_id = $2 AND continuation_id=c.id AND (state = 'pending' OR (state = 'delivering' AND delivery = 'steer')))";
     let position = match new.place {
         Place::End => end_position,
@@ -1361,10 +1284,10 @@ pub async fn insert_input_in(
     };
     let sql = format!(
         "INSERT INTO thread_inputs (id, thread_id, author_id, source, content, delivery, state, limit_bypass, position,
-                                    turn_id, client_id, created_at, seq_created, seq_updated, queue_held,continuation_id, plan, submission_authority, run_as, run_as_authority, text_replacements)
+                                    turn_id, client_id, created_at, seq_created, seq_updated, queue_held,continuation_id, plan, submission_authority, run_as, run_as_authority)
          SELECT $1, $2, $3, $4, $5, $6, CASE WHEN c.queue_held THEN 'pending' ELSE $7::text END, $8,
                 CASE WHEN c.queue_held THEN {end_position} ELSE {position} END,
-                CASE WHEN c.queue_held THEN NULL ELSE $9::uuid END, $10, $11, $12, $12, c.queue_held,c.id, $14, $15, $16, $17, $18
+                CASE WHEN c.queue_held THEN NULL ELSE $9::uuid END, $10, $11, $12, $12, c.queue_held,c.id, $14, $15, $16, $17
            FROM threads t JOIN thread_continuations c ON c.thread_id=t.node_id AND c.id=COALESCE($13,t.active_continuation_id) WHERE t.node_id = $2
          ON CONFLICT (thread_id, author_id, client_id) DO NOTHING
          RETURNING id"
@@ -1374,12 +1297,12 @@ pub async fn insert_input_in(
         .bind(new.thread_id)
         .bind(new.author_id)
         .bind(new.source)
-        .bind(content)
+        .bind(new.content)
         .bind(new.delivery)
         .bind(new.state)
         .bind(new.limit_bypass)
         .bind(new.turn_id)
-        .bind(client_id)
+        .bind(new.client_id)
         .bind(new.at)
         .bind(seq)
         .bind(continuation)
@@ -1387,7 +1310,6 @@ pub async fn insert_input_in(
         .bind(new.submission_authority)
         .bind(new.run_as)
         .bind(new.run_as_authority)
-        .bind(i64::try_from(replacements).unwrap_or(i64::MAX))
         .fetch_optional(&mut *conn)
         .await?;
     match inserted {
@@ -1421,7 +1343,7 @@ pub async fn input_by_client(
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(thread)
         .bind(author)
-        .bind(orch_types::storable::encode_key(client_id))
+        .bind(client_id)
         .fetch_optional(conn)
         .await?)
 }
@@ -1443,118 +1365,6 @@ pub async fn queue_position_ids(conn: &mut Conn, thread: Id) -> Result<Vec<(Id, 
         AND continuation_id=(SELECT active_continuation_id FROM threads WHERE node_id=$1)
         AND (state='pending' OR (state='delivering' AND delivery='steer')) ORDER BY position,created_at,id")
         .bind(thread).fetch_all(conn).await?)
-}
-
-/// The selected conversation's current activity, without its input content.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ThreadActivity {
-    /// The actual thread supplying these counts.
-    pub thread_id: Id,
-    /// Pending inputs in its selected continuation.
-    pub pending_inputs: i64,
-    /// Pending inputs still held by Stop in that continuation.
-    pub held_inputs: i64,
-    /// Pending native harness approvals, excluding other approval families.
-    pub pending_approvals: i64,
-    /// This reader's native continuation position; zero before a read, absent without a reader.
-    pub last_read_seq: Option<Seq>,
-    /// The latest completed main answer's text when it could contain a request link.
-    pub answer_link_text: Option<String>,
-    /// The same independent accepted-Stop observation as the single-thread reader.
-    pub stopping: Option<StoppingRow>,
-}
-
-#[derive(sqlx::FromRow)]
-struct ThreadActivityCounts {
-    thread_id: Id,
-    active_continuation_id: Id,
-    pending_inputs: i64,
-    held_inputs: i64,
-    pending_approvals: i64,
-    last_read_seq: Option<Seq>,
-    answer_link_text: Option<String>,
-    stopping: Option<sqlx::types::Json<StoppingRow>>,
-}
-
-pub(super) const ACTIVITY_ANSWER_JOIN: &str = "LEFT JOIN LATERAL (
-             SELECT CASE WHEN jsonb_typeof(i.payload->'text')='string' THEN i.payload->>'text'
-                         WHEN jsonb_typeof(i.payload->'data'->'text')='string' THEN i.payload->'data'->>'text'
-                    END AS words
-               FROM items i WHERE i.thread_id=th.node_id AND i.kind='agent_message'
-                 AND i.status='completed' AND i.stream='main'
-               ORDER BY i.seq_created DESC,i.id DESC LIMIT 1
-           ) answer ON true";
-
-/// Native activity for a page, without loading inputs or replaying completed history.
-pub async fn activity_many(
-    conn: &mut Conn,
-    threads: &[Id],
-    viewer: Option<Id>,
-) -> Result<std::collections::BTreeMap<Id, ThreadActivity>, DbError> {
-    if threads.is_empty() {
-        return Ok(std::collections::BTreeMap::new());
-    }
-    if let [id] = threads
-        && let Some(row) = super::read_facts::with_opening(conn, |facts| {
-            let (reader, row) = facts.activity.as_ref()?;
-            (*reader == viewer && row.thread_id == *id).then(|| row.clone())
-        })
-        .flatten()
-    {
-        return Ok(std::collections::BTreeMap::from([(*id, row)]));
-    }
-    let sql = format!("WITH selected AS MATERIALIZED (
-            SELECT t.node_id,t.active_continuation_id,t.current_turn_id FROM threads t
-            JOIN thread_continuations c ON c.thread_id=t.node_id AND c.id=t.active_continuation_id
-            WHERE t.node_id=ANY($1)
-         ), stopping AS MATERIALIZED ({STOPPING_SELECT} WHERE s.thread_id=ANY($1))
-         SELECT th.node_id AS thread_id,th.active_continuation_id,q.pending_inputs,q.held_inputs,a.pending_approvals,
-                CASE WHEN $2::uuid IS NULL THEN NULL ELSE COALESCE(r.last_read_seq,0) END AS last_read_seq,
-                CASE WHEN st.thread_id IS NULL THEN NULL ELSE to_jsonb(st) END AS stopping,
-                CASE WHEN strpos(answer.words,'http') > 0 THEN answer.words END AS answer_link_text
-           FROM selected th
-           {ACTIVITY_ANSWER_JOIN}
-           CROSS JOIN LATERAL (
-             SELECT count(*) AS pending_inputs,count(*) FILTER (WHERE queue_held) AS held_inputs
-               FROM thread_inputs i WHERE i.thread_id=th.node_id
-                 AND i.continuation_id=th.active_continuation_id AND i.state='pending'
-           ) q
-           CROSS JOIN LATERAL (
-             SELECT count(*) AS pending_approvals FROM approvals a
-              WHERE a.thread_id=th.node_id AND a.kind='harness' AND a.state='pending'
-           ) a
-           LEFT JOIN thread_reads r ON r.thread_id=th.node_id
-             AND r.continuation_id=th.active_continuation_id AND r.user_id=$2::uuid
-           LEFT JOIN stopping st ON st.thread_id=th.node_id");
-    let rows: Vec<ThreadActivityCounts> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(threads)
-        .bind(viewer)
-        .fetch_all(&mut *conn)
-        .await?;
-    if let ([row], Some(user)) = (rows.as_slice(), viewer)
-        && let Some(seq) = row.last_read_seq
-    {
-        let _ = super::read_facts::with_opening(conn, |facts| {
-            facts.active_read = Some(((user, row.thread_id, row.active_continuation_id), seq));
-        });
-    }
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            (
-                row.thread_id,
-                ThreadActivity {
-                    thread_id: row.thread_id,
-                    pending_inputs: row.pending_inputs,
-                    held_inputs: row.held_inputs,
-                    pending_approvals: row.pending_approvals,
-                    last_read_seq: row.last_read_seq,
-                    answer_link_text: row.answer_link_text,
-                    stopping: row.stopping.map(|value| value.0),
-                },
-            )
-        })
-        .collect())
 }
 
 /// How many inputs of a thread wait.
@@ -1672,17 +1482,6 @@ pub async fn change_input(
     Ok(done.rows_affected() == 1)
 }
 
-/// Capture the cancellation in the same transaction as its stamped input-state change.
-pub async fn record_input_cancellation(
-    conn: &mut Conn,
-    input: Id,
-    facts: &Json,
-) -> Result<(), DbError> {
-    sqlx::query("UPDATE thread_inputs SET cancellation=$2 WHERE id=$1 AND state='cancelled' AND cancellation IS NULL")
-        .bind(input).bind(facts).execute(conn).await?;
-    Ok(())
-}
-
 /// Returns an input to the queue, before every input that waits (a steer
 /// whose turn ended first), clearing its turn. The answer says whether this
 /// call did.
@@ -1696,11 +1495,9 @@ pub async fn return_input_to_front(
     let done = sqlx::query(
         "UPDATE thread_inputs i
             SET state = 'pending', state_detail = NULL, turn_id = NULL, seq_updated = $3,
-                queue_held = i.queue_held OR c.queue_held,
                 position = (SELECT COALESCE(MIN(p.position), 1) - 1 FROM thread_inputs p
                              WHERE p.thread_id = i.thread_id AND p.state = 'pending')
-           FROM thread_continuations c
-          WHERE i.id = $1 AND i.state = ANY($2) AND c.id=i.continuation_id",
+          WHERE i.id = $1 AND i.state = ANY($2)",
     )
     .bind(id)
     .bind(from)
@@ -1714,10 +1511,7 @@ pub async fn return_input_to_front(
 }
 
 /// Returns an input to the queue where it stood (a turn that could not
-/// start), clearing its turn. An input whose own start was interrupted, and a
-/// steer returned from another input's turn, keep the Stop's hold that stands:
-/// what a person stopped starts again only when somebody resumes it, never by
-/// the system taking it up again. The answer says whether this call did.
+/// start), clearing its turn. The answer says whether this call did.
 pub async fn return_input_in_place(
     conn: &mut Conn,
     id: Id,
@@ -1726,12 +1520,8 @@ pub async fn return_input_in_place(
 ) -> Result<bool, DbError> {
     let from: Vec<String> = from.iter().map(|state| (*state).to_owned()).collect();
     let done = sqlx::query(
-        "UPDATE thread_inputs i SET state = 'pending', state_detail = NULL, turn_id = NULL, seq_updated = $3,
-                queue_held = i.queue_held OR (c.queue_held AND EXISTS (
-                    SELECT 1 FROM turns t WHERE t.id=i.turn_id AND (
-                        (t.input_id=i.id AND t.interrupted_by IS NOT NULL)
-                        OR (t.input_id<>i.id AND i.delivery='steer'))))
-           FROM thread_continuations c WHERE i.id = $1 AND i.state = ANY($2) AND c.id=i.continuation_id",
+        "UPDATE thread_inputs SET state = 'pending', state_detail = NULL, turn_id = NULL, seq_updated = $3
+          WHERE id = $1 AND state = ANY($2)",
     )
     .bind(id)
     .bind(from)
@@ -1742,22 +1532,6 @@ pub async fn return_input_in_place(
         touch_input_queue(conn, id, seq).await?;
     }
     Ok(done.rows_affected() == 1)
-}
-
-/// Returns a selected preparation to the Stop hold that prevents its recording.
-pub async fn hold_returned_preparation(conn: &mut Conn, id: Id, seq: Seq) -> Result<(), DbError> {
-    let changed = sqlx::query(
-        "UPDATE thread_inputs SET queue_held=true,state_detail=NULL,seq_updated=$2
-        WHERE id=$1 AND state='pending' AND state_detail='files'",
-    )
-    .bind(id)
-    .bind(seq)
-    .execute(&mut *conn)
-    .await?;
-    if changed.rows_affected() == 1 {
-        touch_input_queue(conn, id, seq).await?;
-    }
-    Ok(())
 }
 
 /// Marks a waiting input as held for `detail`, or frees it (none). The
@@ -1980,16 +1754,12 @@ pub async fn update_input_content(
     content: &Json,
     seq: Seq,
 ) -> Result<bool, DbError> {
-    let mut content = content.clone();
-    let replacements = orch_types::storable::normalize_json(&mut content)
-        .saturating_add(crate::pool::source_text_replacements());
     let done = sqlx::query(
-        "UPDATE thread_inputs SET content = $2, seq_updated = $3, text_replacements=text_replacements+$4 WHERE id = $1 AND state = 'pending'",
+        "UPDATE thread_inputs SET content = $2, seq_updated = $3 WHERE id = $1 AND state = 'pending'",
     )
     .bind(id)
     .bind(content)
     .bind(seq)
-    .bind(i64::try_from(replacements).unwrap_or(i64::MAX))
     .execute(&mut *conn)
     .await?;
     if done.rows_affected() == 1 {
@@ -2121,23 +1891,14 @@ pub async fn count_delivering_authors(conn: &mut Conn, thread: Id) -> Result<i64
 // ---------------------------------------------------------------- turns
 
 pub(crate) const TURN_SELECT: &str = "SELECT id, thread_id, segment_id, ordinal, state, input_id, model, effort, params, lease_id,
-        before_snapshot_id, end_manifest_blob, files_changed, files_changed_paths, files_changed_complete, recording_notice, recording_indexing,
-        native_turn_ref, error, usage, usage_detail, context, limit_bypass, phase, phase_at, phase_attempt, interrupted_by, interrupted_at, command_cleanup, offline_episode, start_wait, sandbox_resolution,
+        before_snapshot_id, end_manifest_blob, files_changed, files_changed_paths, recording_notice, recording_indexing,
+        native_turn_ref, error, usage, usage_detail, context, limit_bypass, phase, phase_at, phase_attempt, interrupted_by, interrupted_at, command_cleanup,
         waiting_since, waited_ms, started_at, completed_at, created_at, seq_updated, plan
    FROM turns";
 
 /// One turn of the agent: its answer to one input.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct TurnRow {
-    /// Policy and observation retained by this exact admitted start command.
-    #[sqlx(default)]
-    pub start_wait: Option<Json>,
-    /// Small captured outage receipt; active deadline columns remain the native policy state.
-    #[sqlx(default)]
-    pub offline_episode: Option<Json>,
-    /// The connector's captured sandbox decision for this turn.
-    #[sqlx(default)]
-    pub sandbox_resolution: Option<Json>,
     /// Its identifier.
     pub id: Id,
     /// The thread.
@@ -2161,9 +1922,6 @@ pub struct TurnRow {
     /// Directory-relative paths observed during this turn, independent of file-tool patches.
     #[sqlx(default)]
     pub files_changed_paths: Option<Json>,
-    /// Whether observed paths have complete directory coverage rather than a known subset.
-    #[sqlx(default)]
-    pub files_changed_complete: Option<bool>,
     /// Whole-recording coverage explained on this thread's first affected turn only.
     #[sqlx(default)]
     pub recording_notice: Option<String>,
@@ -2179,7 +1937,6 @@ pub struct TurnRow {
     /// The lease it ran under.
     pub lease_id: Option<Id>,
     /// The harness's name for it.
-    #[sqlx(try_from = "crate::storage::OptionalText")]
     pub native_turn_ref: Option<String>,
     /// What ended it, if it failed.
     pub error: Option<Json>,
@@ -2270,7 +2027,7 @@ pub async fn insert_turn(conn: &mut Conn, new: &NewTurn<'_>, seq: Seq) -> Result
                     before_snapshot_id, end_manifest_blob,
                     native_turn_ref, error, usage, limit_bypass, phase, phase_at, phase_attempt, interrupted_by, command_cleanup, started_at,
                     completed_at, created_at, seq_updated, waiting_since, waited_ms, plan";
-    let turn = sqlx::query_as(sql)
+    Ok(sqlx::query_as(sql)
         .bind(new.id)
         .bind(new.thread_id)
         .bind(new.segment_id)
@@ -2282,17 +2039,8 @@ pub async fn insert_turn(conn: &mut Conn, new: &NewTurn<'_>, seq: Seq) -> Result
         .bind(new.limit_bypass)
         .bind(new.at)
         .bind(seq)
-        .fetch_one(&mut *conn)
-        .await?;
-    // The turn's accepted actor and actual lease/segment name the use, never its viewer.
-    if let Some((Some(person), Some(provider))) = sqlx::query_as::<_, (Option<Id>, Option<Id>)>(
-        "SELECT t.audit_for_user_id, COALESCE(l.provider_id,s.provider_id)
-         FROM turns t JOIN segments s ON s.id=t.segment_id LEFT JOIN leases l ON l.id=t.lease_id WHERE t.id=$1",
-    ).bind(new.id).fetch_optional(&mut *conn).await? {
-        super::identity::note_model_choice(conn, person, provider, new.model, new.at).await?;
-        crate::sequences::notify_user_event(conn, &[person], &serde_json::json!({"what":"model_recents"})).await?;
-    }
-    Ok(turn)
+        .fetch_one(conn)
+        .await?)
 }
 
 /// The turn `id`.
@@ -2461,260 +2209,113 @@ pub async fn set_interrupted_at(
     Ok(())
 }
 
-/// One unlocked observation binds a preparation to its exact input across admission and native start.
-#[derive(Debug, Clone, sqlx::FromRow)]
-pub struct StopTarget {
-    /// The state at the door.
-    pub state: String,
-    /// The active execution history at the door.
-    pub active_continuation_id: Id,
-    /// An active turn, when already made.
-    pub current_turn_id: Option<Id>,
-    /// The preparing input, or the input of the active turn.
-    pub input_id: Option<Id>,
-}
-
-/// Observe the thread and its preparing input in one statement, without waiting for its writer.
-pub async fn stop_target(conn: &mut Conn, thread: Id) -> Result<Option<StopTarget>, DbError> {
-    Ok(sqlx::query_as("SELECT t.state,t.active_continuation_id,active.id AS current_turn_id,
-            COALESCE(active.input_id,preparing.id) AS input_id
-        FROM threads t
-        LEFT JOIN turns active ON active.id=t.current_turn_id AND active.state IN ('starting','running')
-        LEFT JOIN LATERAL (SELECT i.id FROM thread_inputs i WHERE i.thread_id=t.node_id
-            AND i.continuation_id=t.active_continuation_id AND i.state='pending' AND i.state_detail='files'
-            ORDER BY i.position,i.id LIMIT 1) preparing ON true WHERE t.node_id=$1")
-        .bind(thread).fetch_optional(conn).await?)
-}
-
-/// A person's accepted Stop; applying it never erases acceptance or its cancellation obligation.
+/// A person's Stop that was asked for and is not carried out yet.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct StopRow {
-    /// Its independent acknowledgement identity.
+    /// Its identifier.
     pub id: Id,
     /// The thread.
     pub thread_id: Id,
-    /// The exact turn, or a preparation whose input may acquire a turn afterwards.
+    /// The turn it names; none for the Stop of the thread's start, before any turn exists.
     pub turn_id: Option<Id>,
-    /// The exact authored work observed at acceptance.
-    pub input_id: Id,
-    /// Its execution history.
-    pub continuation_id: Id,
     /// Who asked.
     pub requested_by: Id,
     /// When it was asked.
     pub requested_at: DateTime<Utc>,
-    /// When the short checked thread write committed.
-    pub applied_at: Option<DateTime<Utc>>,
-    /// Whether this application withdrew a preparation and must cancel its external work.
-    pub cancel_preparation: bool,
 }
 
-/// The immutable part of a new acknowledgement.
-pub struct NewStop {
-    /// Independent identity; acknowledgements never share an insert key.
-    pub id: Id,
-    /// Its thread.
-    pub thread_id: Id,
-    /// Its turn, when already made.
-    pub turn_id: Option<Id>,
-    /// Its exact input.
-    pub input_id: Id,
-    /// Its execution history.
-    pub continuation_id: Id,
-    /// The person who asked.
-    pub requested_by: Id,
-    /// The accepted time.
-    pub requested_at: DateTime<Utc>,
-}
+const STOP_SELECT: &str = "SELECT id, thread_id, NULLIF(turn_id, '00000000-0000-0000-0000-000000000000'::uuid) AS turn_id,
+        requested_by, requested_at FROM thread_stops";
 
-const STOP_SELECT: &str =
-    "SELECT id,thread_id,turn_id,input_id,continuation_id,requested_by,requested_at,
-        applied_at,cancel_preparation FROM thread_stops";
-
-/// Append acceptance without locking a thread or an acknowledgement another transaction is applying.
-pub async fn record_stop(conn: &mut Conn, stop: &NewStop) -> Result<StopRow, DbError> {
-    let row = sqlx::query_as("INSERT INTO thread_stops
-        (id,thread_id,turn_id,input_id,continuation_id,requested_by,requested_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7)
-        RETURNING id,thread_id,turn_id,input_id,continuation_id,requested_by,requested_at,applied_at,cancel_preparation")
-        .bind(stop.id).bind(stop.thread_id).bind(stop.turn_id).bind(stop.input_id)
-        .bind(stop.continuation_id).bind(stop.requested_by).bind(stop.requested_at)
-        .fetch_one(&mut *conn).await?;
-    announce_stop(conn, stop.thread_id, Some(stop.requested_at)).await?;
-    Ok(row)
-}
-
-/// Concurrent acknowledgements name the earliest accepted request for the same work, without locking it.
-pub async fn first_stop_for_target(
+/// Records a person's Stop of `thread`, of the turn `turn` or, with none, of its start, and answers the open Stop
+/// that stands for it: this one, or the one asked before it for the same. It takes no lock on the thread, and
+/// waits for nobody but a Stop of the same thread being written at the same moment. Answers nothing where
+/// the thread's own change carried that Stop out between the two statements, which is as good as done.
+pub async fn record_stop(
     conn: &mut Conn,
+    id: Id,
     thread: Id,
-    input: Id,
     turn: Option<Id>,
+    by: Id,
+    at: DateTime<Utc>,
 ) -> Result<Option<StopRow>, DbError> {
+    sqlx::query(
+        "INSERT INTO thread_stops (id, thread_id, turn_id, requested_by, requested_at)
+         VALUES ($1, $2, COALESCE($3, '00000000-0000-0000-0000-000000000000'::uuid), $4, $5)
+         ON CONFLICT (thread_id, turn_id) DO NOTHING",
+    )
+    .bind(id)
+    .bind(thread)
+    .bind(turn)
+    .bind(by)
+    .bind(at)
+    .execute(&mut *conn)
+    .await?;
     let sql = format!(
-        "{STOP_SELECT} WHERE thread_id=$1 AND input_id=$2
-        AND (turn_id IS NOT DISTINCT FROM $3 OR (turn_id IS NULL AND work_done_at IS NULL))
-        ORDER BY requested_at,id LIMIT 1"
+        "{STOP_SELECT} WHERE thread_id = $1 AND turn_id = COALESCE($2, '00000000-0000-0000-0000-000000000000'::uuid)"
     );
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(thread)
-        .bind(input)
         .bind(turn)
         .fetch_optional(conn)
         .await?)
 }
 
-/// Read-only acknowledgement state never waits for another transaction's update of the receipt.
-pub async fn stop_applied(conn: &mut Conn, id: Id) -> Result<bool, DbError> {
-    Ok(
-        sqlx::query_scalar("SELECT applied_at IS NOT NULL FROM thread_stops WHERE id=$1")
-            .bind(id)
-            .fetch_one(conn)
-            .await?,
-    )
-}
-
-/// Accepted Stops whose checked thread effects have not committed.
+/// The Stops of `thread` that are not carried out yet, in the order they were asked.
 pub async fn open_stops(conn: &mut Conn, thread: Id) -> Result<Vec<StopRow>, DbError> {
-    let sql =
-        format!("{STOP_SELECT} WHERE thread_id=$1 AND applied_at IS NULL ORDER BY requested_at,id");
+    let sql = format!("{STOP_SELECT} WHERE thread_id = $1 ORDER BY requested_at, id");
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(thread)
         .fetch_all(conn)
         .await?)
 }
 
-/// Retain the exact post-commit obligation with the acknowledgement, whichever act applies it.
-pub async fn mark_stop_applied(
-    conn: &mut Conn,
-    id: Id,
-    preparation: bool,
-    at: DateTime<Utc>,
-) -> Result<(), DbError> {
-    sqlx::query("UPDATE thread_stops SET applied_at=$2,cancel_preparation=$3 WHERE id=$1 AND applied_at IS NULL")
-        .bind(id).bind(at).bind(preparation).execute(conn).await?;
+/// Forgets the Stops that were carried out.
+pub async fn close_stops(conn: &mut Conn, ids: &[Id]) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM thread_stops WHERE id = ANY($1)")
+        .bind(ids)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 
-/// Cancellation work is durable even when Send or another ordinary writer applied the Stop.
-pub async fn pending_stop_work(conn: &mut Conn, thread: Id) -> Result<Vec<StopRow>, DbError> {
-    let sql = format!(
-        "{STOP_SELECT} WHERE thread_id=$1 AND applied_at IS NOT NULL AND work_done_at IS NULL ORDER BY requested_at,id"
-    );
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(thread)
-        .fetch_all(conn)
-        .await?)
-}
-
-/// A resumed preparation must not overtake cancellation of its prior attempt.
-pub async fn stop_work_pending(conn: &mut Conn, thread: Id) -> Result<bool, DbError> {
+/// The threads that have a Stop not carried out yet, the oldest asked first, for the engine to look at.
+pub async fn threads_with_open_stops(conn: &mut Conn, limit: i64) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM thread_stops WHERE thread_id=$1 AND work_done_at IS NULL)",
+        "SELECT thread_id FROM thread_stops GROUP BY thread_id ORDER BY MIN(requested_at) LIMIT $1",
     )
-    .bind(thread)
-    .fetch_one(conn)
+    .bind(limit)
+    .fetch_all(conn)
     .await?)
 }
 
-/// Completion changes no accepted target or actor, and is safe to repeat after a restart.
-pub async fn finish_stop_work(
-    conn: &mut Conn,
-    ids: &[Id],
-    at: DateTime<Utc>,
-) -> Result<(), DbError> {
-    sqlx::query("UPDATE thread_stops SET work_done_at=$2 WHERE id=ANY($1) AND applied_at IS NOT NULL AND work_done_at IS NULL")
-        .bind(ids).bind(at).execute(conn).await?;
-    Ok(())
-}
-
-/// Threads with either unapplied acceptance or unfinished cancellation work, oldest first.
-pub async fn threads_with_open_stops(conn: &mut Conn, limit: i64) -> Result<Vec<Id>, DbError> {
-    Ok(sqlx::query_scalar("SELECT thread_id FROM thread_stops WHERE work_done_at IS NULL GROUP BY thread_id ORDER BY MIN(requested_at) LIMIT $1")
-        .bind(limit).fetch_all(conn).await?)
-}
-
-/// The oldest acceptance still being applied or carrying out its cancellation.
+/// When the oldest Stop of `thread` that is not carried out yet was asked for.
 pub async fn open_stop_since(
     conn: &mut Conn,
     thread: Id,
 ) -> Result<Option<DateTime<Utc>>, DbError> {
     Ok(sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
-        "SELECT MIN(requested_at) FROM thread_stops WHERE thread_id=$1 AND work_done_at IS NULL",
+        "SELECT MIN(requested_at) FROM thread_stops WHERE thread_id = $1",
     )
     .bind(thread)
     .fetch_one(conn)
     .await?)
 }
 
-/// One versioned observation of accepted stopping, independent of the ordinary thread cursor.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, sqlx::FromRow)]
-pub struct StoppingRow {
-    /// The thread whose independent state was captured.
-    pub thread_id: Id,
-    /// Commit-ordered private state version.
-    pub version: i64,
-    /// The running clock, or the last accepted time while a completed write catches up.
-    pub requested_at: DateTime<Utc>,
-    /// Acceptance, cancellation or a native interrupted turn still waits.
-    pub pending: bool,
-    /// The canonical thread cut that accompanied this observation.
-    pub thread_seq: i64,
-    /// The ordinary state row, separately from newer input/turn writes.
-    pub state_seq: i64,
-}
-
-pub(super) const STOPPING_SELECT: &str = "SELECT s.thread_id,s.version,COALESCE(waiting.since,s.requested_at) AS requested_at,
-            waiting.since IS NOT NULL AS pending,t.next_seq-1 AS thread_seq,t.seq_state AS state_seq
-        FROM thread_stop_states s JOIN threads t ON t.node_id=s.thread_id
-        CROSS JOIN LATERAL (SELECT MIN(at) AS since FROM (
-            SELECT r.requested_at AS at FROM thread_stops r WHERE r.thread_id=t.node_id AND r.work_done_at IS NULL
-            UNION ALL SELECT interrupted_at AS at FROM turns WHERE thread_id=t.node_id
-                AND interrupted_by IS NOT NULL AND ((id=t.current_turn_id AND state IN ('starting','running'))
-                    OR (state='interrupted' AND error->>'code'='forced' AND NOT native_end_confirmed))
-        ) pending) waiting";
-
-/// A single snapshot statement keeps the independent version, clock and native state together.
-pub async fn stopping_status(conn: &mut Conn, thread: Id) -> Result<Option<StoppingRow>, DbError> {
-    let sql = format!("{STOPPING_SELECT} WHERE s.thread_id=$1");
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(thread)
-        .fetch_optional(conn)
-        .await?)
-}
-
-/// Only short acceptance/completion transactions touch this row; applying acceptance never does.
-pub async fn announce_stop(
-    conn: &mut Conn,
-    thread: Id,
-    at: Option<DateTime<Utc>>,
-) -> Result<(), DbError> {
-    let version: Option<i64> = if let Some(at) = at {
-        Some(sqlx::query_scalar("INSERT INTO thread_stop_states(thread_id,version,requested_at) VALUES($1,1,$2)
-            ON CONFLICT(thread_id) DO UPDATE SET version=thread_stop_states.version+1,requested_at=EXCLUDED.requested_at
-            RETURNING version").bind(thread).bind(at).fetch_one(&mut *conn).await?)
-    } else {
-        sqlx::query_scalar(
-            "UPDATE thread_stop_states SET version=version+1 WHERE thread_id=$1 RETURNING version",
-        )
-        .bind(thread)
-        .fetch_optional(&mut *conn)
-        .await?
-    };
-    if let Some(version) = version {
-        crate::sequences::notify_stop(conn, thread, version).await?;
-    }
-    Ok(())
-}
-
-/// Batched sweep repair for a missed private-state announcement, without reading any thread history.
-pub async fn stopping_versions(conn: &mut Conn, threads: &[Id]) -> Result<Vec<(Id, i64)>, DbError> {
-    Ok(
-        sqlx::query_as("SELECT thread_id,version FROM thread_stop_states WHERE thread_id=ANY($1)")
-            .bind(threads)
-            .fetch_all(conn)
-            .await?,
+/// Since when `thread` is being stopped: the oldest Stop that is open, and the turn under way that was asked to stop.
+pub async fn stopping_since(conn: &mut Conn, thread: Id) -> Result<Option<DateTime<Utc>>, DbError> {
+    Ok(sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
+        "SELECT MIN(at) FROM (
+            SELECT requested_at AS at FROM thread_stops WHERE thread_id = $1
+            UNION ALL
+            SELECT interrupted_at FROM turns
+             WHERE id = (SELECT current_turn_id FROM threads WHERE node_id = $1)
+               AND interrupted_by IS NOT NULL AND state IN ('starting', 'running')
+         ) stopping",
     )
+    .bind(thread)
+    .fetch_one(conn)
+    .await?)
 }
 
 /// Takes the row of `thread` if no other transaction holds it, and says whether it did: a change that must not
@@ -2885,7 +2486,7 @@ pub async fn start_running(
           WHERE id = $1 AND state = 'starting'",
     )
     .bind(turn)
-    .bind(native_turn_ref.map(orch_types::storable::encode_key))
+    .bind(native_turn_ref)
     .bind(at)
     .bind(seq)
     .execute(conn)
@@ -2906,8 +2507,7 @@ pub async fn finish_turn(
     let done = sqlx::query(
         "UPDATE turns SET state = $2, error = $3, completed_at = $4, completed_seq = $5, phase = NULL, phase_at = NULL, phase_attempt = NULL, seq_updated = $5,
                 waited_ms = waited_ms + COALESCE(floor(GREATEST(0, extract(epoch FROM ($4::timestamptz - waiting_since)) * 1000))::bigint, 0),
-                waiting_since = NULL, offline_since=NULL, offline_machine_id=NULL, offline_after_secs=NULL,
-                offline_episode=CASE WHEN offline_episode IS NULL OR offline_episode->>'closed_at' IS NOT NULL THEN offline_episode ELSE jsonb_set(offline_episode,'{closed_at}',to_jsonb($4::timestamptz)) END
+                waiting_since = NULL, offline_since=NULL, offline_machine_id=NULL, offline_after_secs=NULL
           WHERE id = $1 AND state IN ('starting', 'running')",
     )
     .bind(turn)
@@ -3104,20 +2704,12 @@ pub async fn set_turn_lease(
 // ---------------------------------------------------------------- items
 
 const ITEM_SELECT: &str = "SELECT id, thread_id, continuation_id, segment_id, turn_id, model_input_id, stream, parent_item_id, kind, status, author_id,
-        payload, native_ref, before_orch, search_text, pinned_at, pinned_by, chat_refs, seq_created, seq_updated, created_at, updated_at, text_replacements, storage_gap
+        payload, native_ref, before_orch, search_text, pinned_at, pinned_by, chat_refs, seq_created, seq_updated, created_at, updated_at
    FROM items";
 
 /// An entry of a thread's timeline.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow, serde::Serialize, serde::Deserialize)]
 pub struct ItemRow {
-    /// Metadata of the last rejected native event, never its original contents.
-    #[sqlx(default)]
-    #[serde(default)]
-    pub storage_gap: Option<Json>,
-    /// Visible source-character replacements across received updates.
-    #[sqlx(default)]
-    #[serde(default)]
-    pub text_replacements: i64,
     /// Its identifier.
     pub id: Id,
     /// The thread.
@@ -3131,8 +2723,6 @@ pub struct ItemRow {
     /// The exact recorded context associated with this item.
     pub model_input_id: Option<Id>,
     /// `main`, or `sub:` and a sub-agent's name.
-    #[sqlx(try_from = "crate::storage::Stream")]
-    #[serde(with = "orch_types::storable::stored_stream")]
     pub stream: String,
     /// The item it was made under.
     pub parent_item_id: Option<Id>,
@@ -3143,12 +2733,8 @@ pub struct ItemRow {
     /// Who it is by.
     pub author_id: Option<Id>,
     /// What it holds.
-    #[sqlx(try_from = "crate::storage::ExactJson")]
-    #[serde(with = "orch_types::storable::stored_json")]
     pub payload: Json,
     /// The adapter's name for it.
-    #[sqlx(try_from = "crate::storage::OptionalText")]
-    #[serde(default, with = "orch_types::storable::stored_key")]
     pub native_ref: Option<String>,
     /// Whether it is from the session before Orch: an earlier turn of an adopted session, which is read-only
     /// and never sent to the agent again. A query that does not read it takes it for an ordinary item.
@@ -3210,36 +2796,30 @@ pub async fn insert_item(
     new: &NewItem<'_>,
     seq: Seq,
 ) -> Result<Option<ItemRow>, DbError> {
-    let (payload, replacements, output_source) = storable_item_payload(new.payload);
-    let search_text = new.search_text.map(storable_item_text);
     let sql = "INSERT INTO items (id, thread_id, segment_id, turn_id, stream, parent_item_id, kind, status, author_id,
-                    payload, native_ref, search_text, seq_created, seq_updated, created_at, updated_at, text_replacements)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14, $14, $15)
+                    payload, native_ref, search_text, seq_created, seq_updated, created_at, updated_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14, $14)
                ON CONFLICT (segment_id, native_ref) WHERE native_ref IS NOT NULL DO NOTHING
                RETURNING id, thread_id, continuation_id, segment_id, turn_id, model_input_id, stream, parent_item_id, kind, status, author_id,
                     payload, native_ref, before_orch, search_text, pinned_at, pinned_by, chat_refs, seq_created, seq_updated,
-                    created_at, updated_at, text_replacements, storage_gap";
+                    created_at, updated_at";
     let row: Option<ItemRow> = sqlx::query_as(sql)
         .bind(new.id)
         .bind(new.thread_id)
         .bind(new.segment_id)
         .bind(new.turn_id)
-        .bind(orch_types::storable::encode_stream(new.stream))
+        .bind(new.stream)
         .bind(new.parent_item_id)
         .bind(new.kind)
         .bind(new.status)
         .bind(new.author_id)
-        .bind(orch_types::storable::encode_exact(&payload))
-        .bind(new.native_ref.map(orch_types::storable::encode_key))
-        .bind(search_text)
+        .bind(new.payload)
+        .bind(new.native_ref)
+        .bind(new.search_text)
         .bind(seq)
         .bind(new.at)
-        .bind(replacements)
         .fetch_optional(&mut *conn)
         .await?;
-    if row.is_some() {
-        keep_output_inline_source(conn, new.id, &payload, output_source.as_deref()).await?;
-    }
     if let Some(row) = &row
         && row.kind == "tool_call"
         && let (Some(turn), Some(reference)) = (row.turn_id, row.native_ref.as_deref())
@@ -3266,18 +2846,12 @@ pub async fn item_by_native_ref(
 ) -> Result<Option<ItemRow>, DbError> {
     // A native fork may replay its carried history when resumed. Its old ids resolve to the
     // immutable copy in this thread, scoped to the destination session rather than another segment.
-    let sql = format!(
-        "{ITEM_SELECT} WHERE (segment_id = $1 AND native_ref = $2) OR
-        (thread_id = (SELECT thread_id FROM segments WHERE id=$1) AND native_ref = $3)
-        ORDER BY (segment_id=$1) DESC LIMIT 1"
-    );
+    let sql = format!("{ITEM_SELECT} WHERE (segment_id = $1 AND native_ref = $2) OR
+        (thread_id = (SELECT thread_id FROM segments WHERE id=$1) AND native_ref = 'fork-history:' || $1::uuid::text || ':' || $2)
+        ORDER BY (segment_id=$1) DESC LIMIT 1");
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(segment)
-        .bind(orch_types::storable::encode_key(native_ref))
-        .bind(format!(
-            "fork-history:{segment}:{}",
-            orch_types::storable::encode_key(native_ref)
-        ))
+        .bind(native_ref)
         .fetch_optional(conn)
         .await?)
 }
@@ -3294,7 +2868,7 @@ pub async fn user_message_kept(
     );
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(thread)
-        .bind(orch_types::storable::encode_key(native_ref))
+        .bind(native_ref)
         .fetch_optional(conn)
         .await?)
 }
@@ -3302,8 +2876,6 @@ pub async fn user_message_kept(
 /// Stream delivery needs identity and the durable cursor, not a copy of the growing payload.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct StreamItemRow {
-    /// Previously recorded visible source repairs.
-    pub text_replacements: i64,
     /// Item identity.
     pub id: Id,
     /// Owning thread.
@@ -3311,7 +2883,6 @@ pub struct StreamItemRow {
     /// Owning turn.
     pub turn_id: Option<Id>,
     /// Timeline stream.
-    #[sqlx(try_from = "crate::storage::Stream")]
     pub stream: String,
     /// Current item state.
     pub status: String,
@@ -3326,15 +2897,15 @@ pub async fn stream_item(
     native_ref: &str,
     field: &str,
 ) -> Result<Option<StreamItemRow>, DbError> {
-    Ok(sqlx::query_as("SELECT i.id,i.thread_id,i.turn_id,i.stream,i.status,i.text_replacements,
+    Ok(sqlx::query_as("SELECT i.id,i.thread_id,i.turn_id,i.stream,i.status,
         COALESCE((SELECT p.part_offset+p.part_len FROM item_stream_parts p WHERE p.item_id=i.id AND p.field=$3 ORDER BY p.part_offset DESC LIMIT 1),
-          CASE $3 WHEN 'text' THEN COALESCE((i.payload->>'text_len')::bigint,char_length(COALESCE(i.payload->>'text',''))::bigint)
-          WHEN 'summary' THEN COALESCE((i.payload->>'summary_len')::bigint,char_length(COALESCE(i.payload->>'summary',''))::bigint)
+          CASE $3 WHEN 'text' THEN char_length(COALESCE(i.payload->>'text',''))::bigint
+          WHEN 'summary' THEN char_length(COALESCE(i.payload->>'summary',''))::bigint
           ELSE COALESCE((i.payload #>> '{tool,output,total_len}')::bigint,0) END) AS visible_len
         FROM items i WHERE (i.segment_id=$1 AND i.native_ref=$2) OR
-          (i.thread_id=(SELECT thread_id FROM segments WHERE id=$1) AND i.native_ref=$4)
+          (i.thread_id=(SELECT thread_id FROM segments WHERE id=$1) AND i.native_ref='fork-history:' || $1::uuid::text || ':' || $2)
         ORDER BY (i.segment_id=$1) DESC LIMIT 1")
-        .bind(segment).bind(orch_types::storable::encode_key(native_ref)) .bind(field).bind(format!("fork-history:{segment}:{}",orch_types::storable::encode_key(native_ref))).fetch_optional(conn).await?)
+        .bind(segment).bind(native_ref).bind(field).fetch_optional(conn).await?)
 }
 
 /// What an item is changed to.
@@ -3358,250 +2929,25 @@ pub async fn change_item(
     change: &ItemChange<'_>,
     seq: Seq,
 ) -> Result<bool, DbError> {
-    change_item_counting(conn, id, change, seq, true, None).await
-}
-
-/// Publishes streamed parts whose replacement count was already recorded at receipt.
-pub async fn change_streamed_item(
-    conn: &mut Conn,
-    id: Id,
-    change: &ItemChange<'_>,
-    seq: Seq,
-) -> Result<bool, DbError> {
-    change_item_counting(conn, id, change, seq, false, None).await
-}
-
-/// A complete native snapshot can replace an error placeholder's unknown kind atomically.
-pub async fn change_item_kind(
-    conn: &mut Conn,
-    id: Id,
-    kind: &str,
-    change: &ItemChange<'_>,
-    seq: Seq,
-) -> Result<bool, DbError> {
-    change_item_counting(conn, id, change, seq, true, Some(kind)).await
-}
-
-async fn change_item_counting(
-    conn: &mut Conn,
-    id: Id,
-    change: &ItemChange<'_>,
-    seq: Seq,
-    count: bool,
-    kind: Option<&str>,
-) -> Result<bool, DbError> {
-    let (payload, replacements, output_source) = storable_item_payload(change.payload);
-    let search_text = change.search_text.map(storable_item_text);
     let changed: Option<(String,Option<Id>,Id,Option<String>)> = sqlx::query_as(
         "UPDATE items SET status = COALESCE($2, status), payload = $3, search_text = COALESCE($4, search_text),
-                seq_updated = $5, updated_at = $6, text_replacements=text_replacements+$7, kind=COALESCE($8,kind)
+                seq_updated = $5, updated_at = $6
           WHERE id = $1 RETURNING kind,turn_id,segment_id,native_ref",
     )
     .bind(id)
     .bind(change.status)
-    .bind(orch_types::storable::encode_exact(&payload))
-    .bind(search_text)
+    .bind(change.payload)
+    .bind(change.search_text)
     .bind(seq)
     .bind(change.at)
-    .bind(if count {replacements} else {0})
-    .bind(kind)
     .fetch_optional(&mut *conn)
     .await?;
-    if changed.is_some() {
-        keep_output_inline_source(conn, id, &payload, output_source.as_deref()).await?;
-    }
     if let Some((kind, Some(turn), segment, Some(reference))) = &changed
         && kind == "tool_call"
     {
-        crate::usage::ledger::tools::item_changed(
-            conn,
-            *turn,
-            *segment,
-            &orch_types::storable::decode_key(reference)?,
-        )
-        .await?;
+        crate::usage::ledger::tools::item_changed(conn, *turn, *segment, reference).await?;
     }
     Ok(changed.is_some())
-}
-
-pub(crate) fn storable_item_text(text: &str) -> String {
-    let mut text = text.to_owned();
-    orch_types::storable::normalize_text(&mut text);
-    text
-}
-
-type StorableFieldNames =
-    std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
-
-fn storable_mask_pointer(
-    source: &Json,
-    path: &str,
-    cache: &mut StorableFieldNames,
-) -> Option<String> {
-    if path.is_empty() {
-        return Some(String::new());
-    }
-    let mut at = source;
-    let mut original_parent = String::new();
-    let mut public = String::new();
-    for encoded in path.strip_prefix('/')?.split('/') {
-        let name = encoded.replace("~1", "/").replace("~0", "~");
-        let shown = match at {
-            Json::Object(object) => {
-                let shown = if name.contains('\0') {
-                    let names = cache.entry(original_parent.clone()).or_insert_with(|| {
-                        // Numeric witnesses retain each original key through the same collision rule.
-                        // Only keys are copied, once per affected object; large values stay borrowed.
-                        let originals: Vec<_> = object.keys().collect();
-                        let mut witnesses = Json::Object(
-                            originals
-                                .iter()
-                                .enumerate()
-                                .map(|(index, key)| ((*key).clone(), Json::from(index)))
-                                .collect(),
-                        );
-                        orch_types::storable::normalize_json(&mut witnesses);
-                        let Json::Object(names) = witnesses else {
-                            return std::collections::BTreeMap::new();
-                        };
-                        names
-                            .into_iter()
-                            .filter_map(|(shown, index)| {
-                                let index = usize::try_from(index.as_u64()?).ok()?;
-                                let original = originals.get(index)?;
-                                original
-                                    .contains('\0')
-                                    .then(|| ((*original).clone(), shown))
-                            })
-                            .collect()
-                    });
-                    names.get(&name).cloned()?
-                } else {
-                    name.clone()
-                };
-                at = object.get(&name)?;
-                shown
-            }
-            Json::Array(values) => {
-                at = values.get(name.parse::<usize>().ok()?)?;
-                name
-            }
-            _ => return None,
-        };
-        original_parent.push('/');
-        original_parent.push_str(encoded);
-        public.push('/');
-        public.push_str(&shown.replace('~', "~0").replace('/', "~1"));
-    }
-    Some(public)
-}
-
-/// Mask paths are derived facts, not another copy of source text to count.
-fn storable_mask_fields(source: &Json, fields: &mut Json) {
-    let mut cache = StorableFieldNames::new();
-    if let Some(paths) = fields.as_array_mut() {
-        for path in paths {
-            if let Json::String(path) = path {
-                if let Some(public) = storable_mask_pointer(source, path, &mut cache) {
-                    *path = public;
-                } else {
-                    orch_types::storable::normalize_text(path);
-                }
-            } else {
-                orch_types::storable::normalize_json(path);
-            }
-        }
-    } else {
-        orch_types::storable::normalize_json(fields);
-    }
-}
-
-/// One canonical public item shape, its repair count and its masked original output byte tail.
-pub fn storable_item_payload(original: &Json) -> (Json, i64, Option<Vec<u8>>) {
-    let mut payload = original.clone();
-    // SQL stream cursors read these scalar lengths without interpreting the private storage encoding.
-    for (text, length) in [("text", "text_len"), ("summary", "summary_len")] {
-        if let Some(size) = payload
-            .get(text)
-            .and_then(Json::as_str)
-            .map(|value| value.chars().count())
-        {
-            payload[length] = Json::from(i64::try_from(size).unwrap_or(i64::MAX));
-        }
-    }
-    // This is the already-masked source tail. Bytes retain native offsets while its display is repaired.
-    let source = payload
-        .pointer("/tool/output/inline")
-        .and_then(Json::as_str)
-        .filter(|text| text.contains('\0'))
-        .map(|text| text.as_bytes().to_vec());
-    // These are the typed OutputRef positions of ToolCallPayload, including its raw-call form.
-    let repaired_ranges: Vec<_> = ["/tool/output", "/tool/content", "/raw/input", "/raw/output"]
-        .into_iter()
-        .filter_map(|path| {
-            payload
-                .pointer(path)
-                .and_then(|output| output.get("inline"))
-                .and_then(Json::as_str)
-                .filter(|text| text.contains('\0'))
-                .map(|text| (path, text.len()))
-        })
-        .collect();
-    // A sub-agent's stream is an identity, not the words displayed in its card.
-    let child = if payload.pointer("/tool/kind").and_then(Json::as_str) == Some("subagent") {
-        payload
-            .pointer_mut("/tool/child_stream")
-            .map(std::mem::take)
-    } else {
-        None
-    };
-    let mask_fields = payload
-        .as_object_mut()
-        .and_then(|object| object.remove("masked_fields"));
-    let count = orch_types::storable::normalize_json(&mut payload);
-    if let Some(mut fields) = mask_fields {
-        storable_mask_fields(original, &mut fields);
-        if let Some(object) = payload.as_object_mut() {
-            object.insert("masked_fields".to_owned(), fields);
-        }
-    }
-    if let Some(child) = child {
-        payload["tool"]["child_stream"] = child;
-    }
-    for (path, len) in repaired_ranges {
-        if let Some(output) = payload.pointer_mut(path).and_then(Json::as_object_mut) {
-            output.insert("inline_source_len".to_owned(), Json::from(len));
-        }
-    }
-    (payload, i64::try_from(count).unwrap_or(i64::MAX), source)
-}
-
-async fn keep_output_inline_source(
-    conn: &mut Conn,
-    item: Id,
-    payload: &Json,
-    source: Option<&[u8]>,
-) -> Result<(), DbError> {
-    if let Some(source) = source {
-        sqlx::query("INSERT INTO item_output_inline_source(item_id,data) VALUES($1,$2) ON CONFLICT(item_id) DO UPDATE SET data=EXCLUDED.data")
-            .bind(item).bind(source).execute(conn).await?;
-    } else if payload.pointer("/tool/output/inline_source_len").is_none() {
-        sqlx::query("DELETE FROM item_output_inline_source WHERE item_id=$1")
-            .bind(item)
-            .execute(conn)
-            .await?;
-    }
-    Ok(())
-}
-
-/// The already-masked original tail needed for native byte accounting after a visible replacement.
-pub async fn output_inline_source(conn: &mut Conn, item: Id) -> Result<Option<Vec<u8>>, DbError> {
-    Ok(
-        sqlx::query_scalar("SELECT data FROM item_output_inline_source WHERE item_id=$1")
-            .bind(item)
-            .fetch_optional(conn)
-            .await?,
-    )
 }
 
 /// Sets the status of an item whose status is one of `from`. The answer says
@@ -3708,7 +3054,7 @@ pub async fn has_stream_items_before(
     stream: &str,
 ) -> Result<bool, DbError> {
     Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM items WHERE thread_id = $1 AND stream = $3 AND seq_created < $2)")
-        .bind(thread).bind(seq).bind(orch_types::storable::encode_stream(stream)).fetch_one(conn).await?)
+        .bind(thread).bind(seq).bind(stream).fetch_one(conn).await?)
 }
 
 /// Whether this stream has any item after the boundary, independently of other streams.
@@ -3719,7 +3065,7 @@ pub async fn has_stream_items_after(
     stream: &str,
 ) -> Result<bool, DbError> {
     Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM items WHERE thread_id = $1 AND stream = $3 AND seq_created > $2)")
-        .bind(thread).bind(seq).bind(orch_types::storable::encode_stream(stream)).fetch_one(conn).await?)
+        .bind(thread).bind(seq).bind(stream).fetch_one(conn).await?)
 }
 
 /// The items made before `seq`, newest `limit` of them, oldest first.
@@ -3738,7 +3084,7 @@ pub async fn items_before(
         .bind(thread)
         .bind(seq)
         .bind(limit)
-        .bind(stream.map(orch_types::storable::encode_stream))
+        .bind(stream)
         .fetch_all(conn)
         .await?)
 }
@@ -3759,7 +3105,7 @@ pub async fn items_after(
         .bind(thread)
         .bind(seq)
         .bind(limit)
-        .bind(stream.map(orch_types::storable::encode_stream))
+        .bind(stream)
         .fetch_all(conn)
         .await?)
 }
@@ -3820,22 +3166,21 @@ pub async fn count_changed_since(conn: &mut Conn, thread: Id, since: Seq) -> Res
 // ---------------------------------------------------------------- people
 
 /// A person as the timeline names them.
-pub use super::identity::UserBrief as PersonRow;
-
-/// The live main page for each acting side, verified against the node hierarchy.
-pub async fn acting_side_parents(conn: &mut Conn, sides: &[Id]) -> Result<Vec<(Id, Id)>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT t.node_id,t.side_of FROM threads t
-         JOIN nodes child ON child.id=t.node_id AND child.parent_id=t.side_of
-         JOIN nodes parent ON parent.id=t.side_of AND parent.kind='thread'
-         WHERE t.node_id=ANY($1) AND t.side_reading='acting'
-           AND parent.deleted_at IS NULL AND child.deleted_at IS NULL",
-    )
-    .bind(sides)
-    .fetch_all(conn)
-    .await?)
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct PersonRow {
+    /// The user.
+    pub id: Id,
+    /// `human` or `service`.
+    pub kind: String,
+    /// The name they sign in with.
+    pub username: String,
+    /// The name shown beside what they did.
+    pub display_name: String,
+    /// The colour of their avatar.
+    pub avatar_color: i16,
 }
 
+/// The people `ids`, each once; someone who does not exist is not among them.
 /// Which of the given nodes are side threads (threads with a parent they were opened beside).
 pub async fn side_threads_among(conn: &mut Conn, ids: &[Id]) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
@@ -3846,9 +3191,13 @@ pub async fn side_threads_among(conn: &mut Conn, ids: &[Id]) -> Result<Vec<Id>, 
     .await?)
 }
 
-/// The people named by these IDs, each once. Missing people are omitted.
 pub async fn people(conn: &mut Conn, ids: &[Id]) -> Result<Vec<PersonRow>, DbError> {
-    super::identity::users_brief(conn, ids).await
+    Ok(sqlx::query_as(
+        "SELECT id, kind, username, display_name, avatar_color FROM users WHERE id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(conn)
+    .await?)
 }
 
 // ---------------------------------------------------------------- reads and drafts
@@ -3873,10 +3222,8 @@ pub async fn mark_read(
 /// How far a person has read a thread.
 pub async fn last_read(conn: &mut Conn, user: Id, thread: Id) -> Result<Option<Seq>, DbError> {
     Ok(sqlx::query_scalar(
-        "SELECT COALESCE(r.last_read_seq,0)::bigint FROM threads t
-          JOIN thread_continuations c ON c.thread_id=t.node_id AND c.id=t.active_continuation_id
-          LEFT JOIN thread_reads r ON r.thread_id=c.thread_id AND r.continuation_id=c.id AND r.user_id=$1
-          WHERE t.node_id=$2",
+        "SELECT r.last_read_seq FROM thread_reads r JOIN threads t ON t.node_id=r.thread_id
+          AND t.active_continuation_id=r.continuation_id WHERE r.user_id = $1 AND r.thread_id = $2",
     )
     .bind(user)
     .bind(thread)
@@ -3889,7 +3236,6 @@ pub async fn last_read(conn: &mut Conn, user: Id, thread: Id) -> Result<Option<S
 pub struct DraftRow {
     /// Private native selection, preserved on text-only saves.
     #[sqlx(default)]
-    #[sqlx(try_from = "crate::storage::OptionalJson")]
     pub native_action: Option<Json>,
     /// The parts.
     pub content: Json,
@@ -3964,7 +3310,7 @@ pub async fn set_draft_selection(
     selection: Option<&Json>,
 ) -> Result<DraftRow, DbError> {
     Ok(sqlx::query_as("UPDATE drafts SET native_action=$3 WHERE user_id=$1 AND thread_id=$2 RETURNING content,delivery,review_comments,native_action,updated_at")
-        .bind(user).bind(thread).bind(selection.map(orch_types::storable::encode_exact)).fetch_one(conn).await?)
+        .bind(user).bind(thread).bind(selection).fetch_one(conn).await?)
 }
 
 /// Throws a person's draft for a thread away. The answer says whether there was one.
@@ -4314,8 +3660,7 @@ pub async fn move_turn_to_segment(
     seq: Seq,
 ) -> Result<(), DbError> {
     sqlx::query(
-        "UPDATE turns SET pending_notice_positions=CASE WHEN segment_id=$2 THEN pending_notice_positions ELSE NULL END,
-          segment_id=$2,seq_updated=$3 WHERE id=$1 AND state='starting'",
+        "UPDATE turns SET segment_id = $2, seq_updated = $3 WHERE id = $1 AND state = 'starting'",
     )
     .bind(turn)
     .bind(segment)
@@ -4369,21 +3714,6 @@ pub async fn offline_threads_on_online_machines(
 
 // ---------------------------------------------------------------- what the routes of threads read
 
-fn opening_detail<T>(
-    conn: &Conn,
-    thread: Id,
-    select: impl FnOnce(&super::thread_continuations::OpeningDetails) -> T,
-) -> Option<T> {
-    super::read_facts::with_opening(conn, |facts| {
-        facts
-            .details
-            .as_ref()
-            .filter(|row| row.node_id == thread)
-            .map(select)
-    })
-    .flatten()
-}
-
 /// How many threads other than `except` work in `directory` of `environment`:
 /// the threads that share its instruction file and what an agent noted there.
 pub async fn threads_in_directory(
@@ -4392,14 +3722,6 @@ pub async fn threads_in_directory(
     directory: &str,
     except: Id,
 ) -> Result<i64, DbError> {
-    if let Some(count) = opening_detail(conn, except, |row| {
-        (row.environment_id == Some(environment) && row.workspace_dir == directory)
-            .then_some(row.directory_threads)
-    })
-    .flatten()
-    {
-        return Ok(count);
-    }
     Ok(sqlx::query_scalar(
         "SELECT count(*) FROM threads t JOIN nodes n ON n.id = t.node_id
           WHERE t.environment_id = $1 AND t.workspace_dir = $2 AND t.node_id <> $3
@@ -4451,38 +3773,6 @@ pub async fn open_side_threads(conn: &mut Conn, thread: Id) -> Result<i64, DbErr
     .bind(thread)
     .fetch_one(conn)
     .await?)
-}
-
-/// The same open-side counts for a page of parent threads; absent parents have zero.
-pub async fn open_side_threads_many(
-    conn: &mut Conn,
-    threads: &[Id],
-) -> Result<Vec<(Id, i64)>, DbError> {
-    if threads.is_empty() {
-        return Ok(Vec::new());
-    }
-    if let [parent] = threads
-        && let Some(count) = opening_detail(conn, *parent, |row| row.open_sides)
-    {
-        return Ok(if count > 0 {
-            vec![(*parent, count)]
-        } else {
-            Vec::new()
-        });
-    }
-    Ok(sqlx::query_as("SELECT t.side_of,count(*) FROM threads t JOIN nodes n ON n.id=t.node_id
-        WHERE t.side_of=ANY($1) AND n.deleted_at IS NULL AND n.archived_at IS NULL GROUP BY t.side_of")
-        .bind(threads).fetch_all(conn).await?)
-}
-
-/// The offer recorded for this thread's active continuation and current segment.
-pub async fn accepted_tool_offer(conn: &mut Conn, thread: Id) -> Result<Option<Json>, DbError> {
-    if let Some(offer) = opening_detail(conn, thread, |row| row.accepted_tools.clone()) {
-        return Ok(offer);
-    }
-    Ok(sqlx::query_scalar("SELECT s.orch_tools_offer FROM threads t JOIN segments s ON s.id=t.current_segment_id
-         AND s.thread_id=t.node_id AND s.continuation_id=t.active_continuation_id WHERE t.node_id=$1")
-        .bind(thread).fetch_optional(conn).await?.flatten())
 }
 
 /// Pins an item (`pinned` names who and when) or takes its pin off (`None`),
@@ -4784,23 +4074,15 @@ pub mod binding {
         conn: &mut Conn,
         references: &[String],
     ) -> Result<Vec<(String, Id)>, DbError> {
-        let rows: Vec<(String, Id)> = sqlx::query_as(
+        Ok(sqlx::query_as(
             "SELECT DISTINCT ON (s.native_session_ref) s.native_session_ref, s.thread_id
                FROM segments s JOIN nodes n ON n.id = s.thread_id AND n.deleted_at IS NULL
               WHERE s.native_session_ref = ANY($1)
               ORDER BY s.native_session_ref, s.thread_id",
         )
-        .bind(
-            references
-                .iter()
-                .map(|reference| orch_types::storable::encode_key(reference))
-                .collect::<Vec<_>>(),
-        )
+        .bind(references)
         .fetch_all(conn)
-        .await?;
-        rows.into_iter()
-            .map(|(reference, thread)| Ok((orch_types::storable::decode_key(&reference)?, thread)))
-            .collect()
+        .await?)
     }
 
     /// The attribution of the turn `turn`, read as it stands: the person and the place, what the
@@ -5439,9 +4721,9 @@ pub mod forking {
         parent: Id,
         author: Id,
         client_id: &str,
-    ) -> Result<Option<(Id, bool)>, DbError> {
-        Ok(sqlx::query_as(
-            "SELECT t.node_id,t.side_reading IS NOT DISTINCT FROM 'acting' FROM threads t
+    ) -> Result<Option<Id>, DbError> {
+        Ok(sqlx::query_scalar(
+            "SELECT t.node_id FROM threads t
                JOIN nodes n ON n.id = t.node_id
                JOIN thread_inputs i ON i.thread_id = t.node_id
               WHERE t.side_of = $1 AND n.deleted_at IS NULL AND i.author_id = $2 AND i.client_id = $3
@@ -5449,7 +4731,7 @@ pub mod forking {
         )
         .bind(parent)
         .bind(author)
-        .bind(orch_types::storable::encode_key(client_id))
+        .bind(client_id)
         .fetch_optional(conn)
         .await?)
     }

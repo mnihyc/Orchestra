@@ -30,7 +30,7 @@
 //! The spool is plain, blocking file work and is owned by one task.
 
 use orch_link_contract::streams::is_diagnostic;
-use orch_types::{Id, Json, Seq, Time, new_id};
+use orch_types::{Json, Seq, Time};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -39,7 +39,7 @@ use std::time::Duration;
 
 /// What begins every segment file, so that a file that is not one is not
 /// read as one.
-const MAGIC: &[u8; 8] = b"ORCHSPL2";
+const MAGIC: &[u8; 8] = b"ORCHSPL1";
 /// The bytes before the first record of a segment: the magic, and the number
 /// of the first event it holds.
 const SEGMENT_HEADER_BYTES: u64 = 16;
@@ -56,8 +56,9 @@ const RECORD_SENT: u8 = 2;
 const RECORD_ACKNOWLEDGED: u8 = 3;
 /// A cursor record holds its type byte and one little-endian 64-bit sequence.
 const CURSOR_PAYLOAD_BYTES: usize = 1 + 8;
-/// The type, moment, optional opening tag and UUID bytes, and length of the kind.
-const EVENT_FIXED_BYTES: usize = 1 + 8 + 1 + 16 + 2;
+/// The bytes of an event record before its kind: the type, the moment, and
+/// the length of the kind.
+const EVENT_FIXED_BYTES: usize = 1 + 8 + 2;
 /// Milliseconds in a second.
 const SECOND_MILLIS: i64 = 1_000;
 /// What a stream's directory name is followed by for its diagnostics.
@@ -139,8 +140,6 @@ impl From<&orch_config::connector::Spool> for SpoolOptions {
 /// An event waiting to be spooled.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpoolEvent {
-    /// The immutable physical producer retained with the bytes, including after a restart.
-    pub native_opening_id: Option<Id>,
     /// When it happened.
     pub at: Time,
     /// Its kind.
@@ -162,7 +161,6 @@ pub struct Numbered {
 /// reading it.
 #[derive(Debug, Clone)]
 struct Entry {
-    seq: Seq,
     segment: u64,
     offset: u64,
     record_bytes: u32,
@@ -173,8 +171,6 @@ struct Entry {
 struct Segment {
     path: PathBuf,
     bytes: u64,
-    damaged: bool,
-    loss_from: Option<Seq>,
 }
 
 /// One append-only series of segments, with an index of the events in it.
@@ -186,12 +182,7 @@ struct Log {
     entries: VecDeque<Entry>,
     /// The number the first held event has, when events have numbers.
     base: Seq,
-    highest: Seq,
-    acknowledged: Seq,
     dirty: bool,
-    revision: Id,
-    /// A failed record must be cut back before another record can follow it.
-    rollback: Option<u64>,
     segment_bytes: u64,
 }
 
@@ -211,8 +202,6 @@ fn encode_event(event: &SpoolEvent) -> Vec<u8> {
     let mut payload = Vec::with_capacity(EVENT_FIXED_BYTES + kind.len() + body.len());
     payload.push(RECORD_EVENT);
     payload.extend_from_slice(&event.at.unix_millis().to_le_bytes());
-    payload.push(u8::from(event.native_opening_id.is_some()));
-    payload.extend_from_slice(event.native_opening_id.unwrap_or_default().as_bytes());
     payload.extend_from_slice(&u16::try_from(kind.len()).unwrap_or(u16::MAX).to_le_bytes());
     payload.extend_from_slice(kind);
     payload.extend_from_slice(&body);
@@ -224,18 +213,12 @@ fn decode_event(payload: &[u8]) -> Option<SpoolEvent> {
         return None;
     }
     let at = i64::from_le_bytes(payload[1..9].try_into().ok()?);
-    let native_opening_id = match payload[9] {
-        0 if payload[10..26] == [0; 16] => None,
-        1 => Some(Id::from_slice(&payload[10..26]).ok()?),
-        _ => return None,
-    };
-    let kind_len = usize::from(u16::from_le_bytes(payload[26..28].try_into().ok()?));
+    let kind_len = usize::from(u16::from_le_bytes(payload[9..11].try_into().ok()?));
     let kind =
         std::str::from_utf8(payload.get(EVENT_FIXED_BYTES..EVENT_FIXED_BYTES + kind_len)?).ok()?;
     let body = serde_json::from_slice(payload.get(EVENT_FIXED_BYTES + kind_len..)?).ok()?;
     let moment = chrono::DateTime::from_timestamp_millis(at)?;
     Some(SpoolEvent {
-        native_opening_id,
         at: Time::new(moment),
         kind: kind.to_owned(),
         body,
@@ -274,9 +257,6 @@ fn scan_segment(path: &Path, id: u64) -> Result<Option<Scanned>, SpoolError> {
         return Ok(None);
     }
     let first_seq = Seq::from_le_bytes(header[8..16].try_into().unwrap_or([0; 8]));
-    if first_seq < 1 {
-        return Ok(None);
-    }
     let length = file.metadata().map_err(io_error(path))?.len();
     let mut reader = std::io::BufReader::new(file);
     let mut at = SEGMENT_HEADER_BYTES;
@@ -315,12 +295,7 @@ fn scan_segment(path: &Path, id: u64) -> Result<Option<Scanned>, SpoolError> {
                     raw_last_n =
                         raw_last_n.max(event.body.get("n").and_then(Json::as_i64).unwrap_or(0));
                 }
-                let Some(seq) = first_seq.checked_add(entries.len() as Seq) else {
-                    damaged = true;
-                    break;
-                };
                 entries.push(Entry {
-                    seq,
                     segment: id,
                     offset: at,
                     record_bytes,
@@ -363,11 +338,7 @@ impl Log {
             writer: None,
             entries: VecDeque::new(),
             base: 1,
-            highest: 0,
-            acknowledged: 0,
             dirty: false,
-            revision: new_id(),
-            rollback: None,
             segment_bytes,
         }
     }
@@ -380,10 +351,6 @@ impl Log {
         self.segments.keys().next_back().map_or(1, |last| last + 1)
     }
 
-    fn next_seq(&self) -> Seq {
-        self.highest.saturating_add(1)
-    }
-
     fn open_new_segment(&mut self, first_seq: Seq) -> Result<(), SpoolError> {
         self.flush()?;
         // The segment being left is forced to disk now, once, so that it need
@@ -392,35 +359,31 @@ impl Log {
             writer.get_ref().sync_data().map_err(io_error(&self.dir))?;
         }
         std::fs::create_dir_all(&self.dir).map_err(io_error(&self.dir))?;
-        if let Some(parent) = self.dir.parent() {
-            sync_directory(parent)?;
-        }
         let id = self.next_segment_id();
         let path = self.dir.join(segment_name(id));
-        let mut file = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
+        let file = OpenOptions::new()
+            .create_new(true)
+            .append(true)
             .open(&path)
             .map_err(io_error(&path))?;
+        let mut writer = BufWriter::new(file);
         let mut header = Vec::with_capacity(SEGMENT_HEADER_BYTES as usize);
         header.extend_from_slice(MAGIC);
         header.extend_from_slice(&first_seq.to_le_bytes());
-        // This id has no accepted records yet. A failed header can be rewritten at the
-        // same id, rather than leaving an orphan that makes every retry AlreadyExists.
-        file.write_all(&header).map_err(io_error(&path))?;
+        writer.write_all(&header).map_err(io_error(&path))?;
+        writer.flush().map_err(io_error(&path))?;
         // The new file has to be findable after a crash.
-        sync_directory(&self.dir)?;
+        if let Ok(directory) = File::open(&self.dir) {
+            let _ = directory.sync_all();
+        }
         self.segments.insert(
             id,
             Segment {
                 path,
                 bytes: SEGMENT_HEADER_BYTES,
-                damaged: false,
-                loss_from: None,
             },
         );
-        self.writer = Some((id, BufWriter::new(file)));
+        self.writer = Some((id, writer));
         Ok(())
     }
 
@@ -431,7 +394,6 @@ impl Log {
         record: &[u8],
         next_event_seq: Seq,
     ) -> Result<(u64, u64), SpoolError> {
-        self.rollback_tail()?;
         let needs_new = match self.writer.as_ref() {
             None => true,
             Some((id, _)) => {
@@ -453,55 +415,13 @@ impl Log {
             source: std::io::Error::other("the segment being written is not known"),
         })?;
         let offset = segment.bytes;
-        // Flush each whole record to the file, but batch durability separately. That
-        // makes a failed write's exact rollback boundary independent of other records.
-        let written = writer.write_all(record).and_then(|()| writer.flush());
-        if let Err(source) = written {
-            let path = segment.path.clone();
-            let id = *id;
-            let (_, writer) = self.writer.take().ok_or_else(|| SpoolError::Io {
-                path: path.display().to_string(),
-                source: std::io::Error::other("the failed writer was not retained"),
-            })?;
-            // into_parts never flushes a failed buffer again during Drop.
-            let (file, _) = writer.into_parts();
-            self.writer = Some((id, BufWriter::new(file)));
-            self.rollback = Some(offset);
-            let _ = self.rollback_tail();
-            return Err(io_error(&path)(source));
-        }
+        writer.write_all(record).map_err(io_error(&segment.path))?;
         segment.bytes += record.len() as u64;
         self.dirty = true;
-        self.revision = new_id();
         Ok((*id, offset))
     }
 
-    fn rollback_tail(&mut self) -> Result<(), SpoolError> {
-        let Some(offset) = self.rollback else {
-            return Ok(());
-        };
-        let Some((id, writer)) = self.writer.as_mut() else {
-            return Err(io_error(&self.dir)(std::io::Error::other(
-                "the failed record has no rollback writer",
-            )));
-        };
-        let path = self
-            .segments
-            .get(id)
-            .map_or(&self.dir, |segment| &segment.path);
-        writer.get_mut().set_len(offset).map_err(io_error(path))?;
-        writer
-            .get_mut()
-            .seek(SeekFrom::Start(offset))
-            .map_err(io_error(path))?;
-        self.rollback = None;
-        self.dirty = true;
-        self.revision = new_id();
-        Ok(())
-    }
-
     fn append_event(&mut self, event: &SpoolEvent) -> Result<(), SpoolError> {
-        self.drop_front(0)?;
         let payload = encode_event(event);
         let total = payload.len().saturating_add(RECORD_HEAD_BYTES);
         let record_bytes = u32::try_from(total).map_err(|_| SpoolError::TooLarge {
@@ -509,25 +429,18 @@ impl Log {
             max: u64::from(u32::MAX),
         })?;
         let record = frame_record(&payload);
-        let next_seq = self.highest.checked_add(1).ok_or_else(|| {
-            io_error(&self.dir)(std::io::Error::other(
-                "the delivery sequence allocator is exhausted",
-            ))
-        })?;
+        let next_seq = self.base + self.entries.len() as Seq;
         let (segment, offset) = self.append_record(&record, next_seq)?;
         self.entries.push_back(Entry {
-            seq: next_seq,
             segment,
             offset,
             record_bytes,
             at_millis: event.at.unix_millis(),
         });
-        self.highest = next_seq;
         Ok(())
     }
 
     fn flush(&mut self) -> Result<(), SpoolError> {
-        self.rollback_tail()?;
         if let Some((id, writer)) = self.writer.as_mut() {
             let path = self
                 .segments
@@ -544,6 +457,7 @@ impl Log {
             return Ok(None);
         }
         self.flush()?;
+        self.dirty = false;
         match self.writer.as_ref() {
             Some((_, writer)) => writer
                 .get_ref()
@@ -552,14 +466,6 @@ impl Log {
                 .map_err(io_error(&self.dir)),
             None => Ok(None),
         }
-    }
-
-    fn sync(&mut self) -> Result<(), SpoolError> {
-        if let Some(file) = self.sync_handle()? {
-            file.sync_all().map_err(io_error(&self.dir))?;
-        }
-        self.dirty = false;
-        Ok(())
     }
 
     fn read_entry(&self, entry: &Entry) -> Result<SpoolEvent, SpoolError> {
@@ -571,22 +477,11 @@ impl Log {
                 source: std::io::Error::other("a segment is missing"),
             })?;
         let mut file = File::open(&segment.path).map_err(io_error(&segment.path))?;
-        file.seek(SeekFrom::Start(entry.offset))
-            .map_err(io_error(&segment.path))?;
-        let mut head = [0_u8; RECORD_HEAD_BYTES];
-        file.read_exact(&mut head)
+        file.seek(SeekFrom::Start(entry.offset + RECORD_HEAD_BYTES as u64))
             .map_err(io_error(&segment.path))?;
         let mut payload = vec![0u8; entry.record_bytes as usize - RECORD_HEAD_BYTES];
         file.read_exact(&mut payload)
             .map_err(io_error(&segment.path))?;
-        if u32::from_le_bytes(head[..4].try_into().unwrap_or([0; 4])) as usize != payload.len()
-            || head[4..] != check_of(&payload)
-        {
-            return Err(io_error(&segment.path)(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "a retained record failed its integrity check",
-            )));
-        }
         decode_event(&payload).ok_or_else(|| SpoolError::Io {
             path: segment.path.display().to_string(),
             source: std::io::Error::other("a record is damaged"),
@@ -597,62 +492,48 @@ impl Log {
     /// none left, except the one being written: that one holds the marks of
     /// how far numbering got, and is replaced by the next one when it is
     /// full.
-    fn drop_front(&mut self, count: usize) -> Result<(), SpoolError> {
+    ///
+    /// Of the events dropped, `numbered` held numbers; only those move the
+    /// number the oldest held event has. Events that never had a number leave
+    /// no gap in the numbering when they go.
+    fn drop_front(&mut self, count: usize, numbered: usize) -> Result<(), SpoolError> {
         let count = count.min(self.entries.len());
         self.entries.drain(..count);
-        self.base = self
-            .entries
-            .front()
-            .map_or(self.next_seq(), |entry| entry.seq);
+        self.base += numbered.min(count) as Seq;
         let first_kept = self.entries.front().map(|entry| entry.segment);
         let active = self.writer.as_ref().map(|(id, _)| *id);
         let deletable: Vec<u64> = self
             .segments
             .keys()
             .copied()
-            .filter(|id| {
-                Some(*id) != active
-                    && first_kept.is_none_or(|first| *id < first)
-                    && self.segments.get(id).is_none_or(|segment| {
-                        segment
-                            .loss_from
-                            .is_none_or(|from| self.acknowledged >= from)
-                    })
-            })
+            .filter(|id| Some(*id) != active && first_kept.is_none_or(|first| *id < first))
             .collect();
         for id in deletable {
-            if let Some(segment) = self.segments.get(&id) {
-                match std::fs::remove_file(&segment.path) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(io_error(&segment.path)(error)),
-                }
+            if let Some(segment) = self.segments.remove(&id) {
+                std::fs::remove_file(&segment.path).map_err(io_error(&segment.path))?;
                 // Remove the prefix in durable order: a crash must not resurrect a noncontiguous
                 // subset of old segments and make recovery count past a still-held event.
                 if let Ok(directory) = File::open(&self.dir) {
                     directory.sync_all().map_err(io_error(&self.dir))?;
                 }
             }
-            self.segments.remove(&id);
         }
         Ok(())
     }
 
     fn consume_diagnostics(&mut self, count: usize) -> Result<(), SpoolError> {
         let count = count.min(self.entries.len());
-        if count == 0 {
-            return Ok(());
-        }
-        let through = self.entries[count - 1].seq;
+        let through = self.base + count as Seq - 1;
         let record = frame_record(&sent_payload(through));
-        let next = self.next_seq();
+        let next = self.base + self.entries.len() as Seq;
         self.append_record(&record, next)?;
-        self.sync()?;
+        if let Some(file) = self.sync_handle()? {
+            file.sync_all().map_err(io_error(&self.dir))?;
+        }
         if let Ok(directory) = File::open(&self.dir) {
             directory.sync_all().map_err(io_error(&self.dir))?;
         }
-        self.acknowledged = through;
-        self.drop_front(count)
+        self.drop_front(count, count)
     }
 
     /// Deletes everything, numbering included. For a queue that has none.
@@ -662,9 +543,7 @@ impl Log {
             std::fs::remove_file(&segment.path).map_err(io_error(&segment.path))?;
         }
         self.entries.clear();
-        self.highest = self.base - 1;
         self.dirty = false;
-        self.rollback = None;
         let _ = std::fs::remove_dir(&self.dir);
         Ok(())
     }
@@ -697,45 +576,15 @@ struct Promotion {
 }
 
 impl StreamLog {
-    fn finish_pending_promotion(&mut self) -> Result<Option<usize>, SpoolError> {
-        let path = self.main.dir.join(PROMOTION_FILE);
-        if !path.exists() {
-            return Ok(None);
-        }
-        let file = File::open(&path).map_err(io_error(&path))?;
-        let plan: Promotion = serde_json::from_reader(file)
-            .map_err(|error| io_error(&path)(std::io::Error::other(error)))?;
-        self.finish_promotion(&plan)?;
-        Ok(Some(plan.count))
-    }
-
     fn unsent(&self) -> usize {
-        self.main
-            .entries
-            .iter()
-            .filter(|entry| entry.seq > self.sent_through)
-            .count()
+        let numbered = (self.sent_through - self.main.base + 1).max(0) as usize;
+        self.main.entries.len().saturating_sub(numbered)
     }
 
     fn finish_promotion(&mut self, plan: &Promotion) -> Result<(), SpoolError> {
         let diagnostic_end = plan.diagnostic_from + plan.count as Seq;
         if self.diagnostics.base < diagnostic_end {
-            let acknowledged = self
-                .main
-                .acknowledged
-                .saturating_sub(plan.main_from)
-                .saturating_add(1)
-                .max(0)
-                .min(plan.count as Seq);
-            let copied = acknowledged
-                + self
-                    .main
-                    .entries
-                    .iter()
-                    .filter(|entry| {
-                        entry.seq >= plan.main_from && entry.seq > self.main.acknowledged
-                    })
-                    .count() as Seq;
+            let copied = self.main.base + self.main.entries.len() as Seq - plan.main_from;
             if self.diagnostics.base != plan.diagnostic_from
                 || self.diagnostics.entries.len() < plan.count
                 || copied < 0
@@ -760,7 +609,9 @@ impl StreamLog {
                 self.main.append_event(event)?;
             }
             // The copied frames must be durable before their original queue records are consumed.
-            self.main.sync()?;
+            if let Some(file) = self.main.sync_handle()? {
+                file.sync_all().map_err(io_error(&self.main.dir))?;
+            }
             if let Ok(directory) = File::open(&self.main.dir) {
                 directory.sync_all().map_err(io_error(&self.main.dir))?;
             }
@@ -774,13 +625,12 @@ impl StreamLog {
         Ok(())
     }
 
-    fn promote(&mut self, count: usize) -> Result<usize, SpoolError> {
-        if let Some(done) = self.finish_pending_promotion()? {
-            return Ok(done);
-        }
+    fn promote(&mut self, count: usize) -> Result<(), SpoolError> {
         // Sync both the source and the earlier main-log tail before publishing the transfer's place.
         for log in [&mut self.main, &mut self.diagnostics] {
-            log.sync()?;
+            if let Some(file) = log.sync_handle()? {
+                file.sync_all().map_err(io_error(&log.dir))?;
+            }
             if let Ok(directory) = File::open(&log.dir) {
                 directory.sync_all().map_err(io_error(&log.dir))?;
             }
@@ -792,7 +642,7 @@ impl StreamLog {
             directory.sync_all().map_err(io_error(parent))?;
         }
         let plan = Promotion {
-            main_from: self.main.next_seq(),
+            main_from: self.main.base + self.main.entries.len() as Seq,
             diagnostic_from: self.diagnostics.base,
             count,
         };
@@ -808,8 +658,7 @@ impl StreamLog {
         if let Ok(directory) = File::open(&self.main.dir) {
             directory.sync_all().map_err(io_error(&self.main.dir))?;
         }
-        self.finish_promotion(&plan)?;
-        Ok(count)
+        self.finish_promotion(&plan)
     }
 }
 
@@ -830,38 +679,6 @@ pub struct Spool {
     options: SpoolOptions,
     streams: BTreeMap<String, StreamLog>,
     raw_cursors: BTreeMap<String, Seq>,
-    raw_dirty: bool,
-}
-
-/// File handles and the exact append revisions whose durability they prove.
-#[derive(Debug)]
-pub struct SyncBatch {
-    files: Vec<File>,
-    receipts: Vec<(String, bool, Id)>,
-}
-impl SyncBatch {
-    /// Forces every file. A failure acknowledges none of the receipts.
-    pub fn force(&self) -> std::io::Result<()> {
-        for file in &self.files {
-            file.sync_all()?;
-        }
-        Ok(())
-    }
-    /// Whether this batch needs any filesystem work.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
-    }
-}
-
-fn sync_directory(path: &Path) -> Result<(), SpoolError> {
-    #[cfg(unix)]
-    File::open(path)
-        .and_then(|file| file.sync_all())
-        .map_err(io_error(path))?;
-    #[cfg(not(unix))]
-    let _ = path;
-    Ok(())
 }
 
 /// The directory name of a stream: its name, with the colons that some file
@@ -900,11 +717,6 @@ impl Spool {
     ) -> Result<(Self, Recovery), SpoolError> {
         std::fs::create_dir_all(root).map_err(io_error(root))?;
         std::fs::create_dir_all(metadata_root).map_err(io_error(metadata_root))?;
-        for directory in [root, metadata_root] {
-            if let Some(parent) = directory.parent() {
-                sync_directory(parent)?;
-            }
-        }
         let raw_path = metadata_root.join(RAW_CURSORS_FILE);
         let raw_cursors = if raw_path.exists() {
             let file = File::open(&raw_path).map_err(io_error(&raw_path))?;
@@ -921,7 +733,6 @@ impl Spool {
             options,
             streams: BTreeMap::new(),
             raw_cursors,
-            raw_dirty: false,
         };
         let mut dirs: Vec<String> = Vec::new();
         for entry in std::fs::read_dir(root).map_err(io_error(root))? {
@@ -1016,36 +827,28 @@ impl Spool {
                 }
             }
             files.sort();
+            let mut stop = false;
             for (id, path) in files {
-                let expected = log.next_seq();
+                if stop {
+                    // Whatever follows damage cannot be placed in the stream.
+                    std::fs::remove_file(&path).map_err(io_error(&path))?;
+                    continue;
+                }
                 let Some(scanned) = scan_segment(&path, id)? else {
+                    std::fs::remove_file(&path).map_err(io_error(&path))?;
                     damaged = true;
-                    let bytes = std::fs::metadata(&path).map_err(io_error(&path))?.len();
-                    log.segments.insert(
-                        id,
-                        Segment {
-                            path,
-                            bytes,
-                            damaged: true,
-                            loss_from: Some(expected),
-                        },
-                    );
-                    log.highest = log.highest.max(expected);
+                    stop = true;
                     continue;
                 };
-                let gap = base_set && scanned.first_seq > expected;
-                let mut loss_from = if gap {
-                    Some(expected)
-                } else if scanned.damaged {
-                    Some(
-                        scanned
-                            .first_seq
-                            .saturating_add(scanned.entries.len() as Seq),
-                    )
-                } else {
-                    None
-                };
-                damaged |= loss_from.is_some();
+                if scanned.damaged {
+                    let file = OpenOptions::new()
+                        .write(true)
+                        .open(&path)
+                        .map_err(io_error(&path))?;
+                    file.set_len(scanned.good_bytes).map_err(io_error(&path))?;
+                    damaged = true;
+                    stop = true;
+                }
                 raw_last_n = raw_last_n.max(scanned.raw_last_n);
                 if !base_set {
                     log.base = scanned.first_seq;
@@ -1057,49 +860,17 @@ impl Spool {
                 } else {
                     consumed_through = consumed_through.max(scanned.sent_through);
                 }
-                log.highest = log
-                    .highest
-                    .max(scanned.first_seq - 1)
-                    .max(scanned.sent_through)
-                    .max(scanned.acknowledged_through);
-                let mut overlap = false;
-                for entry in scanned.entries {
-                    log.highest = log.highest.max(entry.seq);
-                    if log.entries.back().is_none_or(|last| last.seq < entry.seq) {
-                        log.entries.push_back(entry);
-                    } else {
-                        damaged = true;
-                        overlap = true;
-                        loss_from = Some(loss_from.map_or(entry.seq, |from| from.min(entry.seq)));
-                    }
-                }
-                log.highest = log.highest.max(loss_from.unwrap_or(0));
-                let bytes = if scanned.damaged {
-                    std::fs::metadata(&path).map_err(io_error(&path))?.len()
-                } else {
-                    scanned.good_bytes
-                };
+                log.entries.extend(scanned.entries);
                 log.segments.insert(
                     id,
                     Segment {
                         path,
-                        bytes,
-                        damaged: scanned.damaged || overlap,
-                        loss_from,
+                        bytes: scanned.good_bytes,
                     },
                 );
             }
-            log.base = log
-                .entries
-                .front()
-                .map_or(log.next_seq(), |entry| entry.seq);
             // Writing goes on at the end of the last segment.
-            if let Some((&id, segment)) = log
-                .segments
-                .iter()
-                .next_back()
-                .filter(|(_, segment)| !segment.damaged)
-            {
+            if let Some((&id, segment)) = log.segments.iter().next_back() {
                 let file = OpenOptions::new()
                     .append(true)
                     .open(&segment.path)
@@ -1107,22 +878,17 @@ impl Spool {
                 log.writer = Some((id, BufWriter::new(file)));
             }
         }
-        diagnostics.acknowledged = consumed_through;
-        let consumed = diagnostics
-            .entries
-            .iter()
-            .take_while(|entry| entry.seq <= consumed_through)
-            .count();
-        diagnostics.drop_front(consumed)?;
-        main.acknowledged = acknowledged_through;
-        let acknowledged = main
-            .entries
-            .iter()
-            .take_while(|entry| entry.seq <= acknowledged_through)
-            .count();
-        main.drop_front(acknowledged)?;
+        let consumed = (consumed_through - diagnostics.base + 1).max(0) as usize;
+        diagnostics.drop_front(consumed, consumed)?;
+        let acknowledged = (acknowledged_through - main.base + 1).max(0) as usize;
+        main.drop_front(acknowledged, acknowledged)?;
         // Everything before the oldest held event was acknowledged or
         // dropped, so numbering has got at least that far.
+        let held_end = main.base + main.entries.len() as Seq - 1;
+        if sent_through > held_end {
+            damaged = true;
+            sent_through = held_end;
+        }
         sent_through = sent_through.max(main.base - 1);
         let mut log = StreamLog {
             main,
@@ -1172,52 +938,6 @@ impl Spool {
         self.streams.get(stream).map_or(1, |log| log.main.base)
     }
 
-    /// The next retained logical position at or after `from`, including unnumbered events.
-    #[must_use]
-    pub fn next_available(&self, stream: &str, from: Seq) -> Option<Seq> {
-        self.streams
-            .get(stream)?
-            .main
-            .entries
-            .iter()
-            .find(|entry| entry.seq >= from)
-            .map(|entry| entry.seq)
-    }
-
-    /// The allocator floor survives a hole in an earlier segment.
-    #[must_use]
-    pub fn next_sequence(&self, stream: &str) -> Seq {
-        self.streams
-            .get(stream)
-            .map_or(1, |log| log.main.next_seq())
-    }
-
-    /// Earliest retained uncertainty not yet covered by a server acknowledgement.
-    #[must_use]
-    pub fn damage_floor(&self, stream: &str) -> Option<Seq> {
-        let log = &self.streams.get(stream)?.main;
-        log.segments
-            .values()
-            .filter_map(|segment| segment.loss_from)
-            .filter(|from| *from > log.acknowledged)
-            .min()
-    }
-
-    /// Advances only missing positions. The sender reports this as a gap before later data.
-    pub fn advance_gap(&mut self, stream: &str, next: Seq) -> Result<(), SpoolError> {
-        let Some(log) = self.streams.get_mut(stream) else {
-            return Ok(());
-        };
-        let through = next.saturating_sub(1);
-        if through > log.sent_through {
-            let mark = frame_record(&sent_payload(through));
-            log.main.append_record(&mark, log.main.next_seq())?;
-            log.sent_through = through;
-            log.main.highest = log.main.highest.max(through);
-        }
-        Ok(())
-    }
-
     /// The number of the last event that was put on the wire; 0 when
     /// none was.
     #[must_use]
@@ -1257,15 +977,11 @@ impl Spool {
     /// Raises the floor for newly captured raw frames, without changing already spooled numbers.
     pub fn raw_after(&mut self, stream: &str, after: Seq) -> Result<(), SpoolError> {
         let previous = self.raw_cursors.get(stream).copied().unwrap_or(0);
-        if after > previous {
-            self.raw_cursors.insert(stream.to_owned(), after);
-            self.raw_dirty = true;
+        if after <= previous {
+            return Ok(());
         }
-        if self.raw_dirty {
-            self.persist_raw_cursors()?;
-            self.raw_dirty = false;
-        }
-        Ok(())
+        self.raw_cursors.insert(stream.to_owned(), after);
+        self.persist_raw_cursors()
     }
 
     fn persist_raw_cursors(&self) -> Result<(), SpoolError> {
@@ -1294,8 +1010,16 @@ impl Spool {
     }
 
     fn captured(&mut self, stream: &str, event: &SpoolEvent) -> Result<SpoolEvent, SpoolError> {
-        let n = self.reserve_capture(stream, event)?;
         let mut captured = event.clone();
+        let last = self.raw_cursors.get(stream).copied().unwrap_or(0);
+        let n = match captured.body.get("n").and_then(Json::as_i64) {
+            Some(n) if n > 0 => n,
+            _ => last.checked_add(1).ok_or_else(|| SpoolError::Io {
+                path: self.root.display().to_string(),
+                source: std::io::Error::other("the raw-frame allocator is exhausted"),
+            })?,
+        };
+        self.raw_after(stream, n)?;
         let body = captured
             .body
             .as_object_mut()
@@ -1307,39 +1031,9 @@ impl Spool {
         Ok(captured)
     }
 
-    fn reserve_capture(&mut self, stream: &str, event: &SpoolEvent) -> Result<Seq, SpoolError> {
-        let last = self.raw_cursors.get(stream).copied().unwrap_or(0);
-        let n = match event.body.get("n").and_then(Json::as_i64) {
-            Some(n) if n > 0 => n,
-            _ => last.checked_add(1).ok_or_else(|| SpoolError::Io {
-                path: self.root.display().to_string(),
-                source: std::io::Error::other("the raw-frame allocator is exhausted"),
-            })?,
-        };
-        self.raw_after(stream, n)?;
-        Ok(n)
-    }
-
-    /// Intentionally lost diagnostics still consume a durable capture number.
-    pub fn discard_diagnostic(
-        &mut self,
-        stream: &str,
-        event: &SpoolEvent,
-    ) -> Result<(), SpoolError> {
-        if !is_diagnostic(&event.kind) {
-            return Err(io_error(&self.root)(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "authoritative output cannot be discarded",
-            )));
-        }
-        self.reserve_capture(stream, event)?;
-        Ok(())
-    }
-
     /// Puts authoritative events durably at the end of their stream. Only waiting
     /// diagnostics use the lossy byte allowance; their discarded count is returned.
     pub fn append(&mut self, stream: &str, event: &SpoolEvent) -> Result<Vec<Relief>, SpoolError> {
-        self.stream_mut(stream).finish_pending_promotion()?;
         let captured;
         let event = if event.kind == "raw.frame" {
             captured = self.captured(stream, event)?;
@@ -1380,9 +1074,6 @@ impl Spool {
         }
         let mut dropped = 0;
         for log in self.streams.values_mut() {
-            if log.main.dir.join(PROMOTION_FILE).exists() {
-                continue;
-            }
             dropped += log.diagnostics.entries.len();
             log.diagnostics.discard_all()?;
         }
@@ -1442,16 +1133,17 @@ impl Spool {
             })?,
             None => log.main.base,
         };
-        fresh.highest = fresh.base - 1;
         let sent_through = resume_after.unwrap_or(log.sent_through);
         for event in &kept {
             fresh.append_event(event)?;
         }
         // A mark of how far numbering had got goes with the rewrite.
         let mark = frame_record(&sent_payload(sent_through));
-        fresh.append_record(&mark, fresh.next_seq())?;
+        fresh.append_record(&mark, fresh.base + fresh.entries.len() as Seq)?;
         fresh.flush()?;
-        fresh.sync()?;
+        if let Some(handle) = fresh.sync_handle()? {
+            handle.sync_all().map_err(io_error(&staging))?;
+        }
         let whole = staging.join(WHOLE_MARK);
         File::create(&whole)
             .and_then(|file| file.sync_all())
@@ -1489,20 +1181,14 @@ impl Spool {
                 Segment {
                     path: target.join(segment_name(id)),
                     bytes: segment.bytes,
-                    damaged: segment.damaged,
-                    loss_from: segment.loss_from,
                 },
             );
         }
         log.main.segments = segments;
         log.main.entries = fresh.entries;
         log.main.base = fresh.base;
-        log.main.highest = fresh.highest;
-        log.main.acknowledged = resume_after.unwrap_or(log.main.acknowledged);
         log.sent_through = sent_through;
         log.main.dirty = false;
-        log.main.revision = new_id();
-        log.main.rollback = None;
         if let Some((&id, segment)) = log.main.segments.iter().next_back() {
             let file = OpenOptions::new()
                 .append(true)
@@ -1520,11 +1206,9 @@ impl Spool {
             return Ok(());
         }
         let log = self.stream_mut(stream);
-        let accepted: Vec<bool> = log
-            .main
-            .entries
-            .iter()
-            .map(|entry| entry.seq <= log.sent_through)
+        let numbered = (log.sent_through - log.main.base + 1).max(0) as usize;
+        let accepted: Vec<bool> = (0..log.main.entries.len())
+            .map(|index| index < numbered)
             .collect();
         self.rewrite_without(stream, &accepted, Some(through))
     }
@@ -1536,46 +1220,23 @@ impl Spool {
         let Some(log) = self.streams.get_mut(stream) else {
             return Ok(Vec::new());
         };
-        log.finish_pending_promotion()?;
         let count = count.min(log.unsent());
         if count == 0 {
             return Ok(Vec::new());
         }
         log.main.flush()?;
-        let first_place = log
-            .main
-            .entries
-            .iter()
-            .take_while(|entry| entry.seq <= log.sent_through)
-            .count();
-        let expected = log.sent_through.saturating_add(1);
-        if log
-            .main
-            .entries
-            .get(first_place)
-            .is_some_and(|entry| entry.seq != expected)
-        {
-            return Err(SpoolError::NotHeld {
-                from: expected,
-                oldest: log.main.entries[first_place].seq,
-            });
-        }
+        let first_place = (log.sent_through - log.main.base + 1).max(0) as usize;
         let mut numbered = Vec::with_capacity(count);
         for place in first_place..first_place + count {
             let entry = log.main.entries[place].clone();
-            if entry.seq != expected.saturating_add(numbered.len() as Seq) {
-                break;
-            }
             numbered.push(Numbered {
-                seq: entry.seq,
+                seq: log.main.base + place as Seq,
                 event: log.main.read_entry(&entry)?,
             });
         }
-        let Some(through) = numbered.last().map(|event| event.seq) else {
-            return Ok(numbered);
-        };
+        let through = log.main.base + (first_place + count) as Seq - 1;
         let mark = frame_record(&sent_payload(through));
-        let next_seq = log.main.next_seq();
+        let next_seq = log.main.base + log.main.entries.len() as Seq;
         log.main.append_record(&mark, next_seq)?;
         log.sent_through = through;
         Ok(numbered)
@@ -1598,33 +1259,15 @@ impl Spool {
                 oldest: log.main.base,
             });
         }
+        let start = (from - log.main.base) as usize;
+        let end = ((log.sent_through - log.main.base + 1).max(0) as usize)
+            .min(log.main.entries.len())
+            .min(start.saturating_add(max));
         let mut events = Vec::new();
-        for entry in log
-            .main
-            .entries
-            .iter()
-            .filter(|entry| entry.seq >= from && entry.seq <= log.sent_through)
-            .take(max)
-        {
-            let expected = from.saturating_add(events.len() as Seq);
-            if entry.seq != expected {
-                if events.is_empty() {
-                    return Err(SpoolError::NotHeld {
-                        from,
-                        oldest: entry.seq,
-                    });
-                }
-                break;
-            }
+        for place in start..end.max(start) {
             events.push(Numbered {
-                seq: entry.seq,
-                event: log.main.read_entry(entry)?,
-            });
-        }
-        if max > 0 && events.is_empty() && from <= log.sent_through {
-            return Err(SpoolError::NotHeld {
-                from,
-                oldest: log.main.next_seq(),
+                seq: log.main.base + place as Seq,
+                event: log.main.read_entry(&log.main.entries[place])?,
             });
         }
         Ok(events)
@@ -1641,12 +1284,12 @@ impl Spool {
         if from < log.main.base {
             return Vec::new();
         }
-        log.main
-            .entries
-            .iter()
-            .filter(|entry| entry.seq >= from && entry.seq <= log.sent_through)
-            .take(max)
-            .map(|entry| entry.record_bytes as usize)
+        let start = (from - log.main.base) as usize;
+        let end = ((log.sent_through - log.main.base + 1).max(0) as usize)
+            .min(log.main.entries.len())
+            .min(start.saturating_add(max));
+        (start..end.max(start))
+            .map(|place| log.main.entries[place].record_bytes as usize)
             .collect()
     }
 
@@ -1656,31 +1299,19 @@ impl Spool {
             return Ok(());
         };
         let through = through.min(log.sent_through);
-        log.main.acknowledged = log.main.acknowledged.max(through);
-        let count = log
-            .main
-            .entries
-            .iter()
-            .take_while(|entry| entry.seq <= through)
-            .count();
+        let count = (through - log.main.base + 1).max(0) as usize;
         if count > 0 {
             let mut payload = sent_payload(through);
             payload[0] = RECORD_ACKNOWLEDGED;
             let record = frame_record(&payload);
-            let next = log.main.next_seq();
-            if let Err(error) = log.main.append_record(&record, next) {
-                // The server already owns these facts durably. Reclaim eligible old files
-                // even when space for the local ACK mark was exhausted.
-                log.main.drop_front(count)?;
-                return Err(error);
-            }
+            let next = log.main.base + log.main.entries.len() as Seq;
+            log.main.append_record(&record, next)?;
             // ACKs use the same batch sync as event numbering, and shutdown forces that batch.
             // Forcing every ACK separately would stall ordinary event delivery behind disk I/O.
             log.main.flush()?;
-            log.main.drop_front(count)?;
+            log.main.drop_front(count, count)?;
             log.sent_through = log.sent_through.max(log.main.base - 1);
         }
-        log.main.drop_front(0)?;
         Ok(())
     }
 
@@ -1695,7 +1326,8 @@ impl Spool {
         if count == 0 {
             return Ok(0);
         }
-        log.promote(count)
+        log.promote(count)?;
+        Ok(count)
     }
 
     /// Expires only waiting diagnostics, preserving all unacknowledged protocol events.
@@ -1707,9 +1339,6 @@ impl Spool {
         );
         let mut dropped = 0;
         for log in self.streams.values_mut() {
-            if log.main.dir.join(PROMOTION_FILE).exists() {
-                continue;
-            }
             let old = log
                 .diagnostics
                 .entries
@@ -1731,59 +1360,29 @@ impl Spool {
     /// Writes what is buffered out and returns a handle on each file that has
     /// something to be forced to disk, which the caller syncs where blocking
     /// is fine.
-    pub fn flush_for_sync(&mut self) -> Result<SyncBatch, SpoolError> {
-        if self.raw_dirty {
-            self.persist_raw_cursors()?;
-            self.raw_dirty = false;
-        }
+    pub fn flush_for_sync(&mut self) -> Result<Vec<File>, SpoolError> {
         let mut handles = Vec::new();
-        let mut receipts = Vec::new();
-        for (stream, log) in &mut self.streams {
-            for (diagnostic, log) in [(false, &mut log.main), (true, &mut log.diagnostics)] {
-                if let Some(file) = log.sync_handle()? {
-                    handles.push(file);
-                    receipts.push((stream.clone(), diagnostic, log.revision));
-                }
-            }
+        for log in self.streams.values_mut() {
+            handles.extend(log.main.sync_handle()?);
+            handles.extend(log.diagnostics.sync_handle()?);
         }
-        Ok(SyncBatch {
-            files: handles,
-            receipts,
-        })
-    }
-
-    /// Acknowledges only unchanged revisions after every file in the batch was forced.
-    pub fn complete_sync(&mut self, batch: &SyncBatch) {
-        for (stream, diagnostic, revision) in &batch.receipts {
-            if let Some(log) = self.streams.get_mut(stream) {
-                let log = if *diagnostic {
-                    &mut log.diagnostics
-                } else {
-                    &mut log.main
-                };
-                if log.revision == *revision {
-                    log.dirty = false;
-                }
-            }
-        }
+        Ok(handles)
     }
 
     /// Writes what is buffered out and forces it to disk, here and now.
     pub fn sync(&mut self) -> Result<(), SpoolError> {
-        let batch = self.flush_for_sync()?;
-        batch.force().map_err(io_error(&self.root))?;
-        self.complete_sync(&batch);
+        for handle in self.flush_for_sync()? {
+            handle.sync_data().map_err(io_error(&self.root))?;
+        }
         Ok(())
     }
 
     /// Whether anything has been appended since the last sync.
     #[must_use]
     pub fn is_dirty(&self) -> bool {
-        self.raw_dirty
-            || self
-                .streams
-                .values()
-                .any(|log| log.main.dirty || log.diagnostics.dirty)
+        self.streams
+            .values()
+            .any(|log| log.main.dirty || log.diagnostics.dirty)
     }
 }
 
@@ -1793,9 +1392,6 @@ fn sent_payload(through: Seq) -> Vec<u8> {
     payload.extend_from_slice(&through.to_le_bytes());
     payload
 }
-
-#[cfg(all(test, target_os = "linux"))]
-mod io_failures;
 
 #[cfg(test)]
 mod raw_restarts {
@@ -1819,7 +1415,6 @@ mod raw_restarts {
                 .append(
                     "machine",
                     &SpoolEvent {
-                        native_opening_id: None,
                         at,
                         kind: "machine.facts".into(),
                         body: json!({}),
@@ -1832,7 +1427,6 @@ mod raw_restarts {
                     .append(
                         "machine",
                         &SpoolEvent {
-                            native_opening_id: None,
                             at,
                             kind: "raw.frame".into(),
                             body: json!({ "ordinal": ordinal }),

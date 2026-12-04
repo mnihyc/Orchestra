@@ -1,6 +1,4 @@
 /** One definition for each live value, its words, permitted places and inspection subject. */
-import { freeCpuWords, hostFreeCpuMillis } from '@/features/resources/hosts/words';
-import { stoppingSince } from '@/lib/threadStopping';
 import type { TFunction } from 'i18next';
 import type { Environment, Host, Provider, ResourceSample, Thread, ThreadProvider, Turn } from '@/generated/api-types';
 import type { ResourceSubject } from '@/features/resource-facts/facts';
@@ -35,10 +33,9 @@ export interface StatusContext extends TimeContext {
   sample: ResourceSample | null;
   host: Host | undefined;
   activeLabel?: string | undefined;
-  stopping?: boolean;
 }
 const currentTurn = (context: StatusContext) => context.turn !== null && context.thread.current_turn_id === context.turn.id && context.thread.state !== 'idle' && !context.thread.archived;
-export const generating = (context: StatusContext) => context.stopping !== true && stoppingSince(context.thread, context.turn) === null && currentTurn(context) && context.turn !== null && context.thread.state === 'running'
+export const generating = (context: StatusContext) => (context.thread.stopping_since ?? null) === null && currentTurn(context) && context.turn !== null && context.thread.state === 'running'
   && context.turn.state === 'running' && !turnWaiting(context.turn) && context.turn.phase?.kind !== 'compacting';
 
 export function outputSpeed(context: StatusContext): { speed: number; estimated: boolean } | null {
@@ -104,12 +101,12 @@ export const STATUS_ITEMS = [
   { id: 'speed', title: 'statusItems.items.speed', places: everyPlace, place: 'live', shown: false,
     read: (c: StatusContext): StatusValue | null => { const value = outputSpeed(c); return value === null ? null : { ...(value.estimated ? { hint: c.t('statusItems.textEstimateHint') } : {}), text: `${value.estimated ? '≈' : ''}${c.t('statusItems.speed', { value: formatNumber(value.speed, c.locale, { maximumFractionDigits: 1 }) })}`, details: [{ name: c.t('statusItems.source'), value: c.t(value.estimated ? 'statusItems.streamEstimate' : 'statusItems.reported') }] }; } },
   { id: 'elapsed', title: 'statusItems.items.elapsed', places: everyPlace, place: 'live', shown: true,
-    read: (c: StatusContext): StatusValue | null => { const elapsed = c.turn === null ? null : turnActiveMs(c.turn, c.now); return c.stopping !== true && stoppingSince(c.thread, c.turn) === null && currentTurn(c) && elapsed !== null ? { text: formatSpan(elapsed, c) } : null; } },
+    read: (c: StatusContext): StatusValue | null => { const elapsed = c.turn === null ? null : turnActiveMs(c.turn, c.now); return (c.thread.stopping_since ?? null) === null && currentTurn(c) && elapsed !== null ? { text: formatSpan(elapsed, c) } : null; } },
   { id: 'usage', title: 'statusItems.items.usage', places: everyPlace, place: 'live', shown: false,
     read: usageBreakdown },
   { id: 'turn_cost', title: 'statusItems.items.turn_cost', places: everyPlace, place: 'bar', shown: false, read: (c: StatusContext) => cost(c, 'turn') },
   { id: 'thread_cost', title: 'statusItems.items.thread_cost', places: everyPlace, place: 'bar', shown: false, read: (c: StatusContext) => cost(c, 'thread') },
-  { id: 'context', title: 'statusItems.items.context', places: everyPlace, place: 'bar', shown: false,
+  { id: 'context', title: 'statusItems.items.context', places: everyPlace, place: 'bar', shown: true,
     read: contextFill },
   { id: 'provider_window', title: 'statusItems.items.provider_window', places: everyPlace, place: 'bar', shown: true,
     read: (c: StatusContext): StatusValue | null => { if (c.provider === undefined) return null; const hint = providerHint(c.provider, c, 'window'); return hint.text === '' ? null : { text: hint.text, warning: hint.warning, subject: { kind: 'provider', provider: c.provider } }; } },
@@ -120,6 +117,6 @@ export const STATUS_ITEMS = [
   { id: 'environment_memory', title: 'statusItems.items.environment_memory', places: everyPlace, place: 'bar', shown: false,
     read: (c: StatusContext): StatusValue | null => c.environment === undefined || c.sample === null ? null : { text: c.t('statusItems.memory', { value: formatBytes(c.sample.memory_bytes, c.locale) }), subject: { kind: 'environment', environment: c.environment, sample: c.sample } } },
   { id: 'host_load', title: 'statusItems.items.host_load', places: everyPlace, place: 'bar', shown: false,
-    read: (c: StatusContext): StatusValue | null => c.host?.machine.online !== true || c.host.usage?.cpu_percent_milli === null || c.host.usage?.cpu_percent_milli === undefined ? null : { text: c.t('statusItems.hostLoad', { value: freeCpuWords(hostFreeCpuMillis(c.host), c.t, c.locale) }), subject: { kind: 'host', host: c.host } } },
+    read: (c: StatusContext): StatusValue | null => c.host?.machine.online !== true || c.host.usage?.cpu_percent_milli === null || c.host.usage?.cpu_percent_milli === undefined ? null : { text: c.t('statusItems.hostLoad', { value: formatPercent(c.host.usage.cpu_percent_milli / 100_000, c.locale) }), subject: { kind: 'host', host: c.host } } },
 ] as const;
 export type StatusItemId = typeof STATUS_ITEMS[number]['id'];

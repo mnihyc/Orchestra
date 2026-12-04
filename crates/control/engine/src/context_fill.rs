@@ -43,8 +43,6 @@ use crate::engine::Engine;
 use crate::error::EngineError;
 use crate::unit::Unit;
 
-mod projection;
-
 /// An estimate prepared without the thread row, and the exact native facts it may replace.
 #[derive(Serialize, serde::Deserialize)]
 pub(crate) struct TerminalContext {
@@ -318,8 +316,8 @@ impl SentBlock {
 struct Seen {
     /// The blocks the session was opened with.
     session: Vec<SentBlock>,
-    /// Each input block rounded on its own, then summed by its key.
-    inputs: BTreeMap<String, i64>,
+    /// The blocks of each input since.
+    inputs: Vec<SentBlock>,
     /// What the agent said, in bytes.
     said: i64,
     /// Tool calls by the name the harness gave them: how many, the bytes of their calls and of their results.
@@ -347,11 +345,12 @@ fn estimates_of(seen: &Seen, family: Family) -> Vec<ContextPart> {
         }
     }
     let mut people = 0;
-    for (key, tokens) in &seen.inputs {
-        if key == "input" {
-            people += *tokens;
+    for block in &seen.inputs {
+        if block.key == "input" {
+            people += block.tokens(family, TextKind::Prose);
         } else {
-            *instructions.entry(key.clone()).or_default() += *tokens;
+            *instructions.entry(block.key.clone()).or_default() +=
+                block.tokens(family, TextKind::Prose);
         }
     }
     let calls: Vec<ContextRow> = seen
@@ -411,7 +410,6 @@ fn exchange_most_bytes(family: Family) -> i64 {
 }
 
 /// Items of one kind (and, for tool calls, of one name and kind of tool), summed.
-#[cfg(test)]
 #[derive(Debug, sqlx::FromRow)]
 struct SeenRow {
     kind: String,
@@ -456,27 +454,6 @@ struct CostRow {
 /// inputs since, and the items of its main stream since (a sub-agent's work is in a context of its own).
 async fn seen_of(conn: &mut Conn, segment: Id, family: Family) -> Result<Seen, EngineError> {
     let since: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(max(seq_created),0)::bigint FROM items WHERE segment_id=$1 AND kind='marker' AND payload->>'marker'='compacted'",
-    ).bind(segment).fetch_one(&mut *conn).await.map_err(orch_db::DbError::from)?;
-    let session: Option<Json> = sqlx::query_scalar(
-        "SELECT blocks FROM model_inputs WHERE segment_id=$1 AND purpose='session' ORDER BY seq_created DESC LIMIT 1",
-    ).bind(segment).fetch_optional(&mut *conn).await.map_err(orch_db::DbError::from)?;
-    let totals = projection::read(conn, segment, since, family).await?;
-    Ok(Seen {
-        session: session
-            .and_then(|blocks| serde_json::from_value(blocks).ok())
-            .unwrap_or_default(),
-        inputs: totals.inputs,
-        said: totals.said,
-        tools: totals.tools,
-        images: totals.images,
-    })
-}
-
-/// The recorded calculation is retained only as an independent oracle for incremental estimates.
-#[cfg(test)]
-async fn scan_seen(conn: &mut Conn, segment: Id, family: Family) -> Result<Seen, EngineError> {
-    let since: i64 = sqlx::query_scalar(
         "SELECT COALESCE(max(seq_created), 0)::bigint FROM items
           WHERE segment_id = $1 AND kind = 'marker' AND payload->>'marker' = 'compacted'",
     )
@@ -507,10 +484,7 @@ async fn scan_seen(conn: &mut Conn, segment: Id, family: Family) -> Result<Seen,
     .map_err(orch_db::DbError::from)?;
     for blocks in inputs {
         let blocks: Vec<SentBlock> = serde_json::from_value(blocks).unwrap_or_default();
-        for block in blocks {
-            *seen.inputs.entry(block.key.clone()).or_default() +=
-                block.tokens(family, TextKind::Prose);
-        }
+        seen.inputs.extend(blocks);
     }
     let rows: Vec<SeenRow> = sqlx::query_as(
         "SELECT kind, COALESCE(payload->'raw'->>'name', '') AS name, COALESCE(payload->'tool'->>'kind', '') AS tool,
@@ -588,8 +562,8 @@ fn with_orch_share(mut fill: ContextFill, seen: &Seen, family: Family) -> Contex
     let added: i64 = seen
         .inputs
         .iter()
-        .filter(|(key, _)| key.as_str() != "input")
-        .map(|(_, tokens)| *tokens)
+        .filter(|block| block.key != "input")
+        .map(|block| block.tokens(family, TextKind::Prose))
         .sum();
     for part in &mut fill.parts {
         let share = match part.kind {
@@ -1198,9 +1172,6 @@ pub async fn turn_cost(
 }
 
 #[cfg(test)]
-mod projection_tests;
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1344,18 +1315,10 @@ mod tests {
                 block("preamble", "orch", &"a".repeat(482)),
                 block("send_message", "tool", &"{".repeat(437)),
             ],
-            inputs: [
+            inputs: vec![
                 block("where_you_are", "orch", &"b".repeat(964)),
                 block("input", "input", &"c".repeat(482)),
-            ]
-            .into_iter()
-            .map(|block| {
-                (
-                    block.key.clone(),
-                    block.tokens(crate::token_density::of("gpt-6-sol"), TextKind::Prose),
-                )
-            })
-            .collect(),
+            ],
             said: 4_820,
             tools,
             images: 1,

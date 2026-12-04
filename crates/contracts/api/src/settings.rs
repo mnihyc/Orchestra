@@ -85,8 +85,6 @@ pub enum SettingMerge {
     Any,
     /// The strictest declared choice; the schema lists strictest last.
     Stricter,
-    /// Maps merged member by member, each member keeping its strictest value.
-    MapStricter,
 }
 
 /// A setting as the registry defines it.
@@ -206,8 +204,6 @@ pub enum SettingScope {
     ProviderOwn,
     /// One host's own maintenance value.
     HostOwn,
-    /// A pool's own routing default.
-    PoolOwn,
 }
 
 /// Where a value comes from.
@@ -291,9 +287,6 @@ pub struct ResolvedSetting {
     /// list offers none; absence leaves the registry schema in force. Stored values stay visible.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub available_values: Option<Vec<String>>,
-    /// Approval choices with the same current reasons as the bound thread's chip.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approval_choices: Option<Vec<ApprovalModeChoice>>,
 }
 
 /// The name of a secret and when its value last changed. Values are never read.
@@ -313,10 +306,6 @@ pub use crate::resources::{ModelOffered, ModelParameters, Rate, RateAbove, Servi
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelOptionReason {
-    /// Its provider is shared with this reader for Ask alone.
-    SharedForAskOnly,
-    /// Its provider is shared for ordinary work, which excludes personal Ask.
-    SharedForOtherWorkOnly,
     /// The provider does not list it.
     NotOnProvider,
     /// It is switched off on the provider.
@@ -330,9 +319,6 @@ pub enum ModelOptionReason {
 /// A model a thread could be set to, with whether the caller may use it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ModelOption {
-    /// Current purpose facts from this provider; an absent declaration stays unknown.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub purpose: Option<crate::resources::ModelPurposeInfo>,
     /// Provider model groups used by the caps that cover this choice.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<String>,
@@ -448,79 +434,8 @@ pub enum WithheldReason {
     Condition,
 }
 
-/// The public condition a declared choice needs, without private configuration or expressions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ParameterRequirement {
-    All {
-        requirements: Vec<Self>,
-    },
-    Any {
-        alternatives: Vec<Self>,
-    },
-    Not {
-        requirement: Box<Self>,
-    },
-    CredentialPath {
-        path: crate::binding::CredentialPath,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        actual: Option<crate::binding::CredentialPath>,
-    },
-    ProviderKind {
-        provider_kind: crate::resources::ProviderKind,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        actual: Option<crate::resources::ProviderKind>,
-    },
-    Placement {
-        placement: ParameterPlacement,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        actual: Option<ParameterPlacement>,
-    },
-    ModelFeature {
-        feature: ParameterModelFeature,
-    },
-    ModelValue {
-        list: ParameterModelList,
-        value: String,
-    },
-    ProgramVersion {
-        range: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        actual: Option<String>,
-    },
-    Agent,
-    Feature,
-    Provider,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ParameterPlacement {
-    Managed,
-    Connected,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ParameterModelFeature {
-    WebSearch,
-    Efforts,
-    ServiceTiers,
-    AccessPrograms,
-    InputImages,
-    ContextMax,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ParameterModelList {
-    Efforts,
-    ServiceTiers,
-    AccessPrograms,
-}
-
 /// A choice that a model's managers opened and that this thread cannot make, with the reason.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct WithheldParameter {
     /// Which choice it is.
     pub choice: WithheldChoice,
@@ -529,16 +444,6 @@ pub struct WithheldParameter {
     pub key: Option<String>,
     /// Why the thread cannot make it.
     pub reason: WithheldReason,
-    /// The actual failed requirement, including declared alternatives; absent when not reported.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requirement: Option<ParameterRequirement>,
-    /// The stored choice that is not applied. An explicit null remains distinct from an absent choice.
-    #[serde(
-        default,
-        deserialize_with = "crate::common::absent_or_null",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub inapplicable_selected_value: Option<Option<Json>>,
 }
 
 /// Limits over the harness's own sub-agents. The places of a thread resolve them independently of its model.
@@ -574,7 +479,7 @@ pub struct ThreadSubagentLimits {
 /// of them, nor how it is set up, which are the provider's own page's.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadProvider {
-    /// The caller's applicable provider caps; performance and spending belong to the provider's own reader.
+    /// The caller's applicable provider caps and observed seven-day model performance; absent without View.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice_usage: Option<crate::resources::ProviderChoiceUsage>,
     /// What names it wherever it is pointed at.
@@ -600,9 +505,6 @@ impl ThreadProvider {
         provider.facts.spend.clear();
         provider.facts.available_resets = None;
         provider.facts.extra_usage = None;
-        if let Some(usage) = &mut provider.choice_usage {
-            usage.performance.clear();
-        }
         Self {
             choice_usage: provider.choice_usage,
             base: provider.base,
@@ -638,66 +540,6 @@ pub struct ThreadComposer {
     pub paste_inline_context_share: i64,
     pub plan_first: bool,
     pub owner_reads: bool,
-    /// Whether the effective approval choice comes from outside this thread.
-    pub approval_default: bool,
-    /// The stored Auto mode cannot currently run on the selected binding.
-    #[serde(default)]
-    pub auto_unavailable: bool,
-    /// The effective native sandbox choice, or none when it is not reported.
-    pub sandbox_mode: Option<String>,
-    /// Whether the effective sandbox choice comes from outside this thread.
-    pub sandbox_default: bool,
-    /// The comparison a turn is admitted by, where the effective sandbox choice cannot be enforced for this
-    /// thread's agent where it runs: what the line beside the tool access control says before a turn is sent.
-    /// Absent while it can be, and while the environment has not reported its tools.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sandbox_shortfall: Option<crate::environment::SandboxReadiness>,
-}
-
-/// Why a declared native approval choice is currently withheld.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ApprovalChoiceReason {
-    ReviewerUnavailable,
-    ReviewerAccessRequired,
-    NotAllowedHere,
-    RequiredIsolationUnavailable,
-    NotSupportedByBuild,
-    AutoNotProven,
-    AutoCheckNeedsHost,
-    AutoCheckFailed,
-    AutoCheckUnavailable,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ApprovalChoiceRequirement {
-    NativeReviewer,
-    ReviewerUse,
-    PolicyAllowance,
-    IsolatedEnvironment,
-    AgentBuild,
-    AutoCheck,
-}
-
-/// A kept program version whose existing conformance check can be run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ApprovalCheckTarget {
-    pub kind: String,
-    pub version: String,
-    pub machine_id: Id,
-    pub sha256: String,
-}
-
-/// One mode the actual program declares, including a declared choice currently withheld.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ApprovalModeChoice {
-    pub mode: String,
-    pub available: bool,
-    pub reason: Option<ApprovalChoiceReason>,
-    pub requirement: Option<ApprovalChoiceRequirement>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub check: Option<ApprovalCheckTarget>,
 }
 
 /// What can be set on a thread's agent, and what it is now.
@@ -730,9 +572,6 @@ pub struct ThreadParameters {
     /// Modes offered by this harness, the place's policy and the current confinement; absent on older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_modes: Option<Vec<String>>,
-    /// Declared native choices and their actual current admission reasons, without private reviewer configuration.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approval_choices: Option<Vec<ApprovalModeChoice>>,
     /// The session's native reviewer, where Auto was requested and the adapter declared one.
     #[serde(default)]
     pub approval_reviewer: Option<ApprovalReviewer>,
@@ -742,87 +581,6 @@ pub struct ThreadParameters {
     /// Current requested/effective port tools from the same native offer gates; absent when unreported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port_tools: Option<crate::ports::ThreadPortTools>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub orch_tools: Option<OrchToolsSummary>,
-    /// What the thread runs with that is gone: a deleted provider, agent profile, machine or environment, or a
-    /// model its provider no longer lists. The thread opens with its whole history; the composer says so in one
-    /// line with the choice of another.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub gone: Vec<ThreadGone>,
-}
-
-/// One thing a thread runs with that is gone, named as it was last known.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ThreadGone {
-    /// What it was.
-    pub kind: ThreadGoneKind,
-    /// Its identity; for a model, its provider's.
-    pub id: Id,
-    /// Its name; for a model, its routing name.
-    pub name: String,
-}
-
-/// What kind of thing a thread lost.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ThreadGoneKind {
-    /// Its provider was deleted.
-    Provider,
-    /// Its provider no longer lists its model.
-    Model,
-    /// Its agent profile was deleted.
-    Agent,
-    /// The machine its agent profile is installed on was deleted or revoked.
-    Machine,
-    /// Its environment was deleted or removed.
-    Environment,
-}
-
-/// The accepted native session catalogue, independent of subsequently requested settings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct OrchToolsSummary {
-    pub session_revision: String,
-    pub offered_count: u64,
-    pub accepted_at: Time,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct OrchToolFact {
-    pub key: String,
-    pub offered: bool,
-    pub reason: Option<OrchToolUnavailable>,
-    pub source: Option<SettingSource>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum OrchToolUnavailable {
-    NotBuilt,
-    OffHere,
-    ReadOnly,
-    NoTools,
-    GoalRequired,
-    CapabilityUnavailable,
-    ProgramUnsupported,
-    EnvironmentToolsOff,
-    CapabilityWork,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct OrchToolsQuery {
-    #[serde(default)]
-    pub cursor: Option<String>,
-    #[serde(default)]
-    pub search: Option<String>,
-    #[serde(default)]
-    pub session_revision: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct OrchToolsPage {
-    pub summary: Option<OrchToolsSummary>,
-    pub tools: Page<OrchToolFact>,
 }
 
 /// The model used by the harness's own permission reviewer for this session.
@@ -836,35 +594,10 @@ pub struct ApprovalReviewer {
     pub usage_apart: bool,
 }
 
-/// A reviewed companion value committed with a thread's model choice.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ModelChoiceSetting {
-    /// The explicit value; null follows the model's effort default.
-    pub value: Json,
-    /// The own revision that was displayed; zero requires an absent own row.
-    pub expected_revision: Revision,
-}
-
-/// Effort and incompatible parameter cleanup form one act with the selected model.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ModelChoiceSettings {
-    /// A changed writable effort; omitted leaves that independently locked or unchanged choice alone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<ModelChoiceSetting>,
-    /// The reviewed own parameter map after dropping incompatible choices.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub params: Option<ModelChoiceSetting>,
-}
-
 /// Writes a setting at a node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NodeSettingSetBody {
-    /// Only for agent.model on a thread: these reviewed values commit or refuse together with the model.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_choice: Option<ModelChoiceSettings>,
     /// The value.
     pub value: Json,
     /// Whether to lock it for everything below.
@@ -889,7 +622,6 @@ pub struct NodeSettingDeleteQuery {
 #[serde(deny_unknown_fields)]
 pub struct NodeSecretSetBody {
     /// The value, never shown again.
-    #[schemars(extend("x-storage-exact" = true))]
     pub value: String,
 }
 
@@ -957,9 +689,6 @@ crate::endpoints! {
     NodeSecretDelete: DELETE "/nodes/{id}/secrets/{name}", Permission("settings.manage"), none, none, none, 204;
     /// Reads a thread's model, effort and other parameters, with what the caller may change.
     ThreadParameterGet: GET "/threads/{id}/parameters", Permission("node.view"), none, none, json ThreadParameters, 200,
-        operation Op::single(Read, &[Object(K::Thread)], Target::PermissionObject);
-    /// Reads one page of the catalogue actually accepted by the thread's current native session.
-    ThreadOrchToolsGet: GET "/threads/{id}/orch-tools", Permission("node.view"), query OrchToolsQuery, none, json OrchToolsPage, 200,
         operation Op::single(Read, &[Object(K::Thread)], Target::PermissionObject);
     /// Lists the settings of scope environment as they resolve for one environment.
     EnvironmentSettingList: GET "/environments/{id}/settings", Rule("any permission on the environment"), none, none, json Vec<ResolvedSetting>, 200,

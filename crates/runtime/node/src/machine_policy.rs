@@ -85,42 +85,6 @@ pub fn listeners(ports: &MachinePorts) -> orch_config::server::Ports {
 #[cfg(test)]
 mod tests {
     use orch_link_contract::policy::PolicyKey;
-
-    #[test]
-    fn the_shipped_node_can_build_images_and_keeps_an_operators_later_refusal() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(3)
-            .unwrap();
-        let directory = tempfile::tempdir().unwrap();
-        let settings = NodeSettings::in_dir(directory.path());
-        let data = DataDir::open(&settings.data_dir).unwrap();
-        std::fs::copy(root.join("deploy/config/node.toml"), data.config_path()).unwrap();
-        let store = open(&settings).unwrap();
-        let mut drivers = store.policy().unwrap().drivers;
-        let descriptor = serde_json::from_value(serde_json::json!({
-            "name":"docker", "version":"1", "title":"Docker", "sources":["image","build","archive"]
-        }))
-        .unwrap();
-        let build = serde_json::json!({"build":{"dockerfile":"FROM alpine:3.23"}});
-        assert!(
-            drivers
-                .check(&descriptor, &build, None, &Default::default())
-                .is_ok()
-        );
-        assert!(!drivers.images.privileged);
-        drivers.images.builds = false;
-        store
-            .set_here(PolicyKey::Drivers, &serde_json::json!(drivers))
-            .unwrap();
-        let kept = open(&settings).unwrap().policy().unwrap().drivers;
-        assert!(!kept.images.builds);
-        assert!(
-            kept.check(&descriptor, &build, None, &Default::default())
-                .is_err()
-        );
-    }
-
     #[test]
     fn opening_the_canonical_policy_never_imports_settings_or_rewrites_the_file() {
         let directory = tempfile::tempdir().unwrap();

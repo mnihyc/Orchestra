@@ -5,40 +5,33 @@
  * interval. An org where nothing is named can be given the provider Local embeddings, which is then named
  * there; an index that waits for a choice offers the two, with the size and time of a new set shown first.
  */
-import { PathLink } from '@/shell/TrailLink';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
-import {useStore} from 'zustand';
-import {client} from '@/api/client';
-import {SemanticActionsOwner,useSemanticActions} from './semanticActions';
-import {useCollectionSearch} from '@/lib/collectionSearch';
-import {CollectionSearch} from '@/ui/CollectionSearch';
-import {Pagination} from '@/ui/Pagination';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { ReferenceCard } from '@/ui/ReferenceCard';
 import { PLACE_ICONS } from '@/features/navigation/places';
 import { isPlainClick } from '@/features/chat/open';
 import { Link } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 
-import { semanticSearchPageQuery } from '@/api/admin';
+import { keepSemanticSearch, rebuildSemanticSearch, semanticSearchKey, semanticSearchQuery } from '@/api/admin';
+import { settingsKey } from '@/api/settings';
 import { StatusDot, type DotTone } from '@/ui/StatusDot';
+import { Dialog } from '@/ui/Dialog';
+import { AddProviderDialog } from '@/features/resources/providers/AddProvider';
 import { providerQuery, templateQuery } from '@/api/resources';
 import { SettingsEditor } from '@/features/settings/Editor';
 import { Hint } from '@/features/help/Hint';
-import type { SemanticSearchOrg, SemanticState } from '@/generated/api-types';
+import type { SemanticSearchOrg, SemanticSearchOverview, SemanticState } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
 import { formatBytes, formatNumber, formatTokens } from '@/lib/format';
 import { formatSpan } from '@/lib/time';
 import { Section } from '@/shell/Page';
 import { Button } from '@/ui/Button';
-import { ErrorState } from '@/ui/ErrorState';
+import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
 import { InlineAlert } from '@/ui/InlineAlert';
 import { Meter } from '@/ui/Meter';
 import { SkeletonRows } from '@/ui/Skeleton';
-import { FactDisclosure } from '@/ui/FactDisclosure';
-import { RelativeTime } from '@/ui/RelativeTime';
-import { ResourceChip } from '@/features/resource-facts/ResourceFacts';
-import { modelResource } from '@/features/resource-facts/facts';
+import { Tooltip } from '@/ui/Tooltip';
 import { type Column, Table } from '@/ui/Table';
 
 /** The keys of search by meaning, edited here at the system. */
@@ -103,44 +96,17 @@ function useFormats() {
   };
 }
 
-function IndexFacts({ org }: { org: SemanticSearchOrg }) {
-  const { t } = useTranslation();
-  const format = useFormats();
-  const retry = org.retry;
-  const known = retry !== undefined && retry !== null;
-  const model = (provider: string, name: string) => <ResourceChip subject={modelResource({ model_name: name, display_name: name, parameters: {} }, provider)} hint={false} />;
-  const current = known && org.enabled && retry.provider_id === org.provider_id && retry.model_name === org.model_name
-    && (retry.generation_id === org.active?.id || retry.generation_id === org.building?.id);
-  return <FactDisclosure fragment={current && retry.next === 'immediate' && retry.next_eligible_at !== null
-    ? <>{t('admin.semantic.retryEligible')} <RelativeTime at={retry.next_eligible_at} /></> : undefined}
-  groups={[
-    { key: 'current-index', kind: 'current_setting', facts: [
-      { key: 'serving', label: t('admin.semantic.servingIndex'), value: org.enabled && org.state !== 'unavailable' && org.active !== null
-        ? model(org.active.provider_id, org.active.model_name) : t(`admin.semantic.states.${org.state}`) },
-      { key: 'replacement', label: t('admin.semantic.replacement'), value: org.building === null ? t('admin.semantic.none')
-        : t(`admin.semantic.states.${org.state === 'off' || org.state === 'waiting' ? org.state : 'indexing'}`) },
-      ...(org.detail === null ? [] : [{ key: 'reason', label: t('admin.semantic.factReason'), value: org.detail }]),
-    ] },
-    { key: 'index-retry', kind: 'recorded_outcome', facts: [
-      { key: 'batch', label: t('admin.semantic.batch'), value: known ? t('admin.semantic.pieces', { count: retry.batch_pieces, number: format.count(retry.batch_pieces) }) : null },
-      { key: 'model', label: t('admin.semantic.attemptModel'), value: known ? model(retry.provider_id, retry.model_name) : null },
-      { key: 'next', label: t('admin.semantic.nextRetry'), value: !known ? null : retry.next === 'indexer_pass' ? t('admin.semantic.nextPass')
-        : retry.next === 'finished' ? t('admin.semantic.done') : retry.next_eligible_at === null ? null : <RelativeTime at={retry.next_eligible_at} /> },
-      { key: 'reason', label: t('admin.semantic.factReason'), value: !known ? null : retry.reason === 'timeout' ? t('admin.semantic.retryTimeout')
-        : isReason(retry.reason) ? t(`admin.semantic.reasons.${retry.reason}`) : t('admin.semantic.reasons.error') },
-      { key: 'observed', label: t('admin.semantic.observed'), value: known ? <RelativeTime at={retry.observed_at} /> : null },
-    ] },
-  ]} />;
-}
-
 function State({ org }: { org: SemanticSearchOrg }) {
   const { t } = useTranslation();
+  const [open,setOpen]=useState(false);
   const reason = org.state === 'indexing' || providerPaused(org) ? null : (org.reason ?? null);
   const state = <span className="flex min-w-0 flex-wrap items-center gap-2">
     <StatusDot tone={providerPaused(org) ? 'idle' : TONES[org.state]} label={t(`admin.semantic.states.${org.state}`)} showLabel />
     {reason !== null && <span className="text-sm text-text-muted">· {isReason(reason) ? t(`admin.semantic.reasons.${reason}`) : reason}</span>}
   </span>;
-  return <span className="flex min-w-0 flex-wrap items-center gap-1">{state}<IndexFacts org={org} /></span>;
+  return org.detail === null || providerPaused(org) ? state : <Tooltip content={org.detail} open={open} onOpenChange={setOpen}>
+    <button type="button" className="focus-inset min-w-0 rounded-sm text-left" onClick={()=>setOpen((before)=>!before)}>{state}</button>
+  </Tooltip>;
 }
 
 function Progress({ org, inline = false }: { org: SemanticSearchOrg; inline?: boolean }) {
@@ -176,7 +142,24 @@ function Disk({ org }: { org: SemanticSearchOrg }) {
 function Actions({ org }: { org: SemanticSearchOrg }) {
   const { t } = useTranslation();
   const format = useFormats();
-  const {setAdding,setSettings,rebuild,keep}=useSemanticActions(org);
+  const client = useQueryClient();
+  const refresh = (row: SemanticSearchOrg) => {
+    client.setQueryData<SemanticSearchOverview>(semanticSearchKey, (before) => before === undefined ? before : {...before, orgs: before.orgs.map((org) => org.org.id === row.org.id ? row : org)});
+    void client.invalidateQueries({ queryKey: settingsKey(org.org.id), exact: true });
+  };
+  const [adding, setAdding] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const rebuild = useMutation({ mutationFn: () => rebuildSemanticSearch(org.org.id), onSuccess: refresh });
+  // Keeping the present model names again, for this org, exactly what made its vectors.
+  const keep = useMutation({
+    mutationFn: () => {
+      const active = org.active;
+      if (active === null) return Promise.reject(new Error(t('admin.semantic.noActive')));
+      return keepSemanticSearch(org.org.id, active.id);
+    },
+    onSuccess: refresh,
+  });
+  const failed = rebuild.error ?? keep.error;
   if (org.state === 'not_named') {
     return (
       <span className="flex flex-col items-start gap-1">
@@ -184,6 +167,11 @@ function Actions({ org }: { org: SemanticSearchOrg }) {
           {t('admin.semantic.addLocal')}
         </Button>
         <Button size="sm" variant="ghost" onClick={() => setSettings(true)}>{t('admin.semantic.embeddings')}</Button>
+        {adding && <AddProviderDialog initialHome={org.org.id} initialPreset="Local embeddings" onClose={() => setAdding(false)} onCreated={() => { setAdding(false); setSettings(true); }} />}
+        {settings && <Dialog open title={t('admin.semantic.embeddings')} onOpenChange={setSettings} footer={<Button onClick={() => setSettings(false)}>{t('common.close')}</Button>}>
+          <SettingsEditor target={{kind: 'node', id: org.org.id}} scope="org" only={['search.semantic.embeddings']} compact place={{name: org.org.name ?? '', owner: null, access: null, kind: 'org'}} />
+        </Dialog>}
+        {failed !== null && <ErrorAlert error={failed} />}
       </span>
     );
   }
@@ -205,6 +193,7 @@ function Actions({ org }: { org: SemanticSearchOrg }) {
           {t('admin.semantic.keep')}
         </Button>
       </span>
+      {failed !== null && <ErrorAlert error={failed} />}
     </span>
   );
 }
@@ -212,11 +201,11 @@ function Actions({ org }: { org: SemanticSearchOrg }) {
 function OrgName({org}: {org: SemanticSearchOrg['org']}) {
   const Icon = PLACE_ICONS.org;
   const name = org.name ?? '';
-  return <ReferenceCard reference={{kind: 'node', id: org.id}} label={name}>{(keep) => <PathLink href={`/org/${org.id}`}
+  return <ReferenceCard reference={{kind: 'node', id: org.id}} label={name}>{(keep) => <a href={`/org/${org.id}`}
     onClick={(event) => {if (isPlainClick(event)) {event.preventDefault(); keep();}}}
     className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-sm bg-bg-muted px-1 font-medium text-text hover:underline">
     <Icon aria-hidden className="size-3.5 shrink-0" /><span className="truncate">{name}</span>
-  </PathLink>}</ReferenceCard>;
+  </a>}</ReferenceCard>;
 }
 
 function TemplateUsed({ providerId }: { providerId: string | null }) {
@@ -230,24 +219,17 @@ function TemplateUsed({ providerId }: { providerId: string | null }) {
 }
 
 export function SemanticSearch() {
- const reader=useStore(client.session,(state)=>`${state.userId}:${state.readerVersion}`);
- return <SemanticActionsOwner key={reader}><SemanticSearchPage/></SemanticActionsOwner>;
-}
-function SemanticSearchPage() {
   const { t } = useTranslation();
   // Follow the indexer's interval even while idle: a changed setting can begin work after this read.
-  const search=useCollectionSearch('admin-semantic-orgs');
-  const overview = useInfiniteQuery({
-    ...semanticSearchPageQuery(search.q),
-    refetchInterval: (query) => query.state.data?.pages[0]===undefined ? false : query.state.data.pages[0].interval_secs * 1000,
+  const overview = useQuery({
+    ...semanticSearchQuery,
+    refetchInterval: (query) => query.state.data === undefined ? false : query.state.data.interval_secs * 1000,
   });
-  const rows=useMemo(()=>overview.data?.pages.flatMap((page)=>page.orgs)??[],[overview.data]);
 
   if (overview.isPending) return <SkeletonRows read={overview} rows={4} />;
-  if (overview.isError&&!overview.isFetchNextPageError) return <ErrorState error={overview.error} retrying={overview.isRefetching} onRetry={() => void overview.refetch()} />;
+  if (overview.isError) return <ErrorState error={overview.error} retrying={overview.isRefetching} onRetry={() => void overview.refetch()} />;
 
-  const data = overview.data.pages[0];
-  if(data===undefined)return <SkeletonRows rows={4}/>;
+  const data = overview.data;
   const columns: Column<SemanticSearchOrg>[] = [
     { id: 'org', header: t('admin.semantic.org'), grow: true, cell: (row, shown) => <span className="flex min-w-0 flex-col gap-1">
       <span className="flex flex-wrap items-center gap-2"><OrgName org={row.org} />
@@ -285,13 +267,11 @@ function SemanticSearchPage() {
         </InlineAlert>
       )}
       <Section id="admin-semantic-orgs" title={t('admin.semantic.orgsTitle')} action={<Hint id="semantic-search-index" />}>
-        <CollectionSearch name={t('admin.semantic.orgsTitle')} {...search}/>
-        {rows.length === 0 ? (
+        {data.orgs.length === 0 ? (
           <p className="text-sm text-text-muted">{t('admin.semantic.noOrgs')}</p>
         ) : (
-          <Table label={t('admin.semantic.orgsTitle')} columns={columns} rows={rows} virtual rowKey={(row) => row.org.id} />
+          <Table label={t('admin.semantic.orgsTitle')} columns={columns} rows={data.orgs} rowKey={(row) => row.org.id} />
         )}
-        <Pagination hasMore={overview.hasNextPage} loading={overview.isFetchingNextPage} error={overview.isFetchNextPageError?overview.error:null} onMore={()=>{void overview.fetchNextPage();}}/>
       </Section>
       <Section id="admin-semantic-choice" title={t('admin.semantic.choiceTitle')}>
         <SettingsEditor target={{ kind: 'system' }} scope="system" only={KEYS} compact place={{ name: t('admin.nav.groups.system'), owner: null, access: null, kind: null }} />

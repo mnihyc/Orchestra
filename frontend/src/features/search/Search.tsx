@@ -12,14 +12,11 @@ import { Fragment, type SyntheticEvent, useCallback, useEffect, useMemo, useRef,
 import { useTranslation } from 'react-i18next';
 
 import { orgsQuery } from '@/api/nodes';
-import { ApiError, client } from '@/api/client';
-import { useStore } from 'zustand';
-import { requestReader } from '@/lib/readAttempts';
+import { ApiError } from '@/api/client';
 import { tooShort } from '@/api/search';
 import { Filters } from '@/features/search/Filters';
 import { Hit } from '@/features/search/Hit';
-import { MeaningFacts } from '@/features/search/MeaningFacts';
-import { SEARCH_TABS, inOrg, filtersOf, narrowing, readParams, restoredView, savedView, tabOf, unavailableSavedView, withTab, type SearchParams } from '@/features/search/params';
+import { SEARCH_TABS, inOrg, filtersOf, narrowing, readParams, restoredView, savedView, tabOf, withTab, type SearchParams } from '@/features/search/params';
 import { OrgScope } from '@/features/search/OrgScope';
 import { groupHitIds, useHitOrgs } from '@/features/search/orgHits';
 import { keyOfHit } from '@/features/search/hits';
@@ -35,11 +32,11 @@ import { labelsOfHits } from '@/features/search/labels';
 import { useKnownPlaces } from '@/features/navigation/placeLabels';
 import { useDebounced } from '@/lib/debounce';
 import { useViewChoice } from '@/lib/viewChoices';
-import { bindDeviceChoice } from '@/lib/viewChoiceFacts';
 import { useScreenHeading } from '@/shell/screen';
 import { Page, PageHeader } from '@/shell/Page';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
+import { Tooltip } from '@/ui/Tooltip';
 import { Popover } from '@/ui/Popover';
 import { ErrorAlert } from '@/ui/ErrorState';
 import { Input } from '@/ui/Input';
@@ -60,20 +57,10 @@ export interface SearchPageProps {
   onParams: (next: SearchParams) => void;
 }
 
-export function SearchPage(props: SearchPageProps) {
-  const reader = useStore(client.session, (state) => requestReader(state.userId, state.readerVersion));
-  return <ReaderSearch key={reader} {...props} />;
-}
-
-function ReaderSearch({ params, onParams }: SearchPageProps) {
-  const [kept, keep, observation] = useViewChoice<string>('search', 'filters', '');
+export function SearchPage({ params, onParams }: SearchPageProps) {
+  const [kept, keep] = useViewChoice<string>('search', 'filters', '');
   const [restored, setRestored] = useState(() => restoredView(params, kept));
   const [resumed, setResumed] = useState(restored !== undefined);
-  const [resumeSource, setResumeSource] = useState(() => restored === undefined ? null : savedView(restored));
-  const invalidSaved = unavailableSavedView(kept);
-  const [fallbackView, setFallbackView] = useState<string | null>(null);
-  const unavailable = invalidSaved || fallbackView !== null && fallbackView === savedView(params);
-  const showingResumed = resumed && (restored !== undefined || savedView(params) === resumeSource);
   if (restored !== undefined && savedView(params) === savedView(restored) && params.q === restored.q) setRestored(undefined);
   const selected = useSelectedOrg((state) => state.orgId);
   const orgs = useQuery(orgsQuery);
@@ -84,28 +71,25 @@ function ReaderSearch({ params, onParams }: SearchPageProps) {
     if (restored === undefined && params.org === undefined && org !== undefined) onParams({ ...params, org });
   }, [onParams, org, params, restored]);
   const view = savedView(shown);
-  useEffect(() => { if (!unavailable && !showingResumed) keep(view); }, [keep, view, unavailable, showingResumed]);
+  useEffect(() => { keep(view); }, [keep, view]);
   useEffect(() => {
     if (restored === undefined) return;
     onParams({ ...restored, ...(org === undefined ? {} : { org }) });
   }, [onParams, org, restored]);
-  const change = bindDeviceChoice((next: SearchParams) => {
+  return <SearchResults params={shown} onParams={(next) => {
     if (savedView(next) !== view || next.org !== shown.org) setResumed(false);
-    setFallbackView(null); keep(savedView(next));
     setRestored(undefined);
     onParams(next);
-  }, observation === undefined ? undefined : { ...observation, effective: shown, origin: unavailable ? 'default' : showingResumed ? observation.origin : 'address',
-    saved_choice_availability: unavailable ? 'unavailable' : observation.saved_choice_availability });
-  return <SearchResults params={shown} onParams={change} onUnavailable={(error, person) => {
-    if (!showingResumed || !(error instanceof SearchPlaceOutside || error instanceof ApiError && (error.status === 403 || error.status === 404))) return false;
+  }} onUnavailable={(error, person) => {
+    if (!resumed || !(error instanceof SearchPlaceOutside || error instanceof ApiError && (error.status === 403 || error.status === 404))) return false;
     if (person !== undefined) {
       if (shown[person] === undefined) return false;
       const next = readParams({ ...shown, [person]: undefined });
-      setFallbackView(savedView(next)); setResumeSource(savedView(next)); setRestored(undefined); onParams(next);
+      setRestored(undefined); keep(savedView(next)); onParams(next);
       return true;
     }
     if (shown.scope === undefined && shown.chat_id === undefined && shown.document_id === undefined) return false;
-    setFallbackView('{}'); setResumed(false); setRestored(undefined);
+    setResumed(false); setRestored(undefined); keep('{}');
     onParams(shown.q === undefined ? {} : {q: shown.q});
     return true;
   }} />;
@@ -242,9 +226,8 @@ function SearchResults({ params, onParams, onUnavailable }: SearchPageProps & {o
                 <p>{t('search.coverage.omitted')}</p>
               </div>
             </Popover></>}
-            {search.unavailable.meaning === true && <> · <MeaningFacts filters={filters} summary={search.meaningSources} label={t('search.meaningUnavailable')} reason={meaningReason} inlineReason={inlineMeaningReason} /></>}
-            {search.unavailable.meaning !== true && indexPaused && <> · <MeaningFacts filters={filters} summary={search.meaningSources} label={t('search.indexPaused')} reason={meaningReason} inlineReason={inlineMeaningReason} /></>}
-            {search.unavailable.meaning !== true && !indexPaused && search.meaningSources !== null && (search.meaningSources.total > 0 || search.meaningSources.unreported) && <> · <MeaningFacts filters={filters} summary={search.meaningSources} /></>}
+            {search.unavailable.meaning === true && <> · <MeaningStatus label={t('search.meaningUnavailable')} reason={meaningReason} inlineReason={inlineMeaningReason} /></>}
+            {search.unavailable.meaning !== true && indexPaused && <> · <MeaningStatus label={t('search.indexPaused')} reason={meaningReason} inlineReason={inlineMeaningReason} /></>}
             {search.unavailable.meaning !== true && !indexPaused && search.reasons.meaning !== undefined && search.reasons.meaning !== null && <span> · {t(`search.wordsOnly.${search.reasons.meaning}`, {defaultValue: search.reasons.meaning})}</span>}
           </p>}
           {hits.length > 0 && <>
@@ -295,9 +278,17 @@ function SearchResults({ params, onParams, onUnavailable }: SearchPageProps & {o
         tabs={SEARCH_TABS.map((tab) => ({ value: tab, label: t(`search.tabs.${tab}` as const), panel: resultPanel }))} />
     </div>
     <Drawer open={filtersOpen} onOpenChange={setFiltersOpen} title={t('search.filters.title')} side="bottom">
-      <div className="p-4"><Filters params={params} onParams={onParams} values={values} inlineFacts /></div>
+      <div className="p-4"><Filters params={params} onParams={onParams} values={values} /></div>
     </Drawer>
   </Page>;
+}
+
+/** A source or index reason is available from the same quiet label by pointer, focus or tap. */
+function MeaningStatus({reason,label,inlineReason}:{reason:string;label:string;inlineReason:string}) {
+  const [open,setOpen]=useState(false);
+  return <Tooltip content={reason} open={open} onOpenChange={setOpen}>
+    <button type="button" title={reason} className="focus-inset rounded-sm text-left" onClick={()=>setOpen((before)=>!before)}>{label}{inlineReason !== '' && <> · {inlineReason}</>}</button>
+  </Tooltip>;
 }
 
 /** One ordinary bounded read supplies a truthful hint; it never pages all orgs for a count. */

@@ -8,15 +8,12 @@ use orch_types::{Hash, Id, Time};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::commands::{FsAccess, Secret};
+use crate::commands::Secret;
 
 /// Prepares a staged source checkout into a still-owned destination.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitPrepare {
-    /// Progress belongs to this attempt. The timeout measures time without clone progress.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub work: Option<crate::commands::WorkReport>,
     /// The owning environment.
     pub environment_id: Id,
     /// The durable preparation job.
@@ -168,8 +165,6 @@ pub struct GitWorktreeStandalone {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FsRecordVerify {
-    /// The current read and mutation reach admitted for this command.
-    pub access: FsAccess,
     /// The destination environment that owns this store.
     pub environment_id: Id,
 }
@@ -199,8 +194,6 @@ pub enum EnvironmentDataPart {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FsDataMeasure {
-    /// The current read and mutation reach admitted for this command.
-    pub access: FsAccess,
     /// The background count's live reports and configured allowance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<crate::commands::WorkReport>,
@@ -225,8 +218,6 @@ pub struct FsDataMeasureResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FsDataExport {
-    /// The current read and mutation reach admitted for this command.
-    pub access: FsAccess,
     /// The running job's reporting and configured time allowance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<crate::commands::WorkReport>,
@@ -242,8 +233,6 @@ pub struct FsDataExport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FsDataImport {
-    /// The current read and mutation reach admitted for this command.
-    pub access: FsAccess,
     /// The running job's reporting and configured time allowance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<crate::commands::WorkReport>,
@@ -335,16 +324,12 @@ pub enum RecordKind {
     Turn,
     /// Complete undo files immediately before one restore.
     Restore,
-    /// Job-owned complete Current files, independent of automatic history policy.
-    Source,
 }
 
 /// Records from the complete index and watcher changes, never by scanning on a turn's path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FsRecord {
-    /// The current read and mutation reach admitted for this command.
-    pub access: FsAccess,
     /// The owning environment.
     pub environment_id: Id,
     /// The immutable state identity; retries retain this exact state.
@@ -398,8 +383,6 @@ pub struct FsRecordResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FsRecordRead {
-    /// The current read and mutation reach admitted for this command.
-    pub access: FsAccess,
     /// The owning environment.
     pub environment_id: Id,
     /// The exact recorded state.
@@ -424,8 +407,6 @@ pub struct FsRecordReadResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FsRecordPrune {
-    /// The current read and mutation reach admitted for this command.
-    pub access: FsAccess,
     /// The owning environment.
     pub environment_id: Id,
     /// The states the existing reaper found expired.
@@ -443,8 +424,6 @@ pub struct FsRecordPruneResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FsRestorePlan {
-    /// The current read and mutation reach admitted for this command.
-    pub access: FsAccess,
     /// Actual file-tool coverage when whole-directory recording is unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touched: Option<orch_api_contract::source::TouchedRestore>,
@@ -486,8 +465,6 @@ pub struct FsRestorePlanResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FsRestore {
-    /// The current read and mutation reach admitted for this command.
-    pub access: FsAccess,
     /// The running job's reporting and configured time allowance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<crate::commands::WorkReport>,
@@ -523,8 +500,6 @@ pub struct FsRestoreResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceObserve {
-    /// None freezes the prepared end reference and observed paths; Some publishes that exact sealed observation.
-    pub sealed: Option<WorkspaceObserveResult>,
     /// The owning environment.
     pub environment_id: Id,
     /// The thread whose directory was observed.
@@ -540,14 +515,10 @@ pub struct WorkspaceObserve {
 /// Complete end hashes and journal paths have independent coverage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WorkspaceObserveResult {
-    /// A local immutable patch over prepared metadata, materialized only by the sealed background publication.
-    pub end_patch_blob: Option<Hash>,
-    /// The prepared common end manifest, uploaded by the sealed publication request; null when unavailable.
+    /// The uploaded common end manifest, or null when it cannot be complete.
     pub end_manifest_blob: Option<Hash>,
     /// Distinct directory-relative paths since the before recording, or unknown after lost notices.
     pub changed_paths: Option<Vec<String>>,
-    /// Whether native coverage was complete throughout this interval; false means observed paths only.
-    pub changed_paths_complete: bool,
 }
 
 /// The prepared source's safe metadata.

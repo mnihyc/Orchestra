@@ -191,7 +191,6 @@ fn record(rig: &Rig, id: Id, environment: Id) -> TestResult<Cmd> {
         &SerialKey::Environment(environment),
         Time::new(rig.now.get() + chrono::Duration::hours(6)),
         &FsRecord {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: environment,
             snapshot_id: new_id(),
             directory: String::new(),

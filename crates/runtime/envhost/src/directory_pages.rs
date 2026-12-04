@@ -41,9 +41,6 @@ pub(crate) use operations::{Attachment, Operation};
 pub(crate) const PAGE_BYTES: usize = 2 * 1024 * 1024;
 // One existing client-frame allowance covers paths, cursors and result/status envelopes.
 const ENTRY_BYTES: usize = PAGE_BYTES - orch_realtime_contract::version::MAX_CLIENT_FRAME_BYTES;
-// At delivery any captured row can become a name-only marker. Its zeroed metadata occupies
-// no more space than the original, but its type can grow from "dir" to "permission_denied".
-const STATUS_BYTES: usize = "permission_denied".len() - "dir".len();
 #[cfg(all(test, target_os = "linux"))]
 const SLOTS: usize = 256;
 
@@ -65,7 +62,6 @@ pub(crate) struct Binding {
     pub(crate) path: String,
 }
 
-#[derive(Clone)]
 pub(crate) struct Page {
     pub(crate) entries: Vec<DirEntry>,
     pub(crate) revision: Hash,
@@ -91,17 +87,11 @@ pub(crate) struct Observation {
     invalid: AtomicBool,
     published: AtomicBool,
     location: Option<DirectoryLocation>,
-    cancel: Option<CancellationToken>,
 }
 
 impl Observation {
     pub(crate) fn validate(&self) -> Result<()> {
-        if self.invalid.load(Ordering::Acquire)
-            || self
-                .cancel
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled)
-        {
+        if self.invalid.load(Ordering::Acquire) {
             Err(stale())
         } else {
             Ok(())
@@ -161,16 +151,6 @@ impl Stored {
 impl Drop for Stored {
     fn drop(&mut self) {
         drop(self.file.take());
-        self.ledger.used.fetch_sub(self.bytes, Ordering::AcqRel);
-    }
-}
-
-struct Scratch {
-    ledger: Arc<Ledger>,
-    bytes: u64,
-}
-impl Drop for Scratch {
-    fn drop(&mut self) {
         self.ledger.used.fetch_sub(self.bytes, Ordering::AcqRel);
     }
 }
@@ -355,17 +335,6 @@ impl DirectoryPages {
 
     /// Invalidates known changes without enumerating siblings or waiting for batched presentation.
     pub(crate) fn invalidate(&self, environment: Id, attachment: Id, paths: &[RelPath], all: bool) {
-        if paths
-            .iter()
-            .any(|path| path.file_name() == Some(crate::ignore::IGNORE_FILE))
-        {
-            for read in lock(&self.searches)
-                .values()
-                .filter(|read| read.belongs(environment, Some(attachment)) && read.uses_workspace())
-            {
-                read.cancel();
-            }
-        }
         let captures = lock(&self.captures);
         for capture in captures.iter().filter(|capture| {
             capture.binding.environment == environment
@@ -424,99 +393,7 @@ impl DirectoryPages {
             .await
     }
 
-    /// A fresh read without native coverage returns one bounded observation window.
-    pub(crate) async fn observe_first_in(
-        self: &Arc<Self>,
-        operation: &Operation,
-        binding: Binding,
-        files: Files,
-        path: RelPath,
-        limit: u32,
-    ) -> Result<Page> {
-        operation.check()?;
-        self.read_directory_in(operation, binding, files, path, None, limit, None)
-            .await
-    }
-
-    /// Prefix completion uses the same live one-level reader and its owned observation budget.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one directory read retains its owned operation, target, cursor and name selection"
-    )]
-    pub(crate) async fn read_prefixed_in(
-        self: &Arc<Self>,
-        operation: &Operation,
-        binding: Binding,
-        files: Files,
-        path: RelPath,
-        cursor: Option<&str>,
-        limit: u32,
-        prefix: &str,
-    ) -> Result<Page> {
-        operation.check()?;
-        self.read_directory_in(operation, binding, files, path, cursor, limit, Some(prefix))
-            .await
-    }
-
     pub(crate) async fn read_in(
-        self: &Arc<Self>,
-        operation: &Operation,
-        binding: Binding,
-        files: Files,
-        path: RelPath,
-        cursor: Option<&str>,
-        limit: u32,
-    ) -> Result<Page> {
-        operation.check()?;
-        if cursor.is_some_and(searches::is_cursor) {
-            return self
-                .read_directory_in(operation, binding, files, path, cursor, limit, None)
-                .await;
-        }
-        let began = self.clock.time();
-        let location = {
-            let files = files.clone();
-            let path = path.clone();
-            operation
-                .blocking(move || files.directory_location(&path))
-                .await?
-        };
-        match self
-            .read_snapshot_in(
-                operation,
-                binding.clone(),
-                files.clone(),
-                path.clone(),
-                cursor,
-                limit,
-            )
-            .await
-        {
-            Err(HostError::Changed(_) | HostError::Busy(_)) if cursor.is_none() => {
-                let current = {
-                    let files = files.clone();
-                    let path = path.clone();
-                    operation
-                        .blocking(move || files.directory_location(&path))
-                        .await?
-                };
-                if current != location {
-                    return Err(stale());
-                }
-                if self.clock.time() < began {
-                    return Err(HostError::Changed(
-                        "the clock moved backwards during the directory observation".to_owned(),
-                    ));
-                }
-                self.reap().await?;
-                self.read_directory_in(operation, binding, files, path, None, limit, None)
-                    .await
-            }
-            result => result,
-        }
-    }
-
-    async fn read_snapshot_in(
         self: &Arc<Self>,
         operation: &Operation,
         binding: Binding,
@@ -642,12 +519,7 @@ impl DirectoryPages {
                 if cache.expired(&snapshot) && files.directory_version(&path)? != snapshot.version {
                     return Err(stale());
                 }
-                let directory = files.listed_directory(&path, &location)?;
-                let mut page = cache.page(&snapshot, offset, limit, &token, deadline)?;
-                directory.check_page(&mut page.entries, || check(&token, deadline))?;
-                check(&token, deadline)?;
-                page.validate()?;
-                Ok(page)
+                cache.page(&snapshot, offset, limit, &token, deadline)
             })
             .await;
         drop(reader);
@@ -678,14 +550,6 @@ impl DirectoryPages {
             bytes: 0,
             levels: Vec::new(),
         };
-        let window = usize::try_from(self.policy(binding.environment).directory_page_bytes)
-            .unwrap_or(usize::MAX)
-            .min(ENTRY_BYTES);
-        let mut observed_bytes = 2usize;
-        let mut scratch = Scratch {
-            ledger: Arc::clone(&self.ledger),
-            bytes: 0,
-        };
         let version = files.visit_directory(&path, &mut |entry| {
             check(cancel, deadline)?;
             if observation.invalid.load(Ordering::Acquire) {
@@ -694,32 +558,11 @@ impl DirectoryPages {
                 ));
             }
             let row = Record::new(entry)?;
-            observed_bytes = observed_bytes.saturating_add(row.bytes.len() + 1);
-            if observed_bytes > window {
-                return Err(HostError::Busy(
-                    "the folder continues beyond one metadata window".to_owned(),
-                ));
-            }
             if !builder.rows.is_empty()
                 && (builder.rows.len() >= FS_LIST_MAX_ENTRIES as usize
                     || builder.bytes.saturating_add(row.bytes.len() + 1) > PAGE_BYTES)
             {
                 builder.flush_order(Order::Name, cancel, deadline)?;
-            }
-            let payload = u64::try_from(row.name.capacity().saturating_add(row.bytes.capacity()))
-                .unwrap_or(u64::MAX);
-            self.reserve(payload)?;
-            scratch.bytes = scratch.bytes.saturating_add(payload);
-            if builder.rows.len() == builder.rows.capacity() {
-                let more = builder.rows.capacity().max(1);
-                let slots = u64::try_from(more.saturating_mul(std::mem::size_of::<Record>()))
-                    .unwrap_or(u64::MAX);
-                self.reserve(slots)?;
-                scratch.bytes = scratch.bytes.saturating_add(slots);
-                builder
-                    .rows
-                    .try_reserve_exact(more)
-                    .map_err(|_| HostError::Busy("the metadata row buffer is in use".to_owned()))?;
             }
             builder.bytes += row.bytes.len() + 1;
             builder.rows.push(row);
@@ -839,7 +682,7 @@ impl DirectoryPages {
             let Some(row) = next_record(&mut reader)? else {
                 break;
             };
-            let cost = row.bytes.len() + STATUS_BYTES + usize::from(!entries.is_empty());
+            let cost = row.bytes.len() + usize::from(!entries.is_empty());
             if entries.len() >= limit as usize || bytes + cost > page_bytes {
                 if entries.is_empty() {
                     return Err(too_large(row.bytes.len()));
@@ -950,17 +793,17 @@ pub(crate) fn preview(files: &Files, path: &RelPath) -> Result<crate::files::Lis
     let mut bytes = 1; // One plus each row's bytes/comma equals the encoded nonempty array.
     let mut frontier: Option<Record> = None;
     let mut truncated = false;
-    let version = files.visit_directory(path, &mut |entry| {
+    files.visit_directory(path, &mut |entry| {
         let row = Record::new(entry)?;
         if frontier.as_ref().is_some_and(|frontier| row >= *frontier) {
             truncated = true;
             return Ok(());
         }
-        bytes += row.bytes.len() + STATUS_BYTES + 1;
+        bytes += row.bytes.len() + 1;
         rows.push(row);
         while rows.len() > FS_LIST_MAX_ENTRIES as usize || bytes > ENTRY_BYTES {
             if let Some(removed) = rows.pop() {
-                bytes -= removed.bytes.len() + STATUS_BYTES + 1;
+                bytes -= removed.bytes.len() + 1;
                 truncated = true;
                 if frontier.as_ref().is_none_or(|frontier| removed < *frontier) {
                     frontier = Some(Record {
@@ -982,13 +825,10 @@ pub(crate) fn preview(files: &Files, path: &RelPath) -> Result<crate::files::Lis
         reject_duplicate(Order::Name, &mut previous, row)?;
     }
     rows.sort_by(Record::compare);
-    let mut entries = rows
+    let entries = rows
         .into_iter()
         .map(|row| serde_json::from_slice(&row.bytes).map_err(HostError::from))
         .collect::<Result<Vec<_>>>()?;
-    files
-        .listed_directory(path, &version.location)?
-        .check_page(&mut entries, || Ok(()))?;
     Ok(crate::files::Listing { entries, truncated })
 }
 

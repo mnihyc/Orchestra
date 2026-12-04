@@ -6,7 +6,6 @@ import { expect, test } from '@playwright/test';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { scenario, signIn } from './support';
-import { RUNS_ON } from '../doubles/fixtures';
 
 const command = (args: string[]) => new Promise<{ code: string | number; out: string; error: string }>((resolve) => {
   execFile(process.execPath, ['tests/e2e/measure-pages.ts', '--runs', '1', '--timeout', '10000', ...args], (error, out, stderr) => {
@@ -94,46 +93,6 @@ test('the command clicks a retained tab and compares it with its accepted run', 
     expect(second.code, second.error).toBe(0);
     expect(second.out).toContain('| switch | 0 |'); expect(second.out).not.toContain('uncompared');
   } finally { await host.close(); }
-});
-
-test('browser Back paints the retained provider before any HTTP read begins', async ({ page }) => {
-  await scenario(); await signIn(page);
-  await page.addInitScript(() => {
-    const calls: { at: number; path: string }[] = [];
-    Object.defineProperty(window, '__retainedReturnReads', { value: calls });
-    const fetch = window.fetch.bind(window);
-    window.fetch = (input, init) => {
-      const path = new URL(input instanceof Request ? input.url : String(input), location.href).pathname;
-      if (path.startsWith('/api/v1/') && path !== '/api/v1/ws') calls.push({ at: performance.now(), path });
-      return fetch(input, init);
-    };
-  });
-  const address = `/resources/providers/${RUNS_ON.openAiKey}`;
-  await page.goto(address);
-  const content = page.locator('[data-page-content="ready"]').filter({ has: page.getByRole('heading', { name: 'OpenAI key', exact: true }) });
-  await expect(content).toBeVisible();
-  const owner = await content.getAttribute('data-view-instance');
-  // Address-driven navigation is the same native entry as the measurement command; Back is a real history traversal.
-  await page.evaluate(() => { history.pushState({}, '', '/resources/agents'); dispatchEvent(new PopStateEvent('popstate')); });
-  await expect(page.locator('[data-page-content="ready"][data-page-address="/resources/agents"]')).toBeVisible();
-  await page.waitForLoadState('networkidle');
-  const since = await page.evaluate(() => { performance.clearMarks('orch/page/content'); return performance.now(); });
-  await page.goBack();
-  await expect(content).toBeVisible();
-  await expect.poll(() => page.evaluate((tab) => performance.getEntriesByName('orch/page/content').some((entry) => {
-    const detail: unknown = (entry as PerformanceMark).detail;
-    return typeof detail === 'object' && detail !== null && 'view' in detail && detail.view === tab;
-  }), owner)).toBe(true);
-  const report = await page.evaluate(({ since, owner }) => {
-    const mark = performance.getEntriesByName('orch/page/content').find((entry) => {
-      const detail: unknown = (entry as PerformanceMark).detail;
-      return typeof detail === 'object' && detail !== null && 'view' in detail && detail.view === owner;
-    });
-    if (mark === undefined) throw new Error('The retained provider must publish its new content frame');
-    const reads = Reflect.get(window, '__retainedReturnReads') as { at: number; path: string }[];
-    return reads.filter((read) => read.at >= since && read.at <= mark.startTime);
-  }, { since, owner });
-  expect(report).toEqual([]);
 });
 
 for (const locale of ['en', 'zh-CN'] as const) for (const width of [1440, 400]) test(`the shipped cold page fetches only its locale's first vocabulary at ${locale}/${width}`, async ({ page }, info) => {

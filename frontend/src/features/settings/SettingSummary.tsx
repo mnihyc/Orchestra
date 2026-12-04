@@ -97,9 +97,9 @@ export function SettingSummary({ value, def, inControl = false, example = false,
   if (def.key === 'thread.goal.max_credits' && (value === '0' || value === 0)) return <span>{t('goals.editor.noLimit')}</span>;
   if (def.key === 'org.terms' && typeof value === 'string') return <OrgTermsPreview text={value} />;
   if (def.key === SEMANTIC_TUNING_SETTING || def.key === WORD_TUNING_SETTING) return <SemanticTuningSummary value={value} label={def.title} inControl={inControl} />;
-  if (def.key === 'auto.summarizer' && !example && isRecord(value) && value.kind === 'model' && isRecord(value.backend) && isRecord(value.backend.offering)) {
-    const model = typeof value.backend.offering.offering === 'string' ? value.backend.offering.offering : '';
-    return <ProviderDefaultName value={value.backend.offering.provider}>{(name) => <span className="min-w-0 wrap-anywhere">{t('settingsEditors.summarizer.summary', { provider: name, model })}</span>}</ProviderDefaultName>;
+  if (def.key === 'auto.summarizer' && !example && isRecord(value) && value.kind === 'model' && 'provider_id' in value) {
+    const model = typeof value.model_name === 'string' ? value.model_name : '';
+    return <ProviderDefaultName value={value.provider_id}>{(name) => <span className="min-w-0 wrap-anywhere">{t('settingsEditors.summarizer.summary', { provider: name, model })}</span>}</ProviderDefaultName>;
   }
   if (def.key === 'summary.targets' && !example && isRecord(value)) return <TargetsSummary value={value} />;
   if (def.key === AGENT_FEATURES_SETTING && !example && isRecord(value)) return <AgentFeaturesSummary value={value} />;

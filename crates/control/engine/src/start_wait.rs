@@ -89,46 +89,27 @@ impl Engine {
         let engine = self.clone();
         let (held, blocked) = tokio::sync::watch::channel(false);
         let observing = async move {
-            // One latest note is enough. Its writer can wait for a row lock without stopping
-            // ownership observations or retaining a growing queue of obsolete progress.
-            let (notes, mut pending) = tokio::sync::watch::channel::<Option<Option<String>>>(None);
-            let writer = engine.clone();
-            let _writing = Observing(tokio::spawn(async move {
-                while pending.changed().await.is_ok() {
-                    loop {
-                        let behind = pending.borrow_and_update().clone();
-                        let Some(behind) = behind else { break };
-                        match writer
-                            .note_start_work(thread, Some(kind.as_str()), behind.as_deref())
-                            .await
-                        {
-                            Ok(()) => break,
-                            Err(error) => {
-                                tracing::debug!(%error, %thread, "the wait of a start could not be noted")
-                            }
-                        }
-                        tokio::time::sleep(LOOK_EVERY).await;
-                    }
-                }
-            }));
             let mut look =
                 tokio::time::interval_at(tokio::time::Instant::now() + LOOK_EVERY, LOOK_EVERY);
             look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut noted: Option<Option<String>> = None;
             loop {
                 look.tick().await;
-                let owns_key = engine.key_is_held(command).await;
-                if held.send(owns_key).is_err() {
+                let behind = engine.held_up_by(command).await;
+                if held.send(behind.is_some()).is_err() {
                     return;
                 }
-                let behind = engine.held_up_by(command).await;
-                notes.send_if_modified(|last| {
-                    if last.as_ref() == Some(&behind) {
-                        false
-                    } else {
-                        *last = Some(behind);
-                        true
+                if noted.as_ref() != Some(&behind) {
+                    match engine
+                        .note_start_work(thread, Some(kind.as_str()), behind.as_deref())
+                        .await
+                    {
+                        Ok(()) => noted = Some(behind),
+                        Err(error) => {
+                            tracing::debug!(%error, %thread, "the wait of a start could not be noted")
+                        }
                     }
-                });
+                }
             }
         };
         // Step changes clear their old note in the same preparation transaction. Finishing the
@@ -163,17 +144,6 @@ impl Engine {
             .map(|(kind, _)| kind)
     }
 
-    async fn key_is_held(&self, command: Id) -> bool {
-        let Ok(mut conn) = self.inner.db.acquire().await else {
-            return false;
-        };
-        link::key_holder(&mut conn, command)
-            .await
-            .ok()
-            .flatten()
-            .is_some()
-    }
-
     /// Writes which command the step of a starting thread waits for and which work holds it up, when that
     /// is not what the row says; a number is spent only on a change.
     async fn note_start_work(
@@ -202,97 +172,10 @@ impl Engine {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "a test fails by panicking"
-)]
 mod tests {
     use super::*;
     use tokio::sync::watch;
     use tokio::time::Instant;
-
-    #[tokio::test]
-    async fn releasing_the_real_key_resumes_patience_while_its_progress_write_is_still_locked() {
-        use crate::test_common::{World, eventually};
-        use orch_db::queries::link::{NewCommand, insert_command, mark_accepted_phase};
-        let world = World::new().await;
-        let thread = world.thread("A held progress note").await;
-        let now = world.clock.now();
-        let first = orch_types::new_id();
-        let next = orch_types::new_id();
-        let body = serde_json::json!({});
-        let mut conn = world.pool.acquire().await.unwrap();
-        for (id, offset, phase) in [(first, 0, 1), (next, 1, 0)] {
-            insert_command(
-                &mut conn,
-                &NewCommand {
-                    native_target: None,
-                    id,
-                    machine_id: world.machine_id,
-                    kind: "fs.record",
-                    content_transit: false,
-                    body: &body,
-                    serial_key: Some("environment"),
-                    deadline_at: now + chrono::Duration::minutes(1),
-                },
-                now + chrono::Duration::seconds(offset),
-            )
-            .await
-            .unwrap();
-            mark_accepted_phase(&mut conn, id, phase, now)
-                .await
-                .unwrap();
-        }
-        sqlx::query("UPDATE threads SET state='starting', starting_step='files' WHERE node_id=$1")
-            .bind(thread)
-            .execute(&mut *conn)
-            .await
-            .unwrap();
-        drop(conn);
-        let mut holder = world.pool.begin().await.unwrap();
-        threads::lock(&mut holder, thread).await.unwrap();
-        let holder_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-            .fetch_one(&mut *holder)
-            .await
-            .unwrap();
-        let engine = world.engine();
-        let waiting = tokio::spawn(async move {
-            engine
-                .waiting_noted(
-                    thread,
-                    next,
-                    CommandKind::FsRecord,
-                    Some(LOOK_EVERY * 3),
-                    std::future::pending::<()>(),
-                )
-                .await
-        });
-        eventually(
-            "the progress note is waiting for the held thread row",
-            || async {
-                sqlx::query_scalar::<_, bool>(
-                    "SELECT EXISTS(SELECT 1 FROM pg_stat_activity a
-                WHERE a.datname=current_database() AND $1=ANY(pg_blocking_pids(a.pid)))",
-                )
-                .bind(holder_pid)
-                .fetch_one(&mut *world.pool.acquire().await.unwrap())
-                .await
-                .unwrap()
-            },
-        )
-        .await;
-        let mut conn = world.pool.acquire().await.unwrap();
-        mark_accepted_phase(&mut conn, first, 2, now).await.unwrap();
-        drop(conn);
-        let result = tokio::time::timeout(Duration::from_secs(15), waiting)
-            .await
-            .expect("actual key release resumes the timer before the optional note can be written")
-            .unwrap();
-        assert!(matches!(result, Waited::Tired));
-        holder.rollback().await.unwrap();
-        world.shutdown().await;
-    }
 
     #[tokio::test(start_paused = true)]
     async fn a_completed_reply_does_not_wait_for_the_progress_database() {

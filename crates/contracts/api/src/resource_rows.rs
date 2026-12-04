@@ -163,9 +163,6 @@ impl From<&Provider> for ProviderListRow {
 pub struct EnvironmentListRow {
     #[serde(default, skip_serializing_if = "crate::common::is_false")]
     pub list_row: bool,
-    /// The driver's observed lifecycle, used by Start and Stop without loading full facts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lifecycle: Option<orch_driver_contract::descriptor::Lifecycle>,
     #[serde(flatten)]
     pub base: EnvironmentRef,
     pub machine: Option<MachineRef>,
@@ -198,28 +195,9 @@ pub struct EnvironmentListRow {
     pub org_id: Id,
 }
 
-impl EnvironmentListRow {
-    pub fn observed_lifecycle(
-        facts: &Json,
-        from_template: bool,
-    ) -> Option<orch_driver_contract::descriptor::Lifecycle> {
-        use orch_driver_contract::descriptor::Lifecycle;
-        match facts
-            .pointer("/environment_descriptor/lifecycle")
-            .and_then(Json::as_str)
-        {
-            Some("unit") => Some(Lifecycle::Unit),
-            Some("attach") => Some(Lifecycle::Attach),
-            _ if from_template => Some(Lifecycle::Unit),
-            _ => None,
-        }
-    }
-}
-
 impl From<&Environment> for EnvironmentListRow {
     fn from(row: &Environment) -> Self {
         Self {
-            lifecycle: Self::observed_lifecycle(&row.facts, row.template.is_some()),
             list_row: true,
             org_id: row.org_id,
             base: row.base.clone(),
@@ -261,9 +239,6 @@ impl From<&Environment> for EnvironmentListRow {
 pub struct HostListRow {
     #[serde(default, skip_serializing_if = "crate::common::is_false")]
     pub list_row: bool,
-    /// This host enrolled using the protected installation token.
-    #[serde(default, skip_serializing_if = "crate::common::is_false")]
-    pub bundled_with_server: bool,
     #[serde(flatten)]
     pub base: HostRef,
     pub owner: Option<UserRef>,
@@ -294,7 +269,6 @@ pub struct HostListRow {
 impl From<&Host> for HostListRow {
     fn from(row: &Host) -> Self {
         Self {
-            bundled_with_server: row.bundled_with_server,
             list_row: true,
             org_id: row.org_id,
             base: row.base.clone(),
@@ -321,9 +295,6 @@ impl From<&Host> for HostListRow {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MachineListRow {
-    /// Last observed authoritative output backpressure, also present on the machine page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spool: Option<crate::resources::SpoolStatus>,
     #[serde(default, skip_serializing_if = "crate::common::is_false")]
     pub list_row: bool,
     #[serde(flatten)]
@@ -351,7 +322,6 @@ pub struct MachineListRow {
 impl From<&Machine> for MachineListRow {
     fn from(row: &Machine) -> Self {
         Self {
-            spool: row.spool.clone(),
             list_row: true,
             base: row.base.clone(),
             revision: row.revision,
@@ -542,7 +512,6 @@ pub enum ResourceListRow {
     McpServer(Box<McpServerListRow>),
     Mount(Box<MountListRow>),
     Skill(Box<SkillListRow>),
-    Pool(Box<crate::pools::Pool>),
 }
 
 /// One home's current sharing rows, carried once per list page and never borrowed from another reader.

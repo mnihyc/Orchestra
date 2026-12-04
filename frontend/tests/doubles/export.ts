@@ -268,7 +268,7 @@ export class ExportWorld implements Part {
     if (parts.chats !== false) {
       const wanted = new Set<string>(chosen?.chats ?? []);
       for (const row of rows) {
-        const has = (this.world.chats.records.get(row.chat.id)?.lastMessageSeq ?? row.chat.seq ?? 0) > 0;
+        const has = (this.world.chats.records.get(row.chat.id)?.lastMessageSeq ?? row.chat.seq) > 0;
         if (!has || !(included.has(row.id) || wanted.has(row.chat.id))) continue;
         if (!this.holds(person, row.id, 'chat.export')) {
           leave(row.id);

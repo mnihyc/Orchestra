@@ -6,7 +6,7 @@ export interface TurnChanges {
   added: number;
   removed: number;
   partial: boolean;
-  coverage: 'observed' | 'scoped' | 'tools';
+  coverage: 'observed' | 'tools';
   reported: number;
 }
 
@@ -30,45 +30,27 @@ function snapshotChanges(item: Item): FileChange[] | null {
   return changes;
 }
 
-/** Orch keeps its own files in the workspace under `.orch` (memory, files given to the agent): what the workspace shows
- * changed there is Orch's, not the agent's work, unless a tool of the turn says it changed it. */
-const ORCH_OWN = /^(?:\.\/)?\.orch(?:\/|$)/;
-
 /** A native turn/stream snapshot replaces its component edits, including an empty net change. */
-export function turnChanges(items: ReadonlyMap<string, Item>, order: readonly string[], turnId: string,
-  { stream, observed, complete = true }: { stream?: string; observed?: readonly string[] | null | undefined; complete?: boolean } = {}): TurnChanges {
+export function turnChanges(items: ReadonlyMap<string, Item>, order: readonly string[], turnId: string, observed?: readonly string[] | null): TurnChanges {
   const paths = new Map<string, TurnChanges['files'][number]>();
   const snapshots = new Map<string, FileChange[]>();
   const streams = new Set<string>();
   const scope = (item: Item) => JSON.stringify([item.segment_id, item.stream]);
-  const candidates = new Map<string, Item>();
+  const held: Item[] = [];
   const reported = new Set<string>();
-  for (const item of items.values()) {
-    if (item.turn_id !== turnId || (stream !== undefined && item.stream !== stream)) continue;
+  for (const id of new Set([...order, ...items.keys()])) {
+    const item = items.get(id);
+    if (item?.turn_id !== turnId) continue;
+    held.push(item);
     if (item.kind === 'tool_call' && item.payload.tool.kind === 'file_change') {
       for (const change of item.payload.tool.changes) reported.add(change.path);
-    } else {
-      const changes = snapshotChanges(item);
-      if (changes === null) continue;
-      snapshots.set(item.id, changes);
-      streams.add(scope(item));
-      for (const change of changes) reported.add(change.path);
     }
-    candidates.set(item.id, item);
+    const changes = snapshotChanges(item);
+    if (changes === null) continue;
+    snapshots.set(item.id, changes);
+    streams.add(scope(item));
+    for (const change of changes) reported.add(change.path);
   }
-  // Preserve conversation order for edits with equal timestamps and sequence numbers.
-  // A held edit outside that order still counts after the ordered ones.
-  const held: Item[] = [];
-  if (candidates.size > 1) {
-    for (const id of order) {
-      const item = candidates.get(id);
-      if (item === undefined) continue;
-      held.push(item);
-      candidates.delete(id);
-      if (candidates.size === 0) break;
-    }
-  }
-  for (const item of candidates.values()) held.push(item);
   held.sort((a, b) => Date.parse(a.updated_at) - Date.parse(b.updated_at) || a.seq_updated - b.seq_updated);
   let added = 0; let removed = 0;
   const net = new Map<string, FileChange>();
@@ -82,8 +64,7 @@ export function turnChanges(items: ReadonlyMap<string, Item>, order: readonly st
     }
   }
   for (const change of net.values()) { added += change.added; removed += change.removed; }
-  const seen = observed === undefined || observed === null ? observed : observed.filter((path) => !ORCH_OWN.test(path) || paths.has(path));
-  const known = seen !== undefined && seen !== null;
-  const files = known ? [...new Set(complete ? seen : [...seen, ...paths.keys()])].map((path) => paths.get(path) ?? { change: { path, change: null }, itemId: null }) : [...paths.values()];
-  return { files, added, removed, reported: reported.size, coverage: known ? (complete ? 'observed' : 'scoped') : 'tools', partial: !known || !complete || files.some((file) => file.itemId === null) };
+  const known = observed !== undefined && observed !== null;
+  const files = known ? [...new Set(observed)].map((path) => paths.get(path) ?? { change: { path, change: null }, itemId: null }) : [...paths.values()];
+  return { files, added, removed, reported: reported.size, coverage: known ? 'observed' : 'tools', partial: !known || files.some((file) => file.itemId === null) };
 }

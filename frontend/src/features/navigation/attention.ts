@@ -19,7 +19,6 @@ import type { MeSubscription, SubscriptionLevel, TreeNode } from '@/generated/ap
 import { ensurePersonalSource } from '@/realtime/live';
 import { onUserEvent } from '@/realtime/stores/user';
 import { queryClient } from '@/api/query';
-import { threadWriter } from '@/realtime/stores/thread';
 
 export interface Attention {
   /** The last sequence the person has read, for each thread they have a position in. */
@@ -144,18 +143,9 @@ function onEvent(data: Record<string, unknown>): void {
     case 'read_state':
       if (typeof data.thread_id === 'string' && typeof data.last_read_seq === 'number') attentionWriter.read(data.thread_id, data.last_read_seq);
       return;
-    case 'subscription': {
-      if (typeof data.node_id !== 'string') return;
-      const level=data.level===null?null:data.level==='all'||data.level==='important'||data.level==='off'?data.level:undefined;
-      if(level===undefined)return;
-      const source=data.source==='auto'||data.source==='manual'?data.source:undefined;
-      attentionWriter.level(data.node_id,level,source);
-      const effective=data.effective_level;
-      if(effective==='all'||effective==='important'||effective==='off') {
-        threadWriter.patch(data.node_id,(before)=>({...before,access:{...before.access,subscription:level,effective_subscription:effective,...(level===null?{inherited_subscription:effective}:{})}}));
-      }
+    case 'subscription':
+      if (typeof data.node_id === 'string') attentionWriter.level(data.node_id, typeof data.level === 'string' ? (data.level as SubscriptionLevel) : null, data.source === 'auto' || data.source === 'manual' ? data.source : undefined);
       return;
-    }
     default:
   }
 }

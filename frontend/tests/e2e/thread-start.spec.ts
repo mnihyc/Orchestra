@@ -11,7 +11,7 @@ test.beforeEach(async () => {
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'New thread in Fix login' });
 /** The name of the thread: not the name of the environment that can be registered in the same dialog. */
 const nameField = /^Name\s*\(optional\)$/;
-const tree = (page: Page) => page.getByRole('tree', { name: 'Organizations, projects, topics and threads' });
+const tree = (page: Page) => page.getByRole('tree', { name: 'Orgs, projects, topics and threads' });
 
 async function openDialog(page: Page, person: { login: string; password: string } = PEOPLE.ada): Promise<void> {
   await signIn(page, person);

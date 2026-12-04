@@ -64,8 +64,8 @@ impl Redactor {
             .iter()
             .filter_map(|pattern| match Regex::new(&pattern.regex) {
                 Ok(regex) => Some(regex),
-                Err(_) => {
-                    tracing::warn!("a redaction pattern is not a regular expression");
+                Err(error) => {
+                    tracing::warn!(name = %pattern.name, %error, "a redaction pattern is not a regular expression");
                     None
                 }
             })
@@ -285,105 +285,21 @@ impl Redactor {
     }
 
     /// Mask native content without changing its offset unit: characters for prose, bytes for output.
-    /// Unmatched NULs remain source characters until the public writer repairs and counts them.
     #[must_use]
     pub fn mask_native(&self, text: &str, byte_units: bool) -> String {
         self.native_prefix(text, text.len(), byte_units, &[]).0
     }
 
-    /// Captured text can itself be JSON. Match decoded strings, including keys and Unicode
-    /// escapes, while retaining the original byte positions and JSON punctuation.
+    /// Emits one safe prefix, retaining match decisions for the still-private suffix.
+    /// Carrying those decisions prevents a match split at the cut from exposing its trailing bytes.
     #[must_use]
-    pub fn mask_native_json(&self, text: &str) -> String {
-        if !matches!(
-            text.trim_start().as_bytes().first(),
-            Some(b'{' | b'[' | b'"')
-        ) {
-            return self.mask_native(text, true);
-        }
-        let bytes = text.as_bytes();
-        let mut output = String::with_capacity(text.len());
-        let mut cursor = 0;
-        let mut copied = 0;
-        while cursor < bytes.len() {
-            if bytes[cursor] != b'"' {
-                cursor += 1;
-                continue;
-            }
-            let first = cursor;
-            cursor += 1;
-            while cursor < bytes.len() && bytes[cursor] != b'"' {
-                cursor += if bytes[cursor] == b'\\' { 2 } else { 1 };
-            }
-            if cursor >= bytes.len() {
-                return self.mask_native(text, true);
-            }
-            let last = cursor + 1;
-            let Ok(decoded) = serde_json::from_str::<String>(&text[first..last]) else {
-                return self.mask_native(text, true);
-            };
-            let masked = self.mask_native(&decoded, true);
-            output.push_str(&text[copied..first + 1]);
-            let mut raw = first + 1;
-            let mut decoded_at = 0;
-            for character in decoded.chars() {
-                let width = if bytes[raw] == b'\\' {
-                    if bytes.get(raw + 1) == Some(&b'u') {
-                        if character.len_utf16() == 2 { 12 } else { 6 }
-                    } else {
-                        2
-                    }
-                } else {
-                    character.len_utf8()
-                };
-                let next = decoded_at + character.len_utf8();
-                if decoded.as_bytes()[decoded_at..next] != masked.as_bytes()[decoded_at..next] {
-                    output.extend(std::iter::repeat_n('*', width));
-                } else {
-                    output.push_str(&text[raw..raw + width]);
-                }
-                raw += width;
-                decoded_at = next;
-            }
-            output.push('"');
-            copied = last;
-            cursor = last;
-        }
-        output.push_str(&text[copied..]);
-        output
-    }
-
-    /// Masks joined byte-oriented native text through private file-backed views. Neither the
-    /// input nor the output needs a heap-sized copy, even for an expression without a length bound.
-    pub fn mask_native_reader(
+    pub fn native_prefix(
         &self,
-        reader: impl std::io::Read,
-    ) -> std::io::Result<orch_private_file::PrivateText> {
-        let input = orch_private_file::PrivateText::from_reader(reader)?;
-        let text = input.text();
-        orch_private_file::PrivateText::build(|output| {
-            let mut after = 0;
-            for (first, last) in self.native_ranges(text, &[]) {
-                output.write_all(&text.as_bytes()[after..first])?;
-                let stars = [b'*'; 4096];
-                let mut left = last - first;
-                while left > 0 {
-                    let count = left.min(stars.len());
-                    output.write_all(&stars[..count])?;
-                    left -= count;
-                }
-                after = last;
-            }
-            output.write_all(&text.as_bytes()[after..])?;
-            Ok(())
-        })
-    }
-
-    fn native_ranges<'a>(
-        &'a self,
-        text: &'a str,
-        carried: &'a [(usize, usize)],
-    ) -> NativeRanges<'a> {
+        text: &str,
+        cut: usize,
+        byte_units: bool,
+        carried: &[(usize, usize)],
+    ) -> (String, Vec<(usize, usize)>) {
         let mut sources: Vec<Matches<'_>> = Vec::new();
         for secret in &self.secrets {
             let size = secret.len();
@@ -405,25 +321,12 @@ impl Redactor {
         let source: Box<dyn Iterator<Item = (usize, usize)> + '_> =
             Box::new(carried.iter().copied());
         sources.push(source.peekable());
-        NativeRanges { sources }
-    }
-
-    /// Emits one safe prefix, retaining match decisions for the still-private suffix.
-    /// Carrying those decisions prevents a match split at the cut from exposing its trailing bytes.
-    #[must_use]
-    pub fn native_prefix(
-        &self,
-        text: &str,
-        cut: usize,
-        byte_units: bool,
-        carried: &[(usize, usize)],
-    ) -> (String, Vec<(usize, usize)>) {
         let mut out = String::new();
         let mut pending = Vec::new();
         let mut after = 0;
-        for (first, last) in self.native_ranges(text, carried) {
+        for (first, last) in (NativeRanges { sources }) {
             if first < cut {
-                out.push_str(&text[after..first]);
+                out.push_str(&text[after..first].replace('\0', "*"));
                 let end = last.min(cut);
                 let count = if byte_units {
                     end - first
@@ -444,7 +347,7 @@ impl Redactor {
                 .map(|(first, last)| (first.saturating_sub(cut), last - cut)),
         );
         pending.sort_unstable();
-        out.push_str(&text[after..cut]);
+        out.push_str(&text[after..cut].replace('\0', "*"));
         (out, pending)
     }
 
@@ -605,27 +508,6 @@ mod tests {
     }
 
     #[test]
-    fn unmatched_native_zeroes_reach_text_repair_while_secret_matches_stay_private()
-    -> std::io::Result<()> {
-        let masker = Redactor::new(&[pattern(r"private\x00token")], Vec::new());
-        let source = "A\0B private\0token tail\0";
-        let expected = format!("A\0B {} tail\0", "*".repeat("private\0token".len()));
-        assert_eq!(masker.mask_native(source, false), expected);
-        assert_eq!(masker.mask_native(source, true), expected);
-        assert_eq!(
-            masker.mask_native_reader(source.as_bytes())?.text(),
-            expected
-        );
-        let encoded = serde_json::json!({"value":"A\0B","secret":"private\0token"}).to_string();
-        let masked = masker.mask_native_json(&encoded);
-        assert_eq!(masked.len(), encoded.len());
-        let decoded: serde_json::Value = serde_json::from_str(&masked).unwrap();
-        assert_eq!(decoded["value"], "A\0B");
-        assert!(!decoded["secret"].as_str().unwrap().contains("private"));
-        Ok(())
-    }
-
-    #[test]
     fn native_masks_preserve_character_and_byte_offsets_and_cross_fragment_matches() {
         let masker = Redactor::new(&[pattern("TOKEN-[0-9]{4}")], vec!["秘密值🙂".into()]);
         let original = "before 秘密值🙂 TOKEN-1234 after";
@@ -735,45 +617,6 @@ mod tests {
 #[cfg(test)]
 mod file_tests {
     use super::*;
-    #[test]
-    fn escaped_native_json_keys_unicode_and_surrogates_keep_their_byte_positions_without_exposing_decoded_secrets()
-     {
-        let source = r#"{"\u0050RIVATE-CAPTURE-1234":"\u79d8\u5bc6\u503c\ud83d\ude42","safe":"a\"b\\c\/d\n"}"#;
-        let masker = Redactor::new(
-            &[Pattern {
-                name: "fixture".into(),
-                regex: "PRIVATE-CAPTURE-[0-9]{4}".into(),
-            }],
-            vec!["秘密值🙂".into()],
-        );
-        let public = masker.mask_native_json(source);
-        assert_eq!(public.len(), source.len());
-        let decoded: serde_json::Value = serde_json::from_str(&public).unwrap();
-        assert!(!decoded.to_string().contains("PRIVATE-CAPTURE-1234"));
-        assert!(!decoded.to_string().contains("秘密值🙂"));
-        assert_eq!(decoded["safe"], "a\"b\\c/d\n");
-    }
-    #[test]
-    fn joined_native_file_masking_preserves_byte_boundaries_and_safe_unicode_without_heap_sized_copies()
-    -> std::io::Result<()> {
-        let text = format!(
-            "\0before 字🙂 PRIVATE-CAPTURE-1234 {} after\0\0",
-            "safe progress ".repeat(20_000)
-        );
-        let masker = Redactor::new(
-            &[Pattern {
-                name: "fixture".into(),
-                regex: "PRIVATE-CAPTURE-[0-9]{4}".into(),
-            }],
-            Vec::new(),
-        );
-        let file = masker.mask_native_reader(text.as_bytes())?;
-        assert_eq!(file.text(), masker.mask_native(&text, true));
-        assert_eq!(file.text().len(), text.len());
-        assert!(file.text().contains("before 字🙂"));
-        assert!(!file.text().contains("PRIVATE-CAPTURE-1234"));
-        Ok(())
-    }
     #[test]
     fn file_masking_is_identical_across_large_multiline_unicode_and_zero_width_matches()
     -> std::io::Result<()> {

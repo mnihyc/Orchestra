@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -20,7 +20,7 @@ use crate::files::Files;
 use crate::ignore::IGNORE_FILE_MAX_BYTES;
 use crate::index::{Index, IndexEntry};
 use crate::manifest::{self, EntryKind, ManifestEntry};
-use crate::paths::{Locate, RelPath};
+use crate::paths::{Locate, PathStyle, RelPath};
 use crate::platform;
 use crate::state_store::{ObjectStore, PreparedState, StateRoot};
 
@@ -135,20 +135,10 @@ struct CachedEntry {
     object: Option<String>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EndPatch {
-    base: Hash,
-    header: manifest::ManifestHeader,
-    entries: BTreeMap<String, Option<ManifestEntry>>,
-}
-
 #[derive(Debug, Clone)]
 struct Baseline {
     max_bytes: i64,
     prepared: Option<PreparedState>,
-    end_base: Option<Hash>,
-    end_changes: BTreeMap<String, Option<ManifestEntry>>,
     ready: bool,
     reason: &'static str,
     entries: BTreeMap<String, CachedEntry>,
@@ -172,8 +162,6 @@ impl Baseline {
         Self {
             max_bytes,
             prepared: None,
-            end_base: None,
-            end_changes: BTreeMap::new(),
             ready: false,
             reason: "not_ready",
             entries: BTreeMap::new(),
@@ -192,8 +180,6 @@ impl Baseline {
         Self {
             max_bytes,
             prepared: None,
-            end_base: None,
-            end_changes: BTreeMap::new(),
             ready: false,
             reason: "too_large",
             entries: BTreeMap::new(),
@@ -273,10 +259,8 @@ struct Pending {
 
 #[derive(Debug)]
 pub(crate) struct GitRules {
-    scoped: BTreeMap<RelPath, Gitignore>,
+    scoped: Vec<(RelPath, Gitignore)>,
     pub(crate) fingerprint: Hash,
-    #[cfg(test)]
-    visited: std::sync::atomic::AtomicUsize,
 }
 
 impl GitRules {
@@ -300,7 +284,7 @@ impl GitRules {
             }
         }
         let mut fingerprints = BTreeMap::new();
-        let mut scoped = BTreeMap::new();
+        let mut scoped = Vec::new();
         for base in directories {
             if !base.starts_with(directory) && !directory.starts_with(&base) {
                 continue;
@@ -350,15 +334,16 @@ impl GitRules {
                             .add_line(None, line)
                             .map_err(|error| HostError::Unsupported(error.to_string()))?;
                     }
-                    scoped.insert(
+                    scoped.push((
                         base.clone(),
                         builder
                             .build()
                             .map_err(|error| HostError::Unsupported(error.to_string()))?,
-                    );
+                    ));
                 }
             }
         }
+        scoped.sort_by_key(|(path, _)| path.depth());
         let configured = files
             .ignore()
             .map(|rules| rules.configured_patterns())
@@ -371,8 +356,6 @@ impl GitRules {
         Ok(Self {
             scoped,
             fingerprint: Hash::of(&bytes),
-            #[cfg(test)]
-            visited: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -380,26 +363,21 @@ impl GitRules {
         if path.has_component(".git") {
             return true;
         }
-        let mut active = Vec::new();
-        let mut candidate = RelPath::root();
-        let mut names = path.components().peekable();
-        while let Some(name) = names.next() {
-            if let Some(rules) = self.scoped.get_key_value(&candidate) {
-                active.push(rules);
-            }
-            let Ok(next) = candidate.join(name) else {
+        let names: Vec<&str> = path.components().collect();
+        for end in 1..=names.len() {
+            let candidate = names[..end].join("/");
+            let Ok(candidate) = RelPath::parse(&candidate, PathStyle::Posix) else {
                 return true;
             };
-            candidate = next;
             let mut ignored = false;
-            for (base, rules) in &active {
-                #[cfg(test)]
-                self.visited
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(relative) = candidate.strip_prefix(base) else {
+            for (base, rules) in &self.scoped {
+                let Some(relative) = candidate
+                    .strip_prefix(base)
+                    .filter(|relative| !relative.is_root())
+                else {
                     continue;
                 };
-                match rules.matched(relative.as_str(), names.peek().is_some() || is_dir) {
+                match rules.matched(relative.as_str(), end < names.len() || is_dir) {
                     ignore::Match::Ignore(_) => ignored = true,
                     ignore::Match::Whitelist(_) => ignored = false,
                     ignore::Match::None => {}
@@ -419,7 +397,7 @@ pub struct FileStates {
     store: ObjectStore,
     baselines: Mutex<BTreeMap<RelPath, Baseline>>,
     recording: Mutex<()>,
-    refreshing: Arc<Mutex<()>>,
+    refreshing: Mutex<()>,
     actions: tokio::sync::Mutex<()>,
     epoch: std::sync::atomic::AtomicU64,
     /// How many passes that bring baselines up to date are running or about to run.
@@ -509,7 +487,6 @@ impl FileStates {
     /// Begins without a complete state until the background index work prepares it.
     #[must_use]
     pub fn new(store: ObjectStore) -> Self {
-        let refreshing = store.background_gate();
         Self {
             store,
             baselines: Mutex::new(BTreeMap::from([(
@@ -517,7 +494,7 @@ impl FileStates {
                 Baseline::missing(DEFAULT_RECORD_MAX_BYTES),
             )])),
             recording: Mutex::new(()),
-            refreshing,
+            refreshing: Mutex::new(()),
             actions: tokio::sync::Mutex::new(()),
             epoch: std::sync::atomic::AtomicU64::new(0),
             working: std::sync::atomic::AtomicUsize::new(0),
@@ -790,19 +767,16 @@ impl FileStates {
             .collect()
     }
 
-    /// Opportunistic maintenance never waits in front of foreground file work. A busy store is
-    /// collected by the next scheduled sweep; all expired roots are discoverable without the hint.
+    /// Releases expired unpinned roots and unreferenced objects under the capture/refresh gates.
     pub fn prune(&self, expired: &[orch_types::Id], now: Time) -> Result<i64> {
-        let _refreshing = match self.refreshing.try_lock() {
-            Ok(guard) => guard,
-            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return Ok(0),
-        };
-        let _recording = match self.recording.try_lock() {
-            Ok(guard) => guard,
-            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return Ok(0),
-        };
+        let _recording = self
+            .recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let _refreshing = self
+            .refreshing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut protected = self.cached_objects();
         let prepared: Vec<_> = self
             .baselines
@@ -860,8 +834,6 @@ impl FileStates {
                 baseline.ready = false;
                 baseline.prepared = None;
                 baseline.reason = "not_ready";
-                self.capture_wanted
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
                 baseline.stale = true;
                 baseline.retry_at = None;
                 true
@@ -959,8 +931,6 @@ impl FileStates {
                 baseline.ready = false;
                 baseline.prepared = None;
                 baseline.reason = "not_ready";
-                self.capture_wanted
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
             }
         }
     }
@@ -1275,9 +1245,6 @@ impl FileStates {
                     };
                     take_subtree(&mut baseline.entries, relative.as_str(), &mut old);
                 }
-                for path in old.keys() {
-                    baseline.end_changes.insert(path.clone(), None);
-                }
                 let removed: i64 = old.values().map(weight).sum();
                 baseline.total = baseline.total.saturating_sub(removed);
                 baseline.ready = false;
@@ -1356,11 +1323,6 @@ impl FileStates {
                 continue;
             }
             baseline.total = baseline.total.saturating_add(added);
-            for (path, entry) in &fresh {
-                baseline
-                    .end_changes
-                    .insert(path.clone(), Some(entry.manifest.clone()));
-            }
             baseline.entries.extend(fresh);
             if baseline.total > max_bytes {
                 *baseline = Baseline::exceeded(max_bytes);
@@ -1554,8 +1516,6 @@ impl FileStates {
         Ok(Baseline {
             max_bytes: previous.max_bytes,
             prepared: None,
-            end_base: None,
-            end_changes: BTreeMap::new(),
             ready: false,
             reason,
             entries,
@@ -1637,15 +1597,9 @@ impl FileStates {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .get_mut(&directory)
+                && current.ready
             {
-                // Paths cannot apply while this refresh owner runs. Even if a new notice has
-                // invalidated ready, this completed immutable image is a valid historical base;
-                // the queued paths will supply only the changes after it.
-                current.end_base = Some(prepared.metadata.manifest_blob);
-                current.end_changes.clear();
-                if current.ready {
-                    current.prepared = Some(prepared);
-                }
+                current.prepared = Some(prepared);
             }
         }
         Ok(())
@@ -1746,13 +1700,9 @@ impl FileStates {
             self.store.keep_reply(request, &result)?;
             return Ok(result);
         }
-        if matches!(
-            request.kind,
-            orch_link_contract::source::RecordKind::Restore
-                | orch_link_contract::source::RecordKind::Source
-        ) {
+        if request.kind == orch_link_contract::source::RecordKind::Restore {
             return Err(HostError::NotFound(
-                "the original explicit file state is unavailable".to_owned(),
+                "the original restore undo state is unavailable".to_owned(),
             ));
         }
         if request.record_days < 0 || request.max_bytes < 1 {
@@ -1817,69 +1767,6 @@ impl FileStates {
         Ok(result)
     }
 
-    /// Freezes an explicitly chosen Current files source for its own worktree job, independently
-    /// of automatic history policy or index coverage. No interactive baseline or policy is changed.
-    pub(crate) fn capture_source(
-        &self,
-        files: &Files,
-        request: &FsRecord,
-        generation: i64,
-        now: Time,
-        operation: orch_types::Id,
-    ) -> Result<crate::state_store::StatePin> {
-        let snapshot = request.snapshot_id;
-        let directory = files.parse(&request.directory)?;
-        if request.kind != orch_link_contract::source::RecordKind::Source {
-            return Err(HostError::Unsupported(
-                "a current source needs its job-owned capture purpose".into(),
-            ));
-        }
-        let gate = self.store.background_gate();
-        let _writing = gate.lock().unwrap_or_else(PoisonError::into_inner);
-        let until = Time::new(
-            now.get()
-                .checked_add_signed(chrono::Duration::seconds(i64::from(
-                    orch_link_contract::commands::CommandKind::GitWorktree.deadline_secs(),
-                )))
-                .ok_or_else(|| {
-                    HostError::Unsupported("the source operation deadline is invalid".into())
-                })?,
-        );
-        if !self.store.has_root(snapshot) {
-            if self.store.recorded_reply(request)?.is_some() {
-                return Err(HostError::Changed(
-                    "the original current-files capture needs a fresh owned attempt".into(),
-                ));
-            }
-            self.store.begin_record(request)?;
-            let mut indexed = Vec::new();
-            let outcome = crate::walk::walk_streamed(
-                files.root(),
-                files.ignore(),
-                &directory,
-                &mut || true,
-                &mut |entry| {
-                    if entry.path.has_component(".git") {
-                        return crate::walk::Flow::SkipDir;
-                    }
-                    indexed.push((
-                        entry.path.clone(),
-                        IndexEntry::of(&entry.meta, entry.link_target.clone()),
-                    ));
-                    crate::walk::Flow::Continue
-                },
-            )?;
-            if !outcome.unreadable.is_empty() {
-                return Err(HostError::Changed(
-                    "the complete current source includes unreadable entries".into(),
-                ));
-            }
-            let root = self.capture_explicit(files, &indexed, request, generation, now)?;
-            self.store.keep_reply(request, &root.result())?;
-        }
-        self.store.pin(snapshot, operation, until)
-    }
-
     /// Captures the explicitly scanned current directory as complete undo before a restore.
     /// This path belongs only to a person's guarded restore, never to turn preparation.
     pub(crate) fn capture_explicit(
@@ -1890,10 +1777,7 @@ impl FileStates {
         generation: i64,
         now: Time,
     ) -> Result<StateRoot> {
-        if (request.record_days <= 0
-            && request.kind != orch_link_contract::source::RecordKind::Source)
-            || request.max_bytes < 1
-        {
+        if request.record_days <= 0 || request.max_bytes < 1 {
             return Err(HostError::Unsupported(
                 "complete undo recording is disabled".to_owned(),
             ));
@@ -1925,15 +1809,8 @@ impl FileStates {
         )?;
         // A complete state must be readable under the same manifest bounds before it is rooted.
         manifest::parse(&built.bytes)?;
-        let days = if request.kind == orch_link_contract::source::RecordKind::Source {
-            chrono::Duration::seconds(i64::from(
-                orch_link_contract::commands::CommandKind::GitWorktree.deadline_secs(),
-            ))
-        } else {
-            chrono::Duration::try_days(request.record_days).ok_or_else(|| {
-                HostError::Unsupported("undo keeping period is too large".to_owned())
-            })?
-        };
+        let days = chrono::Duration::try_days(request.record_days)
+            .ok_or_else(|| HostError::Unsupported("undo keeping period is too large".to_owned()))?;
         let expires = now
             .get()
             .checked_add_signed(days)
@@ -1970,113 +1847,33 @@ impl FileStates {
         Ok(root)
     }
 
-    /// Freezes only changes over an immutable prepared base when full encoding is still owed.
-    pub(crate) fn seal_end(
+    /// Returns an end manifest from the prepared baseline, without reading live files or Git.
+    pub fn observe(
         &self,
         files: &Files,
         directory: &RelPath,
         generation: i64,
         now: Time,
-    ) -> Result<(Option<Hash>, Option<Hash>)> {
-        let frozen = {
+    ) -> Result<Option<manifest::Manifest>> {
+        let entries: Vec<ManifestEntry> = {
             let baselines = self
                 .baselines
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             let Some(baseline) = baselines.get(directory).filter(|baseline| baseline.ready) else {
-                return Ok((None, None));
+                return Ok(None);
             };
-            if let Some(prepared) = &baseline.prepared {
-                return Ok((
-                    (prepared.metadata.generation == generation)
-                        .then_some(prepared.metadata.manifest_blob),
-                    None,
-                ));
-            }
-            let Some(base) = baseline.end_base else {
-                return Ok((None, None));
-            };
-            EndPatch {
-                base,
-                header: manifest::header_for(files.root(), directory, generation, now.get()),
-                entries: baseline.end_changes.clone(),
-            }
+            baseline
+                .entries
+                .values()
+                .map(|entry| entry.manifest.clone())
+                .collect()
         };
-        let bytes =
-            serde_json::to_vec(&frozen).map_err(|error| HostError::Internal(error.to_string()))?;
-        Ok((None, Some(self.store.keep_end_patch(&bytes)?)))
-    }
-
-    /// Rebuilds the full namespace only for the background publisher, from its exact frozen patch.
-    pub(crate) fn publish_end_patch(
-        &self,
-        files: &Files,
-        directory: &RelPath,
-        generation: i64,
-        patch: Hash,
-    ) -> Result<manifest::Manifest> {
-        let patch: EndPatch =
-            serde_json::from_slice(&self.store.read_end_patch(patch)?).map_err(|error| {
-                HostError::Unsupported(format!("sealed end metadata is invalid: {error}"))
-            })?;
-        let expected = manifest::header_for(
-            files.root(),
-            directory,
-            generation,
-            patch.header.generated_at.get(),
-        );
-        let base = manifest::parse(&self.store.manifest_bytes(patch.base)?)?;
-        if patch.header != expected
-            || base.header.root != expected.root
-            || base.header.generation != generation
-        {
-            return Err(HostError::Changed(
-                "the sealed end belongs to another directory or generation".into(),
-            ));
-        }
-        let mut entries: BTreeMap<_, _> = base
-            .entries
-            .into_iter()
-            .map(|entry| (entry.p.clone(), entry))
-            .collect();
-        for (path, entry) in patch.entries {
-            let relative = files.parse(&path)?;
-            if relative.is_root() || relative.has_component(".git") {
-                return Err(HostError::Unsupported(
-                    "the sealed end contains a protected path".into(),
-                ));
-            }
-            match entry {
-                Some(entry) if entry.p == path && entry.t != EntryKind::Other => {
-                    entries.insert(path, entry);
-                }
-                None => {
-                    entries.remove(&path);
-                }
-                _ => {
-                    return Err(HostError::Unsupported(
-                        "the sealed end entry is inconsistent".into(),
-                    ));
-                }
-            }
-        }
-        let manifest = manifest::build(&patch.header, entries.into_values().collect())?;
-        manifest::parse(&manifest.bytes)?;
-        Ok(manifest)
-    }
-
-    /// Seals a small immutable reference only. Complete manifest encoding belongs to background preparation.
-    pub fn prepared_manifest(&self, directory: &RelPath, generation: i64) -> Option<Hash> {
-        let baselines = self
-            .baselines
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        baselines
-            .get(directory)
-            .filter(|baseline| baseline.ready)
-            .and_then(|baseline| baseline.prepared.as_ref())
-            .filter(|prepared| prepared.metadata.generation == generation)
-            .map(|prepared| prepared.metadata.manifest_blob)
+        manifest::build(
+            &manifest::header_for(files.root(), directory, generation, now.get()),
+            entries,
+        )
+        .map(Some)
     }
 }
 
@@ -2115,7 +1912,7 @@ mod tests {
     use crate::environment::{GateState, Gates, Limits};
     use crate::ignore::IgnoreRules;
     use crate::index::HashCache;
-    use crate::paths::{PathStyle, Workspace};
+    use crate::paths::Workspace;
     use orch_link_contract::commands::IndexMode;
     use orch_link_contract::source::RecordKind;
     use orch_types::new_id;
@@ -2164,7 +1961,6 @@ mod tests {
 
     fn request() -> FsRecord {
         FsRecord {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: new_id(),
             snapshot_id: new_id(),
             directory: String::new(),
@@ -2500,7 +2296,6 @@ mod tests {
             at().get() + chrono::Duration::days(DEFAULT_RECORD_DAYS) - chrono::Duration::minutes(1),
         );
         let read_request = orch_link_contract::source::FsRecordRead {
-            access: orch_link_contract::commands::FsAccess::roots(),
             environment_id: request.environment_id,
             snapshot_id: request.snapshot_id,
             path: Some("code".to_owned()),
@@ -2627,7 +2422,12 @@ mod tests {
             states.cached_objects().is_empty(),
             "background changes do not defeat recording off"
         );
-        assert!(states.prepared_manifest(&RelPath::root(), 1).is_none());
+        assert!(
+            states
+                .observe(&files, &RelPath::root(), 1, at())
+                .unwrap()
+                .is_none()
+        );
         let enabled = request();
         assert_eq!(
             states
@@ -2652,96 +2452,6 @@ mod tests {
         assert_eq!(recorded.state, RecordState::Complete);
         let (_, tree) = states.store.load(request.snapshot_id, at())?;
         Ok(tree.entries.iter().map(|entry| entry.p.clone()).collect())
-    }
-
-    #[test]
-    fn a_changed_path_visits_its_ancestor_rules_without_scanning_unrelated_rule_directories() {
-        let (_dir, files, index, _states) = setup();
-        let root = files.root().root_path();
-        std::fs::create_dir(root.join("focused")).unwrap();
-        std::fs::write(root.join(".gitignore"), "*.log\n").unwrap();
-        std::fs::write(root.join("focused/.gitignore"), "*.tmp\n").unwrap();
-        std::fs::write(root.join("focused/code"), "kept").unwrap();
-        for number in 0..1000 {
-            let base = root.join(format!("unrelated-{number}"));
-            std::fs::create_dir(&base).unwrap();
-            std::fs::write(base.join(".gitignore"), "*.secret\n").unwrap();
-        }
-        index.scan(files.root(), files.ignore().unwrap()).unwrap();
-        let rules = GitRules::read(&files, &index.entries(), &RelPath::root()).unwrap();
-        let changed = files.parse("focused/code").unwrap();
-        for _ in 0..128 {
-            assert!(!rules.ignored(&changed, false));
-        }
-        assert!(
-            rules.visited.load(std::sync::atomic::Ordering::Relaxed) <= 128 * 3,
-            "only the root rule for focused and both ancestor rules for its file are visited"
-        );
-        assert!(rules.ignored(&files.parse("focused/hidden.tmp").unwrap(), false));
-        assert!(rules.ignored(&files.parse("focused/hidden.log").unwrap(), false));
-    }
-
-    #[test]
-    fn a_warm_end_keeps_complete_coverage_while_only_its_changed_path_metadata_is_sealed() {
-        let (_dir, files, index, states) = setup();
-        for number in 0..200 {
-            std::fs::write(
-                files.root().root_path().join(format!("file-{number:03}")),
-                "before",
-            )
-            .unwrap();
-        }
-        let _ = states.take_work();
-        index.scan(files.root(), files.ignore().unwrap()).unwrap();
-        states.refresh(&files, &index, None, true).unwrap();
-        let _ = states.take_work();
-        states.prepare_recordings(&files, 1, at()).unwrap();
-        let base = states.prepared_manifest(&RelPath::root(), 1).unwrap();
-        std::fs::write(files.root().root_path().join("file-007"), "a changed file").unwrap();
-        let changed = [files.parse("file-007").unwrap()];
-        states.queue(&changed);
-        index
-            .refresh(files.root(), files.ignore().unwrap(), &changed)
-            .unwrap();
-        let Work::Paths(paths) = states.take_work() else {
-            panic!("the change was not queued")
-        };
-        states
-            .refresh(&files, &index, Some(&paths), index.fully_observed())
-            .unwrap();
-        assert!(
-            states
-                .baselines
-                .lock()
-                .unwrap()
-                .get(&RelPath::root())
-                .unwrap()
-                .ready
-        );
-        assert!(states.prepared_manifest(&RelPath::root(), 1).is_none());
-        let (whole, patch) = states.seal_end(&files, &RelPath::root(), 1, at()).unwrap();
-        assert!(whole.is_none());
-        let patch = patch.unwrap();
-        let frozen: EndPatch =
-            serde_json::from_slice(&states.store.read_end_patch(patch).unwrap()).unwrap();
-        assert_eq!(frozen.base, base);
-        assert_eq!(
-            frozen.entries.len(),
-            1,
-            "the other199 files remain referenced by the immutable base"
-        );
-        let end = states
-            .publish_end_patch(&files, &RelPath::root(), 1, patch)
-            .unwrap();
-        let parsed = manifest::parse(&end.bytes).unwrap();
-        assert_eq!(parsed.entries.len(), 200);
-        let changed = parsed
-            .entries
-            .iter()
-            .find(|entry| entry.p == "file-007")
-            .unwrap();
-        assert_eq!(changed.h, Some(Hash::of(b"a changed file")));
-        assert_ne!(end.hash, base);
     }
 
     #[test]
@@ -2861,11 +2571,6 @@ mod tests {
         };
         assert_eq!(paths, changed);
         states.refresh(&files, &index, Some(paths.as_slice()), true)?;
-        assert!(
-            matches!(states.take_work(), Work::RecordMetadata),
-            "the changed baseline still owes its immutable recording metadata"
-        );
-        states.prepare_recordings(&files, 1, at())?;
         assert!(matches!(states.take_work(), Work::Nothing));
         let mut recorded = recorded_paths(&states, &files)?;
         recorded.sort();

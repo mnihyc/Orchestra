@@ -113,7 +113,7 @@ export function OptionSchemaEditor({ value, onChange, protocols, disabled = fals
   const textarea = useRef<HTMLTextAreaElement>(null);
   let document: Record<string, unknown> | undefined;
   try { const parsed: unknown = value.trim() === '' ? {} : JSON.parse(value); if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) document = parsed as Record<string, unknown>; } catch { /* The raw draft remains intact. */ }
-  const available = [...new Set([...protocols, 'common', ...Object.keys(document ?? {}).filter((name) => name !== 'native')])];
+  const available = [...new Set([...protocols, ...Object.keys(document ?? {}).filter((name) => name !== 'native')])];
   const protocol = available.includes(selected) ? selected : available[0] ?? '';
   const fields = documentedOptions(protocol);
   const needle = query.trim().normalize('NFKC').toLocaleLowerCase();
@@ -126,7 +126,7 @@ export function OptionSchemaEditor({ value, onChange, protocols, disabled = fals
   return <Disclosure title={t('providerOptions.schemaTitle')} lead={t('providerOptions.formatsSet', { figure: formatNumber(Object.keys(document ?? {}).length, locale) })} reveal={document === undefined || error !== undefined}>
     <div className="flex min-w-0 flex-col gap-3 py-3" data-option-schema-editor>
     {guide !== undefined && <div className="flex justify-end">{guide}</div>}
-    {available.length > 0 && <Select<string> size="sm" label={t('providerFields.protocol')} value={protocol} options={available.map((format) => ({ value: format, label: format === 'common' ? t('providerFeatures.common') : format }))} disabled={disabled} onValueChange={setSelected} />}
+    {available.length > 0 && <Select<string> size="sm" label={t('providerFields.protocol')} value={protocol} options={available.map((format) => ({ value: format, label: format }))} disabled={disabled} onValueChange={setSelected} />}
     {document === undefined ? <InlineAlert tone="danger">{t('providerOptions.invalidSchema')}</InlineAlert> : fields.length === 0 ? null
       : <><Input label={t('providerFields.find')} hideLabel placeholder={t('providerFields.find')} value={query} autoComplete="off" onChange={(event) => setQuery(event.target.value)} />
         {shown.length === 0 ? <p role="status" className="text-sm text-text-muted">{t('composer.pick.nothing')}</p>

@@ -198,7 +198,7 @@ function SideConversationBody({ parentId, sideId, panel = false, by, at, readOwn
     void fetchItems(read, { around: itemId, stream: 'main' }, OLDER_ITEMS, request.controller.signal).then((page) => {
       if (!isCurrentThreadRead(captured, request.controller.signal)) return;
       if (!page.items.some((item) => item.id === itemId)) throw new Error('The selected message is no longer available in this history.');
-      threadWriter.window(read, page.items, page.has_older, page.has_newer, captured, page);
+      threadWriter.window(read, page.items, page.has_older, page.has_newer, captured);
     }).catch((error: unknown) => {
       if (isCurrentThreadRead(captured, request.controller.signal)) setAnchor({ ...request, loading: false, error });
     }).finally(() => {
@@ -225,7 +225,7 @@ function SideConversationBody({ parentId, sideId, panel = false, by, at, readOwn
     historyRead.current?.controller.abort(); historyRead.current = request; setHistory(request);
     try {
       const page = await fetchItems(read, { before: first.seq_created, stream: 'main' }, OLDER_ITEMS, request.controller.signal);
-      if (isCurrentThreadRead(captured, request.controller.signal)) threadWriter.older(read, page.items, page.has_older, captured, page);
+      if (isCurrentThreadRead(captured, request.controller.signal)) threadWriter.older(read, page.items, page.has_older, captured);
     } catch (error) {
       if (isCurrentThreadRead(captured, request.controller.signal)) setHistory({ ...request, loading: false, error });
     } finally {

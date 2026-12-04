@@ -13,7 +13,7 @@ use http::StatusCode;
 use orch_access_contract::key_scope::KeyScope;
 use orch_api_contract::common::ErrorCode;
 use orch_api_contract::search::{DocumentRelatedList, NameSearchList, NameSearchListQuery};
-use orch_api_core::middleware::authentication::{new_api_token, token_hash};
+use orch_api_core::middleware::authentication::{API_TOKEN_PREFIX, new_token, token_hash};
 use orch_db::queries::identity::{self, NewApiToken};
 use orch_types::{Id, Json, new_id};
 use serde_json::json;
@@ -21,12 +21,11 @@ use support::World;
 async fn key_with_scope(world: &World, user: Id, value: Json) -> String {
     let scope: KeyScope = serde_json::from_value(value).unwrap();
     assert!(scope.validate().is_empty());
-    let issued_key_id = new_id();
-    let secret = new_api_token(issued_key_id);
+    let secret = new_token(API_TOKEN_PREFIX);
     identity::create_api_token_scoped(
         &mut *world.conn().await,
         &NewApiToken {
-            id: issued_key_id,
+            id: new_id(),
             user_id: user,
             name: "Usage native scope",
             token_hash: &token_hash(&secret),
@@ -280,7 +279,6 @@ async fn weights(s: &rig::Scene, place: &str, references: &str) {
         .call(NodeSettingSet, &[&s.tree.topic.base.id, &"related.weights"])
         .token(&s.ada.token)
         .body(&NodeSettingSetBody {
-            model_choice: None,
             value: json!({"meaning":"0","place":place,"references":references}),
             locked: None,
             expected_revision: None,
@@ -1125,64 +1123,4 @@ async fn streamed_history_keeps_its_original_projection_even_when_the_same_parts
             "the deciding difference is the native projection, not replacement or removal of the part"
         );
     }
-}
-
-#[tokio::test]
-async fn a_name_picker_continues_after_the_actual_candidate_when_scopes_hide_interleaved_rows() {
-    let world = World::new().await;
-    let owner = places::person(&world, "picker").await;
-    let org = places::make_org(&world, &owner, "Paged names", "paged-names")
-        .await
-        .base
-        .id;
-    for index in 0..5 {
-        places::make_project(&world, &owner, org, &format!("Paged row {index}")).await;
-    }
-    let mut query = NameSearchListQuery {
-        q: Some("Paged row".into()),
-        kinds: Some("project".into()),
-        picker: Some(true),
-        limit: Some(100),
-        ..Default::default()
-    };
-    let ordinary = world
-        .app
-        .call(NameSearchList, &[])
-        .token(&owner.token)
-        .query(&query)
-        .send()
-        .await
-        .ok();
-    let wanted = [ordinary.items[1].id, ordinary.items[3].id];
-    let secret = key_with_scope(
-        &world,
-        owner.id(),
-        json!({"rules": wanted.iter()
-        .map(|id| selected("project", *id, "NameSearchList")).collect::<Vec<_>>() }),
-    )
-    .await;
-    query.limit = Some(1);
-    let mut ids = Vec::new();
-    loop {
-        let page = world
-            .app
-            .call(NameSearchList, &[])
-            .token(&secret)
-            .query(&query)
-            .send()
-            .await
-            .ok();
-        for row in page.items {
-            assert!(
-                !ids.contains(&row.id),
-                "a continued page never repeats an admitted name"
-            );
-            ids.push(row.id);
-        }
-        let Some(cursor) = page.next_cursor else {
-            break;
-        };
-        query.cursor = Some(cursor);
-    }
-    assert_eq!(ids, wanted);
 }

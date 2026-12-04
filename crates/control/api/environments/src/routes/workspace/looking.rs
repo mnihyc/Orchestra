@@ -175,7 +175,6 @@ async fn search(
     }
     let scope = query.scope.unwrap_or(FileSearchIn::Names);
     if scope == FileSearchIn::Names
-        && !query.path.as_deref().is_some_and(paths::absolute)
         && indexed(&door.env)
         && door.env.manifest_blob.is_some()
         && !query
@@ -279,16 +278,7 @@ async fn search(
         } else {
             None
         };
-        listing::mark_cached(
-            &mut conn,
-            door.env.id,
-            None,
-            &mut found,
-            door.access
-                .view
-                .unwrap_or(orch_access_contract::permissions::FileReach::Roots),
-        )
-        .await?;
+        listing::mark_cached(&mut conn, door.env.id, None, &mut found).await?;
         let as_of = Time::new(door.env.manifest_at.unwrap_or(ctx.now));
         return Ok(EnvironmentFileSearchReply::Names(
             orch_api_contract::workspace::FileSearchNames {
@@ -327,7 +317,6 @@ async fn search(
         machine,
         SerialKey::None,
         &FsSearch {
-            access: door.access,
             environment_id: door.env.id,
             path,
             scope,
@@ -341,34 +330,25 @@ async fn search(
     )
     .await
     .map_err(|failure| failure.problem(Doing::Searching))?;
-    let reply = match scope {
-        FileSearchIn::Names => {
-            EnvironmentFileSearchReply::Names(orch_api_contract::workspace::FileSearchNames {
+    match scope {
+        FileSearchIn::Names => Ok(EnvironmentFileSearchReply::Names(
+            orch_api_contract::workspace::FileSearchNames {
                 entries: found.names.unwrap_or_default(),
                 next_cursor: found.next_cursor.map(|cursor| format!("live:{cursor}")),
                 source: orch_api_contract::forks::FilesSource::Live,
                 as_of: found.as_of.unwrap_or(Time::new(ctx.now)),
                 observed_from: found.observed_from,
                 searched: found.searched,
-            })
-        }
-        FileSearchIn::Content => EnvironmentFileSearchReply::Content(FileSearchContent {
+            },
+        )),
+        FileSearchIn::Content => Ok(EnvironmentFileSearchReply::Content(FileSearchContent {
             matches: found.matches,
             truncated: found.truncated,
             searched: found.searched,
             next_cursor: found.next_cursor,
             observed_from: found.observed_from,
-        }),
-    };
-    door::finish_read(
-        &ctx,
-        door.env.id,
-        door.access
-            .view
-            .unwrap_or(orch_access_contract::permissions::FileReach::Roots),
-        reply,
-    )
-    .await
+        })),
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -414,7 +394,6 @@ async fn archive_list(
         machine,
         SerialKey::None,
         &FsArchiveList {
-            access: door.access,
             cursor: query.cursor.clone(),
             query: query.q.clone().filter(|query| !query.is_empty()),
             environment_id: door.env.id,
@@ -425,15 +404,7 @@ async fn archive_list(
     )
     .await
     .map_err(|failure| failure.problem(Doing::Reading))?;
-    door::finish_read(
-        &ctx,
-        door.env.id,
-        door.access
-            .view
-            .unwrap_or(orch_access_contract::permissions::FileReach::Roots),
-        found,
-    )
-    .await
+    Ok(found)
 }
 
 /// One entry of an archive, for a viewer: at most as much as a preview shows.
@@ -453,20 +424,11 @@ async fn archive_entry(
         ));
     }
     let machine = live::require_live(&ctx, &mut conn, &door.env).await?;
-    let relayed =
-        orch_engine::transfers::relay_on(&mut conn, orch_settings::Place::Environment(door.env.id))
-            .await;
-    drop(conn);
-    let preview = i64::try_from(ctx.app.config.limits.preview_bytes).unwrap_or(i64::MAX);
-    if relayed {
-        return files::relay::archive(&ctx, door, machine, path, entry, preview).await;
-    }
     let read = live::run(
         &ctx,
         machine,
         SerialKey::None,
         &FsArchiveRead {
-            access: door.access,
             environment_id: door.env.id,
             path,
             entry: entry.clone(),
@@ -474,6 +436,7 @@ async fn archive_entry(
     )
     .await
     .map_err(|failure| failure.problem(Doing::Reading))?;
+    let preview = i64::try_from(ctx.app.config.limits.preview_bytes).unwrap_or(i64::MAX);
     if read.blob.size > preview {
         return Err(ApiError::new(
             ErrorCode::RequestTooLarge,
@@ -481,22 +444,12 @@ async fn archive_entry(
         )
         .with("limit", preview));
     }
-    let mut conn = ctx.app.db.acquire().await?;
     orch_db::queries::storage::register_blob(&mut conn, &read.blob.hash, read.blob.size, ctx.now)
         .await?;
     drop(conn);
     let name = paths::name_of(&entry);
     let media = crate::media::media_type(name, &[]);
-    let response = files::read_for(&ctx, &read.blob.hash, name, media, false).await?;
-    door::finish_read(
-        &ctx,
-        door.env.id,
-        door.access
-            .view
-            .unwrap_or(orch_access_contract::permissions::FileReach::Roots),
-        response,
-    )
-    .await
+    files::read_for(&ctx, &read.blob.hash, name, media, false).await
 }
 
 // ---------------------------------------------------------------- repositories
@@ -560,7 +513,6 @@ async fn git_status(ctx: Ctx, query: EnvironmentGitStatusGetQuery, (): ()) -> Ap
         machine,
         SerialKey::None,
         &GitStatusCommand {
-            access: door.access,
             environment_id: door.env.id,
             path: path.clone(),
             watch_id: None,
@@ -580,15 +532,7 @@ async fn git_status(ctx: Ctx, query: EnvironmentGitStatusGetQuery, (): ()) -> Ap
         )
         .await
         .map_err(ApiError::internal)?;
-    door::finish_read(
-        &ctx,
-        door.env.id,
-        door.access
-            .view
-            .unwrap_or(orch_access_contract::permissions::FileReach::Roots),
-        status,
-    )
-    .await
+    Ok(status)
 }
 
 /// The unified difference of the selected repository or path, as plain text; more than
@@ -609,7 +553,6 @@ async fn git_diff(ctx: Ctx, query: EnvironmentGitDiffGetQuery, _: Body) -> ApiRe
         machine,
         SerialKey::None,
         &GitDiff {
-            access: door.access,
             cursor: query.cursor.clone(),
             max_bytes: query.max_bytes,
             environment_id: door.env.id,
@@ -666,13 +609,5 @@ async fn git_diff(ctx: Ctx, query: EnvironmentGitDiffGetQuery, _: Body) -> ApiRe
             HeaderValue::from_static("1"),
         );
     }
-    door::finish_read(
-        &ctx,
-        door.env.id,
-        door.access
-            .view
-            .unwrap_or(orch_access_contract::permissions::FileReach::Roots),
-        response,
-    )
-    .await
+    Ok(response)
 }

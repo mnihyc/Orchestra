@@ -4,27 +4,26 @@ use crate::{
     middleware::requests::{ApiError, ApiResult},
     registry::Ctx,
 };
-use orch_access_contract::{decisions::ObjectRef, permissions::ObjectKind};
+use orch_access_contract::{
+    decisions::ObjectRef,
+    permissions::{ObjectKind, Permission},
+};
 use orch_api_contract::{common::ErrorCode, resource_facts::ResourceNotificationQuery};
 use orch_authz::Principal;
 use orch_db::{
     Conn,
     queries::{jobs, notifications::operations},
 };
-use orch_engine::notifications::{NotificationOperation, OperationRecipient};
+use orch_engine::notifications::{self, NotificationOperation, OperationRecipient};
 use orch_types::{Id, new_id};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 /// Private reviewed subjects; the people list never grants authority to carry out an act.
 #[derive(Serialize, Deserialize)]
 pub struct Review {
     /// The native resource whose effect was reviewed.
     pub object: ObjectRef,
-    pub model_id: Option<Id>,
-    /// The permission page for this resource, including an environment-owned server.
-    pub governor: ObjectRef,
-    /// The people whose association the initiating review could name.
-    pub nameable: std::collections::BTreeSet<Id>,
     /// The exact eligible people and the subjects each may read.
     pub audience: Vec<OperationRecipient>,
 }
@@ -50,32 +49,24 @@ pub async fn audience(
     conn: &mut Conn,
     principal: &Principal,
     object: ObjectRef,
-    now: orch_types::Time,
 ) -> ApiResult<Vec<OperationRecipient>> {
     if object.kind == ObjectKind::Provider {
-        return super::notices::provider_audience(conn, principal, object.id).await;
+        return notifications::operation_audience(conn, principal, &[], &[object.id])
+            .await
+            .map_err(ApiError::engine);
     }
-    let raw = orch_engine::resource_facts::target_dependents(
-        conn,
-        &orch_api_contract::resource_facts::FactTarget {
-            object,
-            model_id: None,
-        },
-        now,
-    )
-    .await
-    .map_err(ApiError::engine)?;
-    match object.kind {
-        ObjectKind::Mount => super::notices::mount_audience(conn, principal, object.id, &raw).await,
-        ObjectKind::McpServer => {
-            let server = orch_db::queries::resources::mcp::servers(conn, &[object.id])
-                .await?
-                .pop()
-                .ok_or_else(ApiError::not_found)?;
-            super::notices::mcp_audience(conn, principal, &server, &raw).await
-        }
-        _ => Ok(Vec::new()),
-    }
+    let object = subject(conn, object).await?;
+    let permission = match object.kind {
+        ObjectKind::Environment => Permission::EnvironmentManage,
+        ObjectKind::McpServer => Permission::McpManage,
+        ObjectKind::Mount => Permission::MountManage,
+        _ => return Ok(Vec::new()),
+    };
+    let mut people = Vec::new();
+    notifications::extend_operation_audience(conn, principal, &mut people, &[(object, permission)])
+        .await
+        .map_err(ApiError::engine)?;
+    Ok(people)
 }
 
 /// Persist only the already-produced audience, after its successful native read commits.
@@ -109,26 +100,6 @@ pub async fn retain(ctx: &Ctx, user: Id, id: Id, review: &Review) -> ApiResult<(
     Ok(())
 }
 
-/// A rejected audience or a failed delivery leaves the authorized resource change usable.
-pub(super) async fn optional<T>(
-    conn: &mut Conn,
-    run: impl AsyncFnOnce(&mut Conn) -> ApiResult<T>,
-) -> ApiResult<Option<T>> {
-    use sqlx::Connection;
-    let mut savepoint = conn.begin().await.map_err(orch_db::DbError::from)?;
-    match run(&mut savepoint).await {
-        Ok(value) => {
-            savepoint.commit().await.map_err(orch_db::DbError::from)?;
-            Ok(Some(value))
-        }
-        Err(error) => {
-            savepoint.rollback().await.map_err(orch_db::DbError::from)?;
-            tracing::warn!(code = ?error.code(), "Skipped an optional operation notice");
-            Ok(None)
-        }
-    }
-}
-
 /// Accept the current cohort only after ordinary resource management admission in this action.
 pub async fn accept(
     ctx: &Ctx,
@@ -141,85 +112,106 @@ pub async fn accept(
 ) -> ApiResult<NotificationOperation> {
     let notify = query.notify.unwrap_or(false);
     let audience = if notify {
-        optional(conn, async |conn| {
-            let audience = audience(conn, principal, object, ctx.app.clock.time()).await?;
-            let Some(id) = query.notification_review else {
-                return Err(ApiError::invalid(
-                    "notification_review",
-                    "review the affected people before notifying them",
-                ));
-            };
-            let record = jobs::changes::lock_plan(conn, id)
-                .await?
-                .filter(|row| {
-                    row.created_by == principal.user()
-                        && row.kind == "resource_stop"
-                        && row.expires_at > ctx.now
-                })
-                .ok_or_else(|| {
-                    ApiError::new(
-                        ErrorCode::PreflightExpired,
-                        "Review the affected people again",
-                    )
-                })?;
-            let review: Review = serde_json::from_value(record.plan).map_err(ApiError::internal)?;
-            if review.object != object || review.model_id.is_some() || review.audience != audience {
-                return Err(ApiError::new(
-                    ErrorCode::ConflictStaleRevision,
-                    "The affected people changed; review them again",
-                ));
-            }
-            let governor = subject(conn, object).await?;
-            orch_api_base::routes::notifications::operations::record_choice(
-                ctx,
-                conn,
-                principal,
-                object,
-                governor,
-                kind,
-                audience.len(),
-            )
-            .await?;
-            jobs::forks::forget_preflight(conn, id).await?;
-            Ok(audience)
-        })
-        .await?
+        audience(conn, principal, object).await?
     } else {
-        None
+        Vec::new()
     };
+    if notify {
+        let Some(id) = query.notification_review else {
+            return Err(ApiError::invalid(
+                "notification_review",
+                "review the affected people before notifying them",
+            ));
+        };
+        let record = jobs::changes::lock_plan(conn, id)
+            .await?
+            .filter(|row| {
+                row.created_by == principal.user()
+                    && row.kind == "resource_stop"
+                    && row.expires_at > ctx.now
+            })
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::PreflightExpired,
+                    "Review the affected people again",
+                )
+            })?;
+        let review: Review = serde_json::from_value(record.plan).map_err(ApiError::internal)?;
+        if review.object != object || review.audience != audience {
+            return Err(ApiError::new(
+                ErrorCode::ConflictStaleRevision,
+                "The affected people changed; review them again",
+            ));
+        }
+        let governor = subject(conn, object).await?;
+        let (_, resource, _) = orch_authz::resources::site(conn, governor)
+            .await
+            .map_err(ApiError::internal)?;
+        let place = resource
+            .home
+            .map_or(orch_settings::Place::System, orch_settings::Place::Node);
+        let max = orch_settings::get::<i64>(
+            conn,
+            place,
+            orch_settings_contract::registry::keys::NOTIFICATIONS_PERSON_RATE_PER_HOUR,
+        )
+        .await
+        .map_err(ApiError::internal)?
+        .unwrap_or(0);
+        let asked = i64::try_from(audience.len()).map_err(ApiError::internal)?;
+        let since = ctx.now - chrono::Duration::hours(1);
+        let used =
+            operations::person_rate_used(conn, principal.user(), resource.root, since).await?;
+        if max > 0 && used.saturating_add(asked) > max {
+            let mut error = ApiError::new(
+                ErrorCode::RateLimited,
+                "The person notification rate is reached",
+            )
+            .with("limit", max)
+            .with("asked", asked)
+            .with(
+                "setting",
+                orch_settings_contract::registry::keys::NOTIFICATIONS_PERSON_RATE_PER_HOUR,
+            );
+            if let Some(at) = operations::person_rate_release(
+                conn,
+                principal.user(),
+                resource.root,
+                since,
+                used.saturating_add(asked).saturating_sub(max),
+            )
+            .await?
+            {
+                let seconds = u64::try_from(
+                    (at + chrono::Duration::hours(1) - ctx.now)
+                        .num_seconds()
+                        .max(1),
+                )
+                .map_err(ApiError::internal)?;
+                error = error.retry_after(seconds);
+            }
+            return Err(error);
+        }
+        let mut entry = orch_db::audit::Entry::new(
+            orch_db::audit::Actor::User(principal.user()),
+            orch_db::audit::name!("person.notified"),
+            object.kind.as_str(),
+            Some(object.id),
+            "Notified affected people of a resource operation",
+        );
+        entry.org_id = resource.root;
+        entry.node_id = resource.home;
+        entry.details = json!({"count":asked,"operation_kind":kind});
+        orch_db::audit::append(conn, &entry, &crate::sign_in::origin(ctx), ctx.now).await?;
+        jobs::forks::forget_preflight(conn, id).await?;
+    }
     Ok(NotificationOperation {
-        actor: principal.user(),
         id: new_id(),
         kind: kind.into(),
         name: name.into(),
-        notify: audience.is_some(),
+        notify,
         path: String::new(),
         subject: Some((object.kind.as_str().into(), object.id)),
-        recipients: audience.unwrap_or_default(),
+        recipients: audience,
     })
-}
-
-pub(super) async fn deliver(
-    ctx: &Ctx,
-    conn: &mut Conn,
-    jobs: &[Id],
-    operation: &NotificationOperation,
-    state: &str,
-) -> ApiResult<()> {
-    let attached = optional(conn, async |conn| {
-        orch_engine::notifications::attach_operation(conn, jobs, operation, ctx.now)
-            .await
-            .map_err(ApiError::engine)
-    })
-    .await?;
-    if attached.is_none() {
-        return Ok(());
-    }
-    optional(conn, async |conn| {
-        orch_engine::notifications::notify_operation(conn, operation, state, ctx.now)
-            .await
-            .map_err(ApiError::engine)
-    })
-    .await?;
-    Ok(())
 }

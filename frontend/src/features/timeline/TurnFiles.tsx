@@ -28,14 +28,12 @@ export function useTurnChanges(threadId: string, turnId: string): TurnChanges {
   const context = useTimelineContext();
   const stream = context.threadId === threadId ? context.conversation?.stream ?? 'main' : 'main';
   const held = useThreadPart(threadId, (view) => view.turns.get(turnId));
-  const turn = stream === 'main' ? (context.threadId === threadId && context.conversation !== undefined ? context.conversation.turns.get(turnId) : held) : undefined;
-  const observed = turn?.files_changed_paths;
-  const complete = turn?.files_changed_complete !== false;
-  return useMemo(() => turnChanges(items, order, turnId, { stream, observed, complete }), [items, order, turnId, stream, observed, complete]);
+  const observed = stream === 'main' ? (context.threadId === threadId && context.conversation !== undefined ? context.conversation.turns.get(turnId) : held)?.files_changed_paths : undefined;
+  return useMemo(() => turnChanges(new Map([...items].filter(([, item]) => item.stream === stream)), order, turnId, observed), [items, order, turnId, stream, observed]);
 }
 
 export function turnFilesLabel(t: TFunction, changes: TurnChanges): string {
-  return t(changes.coverage === 'observed' ? 'thread.turnFiles.changed' : changes.coverage === 'scoped' ? 'thread.turnFiles.known' : 'thread.turnFiles.reported', { count: changes.files.length });
+  return t(changes.coverage === 'observed' ? 'thread.turnFiles.changed' : 'thread.turnFiles.reported', { count: changes.files.length });
 }
 
 export function TurnFiles({ turn, changes }: { turn: Turn; changes: TurnChanges }) {

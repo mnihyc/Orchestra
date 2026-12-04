@@ -95,10 +95,10 @@ export function GatewayCatalogueView({ catalogue, writable = false, onSave, onRe
             <Button size="sm" variant="ghost" disabled={pending || index === draft.length - 1} aria-label={t('regionalGateways.moveDown', { label: gateway.label })} onClick={() => move(key, 1)}>{t('regionalGateways.down')}</Button>
           </div>
           <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
-            <Input label={t('regionalGateways.label')} value={gateway.label} disabled={pending}
-              onChange={(event) => change(key, (value) => ({ ...value, label: event.target.value }))} />
             <Input label={t('regionalGateways.id')} value={gateway.id} readOnly={existing} disabled={pending} autoComplete="off"
               onChange={(event) => change(key, (value) => ({ ...value, id: event.target.value }))} />
+            <Input label={t('regionalGateways.label')} value={gateway.label} disabled={pending}
+              onChange={(event) => change(key, (value) => ({ ...value, label: event.target.value }))} />
             <Input label={t('regionalGateways.region')} value={gateway.region} disabled={pending}
               onChange={(event) => change(key, (value) => ({ ...value, region: event.target.value }))} />
           </div>

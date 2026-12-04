@@ -1,8 +1,8 @@
 /** Admission/aggregate ownership controls, independent of HTTP timing and screen counts. */
 import { expect, it, vi } from 'vitest';
-import { scheduledReads, ReadScheduler } from '@/api/readScheduler';
+import { ReadScheduler } from '@/api/readScheduler';
 import { LiveQueryClient } from '@/api/query';
-import { publishInRead, supersededRead } from '@/api/reads';
+import { supersededRead } from '@/api/reads';
 import { QueryObserver } from '@tanstack/react-query';
 
 function deferred<T>() {
@@ -10,64 +10,6 @@ function deferred<T>() {
   const promise = new Promise<T>((done) => { resolve = done; });
   return { promise, resolve };
 }
-
-it('finds and retires a supplied read without inspecting another resource family or owner', () => {
-  const scheduler = new ReadScheduler();
-  const word = vi.fn(() => 'key');
-  const kept = ['first-owner', { toJSON: word }];
-  scheduler.supply(kept, [['people', 1]]);
-  scheduler.supply(['next-owner'], [['places', 2]]);
-  word.mockClear();
-  expect(scheduler.owns(['another-family', { toJSON: word }])).toBe(false);
-  scheduler.release(['next-owner']);
-  expect(word).not.toHaveBeenCalled();
-  expect(scheduler.owns(['people', 1])).toBe(true);
-  scheduler.supply(['replacement'], [['people', 1]]);
-  scheduler.release(kept);
-  expect(scheduler.owner(['people', 1])).toEqual(['replacement']);
-});
-
-it('uses the native query hash to start and retain an exact read beside five thousand cached answers', async () => {
-  const cache = new LiveQueryClient({ defaultOptions: { queries: { retry: false } } });
-  for (let i = 0; i < 5_000; i++) cache.setQueryData(['held', i], i);
-  const scan = vi.spyOn(cache.getQueryCache(), 'getAll');
-  try {
-    const options = { queryKey: ['open'] as const, queryKeyHashFn: () => 'custom-native-owner', queryFn: () => Promise.resolve('fresh') };
-    await expect(cache.query(options)).resolves.toBe('fresh');
-    expect(cache.getQueryCache().get('custom-native-owner')?.state.data).toBe('fresh');
-    expect(scan).not.toHaveBeenCalled();
-  } finally { scan.mockRestore(); cache.clear(); }
-});
-
-it('binds a reused query function to the native answer of each overlapping read', async () => {
-  const cache = new LiveQueryClient();
-  const one = deferred<string>(), two = deferred<string>();
-  const raw = vi.fn<() => Promise<string>>().mockReturnValueOnce(one.promise).mockReturnValueOnce(two.promise);
-  const key = ['shared-reader'];
-  const first = cache.defaultQueryOptions({ queryKey: key, queryHash: 'first-answer', queryFn: raw });
-  try {
-    const firstRead = cache.query({ queryKey: key, queryHash: 'first-answer', queryFn: first.queryFn });
-    const secondRead = cache.query({ queryKey: key, queryHash: 'second-answer', queryFn: first.queryFn });
-    const firstQuery = cache.getQueryCache().get<string>('first-answer');
-    expect(firstQuery).toBeDefined();
-    firstQuery?.setData('Newer first answer');
-    one.resolve('Late first answer'); two.resolve('Second answer');
-    expect(await firstRead).toBe('Newer first answer');
-    expect(await secondRead).toBe('Second answer');
-  } finally { one.resolve(''); two.resolve(''); cache.clear(); }
-});
-
-it('reuses prepared options for a returning query and honors a page that subsequently supplies it', () => {
-  const cache = new LiveQueryClient();
-  const key = ['thread-opening', 'retained-fixture'];
-  const owner = ['page-read', 'retained-fixture'];
-  const options = cache.defaultQueryOptions({ queryKey: key, queryFn: () => Promise.resolve(1), staleTime: 0 });
-  try {
-    expect(cache.defaultQueryOptions(options)).toBe(options);
-    scheduledReads.supply(owner, [key]);
-    expect(cache.defaultQueryOptions(options)).toMatchObject({ staleTime: Infinity, refetchOnMount: false, retryOnMount: false });
-  } finally { scheduledReads.release(owner); cache.clear(); }
-});
 
 it('shares overlapping suppliers and releases a failed supplier for an explicit retry', async () => {
   const scheduler = new ReadScheduler(); const pending = deferred<string>();
@@ -142,49 +84,6 @@ it('preserves a newer supplied answer when an older read is superseded before it
     expect(await older).toBe('Newer supplied answer');
     expect(cache.getQueryState(key)).toMatchObject({ data: 'Newer supplied answer', status: 'success', fetchStatus: 'idle', error: null });
   } finally { pending.resolve('Obsolete answer'); cache.clear(); }
-});
-
-it('preserves the complete infinite-query shape when a live publication overtakes a successful page read', async () => {
-  const cache = new LiveQueryClient({ defaultOptions: { queries: { retry: false } } });
-  const key = ['retained-infinite-publication'], pending = deferred<string>();
-  cache.setQueryData(key, { pages: ['Earlier page'], pageParams: [0] });
-  const reading = cache.infiniteQuery({ queryKey: key, initialPageParam: 0, getNextPageParam: () => undefined, staleTime: 0, queryFn: () => pending.promise });
-  try {
-    cache.setQueryData(key, { pages: ['Newer first page', 'Retained second page'], pageParams: [0, 1] });
-    pending.resolve('Obsolete page');
-    expect(await reading).toEqual({ pages: ['Newer first page', 'Retained second page'], pageParams: [0, 1] });
-    expect(cache.getQueryState(key)).toMatchObject({ status: 'success', error: null, fetchStatus: 'idle' });
-  } finally { pending.resolve('Obsolete page'); cache.clear(); }
-});
-
-it.each([false, true])('finishes its own aggregate publication while preserving a later native answer=%s', async (external) => {
-  const cache = new LiveQueryClient({ defaultOptions: { queries: { retry: false } } });
-  const key = ['aggregate-publication'], pending = deferred<string>();
-  cache.setQueryData(key, 'Earlier answer');
-  const reading = cache.query({ queryKey: key, staleTime: 0, queryFn: async () => {
-    publishInRead(cache, key, () => cache.setQueryData(key, 'Admitted aggregate member'));
-    return await pending.promise;
-  } });
-  try {
-    if (external) cache.setQueryData(key, 'Newer native answer');
-    pending.resolve('Complete aggregate');
-    expect(await reading).toBe(external ? 'Newer native answer' : 'Complete aggregate');
-    expect(cache.getQueryState(key)).toMatchObject({ status: 'success', fetchStatus: 'idle', error: null });
-  } finally { pending.resolve('Complete aggregate'); cache.clear(); }
-});
-
-it('keeps an authoritative removal when its former successful HTTP read finishes late', async () => {
-  const cache = new LiveQueryClient({ defaultOptions: { queries: { retry: false } } });
-  const key = ['removed-native-row'], pending = deferred<string>();
-  cache.setQueryData(key, 'Previously permitted row');
-  const reading = cache.query({ queryKey: key, staleTime: 0, queryFn: () => pending.promise }).catch(() => undefined);
-  const query = cache.getQueryCache().find({ queryKey: key, exact: true });
-  try {
-    const refusal = new Error('No longer permitted');
-    query?.setState({ data: undefined, error: refusal, status: 'error', fetchStatus: 'idle' });
-    pending.resolve('Former private row'); await reading;
-    expect(cache.getQueryState(key)).toMatchObject({ data: undefined, error: refusal, status: 'error', fetchStatus: 'idle' });
-  } finally { pending.resolve('Former private row'); cache.clear(); }
 });
 
 it('keeps an imperative reader alive when the last displayed observer leaves', async () => {

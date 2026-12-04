@@ -31,8 +31,7 @@ import { ErrorState } from '@/ui/ErrorState';
 import { Pagination } from '@/ui/Pagination';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { Select } from '@/ui/Select';
-import { ResourcePickerLookup } from '@/ui/ResourcePicker';
-import { HistoryPlanFacts } from './HistoryFacts';
+import { ResourcePicker } from '@/ui/ResourcePicker';
 
 /** The few words a turn is told by: what the person asked in it. */
 function turnLabel(turn: Pick<Turn, 'ordinal'>, text: string, t: TFunction, whole = false): string {
@@ -56,9 +55,7 @@ export function useTurns(threadId: string): { turn: Turn; text: string }[] {
 
 function TurnPick({ threadId, label, turns, value, onChange }: { threadId: string; label: string; turns: { turn: Turn; text: string }[]; value: number | null; onChange: (turn: number | null) => void }) {
   const { t } = useTranslation();
-  const locale = useAppearance((state) => state.locale);
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
   const read = useThreadReadRef(threadId);
   const options = turnChoicesQuery(read);
   const older = useInfiniteQuery({ ...options, enabled: open && options.enabled });
@@ -67,31 +64,22 @@ function TurnPick({ threadId, label, turns, value, onChange }: { threadId: strin
     if (!known.has(turn.id)) known.set(turn.id, { turn, text: '' });
   }
   const choices = [...known.values()].sort((one, other) => one.turn.ordinal - other.turn.ordinal);
-  const ordinal = /^\d+$/u.test(query.trim()) ? Number(query.trim()) : NaN;
-  const direct = Number.isSafeInteger(ordinal) && ordinal > 0 && !choices.some((entry) => entry.turn.ordinal === ordinal) ? ordinal : null;
-  const selected = choices.find((entry) => entry.turn.ordinal === value);
   const footer = older.isError && older.data === undefined
     ? <ErrorState compact error={older.error} retrying={older.isRefetching} onRetry={() => void older.refetch()} />
     : older.isPending && older.isFetching ? <SkeletonRows read={older} rows={1} />
       : <Pagination hasMore={older.hasNextPage} loading={older.isFetchingNextPage} error={older.isFetchNextPageError ? older.error : undefined} onMore={() => void older.fetchNextPage()} />;
   return (
-    <ResourcePickerLookup
+    <ResourcePicker
       pickerKey="change.history.turn"
       label={label}
       open={open}
       onOpenChange={setOpen}
-      query={query}
-      onQueryChange={setQuery}
-      loading={direct === null && older.isFetching && older.data === undefined && turns.length === 0}
+      loading={older.isFetching && older.data === undefined && turns.length === 0}
       footer={footer}
       empty={older.hasNextPage ? t('change.history.moreToSearch') : undefined}
-      displayValue={value === null ? '' : selected === undefined ? t('change.history.turn', { n: formatNumber(value, locale) }) : turnLabel(selected.turn, selected.text, t)}
-      initialActiveValue={value === null ? '' : String(value)}
-      onSelect={(option) => { onChange(Number(option.value)); setQuery(''); }}
-      groups={[{ id: 'turns', label: '', options: [
-        ...choices.map(({ turn, text }) => ({ value: String(turn.ordinal), label: turnLabel(turn, text, t), text: `${turnLabel(turn, text, t, true)} ${String(turn.ordinal)}`, fullLabel: turnLabel(turn, text, t, true) })),
-        ...(direct === null ? [] : [{ value: String(direct), label: t('change.history.useTurn', { n: formatNumber(direct, locale) }), text: query.trim() }]),
-      ] }]}
+      value={value === null ? '' : String(value)}
+      onValueChange={(next) => onChange(next === '' ? null : Number(next))}
+      options={choices.map(({ turn, text }) => ({ value: String(turn.ordinal), label: turnLabel(turn, text, t), fullLabel: turnLabel(turn, text, t, true) }))}
       fieldClassName="min-w-(--field-wide) flex-1"
     />
   );
@@ -120,7 +108,6 @@ export interface HistoryProps {
 
 export function HistoryChoices({ threadId, choices, onChange, focus = false, planned }: HistoryProps) {
   const { t, i18n } = useTranslation();
-  const locale = useAppearance((state) => state.locale);
   const turns = useTurns(threadId);
   const settings = useQuery({ ...settingsQuery(threadId) });
   const summary = summaryConfigured(settings.data);
@@ -148,8 +135,7 @@ export function HistoryChoices({ threadId, choices, onChange, focus = false, pla
         help={<Hint id="switch-history" popover />}
         fieldClassName="w-fit max-w-full"
         value={mode}
-        valueLabel={historyPath === null || planned === undefined ? undefined : `${t(`changeCompact.history.${mode}`)} · ${t(`change.history.how.${historyPath}`)} · ${t('placeFacts.turnsSelected', { n: formatNumber(planned.turns, locale), count: planned.turns })}`}
-        footer={historyPath === null || planned === undefined ? undefined : <HistoryPlanFacts history={planned} />}
+        valueLabel={historyPath === null ? undefined : `${t(`changeCompact.history.${mode}`)} · ${t(`change.history.how.${historyPath}`)}`}
         onValueChange={(next) => set({ mode: next, toTurn: next === 'upto' || next === 'range' ? (history.toTurn ?? last) : history.toTurn })}
         options={[option('all'), option('upto'), option('range'), option('summary'), option('none')]}
       />

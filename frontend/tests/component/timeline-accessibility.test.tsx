@@ -136,7 +136,7 @@ describe.each([['en', 'light'], ['en', 'dark'], ['zh-CN', 'light'], ['zh-CN', 'd
     const resumed=marker('native-resumed',{marker:'harness_changed',data:{...data,value:'resumed',previous:{state:'told',value:'closed'}}});
     if(resumed.kind!=='marker')throw new Error('The resume is a marker');
     view.rerender(<TimelineContextValue.Provider value={context}><MarkerLine item={resumed}/></TimelineContextValue.Provider>);
-    expect(screen.getByText(language==='en'?'Resumed the Codex session.':'已恢复 Codex 会话。')).toBeVisible();
+    expect(screen.getByText(language==='en'?'Resumed Codex.':'已恢复 Codex 会话。')).toBeVisible();
   });
 
   it('shows a named MCP failure with the source words under the translated cause',()=>{
@@ -170,50 +170,6 @@ describe.each([['en', 'light'], ['en', 'dark'], ['zh-CN', 'light'], ['zh-CN', 'd
     expect(screen.getByText(language==='en'?/Read only/:/只读/)).toBeVisible();
     expect(screen.getByText(language==='en'?/Applies to future turns/:/适用于后续轮次/)).toBeVisible();
     expect(document.body).not.toHaveTextContent(/sandbox_mode|readOnly|workspaceWrite/);
-  });
-
-  it('keeps a watched answer quiet and makes its recorded decision readable in Diagnostics', async () => {
-    const evaluated = '2026-10-01T10:00:01Z';
-    const watched = { ...stored(), notice_decision: { outcome: 'suppressed', reason: 'already_watching', evaluated_at: evaluated } } as const;
-    threadWriter.reset(THREAD, { turns: [watched] }, false);
-    const footer = (detail: TimelineContext['detail']) =>
-      <TimelineContextValue.Provider value={{ ...context, detail }}><TurnFooter turnId={watched.id} answered /></TimelineContextValue.Provider>;
-    const view = show(footer('normal'));
-    const reason = language === 'en' ? 'No turn-ended notice · Already watching' : '未发送本轮结束通知 · 正在查看';
-    for (const detail of ['normal', 'verbose'] as const) {
-      view.rerender(footer(detail));
-      expect(screen.queryByText(reason)).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: i18n.t('common.details') })).not.toBeInTheDocument();
-    }
-    view.rerender(footer('diagnostics'));
-    expect(screen.getByText(reason)).toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: i18n.t('common.details') }));
-    const facts = screen.getByRole('dialog');
-    expect(facts).toHaveTextContent(i18n.t('placesMail.outcomes.suppressed'));
-    expect(facts.querySelector('time')).toHaveAttribute('datetime', evaluated);
-  });
-
-  it('shows one Inbox receipt or a requested suppression and keeps other decisions quiet', () => {
-    const ended = stored();
-    const at = '2026-10-01T10:00:01Z';
-    const examples = [
-      { decision: { outcome: 'eligible', reason: null, evaluated_at: at }, line: language === 'en' ? 'Sent to your Inbox' : '已发送到你的收件箱' },
-      { decision: { outcome: 'suppressed', reason: 'interrupted', evaluated_at: at, requested_but_suppressed: true }, line: language === 'en' ? 'No turn-ended notice · Interrupted' : '未发送本轮结束通知 · 已中断' },
-      { decision: { outcome: 'suppressed', reason: 'interrupted', evaluated_at: at }, line: '' },
-      { decision: { outcome: 'not_evaluated', reason: null, evaluated_at: at }, line: '' },
-      { decision: null, line: '' },
-    ] as const;
-    const turns = examples.map(({ decision }, index) => ({ ...ended, id: String(index), notice_decision: decision }));
-    threadWriter.reset(THREAD, { turns }, false);
-    const footer = (id: string) => <TimelineContextValue.Provider value={context}><TurnFooter turnId={id} answered /></TimelineContextValue.Provider>;
-    const view = show(footer('0'));
-    examples.forEach(({ line }, index) => {
-      const id = String(index);
-      view.rerender(footer(id));
-      const row = view.container.querySelector(`[data-footer="${id}"]`);
-      expect(row?.textContent).toBe(line);
-      expect(row?.querySelector('button')).toBeNull();
-    });
   });
 
   it('omits the first and unchanged model and names only a later model change', () => {

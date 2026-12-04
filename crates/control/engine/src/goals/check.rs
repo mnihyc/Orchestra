@@ -68,15 +68,6 @@ impl Engine {
                 Checked::Unavailable("The independent check could not complete.".into())
             }
         };
-        {
-            let mut conn = self.db().acquire().await?;
-            crate::summaries::facts::finish_goal(
-                &mut conn,
-                report.id,
-                matches!(&checked, Checked::Met | Checked::NotYet(_)),
-            )
-            .await?;
-        }
         self.apply_goal_check(thread, &goal.condition, goal_id, report_id, checked)
             .await
             .map_err(|error| match error {

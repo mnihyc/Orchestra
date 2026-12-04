@@ -69,7 +69,7 @@ class Silence extends Error {
  */
 export async function sendUntilSilent(
   request: Request,
-  send: (request: Request, moved?: () => void) => Promise<Response>,
+  send: (request: Request) => Promise<Response>,
   limitMs: number = SILENCE_LIMIT_MS,
 ): Promise<Response> {
   const quiet = new AbortController();
@@ -99,7 +99,7 @@ export async function sendUntilSilent(
   moved();
   let response: Response;
   try {
-    response = await Promise.race([send(new Request(request, { signal }), moved), ended]);
+    response = await Promise.race([send(new Request(request, { signal })), ended]);
   } catch (cause) {
     settled();
     throw failed(cause);
@@ -188,34 +188,4 @@ export function newActKey(): string {
   bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-/** The authenticated client selects this only for binary upload pieces. XHR exposes actual
- * outbound progress, so a long upload renews the same silence timer as an incoming stream. */
-export async function sendFilePiece(request: Request, moved: () => void, sent?: (started: number) => void): Promise<Response> {
-  const body = await request.blob(); request.signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    const abort = () => xhr.abort();
-    const finish = () => request.signal.removeEventListener('abort', abort);
-    xhr.open(request.method, request.url);
-    xhr.responseType = 'arraybuffer'; xhr.withCredentials = request.credentials === 'include';
-    request.headers.forEach((value, name) => xhr.setRequestHeader(name, value));
-    xhr.upload.onprogress = moved;
-    xhr.onprogress = moved;
-    xhr.onerror = () => { finish(); reject(new NetworkError('failed')); };
-    xhr.onabort = () => { finish(); const reason: unknown = request.signal.reason; reject(reason instanceof Error ? reason : new DOMException('Upload cancelled', 'AbortError')); };
-    xhr.onload = () => {
-      finish();
-      const headers = new Headers();
-      for (const line of xhr.getAllResponseHeaders().trim().split(/[\r\n]+/u)) {
-        const colon = line.indexOf(':'); if (colon > 0) headers.append(line.slice(0, colon), line.slice(colon + 1).trim());
-      }
-      resolve(new Response(xhr.response as ArrayBuffer, { status: xhr.status, statusText: xhr.statusText, headers }));
-    };
-    request.signal.addEventListener('abort', abort, { once: true });
-    const started = performance.now();
-    xhr.upload.onload = () => { moved(); sent?.(started); };
-    xhr.send(body);
-  });
 }

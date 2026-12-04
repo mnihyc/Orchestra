@@ -28,7 +28,6 @@ import { Textarea } from '@/ui/Textarea';
 import { TimeZonePicker } from '@/ui/TimeZonePicker';
 import { UserChip } from '@/ui/UserChip';
 import { fieldsForTiming, timingPreview } from './timing';
-import { ScheduleTimingFacts } from './TimingFacts';
 
 const WEEKDAYS = ['agentSchedules.weekdays.1', 'agentSchedules.weekdays.2', 'agentSchedules.weekdays.3', 'agentSchedules.weekdays.4', 'agentSchedules.weekdays.5', 'agentSchedules.weekdays.6', 'agentSchedules.weekdays.7'] as const;
 export interface AuthoredScheduleDraft { content: ContentPart[]; nativeAction: NativeInvocation | null; plan: boolean; delivery: Delivery }
@@ -120,7 +119,7 @@ export function ScheduleEditor({ topic, thread, draft, schedule, onClose, onAcce
         <TimeZonePicker label={t('sendLater.zone')} value={fields.zone} mode="fixed" onValueChange={(value) => updateFields({ zone: value.timeZone, fold: '' })} disabled={pending} />
         {fields.mode === 'repeat' && fields.frequency === 'weekly' && <fieldset className="flex flex-wrap gap-3"><legend className="mb-2 text-sm font-medium">{t('sendLater.weekdays')}</legend>{WEEKDAYS.map((word, index) => <Checkbox key={word} label={t(word)} checked={fields.weekdays.includes(index + 1)} onCheckedChange={(checked) => updateFields({ weekdays: checked ? [...fields.weekdays, index + 1] : fields.weekdays.filter((day) => day !== index + 1) })} disabled={pending} />)}</fieldset>}
         {fields.mode === 'once' && preview.ambiguous && <Select label={t('sendLater.fold')} value={fields.fold} onValueChange={(fold) => { if (fold === 'first' || fold === 'second') updateFields({ fold }); }} disabled={pending} options={[{ value: '', name: t('sendLater.choose') }, { value: 'first', name: t('sendLater.first') }, { value: 'second', name: t('sendLater.second') }]} />}
-        <div className="flex flex-wrap items-center gap-2 text-sm text-text-muted"><span>{t('sendLater.next')}</span><span>{next}</span><span>{fields.zone}</span><ScheduleTimingFacts policy={preview.timing_policy} zone={fields.zone} /></div>
+        <div className="flex flex-wrap gap-2 text-sm text-text-muted"><span>{t('sendLater.next')}</span><span>{next}</span><span>{fields.zone}</span></div>
         <Select label={t('sendLater.destination')} value={targetMode} onValueChange={setTargetMode} disabled={pending} options={[{ value: 'thread', name: t('sendLater.thisThread'), disabled: threadId === undefined }, { value: 'new_thread', name: t('sendLater.newThread') }]} />
         {targetMode === 'new_thread' && <div className="flex flex-wrap items-center gap-2"><Checkbox label={t('sendLater.topicDefaults')} checked={defaults} onCheckedChange={setDefaults} disabled={pending} /><Button size="sm" disabled={pending || defaults} onClick={() => setSetup(true)}>{t('sendLater.configure')}</Button></div>}
         {author !== undefined && <p className="flex flex-wrap items-baseline gap-1 text-sm text-text-muted"><Trans i18nKey="sendLater.authority" components={{ person: <UserChip user={author} /> }} /></p>}

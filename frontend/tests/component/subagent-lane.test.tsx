@@ -18,7 +18,7 @@ import { timelineUi } from '@/features/timeline/state';
 import type { Item, OutlineEntry, Thread, ThreadItemListReply, ThreadOutlinePage } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { defaultThreadRead } from '@/realtime/threadScope';
-import { flushDeltas, threadViewOf, threadWriter } from '@/realtime/stores/thread';
+import { threadViewOf, threadWriter } from '@/realtime/stores/thread';
 import { ACME } from '../doubles/fixtures';
 import { backgroundWork } from '../doubles/background-wake';
 import { World } from '../doubles/world';
@@ -76,29 +76,6 @@ beforeEach(() => {
 });
 afterEach(async () => { cleanup(); threadWriter.evict(THREAD); timelineUi.forget(THREAD); vi.useRealTimers(); await setLocale('en'); document.documentElement.removeAttribute('data-theme'); });
 
-it('keeps the Agents control steady while the main answer grows and shows new output from its own child', () => {
-  const drawn = vi.fn();
-  const entries = [numbered(agentMessage('child-live', 'Child', { turn: 'turn-1', stream: STREAM, status: 'in_progress' }), 30),
-    numbered(agentMessage('main-live', 'Main', { turn: 'turn-1', status: 'in_progress' }), 31)];
-  threadWriter.apply(THREAD, { items: entries });
-  function Catalog() {
-    const agents = useAgentCatalog(THREAD);
-    drawn();
-    return <output>{agents.entries.find((entry) => entry.stream === STREAM)?.line?.text}</output>;
-  }
-  show(<Catalog />);
-  expect(screen.getByText('Child')).toBeVisible();
-  drawn.mockClear();
-  const append = (id: string, offset: number) => act(() => {
-    threadWriter.delta(THREAD, { item_id: id, field: 'text', offset, len: 1, data: '!' });
-    flushDeltas();
-  });
-  append('main-live', 4);
-  expect(drawn).not.toHaveBeenCalled();
-  append('child-live', 5);
-  expect(screen.getByText('Child!')).toBeVisible();
-});
-
 function draw(open = true, reader = context) {
   timelineUi.setStep(THREAD, 'review-call', open);
   return show(<TimelineContextValue.Provider value={reader}><ToolCallRow threadId={THREAD} id="review-call" /></TimelineContextValue.Provider>);
@@ -112,7 +89,7 @@ describe('a sub-agent lane', () => {
     expect(document.querySelector('[data-subagent-model]')).toBeNull();
   });
 
-  it.each(['normal', 'verbose', 'diagnostics'] as const)('uses the chosen %s turn shape with its steps open, its own answer and file card while the parent still works', async (detail) => {
+  it.each(['normal', 'verbose', 'diagnostics'] as const)('uses the chosen %s turn shape with its own answer and file card while the parent still works', async (detail) => {
     const items = [numbered(parent('completed'), 1),
       numbered(reasoning('own-thought', 'Thinking about the redirect', { turn: 'turn-1', stream: STREAM }), 2),
       numbered(agentMessage('own-commentary', 'I will check it', { turn: 'turn-1', stream: STREAM, phase: 'commentary' }), 3),
@@ -127,10 +104,8 @@ describe('a sub-agent lane', () => {
     expect(lane.querySelector('[data-turn-figures="turn-1"]')).not.toBeNull();
     const group = lane.querySelector('[data-work]');
     if (detail === 'normal') {
-      // A sub-agent's own conversation is opened to see its work: its steps stand open, and fold like any turn's.
       expect(group).not.toBeNull();
-      expect(lane).toHaveTextContent('I will check it');
-      await userEvent.click(within(group as HTMLElement).getByRole('button', { expanded: true }));
+      expect(within(group as HTMLElement).getByRole('button', { expanded: false })).toBeVisible();
       expect(lane).not.toHaveTextContent('I will check it');
       await userEvent.click(within(group as HTMLElement).getByRole('button', { expanded: false }));
       expect(lane).toHaveTextContent('I will check it');
@@ -193,7 +168,7 @@ describe('a sub-agent lane', () => {
     expect(screen.getByRole('region', { name: 'Sub-agent reviewer' }).querySelector('[data-subagent-model]')).toHaveTextContent('deepseek/deepseek-v4');
   });
 
-  it('collapses to the first line of what it came to with a single status and reopens the reported stream', async () => {
+  it('collapses to the last child line with a single status and reopens the reported stream', async () => {
     act(() => threadWriter.apply(THREAD, { items: [numbered(parent('completed'), 22)] }));
     draw(false);
     const step = document.querySelector('[data-step="review-call"]');
@@ -280,7 +255,7 @@ describe('a sub-agent lane', () => {
     expect(lane).toHaveAttribute('data-conversation-lane', 'subagent');
     expect(screen.getByRole('button', { name: /Sub-agent reviewer/ })).toBeVisible();
     expect(within(lane).queryByText('reviewer', { exact: true })).not.toBeInTheDocument();
-    expect(lane.querySelector('[data-subagent-role]')).toHaveTextContent(/^review$/);
+    expect(within(lane).getByText('Role: review')).toBeVisible();
     // The parent's row already supplies the name and clock; the inline lane must not repeat them.
     expect(lane.querySelector('[data-subagent-time]')).toBeNull();
     const log = within(lane).getByRole('log', { name: 'Activity of reviewer' });
@@ -447,7 +422,7 @@ it('finds an agent by name in a long narrow list and opens the matching conversa
   expect(screen.queryByRole('button', { name: /Reviewer 0\b/ })).not.toBeInTheDocument();
   const match = screen.getByRole('button', { name: /Reviewer 11\b/ });
   expect(match.closest('ul')).toHaveClass('overflow-y-auto');
-  expect(view.container.querySelector('[data-agents-panel]')).toHaveClass('max-w-full');
+  expect(view.container.querySelector('[data-agents-panel]')).toHaveClass('max-w-[calc(100vw-2rem)]');
   await userEvent.click(match);
   expect(open).toHaveBeenCalledExactlyOnceWith('child-11');
 });
@@ -481,24 +456,18 @@ it('lists a finished older child from compact history facts without retaining it
   expect(entries[0]?.stream).toBe('sub:older');
 });
 
-it('shows local agents before the conversation paints, then pages and searches their complete history', async () => {
+it('pages and searches the complete older child register without reading their conversation bodies', async () => {
   threadWriter.window(THREAD, [], true, true);
   const point = (id: string, seq: number): OutlineEntry => ({ item_id: id, seq, at: '2026-10-01T10:00:00Z', title: id, kind: 'subagent',
     agent: { stream: `sub:${id}`, turn_id: 'turn-1', name: id, state: 'completed', started_at: null, duration_ms: null, tokens_out: null, result: null, recorded: false, updated_seq: seq } });
   calls.outline.mockImplementation((options, before) => Promise.resolve({ entries: [point(options.q === 'hidden reviewer' ? 'Hidden reviewer' : before === null ? 'Recent reviewer' : 'Earlier reviewer', before === null ? 10 : 1)],
     next_before: options.q === '' && before === null ? 10 : null, total: 3, seq: 20 }));
-  function Register({ painted }: { painted: boolean }) {
-    const catalog = useAgentCatalog(THREAD, undefined, painted);
+  function Register() {
+    const catalog = useAgentCatalog(THREAD);
     return <><AgentsFace entries={catalog.entries} count={catalog.count} /><AgentsPanel entries={catalog.entries} history={catalog.history} current={null} onMain={vi.fn()} onOpen={vi.fn()} onEnd={null} /></>;
   }
-  const view = show(<Register painted={false} />);
-  expect(calls.outline).not.toHaveBeenCalled();
-  act(() => threadWriter.apply(THREAD, { items: [numbered(parent(), 12)] }));
-  expect(screen.getByText('reviewer')).toBeVisible();
-  expect(calls.outline).not.toHaveBeenCalled();
-  view.rerender(<Register painted />);
+  show(<Register />);
   expect(await screen.findByText('Recent reviewer')).toBeVisible();
-  expect(calls.outline).toHaveBeenCalledTimes(1);
   expect(screen.getByText(i18n.t('thread.agents.count', { count: 3 }))).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: i18n.t('ui.pagination.more') }));
   expect(await screen.findByText('Earlier reviewer')).toBeVisible();
@@ -507,7 +476,7 @@ it('shows local agents before the conversation paints, then pages and searches t
   expect(screen.getByRole('button', { name: i18n.t('thread.agents.main') })).toBeVisible();
   expect(calls.outline).toHaveBeenCalledWith(expect.objectContaining({ selection: 'agents', q: 'hidden reviewer' }), null);
   expect(calls.read).not.toHaveBeenCalled();
-  expect([...threadViewOf(THREAD).items.keys()]).toEqual(['review-call']);
+  expect(threadViewOf(THREAD).items.size).toBe(0);
 });
 
 it.each(['en', 'zh-CN'] as const)('keeps a foreign parent and an unavailable child stream from opening a reader in %s', async (locale) => {

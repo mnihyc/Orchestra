@@ -425,7 +425,6 @@ impl Restoring {
                 job,
                 "restore.undo.metadata",
                 &FsRecord {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: self.plan.environment,
                     snapshot_id: body.undo_snapshot_id,
                     directory: directory.clone(),

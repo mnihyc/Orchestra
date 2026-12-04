@@ -482,27 +482,6 @@ pub struct Scope {
 }
 
 impl Scope {
-    /// The already loaded applicable sources. No omitted child is opened and patterns stay private.
-    pub(crate) fn sources(&self) -> Vec<orch_api_contract::workspace::FileRuleSource> {
-        use orch_api_contract::workspace::{FileRuleKind, FileRuleSource};
-        let mut sources = Vec::new();
-        if self.rules.configured.is_some() {
-            sources.push(FileRuleSource {
-                kind: FileRuleKind::Configured,
-                path: None,
-            });
-        }
-        for (base, _) in &self.bases {
-            if let Ok(path) = base.join(IGNORE_FILE) {
-                sources.push(FileRuleSource {
-                    kind: FileRuleKind::Local,
-                    path: (!self.is_ignored(&path, false)).then(|| path.as_str().to_owned()),
-                });
-            }
-        }
-        sources
-    }
-
     #[must_use]
     pub fn enter(&self, child: &RelPath, dir: &Dir) -> Scope {
         if child.has_component(ORCH_DIR) {

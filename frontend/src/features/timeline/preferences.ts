@@ -140,7 +140,7 @@ export function useTimelinePreferences(threadId?: string): TimelinePreferences {
   const timeline = record(state.data?.timeline);
   const own: Stored = threadId === undefined ? {} : readStored({ timeline: record(record(timeline.threads)[threadId]) });
   const detail = own.work_detail ?? global.work_detail ?? DEFAULT_WORK_DETAIL;
-  const { mutate } = useMutation({
+  const save = useMutation({
     mutationFn: (change: Change) => writeTimeline(queryClient, change),
     onMutate: async (change) => {
       if (!current(change)) throw supersededRead();
@@ -160,8 +160,8 @@ export function useTimelinePreferences(threadId?: string): TimelinePreferences {
   });
   const choose = useCallback((value: Stored, thread?: string) => {
     const { userId: user, readerVersion } = client.session.getState();
-    mutate({ user, reader: readerVersion ?? 0, ...(thread === undefined ? {} : { thread }), value });
-  }, [mutate]);
+    save.mutate({ user, reader: readerVersion ?? 0, ...(thread === undefined ? {} : { thread }), value });
+  }, [save]);
   const hideHistory = useSyncExternalStore(
     (listener) => {
       listeners.add(listener);

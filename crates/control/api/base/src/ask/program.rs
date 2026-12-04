@@ -165,14 +165,17 @@ pub async fn retry_in(
 
 pub async fn interrupt(
     ctx: Ctx,
-    _body: ThreadInterruptBody,
+    body: ThreadInterruptBody,
 ) -> ApiResult<orch_api_contract::threads::ThreadStop> {
     let (mut tx, guard) = transaction_guard::begin(&ctx).await?;
     let row = opening(&ctx, &mut tx, guard.principal(), ctx.id("id")?, true).await?;
-    let turn = row.turn.ok_or_else(|| {
-        ApiError::new(ErrorCode::ThreadNotRunning, "That turn is not running")
-            .with("current_turn_id", row.turn)
-    })?;
+    let turn = row
+        .turn
+        .filter(|turn| body.turn_id == Some(*turn))
+        .ok_or_else(|| {
+            ApiError::new(ErrorCode::ThreadNotRunning, "That turn is not running")
+                .with("current_turn_id", row.turn)
+        })?;
     let calls = rows::calls(&mut tx, turn).await?;
     guard.before_effect(&ctx).map_err(ApiError::engine)?;
     let seq = orch_db::sequences::next(&mut tx, row.id)
@@ -199,7 +202,6 @@ pub async fn interrupt(
         .await
         .map_err(ApiError::engine)?;
     Ok(orch_api_contract::threads::ThreadStop {
-        stopping: None,
         state: orch_api_contract::threads::StopState::Stopped,
         requested_at: orch_types::Time::new(ctx.now),
         turn: Some(projected),

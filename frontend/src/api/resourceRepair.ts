@@ -41,12 +41,7 @@ export async function repairResource(cache: QueryClient, { kind, id, source }: R
     const filter = key[3];
     return key[2] === 'resources' && record(filter) && Array.isArray(filter.kinds) && filter.kinds.includes(kind);
   });
-  if (!shown) {
-    // A known change retires the exact answer without waking a hidden reader. Its ordinary
-    // returning observer can keep the old paint and ask for the current projection behind it.
-    await cache.invalidateQueries({ queryKey: [detail, id], exact: true, refetchType: 'none' });
-    return;
-  }
+  if (!shown) return;
   const previous = cache.getQueryData([detail, id]);
   try {
     const row = await cache.query({ queryKey: [detail, id], queryFn: ({ signal }) => read(kind, id, signal), ...READ_NOW, retry: false });

@@ -4,11 +4,10 @@
  * is used as it comes, and a code it sends without one is put into words here. An unfamiliar reason
  * gets a readable fallback; protocol codes stay in diagnostic data.
  */
-import { providerSetupWords } from '@/features/resources/providers/state';
 import type { TFunction } from 'i18next';
 
 import { ApiError } from '@/api/client';
-import type { Arrangement, Isolation, PlaceEnvironment } from '@/generated/api-types';
+import type { Arrangement, Isolation } from '@/generated/api-types';
 import { i18n } from '@/i18n';
 import { hasErrorCode } from '@/i18n/errors';
 import { offeredChoice } from '@/i18n/choices';
@@ -33,15 +32,6 @@ export function reasonWords(code: string): string {
 /** The same default-environment reason in the picker, inline setup and missing-choice line. */
 export function environmentReasonWords(code: string, t: TFunction): string {
   return code === 'closed' ? t('start.where.closed') : reasonWords(code);
-}
-
-/** Why an existing environment cannot take a thread, in the pickers that move one: the server's `offline` stands for every
- * environment on no reachable machine, so one that failed, was lost or was removed is said by its own state. */
-export function environmentPlaceWhy(place: Pick<PlaceEnvironment, 'reasons' | 'environment'>, t: TFunction): string {
-  if (place.reasons.length === 0) return t('uniformMoves.unavailable');
-  const status = place.environment.status;
-  return place.reasons.map((reason) => reason === 'offline' && (status === 'failed' || status === 'lost' || status === 'removed')
-    ? t(`environments.status.${status}`) : t(`change.where.envReason.${reason}`)).join(t('startFlow.separator'));
 }
 
 /** The safe name and actual reason in the environment choice's existing source slot. */
@@ -97,7 +87,7 @@ export function agentWhy(row: AgentRow, t: TFunction): string {
 export function providerWhy(row: ProviderRow, owner: string | null, t: TFunction): string | null {
   const why = row.why;
   if (why === null) return null;
-  if (why.kind === 'status') return why.status === 'needs_setup' ? providerSetupWords(row.entry.setup, t) : t(`start.provider.status.${why.status}`);
+  if (why.kind === 'status') return t(`start.provider.status.${why.status}`);
   if (why.reason === 'provider_not_allowed') return t('providerPolicy.notAllowed', { place:row.entry.policy_scope === 'system' ? t('resources.settings.sourceDefault') : row.entry.policy_scope?.name ?? t('craft.private') });
   return why.reason === 'no_use' && owner !== null ? t('start.provider.notYours', { owner }) : reasonWords(why.reason);
 }

@@ -147,7 +147,6 @@ pub fn existing_thread_directory(
                 ));
             }
             Ok(CommandResult::FsStat(FileStat {
-                facts: None,
                 entry: DirEntry {
                     name: expected.rsplit('/').next().unwrap_or_default().to_owned(),
                     path: expected.clone(),

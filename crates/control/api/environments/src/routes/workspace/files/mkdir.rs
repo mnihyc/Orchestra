@@ -150,8 +150,7 @@ impl effects::Effect for Mkdir {
             door.may_write()?;
             let machine = live::require_live(ctx, conn, &door.env).await?;
             let path = paths::clean("path", &body.path, false)?;
-            let input = FileMkdirInput::new(&door.env, machine, query.thread, path)
-                .with_access(door.access);
+            let input = FileMkdirInput::new(&door.env, machine, query.thread, path);
             Ok((
                 Prepared {
                     env: door.env,
@@ -212,8 +211,6 @@ impl effects::ApplyOwned for Mkdir {
             dispatcher
                 .issue_stored_before(
                     crate::dispatch::StoredCommand {
-                        content_transit: false,
-                        native_target: command.native_target.clone(),
                         id: Some(command.id),
                         machine: command.machine,
                         kind: command.kind.as_str().into(),

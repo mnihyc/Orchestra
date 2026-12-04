@@ -70,7 +70,7 @@ async fn physical(conn: &mut Conn, machine: Id) -> Result<Physical, Error> {
 }
 async fn locks(conn: &mut Conn, machine: Id) -> Result<(), EngineError> {
     updates::lock(conn, machine).await?;
-    sqlx::query("SELECT id FROM machines WHERE id=$1 FOR KEY SHARE")
+    sqlx::query("SELECT id FROM machines WHERE id=$1 FOR SHARE")
         .bind(machine)
         .fetch_one(&mut *conn)
         .await
@@ -453,8 +453,6 @@ impl Command {
         self.current_issue_callers(
             conn,
             &NewCommand {
-                content_transit: false,
-                native_target: None,
                 id: command.id,
                 machine_id: command.machine_id,
                 kind: &command.kind,

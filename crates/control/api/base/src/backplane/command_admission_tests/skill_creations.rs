@@ -103,7 +103,6 @@ impl CommandHandler for SkillPeer {
                 self.lists.fetch_add(1, Ordering::SeqCst);
                 self.pause().await;
                 Ok(CommandResult::FsList(FsListResult {
-                    facts: None,
                     entries: vec![DirEntry {
                         name: "SKILL.md".into(),
                         path: "skill/SKILL.md".into(),
@@ -147,7 +146,6 @@ impl CommandHandler for SkillPeer {
                     .map_err(|_| CommandError::new(ErrorCode::Internal, "file upload"))?;
                 self.files.fetch_add(1, Ordering::SeqCst);
                 Ok(CommandResult::FsFetch(FsFetchResult {
-                    minimum_reach: orch_link_contract::policy::FileReach::Roots,
                     hash,
                     size,
                     mtime_ns: self
@@ -359,8 +357,10 @@ async fn native_skill_sources_keep_actual_environment_or_host_raw_origin_and_onc
                 json!({"rules":[{"target":{"kind":"org","id":home,"reach":"subtree"},"resources":["skill"],"allow":[{"operation":operation,"actions":["manage"]}]},source]}),
             )?;
             assert!(scope.validate().is_empty());
+            let token = crate::middleware::authentication::new_token(
+                crate::middleware::authentication::API_TOKEN_PREFIX,
+            );
             let key = new_id();
-            let token = crate::middleware::authentication::new_api_token(key);
             identity::create_api_token_scoped(
                 &mut conn,
                 &identity::NewApiToken {

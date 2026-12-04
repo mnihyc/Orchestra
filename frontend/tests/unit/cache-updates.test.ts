@@ -19,25 +19,6 @@ const before = { id: 'p1', name: 'Team provider', status: 'active', home: { id: 
 const after = { ...before, name: 'Research provider', revision: 2 };
 
 describe('answers replace rows', () => {
-  it.each([
-    { generation: 7, reportedGeneration: 7, registered: '/registered', reported: '/native', expected: '/native' },
-    { generation: 8, reportedGeneration: 8, registered: '/new-registration', reported: '/new-native', expected: '/new-native' },
-    { generation: 8, reportedGeneration: 7, registered: '/new-registration', reported: '/old-native', expected: '/new-registration' },
-  ])('keeps a thread workspace current after a full environment view at generation $generation', ({ generation, reportedGeneration, registered, reported, expected }) => {
-    const cache = new QueryClient();
-    const key = ['thread-parameters', 'thread'];
-    cache.setQueryData(key, { environment: { id: 'environment', workspace_root: '/native', registered_root: '/registered', generation: 7 } });
-    applyRow(cache, { kind: 'environment', id: 'environment', value: {
-      id: 'environment', workspace_root: registered, generation,
-      facts: { workspace_root: reported, generation: reportedGeneration },
-      access: { permissions: ['environment.view'] },
-    } });
-    expect(cache.getQueryData(key)).toEqual({ environment: {
-      id: 'environment', workspace_root: expected, registered_root: registered, generation,
-    } });
-    cache.clear();
-  });
-
   it('keeps unrelated tree projections intact and replaces only the changed path through a loaded page', async () => {
     // Projection identity must not depend on Query's optional deep structural sharing.
     const cache = new QueryClient({ defaultOptions: { queries: { structuralSharing: false } } });
@@ -207,44 +188,6 @@ describe('answers replace rows', () => {
     cache.setQueryData(['providers'], [before]);
     expect(cachedRow(cache, 'provider', 'p1')).toEqual(before);
     cache.clear();
-  });
-
-  it('resolves initial data for missing, disabled and available details without enumerating 5,000 cached reads', () => {
-    const cache = new LiveQueryClient();
-    for (let i = 0; i < 5_000; i++) cache.setQueryData(['background', i], i);
-    const list = ['environments', 'reader'];
-    const row = { id: 'env', name: 'Workspace', access: { permissions: ['environment.view'] } };
-    cache.setQueryData(list, [row]);
-    const all = vi.spyOn(cache.getQueryCache(), 'getAll');
-    try {
-      for (let i = 0; i < 20; i++) {
-        expect(cachedRow(cache, 'environment', '')).toBeUndefined();
-        expect(cachedRow(cache, 'environment', 'missing')).toBeUndefined();
-        expect(cachedRow(cache, 'environment', row.id)).toBe(row);
-      }
-      expect(all).not.toHaveBeenCalled();
-      expect(cachedRow(cache, 'provider', row.id)).toBeUndefined();
-      const second = ['everything', 'reader', 'resources'];
-      cache.setQueryData(second, { pages: [{ items: [{ id: row.id, resource: { kind: 'environment', value: row } }] }] });
-      cache.removeQueries({ queryKey: list, exact: true });
-      expect(cachedRow(cache, 'environment', row.id)).toBe(row);
-      cache.setQueryData(second, { pages: [{ items: [{ id: row.id, content_hidden: true }] }] });
-      expect(cachedRow(cache, 'environment', row.id)).toBeUndefined();
-    } finally { all.mockRestore(); cache.clear(); }
-  });
-
-  it('sees a list replacement or withdrawal while that list is notifying its detail readers', () => {
-    const cache = new LiveQueryClient();
-    const key = ['providers', 'mine'];
-    cache.setQueryData(key, [before]);
-    const names: (string | undefined)[] = [];
-    const observer = new QueryObserver(cache, { queryKey: key, enabled: false });
-    const off = observer.subscribe(() => names.push(cachedRow(cache, 'provider', before.id)?.name));
-    try {
-      cache.setQueryData(key, [after]);
-      cache.setQueryData(key, []);
-      expect(names).toEqual([after.name, undefined]);
-    } finally { off(); cache.clear(); }
   });
 
   it('does not seed a provider page from a list row that holds none of its models', () => {

@@ -21,23 +21,6 @@ import { show } from './support';
 const fixture = vi.hoisted(() => ({ places: [] as Place[], summary: true, history: 'carry', turns: [] as Turn[], items: [] as Item[],
   historyPage: vi.fn<(before: number | null) => Promise<{ turns: { id: string; ordinal: number }[]; next_before: number | null }>>() }));
 
-for (const locale of ['en', 'zh-CN'] as const) for (const failed of [false, true]) it(`accepts a known ordinal directly in the paged history picker without held turns (${locale}, read failed=${String(failed)})`, async () => {
-  await setLocale(locale);
-  if (failed) fixture.historyPage.mockRejectedValue(new Error('History page unavailable'));
-  else fixture.historyPage.mockResolvedValue({ turns: [], next_before: null });
-  const choices = { ...initialChoices('replace'), history: { mode: 'upto' as const, fromTurn: null, toTurn: null } };
-  const changed = vi.fn();
-  show(<HistoryChoices threadId="thread" choices={choices} onChange={changed} />);
-  const user = userEvent.setup();
-  const picker = screen.getByRole('combobox', { name: i18n.t('change.history.upTo') });
-  await user.click(picker);
-  await user.type(picker, '1843');
-  await user.click(await screen.findByRole('option', { name: locale === 'en' ? 'Use turn 1,843' : '使用第 1,843 轮' }));
-  const patch = changed.mock.calls.at(-1)?.[0] as Partial<Choices> | undefined;
-  expect(patch?.history?.toTurn).toBe(1843);
-  expect(requestOf({ ...choices, ...patch })).toMatchObject({ history: { mode: 'range', to_turn: 1843 } });
-});
-
 for (const locale of ['en', 'zh-CN'] as const) it(`names the planned history path in the control and withdraws it while another plan is pending (${locale})`, async () => {
   await setLocale(locale);
   const methods = [
@@ -67,28 +50,6 @@ for (const locale of ['en', 'zh-CN'] as const) it(`names the planned history pat
   expect(history.textContent).not.toContain(' · ');
   expect(change).not.toHaveBeenCalled();
 });
-for (const locale of ['en', 'zh-CN'] as const) it(`keeps native selection bounds and allowance in the history choice and retires an obsolete proposal (${locale})`, async () => {
-  await setLocale(locale);
-  const planned = { mode: 'all' as const, method: 'file_handoff' as const, turns: 30, source_available: false, archive_bytes: null,
-    report: { fidelity: 'structured' as const, items_total: 30, by_kind: {}, dropped: [], warnings: [] },
-    selected_range: { from: 5, through: 34 }, context_allowance: { share: 80, tokens: 6400, source: 'declared_model_window' as const } };
-  const changed = vi.fn();
-  const view = show(<HistoryChoices threadId="thread" choices={initialChoices('replace')} planned={planned} onChange={changed} />);
-  await userEvent.click(screen.getByRole('combobox', { name: i18n.t('change.history.title') }));
-  const body = document.querySelector('[data-fact-disclosure-body]');
-  expect(body).not.toBeNull();
-  expect(body).toHaveTextContent(locale === 'en' ? 'Selected turns' : '所选轮次');
-  expect(body).toHaveTextContent('5–34');
-  expect(body).toHaveTextContent('80%');
-  expect(screen.queryByRole('button', { name: i18n.t('common.details') })).not.toBeInTheDocument();
-  expect(fixture.historyPage).not.toHaveBeenCalled();
-  view.rerender(<HistoryChoices threadId="thread" choices={initialChoices('replace')} onChange={changed} />);
-  await waitFor(() => expect(document.querySelector('[data-fact-disclosure-body]')).toBeNull());
-  expect(changed).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole('option', { name: i18n.t('changeCompact.history.upto') }));
-  expect(changed.mock.calls.at(-1)?.[0]).toMatchObject({ history: { mode: 'upto' } });
-});
-
 vi.mock('@/api/threads', async (original) => ({ ...await original<typeof ThreadsApi>(), turnChoicesQuery: () => ({
   queryKey: ['compact-turn-choices'], enabled: true, initialPageParam: null as number | null,
   queryFn: ({ pageParam }: { pageParam: number | null }) => fixture.historyPage(pageParam),
@@ -112,8 +73,8 @@ const place: PlaceEnvironment = placeEnvironment(environment.id, {
   environment, machine: { id: 'workstation', name: 'Workstation', online: true, placement: 'connected', platform_os: 'linux' },
   facts: { os: 'linux', cpus: 4, memory_mb: 8192 }, threads: 2,
 });
-// This editor reads its source directory, topic and environment.
-const thread = { directory:'',topic_id: 'topic', environment: { ...environment, id: 'source', name: 'Source workspace' } } as unknown as Thread;
+// This editor reads only topic_id and the source environment; no unrelated thread fact is fabricated.
+const thread = { topic_id: 'topic', environment: { ...environment, id: 'source', name: 'Source workspace' } } as unknown as Thread;
 
 beforeEach(() => {
   const declared = { ...place, kind: 'environment' as const };
@@ -162,12 +123,12 @@ it.each(['en', 'zh-CN'] as const)('pages to an older empty turn after a failed p
   expect(fixture.turns.map((turn) => turn.id)).toEqual(['latest-turn']);
 });
 const appearance = useAppearance.getState();
-afterEach(async () => { vi.unstubAllGlobals(); useAppearance.setState(appearance); await setLocale('en'); });
+afterEach(async () => { useAppearance.setState(appearance); await setLocale('en'); });
 
 for (const locale of ['en', 'zh-CN'] as const) {
   const words = locale === 'en' ? {
     all: 'All files', patterns: 'By pattern', none: 'No files', include: 'Take these',
-    shared: 'Source workspace · share files', existing: 'Copy to an existing environment', fresh: 'Copy to a new environment', picker: 'Another environment', environment: 'Environment', historyLabel: 'History',
+    shared: 'Source workspace · share files', existing: 'Copy to existing', fresh: 'Copy to new', picker: 'Another environment', environment: 'Environment', historyLabel: 'History',
     original: 'Keep thread access', topic: 'Use topic access', private: 'Private to me',
     history: 'Carry', range: 'Carry some turns', summary: 'Summary', noHistory: 'None',
   } : {
@@ -202,8 +163,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(sent).toHaveBeenLastCalledWith({ mode: 'none' });
   });
 
-  it.each([400, 1440])(`destination names say share or copy and list the environment before its location (${locale}, %ipx)`, async (width) => {
-    vi.stubGlobal('innerWidth', width);
+  it(`destination names say share or copy and inventory details stay in the dropdown (${locale})`, async () => {
     await setLocale(locale);
     const sent = vi.fn();
     function Form() {
@@ -223,9 +183,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(picker).toHaveValue('Other workspace');
     expect(screen.queryByText(/Other Owner/)).toBeNull();
     await user.click(picker);
-    const other = screen.getByRole('option', { name: 'Other workspace' });
-    expect(other).toHaveAccessibleDescription(/Workstation.*Other Owner/u);
-    expect(other.compareDocumentPosition(screen.getByText('Workstation')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('option', { name: /Other workspace/ })).toBeVisible();
     expect(screen.getByText(/Other Owner/)).toBeVisible();
     await user.keyboard('{Escape}');
     expect(picker).toHaveAttribute('aria-expanded', 'false');

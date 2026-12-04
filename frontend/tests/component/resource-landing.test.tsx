@@ -19,7 +19,7 @@ vi.mock('@tanstack/react-router', async (loadOriginal) => ({ ...await loadOrigin
   useRouterState: () => world.path,
 }));
 vi.mock('@/api/resource-summary', () => ({ resourceSummaryQuery: (opening: string) => ({ queryKey: ['resource-summary', opening], staleTime: Infinity, queryFn: () => {
-  world.summary(); return Promise.resolve({ pools: 0, providers: 2, agents: 51, machines: 0, environments: 3, templates: 1, hosts: 1, mcp: 0, mounts: 4, skills: 5 });
+  world.summary(); return Promise.resolve({ providers: 2, agents: 51, machines: 0, environments: 3, templates: 1, hosts: 1, mcp: 0, mounts: 4, skills: 5 });
 } }) }));
 vi.mock('@/api/everything', () => ({ everythingQuery: (_reader: string, _parent: string, filter: { kinds: string[]; q: string }) => ({
   queryKey: ['resource-navigation', filter.kinds, filter.q], initialPageParam: null as string | null,
@@ -35,18 +35,18 @@ vi.mock('@/features/resources/agents/AddAgent', () => ({ AddAgentDialog: ({ onCl
 const appearance = useAppearance.getState();
 afterEach(async () => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); localStorage.clear(); world.path = '/resources'; client.session.setState({ userId: null }); useAppearance.setState(appearance); await setLocale('en'); });
 
-for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) it(`shows all ten links with their exact counts and Add, without reading any list in ${locale}/${theme}`, async () => {
+for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) it(`shows all nine links with their exact counts and Add, without reading any list in ${locale}/${theme}`, async () => {
   await setLocale(locale); useAppearance.setState({ theme, resolvedTheme: theme });
   client.session.setState({ userId: 'ada' });
   show(<><ResourceLanding /><ResourcesView /></>);
   expect(screen.getByRole('heading', { level: 1, name: i18n.t('screens.sections.resources') })).toBeVisible();
   const landing = within(screen.getByRole('list', { name: locale === 'en' ? 'Kinds of resources' : i18n.t('resources.nav.label') }));
   await waitFor(() => expect(landing.getAllByRole('listitem')[1]).toHaveTextContent('51'));
-  expect(landing.getAllByRole('listitem')).toHaveLength(10);
+  expect(landing.getAllByRole('listitem')).toHaveLength(9);
   expect(landing.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
-    '/resources/providers', '/resources/agents', '/resources/machines', '/resources/environments', '/resources/templates', '/resources/hosts', '/resources/mcp', '/resources/mounts', '/resources/skills', '/resources/pools',
+    '/resources/providers', '/resources/agents', '/resources/machines', '/resources/environments', '/resources/templates', '/resources/hosts', '/resources/mcp', '/resources/mounts', '/resources/skills',
   ]);
-  expect(landing.getAllByRole('button')).toHaveLength(10);
+  expect(landing.getAllByRole('button')).toHaveLength(9);
   for (const button of landing.getAllByRole('button')) expect(button).toHaveTextContent(locale === 'en' ? 'Add' : '添加');
   expect(world.summary).toHaveBeenCalledTimes(1);
   expect(world.names).not.toHaveBeenCalled();
@@ -111,7 +111,7 @@ it('finds resources beyond a first page without keeping the search or expanding 
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   vi.useRealTimers();
   expect(await screen.findByRole('link', { name: 'Needle first page' })).toBeVisible();
-  expect(new Set(world.names.mock.calls.filter(([, q]) => q === 'needle').map(([kind]) => kind)).size).toBe(10);
+  expect(new Set(world.names.mock.calls.filter(([, q]) => q === 'needle').map(([kind]) => kind)).size).toBe(9);
   fireEvent.click(screen.getByRole('button', { name: i18n.t('everything.more') }));
   expect(await screen.findByRole('link', { name: 'Needle at the end' })).toBeVisible();
   expect(world.names).toHaveBeenCalledWith('agent', 'needle', 'next');

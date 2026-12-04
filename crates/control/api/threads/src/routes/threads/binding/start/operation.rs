@@ -115,15 +115,11 @@ impl native::Selected for Options {
             let principal = native::preparation_principal(ctx, conn, caller, &known).await?;
             let bounds = scope::Bounds::new(ctx, caller)?;
             let bounded = modern.then_some(&bounds as &dyn choice_window::Bounds);
-            // The session sees its administrative inventory. The thread will work with its maker's own Use grants.
-            let work = principal.ordinary(conn).await.map_err(ApiError::internal)?;
-            let providers =
-                provider_candidates(conn, &principal, &work, context.node.id, bounded).await?;
+            let providers = provider_candidates(conn, &principal, context.node.id, bounded).await?;
             let inputs = provider_inputs(conn, &providers).await?;
             let environments = environment_candidates(
                 conn,
                 &principal,
-                &work,
                 context.node.id,
                 Permission::EnvironmentUse,
                 bounded,

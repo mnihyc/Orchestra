@@ -79,39 +79,6 @@ fn key(hit: &SearchHit) -> (String, Id, Option<Id>) {
 }
 
 #[tokio::test]
-async fn a_public_document_is_found_without_a_role_or_view_on_its_private_parent() {
-    let desk = Desk::new().await;
-    let reader = desk.stranger("public-reader").await;
-    let mut body = desk::body("Public release digest");
-    body.access = Some(NewDocumentAccess::Private);
-    let document = desk.make_body(&desk.ada, body).await.ok();
-    let mut conn = desk.world.conn().await;
-    orch_db::queries::access::testing::add_entry(
-        &mut conn,
-        &orch_db::queries::access::PageKey::new("document", document.base.id, "live"),
-        "any",
-        "doc.view",
-        ("everyone", None, None),
-        None,
-        desk.world.now(),
-    )
-    .await
-    .unwrap();
-    orch_db::queries::access::bump_epoch(&mut conn)
-        .await
-        .unwrap();
-    drop(conn);
-    let found = find(&desk, &reader, &query("release")).await;
-    assert!(
-        found
-            .items
-            .iter()
-            .any(|hit| key(hit) == ("document".into(), document.base.id, None)),
-        "candidate root discovery must include a public document even when its parent remains private"
-    );
-}
-
-#[tokio::test]
 async fn finding_words_in_a_child_conversation_never_returns_its_parents_matches() {
     use orch_engine::{
         ingest::{ItemSpec, add_item},
@@ -2018,11 +1985,12 @@ async fn a_token_search_never_leaves_its_subtree_or_its_read_scopes() {
         desk.world.now(),
     )
     .await;
-    let token = orch_api_core::middleware::authentication::new_api_token(orch_types::new_id());
+    let token = orch_api_core::middleware::authentication::new_token(
+        orch_api_core::middleware::authentication::API_TOKEN_PREFIX,
+    );
     let mut conn = desk.world.conn().await;
     let id = orch_db::queries::identity::testing::insert_api_token(
         &mut conn,
-        orch_api_contract::api_keys::key_id(&token).unwrap(),
         bea.id(),
         &orch_api_core::middleware::authentication::token_hash(&token),
     )

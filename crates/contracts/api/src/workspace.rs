@@ -21,12 +21,11 @@ use orch_access_contract::key_scope::KeyIdentityKind as I;
 use orch_access_contract::key_scope::KeyTargetKind::{Identity, Object};
 use orch_access_contract::permissions::ObjectKind as K;
 
-pub use orch_access_contract::permissions::{FileReach, FileReachFacts};
 use orch_types::{Hash, Id, Json, Time};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::common::Page;
+use crate::common::{Page, PageQuery};
 use crate::environment::{EnvironmentRef, ThroughThreadQuery};
 use crate::forks::FilesSource;
 use crate::nodes::JobState;
@@ -133,9 +132,6 @@ pub enum JobWaiting {
 /// Live activity accompanying a job's counters without changing its durable state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct JobActivity {
-    /// The actual native execution budget, captured where that same timer is enforced.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub captured_deadline: Option<JobWorkDeadline>,
     /// What the controller knows this work is waiting for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_for: Option<JobWaiting>,
@@ -147,64 +143,6 @@ pub struct JobActivity {
     pub directories_done: Option<i64>,
     /// Cancellation was requested and machine cleanup has not finished.
     pub stopping: bool,
-}
-
-/// The only origins used by system-scoped work allowances.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkPolicyOrigin {
-    /// The settings registry's value.
-    Default,
-    /// An explicit system row.
-    System,
-}
-
-/// The existing system keys that govern native work and count timing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub enum JobWorkPolicyKey {
-    /// Active observer grace.
-    #[serde(rename = "jobs.measurement_keepalive_secs")]
-    MeasurementKeepalive,
-    /// Reuse validity at assessment.
-    #[serde(rename = "jobs.measurement_valid_secs")]
-    MeasurementValidity,
-    /// Native count execution allowance.
-    #[serde(rename = "jobs.measurement_timeout_secs")]
-    MeasurementTimeout,
-    /// Time without progress on a repository clone.
-    #[serde(rename = "source.clone_idle_secs")]
-    CloneIdle,
-    /// Native file work execution allowance.
-    #[serde(rename = "jobs.io_timeout_secs")]
-    IoTimeout,
-}
-
-/// The public system setting actually used, without private values or ancestor names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct JobWorkPolicy {
-    /// Its public registry key.
-    pub key: JobWorkPolicyKey,
-    /// The exact layer which supplied this allowance.
-    pub origin: WorkPolicyOrigin,
-    /// The stored row's revision, or null for the registry default.
-    pub revision: Option<orch_types::Revision>,
-}
-
-/// The connector's actual execution timer, distinct from the command's admission deadline.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct JobWorkDeadline {
-    /// The native invocation which owns this budget; never a display label.
-    pub command: Id,
-    /// Its actual phase.
-    pub phase: String,
-    /// When execution was accepted by the enforcing dispatcher.
-    pub accepted_at: Time,
-    /// The instant corresponding to the same native monotonic deadline.
-    pub at: Time,
-    /// The accepted allowance, not today's setting.
-    pub seconds: u64,
-    /// Captured settings provenance, or null when it was not reported.
-    pub policy: Option<JobWorkPolicy>,
 }
 
 /// Why a job failed.
@@ -223,24 +161,6 @@ pub struct JobError {
 /// A job: work that takes a while and is carried out apart from the request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Job {
-    /// A completed change's retained handoff input and result, under this job's current read authority.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub handoff_result: Option<crate::summary_facts::HandoffResult>,
-    /// The actual placement decision retained even when a later phase failed or was cancelled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub calculation: Option<Box<crate::environment::PlacementCalculation>>,
-    /// The retained notes decision of this change, without borrowing today's proposal or private directory names.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_outcome: Option<crate::forks::MemoryOutcome>,
-    /// The current native count assessment and observer grace, never calculated by the browser.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub measurement_timing: Option<crate::forks::MeasurementTiming>,
-    /// A completed fork or switch's captured history transport and coverage.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub history_coverage: Option<crate::forks::HistoryCoverage>,
-    /// Captured retry and lease facts under this job's current read authority.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lifecycle_wait: Option<JobLifecycleWait>,
     /// A model recovery awaited by this workflow, with its known due time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_recovery: Option<crate::calls::CallRecovery>,
@@ -277,43 +197,6 @@ pub struct Job {
     pub finished_at: Option<Time>,
 }
 
-/// An operational time is unknown, inapplicable or recorded; eligibility never promises execution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum JobWaitTime {
-    /// This record did not capture the instant.
-    Unreported,
-    /// This job is not waiting on that kind of boundary.
-    NotApplicable,
-    /// The boundary captured by the actual operational decision.
-    At {
-        /// The recorded boundary, never a guaranteed execution time.
-        at: Time,
-    },
-}
-
-/// What an accepted cleanup or retry currently waits on, separate from progress counters.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct JobLifecycleWait {
-    /// The actual phase, or cleanup after an accepted abort.
-    pub phase: String,
-    /// The retry boundary retained by the deciding operation.
-    pub retry_eligible_at: JobWaitTime,
-    /// The current runner lease's recoverable boundary.
-    pub lease_recoverable_at: JobWaitTime,
-    /// When the latest retained attempt was claimed or ended in a retry.
-    pub last_attempt_at: JobWaitTime,
-    /// The ordinary public failure wording; never a runner's private diagnostic.
-    pub reason: Option<String>,
-    /// The public failure catalogue key, for the reader's language.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason_code: Option<String>,
-    /// Whether the current claim recovers an earlier execution, when captured.
-    pub recovering: Option<bool>,
-    /// When these retry or lease facts were last recorded; null if not reported.
-    pub observed_at: Option<Time>,
-}
-
 /// What `result` is on the job that takes a snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SnapshotJobResult {
@@ -336,26 +219,9 @@ pub enum DirEntryKind {
     Symlink,
     /// Anything else.
     Other,
-    /// The name was listed, but the native account has no permission to read it.
-    PermissionDenied,
-    /// The name disappeared before it could be described or its page delivered.
-    Vanished,
-    /// The machine could not read this entry for another filesystem reason.
-    Unreadable,
 }
 
-impl DirEntryKind {
-    /// Whether the directory reports only the name, path and reason.
-    #[must_use]
-    pub fn is_unavailable(self) -> bool {
-        matches!(
-            self,
-            Self::PermissionDenied | Self::Vanished | Self::Unreadable
-        )
-    }
-}
-
-/// One entry of a directory. For an unavailable name only the name, path and type describe the entry.
+/// One entry of a directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DirEntry {
     /// Its name.
@@ -377,168 +243,9 @@ pub struct DirEntry {
     pub cached: bool,
 }
 
-/// Native source classification, independent of the caller's write permission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FileSourceKind {
-    /// The attached workspace, with Orch's configured and local exclusions.
-    Workspace,
-    /// A read-only attached root, without workspace exclusions.
-    Mount,
-    /// An owned data root copied whole, without workspace exclusions.
-    OwnedData,
-    /// An intentional native path outside the attached roots.
-    Machine,
-}
-
-/// The source whose rules contributed; rule contents are never disclosed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FileRuleKind {
-    /// Environment-supplied configured patterns.
-    Configured,
-    /// A local exclusion file in an applicable ancestor directory.
-    Local,
-}
-
-/// An applicable rule source, redacted independently of the allowed directory.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FileRuleSource {
-    /// Configured rules or a local file.
-    pub kind: FileRuleKind,
-    /// A readable workspace-relative rule file; null means not shared.
-    pub path: Option<String>,
-}
-
-/// The inclusion policy captured while reading this exact source.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FileInclusion {
-    /// Applicable configured and ancestor-local rules, shallow to deep.
-    pub governing_rule_sources: Vec<FileRuleSource>,
-    /// Deeper local rules take precedence over earlier sources.
-    pub deeper_rules_override: bool,
-    /// An excluded ancestor prevents traversal even if a deeper rule would include a file.
-    pub parent_excluded: bool,
-    /// Internal markers and protected control-file rules apply.
-    pub internal_rules_applied: bool,
-}
-
-/// Native source rules, without granting the caller permission to write.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FileSourcePolicy {
-    /// Which root is being read.
-    pub kind: FileSourceKind,
-    /// Whether workspace exclusions apply; false means the whole source root.
-    pub workspace_exclusions: bool,
-    /// Whether the source itself admits writes, before caller and operation checks.
-    pub writable: bool,
-}
-
-/// The configuration supplier of a native directory watcher.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FileWatchSource {
-    /// The machine configuration accepted by the installed watcher.
-    MachineConfiguration,
-}
-
-/// The active native watcher, rather than a browser timer or a later configuration edit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FileWatchFacts {
-    /// The supplier of the accepted fallback interval.
-    pub source: FileWatchSource,
-    /// Whether native notifications are available; false uses fallback refresh.
-    pub native: bool,
-    /// Native coverage includes only explicitly opened directories when false.
-    pub recursive: bool,
-    /// The fallback interval accepted when this watcher started, in seconds.
-    pub fallback_interval_secs: u64,
-    /// The directory observation to which this watcher fact belongs.
-    pub observation_id: String,
-}
-
-/// Safe native facts captured with one authorized file-source observation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FileSourceFacts {
-    /// Source identity and rules.
-    pub policy: FileSourcePolicy,
-    /// Applicable exclusion provenance; absent for a source without workspace rules.
-    pub inclusion: Option<FileInclusion>,
-    /// Watch facts; absent for retained sources or unreported watches.
-    pub watch: Option<FileWatchFacts>,
-    /// When these facts were observed, not when the reader opened the disclosure.
-    pub observed_at: Time,
-}
-
-/// The particular allowance that prevented a file preview or original viewer read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PreviewAllowanceKind {
-    /// Original bytes admitted to the static decoder.
-    DecodedSourceBytes,
-    /// Original image pixels, before decode or rendering.
-    Pixels,
-    /// Encoded bytes of the bounded static preview.
-    EncodedPreviewBytes,
-    /// Original bytes admitted to an interactive viewer.
-    ViewerBytes,
-}
-
-/// A captured allowance, not an inference from an unrelated read limit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct PreviewAllowance {
-    /// The accounting that refused this preview.
-    pub kind: PreviewAllowanceKind,
-    /// The accepted allowance in bytes or pixels, according to kind.
-    pub limit: u64,
-    /// The measured original or encoded amount, only when known.
-    pub actual_if_known: Option<u64>,
-    /// The source of the accepted value.
-    pub source: crate::settings::SettingSource,
-}
-
-/// The last known state of the exact native manifest transfer for this source incarnation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FileTransferState {
-    /// The native publisher announced a transfer that has not completed.
-    Transferring,
-    /// The native publisher reported an interrupted transfer.
-    Interrupted,
-    /// Cleanup removed its unfinished pieces after the captured expiry.
-    Expired,
-}
-
-/// A machine transfer receipt; browser upload sessions are a separate source.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FileTransferFacts {
-    /// Exact announced content, never inferred from size or recent machine activity.
-    pub transfer_id: Hash,
-    /// The publisher's observed state, or confirmed cleanup.
-    pub state: FileTransferState,
-    /// Actual last accepted piece; null when no piece was reported.
-    pub last_piece_at: Option<Time>,
-    /// Captured idle expiry; null when not reported, never calculated from a later default.
-    pub expires_at: Option<Time>,
-    /// Accepted idle retention in seconds.
-    pub idle_retention_secs: Option<i64>,
-    /// Captured default or System source; absent when the original transfer did not record it.
-    pub retention_source: Option<crate::settings::SettingSource>,
-}
-
-/// Current source transfer facts read on intent, without a scan or a new native command.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FileTransferReply {
-    /// None when there is no announced unfinished transfer for this exact source incarnation.
-    pub transfer: Option<FileTransferFacts>,
-}
-
 /// A directory and what is in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DirListing {
-    /// Captured source facts; absent means not reported.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub facts: Option<FileSourceFacts>,
     /// The directory.
     pub path: String,
     /// The mount that was listed, when it was not the workspace.
@@ -555,8 +262,7 @@ pub struct DirListing {
     pub entries: Vec<DirEntry>,
     /// Whether there are more than were listed.
     pub truncated: bool,
-    /// Identity of this directory observation. Wide or changing folders retain a live reader;
-    /// their pages cover an interval rather than an instantaneous whole-directory snapshot.
+    /// Sorted immutable observed metadata; absent for an older unpaged source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
     /// Read the next page with the same environment/source/path; null means the actual end.
@@ -570,9 +276,6 @@ pub struct DirListing {
 /// One file or directory, with what is known of its content.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FileStat {
-    /// Facts captured by the native read; absent is not inferred from current defaults.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub facts: Option<FileSourceFacts>,
     /// What a directory lists of it.
     #[serde(flatten)]
     pub entry: DirEntry,
@@ -584,24 +287,13 @@ pub struct FileStat {
     pub is_text: bool,
 }
 
-/// A completed rename or move, including any source entries a cross-filesystem copy kept safe.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FileRenameResult {
-    /// The destination as it stands after the move.
-    #[serde(flatten)]
-    pub stat: FileStat,
-    /// Entries observed left at the source, including containing directories. Unreadable
-    /// subtrees count once. Zero means none were observed; a later writer can create more.
-    pub kept_entries: u64,
-}
-
 /// Where a request to have a file brought to the blob store stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FetchStatus {
-    /// That exact version can be read from the selected live source or retained cache.
+    /// That exact version is in the blob store.
     Ready,
-    /// The environment is describing the version or supplying the selected cache.
+    /// The environment was asked to upload it.
     Fetching,
     /// It cannot be had.
     Unavailable,
@@ -611,8 +303,6 @@ pub enum FetchStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FetchUnavailable {
-    /// A relayed file needs its source environment online; no server copy is selected.
-    Offline,
     /// The environment is offline and the file is not cached.
     OfflineNotCached,
     /// The ignore rules leave it out.
@@ -623,7 +313,7 @@ pub enum FetchUnavailable {
     NotFound,
 }
 
-/// Whether the selected file version is known and can be read.
+/// Where a file's way into the blob store stands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FetchState {
     /// Where it stands.
@@ -967,9 +657,6 @@ pub enum FileListSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnvironmentFileListQuery {
-    /// Optional case-insensitive child-name prefix for one-level completion.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prefix: Option<String>,
     /// The thread the caller works beside. It gives nothing: what is needed is held on the environment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<Id>,
@@ -1085,9 +772,6 @@ pub struct EnvironmentUploadWriteBody {
     pub expected_hash: Option<String>,
     /// The batch that groups this actual write with its other files in History.
     pub upload_batch: Id,
-    /// The verified native upload session, or omission for a retained private blob source.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relay: Option<Id>,
 }
 
 /// How a browser upload batch or one of its files ended.
@@ -1553,8 +1237,6 @@ crate::common::full_or_receipt! {
 crate::endpoints! {
     /// Lists a directory of an environment's workspace, or of one of its mounts, live or from the last manifest.
     EnvironmentFileList: GET "/environments/{id}/files", Permission("files.view"), query EnvironmentFileListQuery, none, json DirListing, 200;
-    /// Reads the exact current manifest transfer under the existing Files authority.
-    EnvironmentFileTransferGet: GET "/environments/{id}/files/transfer", Permission("files.view"), query ThroughThreadQuery, none, json FileTransferReply, 200;
     /// Describes one file or directory of an environment.
     EnvironmentFileStat: GET "/environments/{id}/files/stat", Permission("files.view"), query EnvironmentFileStatQuery, none, json FileStat, 200;
     /// Returns a bounded preview of the current workspace file without downloading its original to the browser.
@@ -1582,7 +1264,7 @@ crate::endpoints! {
     EnvironmentFileMkdir: POST "/environments/{id}/files/mkdir", Permission("files.manage"), query ThroughThreadQuery, json FilePathBody, json FileMkdirResponse, 200,
         operation Op::receipt(&Op::returning(Write, &[Object(K::Environment)], Target::PermissionObject));
     /// Renames a file or a directory, which is also how one is moved.
-    EnvironmentFileRename: POST "/environments/{id}/files/rename", Permission("files.manage"), query ThroughThreadQuery, json FileFromToBody, json FileRenameResult, 200,
+    EnvironmentFileRename: POST "/environments/{id}/files/rename", Permission("files.manage"), query ThroughThreadQuery, json FileFromToBody, json FileStat, 200,
         operation Op::single(Write, &[Object(K::Environment)], Target::PermissionObject);
     /// Copies a file, or a directory with what is in it.
     EnvironmentFileCopy: POST "/environments/{id}/files/copy", Permission("files.manage"), query ThroughThreadQuery, json FileFromToBody, json FileCopyResponse, 200,
@@ -1615,13 +1297,13 @@ crate::endpoints! {
     /// Reads the unified diff of a repository in the workspace, as plain text.
     EnvironmentGitDiffGet: GET "/environments/{id}/git/diff", Permission("files.view"), query EnvironmentGitDiffGetQuery, none, raw, 200;
     /// Lists the snapshots of a thread, newest first.
-    ThreadSnapshotList: GET "/threads/{id}/snapshots", Rule("files.view on the thread's environment"), query crate::common::CollectionQuery, none, json Page<Snapshot>, 200,
+    ThreadSnapshotList: GET "/threads/{id}/snapshots", Rule("files.view on the thread's environment"), query PageQuery, none, json Page<Snapshot>, 200,
         operation Op::facets(&[
             Facet::required(Read, &[Object(K::Environment)], Target::ResolvedCollection("snapshot_governors")),
             Facet::required(Read, &[Object(K::Environment)], Target::ResolvedCollection("snapshot_origins")),
         ]);
     /// Whole-workspace exports kept by this reader, or inspected in browser administration.
-    EnvironmentSnapshotList: GET "/environments/{id}/snapshots", Rule("files.view and snapshot custody"), query crate::common::CollectionQuery, none, json Page<Snapshot>, 200,
+    EnvironmentSnapshotList: GET "/environments/{id}/snapshots", Rule("files.view and snapshot custody"), query PageQuery, none, json Page<Snapshot>, 200,
         operation Op::facets(&[Facet::required(Read, &[Object(K::Environment)], Target::Path("id"))]);
     /// Starts taking a snapshot of a thread's directory as a job whose result names the snapshot.
     ThreadSnapshotCreate: POST "/threads/{id}/snapshots", Rule("files.manage on the thread's environment"), none, json ThreadSnapshotCreateBody, json SnapshotStartResponse, 202,

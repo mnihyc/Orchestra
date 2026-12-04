@@ -15,7 +15,6 @@ import { previewQuery, sourceDownload, sourceLink, sourceHasReference, sourceRef
 import { FileGlyph, FilePreview, FileState, fileFailure, useFileVisible } from './FilePreview';
 import { defaultViewer } from './viewers';
 import { sourceFacts } from './source';
-import { FileFactBody } from './FileFacts';
 import { FileGuideHint } from './FileGuideHint';
 
 export function FileDetails({ source, onOpen, onDone, title = true, showPreview = true, showMetadata = true }: { source: FileSource; onOpen: () => void; onDone?: (() => void) | undefined; title?: boolean; showPreview?: boolean; showMetadata?: boolean }) {
@@ -51,7 +50,6 @@ export function FileDetails({ source, onOpen, onDone, title = true, showPreview 
       {kind === 'media' && <span>{t('fileMedia.duration', { value: data?.duration_seconds === null || data?.duration_seconds === undefined ? '–' : formatSpan(data.duration_seconds * 1000, format) })}</span>}
       {kind === 'archive' && <span>{t('fileMedia.entries', { number: data?.entry_count === null || data?.entry_count === undefined ? '–' : formatNumber(data.entry_count, locale) })}</span>}
     </span>}
-    <FileFactBody facts={data === undefined ? source.facts : data.facts} showSource={source.workspace !== undefined || source.facts !== null && source.facts !== undefined} allowance={data?.allowance} imageDelivery={source.imageDelivery} />
     {gone && !showPreview && <FileState state="gone" />}
     {downloadError !== null && <FileState state={fileFailure(downloadError)} />}
     <span className="flex flex-wrap gap-2">

@@ -42,24 +42,17 @@ async fn a_decision_is_answered_and_delivered_while_another_change_holds_the_thr
     orch_db::queries::threads::lock(&mut holder, thread)
         .await
         .unwrap();
-    let engine = world.engine();
-    let caller = Caller::session(world.ada);
-    let allow = option("allow_once");
-    let deciding = engine.decide_approval(&caller, approval, &allow);
-    tokio::pin!(deciding);
-    let decided = match tokio::time::timeout(Duration::from_secs(3), &mut deciding).await {
-        Ok(answer) => answer.unwrap(),
-        Err(_) => {
-            let waiting: Vec<(String, Option<String>, Vec<i32>)> = sqlx::query_as(
-                "SELECT query, wait_event, pg_blocking_pids(pid) FROM pg_stat_activity
-                  WHERE datname=current_database() AND wait_event_type='Lock'",
-            )
-            .fetch_all(&mut *holder)
-            .await
-            .unwrap();
-            panic!("the answer never waits for the thread row; blocked statements: {waiting:?}");
-        }
-    };
+    let decided = tokio::time::timeout(
+        Duration::from_secs(3),
+        world.engine().decide_approval(
+            &Caller::session(world.ada),
+            approval,
+            &option("allow_once"),
+        ),
+    )
+    .await
+    .expect("the answer never waits for the thread row")
+    .unwrap();
     assert_eq!(decided.state, "approved");
     world.wait_ran(CommandKind::ApprovalResolve, 1).await;
     holder.commit().await.unwrap();
@@ -211,12 +204,9 @@ async fn a_recorded_decision_settles_once_after_the_server_starts_again() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_decision_and_another_persons_send_and_edit_are_answered_while_recipient_settlement_waits()
- {
+async fn a_decision_is_answered_before_its_notification_settlement_can_run() {
     let world = World::new().await;
     let thread = world.thread("Decide while notices wait").await;
-    let bob = world.person("bob").await;
-    world.give(bob, "interactor").await;
     let (start, _) = world.running_turn(thread, "Begin").await;
     world
         .say(thread, command_asked(start.turn_id, "notice-contention"))
@@ -242,53 +232,7 @@ async fn a_decision_and_another_persons_send_and_edit_are_answered_while_recipie
     .expect("notices are settled after the answer")
     .unwrap();
     assert_eq!(decided.state, "approved");
-    common::eventually("recipient settlement reached its table blocker", || async {
-        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE relation='notifications'::regclass AND NOT granted)")
-            .fetch_one(world.pool.pool()).await.unwrap()
-    }).await;
-    let caller = Caller::session(bob);
-    let sent = tokio::time::timeout(
-        Duration::from_secs(3),
-        world
-            .engine()
-            .submit_input(&caller, thread, queued("Another person's pending work")),
-    )
-    .await
-    .expect("recipient contention holds no thread row needed by Send")
-    .unwrap();
-    tokio::time::timeout(
-        Duration::from_secs(3),
-        world.engine().edit_input(
-            &caller,
-            thread,
-            sent.input.id,
-            Some(vec![orch_api_contract::threads::ContentPart::Text {
-                text: "Edited while notices wait".to_owned(),
-            }]),
-            None,
-        ),
-    )
-    .await
-    .expect("recipient contention holds no thread row needed by Edit")
-    .unwrap();
-    let repeated = tokio::time::timeout(
-        Duration::from_secs(3),
-        world.engine().decide_approval(
-            &Caller::session(world.ada),
-            approval,
-            &option("allow_once"),
-        ),
-    )
-    .await
-    .expect("recipient contention holds no approval row needed by another decision");
-    assert!(matches!(repeated, Err(ApprovalError::AlreadyDecided)));
-    let sync = world.sync(thread).await;
-    assert!(sync.inputs.iter().any(|input| input.id == sent.input.id
-        && format!("{:?}", input.content).contains("Edited while notices wait")));
     holder.commit().await.unwrap();
-    common::eventually("all recipient copies are settled", || async {
-        world.scalar::<bool>("SELECT NOT EXISTS(SELECT 1 FROM notifications WHERE approval_id=$1 AND data->>'_orch_approval_settled' IS DISTINCT FROM 'true')", approval).await
-    }).await;
     world.wait_state(thread, "running").await;
 }
 
@@ -946,81 +890,6 @@ fn person_question(turn: Id, reference: &str, source: Option<&str>) -> Event {
 }
 fn person_answer() -> ApprovalDecision {
     serde_json::from_value(json!({"answers":{"branch":["main"]}})).unwrap()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_old_committed_answer_reaches_the_harness_after_a_controller_restart() {
-    let world = World::new().await;
-    let thread = world.thread("An answer kept through an outage").await;
-    let (start, _) = world.running_turn(thread, "Ask").await;
-    world
-        .say(
-            thread,
-            person_question(start.turn_id, "answer-after-outage", None),
-        )
-        .await;
-    world.wait_state(thread, "waiting_approval").await;
-    let approval: Id = world
-        .scalar("SELECT id FROM approvals WHERE thread_id=$1", thread)
-        .await;
-    world.engine().stop();
-    // Commit through the production writer without spawning a worker, as a crash after commit leaves it.
-    let mut tx = world.pool.begin().await.unwrap();
-    assert!(
-        orch_db::queries::approvals::decide(
-            &mut tx,
-            approval,
-            "answered",
-            Some(world.ada),
-            &json!({"answers":{"branch":["main"]}}),
-            world.clock.now() - chrono::Duration::days(1),
-        )
-        .await
-        .unwrap()
-    );
-    tx.commit().await.unwrap();
-    assert_eq!(world.ran(CommandKind::ApprovalResolve), 0);
-    let pending: serde_json::Value = world
-        .scalar(
-            "SELECT decision_delivery FROM approvals WHERE id=$1",
-            approval,
-        )
-        .await;
-    assert_eq!(pending["state"], "pending");
-    assert!(pending["last_attempt_at"].is_null());
-    world.restart_api().await;
-    world.wait_ran(CommandKind::ApprovalResolve, 1).await;
-    let commands = world.seen.of_kind(CommandKind::ApprovalResolve);
-    let Command::ApprovalResolve(told) = &commands[0] else {
-        panic!("the retained answer is delivered");
-    };
-    assert_eq!(told.request_ref, "answer-after-outage");
-    assert_eq!(
-        serde_json::to_value(&told.decision).unwrap(),
-        json!({"answers":{"branch":["main"]}})
-    );
-    common::eventually(
-        "the native acknowledgement completes its retained delivery",
-        || async {
-            let applied: serde_json::Value = world
-                .scalar(
-                    "SELECT decision_delivery FROM approvals WHERE id=$1",
-                    approval,
-                )
-                .await;
-            applied["state"] == "applied" && applied["last_attempt_at"].as_str().is_some()
-        },
-    )
-    .await;
-    world.restart_api().await;
-    meanwhile(Duration::from_millis(300)).await;
-    assert_eq!(world.ran(CommandKind::ApprovalResolve), 1);
-    assert_eq!(
-        world
-            .scalar::<String>("SELECT state FROM approvals WHERE id=$1", approval)
-            .await,
-        "answered"
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

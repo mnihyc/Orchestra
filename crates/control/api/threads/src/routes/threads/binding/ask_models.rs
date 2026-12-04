@@ -36,10 +36,9 @@ async fn inputs(
         .iter()
         .copied()
         .filter(|id| {
-            providers.get(id).is_some_and(|provider| {
-                matches!(provider.kind.as_str(), "api" | "subscription")
-                    && provider.deleted_at.is_none()
-            })
+            providers
+                .get(id)
+                .is_some_and(|provider| provider.kind == "api" && provider.deleted_at.is_none())
         })
         .collect();
     let policies = orch_engine::access::resource_policies_among(conn, &valid)
@@ -56,6 +55,11 @@ async fn inputs(
                     let entries: Vec<_> = granted
                         .each
                         .iter()
+                        .filter(|allowance| {
+                            allowance.provider.allows_purpose(
+                                orch_access_contract::permissions::ProviderUsePurpose::Ask,
+                            )
+                        })
                         .map(|allowance| allowance.provider.clone())
                         .collect();
                     (!entries.is_empty()).then_some((id, entries))
@@ -129,6 +133,7 @@ async fn forbidden(
 }
 
 fn choice(selection: AskModelIdentity, inputs: &Inputs) -> AskModelOption {
+    let id = selection.provider_id;
     let mut choice = AskModelOption {
         selection,
         provider: None,
@@ -138,22 +143,11 @@ fn choice(selection: AskModelIdentity, inputs: &Inputs) -> AskModelOption {
         is_default: false,
         unavailable_reason: Some("provider_unavailable".into()),
     };
-    let Some(offering) = choice.selection.backend.offering.as_ref() else {
-        return choice;
-    };
-    let id = offering.provider;
-    let program = choice.selection.backend.route == orch_api_contract::ask::PROGRAM_ROUTE;
-    if !program && choice.selection.backend.route != orch_api_contract::ask::API_ROUTE {
-        choice.unavailable_reason = Some("generation_unsupported".into());
-        return choice;
-    }
-    let Some(provider) = inputs.providers.get(&id).filter(|provider| {
-        (if program {
-            provider.kind == "subscription"
-        } else {
-            provider.kind == "api"
-        }) && provider.deleted_at.is_none()
-    }) else {
+    let Some(provider) = inputs
+        .providers
+        .get(&id)
+        .filter(|provider| provider.kind == "api" && provider.deleted_at.is_none())
+    else {
         return choice;
     };
     let Some(grant) = inputs.grants.get(&id) else {
@@ -164,12 +158,12 @@ fn choice(selection: AskModelIdentity, inputs: &Inputs) -> AskModelOption {
     choice.model = inputs
         .models
         .get(&id)
-        .and_then(|models| models.get(&offering.offering))
+        .and_then(|models| models.get(&choice.selection.model))
         .cloned();
     let protocol = provider
         .protocols
         .iter()
-        .find(|protocol| !program && orch_model_contract::generation::supported(protocol));
+        .find(|protocol| orch_model_contract::generation::supported(protocol));
     choice.request_option_schema = protocol.and_then(|protocol| {
         choice
             .model
@@ -187,23 +181,14 @@ fn choice(selection: AskModelIdentity, inputs: &Inputs) -> AskModelOption {
             required.retain(|name| name.as_str() != Some("web_search"));
         }
     }
-    let generation = orch_provider_contract::models::ModelPurpose::Generation;
-    let model_cannot_generate = choice.model.as_ref().is_some_and(|model| {
-        model.purpose.as_ref().map_or_else(
-            || !model.parameters.supports_purpose(generation),
-            |purpose| !purpose.supports_purpose(generation),
-        )
-    });
     let reason = if provider.status == "disabled" {
         Some("disabled")
-    } else if !program
-        && matches!(
-            provider.status.as_str(),
-            "offline" | "error" | "needs_setup"
-        )
-    {
+    } else if matches!(
+        provider.status.as_str(),
+        "offline" | "error" | "needs_setup"
+    ) {
         Some("provider_unavailable")
-    } else if (protocol.is_none() && !program) || model_cannot_generate {
+    } else if protocol.is_none() {
         Some("generation_unsupported")
     } else if inputs.forbidden.contains(&id) {
         Some("excluded_by_policy")
@@ -213,8 +198,6 @@ fn choice(selection: AskModelIdentity, inputs: &Inputs) -> AskModelOption {
         Some(match choice.model.as_ref().and_then(|model| model.reason) {
             Some(ModelOptionReason::ExcludedByPolicy) => "excluded_by_policy",
             Some(ModelOptionReason::Disabled) => "disabled",
-            Some(ModelOptionReason::SharedForOtherWorkOnly) => "shared_for_other_work_only",
-            Some(ModelOptionReason::SharedForAskOnly) => "shared_for_ask_only",
             _ => "no_use",
         })
     } else {
@@ -237,7 +220,7 @@ fn choice(selection: AskModelIdentity, inputs: &Inputs) -> AskModelOption {
                     orch_authz::options::entry_allows_for(
                         entry,
                         &orch_authz::options::Wanted {
-                            model: Some((&offering.offering, &model.groups)),
+                            model: Some((&choice.selection.model, &model.groups)),
                             effort,
                             ..orch_authz::options::Wanted::default()
                         },
@@ -276,13 +259,7 @@ pub(super) async fn read(
         .map_err(ApiError::internal)?;
     let ids = configured
         .iter()
-        .filter_map(|model| {
-            model
-                .backend
-                .offering
-                .as_ref()
-                .map(|offering| offering.provider)
-        })
+        .map(|model| model.provider_id)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
@@ -291,28 +268,6 @@ pub(super) async fn read(
     let mut marked = false;
     for selection in configured {
         let mut option = choice(selection, &inputs);
-        if option.allowed && option.selection.backend.route == orch_api_contract::ask::PROGRAM_ROUTE
-        {
-            match orch_engine::ask::model::preview_configured(
-                conn,
-                &ordinary,
-                root,
-                &option.selection,
-                principal.now(),
-            )
-            .await
-            {
-                Ok(()) => {}
-                Err(orch_engine::ask::model::Error::Denied(refusal)) => {
-                    option.allowed = false;
-                    option.unavailable_reason = Some(refusal.reason);
-                }
-                Err(orch_engine::ask::model::Error::Db(error)) => return Err(error.into()),
-                Err(orch_engine::ask::model::Error::Native(error)) => {
-                    return Err(ApiError::engine(error));
-                }
-            }
-        }
         if option.allowed && !marked {
             option.is_default = true;
             marked = true;

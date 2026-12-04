@@ -46,7 +46,7 @@ import { Route as PlaceChatRoute } from '@/routes/place-chat/$nodeId/index';
 import { RoutingFrame } from './workbench-routing/frame';
 import { delayedReads, feedCalls, FileWitness, heldFeeds, InspectorWitness, nativeRows, nativeNodes, nativeThread, useNativeFeed, USER } from './workbench-content/fixture';
 import { World } from '../doubles/world';
-import { ACME, meta } from '../doubles/fixtures';
+import { ACME } from '../doubles/fixtures';
 import { threadOpening } from '../doubles/thread-opening';
 
 vi.mock('@/realtime/live', async (original) => {
@@ -161,25 +161,6 @@ function page(id: string, continuation?: string): Tab { return makeTab('page', {
 function fileLocation(env: string, thread: string | null, path = 'main.rs', line?: number): ContentLocation {
   return { view: 'file', environmentId: env, threadId: thread, path, ...(line === undefined ? {} : { line }) };
 }
-
-it('keeps a recently closed native thread cut until its closed slot is actually displaced', async () => {
-  const a = page('thread-a'), b = page('thread-b'), c = page('thread-c');
-  for (const id of ['thread-a', 'thread-b', 'thread-c']) nativeRows.set(id, nativeThread(id));
-  seed([a, b, c], a.id);
-  queryClient.setQueryData(['meta'], meta()); queryClient.setQueryData(['me-state'], { interface: { kept_closed_tabs: 1 } });
-  const drawn = draw(a.of!.href!); await settled(drawn);
-  const read = contentThreadRead('thread-a', a.id);
-  await waitFor(() => expect(threadViewOf(read).read?.ready).toBe(true));
-  const before = threadViewOf(read);
-  act(() => state().close({ kind: 'tab', tab: a.id }));
-  await act(async () => { await Promise.resolve(); });
-  expect(threadViewOf(read).read).toBe(before.read); expect(before.read?.controller.signal.aborted).toBe(false);
-  act(() => state().reopen()); await screen.findByTestId(`full-thread-${a.id}`);
-  expect(threadViewOf(read).read).toBe(before.read);
-  act(() => { state().close({ kind: 'tab', tab: a.id }); state().close({ kind: 'tab', tab: b.id }); });
-  await act(async () => { await Promise.resolve(); });
-  expect(threadViewOf(read).read).toBeNull(); expect(before.read?.controller.signal.aborted).toBe(true);
-});
 
 it('pushes ordinary files, replaces focus echoes, and back/forward recovers exact file/diff targets without losing peers', { timeout: 30_000 }, async () => {
   const a = page('thread-a'); nativeRows.set('thread-a', nativeThread('thread-a')); seed([a], a.id);
@@ -512,12 +493,9 @@ it.each(['bottom', 'temporary left bar'] as const)('a visible narrow preview in 
     expect(feedCalls.some((call) => call.native === 'thread-narrow-preview' && call.owner === preview.id && !call.controls)).toBe(true);
     act(() => state().change((layout) => moveScoped(layout, preview.id, { to: 'split', group: findTab(layout, a.id)!.group.id, side: 'right' })));
     await screen.findByTestId(`full-thread-${preview.id}`);
-    // The kept body can paint before its newly shown slot resumes the admitted reader.
-    await waitFor(() => {
-      const current = threadViewOf(contentThreadRead('thread-narrow-preview', preview.id));
-      expect(current.read?.selection).toBe('history-b'); expect(current.read?.ready).toBe(true);
-      expect(current.read?.controller.signal.aborted).toBe(false);
-    });
+    const current = threadViewOf(contentThreadRead('thread-narrow-preview', preview.id));
+    expect(current.read?.selection).toBe('history-b'); expect(current.read?.ready).toBe(true);
+    expect(current.read?.controller.signal.aborted).toBe(false);
   } finally { width.mockRestore(); }
 });
 

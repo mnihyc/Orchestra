@@ -7,7 +7,7 @@
  */
 import type { TFunction } from 'i18next';
 import { Gauge } from 'lucide-react';
-import { useState, type ComponentPropsWithRef } from 'react';
+import type { ComponentPropsWithRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ContextChoice } from '@/features/composer/ContextChoice';
@@ -26,7 +26,6 @@ import { holds } from '@/lib/permissions';
 import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { ErrorAlert } from '@/ui/ErrorState';
-import { ReadFeedback } from '@/ui/ReadFeedback';
 import { Popover } from '@/ui/Popover';
 import { Tooltip } from '@/ui/Tooltip';
 
@@ -115,10 +114,7 @@ export interface ContextRingProps {
 export function ContextRing({ thread, side = 'bottom', open, onOpenChange, readOnly = false }: ContextRingProps) {
   const { t } = useTranslation();
   const { locale } = useFormatContext();
-  const [localOpen, setLocalOpen] = useState(false);
-  const expanded = open ?? localOpen;
-  const changeOpen = (next: boolean) => { setLocalOpen(next); onOpenChange?.(next); };
-  const runs = useRunsWith(thread, expanded);
+  const runs = useRunsWith(thread, true);
   const state = runs.states.find((one): one is ContextState => one.kind === 'context');
   // A size is chosen among the model's own window, the largest that is open and a few between.
   const sizes = state === undefined ? [] : contextChoices({ least: state.least, own: state.window, largest: state.largest });
@@ -146,12 +142,11 @@ export function ContextRing({ thread, side = 'bottom', open, onOpenChange, readO
       side={side}
       align="start"
       className="max-h-(--radix-popover-content-available-height) overflow-y-auto"
-      open={expanded}
-      onOpenChange={changeOpen}
+      {...(open === undefined ? {} : { open })}
+      {...(onOpenChange === undefined ? {} : { onOpenChange })}
       trigger={trigger}
     >
       <div className="flex flex-col gap-3">
-        <ReadFeedback reads={runs.reads} pending={runs.pending} />
         {choosable && <ContextChoice state={state} writable={writable} chooser={runs.chooser(state.key)} onChoose={(chosen) => runs.choose(state, chosen)} />}
         {off !== undefined && offRows.length > 0 && <PickList label={t('composer.model.context.title')} groups={[{ id: 'sizes', label: null, rows: offRows }]} above={<WithheldNote thread={thread} entry={off} settings={runs.settings} />} onChoose={() => undefined} />}
         {runs.chooseError !== null && <ErrorAlert error={runs.chooseError} />}

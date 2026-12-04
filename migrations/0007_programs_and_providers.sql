@@ -113,8 +113,6 @@ CREATE TABLE capability_defs (
     CONSTRAINT capability_defs_pkey PRIMARY KEY (key)
 );
 
-CREATE INDEX capability_defs_text_idx ON capability_defs USING gin ((key || ' ' || label || ' ' || description) gin_trgm_ops);
-
 CREATE TABLE model_call_recovery (
     node_id uuid NOT NULL,
     purpose text NOT NULL,
@@ -181,7 +179,6 @@ CREATE TABLE providers (
     upstreams jsonb DEFAULT '[]'::jsonb NOT NULL,
     model_group_options jsonb DEFAULT '{}'::jsonb NOT NULL,
     service_offerings jsonb DEFAULT '{}'::jsonb NOT NULL,
-    relay jsonb DEFAULT '{"enabled":false,"models":[]}'::jsonb NOT NULL CHECK (jsonb_typeof(relay) = 'object'),
     config jsonb DEFAULT '{}'::jsonb NOT NULL,
     login_state jsonb,
     login_pending bytea,
@@ -190,7 +187,6 @@ CREATE TABLE providers (
     protocols text[] DEFAULT '{}'::text[] NOT NULL,
     machine_id uuid,
     key_machine_id uuid,
-    connection_environment_id uuid,
     arrangements text[] NOT NULL,
     held_by_environment_id uuid,
     held_since timestamp with time zone,
@@ -201,7 +197,6 @@ CREATE TABLE providers (
     status_at timestamp with time zone DEFAULT now() NOT NULL,
     credential_trial_input_id uuid,
     credential_trial_turn_id uuid,
-    credential_trial_receipt jsonb,
     facts_requested_at timestamp with time zone,
     credential_renewed_at timestamp with time zone,
     facts jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -232,8 +227,6 @@ CREATE TABLE providers (
 );
 
 -- The same factual option sources accompany every stored model reader.
-CREATE TRIGGER providers_revision BEFORE UPDATE ON providers FOR EACH ROW EXECUTE FUNCTION orch_provider_revision();
-
 CREATE FUNCTION provider_option_layers(uuid, text[]) RETURNS jsonb
     LANGUAGE sql STABLE
 AS $$
@@ -266,9 +259,6 @@ ALTER TABLE jobs ADD CONSTRAINT jobs_provider_id_fkey FOREIGN KEY (provider_id) 
 ALTER TABLE leases ADD CONSTRAINT leases_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES providers(id);
 
 CREATE TABLE summary_calls (
-    program_backend jsonb CHECK (program_backend IS NULL OR jsonb_typeof(program_backend)='object'),
-    delegated_program jsonb CHECK (delegated_program IS NULL OR jsonb_typeof(delegated_program)='object'),
-    delegated_result jsonb CHECK (delegated_result IS NULL OR jsonb_typeof(delegated_result)='object'),
     prepared_command jsonb CHECK (prepared_command IS NULL OR jsonb_typeof(prepared_command) = 'object'),
     entry_id uuid,
     issued_by uuid,
@@ -305,7 +295,6 @@ CREATE TABLE harnesses (
     status text DEFAULT 'offline'::text NOT NULL,
     status_detail text,
     start_command_id uuid,
-    home jsonb,
     after_up_plan jsonb DEFAULT '{}'::jsonb NOT NULL,
     harness_version text,
     descriptor jsonb DEFAULT '{}'::jsonb NOT NULL,

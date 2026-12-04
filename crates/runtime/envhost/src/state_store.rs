@@ -86,7 +86,7 @@ struct DeferredObjects {
 }
 
 #[derive(Debug, Default)]
-struct LiveOperations(Mutex<Operations>, Mutex<DeferredObjects>, Arc<Mutex<()>>);
+struct LiveOperations(Mutex<Operations>, Mutex<DeferredObjects>);
 
 fn store_busy() -> HostError {
     HostError::Busy("This environment is publishing, reading or replacing recorded files. Retry after the operation finishes.".to_owned())
@@ -357,15 +357,6 @@ enum DirectoryEvent {
 struct DirectoryControl {
     events: Mutex<Vec<DirectoryEvent>>,
     refuse: Mutex<Option<PathBuf>>,
-    pause: Mutex<Option<Arc<SyncPause>>>,
-}
-
-#[cfg(test)]
-#[derive(Debug)]
-struct SyncPause {
-    entered: tokio::sync::Semaphore,
-    released: Mutex<bool>,
-    changed: std::sync::Condvar,
 }
 
 #[cfg(test)]
@@ -377,24 +368,6 @@ impl DirectoryControl {
             .push(event);
     }
     fn before_sync(&self, path: &Path) -> Result<()> {
-        let pause = self
-            .pause
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(pause) = pause {
-            pause.entered.add_permits(1);
-            let mut released = pause
-                .released
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            while !*released {
-                released = pause
-                    .changed
-                    .wait(released)
-                    .unwrap_or_else(PoisonError::into_inner);
-            }
-        }
         self.record(DirectoryEvent::Sync(path.to_owned()));
         let mut refuse = self.refuse.lock().unwrap_or_else(PoisonError::into_inner);
         if refuse.as_deref() == Some(path) {
@@ -484,7 +457,6 @@ impl ObjectStore {
             "git/refs/snapshots",
             "roots",
             "manifests",
-            "end-patches",
             "object-maps",
             "journals",
             "results",
@@ -1026,18 +998,7 @@ impl ObjectStore {
     /// Removes only expired unpinned roots, then objects unreachable from roots, journals or cache.
     /// Root metadata remains as an explanation of expiry; collection never touches a project Git.
     pub fn prune(&self, _expired: &[Id], now: Time, protected: BTreeSet<String>) -> Result<i64> {
-        let work = self.background_gate();
-        let _work = match work.try_lock() {
-            Ok(guard) => guard,
-            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return Ok(0),
-        };
         self.prune_with_maps(_expired, now, protected, BTreeSet::new())
-    }
-
-    /// Old and replacement attachments share the lifetime of payload writes and collection.
-    pub(crate) fn background_gate(&self) -> Arc<Mutex<()>> {
-        Arc::clone(&self.live.2)
     }
 
     pub(crate) fn prune_with_maps(
@@ -1218,21 +1179,9 @@ impl ObjectStore {
                     entry.map_err(|error| HostError::io("reading an owned object", error))?;
                 let oid = format!("{prefix}{}", entry.file_name().to_string_lossy());
                 if self.object_path(&oid).is_ok() && !protected.contains(&oid) {
-                    let path = entry.path();
-                    let mut pending = self.live.1.lock().unwrap_or_else(PoisonError::into_inner);
-                    match std::fs::remove_file(&path) {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(error) => {
-                            return Err(HostError::io(
-                                "collecting an unreferenced owned object",
-                                error,
-                            ));
-                        }
-                    }
-                    // An unlinked object owes no file barrier. Its held directory barriers remain
-                    // pending so collection does not lose durability of the removed name.
-                    pending.files.remove(&path);
+                    std::fs::remove_file(entry.path()).map_err(|error| {
+                        HostError::io("collecting an unreferenced owned object", error)
+                    })?;
                 }
             }
         }
@@ -1323,62 +1272,6 @@ impl ObjectStore {
             self.written.fetch_add(1, Ordering::SeqCst);
         }
         Ok(())
-    }
-
-    pub(crate) fn keep_end_patch(&self, bytes: &[u8]) -> Result<Hash> {
-        let live = self.live.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.retired.load(Ordering::SeqCst) || live.destructive {
-            return Err(store_busy());
-        }
-        let hash = Hash::of(bytes);
-        self.write_metadata(&self.root.join("end-patches").join(hash.to_string()), bytes)?;
-        Ok(hash)
-    }
-
-    fn metadata_bytes(&self, directory: &str, hash: Hash) -> Result<Vec<u8>> {
-        let bytes = read_bounded(
-            &self.root.join(directory).join(hash.to_string()),
-            manifest::MANIFEST_MAX_EXPANDED_BYTES,
-        )?;
-        if Hash::of(&bytes) != hash {
-            return Err(HostError::Unsupported(
-                "sealed metadata failed its hash check".into(),
-            ));
-        }
-        Ok(bytes)
-    }
-
-    pub(crate) fn read_end_patch(&self, hash: Hash) -> Result<Vec<u8>> {
-        self.metadata_bytes("end-patches", hash)
-    }
-    pub(crate) fn manifest_bytes(&self, hash: Hash) -> Result<Vec<u8>> {
-        self.metadata_bytes("manifests", hash)
-    }
-
-    /// Opens already prepared end metadata without allocating or parsing its complete namespace.
-    pub(crate) fn manifest_input(&self, hash: Hash) -> Result<ManifestInput> {
-        let directory = platform::Dir::open_path(&self.root)
-            .and_then(|directory| directory.open_child(std::ffi::OsStr::new("manifests")))
-            .map_err(|error| HostError::io("opening prepared manifests", error))?;
-        let file = directory
-            .open_read(std::ffi::OsStr::new(&hash.to_string()))
-            .map_err(|error| HostError::io("opening sealed end metadata", error))?;
-        let size = file
-            .metadata()
-            .map_err(|error| HostError::io("reading sealed end size", error))?
-            .len();
-        if size > manifest::MANIFEST_MAX_EXPANDED_BYTES {
-            return Err(HostError::Unsupported(
-                "the sealed end metadata exceeds its representation".into(),
-            ));
-        }
-        let size = i64::try_from(size)
-            .map_err(|_| HostError::Unsupported("the sealed end metadata is too large".into()))?;
-        Ok(ManifestInput {
-            hash,
-            size,
-            file: Arc::new(file),
-        })
     }
 
     /// Distinct object files still awaiting the store's own barrier.

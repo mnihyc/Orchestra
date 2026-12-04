@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::commands::{Commands, CommandsError, Info, Outcome};
-use orch_db::queries::storage;
 use orch_envhost::{
     environment::{GateState, Gates, Limits},
     file_states::FileStates,
@@ -15,7 +14,6 @@ use orch_envhost::{
     state_store::ObjectStore,
 };
 use orch_link_contract::commands::{Command, CommandError};
-use orch_link_contract::source::{FsRecord, FsRecordResult, RecordKind, RecordState};
 use orch_link_contract::streams::Stream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -282,7 +280,6 @@ impl Native {
             .capture(
                 &self.files,
                 &FsRecord {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: fixture.world.environment,
                     snapshot_id: snapshot,
                     directory: "repo".into(),
@@ -735,6 +732,8 @@ async fn inline_from_now_recovers_complete_and_expired_capture_with_its_full_rec
                 },
             },
             source: frozen,
+            record_days: orch_envhost::file_states::DEFAULT_RECORD_DAYS,
+            max_bytes: orch_envhost::file_states::DEFAULT_RECORD_MAX_BYTES,
         };
         write_inline_recipe(&fixture, &preparing).await?;
         let mut prior = preparing.plan.clone();
@@ -817,7 +816,6 @@ async fn inline_from_now_recovers_complete_and_expired_capture_with_its_full_rec
                 &native.files,
                 &Index::new(orch_link_contract::commands::IndexMode::Live, 0),
                 &orch_link_contract::source::FsRecordRead {
-                    access: orch_link_contract::commands::FsAccess::roots(),
                     environment_id: fixture.world.environment,
                     snapshot_id: snapshot,
                     path: None,
@@ -1032,7 +1030,6 @@ async fn inline_retained_native_success_preserves_repository_identity_with_a_mar
         };
         let effect = effect_id.ok_or("inline effect absent")?;
         let body = GitPrepare {
-            work: None,
             environment_id: preparing.plan.environment,
             job_id: effect,
             directory: directory.clone(),
@@ -1083,83 +1080,6 @@ async fn inline_retained_native_success_preserves_repository_identity_with_a_mar
             fixture.world.began(CommandKind::GitPrepare),
             1,
             "the command receipt is replayed, never rerun"
-        );
-        pending_input_only(&fixture).await?;
-    }
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn current_files_preparation_ignores_automatic_history_limits_and_keeps_the_source_unchanged()
--> TestResult {
-    for days in [0, 7] {
-        let (fixture, native, _) = fixture().await?;
-        fixture
-            .world
-            .set(
-                fixture.world.root,
-                orch_settings_contract::registry::keys::WORKSPACE_RECORD_DAYS,
-                json!(days),
-            )
-            .await;
-        fixture
-            .world
-            .set(
-                fixture.world.root,
-                orch_settings_contract::registry::keys::WORKSPACE_RECORD_MAX_BYTES,
-                json!(1),
-            )
-            .await;
-        native.states.store().keep_policy(
-            &native.files.parse("repo")?,
-            orch_envhost::state_store::RecordPolicy {
-                record_days: days,
-                max_bytes: 1,
-            },
-        )?;
-        std::fs::write(
-            native.files.root().root_path().join("repo/code"),
-            b"current dirty source beyond the history ceiling",
-        )?;
-        std::fs::write(
-            native.files.root().root_path().join("repo/untracked"),
-            BINARY,
-        )?;
-        let original_index = native.read("repo", ".git/index")?;
-        let mut plan = fixture.plan(true).await?;
-        let Action::Worktree { body, .. } = &mut plan.action else {
-            return Err("worktree plan absent".into());
-        };
-        body.choice.from = WorktreeFrom::Now {
-            state: orch_api_contract::source::WorktreeNow::Now,
-        };
-        let target = body.choice.directory.clone();
-        let (job, preparing, _) = fixture.begin(plan).await?;
-        applied_checkpoint(&job, &preparing).await?;
-        assert_eq!(
-            native.read(&target, "code")?,
-            b"current dirty source beyond the history ceiling"
-        );
-        assert_eq!(native.read(&target, "untracked")?, BINARY);
-        assert_eq!(native.read("repo", ".git/index")?, original_index);
-        assert_eq!(
-            native.read("repo", "code")?,
-            b"current dirty source beyond the history ceiling"
-        );
-        assert!(
-            fixture.world.commands.issued_bodies("fs.record").is_empty(),
-            "an explicit Current files job does not borrow automatic history recording"
-        );
-        assert_eq!(
-            native
-                .states
-                .store()
-                .policy(&native.files.parse("repo")?)?
-                .unwrap(),
-            orch_envhost::state_store::RecordPolicy {
-                record_days: days,
-                max_bytes: 1
-            }
         );
         pending_input_only(&fixture).await?;
     }

@@ -3,7 +3,7 @@
 use super::{Binding, DirectoryPages, ENTRY_BYTES, Ledger, captures, lock, stale};
 use crate::archive::ArchiveInfo;
 use crate::error::{HostError, Result};
-use crate::files::{DirectoryLocation, Files};
+use crate::files::Files;
 use crate::git::GitTool;
 use crate::index::Index;
 use crate::paths::{Locate, RelPath};
@@ -34,26 +34,12 @@ struct Cursor {
 #[derive(Clone, PartialEq, Eq, Serialize)]
 enum Query {
     Files(FsSearch),
-    Directory {
-        prefix: Option<String>,
-        path: String,
-        cursor: Option<String>,
-        limit: u32,
-    },
     Archive(FsArchiveList),
     Difference(GitDiff),
 }
 impl Query {
     fn normalize(&mut self) -> Result<(Option<String>, u32, Option<u64>)> {
         match self {
-            Self::Directory { cursor, limit, .. } => {
-                if *limit == 0 {
-                    return Err(HostError::Unsupported(
-                        "a folder page needs a positive row count".to_owned(),
-                    ));
-                }
-                Ok((cursor.take(), std::mem::take(limit), None))
-            }
             Self::Files(request) => {
                 if request.query.is_empty() || request.limit == 0 {
                     return Err(HostError::Unsupported(
@@ -84,10 +70,9 @@ impl Query {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Page {
     Files(FsSearchResult),
-    Directory(super::Page),
     Archive(ArchiveListing),
     Difference(GitDiffResult),
 }
@@ -183,7 +168,6 @@ struct Reader {
     receive: mpsc::Receiver<Result<Packet>>,
     next: u64,
     last: Option<(u64, Page)>,
-    history: std::collections::BTreeMap<u64, (Page, Charge)>,
     building: Vec<Packet>,
     bytes: usize,
     pending: Option<Packet>,
@@ -202,8 +186,6 @@ pub(super) struct Session {
     seen: Arc<AtomicU64>,
     cancel: CancellationToken,
     metadata: Arc<Metadata>,
-    directory: Option<DirectoryLocation>,
-    observation: Arc<super::Observation>,
     reader: tokio::sync::Mutex<Reader>,
     driver: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -219,9 +201,6 @@ impl Session {
     }
     pub(super) fn cancel(&self) {
         self.cancel.cancel();
-    }
-    pub(super) fn uses_workspace(&self) -> bool {
-        self.binding.mount.is_none()
     }
     fn finished(&self) -> bool {
         lock(&self.driver)
@@ -309,10 +288,10 @@ impl DirectoryPages {
         binding: Binding,
         files: Files,
         request: FsSearch,
-        index: Option<Arc<Index>>,
+        index: Arc<Index>,
     ) -> Result<FsSearchResult> {
         match self
-            .read_query(binding, files, Query::Files(request), None, index, None)
+            .read_query(binding, files, Query::Files(request), None, Some(index))
             .await?
         {
             Page::Files(result) => Ok(result),
@@ -328,7 +307,7 @@ impl DirectoryPages {
         request: FsArchiveList,
     ) -> Result<ArchiveListing> {
         match self
-            .read_query(binding, files, Query::Archive(request), None, None, None)
+            .read_query(binding, files, Query::Archive(request), None, None)
             .await?
         {
             Page::Archive(result) => Ok(result),
@@ -345,14 +324,7 @@ impl DirectoryPages {
         request: GitDiff,
     ) -> Result<GitDiffResult> {
         match self
-            .read_query(
-                binding,
-                files,
-                Query::Difference(request),
-                Some(tool),
-                None,
-                None,
-            )
+            .read_query(binding, files, Query::Difference(request), Some(tool), None)
             .await?
         {
             Page::Difference(result) => Ok(result),
@@ -362,65 +334,6 @@ impl DirectoryPages {
         }
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one directory read retains its owned operation, target, cursor and name selection"
-    )]
-    pub(super) async fn read_directory_in(
-        self: &Arc<Self>,
-        operation: &super::Operation,
-        binding: Binding,
-        files: Files,
-        path: RelPath,
-        cursor: Option<&str>,
-        limit: u32,
-        prefix: Option<&str>,
-    ) -> Result<super::Page> {
-        let location = {
-            let files = files.clone();
-            let path = path.clone();
-            operation
-                .blocking(move || files.directory_location(&path))
-                .await?
-        };
-        let page = self
-            .read_query(
-                binding,
-                files.clone(),
-                Query::Directory {
-                    prefix: prefix.map(str::to_owned),
-                    path: path.to_string(),
-                    cursor: cursor.map(str::to_owned),
-                    limit,
-                },
-                None,
-                None,
-                Some((location.clone(), operation.coverage())),
-            )
-            .await?;
-        let Page::Directory(mut page) = page else {
-            return Err(HostError::Internal(
-                "the folder reader returned another query kind".to_owned(),
-            ));
-        };
-        let entries = std::mem::take(&mut page.entries);
-        let token = operation.cancellation();
-        let deadline = operation.deadline();
-        page.entries = operation
-            .blocking(move || {
-                if files.directory_location(&path)? != location {
-                    return Err(stale());
-                }
-                let directory = files.listed_directory(&path, &location)?;
-                let mut entries = entries;
-                directory.check_page(&mut entries, || super::check(&token, deadline))?;
-                Ok(entries)
-            })
-            .await?;
-        page.validate()?;
-        Ok(page)
-    }
-
     async fn read_query(
         self: &Arc<Self>,
         binding: Binding,
@@ -428,7 +341,6 @@ impl DirectoryPages {
         mut request: Query,
         tool: Option<GitTool>,
         index: Option<Arc<Index>>,
-        directory: Option<(DirectoryLocation, Option<super::Coverage>)>,
     ) -> Result<Page> {
         let (cursor, limit, preferred_bytes) = request.normalize()?;
         let cursor = cursor
@@ -447,7 +359,6 @@ impl DirectoryPages {
                 .cloned()
                 .ok_or_else(stale)?;
             if session.binding != binding
-                || session.directory.as_ref() != directory.as_ref().map(|(location, _)| location)
                 || session.request != request
                 || session.cancel.is_cancelled()
             {
@@ -483,17 +394,10 @@ impl DirectoryPages {
                 seen: Arc::clone(&seen),
                 cancel: cancel.clone(),
                 metadata: Arc::clone(&metadata),
-                directory: directory.as_ref().map(|(location, _)| location.clone()),
-                observation: Arc::new(super::Observation {
-                    cancel: Some(cancel.clone()),
-                    location: directory.as_ref().map(|(location, _)| location.clone()),
-                    ..super::Observation::default()
-                }),
                 reader: tokio::sync::Mutex::new(Reader {
                     receive,
                     next: 0,
                     last: None,
-                    history: std::collections::BTreeMap::new(),
                     building: Vec::new(),
                     bytes: 2,
                     pending: None,
@@ -507,8 +411,6 @@ impl DirectoryPages {
                 cache: Arc::downgrade(self),
             };
             let driver = tokio::spawn(async move {
-                let directory_location = directory.as_ref().map(|(location, _)| location.clone());
-                let _coverage = directory.and_then(|(_, coverage)| coverage);
                 let token = cancel.clone();
                 let output = delivery.clone();
                 let info = Arc::clone(&metadata);
@@ -553,20 +455,6 @@ impl DirectoryPages {
                         let worker = tokio::task::spawn_blocking(move || {
                             let _permit = permit;
                             match request {
-                                Query::Directory { path, prefix, .. } => level(
-                                    &resources,
-                                    &files,
-                                    &path,
-                                    prefix.as_deref(),
-                                    directory_location.as_ref().ok_or_else(|| {
-                                        HostError::Internal(
-                                            "a folder reader has no native identity".to_owned(),
-                                        )
-                                    })?,
-                                    &seen,
-                                    &token,
-                                    &output,
-                                ),
                                 Query::Files(request) => traverse(
                                     &resources,
                                     &files,
@@ -649,9 +537,6 @@ impl DirectoryPages {
         {
             return Ok(result.clone());
         }
-        if let Some((result, _)) = reader.history.get(&page) {
-            return Ok(result.clone());
-        }
         if reader.next != page {
             return Err(stale());
         }
@@ -674,26 +559,9 @@ impl DirectoryPages {
         } else {
             policy.directory_page_bytes
         };
-        let mut window = usize::try_from(preferred_bytes.unwrap_or(byte_default))
+        let window = usize::try_from(preferred_bytes.unwrap_or(byte_default))
             .unwrap_or(usize::MAX)
             .min(ENTRY_BYTES);
-        if matches!(session.request, Query::Directory { .. }) {
-            // Cached pages, building packets and their reply copies all need room in the same
-            // ledger. Evict old replay pages only under pressure; the current page stays visible.
-            loop {
-                let available = self
-                    .ledger
-                    .maximum
-                    .load(Ordering::Acquire)
-                    .saturating_sub(self.ledger.used.load(Ordering::Acquire));
-                if available >= (window as u64).saturating_mul(4) || reader.history.is_empty() {
-                    window =
-                        window.min(usize::try_from(available / 4).unwrap_or(usize::MAX).max(1));
-                    break;
-                }
-                reader.history.pop_first();
-            }
-        }
         let timer = tokio::time::sleep(Duration::from_secs(policy.search_slice_secs));
         tokio::pin!(timer);
         loop {
@@ -717,14 +585,7 @@ impl DirectoryPages {
                 Some(Err(error)) => reader.failure = Some(Arc::new(error)),
                 Some(Ok(mut hit)) => {
                     let available = window.saturating_sub(reader.bytes);
-                    let status_bytes = if matches!(session.request, Query::Directory { .. }) {
-                        super::STATUS_BYTES
-                    } else {
-                        0
-                    };
-                    if !reader.building.is_empty()
-                        && hit.hit.bytes()? + status_bytes + 1 > available
-                    {
+                    if !reader.building.is_empty() && hit.hit.bytes()? + 1 > available {
                         reader.pending = Some(hit);
                         break;
                     }
@@ -744,7 +605,7 @@ impl DirectoryPages {
                             }
                         }
                     }
-                    let bytes = hit.hit.bytes()? + status_bytes + 1;
+                    let bytes = hit.hit.bytes()?.saturating_add(1);
                     if bytes + 2 > ENTRY_BYTES {
                         return Err(super::too_large(bytes));
                     }
@@ -756,12 +617,6 @@ impl DirectoryPages {
                 }
             }
         }
-        let as_of = self.clock.time();
-        if matches!(session.request, Query::Directory { .. }) && as_of < session.observed_from {
-            return Err(HostError::Changed(
-                "the clock moved backwards during the folder observation".to_owned(),
-            ));
-        }
         let mut cached_bytes =
             std::mem::size_of::<Session>() + serde_json::to_vec(&session.request)?.len();
         for packet in &reader.building {
@@ -772,38 +627,9 @@ impl DirectoryPages {
                     .saturating_add(std::mem::size_of::<Hit>()),
             );
         }
-        if matches!(session.request, Query::Directory { .. })
-            && let Some((old, result)) = reader.last.take()
-        {
-            let base = u64::try_from(
-                std::mem::size_of::<Session>() + serde_json::to_vec(&session.request)?.len(),
-            )
-            .unwrap_or(u64::MAX);
-            let bytes = reader._charge.bytes.saturating_sub(base);
-            reader._charge.bytes -= bytes;
-            reader.history.insert(
-                old,
-                (
-                    result,
-                    Charge {
-                        ledger: Arc::clone(&self.ledger),
-                        bytes,
-                    },
-                ),
-            );
-        }
-        loop {
-            match reader
-                ._charge
-                .resize(self, u64::try_from(cached_bytes).unwrap_or(u64::MAX))
-            {
-                Ok(()) => break,
-                Err(HostError::Busy(_)) if !reader.history.is_empty() => {
-                    reader.history.pop_first();
-                }
-                Err(error) => return Err(error),
-            }
-        }
+        reader
+            ._charge
+            .resize(self, u64::try_from(cached_bytes).unwrap_or(u64::MAX))?;
         let mut names = Vec::new();
         let mut matches = Vec::new();
         let mut entries = Vec::new();
@@ -827,31 +653,6 @@ impl DirectoryPages {
             })?))
         };
         let result = match &session.request {
-            Query::Directory { .. } => {
-                names.sort_by(|a, b| {
-                    (a.kind != DirEntryKind::Dir, a.name.to_lowercase(), &a.name).cmp(&(
-                        b.kind != DirEntryKind::Dir,
-                        b.name.to_lowercase(),
-                        &b.name,
-                    ))
-                });
-                let now = self.clock.now();
-                Page::Directory(super::Page {
-                    entries: names,
-                    revision: orch_types::Hash::of(session.id.as_bytes()),
-                    next_cursor,
-                    observed_from: session.observed_from,
-                    as_of,
-                    expires_at: Time::new(
-                        chrono::Duration::try_seconds(
-                            i64::try_from(policy.directory_idle_secs).unwrap_or(i64::MAX),
-                        )
-                        .and_then(|idle| now.checked_add_signed(idle))
-                        .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC),
-                    ),
-                    observation: Arc::clone(&session.observation),
-                })
-            }
             Query::Files(request) => Page::Files(FsSearchResult {
                 names: (request.scope == FileSearchIn::Names).then_some(names),
                 matches,
@@ -1014,48 +815,6 @@ fn send(
     tokio::runtime::Handle::current().block_on(send_async(resources, output, hit, cancel))
 }
 
-pub(super) fn is_cursor(text: &str) -> bool {
-    text.len() <= crate::paths::PATH_MAX_BYTES
-        && URL_SAFE_NO_PAD
-            .decode(text)
-            .ok()
-            .is_some_and(|bytes| serde_json::from_slice::<Cursor>(&bytes).is_ok())
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one directory read retains its owned operation, target, cursor and name selection"
-)]
-fn level(
-    resources: &Resources,
-    files: &Files,
-    path: &str,
-    prefix: Option<&str>,
-    location: &DirectoryLocation,
-    seen: &AtomicU64,
-    cancel: &CancellationToken,
-    output: &mpsc::Sender<Result<Packet>>,
-) -> Result<()> {
-    let path = files.parse(path)?;
-    let stream = files.live_directory_stream(&path)?.with_prefix(prefix);
-    if stream.location() != location {
-        return Err(stale());
-    }
-    let _reader = {
-        let cache = resources.cache()?;
-        charged(&cache, stream.footprint())?
-    };
-    for entry in stream {
-        if cancel.is_cancelled() {
-            return Err(HostError::Cancelled);
-        }
-        let entry = entry?;
-        seen.fetch_add(1, Ordering::AcqRel);
-        send(resources, output, Hit::Name(entry), cancel)?;
-    }
-    Ok(())
-}
-
 fn traverse(
     resources: &Resources,
     files: &Files,
@@ -1113,28 +872,11 @@ fn traverse(
     let mut hinted = std::collections::HashSet::new();
     let mut hint_credit = Vec::new();
     if !content && let Some((index, rows)) = hints {
-        let mut last: Option<(RelPath, Charge)> = None;
-        for _ in 0..rows {
+        for path in index.matching_paths(&start, &request.query, request.case, rows) {
             if cancel.is_cancelled() {
                 return Err(HostError::Cancelled);
             }
-            let next = index.matching_path_after(
-                &start,
-                &request.query,
-                request.case,
-                last.as_ref().map(|(path, _)| path),
-                |bytes| {
-                    let cache = resources.cache()?;
-                    charged(&cache, bytes)
-                },
-            )?;
-            let Some(candidate) = next else { break };
-            last = Some(candidate);
-            let path = &last
-                .as_ref()
-                .ok_or_else(|| HostError::Internal("the recent candidate disappeared".into()))?
-                .0;
-            let Ok(current) = files.stat(path) else {
+            let Ok(current) = files.stat(&path) else {
                 continue;
             };
             let credit = {
@@ -1142,12 +884,12 @@ fn traverse(
                 charged(
                     &cache,
                     path.as_str().len()
-                        + 2 * std::mem::size_of::<RelPath>()
-                        + 4 * std::mem::size_of::<usize>(),
+                        + std::mem::size_of::<RelPath>()
+                        + 2 * std::mem::size_of::<usize>(),
                 )?
             };
             hint_credit.push(credit);
-            hinted.insert(path.clone());
+            hinted.insert(path);
             seen.fetch_add(1, Ordering::AcqRel);
             send(resources, output, Hit::Name(current.entry), cancel)?;
         }
@@ -1176,9 +918,6 @@ fn traverse(
             continue;
         };
         let entry = entry?;
-        if entry.kind.is_unavailable() {
-            continue;
-        }
         let path = files.parse(&entry.path)?;
         if content {
             if entry.name == ".git" {

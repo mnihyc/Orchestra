@@ -152,7 +152,7 @@ export function SourceFields({ element, value, onChange, programs, defaultTitle,
         if (program.templateId === null || program.templateId === '' || program.templateName === null || program.templateName === undefined || program.templateName === '') return choice;
         const subject: ResourceSubject = { kind: 'template', template: { id: program.templateId, name: program.templateName } };
         const preview = resourcePreview(subject);
-        return { ...choice,recent:{kind:'template',key:JSON.stringify([program.templateId,program.choice??program.name])},fullLabel: label, name: <ResourceSentence text={label} resources={[{ label: program.templateName, subject }]} card={false} />, preview: { label: preview.label, content: preview.content, hint: preview.hint, resource:preview.resource } };
+        return { ...choice, fullLabel: label, name: <ResourceSentence text={label} resources={[{ label: program.templateName, subject }]} card={false} />, preview: { label: preview.label, content: preview.content, hint: preview.hint, resource:preview.resource } };
       })} placeholder={t('providerSources.chooseProgram')} />
       {program === undefined ? <InlineAlert tone="info">{t('providerSources.programUnavailable')}</InlineAlert> : <>
         <p className="text-sm text-text-muted">{program.reports === null ? t('providerSources.reportsUnread') : element === 'models' ? t('providerSources.listsModels') : program.reports.length === 0 ? t('providerSources.reportsNone') : t('providerSources.reports',{members:reportedMembers})}</p>

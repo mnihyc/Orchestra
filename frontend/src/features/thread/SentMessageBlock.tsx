@@ -64,7 +64,7 @@ function PendingWords({ threadId, input }: { threadId: string; input: ThreadInpu
           <Button size="sm" type="submit" pending={write.isPending} disabled={locked || !mine || content.length === 0}>{t('composer.queue.save')}</Button>
           <Button size="sm" variant="ghost" disabled={write.isPending} onClick={() => setEditing(false)}>{t('common.cancel')}</Button>
         </div>
-      </form> : input.content.map((part, index) => <Part key={index} part={part} imageDeliveries={input.native_image_delivery?.filter((receipt) => receipt.part === index)} thread={threadId} owner={input.author ?? undefined} updatedAt={input.created_at} />)}
+      </form> : input.content.map((part, index) => <Part key={index} part={part} thread={threadId} owner={input.author ?? undefined} updatedAt={input.created_at} />)}
     </div>
     {may && pending && !editing && <div className="flex items-center gap-1">
       {mine && <IconButton size="sm" label={t('composer.queue.editRow', { number: 1 })} icon={<Pencil aria-hidden />} disabled={locked} onClick={() => { setWords(editableWords(input.content)); setEditing(true); }} />}

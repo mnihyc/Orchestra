@@ -51,7 +51,7 @@ describe.each([['en', 'light'], ['en', 'dark'], ['zh-CN', 'light'], ['zh-CN', 'd
     expect(within(dialog).getByRole('list', { name: i18n.t('models.groups.of') })).toHaveTextContent('vendor-family');
     expect(within(dialog).getByRole('list', { name: i18n.t('models.groups.of') })).not.toHaveTextContent('new-family');
     await user.click(within(dialog).getByRole('button', { name: i18n.t('providers.models.save') }));
-    await waitFor(() => expect(calls.save).toHaveBeenCalledExactlyOnceWith(provider.id, model.id, { expected: { parameters: model.parameters, groups: model.groups }, parameters: {}, groups: ['kept', 'vendor-family'] }));
+    await waitFor(() => expect(calls.save).toHaveBeenCalledExactlyOnceWith(provider.id, model.id, { parameters: {}, groups: ['kept', 'vendor-family'] }));
   });
 
   it('keeps a lowered zero limit, while allowing removal of the proposal and unchanged old membership', async () => {
