@@ -1,0 +1,8 @@
+contracts
+fmt
+clippy
+test -p orch-access-contract --lib
+test -p orch-engine --test source
+test -p orch-engine --lib -- sessions
+test -p orch-api-core --test threads_read --test workspace_looking
+test -p orch-authz --lib

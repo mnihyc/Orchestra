@@ -5,6 +5,7 @@
 import { FLOATING_EDGE as EDGE, FLOATING_GAP as GAP, floatingClasses, floatingRoom } from '@/ui/floating';
 import { onPromptOpened } from '@/ui/PromptScope';
 import { AUTOMATIC_FOCUS } from '@/ui/focus';
+import { surfaceOpen } from '@/ui/surfaces';
 
 export const OVERFLOW_REST_MS = 400;
 /** Enough time to cross the same six-pixel gap used by the ordinary tooltip. */
@@ -276,7 +277,8 @@ export function installOverflowTooltips(doc: Document): () => void {
     hide();
     // This value hint sits above an inspection or prompt. Its Escape must finish
     // before that underlying layer handles the same key.
-    if (top) { event.preventDefault(); event.stopPropagation(); }
+    // With a list, a menu or a dialog open the key is that surface's: the hint closes and the same key goes on to it.
+    if (top && !surfaceOpen(doc)) { event.preventDefault(); event.stopPropagation(); }
   }
   function anchorVisible(source: HTMLElement): boolean {
     const box = source.getBoundingClientRect();
