@@ -111,6 +111,9 @@ export interface Answer {
   cookies?: Record<string, string | null>;
   /** Lines written as each is ready, as a page's first reads are sent: the answer ends when they all are written. */
   lines?: AsyncIterable<string>;
+  /** For an answer in lines: the JSON a case may ask for as this request's answer (a sign-in's session, which a case reads
+   * after the page has gone on to its landing). */
+  kept?: unknown;
 }
 
 export interface Subscriber {
@@ -354,6 +357,7 @@ export class World {
     this.firstSteps = new FirstStepsWorld(this);
     this.users.inbox = this.notifications;
     this.users.onJoin = (listener) => this.requestFeeds.prime(listener);
+    this.users.onTell = (username, data) => this.hierarchyReadersChanged(username, data);
     this.outbox = [];
     this.delayMs = scenario.delayMs ?? 0;
     this.confirmAddresses = scenario.confirmAddresses ?? false;
@@ -1068,8 +1072,13 @@ export class World {
 
   tree(person: Person, orgId: string, since: number | null, query = new URLSearchParams()): Answer {
     const tree=this.trees.get(orgId);
-    if(tree===undefined||!this.orgsOf(person).some((org)=>org.id===orgId))return refuse(404,'not_found','no such org');
+    if(tree===undefined)return refuse(404,'not_found','no such org');
     const parent=query.get('parent_id'),pathTo=query.get('path_to'),text=query.get('q'),kind=query.get('kind'),below=query.get('below_id'),sort=query.get('sort');
+    // The server asks no membership of the org for the way to a node: it asks that the caller may see the node itself
+    // (`require_path_target`, routes/nodes/tree.rs), so that somebody let into a thread below places they may not see reads
+    // the way to it. Every other read of a tree is the members'.
+    const member=this.orgsOf(person).some((org)=>org.id===orgId);
+    if(!member&&(pathTo===null||!this.places.rowsFor(person,[...tree.nodes.values()].filter((row)=>row.id===pathTo&&!row.deleted),null).some((row)=>row.id===pathTo)))return refuse(404,'not_found','no such org');
     const scoped=parent!==null||pathTo!==null||text!==null||kind!==null||below!==null||sort!==null||query.get('include_threads')==='false';
     if(since!==null&&(scoped||query.has('cursor')||query.has('limit')))return refuse(400,'request.invalid','since cannot be combined with a snapshot selector');
     const limit=Number(query.get('limit')??(scoped?50:5000));
@@ -1131,7 +1140,9 @@ export class World {
           const held=this.threads.thread(person,child).my_last_read_seq??null;
           return held!==null?child.thread.activity_seq>held:child.thread.activity_seq>0&&this.places.access(person,child.id).effective_subscription!=='off';
         });
-        return {has_children:children.some((child)=>child.parent_id===node.id),unread,mentions:0,waiting:children.reduce((sum,child)=>sum+(child.thread?.pending_approvals??0),0),urgency:urgency??null};
+        // The chat of a place adds to every row above it, not to its own (tree_fold.rs, `nodes`: the path without the row itself; the row's own chat is the page's glyph): unread, and the mentions that wait.
+        const chats=children.map((child)=>this.chats.foldedSignal(person.me.username,child.chat.id));
+        return {has_children:children.some((child)=>child.parent_id===node.id),unread:unread||chats.some((chat)=>chat.unread),mentions:chats.reduce((sum,chat)=>sum+chat.mentions,0),waiting:children.reduce((sum,child)=>sum+(child.thread?.pending_approvals??0),0),urgency:urgency??null};
       };
       const archived=inside.filter((child)=>child.archived);
       return {...node,folded:{...facts(inside.filter((child)=>!child.archived)),...(node.id===orgId?{small_tree:inside.length<=limit}:{}),...(archived.length===0?{}:{archived:facts(archived)})}};
@@ -1164,6 +1175,20 @@ export class World {
       const ancestors=(body.ancestors??[]).map((row)=>row.content_hidden||row.folded===null||row.folded===undefined?row:{...row,folded:{...row.folded,small_tree:undefined}});
       return [{hierarchy:{...body,nodes:rows,ancestors},window}];
     });
+  }
+
+  /**
+   * What the server does on read_state, continuation_read_state, subscription, chat_state, chat and the sidebar state of a person
+   * (realtime/sync.rs, `hierarchy_readers_changed`): the hierarchy rows they follow are cut again for them, so that the folded facts
+   * of a closed row (unread inside, waiting, running) follow what they have read and follow.
+   */
+  hierarchyReadersChanged(username:string,event:Record<string,unknown>):void {
+    const what=event.what;
+    if(!(what==='read_state'||what==='continuation_read_state'||what==='subscription'||what==='chat_state'||what==='chat'||(what==='state'&&event.key==='sidebar')))return;
+    for(const [socket,views] of this.hierarchyViews){
+      const reader=this.places.readerOf(socket);if(reader?.me.username!==username)continue;
+      for(const [id,view]of views)for(const data of this.hierarchySnapshot(reader,view.feed,view.queries))socket.send({op:'event',id,feed:view.feed,data});
+    }
   }
 
   openHierarchy(subscriber:Subscriber,id:number,feed:string):void {
