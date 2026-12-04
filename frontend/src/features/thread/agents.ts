@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 
 import { recordedItem } from '@/features/timeline/historical';
 import { isOver } from '@/features/timeline/rows';
-import { subagentLine, subagentTask, subagentToolCount } from '@/features/timeline/subagents';
+import { approvalStream, subagentLine, subagentTask, subagentToolCount } from '@/features/timeline/subagents';
 import type { BackgroundWork, OutlineEntry, SubagentState } from '@/generated/api-types';
 import { agentCatalogItems, type ThreadView, useThreadPart } from '@/realtime/stores/thread';
 
@@ -88,15 +88,31 @@ export function listAgents(view: Pick<ThreadView, 'items' | 'streams' | 'turns' 
     entry.task = state === 'running' ? task : null;
     entries.set(task.item_id, { seq: held?.seq ?? Number.MAX_SAFE_INTEGER, updated: held?.updated ?? 0, entry });
   }
+  // The program files every request beside the main conversation: the one that asks is found by what it asks about.
+  const asking = new Set<string>();
+  for (const item of view.items.values()) {
+    const stream = item.kind === 'approval' && item.status === 'pending' ? approvalStream(view, item) : null;
+    if (stream !== null) asking.add(stream);
+  }
   for (const { entry } of entries.values()) {
     const running = entry.state === 'running';
     const own = view.streams.get(entry.stream) ?? [];
-    entry.waiting = running && own.some((id) => { const held = view.items.get(id); return held?.kind === 'approval' && held.status === 'pending'; });
+    entry.waiting = running && (asking.has(entry.stream) || own.some((id) => { const held = view.items.get(id); return held?.kind === 'approval' && held.status === 'pending'; }));
     entry.line = subagentLine(view, entry.stream, running, t) ?? entry.line;
     // Counted only where the step that started it is held: its items follow it.
     entry.tools = view.items.has(entry.id) ? subagentToolCount(view, entry.stream) : null;
   }
   return [...entries.values()].sort((one, other) => one.seq - other.seq).map(({ entry }) => entry);
+}
+
+/** The agents that work now: the main agent while a turn runs, and each running or waiting sub-agent. */
+export function activeAgents(entries: readonly AgentEntry[], mainRunning: boolean): number {
+  return (mainRunning ? 1 : 0) + entries.filter((entry) => entry.state === 'running').length;
+}
+
+/** The words of the header's button: "Agents" while none works, else how many do. */
+export function agentsLabel(t: TFunction, active: number): string {
+  return active === 0 ? t('thread.agents.title') : t('thread.agents.count', { count: active });
 }
 
 /** What the header says of the agents: how many, and a dot where one needs a person, one works, or (when none does) one failed. */

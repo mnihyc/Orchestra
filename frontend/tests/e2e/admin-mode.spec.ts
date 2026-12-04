@@ -4,7 +4,7 @@ import { asAdmin } from './admin-mode-support.ts';
 import { secondReader } from './chat-support.ts';
 import { ACME, PEOPLE, scenario, signIn, screenAddress } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 async function privateDocument(): Promise<string> {
   const response = await fetch(`${DOUBLE}/__double/documents/make`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ user: 'dora', node: ACME.fixLogin, title: 'A private canary', private: true, count: 1 }) });
