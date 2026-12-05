@@ -24,3 +24,14 @@ for (const locale of ['en', 'zh-CN'] as const) it(`shows only a positive native 
   expect(body).toHaveTextContent(locale === 'en' ? 'Not reported' : '尚未报告');
   expect(body.querySelector('time')).toBeNull();
 });
+
+it('leaves out the facts nobody reported unless it is asked for all of them', () => {
+  const at = '2026-11-15T10:00:00.000Z';
+  const view = show(<NativeHistoryFacts inline onlyReported lifetime={{ state: 'retained', idle_eligible_at: { state: 'unreported' }, policy_days: null, policy_source: null, policy_observed_at: null, removed_at: null, observed_at: at }} />);
+  expect(view.container).toHaveTextContent('Session files kept');
+  expect(view.container).not.toHaveTextContent('Not reported');
+  view.rerender(<NativeHistoryFacts inline onlyReported lifetime={undefined} />);
+  expect(view.container.querySelector('[data-fact-disclosure-body]')).toBeNull();
+  view.rerender(<NativeHistoryFacts inline lifetime={undefined} />);
+  expect(view.container).toHaveTextContent('Not reported');
+});

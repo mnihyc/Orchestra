@@ -81,7 +81,7 @@ async fn commands_that_ended_a_day_ago_go_and_younger_open_recorded_and_running_
     let failed = command(
         &db,
         machine,
-        "turn.start",
+        "fs.remove",
         json!({}),
         over_a_day,
         Some(Ending::Failed(&refused)),

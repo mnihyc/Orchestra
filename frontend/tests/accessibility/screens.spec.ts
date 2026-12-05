@@ -159,7 +159,8 @@ test('the workbench is worked by keyboard alone: from area to area, into the tre
   await page.getByRole('menuitem', { name: 'Bottom panel', exact: true }).press('Enter');
   await page.getByRole('tablist', { name: 'Bottom panel', exact: true }).getByRole('tab', { name: 'Terminal', exact: true }).click();
   await page.keyboard.press('Alt+2');
-  const movedOutline = page.getByRole('tablist', { name: 'Bottom panel', exact: true }).getByRole('tab', { name: 'Outline · Main thread · Fix login', exact: true });
+  // A tab names its thread and place only where another tab has the same name.
+  const movedOutline = page.getByRole('tablist', { name: 'Bottom panel', exact: true }).getByRole('tab', { name: /^Outline(?: · Main thread · Fix login)?$/u });
   await expect(movedOutline).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Alt+w');
   await expect(movedOutline).toHaveCount(0);
@@ -169,7 +170,8 @@ test('a kept environment card is keyboard scrollable and returns focus to its tr
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page);
   await page.goto(`/thread/${ACME.mainThread}`);
-  const trigger = page.getByRole('button', { name: 'Environment: Workspace', exact: true });
+  // The status bar holds the field of where the thread runs; the environment's card opens from its name on the thread's page.
+  const trigger = page.getByRole('button', { name: 'Workspace', exact: true });
   await trigger.focus();
   await page.keyboard.press('Enter');
   const card = page.getByRole('dialog', { name: 'Workspace', exact: true });

@@ -130,6 +130,7 @@ async fn a_thread_goes_from_its_making_to_the_agents_answer_through_the_whole_sy
         .call(ThreadInputCreate, &[&id])
         .token(&ada.token)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             plan: false,
             content: text("Why does the login redirect loop?"),
             delivery: Delivery::Queue,
@@ -223,6 +224,7 @@ async fn a_thread_goes_from_its_making_to_the_agents_answer_through_the_whole_sy
         .call(ThreadInputCreate, &[&id])
         .token(&bea.token)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             plan: false,
             content: text("Let me in"),
             delivery: Delivery::Queue,
@@ -257,6 +259,7 @@ async fn a_thread_goes_from_its_making_to_the_agents_answer_through_the_whole_sy
         .call(ThreadInputCreate, &[&id])
         .token(&cai.token)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             plan: false,
             content: text("Me too"),
             delivery: Delivery::Queue,
