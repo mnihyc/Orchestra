@@ -1,0 +1,2 @@
+test -p orch-api-core --test environments -- eleven_environments
+test -p orch-adapter-codex --test upgrade_controls

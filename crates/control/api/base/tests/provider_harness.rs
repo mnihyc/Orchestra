@@ -304,6 +304,14 @@ async fn unreported_profile(s: &Scene) -> Id {
     s.rig
         .lets_use("agent", fresh, "agent.use", &s.ada, json!({}))
         .await;
+    // A profile other than the one that keeps the login works on a copy of it, so the provider allows one.
+    sqlx::query(
+        "UPDATE providers SET arrangements = ARRAY['separated','credential_shared'] WHERE id = $1",
+    )
+    .bind(s.on.provider)
+    .execute(s.rig.db.pool())
+    .await
+    .unwrap();
     fresh
 }
 
