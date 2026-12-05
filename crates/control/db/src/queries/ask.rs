@@ -482,6 +482,7 @@ pub async fn input_turn(conn: &mut Conn, input: Id, turn: Id) -> Result<(), DbEr
 
 /// Permanently collect the history and private references of the locked conversations.
 async fn delete_histories(tx: &mut Tx, ids: &[Id], at: DateTime<Utc>) -> Result<u64, DbError> {
+    crate::pool::discard_attempt_facts();
     if ids.is_empty() {
         return Ok(0);
     }
