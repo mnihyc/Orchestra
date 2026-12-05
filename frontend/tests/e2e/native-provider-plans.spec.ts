@@ -16,7 +16,7 @@ const PLANS = [
 ] as const;
 
 async function seedProviderFacts(provider: Provider, onRefresh = false): Promise<void> {
-  const double = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+  const double = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
   const response = await fetch(`${double}/__double/resources/provider-facts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
