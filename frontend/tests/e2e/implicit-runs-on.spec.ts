@@ -86,8 +86,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     await scenario(); await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: theme });
     const t = await language(page, request, locale, theme); const { previews, admitted } = await availability(page);
     await page.goto(`/thread/${ACME.mainThread}`); const form = await openChange(page, t, 'fork');
-    const destination = form.getByRole('combobox', { name: t('duplicate.destination'), exact: true });
-    await destination.fill('Fix login'); await page.getByRole('option', { name: /Fix login/ }).click();
+    // The destination is chosen in the shared place tree, which its field opens with a search of its own.
+    await form.getByRole('combobox', { name: t('duplicate.destination'), exact: true }).click();
+    await page.getByRole('searchbox', { name: t('settings.place.placeholder'), exact: true }).fill('Fix login');
+    await page.getByRole('treeitem', { name: /Fix login$/ }).click();
     // The provider is the model's: choosing a model of the Codex subscription chooses it, with its keeper agent.
     await form.getByRole('button', { name: new RegExp(`^${t('composer.model.chip')}`) }).click();
     await page.getByRole('menuitemradio', { name: 'GPT-5.5 Codex', exact: true }).click();
