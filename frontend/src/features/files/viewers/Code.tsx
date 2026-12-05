@@ -57,7 +57,7 @@ type CodeViewerProps = Omit<ViewerProps, 'tabId' | 'head'> & {
   head: FileHead | null;
 };
 
-export default function CodeViewer({ door, path, head, line, endLine, lineRequest, tabId, whyReadOnly, thread, onText, workspaceBinding: binding = null }: CodeViewerProps) {
+export default function CodeViewer({ door, path, head, gone = false, line, endLine, lineRequest, tabId, whyReadOnly, thread, onText, workspaceBinding: binding = null }: CodeViewerProps) {
   const source = useFileSource();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -65,7 +65,8 @@ export default function CodeViewer({ door, path, head, line, endLine, lineReques
   const format = useFormatContext();
   const loaded = useFileText(door, path, head?.brought);
   const name = head?.stat.name ?? path.split('/').at(-1) ?? path;
-  const absent = head === null;
+  /** Nothing is at the path: never made, or deleted under the text this tab holds. A deletion is a version like any other: the person chooses before the file is made again. */
+  const absent = head === null || gone;
   const arrived = useMemo(() => absent
     ? { text: '', version: 'absent', expected: 'none', total: 0, cut: false }
     : loaded.text === null ? null : { ...loaded.text, version: loaded.text.hash, expected: loaded.text.hash }, [absent, loaded.text]);
@@ -162,6 +163,8 @@ export default function CodeViewer({ door, path, head, line, endLine, lineReques
     setSaveError(null);
     try {
       const stat = await writeFile(door, path, editor.getText(), expected);
+      // A file made again is read again before its text counts as saved: the tab never says "deleted" over a file that is there.
+      if (gone) await invalidateHead(queryClient, door, path, binding ?? undefined);
       setBase(stat.hash ?? expected);
       editor.markSaved();
       forgetUnsaved(userId, door.environmentId, path, binding);
@@ -180,7 +183,7 @@ export default function CodeViewer({ door, path, head, line, endLine, lineReques
     } finally {
       setSaving(false);
     }
-  }, [readOnly, saving, comparing, arrived, base, door, path, userId, queryClient, head, binding]);
+  }, [readOnly, saving, comparing, arrived, base, door, path, userId, queryClient, head, gone, binding]);
   useViewSaveGuard(tabId, {
     save: async () => { await save(); return !dirtyNow.current; },
     discard: () => { forgetUnsaved(userId, door.environmentId, path, binding); dirtyNow.current = false; setDirty(false); },
@@ -221,7 +224,7 @@ export default function CodeViewer({ door, path, head, line, endLine, lineReques
   if (head?.brought.state === 'unavailable') {
     return <Unavailable reason={head.brought.reason} />;
   }
-  if (head !== null && loaded.error !== null) {
+  if (!absent && loaded.error !== null) {
     return <ErrorState compact className="h-full" error={loaded.error} onRetry={() => void invalidateHead(queryClient, door, path, binding ?? undefined)} />;
   }
   if (shown === null) return <SkeletonRows rows={8} />;
@@ -253,6 +256,7 @@ export default function CodeViewer({ door, path, head, line, endLine, lineReques
       {conflict && (
         <ChangedBar
           by={null}
+          deleted={absent}
           comparing={comparing}
           pending={arrived === null || arrived.expected === base}
           onCompare={() => setComparing(true)}
@@ -343,7 +347,7 @@ export default function CodeViewer({ door, path, head, line, endLine, lineReques
           fieldClassName="w-(--field-narrow)"
         />
         {cursor !== null && cursor.endings !== 'none' && <span>{cursor.endings}</span>}
-        {head === null && base === 'none' && <span>{t('files.name.newFile')}</span>}
+        {absent && base === 'none' && <span>{t('files.name.newFile')}</span>}
         {dirty && <span className="font-medium text-text">{t('files.edit.unsaved')}</span>}
       </div>
       <ConfirmDialog

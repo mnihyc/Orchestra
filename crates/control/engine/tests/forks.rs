@@ -2636,8 +2636,9 @@ async fn a_switch_to_another_environment_keeps_the_session_moves_the_files_and_s
     // its conversation; placement or an unused template ID cannot imply one.
     {
         let mut conn = rig.world.pool.acquire().await.unwrap();
+        // An environment made from a template is a unit though no host declares its driver (4ea859cb0f).
         assert!(
-            !orch_db::queries::environment_facts::has_unit(&mut conn, rig.world.environment)
+            orch_db::queries::environment_facts::has_unit(&mut conn, rig.world.environment)
                 .await
                 .unwrap()
         );
