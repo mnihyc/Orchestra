@@ -1,0 +1,1 @@
+web-e2e tests/e2e/resources-expected.spec.ts:227 --retries=0 --reporter=line
