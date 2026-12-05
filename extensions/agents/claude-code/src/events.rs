@@ -665,6 +665,9 @@ pub struct EventMapper {
     requested_model: Option<(String, String)>,
     requested_permission_mode: Option<String>,
     reported_permission_mode: Option<(Frame, String)>,
+    /// While a proceeded plan leaves plan mode, the mode the program reports is kept here and not told.
+    leaving_plan: bool,
+    held_permission_report: Option<(Frame, String)>,
     /// Replayed init frames do not repeat the same current-turn notice.
     reroute_noticed: Option<String>,
     /// What the stream has said of a failure during this turn, for the `result` that ends it.
@@ -747,6 +750,8 @@ impl EventMapper {
             requested_model: None,
             requested_permission_mode: None,
             reported_permission_mode: None,
+            leaving_plan: false,
+            held_permission_report: None,
             reroute_noticed: None,
             failure: Notes::default(),
             last_failure_row: None,
@@ -924,6 +929,8 @@ impl EventMapper {
         self.native_counts.start(fresh);
         self.running_model = None;
         self.reported_permission_mode = None;
+        self.leaving_plan = false;
+        self.held_permission_report = None;
         self.reroute_noticed = None;
         self.native_generation = self.native_generation.saturating_add(1);
         self.resuming_process = false;

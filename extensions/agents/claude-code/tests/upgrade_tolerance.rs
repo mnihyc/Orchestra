@@ -9,8 +9,20 @@ mod common;
 use common::corpus::{Actor, WAIT, barrier, from_native, handshake, input, to_native, turn};
 use orch_adapter_claude_code::{conversation::Command, sessions::Origin};
 use orch_agent_contract::session::ApprovalDecision;
-use orch_testkit::harness_corpus::{Frame, assert_unrecognized, collect_through};
+use orch_testkit::harness_corpus::{Frame, Observation, assert_unrecognized, collect_through};
 use serde_json::json;
+
+/// What the observations hold besides the opening's own report of the tool configuration the program received
+/// (b06b3b61e7): each opening makes one, and the cases below are about what comes after it.
+fn after_the_opening_report(observed: Vec<Observation>) -> Vec<Observation> {
+    observed
+        .into_iter()
+        .filter(|row| {
+            !(row.name == "item.completed"
+                && row.body["payload"]["data"]["change"] == "mcp_configuration")
+        })
+        .collect()
+}
 
 #[tokio::test]
 async fn future_stream_methods_are_counted_while_active_or_idle_without_admitting_work_or_private_data()
@@ -30,7 +42,7 @@ async fn future_stream_methods_are_counted_while_active_or_idle_without_admittin
         frames.extend(barrier());
         let mut actor = Actor::start(frames, Origin::New, idle).await;
         actor.opened.as_ref().unwrap();
-        let observed = actor.collect().await;
+        let observed = after_the_opening_report(actor.collect().await);
         assert_unrecognized(&observed, "Claude Code", "stream_event/future_update", 2).unwrap();
         let completed: Vec<_> = observed
             .iter()
@@ -81,7 +93,7 @@ async fn unknown_events_and_methods_are_counted_without_raw_logging_or_an_invent
         frames.extend(barrier());
         let mut actor = Actor::start(frames, Origin::New, idle).await;
         actor.opened.as_ref().unwrap();
-        let observed = actor.collect().await;
+        let observed = after_the_opening_report(actor.collect().await);
         assert_unrecognized(&observed, "Claude Code", "future_update", 2).unwrap();
         assert_unrecognized(&observed, "Claude Code", "control_request/future_method", 1).unwrap();
         assert!(!observed.iter().any(|row| row.name == "raw.frame"));
@@ -119,7 +131,7 @@ async fn a_malformed_native_line_is_a_visible_bounded_error_and_the_next_request
         frames.extend(barrier());
         let mut actor = Actor::start(frames, Origin::New, idle).await;
         actor.opened.as_ref().unwrap();
-        let observed = actor.collect().await;
+        let observed = after_the_opening_report(actor.collect().await);
         let errors: Vec<_> = observed
             .iter()
             .filter(|row| row.name == "item.completed")
