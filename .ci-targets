@@ -1,0 +1,4 @@
+contracts
+fmt
+test -p orch-adapter-claude-code --lib -- program_commands
+test -p orch-engine --test program_commands
