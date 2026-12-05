@@ -402,7 +402,7 @@ it('still prompts for a configured provider cap alongside cached vendor quota', 
   expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Explicit cap approval' }], 'queue', { caps: [cap.cap.id] }, undefined, false);
 });
 
-it('marks the first-message Plan default and retires the mark after an explicit choice', async () => {
+it('turns Plan on from the first-message default and off after an explicit choice, without a note', async () => {
   if (native.binding === null) throw new Error('The fixture needs its reported program');
   native = { ...native, state: 'idle', current_turn_id: null, usage: null, binding: { ...native.binding, plan_mode: true } };
   threadWriter.reset(native.id, { thread: native, turns: [] }, false);
@@ -411,17 +411,15 @@ it('marks the first-message Plan default and retires the mark after an explicit 
     show(<Composer thread={native} />);
     const plan = () => screen.getByRole('button', { name: i18n.t('composer.plan.label') });
     await waitFor(() => expect(plan()).toHaveAttribute('aria-pressed', 'true'));
-    expect(within(plan()).getByText(i18n.t('composer.plan.placeDefault'))).toBeVisible();
     await userEvent.click(plan());
     expect(plan()).toHaveAttribute('aria-pressed', 'false');
-    expect(within(plan()).queryByText(i18n.t('composer.plan.placeDefault'))).toBeNull();
     await userEvent.type(screen.getByRole('textbox', { name: i18n.t('composer.label') }), 'Work directly{Enter}');
     expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Work directly' }], 'queue', undefined, undefined, false);
   } finally { settings.pop(); }
 });
 
 
-it('marks the first-message Plan default from compact composer facts without a settings read', async () => {
+it('takes the first-message Plan default from compact composer facts without a settings read', async () => {
   if (native.binding === null) throw new Error('The fixture needs its reported program');
   native = { ...native, state: 'idle', current_turn_id: null, usage: null, binding: { ...native.binding, plan_mode: true } };
   threadWriter.reset(native.id, { thread: native, turns: [] }, false);
@@ -430,14 +428,12 @@ it('marks the first-message Plan default from compact composer facts without a s
   show(<Composer thread={native} />);
   const plan = () => screen.getByRole('button', { name: i18n.t('composer.plan.label') });
   await waitFor(() => expect(plan()).toHaveAttribute('aria-pressed', 'true'));
-  expect(within(plan()).getByText(i18n.t('composer.plan.placeDefault'))).toBeVisible();
   expect(server.settingsRead).not.toHaveBeenCalled();
   await userEvent.click(plan());
   expect(plan()).toHaveAttribute('aria-pressed', 'false');
-  expect(within(plan()).queryByText(i18n.t('composer.plan.placeDefault'))).toBeNull();
 });
 
-it('waits for the first-message setting before marking its Plan default', async () => {
+it('waits for the first-message setting before turning Plan on from its default', async () => {
   if (native.binding === null) throw new Error('The fixture needs its reported program');
   native = { ...native, state: 'idle', current_turn_id: null, usage: null, binding: { ...native.binding, plan_mode: true } };
   threadWriter.reset(native.id, { thread: native, turns: [] }, false);
@@ -448,7 +444,6 @@ it('waits for the first-message setting before marking its Plan default', async 
   const plan = () => screen.getByRole('button', { name: i18n.t('composer.plan.label') });
   await waitFor(() => expect(server.settingsRead).toHaveBeenCalledOnce());
   expect(plan()).toHaveAttribute('aria-pressed', 'false');
-  expect(within(plan()).queryByText(i18n.t('composer.plan.placeDefault'))).toBeNull();
   const resolve = finish;
   if (resolve === undefined) throw new Error('The pending setting read is required');
   await act(async () => {
@@ -456,7 +451,6 @@ it('waits for the first-message setting before marking its Plan default', async 
     await pending;
   });
   await waitFor(() => expect(plan()).toHaveAttribute('aria-pressed', 'true'));
-  expect(within(plan()).getByText(i18n.t('composer.plan.placeDefault'))).toBeVisible();
 });
 
 

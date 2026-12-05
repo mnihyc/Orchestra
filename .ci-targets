@@ -1,0 +1,2 @@
+web-e2e tests/e2e/thread-controls.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/floating-layers.spec.ts --retries=0 --reporter=line

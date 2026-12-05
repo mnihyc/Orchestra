@@ -19,6 +19,7 @@ import { holds } from '@/lib/permissions';
 import { Button } from '@/ui/Button';
 import { Tooltip } from '@/ui/Tooltip';
 import { ComposerControlRow } from './ComposerFrame';
+import { FOLDS_NARROW, foldsInNarrow, MoreOptions } from './MoreOptions';
 
 export interface ComposerControlsProps {
   thread: Thread;
@@ -61,16 +62,24 @@ export function ComposerControls({ thread, readOnly = false, attachment, model, 
     <div className="ml-auto flex shrink-0 items-center gap-2" data-composer-delivery>{notices}<span data-composer-control="context"><ContextRing thread={thread} side="top" readOnly={!mayDrive} /></span><span data-composer-control="send">{delivery}</span></div>
   </ComposerControlRow>;
   const line = access ?? (gone.length > 0 ? <GoneLine thread={thread} gone={gone} canChange={canBind && onChooseModel !== undefined} reason={bindingReason} onChooseModel={() => onChooseModel?.()} /> : undefined);
-  return <><ComposerControlRow label={t('composer.row.label')}>
+  // Where the container is narrow (a phone) the environment, agent, effort, Plan and the helps leave the row for "More options".
+  const folds = foldsInNarrow(thread);
+  const whereChip = <WhereChip thread={thread} />;
+  const agentChip = <ThreadAgentChip thread={thread} canBind={canBind} reason={bindingReason} onSetUp={() => setSettingUp(true)} />;
+  // The folded row is one line: what is left in it gives way (its words are cut) before anything wraps. A line above the controls
+  // (the access line, a gone model) shares the row, so there the controls may wrap as they always did.
+  return <><ComposerControlRow label={t('composer.row.label')} className={folds && line === undefined ? '@max-sm/composer:flex-nowrap' : undefined}>
     {line !== undefined && <div className="min-w-0 basis-full">{line}</div>}
-    <div className="flex min-w-0 flex-[1_1_auto] items-start gap-1 has-[[data-composer-chip=access]]:flex-wrap @max-sm/composer:basis-full @max-sm/composer:flex-wrap">
+    <div className={cx('flex min-w-0 flex-[1_1_auto] items-start gap-1 has-[[data-composer-chip=access]]:flex-wrap',
+      folds ? '@max-sm/composer:flex-[0_1_auto] @max-sm/composer:[&_[data-composer-chip=effort]]:hidden @max-sm/composer:[&_[data-help-control^=upload-]]:hidden' : '@max-sm/composer:basis-full @max-sm/composer:flex-wrap')}>
       <span className="inline-flex shrink-0 self-start" data-composer-control="attach">{attachment}</span>
-      <span className="inline-flex min-w-0 max-w-full" data-composer-control="where"><WhereChip thread={thread} /></span>
-      <span className="inline-flex min-w-0 max-w-full" data-composer-control="agent"><ThreadAgentChip thread={thread} canBind={canBind} reason={bindingReason} onSetUp={() => setSettingUp(true)} /></span>
-      <span className="min-w-0 max-w-full flex-[1_1_auto] @max-sm/composer:basis-full" data-composer-control="model">{model ?? <ModelEffort thread={thread} variant="composer" compact readOnly={!mayDrive} />}</span>
+      <span className={cx('inline-flex min-w-0 max-w-full', folds && FOLDS_NARROW)} data-composer-control="where">{whereChip}</span>
+      <span className={cx('inline-flex min-w-0 max-w-full', folds && FOLDS_NARROW)} data-composer-control="agent">{agentChip}</span>
+      <span className={cx('min-w-0 max-w-full flex-[1_1_auto]', !folds && '@max-sm/composer:basis-full')} data-composer-control="model">{model ?? <ModelEffort thread={thread} variant="composer" compact readOnly={!mayDrive} />}</span>
     </div>
     <span className="min-w-0 max-w-full" data-composer-control="mode"><ApprovalModePicker thread={thread} readOnly={!mayDrive} sandbox={<ConfinementPicker thread={thread} readOnly={!mayDrive} />} /></span>
-    {plan !== undefined && <span className="shrink-0" data-composer-control="plan">{plan}</span>}
+    {plan !== undefined && <span className={cx('shrink-0', folds && FOLDS_NARROW)} data-composer-control="plan">{plan}</span>}
+    {folds && <MoreOptions thread={thread} where={thread.environment === null ? null : whereChip} agent={agentChip} plan={plan} readOnly={!mayDrive} />}
     <div className={cx('ml-auto flex shrink-0 items-center', compact ? 'gap-1' : 'gap-2')} data-composer-delivery>
       {notices}
       <span className="@max-sm/composer:[&_[data-context-ring]>span]:hidden [&_[data-context-ring]]:min-h-(--control-sm)" data-composer-control="context"><ContextRing thread={thread} side="top" readOnly={!mayDrive} {...(contextOpen === undefined ? {} : { open: contextOpen })} {...(onContextOpenChange === undefined ? {} : { onOpenChange: onContextOpenChange })} /></span>
