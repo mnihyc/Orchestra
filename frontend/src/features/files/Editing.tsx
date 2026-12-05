@@ -5,6 +5,7 @@
  * again; it is removed when it is saved or discarded. A file that changed while its text was being
  * edited is never overwritten: the person is shown what happened and decides.
  */
+import { noFilesParts, noFilesReason, ShutWords, type ShutParts } from './machineDoors';
 import { GitCompare, Lock } from 'lucide-react';
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -103,6 +104,7 @@ export function ReadOnlyNote({ reason }: { reason: ReadOnlyReason }) {
   const { t } = useTranslation();
   const format = useFormatContext();
   let text: string;
+  let shut: ShutParts | null = null;
   switch (reason.kind) {
     case 'permission':
       text = t('files.edit.why.permission', { permission: workspacePermissionLabel(t, 'files.manage') });
@@ -114,7 +116,9 @@ export function ReadOnlyNote({ reason }: { reason: ReadOnlyReason }) {
           : t('files.edit.why.offline', { name: reason.environment, time: formatDateTime(reason.asOf, format) });
       break;
     case 'no_writes':
-      text = reason.machine === null ? t('files.edit.why.noWritesHere') : t('files.edit.why.noWrites', { machine: reason.machine });
+      shut = noFilesParts(t, reason.environment);
+      text = (reason.environment === undefined ? null : noFilesReason(t, reason.environment))
+        ?? (reason.machine === null ? t('files.edit.why.noWritesHere') : t('files.edit.why.noWrites', { machine: reason.machine }));
       break;
     case 'viewer':
       text = t('files.edit.why.viewer');
@@ -124,10 +128,10 @@ export function ReadOnlyNote({ reason }: { reason: ReadOnlyReason }) {
       break;
   }
   return (
-    <p className="flex items-center gap-2 border-b border-border bg-bg-subtle px-3 py-1 text-sm text-text-muted" data-testid="read-only-note">
+    <div className="flex items-center gap-2 border-b border-border bg-bg-subtle px-3 py-1 text-sm text-text-muted" data-testid="read-only-note">
       <Lock className="shrink-0" aria-hidden />
-      <span className="min-w-0 flex-1 wrap-anywhere">{text}</span>
-    </p>
+      <span className="min-w-0 flex-1 wrap-anywhere">{shut !== null && shut.command !== null ? <ShutWords parts={shut} /> : text}</span>
+    </div>
   );
 }
 

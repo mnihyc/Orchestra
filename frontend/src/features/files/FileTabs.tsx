@@ -162,7 +162,7 @@ function whyReadOnly(
 ): ReadOnlyReason | null {
   if (!mayManage) return { kind: 'permission' };
   if (isAway(environment)) return { kind: 'offline', environment: environmentName, asOf };
-  if (environment !== undefined && !environment.remote_write) return { kind: 'no_writes', machine: environment.machine?.name ?? null };
+  if (environment !== undefined && !environment.remote_write) return { kind: 'no_writes', machine: environment.machine?.name ?? null, environment };
   if (!viewer.edits || !isText) return { kind: 'viewer' };
   return null;
 }
@@ -235,14 +235,11 @@ function FileBody({ tab, of, userId, access }: { tab: Tab; of: FileTabOf; userId
 
   if (directory?.watch === 'refused') return <ErrorState compact className="h-full" error={directory.error} />;
 
-  if (error !== null && head === undefined) {
-    const gone = error instanceof ApiError && error.is('not_found');
-    return gone ? (
-      <EmptyState compact className="h-full" icon={<FileQuestion aria-hidden />} title={t('files.tab.gone', { name: baseName(of.path) })} description={of.path} />
-    ) : (
-      <ErrorState compact className="h-full" error={error} onRetry={reload} />
-    );
+  // A file found gone on its read (also the read that follows its deletion while it is open) says so in place of the old text; nothing is left to save.
+  if (error instanceof ApiError && error.is('not_found')) {
+    return <EmptyState compact className="h-full" icon={<FileQuestion aria-hidden />} title={t('files.tab.gone')} description={of.path} />;
   }
+  if (error !== null && head === undefined) return <ErrorState compact className="h-full" error={error} onRetry={reload} />;
   if (loading || head === undefined || viewer === null) return <SkeletonRows rows={8} />;
 
   const facts = factsOf(head.stat);
