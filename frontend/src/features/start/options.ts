@@ -75,7 +75,8 @@ export function useStartOptions(nodeId: string, picks: Picks, mode: Mode, enable
   // Preserve the loaded form while its newly chosen environment is being checked.
   // A different place, audience or reader never inherits that display snapshot.
   const options = query.data ?? (held?.scope === scope ? held.options : null);
-  const judged = options === null ? null : resolve(options, picks, mode, previous);
+  const viewer = useStore(client.session, (state) => state.userId);
+  const judged = options === null ? null : resolve(options, picks, { ...mode, viewer }, previous);
   const desired = judged?.fresh ? NEW_ENVIRONMENT : judged?.environment?.environment.id ?? null;
   const nativeDefault = options?.environment_default === 'shared'
     ? options.environments.find((row) => row.is_default && canUseEnvironment(row))?.environment.id : undefined;

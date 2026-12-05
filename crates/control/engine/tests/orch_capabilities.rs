@@ -1164,13 +1164,10 @@ async fn an_unavailable_native_approval_mode_starts_no_turn_and_grants_no_bounda
     let offered = world
         .engine()
         .offered_approval_modes(
-            &mut conn,
-            Some(world.environment),
             &descriptor,
             &settings.allowed_modes,
             &[common::MODEL.to_owned()],
         )
-        .await
         .unwrap();
     assert!(!offered.contains(&orch_agent_contract::descriptor::ApprovalMode::Auto));
     drop(conn);
@@ -1200,7 +1197,7 @@ async fn an_unavailable_native_approval_mode_starts_no_turn_and_grants_no_bounda
         state
             .3
             .as_deref()
-            .is_some_and(|detail| detail.contains("approval mode") && detail.contains("Auto")),
+            .is_some_and(|detail| detail == orch_engine::sessions::AUTO_CHECK_UNAVAILABLE),
         "{state:?}"
     );
     assert_eq!(

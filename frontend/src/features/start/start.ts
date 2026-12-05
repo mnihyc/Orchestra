@@ -13,7 +13,7 @@ import { createTopicAndThread } from '@/api/nodes';
 import { createThread } from '@/api/threads';
 import { generalAccessChange, type GeneralAccessPreset, indexCatalogue } from '@/features/access/model';
 import type { PlaceRef } from '@/features/navigation/places';
-import type { AgentAccessChoice, CreateThread, Thread, WorkspaceFileEdit } from '@/generated/api-types';
+import type { AgentAccessChoice, CreateThread, SandboxMode, Thread, WorkspaceFileEdit } from '@/generated/api-types';
 import { newActKey } from '@/lib/requests';
 import { i18n } from '@/i18n';
 
@@ -48,6 +48,8 @@ export interface StartPlan {
   /** The exact reach and areas confirmed before creation and its first input. */
   agentAccess?: AgentAccessChoice;
   letIntoEnvironment?: boolean;
+  /** The tool access the person chose for a place that cannot enforce the one asked: set on the thread as it is made. */
+  toolAccess?: SandboxMode;
   /** What was typed: the first message. */
   message: string;
 }
@@ -101,7 +103,7 @@ export function useStart(onStarted: (thread: Thread) => void): Starting {
         effort: chosen.effort, arrangement: chosen.arrangement, environment: chosen.environment?.id ?? null,
         name: plan.name, directory: plan.directory, newEnvironment, temporary: plan.temporary, prepareSource: plan.prepareSource,
         privately: plan.privately, generalAccess: plan.generalAccess, agentAccess: plan.agentAccess,
-        letIntoEnvironment: plan.letIntoEnvironment, message: plan.message, workspaceEdits:plan.workspaceEdits });
+        letIntoEnvironment: plan.letIntoEnvironment, toolAccess: plan.toolAccess, message: plan.message, workspaceEdits:plan.workspaceEdits });
       let thread = accepted.current?.intent === intent ? accepted.current.thread : null;
       if (thread === null) {
         setStep('check');
@@ -122,6 +124,7 @@ export function useStart(onStarted: (thread: Thread) => void): Starting {
           ...(access === undefined ? {} : { access }),
           ...(plan.agentAccess === undefined ? {} : { agent_access: plan.agentAccess }),
           ...(plan.letIntoEnvironment === undefined ? {} : { let_into_environment: plan.letIntoEnvironment }),
+          ...(plan.toolAccess === undefined ? {} : { settings: { 'sandbox.mode': plan.toolAccess } }),
           ...(plan.message === '' ? {} : { first_input: { content: [{ type: 'text' as const, text: plan.message }], client_id: inputId } }),
         };
         const key = keyOf({ step: 'thread', place: place.id, body });
