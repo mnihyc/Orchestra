@@ -161,7 +161,7 @@ impl Prefix {
                 birth.prepare_source,
                 birth.worktree.is_some(),
                 source.repository_url.is_some(),
-                env.status == "running",
+                crate::jobs::source::directory_there(&env.status, &env.placement, &new.directory),
             );
         super::creator_files::bind(
             conn,

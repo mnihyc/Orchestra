@@ -6,6 +6,7 @@
  * settings are a long table that says where each value comes from, and are changed on their own tab. A move to
  * another home is not offered yet, and the form says so. Whoever opens it as Rename sees the name alone.
  */
+import { ShutDoorNote, shutToOrch } from '@/features/files/machineDoors';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -99,8 +100,10 @@ export function EditEnvironment({ environment, only, onTab, onClose }: EditEnvir
       <Input label={t('resources.edit.name')} value={name} disabled={save.isPending} onChange={(event) => setName(event.target.value)} autoComplete="off" />
       {only === undefined && (
         <>
-          <Switch label={t('environments.overview.remoteWrite')} help={<Hint id="env-remote-write" />} checked={write} disabled={save.isPending} onCheckedChange={setWrite} />
-          <Switch label={t('environments.overview.terminal')} help={<Hint id="env-terminal" />} checked={shell} disabled={save.isPending} onCheckedChange={setShell} />
+          <Switch label={t('environments.overview.remoteWrite')} help={<Hint id="env-remote-write" />} checked={write} disabled={save.isPending || shutToOrch(environment, 'files')} onCheckedChange={setWrite} />
+          <ShutDoorNote environment={environment} door="files" />
+          <Switch label={t('environments.overview.terminal')} help={<Hint id="env-terminal" />} checked={shell} disabled={save.isPending || shutToOrch(environment, 'terminal')} onCheckedChange={setShell} />
+          <ShutDoorNote environment={environment} door="terminal" />
           <PlacePicker label={t('environments.overview.home')} value={home} onChange={setHome} rootOrgId={environment.org_id} disabled={save.isPending} />
           <DataSourcesEditor machine={sourceMachine} driver={environment.template?.driver} value={dataSources} onChange={setDataSources} onReady={setSourcesReady} disabled={save.isPending} />
         </>

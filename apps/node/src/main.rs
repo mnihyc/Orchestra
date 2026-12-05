@@ -91,6 +91,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         }
         Command::HarnessConformance(args) => orch_node::conformance::run(&args).await,
         Command::Run(enrollment) => {
+            let _heap = orch_heap::keep_giving_back(orch_heap::DEFAULT_PERIOD);
             composition::run(
                 &args.config,
                 args.data_dir,
