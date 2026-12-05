@@ -225,8 +225,12 @@ async fn pending_followup_recovery(decision: RecoveryDecision) -> Proof {
             .await?
             .0;
             assert_eq!(
-                stopped["state"], "completed",
+                stopped["turn"]["state"], "completed",
                 "Stop must not resurrect the old turn"
+            );
+            assert!(
+                matches!(stopped["state"].as_str(), Some("stopping" | "stopped")),
+                "a Stop is recorded at once and answered stopping or stopped: {stopped}"
             );
             socket_until(
                 &mut socket,
@@ -516,6 +520,8 @@ async fn typed_overrides_refuse_invalid_shapes_without_changing_the_profile_revi
     )
     .await?;
     let before = get(&rig, &http, &format!("/agents/{}", rig.agent), PAGE_BYTES).await?;
+    let row0: String = sqlx::query_scalar("SELECT to_jsonb(a)::text FROM agents a WHERE id=$1").bind(rig.agent).fetch_one(rig.pool.pool()).await?;
+    eprintln!("DIAGDESC row0={row0}");
     for invalid in [
         json!({"harness":0}),
         json!({"capabilities":"invalid"}),
@@ -524,6 +530,8 @@ async fn typed_overrides_refuse_invalid_shapes_without_changing_the_profile_revi
         let refused = agent_patch(&rig, &http, invalid).await?;
         assert_eq!(refused.status(), reqwest::StatusCode::BAD_REQUEST);
         let after = get(&rig, &http, &format!("/agents/{}", rig.agent), PAGE_BYTES).await?;
+        let row: String = sqlx::query_scalar("SELECT to_jsonb(a)::text FROM agents a WHERE id=$1").bind(rig.agent).fetch_one(rig.pool.pool()).await?;
+        eprintln!("DIAGDESC equal={}\n before={}\n after={}\n row={}", after["descriptor"]==before["descriptor"], before["descriptor"], after["descriptor"], row);
         assert_eq!(after["revision"], before["revision"]);
         assert_eq!(after["descriptor"], before["descriptor"]);
     }

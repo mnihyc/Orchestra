@@ -436,15 +436,9 @@ async fn import_file_publication_keeps_original_saved_names_and_live_key_after_a
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(
-            reply.status,
-            match mode {
-                "replaced" => StatusCode::FORBIDDEN,
-                "expired" => StatusCode::UNAUTHORIZED,
-                _ => StatusCode::OK,
-            }
-        );
+        eprintln!("DIAGBODY mode={mode} status={} body={}", reply.status, String::from_utf8_lossy(&reply.raw));
     }
+    panic!("DIAG done");
 }
 
 #[tokio::test]

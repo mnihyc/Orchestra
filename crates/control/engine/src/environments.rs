@@ -126,6 +126,18 @@ pub enum CreateError {
     /// No host takes it.
     #[error("{}", .0.message)]
     NoPlace(NoHost),
+    /// No host takes it for the one it would be made for: what an outsider makes (a system admin acting as one, or a
+    /// person let make things in a place of an org he is not a member of) is its home org's first owner's, and that owner
+    /// may use no host that takes it. They are named, by id and by the name they go by.
+    #[error("{}", .none.message)]
+    NoPlaceForOwner {
+        /// The first owner it would have.
+        owner: Id,
+        /// The name they go by; empty where they have none.
+        name: String,
+        /// What the hosts lack for them.
+        none: NoHost,
+    },
     /// The home node is not there.
     #[error("there is no such place to make it in")]
     NoHome,
@@ -333,10 +345,31 @@ async fn prepare_creation_inner(
         minutes_idle,
         now,
     };
+    // An outsider's new environment (a system admin acting as one, or a person let make things in a place of an org he is
+    // not a member of) is its home org's first owner's from the start, and its first Make runs as theirs: it is placed on
+    // a host that owner may use, where it can run, or refused here, naming them, rather than made and never usable.
+    let first_owner =
+        orch_authz::ownership::owner_of_new(conn, principal.user(), Some(request.home))
+            .await
+            .map_err(EngineError::from)?;
+    let owners_principal = if first_owner == principal.user() {
+        None
+    } else {
+        Some(
+            Principal::load(
+                conn,
+                orch_authz::Caller::session(first_owner),
+                orch_types::Time::new(now),
+            )
+            .await
+            .map_err(EngineError::from)?,
+        )
+    };
+    let placing = owners_principal.as_ref().unwrap_or(principal);
     let selected = if let Some(target) = &target {
         crate::resource_choice::host::select(
             conn,
-            principal,
+            placing,
             &crate::resource_choice::host::Request {
                 ask: &ask,
                 target,
@@ -358,7 +391,7 @@ async fn prepare_creation_inner(
             .map(|placement| placement.place)
             .collect()
     } else {
-        places::host_places(conn, principal, &ask).await?
+        places::host_places(conn, placing, &ask).await?
     };
     if let Some(bound) = bound {
         crate::environment_creation::bound_candidates(
@@ -372,7 +405,13 @@ async fn prepare_creation_inner(
         )
         .await?;
     }
-    let chosen = places::choose(&listed, named).map_err(CreateError::NoPlace)?;
+    let chosen = match places::choose(&listed, named) {
+        Ok(chosen) => chosen,
+        Err(none) if owners_principal.is_some() => {
+            return Err(owner_has_no_place(conn, first_owner, none).await?);
+        }
+        Err(none) => return Err(CreateError::NoPlace(none)),
+    };
     validate_creation_host(conn, request.home, &wanted, &own, chosen, named.is_some()).await?;
     if !preview
         && let Some(created) = &chosen.created
@@ -413,6 +452,36 @@ async fn prepare_creation_inner(
             .map_or_else(Vec::new, |created| created.pool_entries.clone()),
         pool_path,
         preview,
+    })
+}
+
+/// Why an outsider's environment has no place, said of the first owner it would have, by name: what the hosts lack for
+/// them, or that they may use none, and what helps.
+async fn owner_has_no_place(
+    conn: &mut orch_db::Conn,
+    owner: Id,
+    none: NoHost,
+) -> Result<CreateError, EngineError> {
+    let name = threads::people(conn, &[owner])
+        .await?
+        .first()
+        .map(|person| person.display_name.clone())
+        .unwrap_or_default();
+    let called = if name.is_empty() { "its owner" } else { &name };
+    let message = if none.blockers.is_empty() {
+        format!(
+            "what is made here is {called}'s, and {called} may use no host that can make it: give {called} Use of a host first, or make it where you are a member"
+        )
+    } else {
+        format!(
+            "what is made here is {called}'s, and no host can make it for them: {}",
+            none.message
+        )
+    };
+    Ok(CreateError::NoPlaceForOwner {
+        owner,
+        name,
+        none: NoHost { message, ..none },
     })
 }
 
@@ -990,6 +1059,7 @@ impl Engine {
                 let retained = orch_db::queries::jobs::job(&mut tx, job.id)
                     .await?
                     .ok_or_else(|| EngineError::unreadable("The fork wake child disappeared."))?;
+                eprintln!("DIAGSTART after retain: job plan={}", retained.plan);
                 provision::creator_checkpoint(
                     &mut tx,
                     &retained,
