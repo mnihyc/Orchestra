@@ -1,0 +1,4 @@
+web typecheck
+web lint
+web test
+web-e2e tests/e2e/thread-top.spec.ts tests/e2e/thread.spec.ts tests/e2e/composer-layout.spec.ts tests/e2e/thread-controls.spec.ts tests/e2e/walk-thread-layout.spec.ts tests/e2e/follow-after-send.spec.ts tests/e2e/thread-older-short.spec.ts tests/e2e/background-runs.spec.ts tests/e2e/gateway-pairing.spec.ts tests/e2e/thread-connection.spec.ts --retries=0 --reporter=line

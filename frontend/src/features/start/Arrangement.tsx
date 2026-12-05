@@ -22,10 +22,8 @@ import { cx } from '@/ui/cx';
 
 import type { Resolved } from './choices';
 import { ChoiceOriginMark } from './ChoiceOrigin';
+import { leavesCredential } from '@/features/resources/executorNames';
 import { agentWhy, arrangementWhy, describeIsolation } from './words';
-
-/** The ways that let the credential, or the whole sign-in, out of the provider. */
-const SENSITIVE: readonly ArrangementType[] = ['credential_shared', 'handed_over', 'together'];
 
 /** The value of the choice that leaves the arrangement to what the thread's place and the provider allow. */
 const AS_CHOSEN = '';
@@ -48,7 +46,7 @@ export function ProviderArrangementChoice({ provider, value, onChange }: { provi
     ...choices.map(({ consent, reason }) => ({
       value: consent.type,
       ...choiceOption(t, `arrangement.${consent.type}`),
-      icon: SENSITIVE.includes(consent.type) ? <TriangleAlert className="text-warning" aria-hidden /> : undefined,
+      icon: leavesCredential(consent.type) ? <TriangleAlert className="text-warning" aria-hidden /> : undefined,
       disabled: reason,
     })),
   ];
@@ -92,7 +90,7 @@ export function ArrangementSection({ resolved, refreshing, onChange }: { resolve
     return {
       value: row.type,
       ...choiceOption(t, `arrangement.${row.type}`),
-      icon: SENSITIVE.includes(row.type) ? <TriangleAlert className="text-warning" aria-hidden /> : undefined,
+      icon: leavesCredential(row.type) ? <TriangleAlert className="text-warning" aria-hidden /> : undefined,
       note: mark,
       accessory: mark === undefined ? undefined : <span aria-hidden>{mark}</span>,
       description: describeIsolation(row.entry.isolation, t),

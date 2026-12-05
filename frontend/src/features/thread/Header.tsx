@@ -30,7 +30,7 @@ import { client } from '@/api/client';
 import { approvalQuery } from '@/api/approvals';
 import { updateNode } from '@/api/nodes';
 import { resumeAutomatic } from '@/api/threads';
-import type { BackgroundCommand, BackgroundWork, Thread } from '@/generated/api-types';
+import type { BackgroundCommand, BackgroundWork, Item, Thread } from '@/generated/api-types';
 import { openChange } from '@/features/change/target';
 import { openGoalEditor } from '@/features/goal/editor';
 import { goalActionReason, isLive } from '@/features/goal/model';
@@ -40,7 +40,7 @@ import { sideAvailable, sideRefusal } from '@/features/side-threads/availability
 import { threadCapabilities } from '@/features/thread/cached';
 import { SideThreadList } from '@/features/side-threads/SideChips';
 import { AgentsFace, AgentsPanel } from '@/features/thread/AgentsPanel';
-import { useAgentCatalog } from '@/features/thread/agents';
+import { activeAgents, agentsLabel, useAgentCatalog } from '@/features/thread/agents';
 import { MessageNavigation, type MessageNav } from '@/features/thread/messageMoves';
 import { MessageArrows, MessagesPanel } from '@/features/thread/MessageParts';
 import { openAccess } from '@/features/access/AccessDialog';
@@ -67,7 +67,7 @@ import { DetailControl, detailChoices } from '@/features/thread/DetailControl';
 import { isAgentHistoryRemoving, waitingWords } from '@/features/timeline/waiting';
 import { holds } from '@/lib/permissions';
 import { useRunningClock } from '@/lib/time';
-import { turnActiveMs, turnWaiting } from '@/features/timeline/turnTime';
+import { turnClockMs, turnWaiting } from '@/features/timeline/turnTime';
 import { approvalAtItem } from '@/features/approvals/current';
 import { runningTurn, threadReadOnly, threadRowFrame, threadWriter, useThreadPart } from '@/realtime/stores/thread';
 import { ActionIcon, actionName } from '@/ui/actions';
@@ -81,6 +81,8 @@ import { Popover } from '@/ui/Popover';
 import { PresenceStack } from '@/ui/PresenceStack';
 import { StateChip } from '@/ui/StateChip';
 import { StateLine } from '@/ui/StateLine';
+import { useAgentState } from '@/features/timeline/StatusLine';
+import { useBackgroundWorking } from '@/features/thread/backgroundWorking';
 import { threadDisplayState, useThreadStateLabel, ThreadStateIcon } from '@/ui/ThreadState';
 import { Tooltip } from '@/ui/Tooltip';
 import { UserChip } from '@/ui/UserChip';
@@ -179,18 +181,23 @@ export function useThreadState(thread: Thread) {
   const stopping = useStopRequest(thread.id).pending || stoppingSince(thread, turn, acceptedStop) !== null;
   const now = useRunningClock(turn !== null && thread.state === 'running' && !turnWaiting(turn));
   const words = waitingWords(thread, t);
-  const state = threadDisplayState(thread.display);
-  const displayLabel = useThreadStateLabel(thread.display);
-  const label = stopping ? t('thread.stopping.line') : isAgentHistoryRemoving(thread) && !thread.archived ? t('agentHistory.removing') : state === 'running' && thread.state === 'running' && turn !== null && turn.started_at !== null
-    ? t('thread.header.elapsed', { state: t('state.running'), time: clock(turnActiveMs(turn, now) ?? 0) })
+  // The server says "finished" for a thread whose last turn nobody has read yet; in its own head a thread that ended its turn and waits for a message is idle.
+  const working = useBackgroundWorking(thread.id);
+  const shown = threadDisplayState(thread.display);
+  // A thread whose turn ended with background agents or commands still running is working: the head never reads "Idle" then.
+  const state = working !== null && (shown === 'finished' || shown === 'idle') ? 'running' : shown === 'finished' ? 'idle' : shown;
+  const reading = useThreadStateLabel(thread.display, thread.blocked?.sandbox !== null && thread.blocked?.sandbox !== undefined);
+  const displayLabel = shown === 'finished' ? t('state.idle') : reading;
+  const label = stopping ? t('thread.stopping.line') : working !== null ? t('thread.header.workingInBackground') : isAgentHistoryRemoving(thread) && !thread.archived ? t('agentHistory.removing') : state === 'running' && thread.state === 'running' && turn !== null && turn.started_at !== null
+    ? t('thread.header.elapsed', { state: t('state.running'), time: clock(turnClockMs(turn, now) ?? 0) })
     : displayLabel ?? t('everything.unknown');
-  return { state, label, words, stopping };
+  return { state, label, words, stopping, working: working !== null };
 }
 
 /** Compact in the header; the full state and its reason remain available to other surfaces. */
 export function StateFact({ thread, compact = false }: { thread: Thread; compact?: boolean }) {
   const { t } = useTranslation();
-  const { state, label, words, stopping } = useThreadState(thread);
+  const { state, label, words, stopping, working } = useThreadState(thread);
   const items = useThreadPart(thread.id, (view) => threadRowFrame(view).items);
   const pending = useMemo(() => [...items.values()].flatMap((item) => item.kind === 'approval' && item.status === 'pending' ? [item] : []), [items]);
   // An inline snapshot already answers who may decide; older items need the same read as the card.
@@ -203,6 +210,7 @@ export function StateFact({ thread, compact = false }: { thread: Thread; compact
   if (compact) {
     const short = stopping ? t('thread.stopping.line') : isAgentHistoryRemoving(thread) && !thread.archived ? label
       : state === 'blocked' && thread.display.blocked_reason === 'unbound' ? t('thread.header.needsSetup')
+      : state === 'blocked' || working ? label
       : state === 'waiting_approval' ? (thread.display.waiting_inputs > 0 ? t('day100.views.needsAttention') : t(canAnswer ? 'composer.row.waitingForYou' : answerUnknown ? 'thread.header.waitingOnApproval' : 'thread.header.waitingForAnswer')) : t(`state.${state}`);
     return <Tooltip content={label}><span role="img" aria-label={label} data-state={state} className="inline-flex shrink-0"><StateChip state={state} label={short} /></span></Tooltip>;
   }
@@ -217,13 +225,23 @@ export function StateFact({ thread, compact = false }: { thread: Thread; compact
 }
 
 /** What may leave the row, in the order it stays: the last leaves first. The agents stay longest: watching them is what the row is most often for. */
-export const HEADER_FOLDS = ['agents', 'messages-nav', 'messages', 'changes', 'find', 'view', 'help'] as const;
+// The agents stay longest (a person reaches a working sub-agent from here), then Changes; where Changes has to leave
+// the row (a phone with a long state word) it is the first entry of the menu, with its own figures.
+export const HEADER_FOLDS = ['agents', 'changes', 'messages-nav', 'messages', 'find', 'view', 'help'] as const;
 const FOLDABLE = HEADER_FOLDS;
+
+/** The chip of a sub-agent's own view: the sub-agent's state (Running, Waiting for you, Done), the same words as its foot. */
+function AgentStateFact({ threadId, step }: { threadId: string; step: Item | undefined }) {
+  const own = useAgentState(threadId, step);
+  return own === null ? null : <span role="img" aria-label={own.word} data-state={own.state} data-agent-state className="inline-flex shrink-0"><StateChip state={own.state} label={own.word} /></span>;
+}
 
 /** The sub-agent shown in place of the main conversation: its step, its name and the way back. */
 export interface ShownAgent {
   id: string;
   name: string;
+  /** The step that started it: its own state is what the head's chip says while it is shown. */
+  step?: Item | undefined;
 }
 
 function HeaderMessageControls({ nav, threadId, arrowsFolded, messagesFolded, messagesOpen, setMessagesOpen }: {
@@ -300,7 +318,6 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
   const runningScope = JSON.stringify([thread.id, opening === undefined ? 'outside' : opening, meId, readerVersion, readOnly]);
   const preferences = useTimelinePreferences(thread.id);
   const presence = useThreadPart(thread.id, (view) => view.presence);
-  const turns = useThreadPart(thread.id, (view) => view.turns);
   const segments = useThreadPart(thread.id, (view) => view.segments);
   const importedHistory = useMemo(() => segments.some((segment) => segment.agent === null && segment.import_fidelity !== null), [segments]);
   const [settingUp, setSettingUp] = useState<string | null>(null);
@@ -336,10 +353,9 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
     });
   };
   const runningEntry = { id: 'running', label: t('running.title'), onSelect: openRunning };
-  const changesTurn = thread.current_turn_id ?? [...turns.values()].reduce<{ ordinal: number; id: string } | null>((held, turn) => held === null || turn.ordinal > held.ordinal ? turn : held, null)?.id;
   const changesKeys = useActionKeys('thread-changes');
   const changesBlocked = thread.environment === null ? t('inspector.frame.noEnvironment') : !thread.environment_permissions.includes('files.view') ? t('files.permission.view') : false;
-  const openChanges = () => openThreadChanges(thread.id, changesTurn);
+  const openChanges = () => openThreadChanges(thread.id);
   const changesEntry: MenuEntry = { id: 'changes', label: t('views.changes.title'), ...(changesKeys === undefined ? {} : { shortcut: changesKeys }),
     disabled: changesBlocked, onSelect: openChanges };
   const [sidesOpen, setSidesOpen] = useState(false);
@@ -406,10 +422,13 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
       { id: 'messages', label: t('thread.messages.title'), onSelect: () => setMessagesOpen(true) },
     ];
     // The agents, when they had to leave the row, come first in the menu with their count, as they stood in the row.
-    const agentsEntry: MenuEntry[] = hasAgents && agentsFolded ? [{ id: 'agents', label: agentList.count === null ? t('thread.agents.title') : t('thread.agents.count', { count: agentList.count }),
+    const agentsEntry: MenuEntry[] = hasAgents && agentsFolded ? [{ id: 'agents', label: agentsLabel(t, activeAgents(agents)),
       icon: <Bot aria-hidden />, onSelect: () => setAgentsOpen(true) }] : [];
+    // Changes that left the row stand first in the menu (after the agents), so that a phone reaches them in one press more.
+    const changesFolded: MenuEntry[] = changesBlocked === false && folded.has('changes') ? [{ ...changesEntry, id: 'changes-folded' }] : [];
     return [
       ...agentsEntry,
+      ...changesFolded,
       // Everything the head once held beside the title, in the order it stood.
       ...headerActions,
       ...(mayManage && thread.side_of === null && !thread.archived ? [{ id: 'move-topic', label: t('threadMove.menu'), disabled: readOnly ? t('messageVersions.activeActions') : thread.lock !== null ? t('threadMove.jobMustEnd') : false, onSelect: () => setMovingTopic(true) } as MenuEntry] : []),
@@ -476,18 +495,18 @@ export function ThreadHeader({ thread, onRevealItem, secondaryReads = true, reco
           </span>
         )}
       </div>
-      <span data-fold-fixed className="inline-flex shrink-0 items-center"><StateFact thread={thread} compact /></span>
+      <span data-fold-fixed className="inline-flex shrink-0 items-center">{agent === null ? <StateFact thread={thread} compact /> : <AgentStateFact threadId={thread.id} step={agent.step} />}</span>
       <span data-fold="help" hidden={folded.has('help')} className="inline-flex shrink-0 items-center"><Hint id="thread-states" popover /></span>
       {agent === null && <HeaderMessageControls nav={nav} threadId={thread.id} arrowsFolded={folded.has('messages-nav')} messagesFolded={folded.has('messages')}
         messagesOpen={messagesOpen} setMessagesOpen={setMessagesOpen} />}
       {hasAgents && <span data-fold="agents" hidden={folded.has('agents')} className="inline-flex shrink-0 items-center">
         <Popover label={t('thread.agents.title')} open={agentsOpen && !folded.has('agents')} onOpenChange={setAgentsOpen}
-          trigger={<Button size="sm" variant="ghost" aria-label={agentList.count === null ? t('thread.agents.title') : t('thread.agents.count', { count: agentList.count })}><AgentsFace entries={agents} count={agentList.count} /></Button>}>
+          trigger={<Button size="sm" variant="ghost" aria-label={agentsLabel(t, activeAgents(agents))}><AgentsFace entries={agents} /></Button>}>
           <AgentsPanel entries={agents} history={agentList.history} current={agent === null ? null : agent.id} onEnd={mayEnd ? endTask : null}
             onMain={() => { setAgentsOpen(false); onAgent?.(null); }} onOpen={(step) => { setAgentsOpen(false); onAgent?.(step); }} />
         </Popover>
       </span>}
-      {changesBlocked === false && <span data-fold="changes" hidden={folded.has('changes')} className="inline-flex shrink-0 items-center"><ChangesButton threadId={thread.id} turnId={changesTurn ?? null} onOpen={openChanges} /></span>}
+      {changesBlocked === false && <span data-fold="changes" hidden={folded.has('changes')} className="inline-flex shrink-0 items-center"><ChangesButton threadId={thread.id} onOpen={openChanges} /></span>}
       <span data-fold="find" hidden={folded.has('find')} className="inline-flex shrink-0 items-center"><IconButton size="sm" icon={<Search aria-hidden />} label={t('search.find.command')} onClick={() => openFind(thread.id, instance?.id)} /></span>
       <span data-fold="view" hidden={folded.has('view')} className="inline-flex shrink-0 items-center"><DetailControl preferences={preferences} /></span>
       <span data-fold-fixed className="inline-flex shrink-0 items-center"><Menu label={actionName('actions', thread.name)} align="end" content={<OpenThreadMenu thread={thread} nav={agent === null ? nav : null} entries={menuEntries} />} trigger={<IconButton ref={actionsButton} data-thread-more size="sm" label={actionName('actions', thread.name)} icon={<Ellipsis aria-hidden />} />} /></span>

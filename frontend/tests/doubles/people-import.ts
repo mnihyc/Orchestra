@@ -129,7 +129,8 @@ export class PeopleImports {
       if (upload?.owner !== person.me.id || upload.ranges.reduce((sum, range) => sum + range.len, 0) !== upload.size) throw new Refusal(400, 'request.invalid', 'The upload is incomplete');
       // The double needs a stable content identity; only the real blob store promises its hash algorithm.
       const blob = createHash('sha256').update(upload.bytes).digest('hex'); this.blobs.set(blob, upload);
-      return { status: 200, body: { blob, name: upload.name, size: upload.size, media_type: upload.media_type } };
+      // The native completion says its state (UploadSessionCompletion): a verified upload is ready with its file at once.
+      return { status: 200, body: { state: 'ready', file: { blob, name: upload.name, size: upload.size, media_type: upload.media_type } } };
     }
     if (method === 'POST' && (match = /^\/threads\/([^/]+)\/attachments$/.exec(path))) {
       const thread = match[1] ?? '';
