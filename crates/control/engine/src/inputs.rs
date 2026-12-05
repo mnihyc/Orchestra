@@ -1432,6 +1432,10 @@ impl Engine {
                 )
                 .await?;
             let (mut submitted, interrupt) = taken.project(&mut *unit.conn, receipt_only).await?;
+            if submitted.created {
+                // What the person had written is what was sent: their saved draft goes with it, in the same transaction.
+                threads::drop_sent_draft(&mut *unit.conn, caller.user(), thread_id, now).await?;
+            }
             let finished = unit.finish().await?;
             if submitted.created {
                 submitted.seq = finished
