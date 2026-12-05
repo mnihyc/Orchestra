@@ -204,6 +204,7 @@ impl BlobStore for PausedStore {
         publication: &orch_blob_contract::lifetime::Publication,
     ) -> Result<Stored, BlobError> {
         publication.check(self.lifetimes(), hash)?;
+        eprintln!("DIAGPUT hash={hash} armed={} at {:?}\n{}", self.armed.load(Ordering::SeqCst), std::time::SystemTime::now(), std::backtrace::Backtrace::force_capture().to_string().lines().filter(|l| l.contains("orch_") || l.contains("export")).take(14).collect::<Vec<_>>().join("\n"));
         if self.armed.load(Ordering::SeqCst) {
             self.reached.notify_one();
             self.release.notified().await;

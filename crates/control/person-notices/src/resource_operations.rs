@@ -100,13 +100,13 @@ pub async fn disclosure(
     let principal = match Principal::load(conn, Caller::session(person.user), at).await {
         Ok(principal) => principal,
         Err(orch_authz::Error::NoSuchUser(_) | orch_authz::Error::Suspended { .. }) => {
-            return Ok(None);
+            eprintln!("DIAGN point 1"); return Ok(None);
         }
         Err(error) => return Err(error),
     };
     let subjects = person.subjects(&operation.subject);
     if subjects.is_empty() {
-        return Ok(None);
+        eprintln!("DIAGN point 2"); return Ok(None);
     }
     let mut named = subjects.clone();
     named.extend(person.defaults.iter().map(|id| ("topic".into(), *id)));
@@ -115,16 +115,16 @@ pub async fn disclosure(
     let mut result: Option<Disclosure> = None;
     for (kind, id) in named {
         let Ok(kind) = kind.parse::<ObjectKind>() else {
-            return Ok(None);
+            eprintln!("DIAGN point 3"); return Ok(None);
         };
         let object = ObjectRef { kind, id };
         let found = if kind.node().is_some() {
             let graph = orch_authz::engine::Graph::load(conn, &[id]).await?;
             let Some(site) = graph.site_of(id) else {
-                return Ok(None);
+                eprintln!("DIAGN point 4"); return Ok(None);
             };
             let Some(node) = graph.get(id) else {
-                return Ok(None);
+                eprintln!("DIAGN point 5"); return Ok(None);
             };
             let name = node.name.clone();
             let held =
@@ -144,7 +144,7 @@ pub async fn disclosure(
             (held, resource.name)
         };
         if found.0.held.is_empty() {
-            return Ok(None);
+            eprintln!("DIAGN point 6"); return Ok(None);
         }
         let path = if kind.node().is_some() {
             format!("/{}/{id}", kind.as_str())
@@ -196,7 +196,7 @@ pub(crate) async fn load(
     json: serde_json::Value,
 ) -> Result<Loaded, Error> {
     let Ok(operation) = serde_json::from_value::<NotificationOperation>(json) else {
-        return Ok(Loaded::Closed);
+        eprintln!("DIAGN point 7"); return Ok(Loaded::Closed);
     };
     let Some(person) = operation
         .recipients
@@ -204,11 +204,12 @@ pub(crate) async fn load(
         .find(|person| person.user == receiver)
         .cloned()
     else {
-        return Ok(Loaded::Closed);
+        eprintln!("DIAGN point 8"); return Ok(Loaded::Closed);
     };
     let Some(disclosure) = disclosure(conn, &operation, &person, clock.time()).await? else {
-        return Ok(Loaded::Closed);
+        eprintln!("DIAGN point 9"); return Ok(Loaded::Closed);
     };
+    eprintln!("DIAGN disclosure path={} roots={:?} snapshot path={:?} roots={:?}", disclosure.path, disclosure.roots, snapshot.data.get("path"), snapshot.data.get("operation_roots"));
     if snapshot.data.get("operation_id") != Some(&serde_json::to_value(operation.id)?)
         || snapshot
             .data
@@ -227,7 +228,7 @@ pub(crate) async fn load(
             != Some(disclosure.path.as_str())
         || snapshot.data.get("operation_roots") != Some(&serde_json::to_value(&disclosure.roots)?)
     {
-        return Ok(Loaded::Closed);
+        eprintln!("DIAGN point 10"); return Ok(Loaded::Closed);
     }
     let opened = Opened {
         operation,
@@ -256,7 +257,7 @@ impl Opened {
         clock: &dyn Clock,
     ) -> Result<Option<SourceRead>, Error> {
         let Some(saved) = operations::lock(conn, self.operation.id).await? else {
-            return Ok(None);
+            eprintln!("DIAGN point 11"); return Ok(None);
         };
         if serde_json::from_value::<NotificationOperation>(saved)
             .ok()
@@ -264,28 +265,28 @@ impl Opened {
             != Some(&self.operation)
             || !self.operation.notify
         {
-            return Ok(None);
+            eprintln!("DIAGN point 12"); return Ok(None);
         }
         let Some(inbox) = self.snapshot.id else {
-            return Ok(None);
+            eprintln!("DIAGN point 13"); return Ok(None);
         };
         let current = routes::unread_rows_of(conn, self.person.user, &[inbox]).await?;
         let Some(expected) = crate::normalized(&self.snapshot) else {
-            return Ok(None);
+            eprintln!("DIAGN point 14"); return Ok(None);
         };
         if current
             .first()
             .and_then(|row| crate::normalized(&row.snapshot()))
             != Some(expected)
         {
-            return Ok(None);
+            eprintln!("DIAGN point 15"); return Ok(None);
         }
         let Some(current) = disclosure(conn, &self.operation, &self.person, clock.time()).await?
         else {
-            return Ok(None);
+            eprintln!("DIAGN point 16"); return Ok(None);
         };
         if current.path != self.disclosure.path || current.roots != self.disclosure.roots {
-            return Ok(None);
+            eprintln!("DIAGN point 17"); return Ok(None);
         }
         if let Some(channel) = self.channel {
             let shared =
@@ -300,7 +301,7 @@ impl Opened {
             )
             .await?
             {
-                return Ok(None);
+                eprintln!("DIAGN point 18"); return Ok(None);
             }
         }
         // This is a recipient observation of a native completed operation, not sender mutation authority.

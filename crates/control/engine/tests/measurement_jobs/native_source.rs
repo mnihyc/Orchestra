@@ -680,6 +680,11 @@ async fn completed_ordinary_observation_is_data_for_a_new_current_operation_with
         .find(|(_, wire)| wire.id == receipt)
         .ok_or("actual native frame missing")?;
     let mut conn = s.world.pool.acquire().await?;
+    // The stand-in link has already journalled this frame; the case persists it as the worker's own would.
+    sqlx::query("DELETE FROM commands WHERE id=$1")
+        .bind(wire.id)
+        .execute(&mut *conn)
+        .await?;
     orch_db::queries::link::insert_command(
         &mut conn,
         &orch_db::queries::link::NewCommand {
