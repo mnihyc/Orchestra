@@ -614,8 +614,9 @@ async fn a_threads_approval_picker_offers_only_declared_allowed_modes_and_a_view
         .iter()
         .find(|choice| choice["mode"] == "bypass")
         .unwrap();
-    assert_eq!(bypass["available"], false);
-    assert_eq!(bypass["reason"], "required_isolation_unavailable");
+    // Bypass is offered wherever the place allows it, isolated environment or not: the sandbox mode decides reach.
+    assert_eq!(bypass["available"], true);
+    assert!(bypass["reason"].is_null());
     let offered = read.approval_modes.unwrap();
     assert!(offered.iter().any(|mode| mode == "ask"));
     assert!(offered.iter().any(|mode| mode == "on_request"));
@@ -624,8 +625,8 @@ async fn a_threads_approval_picker_offers_only_declared_allowed_modes_and_a_view
         "an unproved reviewer is never offered by the picker"
     );
     assert!(
-        !offered.iter().any(|mode| mode == "bypass"),
-        "a managed label is not proof of driver confinement"
+        offered.iter().any(|mode| mode == "bypass"),
+        "bypass is whoever chooses it's own responsibility in every environment"
     );
     s.rig
         .world
@@ -1524,6 +1525,7 @@ async fn a_concurrent_input_waits_for_the_whole_reviewed_model_choice_before_adm
             app.call(ThreadInputCreate, &[&thread])
                 .token(&token)
                 .body(&ThreadInputCreateBody {
+                    draft_sent: false,
                     plan: false,
                     content: vec![ContentPart::Text {
                         text: "Use the reviewed model".into(),
