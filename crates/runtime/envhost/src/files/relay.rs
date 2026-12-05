@@ -829,7 +829,7 @@ impl Files {
             }
             to.set_len(at)
                 .map_err(|e| HostError::io("resuming a locally prepared upload", e))?;
-            let mut buffer = vec![0; COPY_CHUNK_BYTES];
+            let mut buffer = crate::blobs::scratch(size - at, COPY_CHUNK_BYTES);
             while at < size {
                 crate::error::check_cancelled()?;
                 let wanted = usize::try_from(size - at)

@@ -1367,7 +1367,8 @@ impl Files {
         })
     }
 
-    #[cfg(test)]
+    // Used only by the unit cases below, which run on Unix.
+    #[cfg(all(test, unix))]
     fn copy_for_move(&self, from: &RelPath, to: &RelPath) -> Result<(FileStat, CopyJournal)> {
         self.copy_for_move_into(from, self, to)
     }
@@ -1613,7 +1614,7 @@ impl Files {
                     .create_new(to_name, before.mode & WRITABLE_MODE_BITS)
                     .map_err(|error| HostError::io("making the copy of a file", error))?;
                 let mut offset = 0u64;
-                let mut buffer = vec![0u8; COPY_CHUNK_BYTES];
+                let mut buffer = crate::blobs::scratch(before.size, COPY_CHUNK_BYTES);
                 loop {
                     crate::error::check_cancelled()?;
                     let count = read_at(&source, &mut buffer, offset)

@@ -31,7 +31,7 @@ export const admissionMetaQuery = queryOptions({
       const reader = client.session.getState().readerVersion;
       // Anonymous screens keep the workbench chunk lazy. A cold signed-in
       // admission reuses the Meta already offered by the admitted bootstrap.
-      const { ensureShellBootstrap, shellBootstrapKey } = await import('@/shell/bootstrap');
+      const { ensureShellBootstrap, shellBootstrapKey } = await import(/* first-screen */ '@/shell/bootstrap');
       // The shell can publish Meta while admission awaits the session or this import. Use the
       // answer delivered to this flight. A later explicit refresh still goes to the native supplier.
       const meta = cache.getQueryState<Meta>(metaKey);
