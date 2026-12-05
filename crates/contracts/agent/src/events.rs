@@ -415,28 +415,34 @@ pub enum ToolPayload {
     /// A command of a shell.
     Command {
         /// The command line.
+        #[schemars(extend("x-native-private" = true))]
         command: String,
         /// Where it ran.
+        #[schemars(extend("x-native-private" = true))]
         cwd: String,
         /// How it ended; `null` while it runs.
         exit_code: Option<i64>,
         /// What it printed.
         output: OutputRef,
         /// Its process, where the harness names one.
+        #[schemars(extend("x-native-private" = true))]
         process_id: Option<String>,
         /// Whether the harness left it running and went on.
         background: bool,
         /// What it was for, where the harness says.
+        #[schemars(extend("x-native-private" = true))]
         actions: Vec<CommandAction>,
     },
     /// A change of files.
     FileChange {
         /// The changes.
+        #[schemars(extend("x-native-private" = true))]
         changes: Vec<FileChange>,
     },
     /// A read of a file.
     FileRead {
         /// The file's path: relative to the thread's directory where it lies in it, else absolute.
+        #[schemars(extend("x-native-private" = true))]
         path: String,
         /// The first line read.
         start_line: Option<i64>,
@@ -445,8 +451,10 @@ pub enum ToolPayload {
         /// How many lines the file has.
         total_lines: Option<i64>,
         /// What the agent was given: the text, or for an image its type.
+        #[schemars(extend("x-native-private" = true))]
         content: OutputRef,
         /// The type of what was read, for an image.
+        #[schemars(extend("x-native-private" = true))]
         media_type: Option<String>,
     },
     /// A search in files.
@@ -454,10 +462,13 @@ pub enum ToolPayload {
         /// What the search looks at.
         mode: FileSearchMode,
         /// The pattern.
+        #[schemars(extend("x-native-private" = true))]
         query: String,
         /// Under which directory.
+        #[schemars(extend("x-native-private" = true))]
         path: Option<String>,
         /// The first [`FILE_SEARCH_MAX_MATCHES`] matches.
+        #[schemars(extend("x-native-private" = true))]
         matches: Vec<FileSearchMatch>,
         /// How many there were.
         total: Option<i64>,
@@ -467,35 +478,45 @@ pub enum ToolPayload {
     /// A call of a tool of an MCP server.
     Mcp {
         /// The server.
+        #[schemars(extend("x-native-private" = true))]
         server: String,
         /// The tool.
+        #[schemars(extend("x-native-private" = true))]
         tool: String,
         /// What it was called with.
+        #[schemars(extend("x-native-private" = true))]
         arguments: Json,
         /// What it returned.
+        #[schemars(extend("x-native-private" = true))]
         result: Option<Json>,
         /// What went wrong.
+        #[schemars(extend("x-native-private" = true))]
         error: Option<String>,
     },
     /// A search of the web.
     WebSearch {
         /// The reported operation, absent on legacy search rows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(extend("x-native-private" = true))]
         action: Option<WebAction>,
         /// What was searched for.
+        #[schemars(extend("x-native-private" = true))]
         query: String,
         /// What was found.
+        #[schemars(extend("x-native-private" = true))]
         results: Vec<WebSearchResult>,
     },
     /// A fetch of a page.
     WebFetch {
         /// The address.
+        #[schemars(extend("x-native-private" = true))]
         url: String,
         /// The page's title.
         title: Option<String>,
         /// The HTTP status.
         status: Option<u16>,
         /// What came back.
+        #[schemars(extend("x-native-private" = true))]
         content: OutputRef,
     },
     /// An image that the agent looked at or made.
@@ -503,8 +524,10 @@ pub enum ToolPayload {
         /// The image, by its hash.
         blob: Hash,
         /// Its type.
+        #[schemars(extend("x-native-private" = true))]
         media_type: String,
         /// Its name.
+        #[schemars(extend("x-native-private" = true))]
         name: Option<String>,
         /// What it shows.
         caption: Option<String>,
@@ -515,8 +538,10 @@ pub enum ToolPayload {
     /// Work handed to a sub-agent.
     Subagent {
         /// The stream of the sub-agent's own items: `sub:<id>`.
+        #[schemars(extend("x-native-reference" = true))]
         child_stream: String,
         /// Its name.
+        #[schemars(extend("x-native-private" = true))]
         name: Option<String>,
         /// Its role.
         role: Option<String>,
@@ -531,10 +556,13 @@ pub enum ToolPayload {
     /// A tool that Orch itself gives the agent.
     Orch {
         /// Which.
+        #[schemars(extend("x-native-private" = true))]
         tool: OrchTool,
         /// What it was called with.
+        #[schemars(extend("x-native-private" = true))]
         arguments: Json,
         /// What it returned.
+        #[schemars(extend("x-native-private" = true))]
         result: Option<Json>,
         /// Structured refusal facts carried by the native result.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -543,10 +571,13 @@ pub enum ToolPayload {
     /// Anything the adapter does not recognise, kept whole.
     Other {
         /// The tool's name.
+        #[schemars(extend("x-native-private" = true))]
         name: String,
         /// What it was called with.
+        #[schemars(extend("x-native-private" = true))]
         arguments: Option<Json>,
         /// What it returned.
+        #[schemars(extend("x-native-private" = true))]
         result: Option<Json>,
     },
 }
@@ -891,6 +922,18 @@ pub enum ApprovalMatcher {
         /// The port.
         port: u16,
     },
+    /// A command made of simple parts, each by the words it begins with, run in this directory.
+    CommandParts {
+        /// The words each part begins with, sorted and without duplicates.
+        prefixes: Vec<Vec<String>>,
+        /// Where it runs.
+        cwd: String,
+    },
+    /// Changes of files inside this folder.
+    FileChanges {
+        /// The folder.
+        root: String,
+    },
 }
 
 /// One answer a person can give to an approval.
@@ -926,6 +969,7 @@ pub struct QuestionOption {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Question {
     /// Its id, which the answers name.
+    #[schemars(extend("x-native-reference" = true))]
     pub id: String,
     /// A heading.
     pub header: String,
@@ -1067,6 +1111,45 @@ pub struct SessionOpenedEvent {
 pub struct InstructionSources {
     /// Newly reported files in native load order; earlier files with the same identity are refreshed.
     pub sources: Vec<crate::session::InstructionFile>,
+}
+
+/// The most commands a report names; a longer list is cut and its whole count said in [`ProgramCommands::total`].
+pub const PROGRAM_COMMANDS_DEFAULT_LIMIT: usize = 300;
+
+/// Where a command of the program comes from, as far as the program tells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramCommandKind {
+    /// One the program ships with.
+    Program,
+    /// One the person or the project wrote, or a plugin brings.
+    Custom,
+    /// A skill the program offers as a command.
+    Skill,
+}
+
+/// One command a program runs when a message begins with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProgramCommand {
+    /// Its name as it is typed, with the slash.
+    pub name: String,
+    /// Its one line of description, where the program gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Where it comes from, where the program tells it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ProgramCommandKind>,
+}
+
+/// The commands the program lists when a session opens; the last report replaces the one before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProgramCommands {
+    /// The program's name as a person knows it.
+    pub program: String,
+    /// The commands, in the program's order, at most [`PROGRAM_COMMANDS_DEFAULT_LIMIT`].
+    pub commands: Vec<ProgramCommand>,
+    /// How many the program listed; more than `commands` holds when the list was cut.
+    pub total: u32,
 }
 
 /// The harness reports a title for the session.
@@ -1500,6 +1583,9 @@ pub enum SessionEvent {
     /// Instruction files the harness reported loading, including later imports and on-demand files.
     #[serde(rename = "session.instructions")]
     InstructionSources(InstructionSources),
+    /// The commands the program lists for its messages.
+    #[serde(rename = "session.program_commands")]
+    ProgramCommands(ProgramCommands),
     /// The harness reports a title.
     #[serde(rename = "session.title")]
     SessionTitle(SessionTitle),
@@ -1554,9 +1640,10 @@ pub enum SessionEvent {
 }
 
 /// The kinds of a session event, as they are written.
-pub const SESSION_EVENT_KINDS: [&str; 19] = [
+pub const SESSION_EVENT_KINDS: [&str; 20] = [
     "session.opened",
     "session.instructions",
+    "session.program_commands",
     "session.title",
     "session.lost",
     "session.background_tasks",
@@ -1583,6 +1670,7 @@ impl SessionEvent {
         match self {
             Self::SessionOpened(_) => "session.opened",
             Self::InstructionSources(_) => "session.instructions",
+            Self::ProgramCommands(_) => "session.program_commands",
             Self::SessionTitle(_) => "session.title",
             Self::SessionLost(_) => "session.lost",
             Self::BackgroundTasks(_) => "session.background_tasks",
@@ -1628,6 +1716,7 @@ mod tests {
         let events = [
             json!({ "kind": "session.opened", "body": { "opening_id":id(3),"native_session_ref": "thr_1", "resumed": false } }),
             json!({ "kind": "session.instructions", "body": { "sources": [] } }),
+            json!({ "kind": "session.program_commands", "body": { "program": "Claude Code", "commands": [ { "name": "/compact", "kind": "program" } ], "total": 1 } }),
             json!({ "kind": "session.title", "body": { "title": "Fix the login redirect" } }),
             json!({ "kind": "session.lost", "body": { "uncertain":false, "expected":false,"opening_id":id(3),"reason": "the harness process exited" } }),
             json!({ "kind": "session.background_tasks", "body": { "self_waking": true, "tasks": [], "native_wake": null } }),

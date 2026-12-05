@@ -2399,7 +2399,7 @@ registry! {
     APPROVAL_ALLOWED_MODES = "approval.allowed_modes", Confinement, Policy, SYSTEM_TO_TOPIC, Intersect, value("[\"ask\",\"on_request\",\"auto\",\"bypass\"]"), set(&APPROVAL_MODE),
         "Allowed approval modes", "The approval modes that may be chosen here.";
     SANDBOX_MODE = "sandbox.mode", Confinement, Parameter, ORG_TO_THREAD, Replace, FROM_ENVIRONMENT, choice(&["read_only", "workspace", "open"]),
-        "Sandbox", "What the harness's own sandbox lets an agent's commands do: read, write in the workspace, or anything.";
+        "Tool access", "What the harness's own sandbox lets an agent's commands do: read, write in the workspace, or anything.";
     AGENT_MESSAGES = "agent.messages", Agent, Parameter, SYSTEM_TO_TOPIC, Map, EMPTY_MAP, map(&TEXT),
         "Messages to agents", "Texts that replace what Orch itself says to agents, by message.";
     MODELS_ALLOWED = "models.allowed", Models, Policy, SYSTEM_TO_TOPIC, Intersect, UNSET, list(&TEXT),
