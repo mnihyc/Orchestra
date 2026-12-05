@@ -71,6 +71,7 @@ async fn a_verified_native_input_is_delivered_once_and_its_trail_has_no_argument
         .await
         .ok();
     let bad = ThreadInputCreateBody {
+        draft_sent: false,
         plan: false,
         content: vec![ContentPart::Text {
             text: "unchanged words".to_owned(),
@@ -109,6 +110,7 @@ async fn a_verified_native_input_is_delivered_once_and_its_trail_has_no_argument
         "an invalid selector never starts another model turn or falls back to its words"
     );
     let invalid = ThreadInputCreateBody {
+        draft_sent: false,
         plan: false,
         native_action: Some(NativeInvocation {
             revision: catalog.revision.clone(),
@@ -133,6 +135,7 @@ async fn a_verified_native_input_is_delivered_once_and_its_trail_has_no_argument
         orch_api_contract::common::ErrorCode::RequestInvalid
     );
     let body = ThreadInputCreateBody {
+        draft_sent: false,
         plan: false,
         content: vec![ContentPart::Text {
             text: "Keep these literal words".to_owned(),
