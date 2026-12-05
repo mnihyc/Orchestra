@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { begin, MAIN, showView } from './inspector-support';
-import { signIn } from './support';
+import { changeReads, readChange, signIn } from './support';
 
 for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) for (const width of [1440, 400]) {
   test(`ACP search default click path ${locale}/${theme}/${width}`, async ({ page }, info) => {
@@ -16,16 +16,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       route_view: null, reason: 'disabled', detail: null,
       provider: null, offering: null, prices: {}, item: 'web_search', ledger_unit: 'search',
     }];
-    await page.route(`**/api/v1/threads/${MAIN}/parameters`, async (route) => {
-      const response = await route.fetch();
-      const original = await response.json() as Record<string, unknown>;
-      await route.fulfill({ response, json: { ...original, capabilities } });
-    });
-    await page.route(`**/api/v1/threads/${MAIN}/opening*`, async (route) => {
-      const response = await route.fetch();
-      const original = await response.json() as { parameters: Record<string, unknown> | null };
-      await route.fulfill({ response, json: { ...original, parameters: original.parameters === null ? null : { ...original.parameters, capabilities } } });
-    });
+    // The thread's parameters and opening, asked by themselves or as lines of the page's one opening request.
+    await changeReads(page, [
+      readChange<Record<string, unknown>>(new RegExp(`^/threads/${MAIN}/parameters$`), (original) => ({ ...original, capabilities })),
+      readChange<{ parameters: Record<string, unknown> | null }>(new RegExp(`^/threads/${MAIN}/opening$`), (original) => ({ ...original, parameters: original.parameters === null ? null : { ...original.parameters, capabilities } })),
+    ]);
     await signIn(page);
     if (locale === 'zh-CN') {
       await page.goto('/settings/interface');
@@ -79,15 +74,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
         detail: null, provider: null, offering: null, prices: {}, item: 'web_search', ledger_unit: 'search',
       }],
     });
-    await page.route(`**/api/v1/threads/${MAIN}/parameters`, async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, json: project(await response.json() as Record<string, unknown>) });
-    });
-    await page.route(`**/api/v1/threads/${MAIN}/opening*`, async (route) => {
-      const response = await route.fetch();
-      const original = await response.json() as { parameters: Record<string, unknown> | null };
-      await route.fulfill({ response, json: { ...original, parameters: original.parameters === null ? null : project(original.parameters) } });
-    });
+    await changeReads(page, [
+      readChange<Record<string, unknown>>(new RegExp(`^/threads/${MAIN}/parameters$`), project),
+      readChange<{ parameters: Record<string, unknown> | null }>(new RegExp(`^/threads/${MAIN}/opening$`), (original) => ({ ...original, parameters: original.parameters === null ? null : project(original.parameters) })),
+    ]);
     await page.route(`**/api/v1/nodes/${MAIN}/settings/agent.params`, async (route) => {
       if (route.request().method() !== 'PUT') return route.continue();
       const body = route.request().postDataJSON() as { value: Record<string, unknown>; expected_revision: number };

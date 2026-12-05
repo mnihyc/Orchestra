@@ -1,0 +1,4 @@
+contracts
+fmt
+test -p orch-api-core --test threads_drive
+test -p orch-api-core --test request_cost
