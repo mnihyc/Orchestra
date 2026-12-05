@@ -47,6 +47,33 @@ async fn until_reached(rig: &Rig, key: &str, name: &str) {
     panic!("the harness did not come to {path}");
 }
 
+/// The servers that have left their mark in the workspace, by name.
+fn started_servers(workspace: &Path) -> Vec<String> {
+    std::fs::read_dir(workspace)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter_map(|name| name.strip_prefix("started-").map(str::to_owned))
+        .collect()
+}
+
+fn clear_started(workspace: &Path) {
+    for name in started_servers(workspace) {
+        std::fs::remove_file(workspace.join(format!("started-{name}"))).unwrap();
+    }
+}
+
+/// Waits until the harness has started the named server of a configuration.
+async fn until_started(workspace: &Path, name: &str) {
+    for _ in 0..300 {
+        if workspace.join(format!("started-{name}")).exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the harness did not start {name}");
+}
+
 #[tokio::test]
 async fn the_servers_of_a_persons_own_configuration_are_found_read_and_kept_out_of_a_session() {
     let Some(mut rig) = Rig::start("mcp-own").await else {
@@ -224,17 +251,20 @@ async fn the_servers_of_a_persons_own_configuration_are_found_read_and_kept_out_
     assert_eq!(missing.code(), "not_found");
 
     // The project's directories hold a configuration of Codex's own: while nobody who manages the environment has
-    // answered for it, a session there is refused before the harness reads any of it. Kept out, a session is held
-    // to the servers it is given: those of the person's configuration and those of the configuration of the
-    // project's directories are switched off, so the harness starts none of them, while it does start the one
-    // the session is given.
+    // answered for it, a session there is refused before the harness reads any of it. The home is the person's
+    // own, on the machine that runs the session, so their own servers run as in their own Codex: those of the
+    // home start whatever the answer. Kept out, the servers of the project's directories are switched off; once
+    // trusted they start too. The server the session is given runs in both; a given server that has the name of
+    // one of the home's keeps the person's definition, so the harness starts the person's program and never
+    // comes to the address of the given one.
     for directory in [&workspace, &nested] {
         for answer in [ConfigTrust::KeepOut, ConfigTrust::Trust] {
+            clear_started(&workspace);
             let thread = new_id();
             let mut spec = rig.spec(thread, SessionMode::New, None);
             spec.settings.directory = directory.to_string_lossy().into_owned();
             spec.settings.cwd = spec.settings.directory.clone();
-            spec.mcp = vec!["notes".to_owned()];
+            spec.mcp = vec!["notes".to_owned(), "other".to_owned()];
             let key = spec.session_key.clone();
             let unanswered = rig.adapter.open_session(spec.clone()).await.unwrap_err();
             assert_eq!(unanswered.code(), "workspace_configuration", "{unanswered}");
@@ -246,18 +276,77 @@ async fn the_servers_of_a_persons_own_configuration_are_found_read_and_kept_out_
             });
             rig.adapter.open_session(spec).await.unwrap();
             until_reached(&rig, &key, "notes").await;
+            let mut wanted = vec!["marker", "other"];
+            if answer == ConfigTrust::Trust {
+                wanted.push("project_server");
+                if directory == &nested {
+                    wanted.push("nested_server");
+                }
+            }
+            for name in &wanted {
+                until_started(&workspace, name).await;
+            }
             tokio::time::sleep(Duration::from_secs(2)).await;
-            let started: Vec<_> = std::fs::read_dir(&workspace)
-                .unwrap()
-                .filter_map(Result::ok)
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .filter(|name| name.starts_with("started-"))
-                .collect();
+            let mut started = started_servers(&workspace);
+            started.sort();
+            if answer == ConfigTrust::KeepOut {
+                assert_eq!(
+                    started,
+                    ["marker", "other"],
+                    "kept out, only the person's own servers start in {}",
+                    directory.display()
+                );
+            } else {
+                for name in &wanted {
+                    assert!(started.iter().any(|started| started == name), "{started:?}");
+                }
+            }
             assert!(
-                started.is_empty(),
-                "the harness started what the session is held from: {started:?}"
+                !rig.mock
+                    .requests()
+                    .iter()
+                    .any(|request| request.path == format!("/mcp/{key}/other")),
+                "the person's own server of that name is the one that runs"
             );
         }
+    }
+    rig.adapter.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_managed_home_runs_only_the_servers_orch_gives_it() {
+    let Some(mut rig) = Rig::start("mcp-managed").await else {
+        return;
+    };
+    let workspace = rig.workspace_path().to_path_buf();
+    std::fs::create_dir_all(workspace.join(".codex")).unwrap();
+    std::fs::write(
+        workspace.join(".codex").join("config.toml"),
+        marking_server("project_server", &workspace),
+    )
+    .unwrap();
+    rig.boot().await;
+    for answer in [ConfigTrust::KeepOut, ConfigTrust::Trust] {
+        let thread = new_id();
+        let mut spec = rig.spec(thread, SessionMode::New, None);
+        spec.mcp = vec!["notes".to_owned()];
+        let key = spec.session_key.clone();
+        let unanswered = rig.adapter.open_session(spec.clone()).await.unwrap_err();
+        assert_eq!(unanswered.code(), "workspace_configuration", "{unanswered}");
+        spec.settings.workspace_configuration = Some(WorkspaceConfiguration {
+            answer,
+            files: orch_agent_contract::adapter::AdapterError::configuration_files(
+                &unanswered.detail(),
+            ),
+        });
+        rig.adapter.open_session(spec).await.unwrap();
+        until_reached(&rig, &key, "notes").await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(
+            started_servers(&workspace).is_empty(),
+            "a managed home starts only what the session is given: {:?}",
+            started_servers(&workspace)
+        );
     }
     rig.adapter.stop().await.unwrap();
 }

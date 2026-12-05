@@ -8,7 +8,7 @@ import type * as ClientApi from '@/api/client';
 import { ReceiptAcknowledged } from '@/api/client';
 import type * as SourceApi from '@/api/source';
 import type * as ThreadsApi from '@/api/threads';
-import { composerWriter, DRAFT_SAVE_AFTER_MS, persistComposerDraft, submitInput, useBox, useComposerDraftGuard, useComposerStore, useDraftSync } from '@/features/composer/Draft';
+import { composerWriter, DRAFT_SAVE_AFTER_MS, persistComposerDraft, resend, submitInput, useBox, useComposerDraftGuard, useComposerStore, useDraftSync } from '@/features/composer/Draft';
 import type * as ToastModule from '@/ui/Toast';
 import { toastActs } from '@/ui/Toast';
 import type { ContentPart, Draft } from '@/generated/api-types';
@@ -210,6 +210,38 @@ describe('a draft shared by an aside lane and its panel', () => {
     await advance(DRAFT_SAVE_AFTER_MS);
     expect(calls.clear).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('status', { name: 'panel' })).not.toHaveTextContent('Which test?');
+  });
+
+  it('asks nothing of the draft after a send when no save was under way: the server dropped it with the message', async () => {
+    calls.send.mockResolvedValue({ input: threadInput('accepted', 'Which test?', { author: null, position: '1', state: 'delivered' }), seq: 1 });
+    render(showEditors(true)); await advance(1);
+    act(() => composerWriter.setText(THREAD, 'Which test?')); await advance(DRAFT_SAVE_AFTER_MS);
+    expect(calls.save).toHaveBeenCalledTimes(1);
+    act(() => { composerWriter.setText(THREAD, ''); submitInput(THREAD, 'Which test?', 'queue', undefined, undefined, false, true); });
+    await advance(DRAFT_SAVE_AFTER_MS);
+    expect(calls.clear).not.toHaveBeenCalled();
+    expect(calls.read).toHaveBeenCalledTimes(1);
+    expect(calls.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a message again without the member that drops the draft, and leaves the draft being written alone', async () => {
+    calls.send.mockResolvedValue({ input: threadInput('again', 'Old question', { author: null, position: '1', state: 'delivered' }), seq: 1 });
+    render(showEditors(true)); await advance(1);
+    act(() => composerWriter.setText(THREAD, 'Half typed next message')); await advance(DRAFT_SAVE_AFTER_MS);
+    act(() => resend(THREAD, { clientId: 'old', content: [{ type: 'text', text: 'Old question' }], delivery: 'queue', state: 'not_sent', at: '2026-12-05T00:00:00Z' }));
+    await advance(DRAFT_SAVE_AFTER_MS);
+    expect(calls.send).toHaveBeenCalledTimes(1);
+    expect(calls.send.mock.calls[0]?.[1]).not.toHaveProperty('draftSent');
+    expect(calls.clear).not.toHaveBeenCalled();
+    expect(screen.getByRole('status', { name: 'panel' })).toHaveTextContent('Half typed next message');
+  });
+
+  it('sends the box with the member that says the draft was sent', async () => {
+    calls.send.mockResolvedValue({ input: threadInput('boxed', 'Which test?', { author: null, position: '1', state: 'delivered' }), seq: 1 });
+    render(showEditors(true)); await advance(1);
+    act(() => { composerWriter.setText(THREAD, ''); submitInput(THREAD, 'Which test?', 'queue', undefined, undefined, false, true); });
+    await advance(DRAFT_SAVE_AFTER_MS);
+    expect(calls.send.mock.calls[0]?.[1]).toMatchObject({ draftSent: true });
   });
 
   it('does not save confirmed words again when a lane is fully replaced by its panel', async () => {

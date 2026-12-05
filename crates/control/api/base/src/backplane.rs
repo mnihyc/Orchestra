@@ -2701,7 +2701,7 @@ impl Link {
                         .map_err(DbError::from)?;
                 }
                 Err(ApplyError::Db(ref error)) if error.data_code().is_some() => {
-                    sqlx::query("ROLLBACK TO SAVEPOINT event_batch")
+                    orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT event_batch")
                         .execute(&mut *tx)
                         .await
                         .map_err(DbError::from)?;
@@ -2726,10 +2726,12 @@ impl Link {
                                     .map_err(DbError::from)?;
                             }
                             Err(ApplyError::Db(error)) if error.data_code().is_some() => {
-                                sqlx::query("ROLLBACK TO SAVEPOINT isolated_event")
-                                    .execute(&mut *tx)
-                                    .await
-                                    .map_err(DbError::from)?;
+                                orch_db::pool::rollback_query(
+                                    "ROLLBACK TO SAVEPOINT isolated_event",
+                                )
+                                .execute(&mut *tx)
+                                .await
+                                .map_err(DbError::from)?;
                                 sqlx::query("RELEASE SAVEPOINT isolated_event")
                                     .execute(&mut *tx)
                                     .await

@@ -1,0 +1,4 @@
+test -p orch-api-core --test thread_terminalization -- recovered_followup
+test -p orch-api-core --test agent_list_scopes
+test -p orch-api-core --test provider_harness
+test -p orch-engine --test trace_writers
