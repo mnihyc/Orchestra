@@ -394,6 +394,7 @@ pub async fn retain_fork_wake(
         .ok_or_else(closed)?;
     let inserted_here: bool = sqlx::query_scalar("SELECT xmin=((pg_current_xact_id()::text::numeric % 4294967296)::text)::xid FROM jobs WHERE id=$1")
         .bind(job).fetch_one(&mut *conn).await.map_err(DbError::from)?;
+    eprintln!("DIAGRETAIN0 inserted_here={inserted_here} cancel={} env_ok={} created_by_ok={} deleted={:?} remove_at={:?}", row.cancel_requested(), row.environment_id == Some(environment), row.created_by == Some(check.caller().user()), env.deleted_at, env.remove_at);
     if !inserted_here
         || row.state != "queued"
         || row.cancel_requested()
@@ -407,6 +408,7 @@ pub async fn retain_fork_wake(
         return Err(closed());
     }
     let runtime = env_rows::live_runtime(conn, environment).await?;
+    eprintln!("DIAGRETAIN row.kind={} state={} plan={} env.status={} env.generation={} env.placement={} runtime={} retained={}", row.kind, row.state, row.plan, env.status, env.generation, env.placement, runtime.is_some(), is_retained(&row));
     let (mode, update, template) = match row.kind.as_str() {
         kind::ENVIRONMENT_PROVISION => {
             let mode = row

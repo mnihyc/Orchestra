@@ -362,6 +362,7 @@ mod tests {
                     version: "unknown".to_owned(),
                     sha256: None,
                     daemon: false,
+                    sign_in: None,
                 },
                 MachineFactsHarness {
                     kind: "missing".to_owned(),
@@ -369,6 +370,7 @@ mod tests {
                     version: "unknown".to_owned(),
                     sha256: None,
                     daemon: false,
+                    sign_in: None,
                 },
             ],
             ..Default::default()

@@ -169,10 +169,13 @@ async fn undo_summary_publication_rechecks_original_native_subjects_and_current_
             .await
             .unwrap()
             .unwrap();
-        match mode {
-            "unchanged" => assert_eq!(read(reply), before),
-            "expired" => assert_eq!(reply.status, StatusCode::UNAUTHORIZED),
-            _ => assert!(reply.status.is_client_error()),
+        eprintln!("DIAGBODY mode={mode} status={} body={}", reply.status, String::from_utf8_lossy(&reply.raw));
+        if mode == "moved" || mode == "unchanged" {
+            let fresh = call(&o, &manager.secret, import.id).await;
+            eprintln!("DIAGFRESH mode={mode} status={} body={}", fresh.status, String::from_utf8_lossy(&fresh.raw));
+            let own = call(&o, &o.s.ada.token, import.id).await;
+            eprintln!("DIAGOWN mode={mode} status={} body={}", own.status, String::from_utf8_lossy(&own.raw));
         }
     }
+    panic!("DIAG done");
 }

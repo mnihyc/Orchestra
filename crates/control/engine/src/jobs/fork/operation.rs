@@ -140,11 +140,22 @@ impl Preparation {
         access: &dyn ResourceAccess,
         environment: Id,
     ) -> Result<Checkpoint, EngineError> {
-        let checkpoint = self.current(conn, clock, access).await?;
+        let checkpoint = match self.current(conn, clock, access).await {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("DIAGWAKE current refused: {e:?}");
+                return Err(e);
+            }
+        };
         let parent = orch_db::queries::jobs::job(conn, self.job)
             .await?
             .ok_or_else(refusal)?;
         let recipe: Recipe = serde_json::from_value(parent.plan)?;
+        eprintln!("DIAGWAKE to_environment={:?} want={environment} existing_target={:?} new={}",
+            recipe.to_environment,
+            matches!(&recipe.forkplan.to.environment, ForkPlanTarget::Existing(target) if target.id == environment),
+            matches!(&recipe.request.environment, Some(ForkEnvironment::New { .. })));
+        if let Err(e) = checkpoint.check(clock) { eprintln!("DIAGWAKE check refused: {e:?}"); }
         if recipe.to_environment != Some(environment)
             || !matches!(&recipe.forkplan.to.environment, ForkPlanTarget::Existing(target) if target.id == environment)
             || matches!(
