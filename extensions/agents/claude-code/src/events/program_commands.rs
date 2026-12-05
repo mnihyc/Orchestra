@@ -1,0 +1,111 @@
+//! The commands Claude Code lists in the first frame of its stream, reported to the thread each time a session opens.
+use super::*;
+use orch_agent_contract::events::{
+    PROGRAM_COMMANDS_DEFAULT_LIMIT, ProgramCommand, ProgramCommandKind, ProgramCommands,
+};
+
+/// The longest name or description kept, in characters: a command's name and one line about it.
+const NAME_CHARS: usize = 80;
+const DESCRIPTION_CHARS: usize = 200;
+
+/// The names a frame lists under `key`, as the program wrote them.
+fn names<'a>(frame: &'a Frame, key: &str) -> impl Iterator<Item = &'a str> {
+    frame
+        .get(key)
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            entry
+                .as_str()
+                .or_else(|| entry.get("name").and_then(Json::as_str))
+        })
+        .map(|name| name.trim().trim_start_matches('/'))
+        .filter(|name| !name.is_empty())
+}
+
+/// What an `init` frame says of the program's commands: `slash_commands` names them, `skills` names those of them
+/// that are skills. The program's internal commands (written with two leading underscores) are not for a person.
+pub(super) fn from_init(frame: &Frame) -> Option<ProgramCommands> {
+    frame.get("slash_commands")?;
+    let skills: HashSet<&str> = names(frame, "skills").collect();
+    let mut seen = HashSet::new();
+    let all: Vec<&str> = names(frame, "slash_commands")
+        .filter(|name| !name.starts_with("__") && seen.insert(*name))
+        .collect();
+    let commands = all
+        .iter()
+        .take(PROGRAM_COMMANDS_DEFAULT_LIMIT)
+        .map(|name| ProgramCommand {
+            name: format!("/{}", name.chars().take(NAME_CHARS).collect::<String>()),
+            description: describe(frame, name),
+            kind: skills.contains(name).then_some(ProgramCommandKind::Skill),
+        })
+        .collect();
+    Some(ProgramCommands {
+        program: "Claude Code".into(),
+        commands,
+        total: u32::try_from(all.len()).unwrap_or(u32::MAX),
+    })
+}
+
+/// One line about a command where the frame gives one: a member `description` of an entry of `slash_commands`.
+fn describe(frame: &Frame, name: &str) -> Option<String> {
+    let entry = frame
+        .get("slash_commands")
+        .and_then(Json::as_array)?
+        .iter()
+        .find(|entry| {
+            entry
+                .get("name")
+                .and_then(Json::as_str)
+                .map(|n| n.trim_start_matches('/'))
+                == Some(name)
+        })?;
+    let line = entry
+        .get("description")
+        .and_then(Json::as_str)?
+        .lines()
+        .next()?
+        .trim();
+    (!line.is_empty()).then(|| line.chars().take(DESCRIPTION_CHARS).collect())
+}
+
+impl EventMapper {
+    /// A main session's opening names the commands its program runs.
+    pub(super) fn observe_program_commands(&mut self, frame: &Frame, out: &mut Vec<SessionEvent>) {
+        if let Some(commands) = from_init(frame) {
+            out.push(SessionEvent::ProgramCommands(commands));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_opening_names_the_commands_skills_marked_and_internal_ones_left_out() {
+        let frame = Frame::from_value(json!({"type":"system","subtype":"init",
+            "slash_commands":["compact","review","__remote-workflow","compact",{"name":"/deploy","description":"Ship it\nmore"}],
+            "skills":["review"]}));
+        let listed = from_init(&frame).unwrap();
+        let named: Vec<_> = listed.commands.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(named, ["/compact", "/review", "/deploy"]);
+        assert_eq!(listed.total, 3);
+        assert_eq!(listed.commands[1].kind, Some(ProgramCommandKind::Skill));
+        assert_eq!(listed.commands[0].kind, None);
+        assert_eq!(listed.commands[2].description.as_deref(), Some("Ship it"));
+    }
+
+    #[test]
+    fn a_long_list_is_cut_with_its_count_said_and_a_frame_without_a_list_reports_nothing() {
+        let many: Vec<String> = (0..PROGRAM_COMMANDS_DEFAULT_LIMIT + 20)
+            .map(|n| format!("c{n}"))
+            .collect();
+        let listed = from_init(&Frame::from_value(json!({"slash_commands":many}))).unwrap();
+        assert_eq!(listed.commands.len(), PROGRAM_COMMANDS_DEFAULT_LIMIT);
+        assert_eq!(listed.total as usize, PROGRAM_COMMANDS_DEFAULT_LIMIT + 20);
+        assert!(from_init(&Frame::from_value(json!({"subtype":"init"}))).is_none());
+    }
+}

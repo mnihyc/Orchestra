@@ -1,0 +1,6 @@
+fmt
+contracts
+test -p orch-agent-contract --lib
+test -p orch-adapter-claude-code --lib
+test -p orch-adapter-claude-code --test upgrade_tolerance
+test -p orch-adapter-claude-code --test upgrade_compatibility
