@@ -1,0 +1,4 @@
+test -p orch-engine --test provider_sign_in
+test -p orch-engine --test matrix_preflight
+test -p orch-connector-core --test kfix_discovery
+test -p orch-connector-core --test direct_machine_programs

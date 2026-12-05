@@ -263,7 +263,13 @@ async fn delete_place(
     let marked = hierarchy::archive_by(conn, id, Some(user), now).await?;
     before()?;
     engine
-        .archive_as_in(conn, id, Some(user), Time::new(now))
+        .settle_ended_in(
+            conn,
+            id,
+            Some(user),
+            Time::new(now),
+            crate::archive::Ended::Deleted,
+        )
         .await
         .map_err(|error| Failure::new(INTERNAL, error.to_string()))?;
     before()?;
