@@ -305,3 +305,83 @@ async fn a_finished_turns_old_outage_cannot_end_the_next_turn() {
             .is_none()
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_turn_clock_leaves_out_the_seconds_the_machine_was_away() {
+    let clock = Arc::new(orch_testkit::clock::manual());
+    let world = World::with_clock(clock.clone()).await;
+    let thread = world.thread("Clock across an outage").await;
+    let (start, _) = world
+        .running_turn(thread, "Count while the machine sleeps")
+        .await;
+    away(&world, thread).await;
+    clock.advance(chrono::Duration::seconds(7));
+    world.set_machine_online(world.machine_id, true).await;
+    world
+        .engine()
+        .machine_online(world.machine_id)
+        .await
+        .unwrap();
+    let waited: i64 = sqlx::query_scalar("SELECT waited_ms FROM turns WHERE id=$1")
+        .bind(start.turn_id)
+        .fetch_one(world.pool.pool())
+        .await
+        .unwrap();
+    assert!(
+        (7_000..8_000).contains(&waited),
+        "the outage's seconds join the wait the clock leaves out, got {waited} ms"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_environment_that_goes_away_or_comes_back_gives_its_threads_a_new_feed_number() {
+    use orch_db::queries::environments::hosting;
+    let world = World::new().await;
+    let thread = world.thread("Open page of an environment").await;
+    let environment: Id = sqlx::query_scalar("SELECT environment_id FROM threads WHERE node_id=$1")
+        .bind(thread)
+        .fetch_one(world.pool.pool())
+        .await
+        .unwrap();
+    let number = |world: &World| {
+        let pool = world.pool.pool().clone();
+        async move {
+            orch_db::sequences::current(&mut pool.acquire().await.unwrap(), thread)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+    let before = number(&world).await;
+    let mut conn = world.pool.acquire().await.unwrap();
+    assert!(
+        hosting::set_status(
+            &mut conn,
+            environment,
+            &["running"],
+            "offline",
+            None,
+            chrono::Utc::now()
+        )
+        .await
+        .unwrap()
+    );
+    drop(conn);
+    let away = number(&world).await;
+    assert!(away > before, "away: {away} after {before}");
+    let mut conn = world.pool.acquire().await.unwrap();
+    assert!(
+        hosting::set_status(
+            &mut conn,
+            environment,
+            &["offline"],
+            "running",
+            None,
+            chrono::Utc::now()
+        )
+        .await
+        .unwrap()
+    );
+    drop(conn);
+    assert!(number(&world).await > away);
+}

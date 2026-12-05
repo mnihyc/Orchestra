@@ -1643,6 +1643,8 @@ CREATE TABLE turns (
     files_changed integer CHECK (files_changed >= 0),
     files_changed_paths jsonb,
     files_changed_complete boolean,
+    files_added bigint CHECK (files_added >= 0),
+    files_removed bigint CHECK (files_removed >= 0),
     recording_notice text,
     recording_indexing jsonb,
     files_end_due boolean DEFAULT false NOT NULL,
