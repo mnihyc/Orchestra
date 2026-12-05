@@ -29,6 +29,7 @@ vi.mock('@/features/navigation/places', async (original) => ({ ...await original
 vi.mock('@/realtime/stores/tree', async (original) => ({ ...await original<object>(), useOrgTree: () => ({
   nodes: new Map(acmeTree().map((node) => [node.id, node])), loaded: true, error: null,
 }) }));
+vi.mock('@/realtime/live', async (original) => ({ ...await original<object>(), useTreeBelow: () => ({ loaded: true, complete: true, error: null }) }));
 vi.mock('@/features/topic/TagPicker', () => ({ TagPicker: () => null }));
 const base = org(ACME.research, 'acme.research', 'Research', userRef(me(1, 'ada', 'Ada')), {
   parent_id: ACME.org, description: 'The full research description is available on request.', member_count: 0,

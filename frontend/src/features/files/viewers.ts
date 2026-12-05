@@ -15,7 +15,7 @@ import type { DeviceChoiceObservation, DeviceChoiceRead, DeviceChoiceSave } from
 import { recordDeviceChoiceSave } from '@/lib/viewChoices';
 
 import type { Door } from '@/api/workspace';
-import type { FileStat, Thread } from '@/generated/api-types';
+import type { Environment, FileStat, Thread } from '@/generated/api-types';
 import type { TranslationKey } from '@/i18n';
 
 import type { FileHead } from './content';
@@ -70,7 +70,7 @@ export type ReadOnlyReason =
   /** The environment is offline, and this is its copy from a time. */
   | { kind: 'offline'; environment: string; asOf: string | null }
   /** The environment (or the machine's owner) takes no files from Orch. */
-  | { kind: 'no_writes'; machine: string | null }
+  | { kind: 'no_writes'; machine: string | null; environment?: Environment }
   /** The viewer does not edit this kind of file. */
   | { kind: 'viewer' }
   /** The text is longer than is read, and is shown to a point. */

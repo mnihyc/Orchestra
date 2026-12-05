@@ -7,6 +7,7 @@ import { choiceOption } from '@/i18n/choices';
 
 import { isOver, jobQuery } from '@/api/forks';
 import { planRestore, restoreFiles, snapshotQuery } from '@/api/source';
+import { useNoFilesReason } from '@/features/files/machineDoors';
 import { workspaceDenial } from '@/features/files/door';
 import { Checkbox } from '@/ui/Checkbox';
 import { revealView } from '@/features/workbench/openView';
@@ -43,7 +44,8 @@ export function RestoreFromTurn({ threadId, turn, compact = false, hasChanges = 
   const thread = useThreadRow(threadId);
   const [open, setOpen] = useState(false);
   const snapshotId = turn.before_snapshot_id;
-  const state = restoreTurnActionState(thread, turn, hasChanges, readOnly, t);
+  const noFiles = useNoFilesReason(thread?.environment?.id, hasChanges || turn.before_snapshot_id !== null);
+  const state = restoreTurnActionState(thread, turn, hasChanges, readOnly, t, noFiles);
   if (state.review || thread === null) {
     if (!fallback) return null;
     return <IconButton action="restore" size="sm" label={t('source.restore.review')} reason={`${t('source.restore.review')} · ${state.reason ?? t('thread.turnActions.noCheckpoint')}`} blocked={state.blocked}
@@ -51,8 +53,9 @@ export function RestoreFromTurn({ threadId, turn, compact = false, hasChanges = 
   }
   return (
     <>
-      {compact ? <IconButton action="restore" size="sm" label={label ?? t('source.restore.open')} title={t('source.restore.titleTurn')} data-restore-turn={turn.id} onClick={() => setOpen(true)} /> : <Tooltip content={t('source.restore.titleTurn')}>
-        <Button action="restore" size="sm" variant="ghost" data-restore-turn={turn.id} onClick={() => setOpen(true)}>
+      {compact ? <IconButton action="restore" size="sm" label={label ?? t('source.restore.open')} title={t('source.restore.titleTurn')} data-restore-turn={turn.id}
+        {...(state.blocked ? { blocked: true, reason: `${label ?? t('source.restore.open')} · ${state.reason ?? ''}` } : { onClick: () => setOpen(true) })} /> : <Tooltip content={state.blocked ? state.reason ?? '' : t('source.restore.titleTurn')}>
+        <Button action="restore" size="sm" variant="ghost" data-restore-turn={turn.id} {...(state.blocked ? { 'aria-disabled': true } : { onClick: () => setOpen(true) })}>
           {t('source.restore.open')}
         </Button>
       </Tooltip>}
