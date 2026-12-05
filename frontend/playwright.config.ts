@@ -22,9 +22,15 @@
  */
 import { defineConfig, devices } from '@playwright/test';
 
-const DOUBLE_PORT = Number(process.env.ORCH_DOUBLE_PORT ?? 41871);
-const APP_PORT = Number(process.env.ORCH_E2E_PORT ?? 41872);
-const DEV_PORT = Number(process.env.ORCH_E2E_DEV_PORT ?? 41873);
+// The fixed ports lie below 32768, outside the ranges Linux (32768-60999), macOS and Windows (49152-65535) give to outgoing
+// connections, so no connection can be holding one when a server starts on it. Set here, the cases' own fake-API address
+// (`process.env.ORCH_DOUBLE_PORT`) is the same in the runner and in every worker.
+process.env.ORCH_DOUBLE_PORT ??= '31871';
+process.env.ORCH_E2E_PORT ??= '31872';
+process.env.ORCH_E2E_DEV_PORT ??= '31873';
+const DOUBLE_PORT = Number(process.env.ORCH_DOUBLE_PORT);
+const APP_PORT = Number(process.env.ORCH_E2E_PORT);
+const DEV_PORT = Number(process.env.ORCH_E2E_DEV_PORT);
 const HOST = '127.0.0.1';
 /** Whether the tests run against the development server (work by hand) and not against the built application. */
 const DEV = process.env.ORCH_E2E_DEV === '1';
