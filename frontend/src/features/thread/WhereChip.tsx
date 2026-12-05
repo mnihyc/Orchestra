@@ -9,10 +9,13 @@ import { useTranslation } from 'react-i18next';
 import { openWhere } from '@/features/thread/openWhere';
 import type { Thread } from '@/generated/api-types';
 import { holds } from '@/lib/permissions';
+import { useComposerPhone } from '@/features/composer/ComposerFrame';
+import { MiddleText } from '@/ui/MiddleText';
 import { Button } from '@/ui/Button';
 
 export function WhereChip({ thread, readOnly = false }: { thread: Thread; readOnly?: boolean }) {
   const { t } = useTranslation();
+  const phone = useComposerPhone();
   const environment = thread.environment;
   if (environment === null || thread.binding === null) return null;
   const may = !readOnly && holds(thread.access, 'thread.manage') && !thread.archived && thread.side_of === null && thread.lock === null;
@@ -22,6 +25,6 @@ export function WhereChip({ thread, readOnly = false }: { thread: Thread; readOn
   const hint = why === undefined ? where : `${where} · ${why}`;
   return <Button size="sm" variant="ghost" bounded blocked={!may} reason={hint} icon={<Box aria-hidden />} aria-label={t('composer.where.label', { where })} data-where-chip
     className="min-w-0 max-w-(--chip-width-wide) px-2 text-sm" onClick={() => { if (may) openWhere(thread); }}>
-    <span className="min-w-0 truncate">{where}</span>
+    {phone ? <MiddleText text={where} className="flex-1 basis-0 text-left" /> : <span className="min-w-0 truncate">{where}</span>}
   </Button>;
 }

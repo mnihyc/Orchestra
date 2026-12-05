@@ -33,6 +33,7 @@ import {
   Sparkles,
   Square,
   Target,
+  Trash2,
   UserRound,
   Wrench,
 } from 'lucide-react';
@@ -53,10 +54,15 @@ import { TimeOfDay } from '@/ui/TimeOfDay';
 import { MarkerTime } from './MarkerTime';
 import { Button } from '@/ui/Button';
 import { RelativeTime } from '@/ui/RelativeTime';
+import { Popover } from '@/ui/Popover';
 import { openGiven } from '@/features/inspector/givenFocus';
+import { fittedWords } from '@/features/composer/SandboxShortfall';
+import { settingChoice } from '@/i18n/choices';
 import { useTimelineContext } from '../context';
 import { SessionNativeHistory } from '../NativeHistoryFacts';
 import { useThreadPart } from '@/realtime/stores/thread';
+import { useQuery } from '@tanstack/react-query';
+import { parametersQuery } from '@/api/threads';
 import { effortDisplayName, modelDisplayName } from '@/features/models/names';
 import { CallModel } from '@/features/calls/Model';
 import { recoveryCause, recoverySentence, RecoveryRuleLink } from '@/features/calls/History';
@@ -116,6 +122,7 @@ const ICONS: Record<MarkerPayload['marker'], LucideIcon> = {
   session_reopened: RefreshCw,
   limit_bypassed: Flag,
   archived: Archive,
+  deleted: Trash2,
   unarchived: ArchiveRestore,
   restored: ArchiveRestore,
   shared: Share2,
@@ -142,7 +149,7 @@ const ICONS: Record<MarkerPayload['marker'], LucideIcon> = {
 const nativeRecord=(value:unknown):value is Record<string,unknown>=>typeof value==='object' && value!==null && !Array.isArray(value);
 
 /** Native enum words are interpreted here; instruction text never reaches this projection. With `brief`, an approval mode is only its name, where the long form adds the program's own value. */
-export function nativeChangeValue(change:string,value:unknown,t:TFunction,brief=false):string {
+export function nativeChangeValue(change:string,value:unknown,t:TFunction,brief=false,modelName:(model:string)=>string=(model)=>modelDisplayName(model,t)):string {
   const named=(name:string)=>t(`harnessChanges.values.${name}` as 'harnessChanges.values.default');
   if(change==='environment_connection' && (value==='connected' || value==='disconnected'))return t(value==='connected'?'harnessChanges.environmentConnected':'harnessChanges.environmentDisconnected');
   if(change==='reply_buffering' && nativeRecord(value) && typeof value.show_ui==='boolean')return t(value.show_ui?'harnessChanges.bufferingVisible':'harnessChanges.bufferingHidden');
@@ -175,7 +182,7 @@ export function nativeChangeValue(change:string,value:unknown,t:TFunction,brief=
   if(change==='managed_settings_readback')return t('harnessChanges.notReported');
   if(change==='collaboration_instructions')return named(value===null?'noAddedInstructions':'privateInstructions');
   if(value===null)return named('default');
-  if(change==='model' && typeof value==='string')return modelDisplayName(value,t);
+  if(change==='model' && typeof value==='string')return modelName(value);
   if(change==='effort' && typeof value==='string')return effortDisplayName(value,t);
   if(change==='approval_mode' && nativeRecord(value)) {
     // The name of the glossary comes first, and what the program itself said stays beside it.
@@ -211,7 +218,7 @@ export function nativeChangeValue(change:string,value:unknown,t:TFunction,brief=
   if(change==='collaboration_mode' && nativeRecord(value)) {
     const parts=[named(value.mode==='plan'?'plan':value.mode==='default'?'work':'custom')];
     if(nativeRecord(value.settings)) {
-      if(typeof value.settings.model==='string')parts.push(modelDisplayName(value.settings.model,t));
+      if(typeof value.settings.model==='string')parts.push(modelName(value.settings.model));
       if(typeof value.settings.reasoning_effort==='string')parts.push(effortDisplayName(value.settings.reasoning_effort,t));
     }
     return parts.join(t('harnessChanges.separator'));
@@ -222,7 +229,7 @@ export function nativeChangeValue(change:string,value:unknown,t:TFunction,brief=
 }
 
 /** The sentence of a line of history. */
-export function markerSentence(payload: MarkerPayload, t: TFunction, context: { locale: string; timeZone?: string | undefined; providerName?: string | undefined }, includeActor = true): string {
+export function markerSentence(payload: MarkerPayload, t: TFunction, context: { locale: string; timeZone?: string | undefined; providerName?: string | undefined; modelName?: ((model: string) => string) | undefined }, includeActor = true): string {
   switch (payload.marker) {
     case 'harness_changed': {
       const data=payload.data;
@@ -256,7 +263,7 @@ export function markerSentence(payload: MarkerPayload, t: TFunction, context: { 
       if(data.change==='session_lifecycle' && data.value==='resumed')return t('harnessChanges.resumed',{program:data.program});
       const program=data.subject===undefined || data.subject===null ? data.program : t('harnessChanges.subject',{program:data.program,subject:data.subject});
       const changed=data.changed;
-      const line=t(changed?'harnessChanges.changed':'harnessChanges.reported',{program,setting:t(`harnessChanges.settings.${data.change}` as 'harnessChanges.settings.model',{defaultValue:t('harnessChanges.setting')}),value:nativeChangeValue(data.change,data.value,t)});
+      const line=t(changed?'harnessChanges.changed':'harnessChanges.reported',{program,setting:t(`harnessChanges.settings.${data.change}` as 'harnessChanges.settings.model',{defaultValue:t('harnessChanges.setting')}),value:nativeChangeValue(data.change,data.value,t,false,context.modelName)});
       return data.next_turn ? `${line} ${t('harnessChanges.future')}` : line;
     }
     case 'background_wake':
@@ -291,12 +298,18 @@ export function markerSentence(payload: MarkerPayload, t: TFunction, context: { 
       return t('timeline.marker.described', { by: who(payload.data.by, t) });
     case 'model_changed': {
       const { by, to, effort } = payload.data;
-      const model = to;
-      if (effort.to !== null && effort.to !== effort.from) return t('timeline.marker.modelChangedEffort', { by: who(by, t), model, effort: effort.to });
+      // The model is named as the model chip names it, and the effort by its term.
+      const model = context.modelName === undefined ? modelDisplayName(to, t) : context.modelName(to);
+      if (effort.to !== null && effort.to !== effort.from) return t('timeline.marker.modelChangedEffort', { by: who(by, t), model, effort: effortDisplayName(effort.to, t) });
       return t('timeline.marker.modelChanged', { by: who(by, t), model });
     }
-    case 'setting_changed':
+    case 'setting_changed': {
+      // The line says the value it was set to where that value is one of the setting's named choices.
+      const to = payload.data.to;
+      const value = typeof to === 'string' ? settingChoice(t, payload.data.key, to)?.name : undefined;
+      if (value !== undefined) return t('timeline.marker.settingSet', { by: who(payload.data.by, t), label: payload.data.label, value });
       return t('timeline.marker.settingChanged', { by: who(payload.data.by, t), label: payload.data.label });
+    }
     case 'access_changed':
       return t('access.history.words.access', { actor: who(payload.data.by, t), name: t('access.history.thisThread') });
     case 'owner_changed':
@@ -360,6 +373,8 @@ export function markerSentence(payload: MarkerPayload, t: TFunction, context: { 
       return t('timeline.marker.limitBypassed', { by: who(payload.data.by, t), limits: payload.data.limits.map((limit) => limit.label).join(', ') });
     case 'archived':
       return t('timeline.marker.archived', { by: who(payload.data.by, t), node: payload.data.node.name ?? t('timeline.marker.aPlace') });
+    case 'deleted':
+      return t('timeline.marker.deleted', { by: who(payload.data.by, t), node: payload.data.node.name ?? t('timeline.marker.aPlace') });
     case 'unarchived':
       return t('timeline.marker.unarchived', { by: who(payload.data.by, t), node: payload.data.node.name ?? t('timeline.marker.aPlace') });
     case 'restored':
@@ -443,6 +458,13 @@ function GoalMetLine({ item, payload, Icon }: { item: MarkerItem; payload: Extra
   );
 }
 
+/** The models of the thread by the names the model chip gives them, from what the composer already read: no request is made for it. */
+function useModelName(threadId: string): (model: string) => string {
+  const { t } = useTranslation();
+  const options = useQuery({ ...parametersQuery(threadId), enabled: false }).data?.model.options;
+  return (model) => options?.find((option) => option.model_name === model)?.display_name ?? modelDisplayName(model, t);
+}
+
 function RateLimitMarker({item,threadId}:{item:MarkerItem;threadId:string}) {
   const {t}=useTranslation();
   const context=useFormatContext();
@@ -454,10 +476,22 @@ function RateLimitMarker({item,threadId}:{item:MarkerItem;threadId:string}) {
   </div>;
 }
 
-export function MarkerLine({ item, count = 1 }: { item: MarkerItem; count?: number }) {
+/** The lines folded into this one: "and 2 more" opens them, each as its own sentence. */
+function MoreMarkers({ others, threadId }: { others: readonly MarkerItem[]; threadId: string }) {
   const { t } = useTranslation();
-  const context = useFormatContext();
+  const modelName = useModelName(threadId);
+  const context = { ...useFormatContext(), modelName };
+  return <Popover label={t('timeline.marker.more', { count: others.length })}
+    trigger={<button type="button" className="ml-1 rounded-sm underline-offset-2 hover:underline focus-visible:underline">· {t('timeline.marker.more', { count: others.length })}</button>}>
+    <ul className="flex max-w-80 min-w-0 flex-col gap-1 p-1 text-sm text-text">{others.map((other) => <li key={other.id} className="wrap-anywhere">{markerSentence(other.payload, t, context)}</li>)}</ul>
+  </Popover>;
+}
+
+export function MarkerLine({ item, others = [] }: { item: MarkerItem; others?: readonly MarkerItem[] }) {
+  const { t } = useTranslation();
   const timeline = useTimelineContext();
+  const modelName = useModelName(timeline.threadId);
+  const context = { ...useFormatContext(), modelName };
   if(item.payload.marker==='harness_changed' && item.payload.data.change==='rate_limit')return <RateLimitMarker item={item} threadId={timeline.threadId}/>;
   const Icon = ICONS[item.payload.marker];
   if (item.payload.marker === 'background_wake') return <BackgroundWakeMarker threadId={timeline.threadId} data={item.payload.data} at={item.created_at} />;
@@ -519,6 +553,7 @@ export function MarkerLine({ item, count = 1 }: { item: MarkerItem; count?: numb
   }
   // Keep the line compact while making its exact moment available by keyboard and touch too.
   return (
+    <>
       <div title={formatExact(item.created_at, context)} className="flex flex-wrap items-center justify-center gap-2 py-1 text-center text-sm text-text-subtle">
         <Icon aria-hidden />
         <span className="wrap-anywhere">
@@ -527,10 +562,24 @@ export function MarkerLine({ item, count = 1 }: { item: MarkerItem; count?: numb
               values={{ kind: recoveryCause(item.payload.data.kind, t), attempt: formatNumber(item.payload.data.attempt, context.locale), rule: item.payload.data.rule, reason: t(`calls.details.${item.payload.data.detail ?? ''}`, { defaultValue: t('calls.needsAttention', { kind: t('calls.kinds.any') }) }) }}
               components={{ model: <CallModel providerId={item.payload.data.provider_id} model={item.payload.data.model} />, rule: <RecoveryRuleLink rule={item.payload.data.rule} /> }} />
             : markerSentence(item.payload, t, context)}
-          {count > 1 && <span className="ml-1">· {t('timeline.marker.more', { count: count - 1 })}</span>}
+          {others.length > 0 && <MoreMarkers others={others} threadId={timeline.threadId} />}
         </span>
-        <MarkerTime at={item.created_at} />
+        {/* A setting's line ends with its words: its moment is under the pointer, as the hover row's time is for every row. */}
+        {item.payload.marker !== 'setting_changed' && <MarkerTime at={item.created_at} />}
         {item.payload.marker === 'segment_started' && <SessionNativeHistory threadId={timeline.threadId} segmentId={item.payload.data.segment_id} />}
       </div>
+      {item.payload.marker === 'segment_started' && <ToolAccessFitted threadId={timeline.threadId} />}
+    </>
   );
+}
+
+/** Where nobody set a tool access and its default could not be enforced: what the thread runs with instead and why. It stands
+ * with the line that says the agent started (opened, or in Diagnostics), not in front of the conversation. Read only from what
+ * the thread's opening or its composer already holds. */
+function ToolAccessFitted({ threadId }: { threadId: string }) {
+  const { t } = useTranslation();
+  const fitted = useQuery({ ...parametersQuery(threadId), enabled: false }).data?.composer?.sandbox_fitted ?? null;
+  const environmentName = useThreadPart(threadId, (view) => view.thread?.environment?.name);
+  if (fitted === null) return null;
+  return <p className="px-2 pb-1 text-center text-xs text-text-subtle wrap-anywhere" data-tool-access-fitted>{fittedWords(t, fitted, environmentName)}</p>;
 }
