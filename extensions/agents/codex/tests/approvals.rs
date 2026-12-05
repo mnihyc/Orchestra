@@ -112,7 +112,7 @@ async fn a_command_asks_is_allowed_runs_and_its_output_arrives_as_events() {
         .iter()
         .map(|option| option.id.as_str())
         .collect();
-    assert_eq!(options, ["once", "always", "deny", "abort"]);
+    assert_eq!(options, ["once", "thread", "always", "deny", "abort"]);
 
     rig.choose(thread, &request.request_ref, "once").await;
     let events = rig.until_turn_ends().await;
