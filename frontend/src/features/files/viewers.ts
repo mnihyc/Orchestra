@@ -15,7 +15,7 @@ import type { DeviceChoiceObservation, DeviceChoiceRead, DeviceChoiceSave } from
 import { recordDeviceChoiceSave } from '@/lib/viewChoices';
 
 import type { Door } from '@/api/workspace';
-import type { FileStat, Thread } from '@/generated/api-types';
+import type { Environment, FileStat, Thread } from '@/generated/api-types';
 import type { TranslationKey } from '@/i18n';
 
 import type { FileHead } from './content';
@@ -44,6 +44,8 @@ export interface ViewerProps {
   path: string;
   /** What the file is and the version of it that is ready to be read. */
   head: FileHead;
+  /** The file was deleted while this tab holds unsaved text: `head` is what was read last, and the text stays to be saved as the file made again. */
+  gone?: boolean | undefined;
   /** The line to go to, for a viewer of text. */
   line: number | null;
   endLine?: number | undefined;
@@ -70,7 +72,7 @@ export type ReadOnlyReason =
   /** The environment is offline, and this is its copy from a time. */
   | { kind: 'offline'; environment: string; asOf: string | null }
   /** The environment (or the machine's owner) takes no files from Orch. */
-  | { kind: 'no_writes'; machine: string | null }
+  | { kind: 'no_writes'; machine: string | null; environment?: Environment }
   /** The viewer does not edit this kind of file. */
   | { kind: 'viewer' }
   /** The text is longer than is read, and is shown to a point. */
