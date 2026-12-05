@@ -27,7 +27,9 @@ use orch_connector_core::enrollment::{
 };
 use orch_connector_core::facts::Host;
 use orch_connector_core::forwarder::{ProtocolEntry, Protocols};
-use orch_connector_core::harnesses::{AdapterRegistration, AdapterRegistry, HomeRule};
+use orch_connector_core::harnesses::{
+    AdapterRegistration, AdapterRegistry, HomeRule, SignInReading, SignInSource,
+};
 use orch_connector_core::roles::environment::EnvironmentParts;
 use orch_connector_core::roles::provider::{ProviderParts, plug_in};
 use orch_connector_core::session::{detect_platform, tls_dialer};
@@ -147,8 +149,37 @@ pub fn adapters_for(programs: &Programs) -> anyhow::Result<AdapterRegistry> {
             factory: (carried.factory)(manifest),
         })?;
         registry.program_names(kind, &manifest.program_names());
+        if manifest.protocol == "claude_stream_json" {
+            registry.set_sign_in(kind, claude_code_sign_in());
+        }
     }
     Ok(registry)
+}
+
+/// How Claude Code's sign-in is read where a person runs it: its own `auth status`, and the login file and the
+/// settings it keeps in its home. Reading starts no sign-in and renews no token.
+fn claude_code_sign_in() -> SignInSource {
+    fn person() -> std::collections::BTreeMap<String, String> {
+        std::env::vars().collect()
+    }
+    SignInSource {
+        read: Arc::new(|program| {
+            Box::pin(async move {
+                let reading = orch_adapter_claude_code::provider::read_sign_in(
+                    &orch_adapter_claude_code::process::DirectLauncher,
+                    &program,
+                    &person(),
+                    SystemClock.time(),
+                )
+                .await;
+                SignInReading {
+                    signed_in: reading.signed_in,
+                    lapses_at: reading.lapses_at,
+                }
+            })
+        }),
+        watch: Arc::new(|| orch_adapter_claude_code::provider::sign_in_files(&person())),
+    }
 }
 
 /// What the environment role is given: the executors an environment can run (Orch's own, and the exec server of

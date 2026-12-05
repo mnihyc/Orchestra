@@ -404,6 +404,8 @@ async fn claim(app: &AppState, id: Id) -> ApiResult<bool> {
                 accepted_input = Some(taken);
             }
             Err(error) => {
+                eprintln!("DIAGCLAIM accept error: {:?} {}", error.problem.code, error.problem.detail);
+                orch_db::pool::discard_attempt();
                 trial.rollback().await.map_err(DbError::from)?;
                 if error.problem.code == ErrorCode::Internal {
                     return Err(error);
@@ -425,6 +427,7 @@ async fn claim(app: &AppState, id: Id) -> ApiResult<bool> {
     row.topic_seq = stamp(&mut tx, row.topic_id).await?;
     run.topic_seq = row.topic_seq;
     run.outcome = Some(json!(outcome));
+    eprintln!("DIAGCLAIM final run state={} reason={:?} input={:?}", run.state, run.reason, run.input_id);
     rows::update_run(&mut tx, &run).await?;
     rows::update(&mut tx, &row).await?;
     if run.input_id.is_some() {
