@@ -2,7 +2,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { expect, it } from 'vitest';
 
-import { applyQueryFrame } from '@/realtime/queryFeeds';
+import { applyQueryFrame, queryFeed } from '@/realtime/queryFeeds';
 import type { FeedFrame } from '@/realtime/socket';
 import { browserSnapshot, displaySnapshot, runningBrowser } from '../component/browser-discovery-fixtures';
 
@@ -44,5 +44,25 @@ it('merges the browser feed rows around the HTTP support, presets, profile direc
   const profiles = [{ name: 'work', size_bytes: null, used_at: null, browser: browser.id }];
   applyQueryFrame(cache, key, frame('browsers', { browsers: [browser], profiles }));
   expect(cache.getQueryData(key)).toEqual({ ...full, browsers: [browser], profiles });
+  cache.clear();
+});
+
+it('leaves a paged, searched or closed reading of the list to its own reads, before and after its first page', () => {
+  const cache = new QueryClient();
+  for (const kind of ['browsers', 'displays'] as const) {
+    const head = `environment-${kind}`;
+    const complete = kind === 'browsers' ? { ...browserSnapshot(), browsers: [runningBrowser()], limit: { open: 1, max: 4 } } : displaySnapshot();
+    const paged = [head, 'environment', { closed: false, query: '' }, 'pages', 'reader:1', false, ''];
+    expect(queryFeed(paged)).toBeNull();
+    expect(queryFeed([head, 'environment', { closed: true }])).toBeNull();
+    expect(queryFeed([head, 'environment'])).not.toBeNull();
+    // A complete frame that arrives before the first page must not stand in for the pages.
+    applyQueryFrame(cache, paged, frame(kind, { ...complete }));
+    expect(cache.getQueryData(paged)).toBeUndefined();
+    const pages = { pages: [complete], pageParams: [null] };
+    cache.setQueryData(paged, pages);
+    applyQueryFrame(cache, paged, frame(kind, kind === 'browsers' ? { browsers: [] } : { displays: [] }));
+    expect(cache.getQueryData(paged)).toEqual(pages);
+  }
   cache.clear();
 });
