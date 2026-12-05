@@ -1,0 +1,4 @@
+test -p orch-adapter-codex --test interface --test mcp
+test -p orch-adapter-claude-code --test interface
+test -p orch-api-core --test installation_records -- server_update
+test -p orch-node --lib -- uninstall
