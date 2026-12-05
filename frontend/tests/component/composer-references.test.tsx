@@ -10,6 +10,9 @@ import type * as WorkspaceApi from '@/api/workspace';
 import { AttachButton } from '@/features/composer/Attachments';
 import { ReferencePicker } from '@/features/composer/Mentions';
 import type { DirEntry, NameHit, Thread } from '@/generated/api-types';
+import { threadWriter } from '@/realtime/stores/thread';
+import { change, fileChange } from '../doubles/thread-rows';
+import { snapshot } from '../unit/continuation-fixtures';
 import { show } from './support';
 
 const calls = vi.hoisted(() => ({ directory: vi.fn<typeof WorkspaceApi.listDirectory>(), search: vi.fn<typeof WorkspaceApi.searchNames>(),
@@ -57,6 +60,21 @@ it('reads the workspace under this thread and adds only the selected existing fi
   expect(calls.close).toHaveBeenCalledTimes(1);
   expect(calls.export).not.toHaveBeenCalled();
   expect(calls.document).not.toHaveBeenCalled();
+});
+
+it('offers the files this thread changed, newest first, when nothing is typed, and no empty list where the folder has only folders', async () => {
+  const source = snapshot(null); const id = source.thread.id;
+  const edits = [fileChange('e1', { at: '2026-12-04T10:00:00Z', changes: [change('walk4-demo/slugify.js', '+a', { change: 'add' })] }), fileChange('e2', { at: '2026-12-04T11:00:00Z', changes: [change('walk4-demo/titlecase.js', '+a', { change: 'add' }), change('.orch/plans/plan-a.md', '+a', { change: 'add' })] })]
+    .map((item, index) => ({ ...item, thread_id: id, seq_created: index + 1, seq_updated: index + 1 }));
+  threadWriter.reset(id, { ...source, items: edits }, false);
+  calls.directory.mockResolvedValue({ path: 'src', entries: [{ ...file, type: 'dir', name: 'walk4-demo', path: 'walk4-demo' }], as_of: file.mtime, mount: null, source: 'live', truncated: false });
+  try {
+    show(<ReferencePicker thread={{ ...thread, id }} initialKind="file" onFile={calls.file} onDocument={calls.document} onClose={calls.close} />);
+    const rows = await screen.findAllByRole('button', { name: /^walk4-demo\// });
+    expect(rows.map((row) => row.textContent)).toEqual(['walk4-demo/titlecase.jsChanged', 'walk4-demo/slugify.jsChanged']);
+    expect(screen.queryByText('No matching files or documents')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /\.orch/ })).not.toBeInTheDocument();
+  } finally { threadWriter.evict(id); }
 });
 
 it('searches a typed file name and uses the returned path instead of inventing a path', async () => {
