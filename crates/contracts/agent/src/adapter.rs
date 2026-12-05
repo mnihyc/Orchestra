@@ -796,6 +796,14 @@ pub trait AgentAdapter: Send + 'static {
         unsupported("history.resume_continuation")
     }
 
+    /// The directory the harness's own process works in for this session where that is not the thread's
+    /// directory: where its tools act elsewhere than it runs. The executor takes a path under it as the same
+    /// path under the thread's directory. `None` where the harness works in the thread's directory.
+    fn program_directory(&self, spec: &SessionSpec) -> Option<String> {
+        let _ = spec;
+        None
+    }
+
     /// Closes a session.
     async fn close_session(&mut self, thread: ThreadId) -> Result<(), AdapterError>;
 
