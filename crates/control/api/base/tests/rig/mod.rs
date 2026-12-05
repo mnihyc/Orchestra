@@ -1720,6 +1720,7 @@ impl Scene {
             .call(ThreadInputCreate, &[&thread])
             .token(&by.token)
             .body(&ThreadInputCreateBody {
+                draft_sent: false,
                 plan: false,
                 content: vec![ContentPart::Text {
                     text: words.to_owned(),

@@ -49,6 +49,7 @@ members = [
     "crates/foundation/types",
     "crates/platform/config",
     "crates/platform/conformance",
+    "crates/platform/heap",
     "crates/platform/link",
     "crates/platform/pki",
     "crates/platform/plugin",
@@ -101,6 +102,7 @@ publish = false
 [workspace.dependencies]
 memmap2 = { version = "=0.9.11", default-features = false } # immutable process-private file views; 0.9.11 fixes RUSTSEC-2026-0186
 orch-private-file = { path = "crates/platform/private-file" }
+orch-heap = { path = "crates/platform/heap" }
 # Workspace crates.
 orch-access-contract = { path = "crates/contracts/access" }
 orch-adapter-acp = { path = "extensions/agents/acp" }
