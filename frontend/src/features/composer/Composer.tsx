@@ -41,6 +41,7 @@ import { SandboxShortfallLine } from '@/features/composer/SandboxShortfall';
 import { needsPlanDefault, planningFor } from '@/features/composer/planning';
 import { PlanSwitch } from '@/features/composer/PlanSwitch';
 import { type ControlName, contextStart, statesOf } from '@/features/composer/modelState';
+import { programCommands } from '@/features/composer/programCommands';
 import { useModelCommands, useSlashMenu } from '@/features/composer/SlashMenu';
 import { openChange } from '@/features/change/target';
 import { openGoalEditor } from '@/features/goal/editor';
@@ -231,7 +232,8 @@ function ThreadComposer({ thread, onSent }: { thread: Thread; onSent?: () => voi
     ...(['file', 'document'] as const).map((kind) => ({ name: kind, about: t(kind === 'file' ? 'composer.plus.file' : 'composer.plus.document'), off: !mayDrive ? t('composer.row.readOnly') : kind === 'file' && fileReason !== false ? fileReason : null,
       run: (query: string) => { setReference({ kind, query }); return null; } })),
   ];
-  const slash = useSlashMenu(text, commands, () => setText(''));
+  const own = programCommands(thread, commands);
+  const slash = useSlashMenu(text, [...commands, ...own.commands], () => setText(''), setText, own.known);
   // The same acts as the commands, from the plus: a goal, and a question on the side (what is written, or the dialog that asks it).
   const goalSet = thread.goal ?? null;
   const actEntries: MenuEntry[] = [
@@ -260,7 +262,7 @@ function ThreadComposer({ thread, onSent }: { thread: Thread; onSent?: () => voi
     setSendError(null);
     const content = [...(text === '' ? [] : [{ type: 'text' as const, text }]), ...parts];
     setText(''); composerWriter.setParts(threadId, []); composerWriter.letNextPass(threadId, undefined);
-    submitInput(read, content, delivery, bypass, undefined, planning); onSent?.();
+    submitInput(read, content, delivery, bypass, undefined, planning, true); onSent?.();
   };
 
   const send = (delivery: Delivery) => {
@@ -383,7 +385,7 @@ function ThreadComposer({ thread, onSent }: { thread: Thread; onSent?: () => voi
           contextOpen={control === 'context'} onContextOpenChange={(open) => setControl((held) => open ? 'context' : held === 'context' ? null : held)}
           model={thread.program?.id === 'orch' ? undefined : <ModelEffort thread={thread} variant="composer" compact readOnly={!mayDrive} open={control === 'context' ? null : control} onOpenChange={setControl} />}
           delivery={<DeliveryControl state={state} stop={stop} mayDrive={mayDrive} empty={empty} tooLong={tooLong} attachmentsWaiting={attachmentsWaiting} onSend={send} onSchedule={schedule.open} scheduleUnavailable={schedule.reason} onAskOnSide={undefined} />}
-          plan={planOffered || planUnavailable !== undefined ? <PlanSwitch on={planning} defaulted={needsPlan && planDefaultsKnown} onChange={(on) => composerWriter.setPlanning(threadId, on)} unavailable={!mayDrive ? t('composer.row.readOnly') : planUnavailable ?? (planPending ? t('composer.plan.checking') : undefined)} /> : undefined}
+          plan={planOffered || planUnavailable !== undefined ? <PlanSwitch on={planning} onChange={(on) => composerWriter.setPlanning(threadId, on)} unavailable={!mayDrive ? t('composer.row.readOnly') : planUnavailable ?? (planPending ? t('composer.plan.checking') : undefined)} /> : undefined}
         />
         {mayDrive && active && live && <p className="px-2 text-xs text-text-muted" data-delivery-hint>{t(noSteer ? 'composer.runningQueueHint' : isApplePlatform() ? 'composer.runningHintMac' : 'composer.runningHint')}</p>}
         {mayDrive && ((maxChars !== null && text.length >= maxChars * COUNTER_FROM) || stop.armed || stop.stop.error !== null) && <div className="flex flex-wrap items-center gap-2" aria-live="polite">
@@ -398,7 +400,7 @@ function ThreadComposer({ thread, onSent }: { thread: Thread; onSent?: () => voi
       </DropTarget>
       {schedule.dialog}
       {mayDrive && sendError !== null && <ErrorAlert error={sendError} />}
-      {mayDrive && slash.problem}
+      {mayDrive && (slash.problem ?? slash.unknown)}
       {mayDrive && blockedReason !== false && <p role="status" className="text-sm text-text-muted">{blockedReason}</p>}
       {mayDrive && planPending && planReadError !== null && <ErrorAlert error={planReadError} action={<Button size="sm" onClick={() => { void (parametersState.isSuccess ? planSettings.refetch() : parametersState.refetch()); }}>{t('common.tryAgain')}</Button>} />}
       {mayDrive && refusal !== undefined && refusal !== null && <ErrorAlert error={refusal} />}

@@ -423,6 +423,7 @@ async fn an_environment_made_over_http_is_a_container_whose_connector_enrolls_an
         .call(ThreadInputCreate, &[&thread])
         .token(&seeds.token)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             plan: false,
             content: vec![ContentPart::Text {
                 text: "Say it plainly".to_owned(),
