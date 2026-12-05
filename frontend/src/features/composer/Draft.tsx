@@ -66,7 +66,8 @@ function useDraftWriter(threadId: string, enabled: boolean, storeKey: string): b
   return useSyncExternalStore(subscribe, snapshot);
 }
 
-function writeDraftOnce(threadId: string, content: ContentPart[], delivery: Delivery, storeKey = threadId, nativeAction?: NativeInvocation | null, stillCurrent?: () => boolean): Promise<void> {
+function writeDraftOnce(threadId: string, content: ContentPart[], delivery: Delivery, storeKey = threadId, nativeAction?: NativeInvocation | null, stillCurrent?: () => boolean, alreadyDone = false): Promise<void> {
+  // `alreadyDone`: the server emptied the draft itself when it took the message in; only what the page keeps of it is settled.
   const clear = content.length === 0;
   const key = clear && nativeAction === undefined ? 'cleared' : JSON.stringify({ content, delivery, nativeAction });
   const previous = draftWrites.get(threadId);
@@ -78,6 +79,7 @@ function writeDraftOnce(threadId: string, content: ContentPart[], delivery: Deli
   const write = async () => {
     // A queued write from the previous account must never use the next account's credentials.
     if (lifetime !== draftLifetime || stillCurrent?.() === false) return;
+    if (alreadyDone) { acknowledged = true; return; }
     try {
       if (clear && nativeAction === undefined) await clearDraftText(threadId);
       else if (nativeAction === undefined) await saveDraft(threadId, content, delivery);
@@ -348,7 +350,7 @@ export function submitInput(target: ThreadReadTarget, message: string | ContentP
       setSending(threadId, (list) => list.filter((held) => held.clientId !== clientId));
       const current = useComposerStore.getState();
       if ((current.text[threadId] ?? '') === '' && (current.parts[threadId]?.length ?? 0) === 0) {
-        void writeDraftOnce(threadId, [], 'queue').catch(() => undefined);
+        void writeDraftOnce(threadId, [], 'queue', threadId, undefined, undefined, true).catch(() => undefined);
       }
     },
     (error: unknown) => {

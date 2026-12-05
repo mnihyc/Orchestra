@@ -1710,12 +1710,6 @@ impl Engine {
             return Ok(Err(Blocked::new("binding_invalid", why)));
         }
         // 9
-        if let Some(why) = self
-            .bypass_environment(conn, environment.id, settings.approval_mode)
-            .await?
-        {
-            return Ok(Err(Blocked::new("binding_invalid", why)));
-        }
         if let Some(blocked) =
             environment_unavailable(&environment, machine_of_environment.as_ref())
         {
