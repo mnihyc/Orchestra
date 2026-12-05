@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as Personal from '@/api/personal';
 import type * as Live from '@/realtime/live';
 import { client } from '@/api/client';
+import { threadKeys } from '@/api/threads';
+import { QueryClient } from '@tanstack/react-query';
 import { captureThreadRead } from '@/api/threadRead';
 import { Timeline, type TimelineHandle } from '@/features/timeline/Timeline';
 import { setLocale } from '@/i18n';
@@ -151,6 +153,45 @@ it('draws every line of the turn under Diagnostics, each with its time under the
   expect(line).not.toBeNull();
   expect(line?.querySelector('time')).toBeNull();
   expect(drawn(view)).not.toMatch(/Started with Codex/);
+});
+
+function withFittedLevel(id: string): QueryClient {
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queries.setQueryData(threadKeys.parameters(id), { model: { options: [] }, composer: { sandbox_fitted: { agent_modes: [], enforceable: ['workspace'], executor: null, fitted: 'workspace',
+    machine_limit: 'open', ready: true, reason: null, requested: 'open', source: 'default', template_limit: null, widest: 'open' } } });
+  return queries;
+}
+const FITTED = '[data-tool-access-fitted]';
+
+it('keeps the sentence about a fitted tool access out of the conversation, inside the opened start line', async () => {
+  const id = held();
+  const view = show(<Timeline threadId={id} item={null} empty={null} />, withFittedLevel(id));
+  const line = await screen.findByRole('button', { name: /Started with Codex on OpenAI-API-R4/ });
+  expect(view.container.querySelector(FITTED)).toBeNull();
+  await userEvent.click(line);
+  expect(view.container.querySelector(FITTED)).toBeVisible();
+});
+
+it('says the fitted tool access with the start line under Diagnostics', async () => {
+  const id = held();
+  wire.state = { timeline: { threads: { [id]: { work_detail: 'diagnostics' } } } };
+  const view = show(<Timeline threadId={id} item={null} empty={null} />, withFittedLevel(id));
+  await waitFor(() => expect(view.container.querySelector(FITTED)).toBeVisible());
+});
+
+it('names the value a setting was set to, and has no clock button at its end (its time is under the pointer)', async () => {
+  const id = held();
+  const by = snapshot().thread.owner;
+  const row = marker('mode-set', { marker: 'setting_changed', data: { by, key: 'approval.mode', label: 'Approval mode', from: 'ask', to: 'bypass' } });
+  const source = snapshot();
+  threadWriter.reset(id, { ...source, items: [{ ...row, thread_id: id, continuation_id: A }] }, false, captureThreadRead(id));
+  const view = show(<Timeline threadId={id} item={null} empty={null} />);
+  const text = await screen.findByText(/set Approval mode to /);
+  expect(text).toBeVisible();
+  expect(text.textContent).not.toMatch(/changed Approval mode/);
+  expect(text.closest('[title]')).not.toBeNull();
+  expect(screen.queryByRole('button', { name: 'Exact time' })).toBeNull();
+  expect(view.container.querySelector('svg.lucide-clock')).toBeNull();
 });
 
 it('draws an answer that was said twice once', async () => {

@@ -33,6 +33,7 @@ import { applyCollection, applyRow, applyThread, missingInventoryProjection, rec
 import { applyDocumentTreeChange, repairDocumentDirectories, type DocumentTreeChange, type DocumentDirectoryChange } from '@/api/documentTreeChanges';
 import { repairResource, type ResourceRepair } from '@/api/resourceRepair';
 import { queryClient } from '@/api/query';
+import { pointsToAny } from '@/api/shortcuts';
 import { devicesKey, outsideStatusKey, routesKey } from '@/api/away';
 import { capturePeopleHint, readAuthority, repairPeople } from '@/api/peopleChanges';
 import type { Item, Thread, TreeNode } from '@/generated/api-types';
@@ -56,11 +57,15 @@ export interface Stale {
   exact?: true;
   /** The thing is gone: what was read of it is not asked for again, and is dropped once nothing shows it. */
   gone?: true;
+  /** What is shown of it stays as it is and is read again when it is next shown: the act that changed it needs nothing of it now. */
+  later?: true;
 }
 
-/** Data a live feed keeps: the trees of the orgs held, a thread's conversation, a document's blocks, the two counters. */
+/** Data a live feed keeps: the trees of the orgs held, a thread's conversation, a document's blocks, the two counters; and
+ * what an act on a place tells them at once, without waiting for the feeds: a place the reader deleted leaves the trees
+ * (`deleted`), and the thread views its deletion closed are read again when it is brought back (`restored`). */
 export interface Followed {
-  feed: 'trees' | 'thread' | 'document' | 'counters';
+  feed: 'trees' | 'thread' | 'document' | 'counters' | 'deleted' | 'restored';
   id?: string;
 }
 
@@ -80,6 +85,8 @@ export interface MissingProjection {
   /** The view that names this identifier is the one the answer carries: it is not read again. */
   except?: string;
   cancelPending?: true;
+  /** The views shown are read again behind the act, which does not wait for them. */
+  behind?: true;
 }
 /** Bodyless administrative revocations repair their existing credential inventory suppliers. */
 export interface AdminCredentialsChanged { adminCredentials: { kind: 'tokens' } | { kind: 'sessions'; person: string } }
@@ -264,6 +271,10 @@ export function threadMcpChanges(current: Thread, before: Thread | null, rows: r
 
 /** Threads were made, moved or changed where they run: the threads, their places and the trees. */
 const threads = (): Change[] => [...kinds('node', 'topics', 'thread-sides', 'provider-threads', 'environments', 'environment', 'environment-reach', AGENT_REACH, 'start-options', 'thread-binding-options', 'thread-parameters', 'job', 'fork-batch'), TREES];
+
+/** A thread was made: the lists that show it are read again behind the act, and the choices for the next thread (where threads run, how many) when they are next shown, so that opening the thread waits for neither. */
+const made = (changes: readonly Change[]): Change[] => changes.map((change) => 'missing' in change ? { ...change, behind: true as const }
+  : 'key' in change && (change.key[0] === 'start-options' || change.key[0] === 'thread-binding-options') ? { ...change, later: true as const } : change);
 
 /** A document's own views: its blocks by its feed, and what is read of it beside. */
 const doc = (id: string): Change[] => [blocks(id), ...ones(id, 'document', 'document-versions', 'document-changes', 'document-readers'), ...kinds('documents', 'readme')];
@@ -479,12 +490,15 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   // What lies inside the deleted place is gone too, and only the tree knows what that is: every place is asked again
   // once the tree's deleted rows have said which are gone (`treeChanges`), so a screen of one of them is not asked again.
   'DELETE /nodes/{id}': (p) => [
+    { feed: 'deleted', id: p('id') },
+    // A shortcut to it, or to what lies in it, says it was deleted, by the name it had.
+    ...shortcutViews(),
     ...ended(ones(p('id'), 'node', 'children', 'topics', 'activity', 'tags', 'documents', 'settings', 'roles', 'page', 'defaults'), p('id')),
     ...placeMoved().filter((change) => !('key' in change && change.key[0] === 'node' && change.id === undefined)),
     every('admin'), every('thread-sides'),
     ...placeActivity(), ...placeContents(), shown(every('deleted')),
   ],
-  'POST /nodes/{id}/restore': (p) => [...place(p('id')), ...placeContents(), ...placeMoved(), ...kinds('trace-deleted', 'deleted-inspection', 'admin')],
+  'POST /nodes/{id}/restore': (p) => [{ feed: 'restored', id: p('id') }, ...shortcutViews(), ...place(p('id')), ...placeContents(), ...placeMoved(), ...kinds('trace-deleted', 'deleted-inspection', 'admin')],
   'POST /projects/{id}/move/preview': () => NOTHING,
   'POST /topics/{id}/move/preview': () => NOTHING,
   'POST /orgs/{id}/move/preview': () => NOTHING,
@@ -497,10 +511,10 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'POST /nodes/{id}/tags': (p) => [one(p('id'), 'tags'), ...tags()],
   'PUT /nodes/{id}/tags': (p) => [...place(p('id')), ...tags(), ...kinds('everything')],
   'POST /nodes/{id}/announcements': (p) => [...place(p('id')), ...kinds('announcements')],
-  'POST /orgs/{id}/messages': (p) => [{ missing: [only('admin-messages', p('id'))] }],
+  'POST /orgs/{id}/messages': (p) => [{ missing: [every('admin-messages', p('id'))] }],
   // The sent list and the banner's settings are two projections the receipt omits; each is repaired where it is shown.
   'PUT /admin/public-address': () => [{ missing: [only('admin', 'public-address')] }, { meta: true }],
-  'POST /admin/messages': () => [{ missing: [only('admin-messages', 'system')] }, { missing: [only('admin', 'settings')] }, { meta: true }],
+  'POST /admin/messages': () => [{ missing: [every('admin-messages', 'system')] }, { missing: [only('admin', 'settings')] }, { meta: true }],
   'PATCH /tags/{id}': () => tagged(),
   'DELETE /tags/{id}': () => tagged(),
   'PUT /topics/{id}/default-environment': (p) => [...place(p('id')), ...kinds('start-options', 'thread-binding-options', 'environments')],
@@ -564,7 +578,7 @@ export const ACTS: Readonly<Record<string, Entry>> = {
   'DELETE /admin/settings/{key}': (p) => [...settings(), ...relatedSettings(p('key')), ...askModelSetting(p('key')), ...personalSkillsSetting(p('key')), ...kinds('meta', 'admin'), ...(p('key').startsWith('hosts.') ? kinds('host', 'hosts') : [])],
 
   // -- threads
-  'POST /topics/{id}/threads': (p) => [...place(p('id')), ...threads()],
+  'POST /topics/{id}/threads': (p) => made([...place(p('id')), ...threads()]),
   'PUT /threads/{id}/environment': (p) => [...thread(p('id')), ...threads()],
   'PUT /threads/{id}/binding': (p) => [...thread(p('id')), ...threads()],
   // A session taken in is a thread of the topic, and the harness's list of sessions now names it.
@@ -1074,6 +1088,10 @@ export interface Followers {
   thread: (id: string) => void;
   document: (id: string) => void;
   counters: () => void;
+  /** A place the reader deleted leaves the trees at once, with what lies under it. */
+  placeDeleted?: (id: string) => void;
+  /** A place the reader brought back: the thread views its deletion closed, it or one in it, are read again. */
+  placeRestored?: (id: string) => void;
 }
 
 let followers: Followers | null = null;
@@ -1098,6 +1116,12 @@ function follow(change: Followed): void {
       return;
     case 'document':
       if (change.id !== undefined) given.document(change.id);
+      return;
+    case 'deleted':
+      if (change.id !== undefined) given.placeDeleted?.(change.id);
+      return;
+    case 'restored':
+      if (change.id !== undefined) given.placeRestored?.(change.id);
       return;
   }
 }
@@ -1516,7 +1540,9 @@ export async function applyChanges(changes: readonly Change[], cache: QueryClien
           if (client.session.getState().readerVersion !== readerVersion
             || cache.getQueryCache().find({ queryKey: query.queryKey, exact: true }) !== query) return;
         }
-        if(query.isActive()) await cache.refetchQueries({queryKey:query.queryKey,exact:true});
+        if (query.isActive() && change.missing.some((candidate) => candidate.later === true && covers(candidate, query.queryKey))) void cache.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: 'none' });
+        else if (query.isActive() && change.behind === true) void cache.refetchQueries({ queryKey: query.queryKey, exact: true }).catch(() => undefined);
+        else if(query.isActive()) await cache.refetchQueries({queryKey:query.queryKey,exact:true});
         else cache.removeQueries({queryKey:query.queryKey,exact:true});
       }
     }
@@ -1613,9 +1639,10 @@ client.onAct(actSucceeded);
  * sequence moved is a change of its roles, its page or its settings, which reach what is inside it; a thread
  * that changed its state changes the attention of its topic and of the project that lists it.
  */
-export function treeChanges(held: ReadonlyMap<string, TreeNode>, rows: readonly TreeNode[]): Change[] {
+export function treeChanges(held: ReadonlyMap<string, TreeNode>, rows: readonly TreeNode[], left: readonly string[] = []): Change[] {
   const changes: Change[] = [];
   let returned = false;
+  let trashed = false;
   for (const row of rows) {
     const before = held.get(row.id);
     if (before !== undefined && before.tree_seq >= row.tree_seq) continue;
@@ -1623,11 +1650,16 @@ export function treeChanges(held: ReadonlyMap<string, TreeNode>, rows: readonly 
     // separately applies the complete row. Do not refetch every descendant's page/settings.
     changes.push({ row: { kind: 'node', id: row.id, value: row.deleted ? null : { ...row }, partial: true } });
     if (before?.deleted === true && !row.deleted) returned = true;
+    if (before !== undefined && !before.deleted && row.deleted) trashed = true;
   }
   // A place that comes back is in none of the lists that were read, or changed, while it was gone, and a row is only overlaid where it is
   // held: the lists are read again, so that no order of the frames and the answers (a deletion's frame that comes after the Undo's answer)
   // leaves it out of the list of its parent.
   if (returned) changes.push(...placeContents());
+  // A shortcut to what went to the trash, or came back from it, says so: the lists of shortcuts shown are read again. So they
+  // are when what a shortcut opens leaves a page of the tree with no word of why (moved, deleted, or no longer the reader's to
+  // see): the list says which.
+  if (returned || trashed || (left.length > 0 && pointsToAny(queryClient, new Set(left)))) changes.push(...shortcutViews());
   return changes;
 }
 

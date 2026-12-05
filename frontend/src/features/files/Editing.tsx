@@ -5,6 +5,7 @@
  * again; it is removed when it is saved or discarded. A file that changed while its text was being
  * edited is never overwritten: the person is shown what happened and decides.
  */
+import { noFilesReason } from './machineDoors';
 import { GitCompare, Lock } from 'lucide-react';
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -114,7 +115,8 @@ export function ReadOnlyNote({ reason }: { reason: ReadOnlyReason }) {
           : t('files.edit.why.offline', { name: reason.environment, time: formatDateTime(reason.asOf, format) });
       break;
     case 'no_writes':
-      text = reason.machine === null ? t('files.edit.why.noWritesHere') : t('files.edit.why.noWrites', { machine: reason.machine });
+      text = (reason.environment === undefined ? null : noFilesReason(t, reason.environment))
+        ?? (reason.machine === null ? t('files.edit.why.noWritesHere') : t('files.edit.why.noWrites', { machine: reason.machine }));
       break;
     case 'viewer':
       text = t('files.edit.why.viewer');

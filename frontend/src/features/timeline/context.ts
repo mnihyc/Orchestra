@@ -110,3 +110,6 @@ export function useConversationOrder(threadId: string): readonly string[] {
   const held = useThreadPart(threadId, (view) => view.order);
   return context.threadId === threadId ? context.conversation?.order ?? held : held;
 }
+
+/** Sent to the thread's screen to bring the card of one waiting approval forward: it has no row in the conversation, and the Outline names it. */
+export const SHOW_WAITING_APPROVAL = 'orch:show-waiting-approval';
