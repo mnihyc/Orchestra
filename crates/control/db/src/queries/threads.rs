@@ -481,6 +481,7 @@ pub async fn insert_thread(
     owner: Id,
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     let made = sqlx::query(
         "INSERT INTO nodes (id, kind, parent_id, org_id, path, name, owner_id, created_by, created_at, updated_at)
          SELECT $1, 'thread', p.id, p.org_id, p.path || $1, $2, $3, $3, $4, $4
@@ -534,6 +535,7 @@ pub async fn rename_if_automatic(
     name: &str,
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     let done = sqlx::query(
         "UPDATE nodes SET name = $2, auto_updated_at = $3, revision = revision + 1, updated_at = $3
           WHERE id = $1 AND title_source = 'auto' AND name <> $2",
@@ -592,17 +594,49 @@ pub async fn threads_with_waiting_inputs(conn: &mut Conn, limit: i64) -> Result<
 
 /// Blocked threads whose block is one of `reasons`, a cause of their own (what they are bound to, where they run),
 /// whether or not anything waits: the recheck looks at them again, so that a cause mended without an act the
-/// engine hears of still lets such a thread be idle.
+/// engine hears of still lets such a thread be idle. A page at a time after the thread `after`, so that the
+/// recheck goes round all of them however many there are; the next page begins after the last one given, and
+/// none is given once the page was not full.
 pub async fn threads_blocked_by_their_own_cause(
     conn: &mut Conn,
+    reasons: &[&str],
+    after: Option<Id>,
+    limit: i64,
+) -> Result<(Vec<Id>, Option<Id>), DbError> {
+    let page: Vec<Id> = sqlx::query_scalar(
+        "SELECT t.node_id FROM threads t JOIN nodes n ON n.id = t.node_id
+          WHERE t.state = 'blocked' AND t.blocked_reason = ANY($1) AND n.deleted_at IS NULL
+            AND t.node_id > $2
+          ORDER BY t.node_id LIMIT $3",
+    )
+    .bind(reasons)
+    .bind(after.unwrap_or_else(Id::nil))
+    .bind(limit)
+    .fetch_all(conn)
+    .await?;
+    let next = if i64::try_from(page.len()).unwrap_or(i64::MAX) == limit {
+        page.last().copied()
+    } else {
+        None
+    };
+    Ok((page, next))
+}
+
+/// The threads at or under `node`, or every thread where `node` is none (a change of the system's), that are blocked
+/// by one of `reasons`, a cause of their own: a change of what that place resolves may have mended it.
+pub async fn threads_blocked_by_their_own_cause_under(
+    conn: &mut Conn,
+    node: Option<Id>,
     reasons: &[&str],
     limit: i64,
 ) -> Result<Vec<Id>, DbError> {
     Ok(sqlx::query_scalar(
         "SELECT t.node_id FROM threads t JOIN nodes n ON n.id = t.node_id
-          WHERE t.state = 'blocked' AND t.blocked_reason = ANY($1) AND n.deleted_at IS NULL
-          ORDER BY t.node_id LIMIT $2",
+          WHERE t.state = 'blocked' AND t.blocked_reason = ANY($2) AND n.deleted_at IS NULL
+            AND ($1::uuid IS NULL OR $1 = ANY(n.path))
+          ORDER BY t.node_id LIMIT $3",
     )
+    .bind(node)
     .bind(reasons)
     .bind(limit)
     .fetch_all(conn)
@@ -2121,7 +2155,7 @@ pub async fn count_delivering_authors(conn: &mut Conn, thread: Id) -> Result<i64
 // ---------------------------------------------------------------- turns
 
 pub(crate) const TURN_SELECT: &str = "SELECT id, thread_id, segment_id, ordinal, state, input_id, model, effort, params, lease_id,
-        before_snapshot_id, end_manifest_blob, files_changed, files_changed_paths, files_changed_complete, recording_notice, recording_indexing,
+        before_snapshot_id, end_manifest_blob, files_changed, files_changed_paths, files_changed_complete, files_added, files_removed, recording_notice, recording_indexing,
         native_turn_ref, error, usage, usage_detail, context, limit_bypass, phase, phase_at, phase_attempt, interrupted_by, interrupted_at, command_cleanup, offline_episode, start_wait, sandbox_resolution,
         waiting_since, waited_ms, started_at, completed_at, created_at, seq_updated, plan
    FROM turns";
@@ -2164,6 +2198,12 @@ pub struct TurnRow {
     /// Whether observed paths have complete directory coverage rather than a known subset.
     #[sqlx(default)]
     pub files_changed_complete: Option<bool>,
+    /// Lines the turn's tools reported added, summed over its edits as the Changes view sums them.
+    #[sqlx(default)]
+    pub files_added: Option<i64>,
+    /// Lines the turn's tools reported removed.
+    #[sqlx(default)]
+    pub files_removed: Option<i64>,
     /// Whole-recording coverage explained on this thread's first affected turn only.
     #[sqlx(default)]
     pub recording_notice: Option<String>,
@@ -3977,6 +4017,39 @@ pub async fn delete_draft(conn: &mut Conn, user: Id, thread: Id) -> Result<bool,
     Ok(done.rows_affected() == 1)
 }
 
+/// Empties a person's draft for a thread once what it held was sent, in the transaction that took the input in: a draft with
+/// comments on lines keeps them under empty text, any other is deleted, and the attachments the person had uploaded for it are
+/// let go as when the draft is thrown away. The answer says whether there was a draft.
+pub async fn drop_sent_draft(
+    conn: &mut Conn,
+    user: Id,
+    thread: Id,
+    at: DateTime<Utc>,
+) -> Result<bool, DbError> {
+    let locked = crate::queries::storage::private_thread_blobs(conn, user, thread).await?;
+    crate::queries::uploads::lock_blobs(conn, &locked).await?;
+    let kept = sqlx::query(
+        "UPDATE drafts SET content = '[]'::jsonb, updated_at = $3
+         WHERE user_id = $1 AND thread_id = $2 AND review_comments <> '[]'::jsonb",
+    )
+    .bind(user)
+    .bind(thread)
+    .bind(at)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected()
+        == 1;
+    let there = kept || delete_draft(&mut *conn, user, thread).await?;
+    sqlx::query(
+        "DELETE FROM thread_attachment_uploads WHERE thread_id = $1 AND created_by = $2 AND blob IS NOT NULL",
+    )
+    .bind(thread)
+    .bind(user)
+    .execute(&mut *conn)
+    .await?;
+    Ok(there)
+}
+
 // ---------------------------------------------------------------- leases
 
 /// A lease: one turn's leave to use a provider's credential.
@@ -4556,9 +4629,11 @@ pub async fn catchup_counts(
             (SELECT count(*) FROM turns WHERE thread_id = $1 AND state = 'failed' AND seq_updated > $2) AS turns_failed,
             (SELECT count(*) FROM items WHERE thread_id = $1 AND seq_created > $2 AND kind = 'tool_call'
                 AND payload #>> '{tool,kind}' = 'command') AS commands,
-            (SELECT COALESCE(sum(jsonb_array_length(payload #> '{tool,changes}')), 0)::bigint FROM items
-              WHERE thread_id = $1 AND seq_created > $2 AND kind = 'tool_call'
-                AND payload #>> '{tool,kind}' = 'file_change') AS files_changed,
+            (SELECT count(DISTINCT c.change ->> 'path') FROM items f
+              CROSS JOIN LATERAL jsonb_array_elements(f.payload #> '{tool,changes}') AS c(change)
+              WHERE f.thread_id = $1 AND f.seq_created > $2 AND f.kind = 'tool_call'
+                AND f.payload #>> '{tool,kind}' = 'file_change'
+                AND jsonb_typeof(f.payload #> '{tool,changes}') = 'array') AS files_changed,
             (SELECT count(*) FROM items WHERE thread_id = $1 AND seq_created > $2 AND kind = 'error') AS errors",
     )
     .bind(thread)
@@ -5371,6 +5446,7 @@ pub mod forking {
     /// parent, in the topic its parent is in. The answer says whether the parent was there, was a thread
     /// that is not itself a side thread, and was not deleted.
     pub async fn insert_side_thread(conn: &mut Conn, new: &NewSide<'_>) -> Result<bool, DbError> {
+        crate::pool::discard_attempt_facts();
         let made = sqlx::query(
             "INSERT INTO nodes (id, kind, parent_id, org_id, path, name, owner_id, created_by, created_at, updated_at)
              SELECT $1, 'thread', p.id, p.org_id, p.path || $1, $2, $3, $3, $4, $4
@@ -5421,6 +5497,7 @@ pub mod forking {
     /// they can be shown as they were: a deleted node has no view. The caller rolls that transaction back
     /// and never commits it.
     pub async fn show_closed(conn: &mut Conn, ids: &[Id]) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query(
             "UPDATE nodes SET deleted_at = NULL, deleted_by = NULL
               WHERE id = ANY($1) AND deleted_at IS NOT NULL
@@ -5505,6 +5582,7 @@ pub mod forking {
         by: Option<Id>,
         at: DateTime<Utc>,
     ) -> Result<bool, DbError> {
+        crate::pool::discard_attempt_facts();
         let done = sqlx::query(
             "UPDATE nodes SET deleted_at = $2, deleted_by = $3, updated_at = $2
               WHERE id = $1 AND deleted_at IS NULL
