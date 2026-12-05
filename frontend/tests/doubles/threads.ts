@@ -51,6 +51,8 @@ export interface Rows {
   /** A test-only native observation, delivered on its separate ephemeral feed. */
   background?: ThreadBackground;
   thread?: Partial<Thread>;
+  /** What the program lists as its commands (the thread's binding carries it). */
+  programCommands?: NonNullable<Thread['binding']>['program_commands'];
   items?: Item[];
   turns?: Turn[];
   inputs?: ThreadInput[];
@@ -73,6 +75,8 @@ interface Held {
   segments: Map<string, Segment>;
   /** Fields of the thread row that the fake keeps besides what the tree and the places say. */
   fields: Partial<Thread>;
+  /** What the thread's program listed when its session opened; none before the first session. */
+  programCommands?: NonNullable<Thread['binding']>['program_commands'];
   clientIds: Map<string, string>;
   drafts: Map<string, Draft>;
   read: Map<string, number>;
@@ -168,6 +172,12 @@ export class ThreadWorld implements Part {
     return item?.kind === 'tool_call' && item.payload.tool.kind === 'file_change' ? item.turn_id : null;
   }
 
+  /** What the server observed changed at the end of the turns of one thread (every thread where none is named), or of one turn: what a command wrote is here and in no tool call. */
+  observedPaths(threadId: string | null, turnId: string | null): string[] {
+    const held = threadId === null ? [...this.threads.values()] : [this.threads.get(threadId)].filter((one) => one !== undefined);
+    return [...new Set(held.flatMap((one) => [...one.turns.values()]).filter((turn) => turnId === null || turn.id === turnId).flatMap((turn) => turn.files_changed_paths ?? []))];
+  }
+
   private rowOf(threadId: string): TreeNode {
     const row = this.places.rowOf(threadId);
     if (row?.kind !== 'thread') throw new Refusal(404, 'not_found', 'there is no such thread, or it was deleted');
@@ -261,7 +271,8 @@ export class ThreadWorld implements Part {
       topic_id: row.parent_id ?? '',
       usage: { cached_input_tokens: 1000, compact_at: null, context_used: 42_000, context_window: 200_000, input_tokens: 12_000, output_tokens: 3_000, reasoning_tokens: 500, total_tokens: 15_000, updated_at: MADE_AT },
     };
-    return { ...made, ...held.fields, display: { ...(held.fields.display ?? made.display), seq: held.seq, read_seq: held.read.get(person.me.username) ?? 0 } };
+    const shown = { ...made, ...held.fields, display: { ...(held.fields.display ?? made.display), seq: held.seq, read_seq: held.read.get(person.me.username) ?? 0 } };
+    return held.programCommands === undefined || shown.binding === null ? shown : { ...shown, binding: { ...shown.binding, program_commands: held.programCommands } };
   }
 
   private pendingApprovals(threadId: string): number {
@@ -359,6 +370,7 @@ export class ThreadWorld implements Part {
         return made;
       });
     }
+    if (rows.programCommands !== undefined) held.programCommands = rows.programCommands;
     // A frame that changes only the thread itself still moves the sequence on.
     if (held.seq === from) next();
     const seq = held.seq;
@@ -616,6 +628,7 @@ export class ThreadWorld implements Part {
       held.turns.clear();
       held.inputs.clear();
       held.segments.clear();
+      delete held.programCommands;
       held.fields = {};
       held.drafts.clear();
       held.clientIds.clear();
@@ -750,7 +763,14 @@ export class ThreadWorld implements Part {
       return { status: 200, body: turnCostOf(turn) };
     }
     if ((found = /^GET \/threads\/([^/]+)\/parameters$/.exec(route))) return { status: 200, body: this.parameters(person, found[1] ?? '') };
-    if ((found = /^POST \/threads\/([^/]+)\/inputs$/.exec(route))) return { status: 201, body: this.queue(person, found[1] ?? '', body) };
+    if ((found = /^POST \/threads\/([^/]+)\/inputs$/.exec(route))) {
+      const accepted = this.queue(person, found[1] ?? '', body);
+      // As the server does when the request says its draft was sent: the draft goes with the message it held, comments on lines kept under empty text.
+      const drafts = this.held(found[1] ?? '').drafts;
+      const own = drafts.get(person.me.username);
+      if (own !== undefined && body.draft_sent === true) { if (own.review_comments.length > 0) drafts.set(person.me.username, { ...own, content: [] }); else drafts.delete(person.me.username); }
+      return { status: 201, body: accepted };
+    }
     if ((found = /^(PATCH|DELETE) \/threads\/([^/]+)\/inputs\/([^/]+)$/.exec(route))) {
       const threadId = found[2] ?? '', held = this.held(threadId), since = held.seq;
       const input = this.changeInput(person, threadId, found[3] ?? '', found[1] === 'DELETE', body);
@@ -831,6 +851,17 @@ export class ThreadWorld implements Part {
       const revision = current?.own?.revision ?? 0;
       if (typeof body.expected_revision === 'number' && body.expected_revision !== revision) throw new Refusal(409, 'conflict.stale_revision', 'somebody changed this first', { current, changed_by: this.settingRows.get(threadId)?.get(key)?.by ?? null });
       if (key === 'agent.params' && held.lockedBy !== null && held.lockedBy !== undefined) throw new Refusal(403, 'access.locked', 'a place above locks the choices of this thread');
+      // A model's reviewed companions (`model_choice`: the effort, and the own parameters with what the model lacks dropped) commit with it, or the whole act is refused.
+      const companions = key === 'agent.model' ? (body.model_choice as { effort?: { value: unknown; expected_revision: number } | null; params?: { value: unknown; expected_revision: number } | null } | null | undefined) : undefined;
+      if (companions !== undefined && companions !== null) {
+        const stale = (companion: { expected_revision: number } | null | undefined, companionKey: string) => {
+          if (companion === undefined || companion === null) return;
+          const own = this.settingsOf(threadId).find((setting) => setting.key === companionKey);
+          if (companion.expected_revision !== (own?.own?.revision ?? 0)) throw new Refusal(409, 'conflict.stale_revision', 'somebody changed this first', { current: own, changed_by: this.settingRows.get(threadId)?.get(companionKey)?.by ?? null });
+        };
+        stale(companions.effort, 'agent.effort');
+        stale(companions.params, 'agent.params');
+      }
       const rows = this.settingRows.get(threadId) ?? new Map<string, { value: unknown; revision: number; by: Person['me'] }>();
       rows.set(key, { value, revision: revision + 1, by: person.me });
       this.settingRows.set(threadId, rows);
@@ -839,7 +870,17 @@ export class ThreadWorld implements Part {
         const display = chosen?.display_name ?? value;
         // A model that takes no effort leaves the thread with none.
         const takesEffort = (chosen?.parameters.efforts ?? []).length > 0;
-        this.emit(threadId, { thread: { model: value, model_display: display, ...(takesEffort ? {} : { effort: null }) } });
+        const effort = companions?.effort;
+        if (effort !== undefined && effort !== null) {
+          const own = this.settingsOf(threadId).find((setting) => setting.key === 'agent.effort');
+          rows.set('agent.effort', { value: effort.value, revision: (own?.own?.revision ?? 0) + 1, by: person.me });
+        }
+        const params = companions?.params;
+        if (params !== undefined && params !== null && typeof params.value === 'object' && params.value !== null && !Array.isArray(params.value)) {
+          held.params = { ...(params.value as Record<string, unknown>) };
+          held.paramsRevision += 1;
+        }
+        this.emit(threadId, { thread: { model: value, model_display: display, ...(takesEffort ? {} : { effort: null }), ...(effort !== undefined && effort !== null ? { effort: typeof effort.value === 'string' ? effort.value : null } : {}) } });
       } else if (key === 'agent.effort') {
         this.emit(threadId, { thread: { effort: typeof value === 'string' ? value : null } });
       } else if (key === 'agent.params' && typeof value === 'object' && value !== null && !Array.isArray(value)) {
