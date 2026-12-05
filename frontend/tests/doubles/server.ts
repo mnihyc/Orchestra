@@ -2,8 +2,8 @@
  *
  * Run it by itself to look at the application without a real system behind it:
  *
- *     node tests/doubles/server.ts            (listens on 127.0.0.1:41871)
- *     ORCH_DEV_API=http://127.0.0.1:41871 npm run dev
+ *     node tests/doubles/server.ts            (listens on 127.0.0.1:31871)
+ *     ORCH_DEV_API=http://127.0.0.1:31871 npm run dev
  *
  * The end-to-end tests start it the same way and steer it through the requests under `/__double`,
  * which no real system has: put it into a scenario, read what it "mailed", change a tree.
@@ -24,7 +24,7 @@ import { installScreenFixture } from './screen-gate.ts';
 
 const BASE = '/api/v1';
 const HOST = '127.0.0.1';
-const PORT = Number(process.env.ORCH_DOUBLE_PORT ?? 41871);
+const PORT = Number(process.env.ORCH_DOUBLE_PORT ?? 31871);
 const TRACE_HTTP = process.env.ORCH_DOUBLE_TRACE === '1';
 let nextTrace = 0;
 let activeTraces = 0;
@@ -84,6 +84,13 @@ function send(response: ServerResponse, answer: Answer, requestId: string): void
     return;
   }
   if (answer.lines !== undefined) {
+    if (answer.kept !== undefined) {
+      const kept = JSON.stringify(answer.kept);
+      const asked = receivedRequests.find((entry) => entry.id === requestId);
+      if (asked !== undefined) asked.reply = { status: answer.status, body: JSON.parse(kept) as unknown };
+      keptReplies.set(requestId, { status: answer.status, json: kept });
+      for (const oldest of keptReplies.keys()) { if (keptReplies.size <= KEPT_REPLIES) break; keptReplies.delete(oldest); }
+    }
     response.writeHead(answer.status, headers);
     void (async () => {
       for await (const line of answer.lines ?? []) response.write(`${line}\n`);
@@ -121,8 +128,12 @@ async function api(request: IncomingMessage, path: string, query: URLSearchParam
       return { status: 200, body: world.metaFor(bearer) };
     case 'POST /setup':
       return world.setup(await bodyOf(request));
-    case 'POST /auth/login':
-      return world.login(await bodyOf(request));
+    case 'POST /auth/login': {
+      const signedIn = world.login(await bodyOf(request));
+      // A sign-in that names reads goes on with them, as the real server's does: the session's line, then each read's.
+      // A case that reads the sign-in's answer (its session) still finds it when the answer went on in lines.
+      return signedIn.status === 200 && query.getAll('read').length > 0 ? { ...openingLines(request, query, signedIn, requestId), kept: signedIn.body } : signedIn;
+    }
     case 'POST /auth/email-code':
       return world.emailCode(await bodyOf(request));
     case 'POST /auth/session':
@@ -262,9 +273,28 @@ async function api(request: IncomingMessage, path: string, query: URLSearchParam
  */
 const readDelays: { pattern: RegExp; ms: number }[] = [];
 
+/**
+ * Requests the server keeps until a case lets them go: a case sets them (`/__double/holds`), asks how many wait
+ * (`/__double/held`) and lets them go (`/__double/release`); a reset lets every one go and clears them. A request is
+ * matched as `<METHOD> <path and query>`, so one pattern holds the opening request itself (`^POST /auth/session/open`)
+ * and another one read inside it (`^GET /me/bootstrap`): the reads of a page's opening stream each as it is ready.
+ */
+const holds: { source: string; pattern: RegExp; waiting: number; open: Promise<void>; let: () => void }[] = [];
+
+function releaseHolds(source?: string): void {
+  for (let at = holds.length - 1; at >= 0; at -= 1) {
+    const hold = holds[at];
+    if (hold === undefined || (source !== undefined && hold.source !== source)) continue;
+    holds.splice(at, 1);
+    hold.let();
+  }
+}
+
 /** One request of the API as the real server answers it, with the bookkeeping its successful reads do. */
 async function nativeAnswer(request: IncomingMessage, path: string, query: URLSearchParams, requestId: string): Promise<Answer> {
   const asked = `${path}${query.size === 0 ? '' : `?${query.toString()}`}`;
+  const held = holds.filter((each) => each.pattern.test(`${request.method ?? 'GET'} ${asked}`));
+  for (const hold of held) { hold.waiting += 1; await hold.open; hold.waiting -= 1; }
   const delay = request.method === 'GET' ? readDelays.find((each) => each.pattern.test(asked))?.ms ?? 0 : 0;
   if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
   const result = await api(request, path, query, requestId);
@@ -289,6 +319,11 @@ async function nativeAnswer(request: IncomingMessage, path: string, query: URLSe
 function pageOpening(request: IncomingMessage, query: URLSearchParams, csrf: string | undefined, requestId: string): Answer {
   const restored = world.restoreSession(cookiesOf(request), csrf);
   if (restored.status !== 200) return restored;
+  return openingLines(request, query, restored, requestId);
+}
+
+/** The lines of an opening for a session that is given: the session's, then each read of the query as that read answers it. */
+function openingLines(request: IncomingMessage, query: URLSearchParams, restored: Answer, requestId: string): Answer {
   const session = (restored.body ?? null) as { access_token: string } | null;
   const lines = [JSON.stringify({ session })];
   if (session !== null) {
@@ -322,7 +357,7 @@ function pageOpening(request: IncomingMessage, query: URLSearchParams, csrf: str
         yield line;
       }
     };
-    return { ...restored, body: undefined, headers: { 'Content-Type': 'application/x-ndjson' }, lines: stream() };
+    return { ...restored, body: undefined, headers: { ...restored.headers, 'Content-Type': 'application/x-ndjson' }, lines: stream() };
   }
   return { ...restored, body: undefined, headers: { 'Content-Type': 'application/x-ndjson' }, bytes: Buffer.from(`${lines.join('\n')}\n`) };
 }
@@ -336,6 +371,7 @@ async function control(request: IncomingMessage, path: string): Promise<Answer> 
       for (const socket of sockets) socket.close(1012);
       receivedRequests.length = 0;
       readDelays.length = 0;
+      releaseHolds();
       keptReplies.clear();
       world.reset(body);
       return { status: 204 };
@@ -445,6 +481,23 @@ async function control(request: IncomingMessage, path: string): Promise<Answer> 
       }
       return { status: 204 };
     }
+    case '/holds': {
+      // Requests kept until released: `{ "holds": ["<pattern of METHOD and path with query>", …] }`; a pattern held already stays.
+      for (const source of Array.isArray(body.holds) ? body.holds.map(String) : []) {
+        if (holds.some((each) => each.source === source)) continue;
+        let open!: () => void;
+        const gate = new Promise<void>((resolve) => { open = resolve; });
+        holds.push({ source, pattern: new RegExp(source), waiting: 0, open: gate, let: open });
+      }
+      return { status: 204 };
+    }
+    case '/held':
+      // How many requests wait at each hold now.
+      return { status: 200, body: Object.fromEntries(holds.map((each) => [each.source, each.waiting])) };
+    case '/release':
+      // Lets go the requests of one hold (`{ "hold": "<its pattern>" }`), or of every hold.
+      releaseHolds(typeof body.hold === 'string' ? body.hold : undefined);
+      return { status: 204 };
     case '/end-sessions':
       // Every access token stops being good at once, as it does when its quarter of an hour is over.
       for (const held of world.tokens.values()) held.endsAt = 0;

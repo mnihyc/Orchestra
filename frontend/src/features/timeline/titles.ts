@@ -90,6 +90,8 @@ export function describeStep(item: ToolItem, t: TFunction): StepTitle {
       return { text: oneLine(tool.command, COMMAND_SHOWN_CHARS), command: true, result, tone, hint: tool.cwd === '' ? tool.command : `${tool.command}\n${tool.cwd}` };
     }
     case 'file_change': {
+      // A change that has not run (it waits for its approval) says what it will do, in the words its program gave it, not a result of nothing.
+      if (tool.changes.length === 0) return { text: item.payload.title.trim() === '' ? t('timeline.step.changePending') : item.payload.title, command: false, result: null, tone: 'muted', hint: null };
       const first = tool.changes[0];
       const added = tool.changes.reduce((sum, change) => sum + change.added, 0);
       const removed = tool.changes.reduce((sum, change) => sum + change.removed, 0);
