@@ -1,0 +1,4 @@
+test -p orch-api-core --test provider_harness
+test -p orch-adapter-codex --test mcp
+test -p orch-agent-programs
+fmt
