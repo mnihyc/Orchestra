@@ -1,0 +1,4 @@
+test -p orch-api-core --test agent_schedules
+test -p orch-api-core --test thread_terminalization
+test -p orch-worker-core --test outbox
+test -p orch-engine --test forks -- creator_provision
