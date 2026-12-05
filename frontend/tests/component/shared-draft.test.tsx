@@ -212,6 +212,18 @@ describe('a draft shared by an aside lane and its panel', () => {
     expect(screen.getByRole('status', { name: 'panel' })).not.toHaveTextContent('Which test?');
   });
 
+  it('asks nothing of the draft after a send when no save was under way: the server dropped it with the message', async () => {
+    calls.send.mockResolvedValue({ input: threadInput('accepted', 'Which test?', { author: null, position: '1', state: 'delivered' }), seq: 1 });
+    render(showEditors(true)); await advance(1);
+    act(() => composerWriter.setText(THREAD, 'Which test?')); await advance(DRAFT_SAVE_AFTER_MS);
+    expect(calls.save).toHaveBeenCalledTimes(1);
+    act(() => { composerWriter.setText(THREAD, ''); submitInput(THREAD, 'Which test?', 'queue'); });
+    await advance(DRAFT_SAVE_AFTER_MS);
+    expect(calls.clear).not.toHaveBeenCalled();
+    expect(calls.read).toHaveBeenCalledTimes(1);
+    expect(calls.save).toHaveBeenCalledTimes(1);
+  });
+
   it('does not save confirmed words again when a lane is fully replaced by its panel', async () => {
     const lane = render(showEditors(true, false)); await advance(1);
     act(() => composerWriter.setText(THREAD, 'Continue from the panel')); await advance(DRAFT_SAVE_AFTER_MS);

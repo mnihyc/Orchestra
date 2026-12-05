@@ -1,0 +1,4 @@
+fmt
+test -p orch-api-core --test request_cost
+test -p orch-api-core --test threads_make
+test -p orch-api-core --test threads_drive
