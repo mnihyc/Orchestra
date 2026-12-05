@@ -472,8 +472,14 @@ export class WorkspaceWorld implements Part {
       const item = query.get('item_id');
       const list = (this.changes.get(environment) ?? []).filter((change) => (all || change.thread_id === thread)
         && (turn === null || this.world.threads.changeTurn(change.thread_id, change.item_id) === turn) && (item === null || change.item_id === item));
+      const oldestFirst = [...list].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+      // The turns' account: every edit, and the paths the turns observed that no tool reported.
+      if (query.get('account') === 'true') {
+        const reported = new Set(oldestFirst.map((change) => change.path));
+        return { status: 200, body: { changes: oldestFirst, observed: this.world.threads.observedPaths(all ? null : thread, turn).filter((path) => !reported.has(path)) } };
+      }
       const latest = new Map<string, EnvironmentChange>();
-      for (const change of [...list].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) latest.set(change.path, change);
+      for (const change of oldestFirst) latest.set(change.path, change);
       return { status: 200, body: { changes: [...latest.values()] } };
     }
     if ((found = /^GET \/environments\/([^/]+)\/git\/status$/.exec(route))) {
@@ -761,7 +767,10 @@ export class WorkspaceWorld implements Part {
     const lower = text.toLowerCase();
     const found: DirEntry[] = [];
     for (const [path, node] of tree) if (path.toLowerCase().includes(lower)) found.push(this.entryOf(environment, path, node));
-    return { status: 200, body: found.slice(0, 200) };
+    // One page of the selected search, as the server answers it (`FileSearchNames`): the whole tree was looked at live, so
+    // nothing follows.
+    const now = new Date().toISOString();
+    return { status: 200, body: { as_of: now, entries: found.slice(0, 200), next_cursor: null, observed_from: now, searched: tree.size, source: 'live' } };
   }
 
   private archive(person: Person, environment: string, query: URLSearchParams): Answer {

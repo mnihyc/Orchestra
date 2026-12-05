@@ -21,6 +21,8 @@ import { isOver } from '@/features/timeline/rows';
 import { timelineUi, useThreadUi } from '@/features/timeline/state';
 import type { ToolItem } from '@/features/timeline/titles';
 import { turnActiveMs } from '@/features/timeline/turnTime';
+import { useTurnChanges } from '@/features/timeline/TurnFiles';
+import { workFilesLabel, type TurnChanges } from '@/features/timeline/turnChanges';
 import { useFormatContext } from '@/lib/appearance';
 import { formatSpan } from '@/lib/time';
 import { type ThreadView, useThreadPart } from '@/realtime/stores/thread';
@@ -86,10 +88,12 @@ export function summarize(items: readonly (Item | undefined)[]): WorkSummary {
 }
 
 /** "29 commands · 3 files edited": what the work came to, in a few words. */
-export function describeWork(summary: WorkSummary, t: TFunction): string {
+export function describeWork(summary: WorkSummary, t: TFunction, files?: { count: number; coverage: TurnChanges['coverage'] }): string {
   const parts: string[] = [];
+  // The number of files is the turn's: observed where the server did, else what the tools reported, said so in the same words.
+  const changed = files ?? { count: summary.edits, coverage: 'tools' as const };
   if (summary.commands > 0) parts.push(t('timeline.group.commands', { count: summary.commands }));
-  if (summary.edits > 0) parts.push(t('timeline.group.edited', { count: summary.edits }));
+  if (changed.count > 0) parts.push(workFilesLabel(t, changed.coverage, changed.count));
   if (summary.reads > 0) parts.push(t('timeline.group.read', { count: summary.reads }));
   if (summary.searches > 0) parts.push(t('timeline.group.searched', { count: summary.searches }));
   if (summary.fetches > 0) parts.push(t('timeline.group.fetched', { count: summary.fetches }));
@@ -122,9 +126,11 @@ interface WorkGroupProps {
   last: boolean;
   live: boolean;
   only: boolean;
+  /** The turns of the run whose work this line holds, where background work woke more than one. */
+  turnIds?: readonly string[] | undefined;
 }
 
-function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps) {
+function WorkGroupView({ rowKey, turnId, ids, last, live, only, turnIds }: WorkGroupProps) {
   const { t } = useTranslation();
   const format = useFormatContext();
   const { threadId, conversation } = useTimelineContext();
@@ -132,12 +138,20 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
   const ui = useThreadUi(threadId);
   const body = useId();
   const items = useThreadPart(threadId, useShallow((view) => ids.map((id) => view.items.get(id))));
-  const turn = useConversationTurn(turnId);
+  const runIds = turnIds ?? [turnId];
+  // The turn that ends the line: the last of the run, which says how the work ended.
+  const turn = useConversationTurn(runIds.at(-1) ?? turnId);
+  const first = useConversationTurn(turnId);
+  const joined = useThreadPart(threadId, useShallow((view) => runIds.map((id) => view.turns.get(id))));
+  const changed = useTurnChanges(threadId, turnId, turnIds);
   const agent = useThreadPart(threadId, (view) => conversation?.stream === undefined ? changedAgent(view, turn) : null);
   // A sub-agent's own conversation is opened to see its work: its steps stand open there, whole, as they come.
   const own = conversation?.stream !== undefined;
   const open = ui.steps.get(rowKey) ?? (live || own);
   const bounded = live && !own;
+  // The turn's plan is drawn whole beside the steps, never inside the preview box that has a scroll of its own.
+  const planned = bounded ? ids.filter((_, at) => items[at]?.kind === 'plan') : [];
+  const boxed = planned.length === 0 ? ids : ids.filter((id) => !planned.includes(id));
 
   // The preview of a turn that is at it follows its own end until its reader scrolls up in it.
   const box = useRef<HTMLDivElement>(null);
@@ -159,10 +173,16 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
 
   // How long it worked: the turn's own working time where this is all its work, else from the first step to the last.
   const present = items.flatMap((item) => item === undefined ? [] : [item]);
-  const first = present[0];
+  const firstItem = present[0];
   const end = present.at(-1);
-  const span = first === undefined || end === undefined ? 0 : Math.max(0, Date.parse(end.updated_at) - Date.parse(first.created_at));
-  const whole = only && turn !== undefined && turn.completed_at !== null ? turnActiveMs(turn, Date.parse(turn.completed_at)) : null;
+  const span = firstItem === undefined || end === undefined ? 0 : Math.max(0, Date.parse(end.updated_at) - Date.parse(firstItem.created_at));
+  // A run of several turns: from the first turn's start to the last turn's end, the waits for a person taken out.
+  const runTurns = joined.flatMap((one) => one === undefined ? [] : [one]);
+  const waitedAll = runTurns.reduce((sum, one) => sum + one.waited_ms, 0);
+  const endedAt = only ? turn?.completed_at ?? null : null;
+  const whole = turn === undefined || endedAt === null ? null
+    : runIds.length > 1 && first !== undefined ? turnActiveMs({ started_at: first.started_at, completed_at: endedAt, waited_ms: waitedAll }, Date.parse(endedAt))
+      : turnActiveMs(turn, Date.parse(endedAt));
   const took = live ? 0 : whole ?? span;
   const time = took >= 1000 ? formatSpan(took, format) : null;
   const ending = last && turn !== undefined && isOver(turn) ? turn.state : null;
@@ -173,7 +193,10 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
         : time === null ? t('timeline.group.worked') : t('timeline.group.workedFor', { time });
   const stopper = ending === 'interrupted' ? turn?.interrupted_by ?? null : null;
   const by = stopper === null ? null : t('timeline.group.stoppedBy', { name: stopper.display_name });
-  const counts = describeWork(summarize(present), t);
+  const turnFiles = only && !own && turn !== undefined ? changed : null;
+  const counts = describeWork(summarize(present), t, turnFiles === null ? undefined : { count: turnFiles.files.length, coverage: turnFiles.coverage });
+  // Where a person was waited for, the opened group says so on one line; the time above is the time the agent worked.
+  const waited = only && turn !== undefined && waitedAll >= 1000 ? formatSpan(waitedAll, format) : null;
   const label = [agent, head, by, counts === '' ? null : counts].filter((part) => part !== null).join(' · ');
 
   return (
@@ -193,6 +216,9 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
         </button>
         <span aria-hidden className="h-px min-w-4 flex-1 bg-border" />
       </div>
+      {open && planned.length > 0 && <ol role="list" className="flex list-none flex-col gap-1" data-work-plan>
+        {planned.map((id) => <li key={id} className="min-w-0"><ItemRow id={id} quiet /></li>)}
+      </ol>}
       {open && (
         <div
           id={body}
@@ -204,8 +230,9 @@ function WorkGroupView({ rowKey, turnId, ids, last, live, only }: WorkGroupProps
           } : undefined}
           className={bounded ? 'max-h-(--work-preview-height) overflow-y-auto overscroll-contain' : undefined}
         >
+          {waited !== null && <p className="px-2 pb-1 text-xs text-text-muted" data-waited>{t('timeline.group.waitedFor', { time: waited })}</p>}
           <ol ref={list} role="list" className="flex list-none flex-col gap-1">
-            {ids.map((id) => <li key={id} className="min-w-0"><ItemRow id={id} quiet /></li>)}
+            {boxed.map((id) => <li key={id} className="min-w-0"><ItemRow id={id} quiet /></li>)}
           </ol>
         </div>
       )}

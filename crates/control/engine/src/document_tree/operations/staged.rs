@@ -252,7 +252,7 @@ where
     let mut checkpoint = Checkpoint::new(before);
     let result = apply_on(&mut *tx, actor, prepared, now, options, &mut checkpoint).await;
     if result.is_err() {
-        sqlx::query("ROLLBACK TO SAVEPOINT document_tree_prepared")
+        orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT document_tree_prepared")
             .execute(&mut **tx)
             .await?;
     }
