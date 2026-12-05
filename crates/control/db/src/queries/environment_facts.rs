@@ -507,6 +507,27 @@ pub async fn refuses(conn: &mut Conn, environment: Id, key: &str) -> Result<bool
     }))
 }
 
+/// Whether a machine's reported policy lets the system change `key`: its owner handed the key over, by name or with the
+/// others, and kept no value of its own for it (the connector's own rule, read from what it reported).
+#[must_use]
+pub fn hands_over(policy: &Json, key: orch_link_contract::policy::PolicyKey) -> bool {
+    let delegated: Vec<String> = policy
+        .get("policy.delegated")
+        .and_then(Json::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    !policy
+        .get("policy.local")
+        .and_then(Json::as_object)
+        .is_some_and(|kept| kept.contains_key(key.as_str()))
+        && key.handed_by(&delegated)
+}
+
 /// Whether the resource has a unit recipe and therefore starts and stops a unit.
 pub async fn has_unit(conn: &mut Conn, environment: Id) -> Result<bool, DbError> {
     Ok(of(conn, environment)

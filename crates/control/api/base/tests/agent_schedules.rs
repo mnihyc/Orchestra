@@ -388,6 +388,10 @@ async fn a_due_agent_input_records_current_permission_and_provider_allowance_ref
                 .fetch_one(scene.rig.db.pool())
                 .await
                 .unwrap();
+        let full: String = sqlx::query_scalar("SELECT to_jsonb(r)::text FROM input_schedule_runs r WHERE schedule_id=$1").bind(id).fetch_one(scene.rig.db.pool()).await.unwrap();
+        eprintln!("DIAGDUE loss={permission_loss} run={full}");
+        let audits: Vec<(String,String)> = sqlx::query_as("SELECT action, details::text FROM audit_log WHERE object_id=$1 ORDER BY at").bind(id).fetch_all(scene.rig.db.pool()).await.unwrap();
+        eprintln!("DIAGDUE audits={audits:?}");
         assert!(
             matches!(state.as_str(), "failed" | "blocked"),
             "{state}: {reason:?}"
@@ -481,6 +485,7 @@ async fn an_agent_schedule_keeps_the_actual_starters_key_deadline_instead_of_min
         .call(ThreadInputCreate, &[&thread])
         .token(&secret)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             content: vec![ContentPart::Text {
                 text: "Schedule the requested follow-up".into(),
             }],

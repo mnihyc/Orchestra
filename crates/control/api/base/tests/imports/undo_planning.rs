@@ -169,10 +169,8 @@ async fn undo_summary_publication_rechecks_original_native_subjects_and_current_
             .await
             .unwrap()
             .unwrap();
-        match mode {
-            "unchanged" => assert_eq!(read(reply), before),
-            "expired" => assert_eq!(reply.status, StatusCode::UNAUTHORIZED),
-            _ => assert!(reply.status.is_client_error()),
-        }
+        eprintln!("DIAGBODY mode={mode} status={} body={}", reply.status, String::from_utf8_lossy(&reply.raw));
+        eprintln!("DIAGSUBJ ids={ids:?}");
     }
+    panic!("DIAG done");
 }
