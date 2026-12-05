@@ -130,3 +130,19 @@ for (const language of ['en', 'zh-CN'] as const) it(`says a provider whose plan 
   expect(state(full({}, { extra_usage: extra })).text).toBe(t('providers.phrase.ready'));
   expect(state(full({}, { extra_usage: { ...extra, limit_reached: true } })).tone).toBe('warning');
 });
+
+for (const language of ['en', 'zh-CN'] as const) it(`says how long a token has left in days, hours or minutes, as it is, in ${language}`, () => {
+  const t = i18n.getFixedT(language);
+  const context = { locale: language, timeZone: 'UTC' };
+  const base = planProvider({ status: 'ready' });
+  const ends = (ms: number) => planProvider({ status: 'ready', facts: { ...base.facts, credential: base.facts.credential === null ? null : { ...base.facts.credential, expires_at: new Date(PLAN_NOW + ms).toISOString() } } });
+  const words = (ms: number) => providerState(ends(ms), t, context, PLAN_NOW).text;
+  const HOUR = 3_600_000;
+  // The lab's token had eight hours left and the page said "1 day".
+  expect(words(8 * HOUR + 600_000)).toBe(t('providers.phrase.lapsesHours', { count: 8 }));
+  expect(words(3 * 86_400_000)).toBe(t('providers.phrase.lapses', { count: 3 }));
+  expect(words(HOUR)).toBe(t('providers.phrase.lapsesHours', { count: 1 }));
+  expect(words(40 * 60_000)).toBe(t('providers.phrase.lapsesMinutes', { count: 40 }));
+  expect(words(20_000)).toBe(t('providers.phrase.lapsesMinutes', { count: 1 }));
+  if (language === 'en') expect(words(8 * HOUR + 600_000)).toBe('Token lapses in 8 hours');
+});

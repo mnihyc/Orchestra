@@ -327,6 +327,17 @@ async fn stop(
         }
     }
 }
+/// What the observations hold besides the opening's own report of the tool configuration the program received
+/// (b06b3b61e7): each opening makes one.
+fn after_the_opening_report(observed: Vec<Observation>) -> Vec<Observation> {
+    observed
+        .into_iter()
+        .filter(|row| {
+            !(matches!(row.name.as_str(), "item.started" | "item.completed")
+                && row.body["payload"]["data"]["change"] == "mcp_configuration")
+        })
+        .collect()
+}
 async fn replay(version: &str, name: &str) {
     let expected = expected(version, name);
     if let Scenario::Unsupported { reason } = &expected {
@@ -401,6 +412,9 @@ async fn replay(version: &str, name: &str) {
         } else {
             ApprovalMode::Ask
         };
+        // The product opens a session on a machine of its own with the instruction-root marker its descriptor
+        // declares (engine `turns.rs`); without it every later turn would reopen the session.
+        spec.settings.instruction_root_marker = true;
         let approval = spec.settings.approval_mode;
         assert!(!spec.settings.raw_events);
         let opened = adapter.open_session(spec).await;
@@ -614,6 +628,9 @@ async fn replay(version: &str, name: &str) {
             None
         })
         .await;
+    // The recorded corpora are of the program's own exchange: each opening's report of the tool configuration the
+    // program received (b06b3b61e7) is Orch's, and is set aside before they are compared.
+    let observed = after_the_opening_report(observed);
     expected
         .assert_observed(&observed, &mut Bindings::new())
         .unwrap_or_else(|error| panic!("{version}/{name}: {error}; actual {observed:#?}"));
