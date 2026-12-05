@@ -388,6 +388,8 @@ async fn a_due_agent_input_records_current_permission_and_provider_allowance_ref
                 .fetch_one(scene.rig.db.pool())
                 .await
                 .unwrap();
+        let probe: (String, Option<String>, Option<String>) = sqlx::query_as("SELECT i.state,i.state_detail,t.blocked_reason FROM input_schedule_runs r JOIN thread_inputs i ON i.id=r.input_id JOIN threads t ON t.node_id=i.thread_id WHERE r.schedule_id=$1").bind(id).fetch_one(scene.rig.db.pool()).await.unwrap();
+        eprintln!("DIAGDUE loss={permission_loss} input={probe:?}");
         assert!(
             matches!(state.as_str(), "failed" | "blocked"),
             "{state}: {reason:?}"
@@ -481,6 +483,7 @@ async fn an_agent_schedule_keeps_the_actual_starters_key_deadline_instead_of_min
         .call(ThreadInputCreate, &[&thread])
         .token(&secret)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             content: vec![ContentPart::Text {
                 text: "Schedule the requested follow-up".into(),
             }],

@@ -284,14 +284,18 @@ test('the first Tab skips navigation and F6 cycles visible areas in both directi
 
 for (const width of [400, 1100, 1440]) {
   test(`unseen machine views subscribe only on reveal and unsubscribe on collapse at ${width}px`, async ({ page }) => {
-    const frames: { op: string; id?: number; feed?: string }[] = [];
+    const frames: { op: string; id?: number; feed?: string; root?: string }[] = [];
     page.on('websocket', (socket) => socket.on('framesent', ({ payload }) => {
       let value: unknown;
       try { value = JSON.parse(payload.toString()); } catch { return; } // Other sockets can use binary frames.
       if (typeof value === 'object' && value !== null && 'op' in value && typeof value.op === 'string') {
-        frames.push({ op: value.op, id: 'id' in value && typeof value.id === 'number' ? value.id : undefined, feed: 'feed' in value && typeof value.feed === 'string' ? value.feed : undefined });
+        // A tree is followed as a window of the one hierarchy feed (51b93fbc73), named by the root org it shows.
+        const window = 'window' in value && typeof value.window === 'object' && value.window !== null ? value.window : null;
+        const root = window !== null && 'root' in window && typeof window.root === 'string' ? window.root : undefined;
+        frames.push({ op: value.op, id: 'id' in value && typeof value.id === 'number' ? value.id : undefined, feed: 'feed' in value && typeof value.feed === 'string' ? value.feed : undefined, root });
       }
     }));
+    const trees = () => frames.filter((frame) => frame.op === 'sub' && frame.feed?.startsWith('document-tree:') === true && frame.root !== undefined);
     await page.setViewportSize({ width, height: 1000 });
     await signIn(page);
     if (width === 400) {
@@ -307,10 +311,10 @@ for (const width of [400, 1100, 1440]) {
     await page.goto(`/thread/${ACME.mainThread}`);
     await expect(page.getByRole('heading', { name: 'Main thread', exact: true })).toBeVisible();
     await expect.poll(() => frames.some((frame) => frame.op === 'sub' && frame.feed === `thread:${ACME.mainThread}`)).toBe(true);
-    if (width === 400) expect(frames.filter((frame) => frame.op === 'sub' && frame.feed?.startsWith('org:') === true)).toEqual([]);
+    if (width === 400) expect(trees()).toEqual([]);
     else {
-      await expect.poll(() => frames.some((frame) => frame.op === 'sub' && frame.feed === `org:${ACME.org}`)).toBe(true);
-      expect([...new Set(frames.filter((frame) => frame.op === 'sub' && frame.feed?.startsWith('org:') === true).map((frame) => frame.feed))]).toEqual([`org:${ACME.org}`]);
+      await expect.poll(() => trees().some((frame) => frame.root === ACME.org)).toBe(true);
+      expect([...new Set(trees().map((frame) => frame.root))]).toEqual([ACME.org]);
     }
     // The visible conversation rewrites local addresses through its authorized Ports door.
     await expect.poll(() => frames.filter((frame) => frame.op === 'sub' && frame.feed === `env:${RUNS_ON.workspace}:ports`).length).toBe(1);
@@ -350,21 +354,21 @@ test('terminal creation and scope help share the tab row, and all-tabs centres o
   await page.goto(`/thread/${ACME.mainThread}`);
   await showWorkbenchView(page, 'Terminal');
   const bottom = page.locator('[data-view-group]').filter({ has: page.getByRole('tablist', { name: 'Bottom panel', exact: true }) });
-  const create = bottom.locator('[data-view-actions="terminal"]').getByRole('button', { name: 'Open a new shell', exact: true });
+  const create = bottom.locator('[data-view-actions="terminal"]').getByRole('button', { name: 'Open a new terminal', exact: true });
   await expect(create).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Open a new shell', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Open a new terminal', exact: true })).toHaveCount(1);
   const note = bottom.locator('[data-terminal-note]');
   await expect(note).toHaveCount(0);
-  const scope = bottom.getByRole('button', { name: 'Help: Shell access', exact: true });
+  const scope = bottom.getByRole('button', { name: 'Help: Terminal access', exact: true });
   await expect(scope).toBeVisible(); await scope.focus(); await page.keyboard.press('Enter');
-  await expect(page.getByRole('dialog', { name: 'Shell access', exact: true })).toContainText('the whole environment');
+  await expect(page.getByRole('dialog', { name: 'Terminal access', exact: true })).toContainText('the whole environment');
   await page.keyboard.press('Escape');
   const centres = await bottom.evaluate((group) => {
     const tab = group.querySelector('[role="tab"]')!;
     const text = Array.from(tab.querySelectorAll('span')).find((span) => span.textContent === 'Terminal')!;
     const range = document.createRange(); range.selectNodeContents(text);
     const first = range.getClientRects()[0]!;
-    const button = Array.from(group.querySelectorAll('button')).find((item) => item.getAttribute('aria-label') === 'Find tab in Bottom')!;
+    const button = Array.from(group.querySelectorAll('button')).find((item) => item.getAttribute('aria-label') === 'Find tab in Bottom panel')!;
     const icon = button.querySelector('svg')!.getBoundingClientRect();
     return { text: first.y + first.height / 2, icon: icon.y + icon.height / 2 };
   });

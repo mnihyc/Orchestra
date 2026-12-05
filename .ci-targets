@@ -1,0 +1,2 @@
+test -p orch-api-core --test agent_schedules -- an_agent_occurrence_keeps_stops_hold a_due_agent_input_records
+test -p orch-api-core --test thread_terminalization -- typed_overrides

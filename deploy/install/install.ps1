@@ -2,11 +2,13 @@
 #
 #   & ([scriptblock]::Create((iwr 'https://orch.example.com/api/v1/downloads/install.ps1' -UseBasicParsing))) `
 #     -Url 'https://orch.example.com' -Token 'oenr_….<pin>' [-Name NAME] [-DataDir DIR] `
-#     [-Roles 'environment,agent'] [-Delegate 'environment,agent' | -DelegatePolicy] [-Dedicated] [-NoService]
+#     [-Roles 'environment,agent'] [-Folder DIR] [-Programs found] [-ToolAccess keep|workspace|full] [-Doors files,terminal|none] [-Delegate 'environment,agent' | -DelegatePolicy] [-Dedicated] [-NoService]
 #
 # It fetches the connector for this processor from the Orch system named by -Url, checks its size
 # and SHA-256 against the system's release manifest, places it in %LOCALAPPDATA%\Orch, enrolls this
-# machine with the token, hands every limit over to Orch with -DelegatePolicy, and keeps the
+# machine with the token, hands every limit over to Orch with -DelegatePolicy, makes the folder -Folder names (if it is
+# not there) and offers it as the directory environments may be made in, lists the agent programs found on this
+# computer in the machine's own limits when -Programs found is given, and keeps the
 # connector running as the Scheduled Task "Orch Connector" (at logon, started again when it fails).
 # It never needs administrator rights. Run again, it changes only what is not right yet: the same
 # connector is left in place, a bound Enroll again token replaces its retained identity, and the task is registered again and started. When it fails, it takes away what it placed
@@ -20,6 +22,10 @@ param(
     [string]$Roles = '',
     [string]$Delegate = '',
     [string]$DataDir = '',
+    [string]$Folder = '',
+    [string]$Programs = '',
+    [string]$ToolAccess = '',
+    [string]$Doors = '',
     [switch]$DelegatePolicy,
     [switch]$Dedicated,
     [switch]$NoService,
@@ -33,8 +39,8 @@ if ($Help) {
 为你的 Windows 账号安装 Orch 连接器并注册这台机器；无需管理员权限。
 
   .\install.ps1 -Url <系统地址> -Token <注册令牌>
-                 [-Name <名称>] [-DataDir <绝对路径>] [-Roles environment,agent]
-                 [-Delegate environment,agent | -DelegatePolicy] [-Dedicated] [-NoService]
+                 [-Name <名称>] [-DataDir <绝对路径>] [-Roles environment,agent] [-Folder <目录>]
+                 [-Programs found] [-ToolAccess keep|workspace|full] [-Doors files,terminal|none] [-Delegate environment,agent | -DelegatePolicy] [-Dedicated] [-NoService]
 
 程序：%LOCALAPPDATA%\Orch\orch-connector.exe；数据：%LOCALAPPDATA%\Orch\connector。
 默认作为登录任务“Orch Connector”以你的账号运行；退出登录后停止。
@@ -55,6 +61,10 @@ if ($Help) {
   -Name             机器在系统中的名称；省略时使用主机名
   -Gateway          automatic 或网关 ID；可交互时显示标签、区域和实测延迟；手选网关保持固定
   -Roles            environment、agent、provider，使用逗号分隔
+  -Folder           工作目录：不存在则创建，并设为环境目录（可用 %USERPROFILE% 等变量）
+  -Doors            files、terminal（可逗号分隔）或 none：允许 Orch 在这台电脑上修改文件、打开终端（写入这台电脑自己的策略）
+  -ToolAccess       keep（这台电脑上所有已列入的程序都能保持的最严格级别）、workspace 或 full：智能体在此可用工具的最宽范围
+  -Programs         found：把这台机器上找到的智能体程序列入本机限制（agent.harnesses）
   -Delegate         将选中角色的设置交给 Orch；本机保留值仍然优先
   -DataDir          数据目录；指定路径的实例使用独立登录任务
   -DelegatePolicy   将所有设置交给 Orch；本机保留值仍然优先
@@ -67,8 +77,8 @@ if ($Help) {
 Installs an Orch connector for your Windows account; no administrator rights are needed.
 
   .\install.ps1 -Url <system address> -Token <enrollment token>
-                 [-Name <name>] [-DataDir <absolute path>] [-Roles environment,agent]
-                 [-Delegate environment,agent | -DelegatePolicy] [-Dedicated] [-NoService]
+                 [-Name <name>] [-DataDir <absolute path>] [-Roles environment,agent] [-Folder <dir>]
+                 [-Programs found] [-ToolAccess keep|workspace|full] [-Doors files,terminal|none] [-Delegate environment,agent | -DelegatePolicy] [-Dedicated] [-NoService]
 
 Program: %LOCALAPPDATA%\Orch\orch-connector.exe; data: %LOCALAPPDATA%\Orch\connector.
 Default: the logon task 'Orch Connector', running as your account until you log out.
@@ -90,6 +100,10 @@ Uninstall without --purge keeps data and identity; nested instances block their 
   -Name             the machine's name in Orch (the host name if left out)
   -Gateway          automatic or a gateway ID; interactive setup shows labels, regions and RTT; selected gateways stay fixed
   -Roles            environment,agent,provider, separated by commas
+  -Folder           a folder to work in: made if it is not there, and offered as the directory for environments (%USERPROFILE% and the like are expanded)
+  -Doors            files, terminal (either, both comma-separated) or none: let Orch change files and open terminals on this computer (sets this computer's own policy)
+  -ToolAccess       keep (as strict as every listed program can keep on this computer), workspace or full: the widest tool access the agents may have here
+  -Programs         found: list the agent programs found on this computer in the machine's own limits (agent.harnesses)
   -Delegate         hand the selected roles' settings to Orch; locally kept values still win
   -DataDir          another data directory, identity and task (platform default if left out)
   -DelegatePolicy   hand every setting to Orch; locally kept values still win
@@ -146,6 +160,13 @@ $Work = $null
 try {
     if (-not $Url) { throw '-Url is needed: the address of the Orch system (see -Help)' }
     if (-not $Token) { throw '-Token is needed: the enrollment token the system showed (see -Help)' }
+    if ($ToolAccess -and $ToolAccess -notin @('keep','workspace','full')) { throw '-ToolAccess takes keep, workspace or full' }
+    $DoorList = @()
+    if ($Doors -and $Doors -ne 'none') {
+        $DoorList = @($Doors -split ',' | ForEach-Object { $_.Trim() })
+        foreach ($door in $DoorList) { if ($door -notin @('files','terminal')) { throw '-Doors takes files, terminal, files,terminal or none' } }
+    }
+    if ($Programs -and $Programs -ne 'found') { throw '-Programs takes found: list the agent programs found on this computer' }
     if ($DelegatePolicy -and $Delegate) { throw 'use -Delegate or -DelegatePolicy, not both' }
     if ($PSBoundParameters.ContainsKey('Gateway') -and [string]::IsNullOrEmpty($Gateway)) { throw '-Gateway needs automatic or a gateway ID' }
     if ($Roles.Split(',') -contains 'node') { throw 'The node role is hosted by orch-node: add this computer as a host as well.' }
@@ -253,12 +274,66 @@ try {
         }
     }
 
+    # The folder to work in: made if it is not there, then the machine's directory for environments (the connector's own
+    # command, which stores the absolute path). Nothing else of the machine's policy changes.
+    if ($Folder) {
+        $Folder = [Environment]::ExpandEnvironmentVariables($Folder)
+        try {
+            New-Item -ItemType Directory -Force -Path $Folder | Out-Null
+            & $Bin --data-dir $DataDir env add-root $Folder | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'the connector did not accept it' }
+            Say "The folder $Folder is the directory for environments on this machine"
+        } catch {
+            # The page can add a directory only where this machine's limits were handed to Orch; this command always can.
+            Say "The folder $Folder could not be made a directory for environments; to add one, run: $Bin --data-dir $DataDir env add-root <folder>"
+        }
+    }
+
+    # The agent programs found on this computer: the connector's own search (the one it makes when it runs) names each in the
+    # machine's own limits, one line per program. Finding none, or failing to list them, never fails the install.
+    if ($Programs) {
+        try {
+            $listed = & $Bin --data-dir $DataDir programs use-found 2>&1
+            if ($LASTEXITCODE -ne 0) { throw 'the connector did not list them' }
+            foreach ($line in $listed) { Say "$line" }
+        } catch {
+            Say "The agent programs on this computer could not be listed; to list them, run: $Bin --data-dir $DataDir programs use-found"
+        }
+    }
+
+    # How widely the agents may use their tools here: the machine's own ceiling, set by the connector's own command after the
+    # programs are listed. It prints one line that says what it set and why. Failing to set it never fails the install.
+    if ($ToolAccess) {
+        try {
+            $set = & $Bin --data-dir $DataDir tool-access $ToolAccess 2>&1
+            if ($LASTEXITCODE -ne 0) { throw 'the connector did not set it' }
+            foreach ($line in $set) { Say "$line" }
+        } catch {
+            Say "The tool access of this computer could not be set; to set it, run: $Bin --data-dir $DataDir tool-access $ToolAccess"
+        }
+    }
+
+    # The doors Orch may use on this computer: file changes made through Orch (environment.remote_write) and terminals
+    # (environment.terminal) are shut in the machine's own policy as shipped. The connector's own policy command opens each one
+    # asked for, one line each. Failing to set one never fails the install.
+    foreach ($door in $DoorList) {
+        if ($door -eq 'files') { $key = 'environment.remote_write'; $words = 'File changes from Orch' }
+        else { $key = 'environment.terminal'; $words = 'Terminals from Orch' }
+        try {
+            & $Bin --data-dir $DataDir policy set $key true 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'the connector did not set it' }
+            Say "${words}: allowed"
+        } catch {
+            Say "$words could not be allowed; to allow it, run: $Bin --data-dir $DataDir policy set $key true"
+        }
+    }
+
     $receiptArguments = @('--data-dir', $DataDir, '__record-installation')
     if ($NamedDataDir) { $receiptArguments += '--named' }
     & $Bin @receiptArguments
     if ($LASTEXITCODE -ne 0) { throw 'the installation ownership record could not be saved' }
     if ($NoService) {
-        Say "No task was registered (-NoService). Start the connector with: & '$Bin' --data-dir '$DataDir' run"
+        Say 'No task was registered (-NoService).'
     } else {
         # One task for the platform's own data directory, and one for each other directory.
         $TaskName = 'Orch Connector'
@@ -287,7 +362,12 @@ try {
         $Placed.Task = $null
         Say "The connector runs as the Scheduled Task '$TaskName', started at every logon"
     }
-    Say "Done: this machine is connected to $Url. Its page in Orch shows it within a minute."
+    # Only a started task runs the connector: without one the machine is enrolled, and connected once it is started.
+    if ($NoService) {
+        Say "Done: this machine is enrolled with $Url and is not connected yet. Start the connector, which runs in the foreground: & '$Bin' --data-dir '$DataDir' run"
+    } else {
+        Say "Done: this machine is connected to $Url. Its page in Orch shows it within a minute."
+    }
 } catch {
     Say "error: $($_.Exception.Message)"
     if ($Placed.Task) { Unregister-ScheduledTask -TaskName $Placed.Task -Confirm:$false -ErrorAction SilentlyContinue }
