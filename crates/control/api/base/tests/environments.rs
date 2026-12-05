@@ -938,6 +938,77 @@ async fn an_environment_is_changed_by_whoever_manages_it_within_what_its_machine
 }
 
 #[tokio::test]
+async fn a_switch_the_machine_shuts_is_refused_unless_the_machine_handed_it_to_orch() {
+    let world = world().await;
+    let (c, laptop) = setup(&world).await;
+    let made = register(
+        &world,
+        &c.admin,
+        laptop,
+        &body(c.acme, "Work", "/srv/ada/work"),
+    )
+    .await;
+    let id = made.base.id;
+    let on = |revision: i64| EnvironmentUpdateBody {
+        data_sources: None,
+        name: None,
+        config: None,
+        remote_write: Some(true),
+        terminal: Some(true),
+        browser: None,
+        vnc: None,
+        home_node_id: None,
+        expected_revision: revision,
+    };
+    // The machine ships both doors shut and keeps them to itself: the switch is refused, not answered with 200.
+    let refused = world
+        .app
+        .call(EnvironmentUpdate, &[&id])
+        .token(&c.admin.token)
+        .body(&on(1))
+        .send()
+        .await
+        .problem();
+    assert_eq!(refused.code, ErrorCode::PolicyNotDelegated);
+    // The environment's view says what the machine's policy holds, for the page to show.
+    let view = world
+        .app
+        .call(EnvironmentGet, &[&id])
+        .token(&c.admin.token)
+        .send()
+        .await
+        .ok();
+    assert_eq!(
+        view.facts["machine_policy"]["environment.remote_write"],
+        false
+    );
+    assert_eq!(view.facts["machine_policy"]["handed_over"], json!([]));
+    // Handed over to Orch, the section's switches work as before.
+    sqlx::query("UPDATE machines SET facts=jsonb_set(facts,'{policy}',
+        (facts->'policy') || jsonb_build_object('policy.delegated',jsonb_build_array('environment.*'))) WHERE id=$1")
+        .bind(laptop).execute(&world.db.pool).await.unwrap();
+    let view = world
+        .app
+        .call(EnvironmentGet, &[&id])
+        .token(&c.admin.token)
+        .send()
+        .await
+        .ok();
+    assert_eq!(
+        view.facts["machine_policy"]["handed_over"],
+        json!(["environment.remote_write", "environment.terminal"])
+    );
+    world
+        .app
+        .call(EnvironmentUpdate, &[&id])
+        .token(&c.admin.token)
+        .body(&on(1))
+        .send()
+        .await
+        .ok();
+}
+
+#[tokio::test]
 async fn another_home_is_taken_only_by_whoever_may_interact_there_and_only_in_the_same_org() {
     let world = world().await;
     let (c, laptop) = setup(&world).await;
