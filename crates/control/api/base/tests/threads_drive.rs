@@ -273,6 +273,102 @@ async fn an_input_that_says_nothing_or_too_much_is_refused() {
     assert_eq!(huge.code, ErrorCode::RequestInvalid);
 }
 
+/// The sender's saved draft of a thread: what they had written is what was sent, so it goes with the input in the same request;
+/// a refused input leaves it, and comments on lines stay under empty text.
+#[tokio::test]
+async fn an_accepted_input_takes_the_senders_draft_with_it_and_a_refused_one_leaves_it() {
+    use orch_api_contract::threads::{ThreadDraftGet, ThreadDraftSet, ThreadDraftSetBody};
+    let s = Scene::new().await;
+    let id = s.thread().await.base.id;
+    let save = |words: &str| {
+        let body = ThreadDraftSetBody {
+            native_action: None,
+            content: text(words),
+            delivery: Delivery::Queue,
+            review_comments: None,
+        };
+        let app = &s.rig.world.app;
+        let token = s.ada.token.clone();
+        let words = words.to_owned();
+        async move {
+            app.call(ThreadDraftSet, &[&id])
+                .token(&token)
+                .body(&body)
+                .send()
+                .await
+                .ok();
+            words
+        }
+    };
+    let draft = || async {
+        s.rig
+            .world
+            .app
+            .call(ThreadDraftGet, &[&id])
+            .token(&s.ada.token)
+            .send()
+            .await
+            .ok()
+    };
+
+    // A refused input (it says nothing) leaves the draft as it was.
+    save("Look into it").await;
+    let refused = s
+        .say(&s.ada, id, "", Delivery::Queue, "none")
+        .await
+        .problem();
+    assert_eq!(refused.code, ErrorCode::RequestInvalid);
+    assert_eq!(
+        draft().await.expect("the draft stays").content,
+        text("Look into it")
+    );
+
+    // An accepted one takes it; another person's draft is theirs and stays.
+    s.rig
+        .world
+        .app
+        .call(ThreadDraftSet, &[&id])
+        .token(&s.eve.token)
+        .body(&ThreadDraftSetBody {
+            native_action: None,
+            content: text("Eve's own"),
+            delivery: Delivery::Queue,
+            review_comments: None,
+        })
+        .send()
+        .await
+        .ok();
+    let sent = s
+        .say(&s.ada, id, "Look into it", Delivery::Queue, "sent")
+        .await;
+    assert_eq!(sent.status, 201);
+    assert!(draft().await.is_none(), "the draft went with the input");
+    let theirs = s
+        .rig
+        .world
+        .app
+        .call(ThreadDraftGet, &[&id])
+        .token(&s.eve.token)
+        .send()
+        .await
+        .ok();
+    assert_eq!(
+        theirs.expect("Eve's draft stays").content,
+        text("Eve's own")
+    );
+
+    // A repeated value answers the input that stands and takes nothing more: what was written since stays.
+    save("The next message").await;
+    let again = s
+        .say(&s.ada, id, "Look into it", Delivery::Queue, "sent")
+        .await;
+    assert_eq!(again.status, 200);
+    assert_eq!(
+        draft().await.expect("the next draft stays").content,
+        text("The next message")
+    );
+}
+
 #[tokio::test]
 async fn a_steer_goes_into_the_turn_that_runs_and_an_interrupt_stops_it_and_goes_first() {
     let s = Scene::new().await;

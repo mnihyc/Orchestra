@@ -108,6 +108,10 @@ struct Root {
 pub struct Access {
     mode: SandboxMode,
     roots: Vec<Root>,
+    /// The thread's directory, as the session names it.
+    directory: PathBuf,
+    /// The agent program's own working directory, where it runs apart from the tools.
+    program_directory: Option<PathBuf>,
 }
 
 impl Access {
@@ -136,6 +140,11 @@ impl Access {
         Self {
             mode: scope.sandbox_mode,
             roots,
+            directory: normalize(Path::new(&scope.directory)),
+            program_directory: scope
+                .program_directory
+                .as_deref()
+                .map(|path| normalize(Path::new(path))),
         }
     }
 
@@ -145,14 +154,24 @@ impl Access {
         self.mode
     }
 
-    /// `path` made absolute against `base` and tidied, without asking the file system anything.
+    /// `path` made absolute against `base` and tidied, without asking the file system anything. A path
+    /// under the agent program's own working directory is the rest of it under the thread's directory: the
+    /// program believes it works there, and its work is in the thread's directory.
     #[must_use]
-    pub fn absolute(path: &str, base: &Path) -> PathBuf {
+    pub fn absolute(&self, path: &str, base: &Path) -> PathBuf {
         let given = Path::new(path);
-        if given.is_absolute() {
+        let tidy = if given.is_absolute() {
             normalize(given)
         } else {
             normalize(&base.join(given))
+        };
+        match self
+            .program_directory
+            .as_ref()
+            .and_then(|program| tidy.strip_prefix(program).ok())
+        {
+            Some(rest) => normalize(&self.directory.join(rest)),
+            None => tidy,
         }
     }
 
@@ -321,6 +340,7 @@ mod tests {
             tool_set: ToolSet::Plain,
             directory: directory.display().to_string(),
             cwd: None,
+            program_directory: None,
             sandbox_mode: mode,
             mounts,
             generation: None,
@@ -342,13 +362,59 @@ mod tests {
             PathBuf::from("/a/c/d")
         );
         assert_eq!(normalize(Path::new("/../..")), PathBuf::from("/"));
+        let access = Access::new(&scope(Path::new("/w"), SandboxMode::Open, vec![]), &[]);
         assert_eq!(
-            Access::absolute("x/../y", Path::new("/w")),
+            access.absolute("x/../y", Path::new("/w")),
             PathBuf::from("/w/y")
         );
         assert_eq!(
-            Access::absolute("/etc/passwd", Path::new("/w")),
+            access.absolute("/etc/passwd", Path::new("/w")),
             PathBuf::from("/etc/passwd")
+        );
+    }
+
+    #[test]
+    fn a_path_under_the_programs_own_directory_is_the_same_path_under_the_threads_directory() {
+        let mut session = scope(Path::new("/ws"), SandboxMode::Open, vec![]);
+        session.program_directory = Some("/h/sessions/k/work".to_owned());
+        let access = Access::new(&session, &[]);
+        let base = Path::new("/ws");
+        assert_eq!(
+            access.absolute("/h/sessions/k/work/check/c.txt", base),
+            PathBuf::from("/ws/check/c.txt")
+        );
+        assert_eq!(
+            access.absolute("/h/sessions/k/work", base),
+            PathBuf::from("/ws")
+        );
+        assert_eq!(
+            access.absolute("/h/sessions/k/work/", base),
+            PathBuf::from("/ws")
+        );
+        // A sibling that only shares the prefix is another place.
+        assert_eq!(
+            access.absolute("/h/sessions/k/work2/c.txt", base),
+            PathBuf::from("/h/sessions/k/work2/c.txt")
+        );
+        // A climb is settled before the comparison: out of the program's directory is out of it.
+        assert_eq!(
+            access.absolute("/h/sessions/k/work/../x", base),
+            PathBuf::from("/h/sessions/k/x")
+        );
+        assert_eq!(
+            access.absolute("/h/sessions/k/work/a/../../../etc", base),
+            PathBuf::from("/h/sessions/etc")
+        );
+        // A relative path stays in the thread's directory.
+        assert_eq!(
+            access.absolute("a/b.txt", base),
+            PathBuf::from("/ws/a/b.txt")
+        );
+        // The sandbox still judges the result: the mapped path is inside the directory, and a mapped climb
+        // cannot leave it.
+        assert_eq!(
+            access.absolute("/h/sessions/k/work/../work/q", base),
+            PathBuf::from("/ws/q")
         );
     }
 

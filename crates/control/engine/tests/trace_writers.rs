@@ -437,6 +437,18 @@ async fn automatic_approval_is_one_committed_decision_even_if_its_native_request
         )
         .await
         .unwrap();
+    // A decision is recorded without waiting for the thread's row (df707d6d91): the rule it allows is kept when the
+    // decision is settled under that row.
+    common::eventually("the rule the person allowed is kept", || async {
+        let kept: i64 = world
+            .scalar(
+                "SELECT count(*) FROM thread_approval_rules WHERE thread_id=$1 AND revoked_at IS NULL",
+                thread,
+            )
+            .await;
+        kept == 1
+    })
+    .await;
     let rule: Id = world
         .scalar(
             "SELECT id FROM thread_approval_rules WHERE thread_id=$1 AND revoked_at IS NULL",
