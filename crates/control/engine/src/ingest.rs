@@ -772,7 +772,7 @@ impl Engine {
             if error.data_code().is_none() {
                 return Err(error);
             }
-            sqlx::query("ROLLBACK TO SAVEPOINT storage_gap_item")
+            orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT storage_gap_item")
                 .execute(&mut *unit.conn)
                 .await
                 .map_err(orch_db::DbError::from)?;
@@ -1157,7 +1157,7 @@ impl Engine {
                 }
                 Err(error) if error.data_code().is_some() => {
                     let code = error.data_code().unwrap_or("22000").to_owned();
-                    sqlx::query("ROLLBACK TO SAVEPOINT native_event")
+                    orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT native_event")
                         .execute(&mut *unit.conn)
                         .await
                         .map_err(orch_db::DbError::from)?;

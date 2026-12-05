@@ -40,6 +40,7 @@ import { cx } from '@/ui/cx';
 import { IconButton } from '@/ui/IconButton';
 import { DropdownEntries, Menu, type MenuEntry } from '@/ui/Menu';
 import { copyText } from '@/ui/clipboard';
+import { workspacePathsIn } from '@/features/timeline/workspacePaths';
 import { toast } from '@/ui/Toast';
 
 /** What an item says, as text a person would copy. */
@@ -48,7 +49,7 @@ export function itemText(item: Item): string {
     case 'user_message':
       return copyableParts(item.payload.parts);
     case 'agent_message':
-      return item.payload.text;
+      return workspacePathsIn(item.payload.text);
     case 'reasoning':
       return item.payload.summary;
     case 'plan':
