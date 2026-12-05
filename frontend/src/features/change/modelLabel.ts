@@ -9,7 +9,7 @@ export function modelLabel(routing: string | null, models: readonly Pick<Provide
   const reported = models.find((model) => model.model_name === routing)?.display_name.trim();
   if (reported !== undefined && reported !== '') return modelDisplayName(reported, t);
   if (currentDisplay !== null && currentDisplay.trim() !== '' && currentDisplay !== routing) return modelDisplayName(currentDisplay, t);
-  return t(routing === null ? 'changeCompact.noModel' : 'changeCompact.unnamedModel');
+  return t(routing === null ? 'changeCompact.noModel' : 'composer.model.displayUnknown');
 }
 
 export function effortLabel(effort: string | null, t: TFunction): string | null {

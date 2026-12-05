@@ -701,7 +701,7 @@ async fn directory_copy_and_private_command_evidence_keep_the_native_wire_and_sc
     assert_eq!(seen.len(), 1);
     assert_eq!(
         seen[0].body,
-        json!({"environment_id":site.environment,"from":"web/tree","to":"web/tree-copy"})
+        json!({"access":{"view":"machine","manage":"machine"},"environment_id":site.environment,"from":"web/tree","to":"web/tree-copy"})
     );
     let metadata =
         orch_db::queries::link::command_authority(&mut *site.world.conn().await, seen[0].id)

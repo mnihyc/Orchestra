@@ -211,6 +211,33 @@ pub async fn stamp_environment(
     Ok(seq)
 }
 
+/// Gives every thread bound to `environment` the next number of its own feed, so that an open thread
+/// page reads again how its environment stands (away, back, failed) as soon as the environment's
+/// status moves, with no look of its own. One statement for any number of threads. A thread whose row
+/// another transaction holds is skipped, never waited for: that transaction stamps it itself, and a
+/// wait here could cross the thread-then-environment order the engine takes.
+pub async fn stamp_threads_of_environment(
+    conn: &mut Conn,
+    environment: Id,
+) -> Result<u64, DbError> {
+    let moved = sqlx::query(
+        "WITH bound AS (
+             SELECT t.node_id FROM threads t JOIN nodes n ON n.id = t.node_id
+              WHERE t.environment_id = $1 AND n.deleted_at IS NULL
+              ORDER BY t.node_id FOR UPDATE OF t SKIP LOCKED),
+         moved AS (
+             UPDATE threads t SET next_seq = t.next_seq + 1, seq_state = GREATEST(t.seq_state, t.next_seq)
+               FROM bound WHERE t.node_id = bound.node_id
+             RETURNING t.node_id, t.next_seq - 1 AS seq)
+         SELECT pg_notify($2, moved.node_id::text || ':' || moved.seq::text) FROM moved",
+    )
+    .bind(environment)
+    .bind(crate::sequences::THREAD_CHANNEL)
+    .execute(&mut *conn)
+    .await?;
+    Ok(moved.rows_affected())
+}
+
 /// Publishes the thread's changed job view and stamps its topic, in that lock order.
 async fn stamp_topic_of(conn: &mut Conn, thread: Id) -> Result<Option<Seq>, DbError> {
     if let Some(seq) = crate::sequences::next(&mut *conn, thread).await? {
