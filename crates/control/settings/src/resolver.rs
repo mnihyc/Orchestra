@@ -95,6 +95,8 @@ struct PlaceFacts {
 }
 
 pub(crate) async fn chain_to(conn: &mut Conn, node: Id) -> Result<Vec<Link>, Error> {
+    // A writer's attempt reads each node's governed ancestors once (`orch_db` remembers them until a write of
+    // what they are read from), so the chain is cut from rows that were read once.
     let nodes = hierarchy::with_ancestors(conn, &[node]).await?;
     chain_of(&nodes, node)
 }
