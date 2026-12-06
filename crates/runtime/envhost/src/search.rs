@@ -880,4 +880,177 @@ mod tests {
         );
         worker.join().unwrap();
     }
+
+    /// The CPU seconds this process has used (user and system), from the kernel's own count.
+    #[cfg(target_os = "linux")]
+    fn cpu_seconds() -> f64 {
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+        let after = &stat[stat.rfind(')').unwrap() + 2..];
+        let fields: Vec<&str> = after.split(' ').collect();
+        // Fields 14 and 15 of the line are the user and system ticks; `after` starts at field 3.
+        let ticks: f64 = fields[11].parse::<f64>().unwrap() + fields[12].parse::<f64>().unwrap();
+        ticks / 100.0
+    }
+
+    /// 60,000 files of about 4 KB in 3,000 directories, one of them holding a literal once.
+    #[cfg(target_os = "linux")]
+    fn big_tree(root: &std::path::Path) {
+        let mut line = String::new();
+        for (index, word) in ["alpha", "beta", "gamma", "delta", "render", "parse", "config"]
+            .iter()
+            .cycle()
+            .take(40)
+            .enumerate()
+        {
+            line.push_str(&format!(
+                "export function {word}_{index}(x) {{ return x + {index}; }} // handler buffer\n"
+            ));
+        }
+        let body = line;
+        let mut written = 0;
+        for a in 0..10 {
+            for b in 0..10 {
+                for c in 0..30 {
+                    let dir = root.join(format!("src/a{a}/b{b}/c{c}"));
+                    std::fs::create_dir_all(&dir).unwrap();
+                    for number in 0..20 {
+                        let text = if (a, b, c, number) == (7, 3, 11, 5) {
+                            format!("{body}export const marker = \"zebrafishmarker9317\";\n")
+                        } else {
+                            body.clone()
+                        };
+                        std::fs::write(dir.join(format!("mod{number}.ts")), text).unwrap();
+                        written += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(written, 60_000);
+    }
+
+    /// Where the time of a search in files over a big tree goes. Prints one line per stage:
+    /// `bigdir-cost <stage> wall=<s> cpu=<s>`. Stages add one piece of the work each.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bigdir_cost_of_a_content_search_over_sixty_thousand_files() {
+        let root = tempfile::tempdir().unwrap();
+        big_tree(root.path());
+        std::fs::write(root.path().join(".gitignore"), "target/\n").unwrap();
+        let files = files_with(root.path(), &[], Limits::default());
+        let pattern = compile(&request("zebrafishmarker9317")).unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let measure = |stage: &str, work: &mut dyn FnMut() -> usize| {
+            let (wall, cpu) = (Instant::now(), cpu_seconds());
+            let count = work();
+            println!(
+                "bigdir-cost {stage} wall={:.2} cpu={:.2} entries={count}",
+                wall.elapsed().as_secs_f64(),
+                cpu_seconds() - cpu
+            );
+        };
+        // Warm the page cache first so that the stages differ in work, not in disk.
+        measure("warm-read", &mut || {
+            let mut count = 0;
+            walk(files.root(), files.ignore(), &RelPath::root(), &mut |entry| {
+                if entry.meta.is_file() {
+                    let _ = std::fs::read(root.path().join(entry.path.as_str()));
+                    count += 1;
+                }
+                Flow::Continue
+            })
+            .unwrap();
+            count
+        });
+        measure("1-walk-with-ignore-rules", &mut || {
+            let mut count = 0;
+            walk(files.root(), files.ignore(), &RelPath::root(), &mut |_| {
+                count += 1;
+                Flow::Continue
+            })
+            .unwrap();
+            count
+        });
+        measure("2-directory-streams", &mut || {
+            let mut count = 0;
+            let mut stack = vec![files.live_directory_stream(&RelPath::root()).unwrap()];
+            while let Some(stream) = stack.last_mut() {
+                let Some(entry) = stream.next() else {
+                    stack.pop();
+                    continue;
+                };
+                let entry = entry.unwrap();
+                count += 1;
+                if entry.kind == orch_api_contract::workspace::DirEntryKind::Dir {
+                    let path = files.parse(&entry.path).unwrap();
+                    stack.push(files.live_directory_stream(&path).unwrap());
+                }
+            }
+            count
+        });
+        measure("3-streams-locate-gitignore", &mut || {
+            let mut count = 0;
+            let mut stack = vec![(
+                files.live_directory_stream(&RelPath::root()).unwrap(),
+                GitIgnores::new(files.root()),
+            )];
+            while let Some((stream, git)) = stack.last_mut() {
+                let Some(entry) = stream.next() else {
+                    stack.pop();
+                    continue;
+                };
+                let entry = entry.unwrap();
+                let path = files.parse(&entry.path).unwrap();
+                let located = files.root().locate(&path, Locate::ENTRY).unwrap();
+                let is_dir = entry.kind == orch_api_contract::workspace::DirEntryKind::Dir;
+                git.leaves_out(&path, is_dir, &located.parent);
+                count += 1;
+                if is_dir {
+                    stack.push((
+                        files.live_directory_stream(&path).unwrap(),
+                        GitIgnores::new(files.root()),
+                    ));
+                }
+            }
+            count
+        });
+        measure("4-whole-search-through-the-existing-walker", &mut || {
+            let found = files
+                .search(&RelPath::root(), &request("zebrafishmarker9317"))
+                .unwrap();
+            assert_eq!(found.matches.len(), 1);
+            usize::try_from(found.searched).unwrap()
+        });
+        measure("5-open-and-read-only", &mut || {
+            let mut count = 0;
+            walk(files.root(), files.ignore(), &RelPath::root(), &mut |entry| {
+                if entry.meta.is_file() {
+                    let file = entry.parent.open_read(entry.name).unwrap();
+                    let mut bytes = Vec::new();
+                    Read::by_ref(&mut &file).read_to_end(&mut bytes).unwrap();
+                    count += bytes.len() / 4096;
+                }
+                Flow::Continue
+            })
+            .unwrap();
+            count
+        });
+        measure("6-streamed-file-search-by-path", &mut || {
+            let mut count = 0;
+            let start = RelPath::root();
+            let mut paths = Vec::new();
+            walk(files.root(), files.ignore(), &start, &mut |entry| {
+                if entry.meta.is_file() {
+                    paths.push(entry.path.clone());
+                }
+                Flow::Continue
+            })
+            .unwrap();
+            for path in paths {
+                stream_file(&files, &path, &start, &pattern, None, &cancel, &mut |_| Ok(()))
+                    .unwrap();
+                count += 1;
+            }
+            count
+        });
+    }
 }

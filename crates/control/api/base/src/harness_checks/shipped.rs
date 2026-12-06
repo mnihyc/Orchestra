@@ -46,6 +46,7 @@ pub async fn register(
     builds: &[HarnessBuild],
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), DbError> {
+    orch_db::pool::discard_attempt_settings();
     if builds.is_empty() {
         return Ok(());
     }
@@ -96,6 +97,7 @@ pub async fn with_results(
 
 /// Load native check identities before the service starts accepting thread requests.
 pub async fn initialize(app: &crate::state::App) -> Result<(), DbError> {
+    orch_db::pool::discard_attempt_settings();
     let builds = manifest(&crate::routes::downloads::payload_dir(&app.config)).await;
     let mut tx = app.db.begin().await?;
     let keys: Vec<_> = builds.iter().map(key).collect();
