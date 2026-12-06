@@ -4,7 +4,7 @@ import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { RUNS_ON } from '../doubles/fixtures';
 import { scenario, signIn } from './support';
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 async function report(harnesses: { kind: string; path: string; version: string; daemon: boolean }[]) {
   const response = await fetch(`${DOUBLE}/__double/resources/machine-programs`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ machine_id: RUNS_ON.laptop, harnesses, discovered_harnesses: harnesses, searched_harness_kinds: ['codex', 'claude-code'] }) });

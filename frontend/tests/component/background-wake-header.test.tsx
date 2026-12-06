@@ -19,9 +19,15 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     expect(within(work).getByText(task.label)).toBeVisible();
     expect(within(work).getByText('Review auth')).toBeVisible();
     expect(within(work).getByText(i18n.t('backgroundWake.cannotEnd'))).toBeVisible();
-    expect(within(work).getByText(i18n.t('backgroundWake.willWake'))).toBeVisible();
-    expect(within(work).getByText(i18n.t('backgroundWake.overlapBilling'))).toBeVisible();
-    await userEvent.click(within(work).getByRole('button', { name: i18n.t('backgroundWake.settingOn') }));
+    // The notice, the deferred update and the billing are one quiet line while work runs; the rest is in its tooltip.
+    expect(within(work).getByText(i18n.t('thread.header.continuesInBackground'))).toBeVisible();
+    expect(within(work).queryByText(i18n.t('backgroundWake.overlapBilling'))).not.toBeInTheDocument();
+    expect(within(work).queryByText(i18n.t('backgroundWake.willWake'))).not.toBeInTheDocument();
+    await userEvent.hover(within(work).getByRole('button', { name: i18n.t('thread.header.continuesInBackground') }));
+    const rest = await screen.findByRole('tooltip');
+    expect(rest).toHaveTextContent(i18n.t('backgroundWake.willWake'));
+    expect(rest).toHaveTextContent(i18n.t('backgroundWake.overlapBilling'));
+    await userEvent.click(within(work).getByRole('button', { name: i18n.t('thread.header.continuesInBackground') }));
     expect(setting).toHaveBeenCalledOnce();
     await userEvent.click(within(work).getByRole('button', { name: i18n.t('backgroundWake.endNamed', { name: task.label }) }));
     expect(end).toHaveBeenCalledExactlyOnceWith(task);
@@ -34,13 +40,14 @@ it.each(['running', 'completed', 'failed', 'stopped', 'lost'] as const)('shows t
   expect(screen.getAllByText(i18n.t(`backgroundWake.states.${state}`)).length).toBeGreaterThan(0);
   expect(screen.queryByRole('button', { name: 'End Build web' }) !== null).toBe(state === 'running');
   if (state === 'lost') { expect(screen.getByText(i18n.t('backgroundWake.lost'))).toBeVisible(); expect(screen.queryByText(i18n.t('backgroundWake.willWake'))).not.toBeInTheDocument(); }
-  expect(screen.queryByText(i18n.t('backgroundWake.overlapBilling')) !== null).toBe(state === 'running');
+  expect(screen.queryByText(i18n.t('thread.header.continuesInBackground')) !== null).toBe(state === 'running');
+  expect(screen.queryByText(i18n.t('backgroundWake.overlapBilling'))).not.toBeInTheDocument();
 });
 
 it('shows effective and pending values without offering management or End to a viewer', () => {
   show(<BackgroundWorkLine status={backgroundWake({ setting: false, effective: true, refresh_deferred: true, held_completions: 2 })} canManage={false} mayEnd={false} onSetting={vi.fn()} onEnd={vi.fn()} />);
   expect(screen.getByText(i18n.t('backgroundWake.nextInput'))).toBeVisible();
-  expect(screen.getByText(i18n.t('backgroundWake.settingOn'))).toBeVisible();
+  expect(screen.getByText(i18n.t('backgroundWake.settingOff'))).toBeVisible();
   expect(screen.getByText(i18n.t('backgroundWake.pendingOff'))).toBeVisible();
   expect(screen.getByText(i18n.t('backgroundWake.held', { count: 2 }))).toBeVisible();
   expect(screen.queryByRole('button')).not.toBeInTheDocument();

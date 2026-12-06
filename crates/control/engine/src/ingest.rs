@@ -772,7 +772,7 @@ impl Engine {
             if error.data_code().is_none() {
                 return Err(error);
             }
-            sqlx::query("ROLLBACK TO SAVEPOINT storage_gap_item")
+            orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT storage_gap_item")
                 .execute(&mut *unit.conn)
                 .await
                 .map_err(orch_db::DbError::from)?;
@@ -1157,7 +1157,7 @@ impl Engine {
                 }
                 Err(error) if error.data_code().is_some() => {
                     let code = error.data_code().unwrap_or("22000").to_owned();
-                    sqlx::query("ROLLBACK TO SAVEPOINT native_event")
+                    orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT native_event")
                         .execute(&mut *unit.conn)
                         .await
                         .map_err(orch_db::DbError::from)?;
@@ -1356,6 +1356,21 @@ impl Engine {
                     batch.masker()?,
                 )
                 .await
+            }
+            Event::ProgramCommands(commands) => {
+                let value = serde_json::to_value(&commands)?;
+                let current: Option<Json> =
+                    sqlx::query_scalar("SELECT program_commands FROM segments WHERE id=$1")
+                        .bind(batch.segment.id)
+                        .fetch_one(&mut *unit.conn)
+                        .await
+                        .map_err(orch_db::DbError::from)?;
+                if current.as_ref() != Some(&value) {
+                    let seq = unit.stamp(batch.thread_id).await?;
+                    threads::set_program_commands(&mut *unit.conn, batch.segment.id, &value, seq)
+                        .await?;
+                }
+                Ok(())
             }
             Event::SessionTitle(title) => self.on_session_title(unit, batch, &title).await,
             Event::TurnLost(lost) => self.on_turn_lost(unit, batch, &lost).await,
