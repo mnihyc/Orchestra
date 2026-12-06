@@ -50,7 +50,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
         return item?.kind === 'marker' ? [<MarkerLine key={item.id} item={item} />] : item?.kind === 'agent_message' ? [<p key={item.id} data-wake-output>{item.payload.text}</p>] : [];
       })}
     </div></TimelineContextValue.Provider>);
-    const expected = locale === 'en' ? 'Woken by: Build web finished, Review auth failed' : '唤醒原因：Build web 已完成, Review auth 失败';
+    const expected = locale === 'en' ? 'Woken: Build web finished, Review auth failed' : '已唤醒：Build web 已完成, Review auth 失败';
     expect(screen.getByText(expected)).toBeVisible();
     const wake = container.querySelector('[data-background-wake]');
     const output = container.querySelector('[data-wake-output]');
@@ -65,16 +65,16 @@ it.each(['model_use_required', 'author_lost_access', 'background_wake_off', 'bac
   const { container } = show(<TimelineContextValue.Provider value={context}><LiveMarker /></TimelineContextValue.Provider>);
   const wake = container.querySelector('[data-background-wake="held"]');
   expect(wake).toHaveTextContent('Build web finished');
-  expect(wake).not.toHaveTextContent('Woken by:');
+  expect(wake).not.toHaveTextContent('Woken:');
   if (detail === 'background_stopped') expect(wake).toHaveTextContent('2 finished tasks waiting');
   if (detail === 'background_wake_off') expect(wake).toHaveTextContent(i18n.t('backgroundWake.wakeOffHold'));
   if (detail === 'author_lost_access') expect(wake).toHaveTextContent(i18n.t('backgroundWake.authorLostHold', { name: 'Alex' }));
 });
 
-it('changes a held line to Woken by only after the admitted marker update arrives', () => {
+it('changes a held line to Woken only after the admitted marker update arrives', () => {
   load(data({ admitted: false }), 'model_use_required');
   show(<TimelineContextValue.Provider value={context}><LiveMarker /></TimelineContextValue.Provider>);
-  expect(screen.queryByText('Woken by: Build web finished')).not.toBeInTheDocument();
+  expect(screen.queryByText('Woken: Build web finished')).not.toBeInTheDocument();
   act(() => threadWriter.apply(READ, { turns: [turn('wake-turn', { ordinal: 2, state: 'running', inputId: 'wake-input' })], items: [{ ...wakeMarker(data()), seq_updated: 3 }] }));
-  expect(screen.getByText('Woken by: Build web finished')).toBeVisible();
+  expect(screen.getByText('Woken: Build web finished')).toBeVisible();
 });
