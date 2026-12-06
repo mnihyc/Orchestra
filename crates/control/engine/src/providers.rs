@@ -634,6 +634,52 @@ pub(crate) fn unavailable_detail(provider: &ProviderRow) -> String {
     unavailable_words(&provider.status, provider.status_detail.as_deref())
 }
 
+/// "<Provider> is not signed in on <machine>: run `<program>` there once and sign in": the words of the Add
+/// machine dialog, with the program's command as the machine reported its path (the harness kind where it did not).
+pub(crate) async fn signed_out_words(
+    conn: &mut orch_db::Conn,
+    provider: &ProviderRow,
+) -> Result<String, EngineError> {
+    let machine = provider.key_machine_id.or(provider.machine_id);
+    let found: Option<(String, Json)> = match machine {
+        Some(id) => {
+            sqlx::query_as("SELECT name, facts FROM machines WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(orch_db::DbError::from)?
+        }
+        None => None,
+    };
+    let kind = provider.harness_kind.as_deref().unwrap_or_default();
+    let (machine, command) = match found {
+        Some((name, facts)) => {
+            let path = ["harnesses", "discovered_harnesses"]
+                .iter()
+                .filter_map(|member| facts.get(member)?.as_array())
+                .flatten()
+                .find(|program| program.get("kind").and_then(Json::as_str) == Some(kind))
+                .and_then(|program| program.get("path")?.as_str().map(str::to_owned));
+            (name, program_command(path.as_deref().unwrap_or(kind)))
+        }
+        None => ("its machine".to_owned(), kind.to_owned()),
+    };
+    Ok(format!(
+        "{} is not signed in on {machine}: run `{command}` there once and sign in",
+        provider.name
+    ))
+}
+
+/// The base name of a program's file: what a person types to start it.
+fn program_command(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let name = path.rsplit('/').find(|part| !part.is_empty()).unwrap_or(&path);
+    name.strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".cmd"))
+        .unwrap_or(name)
+        .to_owned()
+}
+
 fn unavailable_words(status: &str, recorded: Option<&str>) -> String {
     if status == "error" {
         recorded.unwrap_or("its credential was refused").to_owned()
@@ -684,6 +730,57 @@ impl Engine {
                     "{provider}:credential_refused:{}",
                     state.observation_revision
                 ),
+                actor: None,
+                at: now,
+            },
+            &managers,
+            Some(state.org_id),
+        )
+        .await?;
+        Ok(true)
+    }
+
+    /// The program itself said that nothing is signed in: no vendor refused a credential, there was none. The
+    /// provider waits for its sign-in (`needs_setup`, as a read that finds the program signed out leaves it) and
+    /// the managers are told in the words the Add machine dialog uses. A provider that is already waiting, or
+    /// that is switched off, is left as it is.
+    pub(crate) async fn sign_out_provider(
+        &self,
+        unit: &mut Unit<'_>,
+        provider: Id,
+    ) -> Result<bool, EngineError> {
+        let now = unit.now();
+        if !keeper::move_status(
+            &mut *unit.conn,
+            provider,
+            &["ready", "exhausted", "offline", "error"],
+            "needs_setup",
+            Some(crate::provider_setup::SIGNED_OUT),
+            now,
+        )
+        .await?
+        {
+            return Ok(false);
+        }
+        orch_db::queries::access::bump_epoch(&mut *unit.conn).await?;
+        let Some(state) = resources::provider(&mut *unit.conn, provider).await? else {
+            return Ok(true);
+        };
+        let body = signed_out_words(&mut *unit.conn, &state).await?;
+        let managers =
+            crate::provider_fact_reads::managers(&mut *unit.conn, provider, state.owner_id, now)
+                .await?;
+        crate::notifications::tell(
+            &mut *unit.conn,
+            &crate::notifications::Event {
+                kind: crate::notifications::Kind::ProviderAttention,
+                node: Some(state.home_id),
+                thread: None,
+                approval: None,
+                title: format!("{}: its sign-in needs attention", state.name),
+                body,
+                data: json!({ "provider": provider, "path": format!("/providers/{provider}") }),
+                source: format!("{provider}:signed_out:{}", state.observation_revision),
                 actor: None,
                 at: now,
             },
