@@ -7,7 +7,7 @@ import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { signInForManagement } from './admin-mode-support';
 import { PEOPLE, scenario } from './support';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const REASON = 'The exported archive depends on its original home; this build cannot import that archive into a fresh home';
 
 for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const) for (const locale of ['en', 'zh-CN'] as const) {

@@ -36,6 +36,11 @@ export function fromWords(state: State, chooser: Chooser | null, t: TFunction): 
 
 /** When a change of a parameter takes effect, as its adapter declares it. */
 
+/** The provider that allows only the one value in force (no Standard or None among its allowed values), where it is named. */
+export function onlyValueOf(state: State): { name: string } | null {
+  return state.kind !== 'context' && state.allowNone === false && state.providerFixed !== true && state.constraintProvider !== undefined && state.constraintProvider !== null ? state.constraintProvider : null;
+}
+
 /** The head of one choice: its name, and what the thread runs with now and where that comes from. */
 export function ChoiceHead({ title, value, state, chooser, help }: { title: string; value: string; state: State; chooser: Chooser | null; help?: ReactNode }) {
   const { t } = useTranslation();
@@ -46,6 +51,7 @@ export function ChoiceHead({ title, value, state, chooser, help }: { title: stri
         {(state.lockedBy !== null || state.providerFixed === true) && <Lock aria-hidden className="size-4 text-text-subtle" />}
         <span>
           <span className="font-medium text-text">{value}</span> · {fromWords(state, chooser, t)}
+          {onlyValueOf(state) !== null && <> · {t('composer.model.onlyValueOffered', { provider: onlyValueOf(state)?.name })}</>}
         </span>
       </p>
     </div>
