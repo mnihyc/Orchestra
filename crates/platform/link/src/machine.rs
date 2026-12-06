@@ -1594,6 +1594,7 @@ async fn core(
         if ticked {
             ticks = ticks.wrapping_add(1);
             streams.on_stall(stall_after, now);
+            streams.release_idle();
             if ticks.is_multiple_of(HOUSEKEEPING_EVERY) {
                 if let Ok(frames) = streams.expire(clock.time(), now) {
                     send_all(session.as_ref(), frames);

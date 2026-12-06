@@ -17,7 +17,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { shellsQuery } from '@/api/terminals';
 import { placeLimitsQuery } from '@/api/usage';
-import { changesQuery, gitStatusQuery } from '@/api/workspace';
+import { changesAccountQuery, gitStatusQuery } from '@/api/workspace';
 import { useThreadDoor } from '@/features/files/door';
 import { capSentence, capTitle, usedWords } from '@/features/usage/words';
 import { useHarnessNames } from '@/features/resources/harnesses';
@@ -55,10 +55,13 @@ export function ConnectionPart() {
   const label = !reconnecting ? t('workbench.status.connecting') : t('workbench.status.reconnecting');
 
   if (status.phase === 'idle') return null;
-  // A connection that stays down says so, and says the one thing to check: a front that does not pass the upgrade of the socket.
+  // A connection that stays down says why, as far as the page can tell: a server that does not answer (stopped or starting
+  // again), or one that answers while the socket alone does not come up, where the one thing to check is a front that does
+  // not pass the upgrade of the socket.
   if (status.phase !== 'ready' && elapsed >= RECONNECT_ELAPSED_AFTER_MS) {
-    return <StatusPart tone="warning" icon={<WifiOff size={16} aria-hidden />} hint={t('workbench.status.noLiveHint')}>
-      {t('workbench.status.noLive', { time: formatSpan(elapsed, { locale }, 'short') })}
+    const serverDown = status.serverAnswers === false;
+    return <StatusPart tone="warning" icon={<WifiOff size={16} aria-hidden />} hint={t(serverDown ? 'workbench.status.serverDownHint' : 'workbench.status.noLiveHint')}>
+      {t(serverDown ? 'workbench.status.serverDown' : 'workbench.status.noLive', { time: formatSpan(elapsed, { locale }, 'short') })}
     </StatusPart>;
   }
   if (status.phase !== 'ready') {
@@ -85,7 +88,7 @@ function WorkspacePart({ thread }: { thread: Thread }) {
   const ready = state.kind === 'ready' && state.access.mayView;
   const door = state.kind === 'ready' ? state.access.door : { environmentId: '', threadId: thread.id };
   const git = useQuery({ ...gitStatusQuery(door), enabled: false, staleTime: Number.POSITIVE_INFINITY, refetchOnWindowFocus: false, refetchOnReconnect: false, retry: false });
-  const changes = useQuery({ ...changesQuery(door, false), enabled: false });
+  const changes = useQuery({ ...changesAccountQuery(door, false), enabled: false });
   const words = ready ? workspaceWords(thread, git.data, t, format) : null;
   if (words === null) return null;
   const totals = changes.data === undefined ? null : changeTotals(changes.data);
