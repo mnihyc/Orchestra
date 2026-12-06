@@ -3,8 +3,8 @@ import { ACME, id, RUNS_ON, TRACE } from '../tests/doubles/fixtures.ts';
 import type { Scenario } from '../tests/doubles/world.ts';
 import type { ScreenFixture } from '../tests/doubles/screen-gate.ts';
 import { TREE } from '../tests/e2e/document-tree-support.ts';
-import { SKILL_ID } from '../tests/doubles/extra-resources.ts';
-export { SKILL_ID } from '../tests/doubles/extra-resources.ts';
+import { POOL_ID, SKILL_ID } from '../tests/doubles/extra-resources.ts';
+export { POOL_ID, SKILL_ID } from '../tests/doubles/extra-resources.ts';
 
 export interface LayoutRoute { pattern: string; url: string; note?: string; scenario?: Scenario; fixture?: 'document-tree' | ScreenFixture }
 export const layoutRouteName = (row: LayoutRoute): string => row.fixture === undefined || row.fixture === 'document-tree' ? row.url : `${row.url} [${row.fixture}]`;
@@ -53,7 +53,7 @@ export const SIGNED_IN_ROUTES: LayoutRoute[] = [
   ...['/inbox', '/approvals', '/everything', '/search', '/shared', '/usage', '/help'].map((path) => route(path)),
   route('/help/$article', '/help/finding-things'),
   ...['profile', 'security', 'tokens', 'notifications', 'interface', 'imports', 'exports', 'usage', 'your-page'].map((section) => route(`/settings/${section}`)),
-  ...['providers', 'agents', 'environments', 'hosts', 'machines', 'templates', 'mcp', 'mounts', 'skills'].map((kind) => route(`/resources/${kind}`)),
+  ...['providers', 'agents', 'environments', 'hosts', 'machines', 'templates', 'mcp', 'mounts', 'skills', 'pools'].map((kind) => route(`/resources/${kind}`)),
   ...tabs('providers', RUNS_ON.openAiKey, ['overview', 'models', 'key', 'usage', 'settings', 'activity']),
   ...tabs('agents', RUNS_ON.codex, ['overview', 'parameters', 'profile', 'access']),
   ...tabs('environments', RUNS_ON.workspace, ['overview', 'threads', 'files', 'tools', 'terminal', 'ports', 'browsers', 'vnc', 'limits', 'trust', 'controls', 'access', 'settings', 'danger']),
@@ -62,6 +62,7 @@ export const SIGNED_IN_ROUTES: LayoutRoute[] = [
   route('/resources/machines/$id', `/resources/machines/${RUNS_ON.laptop}`),
   route('/resources/mcp/$id', `/resources/mcp/${MCP_ID}`), route('/resources/mounts/$id', `/resources/mounts/${MOUNT_ID}`),
   ...tabs('skills', SKILL_ID, ['overview', 'versions', 'draft']),
+  route('/resources/pools/$id', `/resources/pools/${POOL_ID}`),
   ...sections('/admin/$section', '/admin/', ADMIN_SECTIONS),
   // This address is deliberately a not-found screen in the shipped application, not the development gallery.
   { ...route('/dev/ui'), note: 'Production deliberately excludes the shared-control gallery.' },

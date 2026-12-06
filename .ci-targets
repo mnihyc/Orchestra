@@ -1,0 +1,6 @@
+web typecheck
+web lint
+web-e2e tests/e2e/thread.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/start-choice-origins.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-read-windows.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/machine-programs.spec.ts --retries=0 --reporter=line
