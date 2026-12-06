@@ -1258,43 +1258,6 @@ impl Engine {
         })
     }
 
-    /// Whether the runtime declares an authenticated vendor read, independently of whether its latest attempt succeeded.
-    pub async fn provider_has_credential_read(
-        &self,
-        conn: &mut orch_db::Conn,
-        provider: Id,
-    ) -> Result<bool, EngineError> {
-        let Some(row) = resources::provider(conn, provider).await? else {
-            return Ok(true);
-        };
-        if row.sources.get("facts").is_some_and(|choice| {
-            choice.get("descriptor").is_some_and(Json::is_object)
-                || choice
-                    .get("by")
-                    .and_then(Json::as_str)
-                    .is_some_and(|by| by != "default")
-        }) {
-            return Ok(crate::provider_fact_reads::source_can_verify(
-                &row.sources,
-                row.agent_id.is_some(),
-            ));
-        }
-        let Some(agent) = row.agent_id else {
-            // Older stored observations are internal normalization inputs. An unknown source
-            // gets its first read; an explicit refusal of support is not a credential check.
-            return Ok(row.facts.get("key_usage_supported").and_then(Json::as_bool) != Some(false));
-        };
-        let Some(profile) = resources::agent(conn, agent).await? else {
-            return Ok(true);
-        };
-        let descriptor: orch_agent_contract::descriptor::AgentDescriptor =
-            serde_json::from_value(profile.descriptor)?;
-        Ok(descriptor
-            .capabilities
-            .provider_facts
-            .contains(&orch_agent_contract::descriptor::ProviderFactKind::CredentialVerification))
-    }
-
     /// Only the source that lists reset credits may spend them, when it declares that operation.
     pub async fn provider_spends_resets(
         &self,

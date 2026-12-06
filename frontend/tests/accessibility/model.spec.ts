@@ -10,7 +10,7 @@ const MAIN = ACME.mainThread;
 const CODEX = id(0x22, 2);
 const OPENAI = id(0x22, 1);
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** A model's entry written anew at the provider the threads run on, as its manager does. */
 async function writeEntry(model: string, display: string, parameters: unknown): Promise<void> {
@@ -31,7 +31,6 @@ async function open(page: Page, path: string, person: { login: string; password:
 }
 
 const editor = (page: Page) => page.getByRole('dialog', { name: 'What this model can be run with here' });
-const card = (page: Page) => page.getByRole('dialog', { name: 'Model and effort' });
 
 test("a provider's Models tab: the groups above the list, each model with what it can be run with and what is only offered, and the suggestions", async ({ page }) => {
   await open(page, `/resources/providers/${CODEX}?tab=models`);
@@ -75,26 +74,46 @@ test('the dialog that adds a model', async ({ page }) => {
   await expectAccessibleInBothThemes(page, '[role=dialog]');
 });
 
-test("a thread's model control: the models, and Speed, Access and Context with where each comes from", async ({ page }) => {
-  await open(page, `/thread/${MAIN}`);
-  await page.getByRole('button', { name: /^Model and effort: GPT Sol \(A\)/ }).last().click();
-  await expect(card(page).getByRole('region', { name: 'Context' })).toBeVisible();
-  await expectAccessibleInBothThemes(page, '[role=dialog]');
+/** What a thread runs with is chosen in separate controls beside its message box: a chip for each of the model, its effort, its speed and its access program, and the ring whose card holds the size of the context. */
+const controls = (page: Page) => page.locator('[data-screen="thread"]').getByRole('group', { name: 'Message controls', exact: true });
+const chip = (page: Page, what: string, value?: string) =>
+  controls(page).getByRole('button', value === undefined ? { name: new RegExp(`^${what}: `) } : { name: `${what}: ${value}`, exact: true });
+const pickList = (page: Page, what: string) => page.getByRole('dialog', { name: what, exact: true }).filter({ has: page.getByRole('menu', { name: what, exact: true }) });
+const ring = (page: Page) => controls(page).locator('[data-composer-control="context"]').getByRole('button');
+const contextCard = (page: Page) => page.getByRole('dialog', { name: 'What fills the context', exact: true });
 
-  // Chosen, so that every line says who it was chosen by, and a choice that crosses a step of the rate.
-  await card(page).getByRole('region', { name: 'Speed' }).getByRole('radio', { name: 'Fast' }).click();
-  await expect(card(page).getByText('Fast · chosen for this thread')).toBeVisible();
-  await card(page).getByLabel('Another size, in tokens').fill('1000');
-  await card(page).getByLabel('Another size, in tokens').press('Enter');
-  await expect(card(page).getByText('At least 32K.')).toBeVisible();
+test("a thread's model controls: the models, the effort, Speed, Access and the context with where each comes from", async ({ page }) => {
+  await open(page, `/thread/${MAIN}`);
+  await chip(page, 'Model', 'GPT Sol (A)').click();
+  await expect(pickList(page, 'Model')).toBeVisible();
+  await expectAccessibleInBothThemes(page, '[role=dialog]');
+  await page.keyboard.press('Escape');
+  await expect(pickList(page, 'Model')).toHaveCount(0);
+  await chip(page, 'Effort', 'Medium').click();
+  await expect(pickList(page, 'Effort')).toBeVisible();
+  await expectAccessibleInBothThemes(page, '[role=dialog]');
+  await page.keyboard.press('Escape');
+  await expect(pickList(page, 'Effort')).toHaveCount(0);
+
+  // Chosen, so that every control says who it was chosen by, and a size of the context that crosses a step of the rate.
+  await expect(chip(page, 'Speed', 'Standard')).toHaveAccessibleDescription('Standard · as this model starts');
+  await chip(page, 'Speed', 'Standard').click();
+  await expect(chip(page, 'Speed', 'Fast')).toHaveAccessibleDescription('Fast · chosen for this thread');
+  await expectAccessibleInBothThemes(page);
+  await ring(page).click();
+  const sizes = contextCard(page).getByRole('region', { name: 'Context', exact: true });
+  await expect(sizes).toBeVisible();
+  await sizes.getByLabel('Another size, in tokens').fill('1000');
+  await sizes.getByLabel('Another size, in tokens').press('Enter');
+  await expect(sizes.getByText('At least 32K.')).toBeVisible();
   await expectAccessibleInBothThemes(page, '[role=dialog]');
 });
 
-test('the model control read by somebody who may only drive the thread, and the list of commands in the box', async ({ page }) => {
+test('the model controls read by somebody who may only drive the thread, and the list of commands in the box', async ({ page }) => {
   await deny('dora', ['thread.manage']);
   await open(page, `/thread/${MAIN}`, PEOPLE.dora);
-  await page.getByRole('button', { name: /^Model and effort: GPT Sol \(A\)/ }).last().click();
-  await expect(card(page).getByText('Changing the model is for whoever manages this thread: Ada Lovelace')).toBeVisible();
+  await chip(page, 'Model', 'GPT Sol (A)').click();
+  await expect(pickList(page, 'Model').getByText('Changing the model is for whoever manages this thread: Ada Lovelace')).toBeVisible();
   await expectAccessibleInBothThemes(page, '[role=dialog]');
   await page.keyboard.press('Escape');
 
