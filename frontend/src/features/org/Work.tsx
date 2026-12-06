@@ -8,7 +8,7 @@ import { openFinder } from '@/features/finder/store';
 import { PlaceLink } from '@/features/navigation/places';
 import { useSeenAfter, useSeenHere } from '@/features/navigation/visits';
 import type { Org } from '@/generated/api-types';
-import { reloadOrgTree } from '@/realtime/live';
+import { reloadOrgTree, useTreeBelow } from '@/realtime/live';
 import { useOrgTree } from '@/realtime/stores/tree';
 import { boxClasses, Section } from '@/shell/Page';
 import { AsAdminMark, adminAccessOf } from '@/ui/AsAdminMark';
@@ -17,7 +17,7 @@ import { EmptyState } from '@/ui/EmptyState';
 import { ErrorState } from '@/ui/ErrorState';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { ThreadStateIcon } from '@/ui/ThreadState';
-import { orgWork, workReason, type WorkThread } from './workModel';
+import { orgWork, WORK_BELOW, workReason, type WorkThread } from './workModel';
 
 /** Bound initial scanning to six rows per list; every remaining row opens in place without a read. */
 const THREADS_SHOWN = 6;
@@ -58,6 +58,8 @@ export function WorkThreads({ rows, id }: { rows: readonly WorkThread[]; id: str
 export function OrgWork({ org }: { org: Org }) {
   const { t } = useTranslation();
   const tree = useOrgTree(org.org_id);
+  // The hundred threads below the org that changed last, read for this screen itself: the left bar holds only the branches it has open.
+  const below = useTreeBelow(org.org_id, org.id, WORK_BELOW);
   const visits = useQuery(recentThreadsQuery(org.org_id));
   const seen = useSeenHere();
   const openedSince = useSeenAfter(visits.dataUpdatedAt);
@@ -69,10 +71,10 @@ export function OrgWork({ org }: { org: Org }) {
     </Section>}
     <Section id={`recent-work-${org.id}`} title={t('places.org.work.recent')}>
       {work.recent.length > 0 && <WorkThreads key={org.id} id={`recent-threads-${org.id}`} rows={work.recent} />}
-      {((!tree.loaded && tree.error === null) || visits.isPending) && <SkeletonRows reads={[tree, visits]} rows={2} />}
-      {tree.error !== null && <ErrorState compact error={tree.error} onRetry={() => reloadOrgTree(org.org_id)} />}
+      {((!below.loaded && below.error === null) || visits.isPending) && <SkeletonRows reads={[tree, visits]} rows={2} />}
+      {below.error !== null && <ErrorState compact error={below.error} onRetry={() => reloadOrgTree(org.org_id)} />}
       {visits.isError && <ErrorState compact title={t('places.org.work.failedRead')} error={visits.error} retrying={visits.isRefetching} onRetry={() => void visits.refetch()} />}
-      {tree.loaded && !visits.isPending && !visits.isError && tree.error === null && work.recent.length === 0 && <EmptyState compact
+      {below.loaded && !visits.isPending && !visits.isError && below.error === null && work.recent.length === 0 && <EmptyState compact
         title={t(empty ? 'places.org.work.empty' : 'places.org.work.noOtherRecents')}
         action={empty ? <Button size="sm" action="search" onClick={() => openFinder()}>{t('places.org.work.findThread')}</Button> : undefined}
       />}
