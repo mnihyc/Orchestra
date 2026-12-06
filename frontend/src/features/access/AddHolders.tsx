@@ -46,6 +46,7 @@ import { HolderView, placeName } from './holders';
 import { type Catalogue, CHOICE_ORDER, containerOf, middleOf, nameChange } from './model';
 import { InviteOutsider, looksLikeAddress, outsiderReason } from './Outsiders';
 import { tellable, TellThem, type TellState, tellThem, useDirectOff } from './Tell';
+import { restoreFocusQuietly } from '@/ui/focus';
 
 /** The id of the field that adds people, which Share gives the keyboard. */
 const ADD_ID = 'access-add';
@@ -127,9 +128,11 @@ export function AddHolders({ page, target, catalogue, changes, initial = 'full_v
   // A place shared with what is in it gives a role, which is what the choice names there; anything else names the person in the rows.
   const mayGive = (entry: AccessChoice) => (inside ? mayGiveAsRole(page, entry) : mayGiveChoice(page, entry));
 
-  // Share opens with the field that adds people in focus; the page it stands in arrives after the dialog does.
+  // Share opens with the field that adds people in focus; the page it stands in arrives after the dialog does. The
+  // field takes the keyboard without opening its list over the dialog's rows and footer: typing or a click opens it.
   useEffect(() => {
-    if (autoFocus) document.getElementById(ADD_ID)?.focus();
+    const field = autoFocus ? document.getElementById(ADD_ID) : null;
+    if (field !== null) restoreFocusQuietly(field);
   }, [autoFocus]);
 
   // What was chosen stays what the reader may give when the reach changes, or the page does: the lowest they may give takes its place.

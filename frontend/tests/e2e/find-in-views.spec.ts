@@ -150,8 +150,10 @@ test('another conversation opens at the hit beside this one and returns to the s
   await findResultBeside(page, 'unique separate conversation', 'unique separate conversation words');
   const result = page.getByRole('region', { name: 'Main area, group 2', exact: true });
   await expect(result.getByRole('log', { name: 'Conversation' })).toContainText('unique separate conversation words');
-  await result.getByRole('button', { name: 'Find in the conversation' }).click();
-  const bar = result.getByRole('search', { name: 'Find in the conversation' });
+  // The pane beside is narrow: Find has left its header's row for the header's menu, where it always is.
+  await result.locator('[data-thread-header] [data-thread-more]').click();
+  await page.getByRole('menuitem', { name: 'Find in the conversation', exact: true }).click();
+  const bar = result.getByRole('search', { name: 'Find in the thread' });
   await bar.getByRole('textbox').fill('unique separate');
   await expect(bar.getByRole('status')).toHaveText('1 of 1');
   // Searching the focused ordinary pane owns its address; closing it restores the main route.

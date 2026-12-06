@@ -1,0 +1,6 @@
+web test
+web-e2e tests/e2e/resources.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/live-wait.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/release-web.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/machine-programs.spec.ts --retries=0 --reporter=line
+web-e2e e2e/layout-pane-resize.spec.ts --retries=0 --reporter=line
