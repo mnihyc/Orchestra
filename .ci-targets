@@ -1,0 +1,2 @@
+test -p orch-engine --lib -- binding
+test -p orch-api-core --test binding_options
