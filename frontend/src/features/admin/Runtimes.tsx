@@ -85,17 +85,18 @@ export function Runtimes({ search, onSearch }: SectionProps) {
         const name = runtime.environment?.name ?? runtime.provider?.name ?? t('ui.nameUnknown');
         return (
           <span className="flex min-w-0 flex-col gap-1">
-            {runtime.environment !== null ? (
+            {runtime.environment !== null && runtime.in_trash !== true ? (
               <Link to="/resources/environments/$id" params={{ id: runtime.environment.id }} className="focus-inset w-fit max-w-full font-medium wrap-anywhere text-text hover:underline">
                 {name}
               </Link>
-            ) : runtime.provider !== null ? (
+            ) : runtime.environment === null && runtime.provider !== null ? (
               <Link to="/resources/providers/$id" params={{ id: runtime.provider.id }} className="focus-inset w-fit max-w-full font-medium wrap-anywhere text-text hover:underline">
                 {name}
               </Link>
             ) : (
               <span className="font-medium text-text">{name}</span>
             )}
+            {runtime.in_trash === true && <span className="text-sm text-text-muted">{t('hosts.runtimes.inTrash')}</span>}
             {pool === 'all' && <span className="text-sm text-text-muted">{t(`admin.runtimes.pools.${runtime.kind}`)}</span>}
             {stateHere && <State runtime={runtime} />}
             {!shown.has(BEHIND) && runtime.updates > 0 && <StatusTag tone="warning">

@@ -2083,6 +2083,7 @@ impl Exporting {
                         Ok(piece)=>match request.effect(&engine,&subjects,||piece).await {
                             Ok(piece)=>(Ok(piece),false),
                             Err(error)=>{
+                                eprintln!("DIAGEXP stream effect error: {error:?}");
                                 if matches!(error,crate::operation_scope::continuing::Error::Refused|crate::operation_scope::continuing::Error::Binding(crate::operation_scope::BindingError::Refused)) {
                                     refused.store(true,std::sync::atomic::Ordering::Release);
                                 }
@@ -2095,9 +2096,12 @@ impl Exporting {
             }
             None => content,
         };
+        eprintln!("DIAGEXP before put");
         let stored = store
             .put(&hash, Some(size), content)
             .await
+            .inspect(|_| eprintln!("DIAGEXP put ok"))
+            .inspect_err(|e| eprintln!("DIAGEXP put err {e:?}"))
             .map_err(|error| {
                 if refused.load(std::sync::atomic::Ordering::Acquire) {
                     source_failed(crate::operation_scope::continuing::Error::Refused)
@@ -2109,7 +2113,9 @@ impl Exporting {
             job.remember(&json!({ "made_blob": hash.to_string() }))
                 .await?;
         }
+        eprintln!("DIAGEXP before pass_commit");
         job.pass_commit().await?;
+        eprintln!("DIAGEXP after pass_commit");
         let counts = plan.get("counts").cloned().unwrap_or_else(|| json!({}));
         let left_out = plan.get("left_out").cloned().unwrap_or_else(|| json!([]));
         let now = self.engine.inner.clock.now();
