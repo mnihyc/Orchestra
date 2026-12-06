@@ -28,6 +28,11 @@ use std::sync::{
 };
 
 fn vendor_read(s: &Scene, supported: bool, verified: bool) -> Arc<AtomicUsize> {
+    vendor_read_telling(s, supported, Some(verified))
+}
+
+/// A program that can verify its credential but, this time, tells nothing of it (`None`).
+fn vendor_read_telling(s: &Scene, supported: bool, verified: Option<bool>) -> Arc<AtomicUsize> {
     let mut descriptor = rig::descriptor();
     descriptor["capabilities"]["provider_facts"] = if supported {
         json!(["plan", "credential_verification"])
@@ -44,10 +49,21 @@ fn vendor_read(s: &Scene, supported: bool, verified: bool) -> Arc<AtomicUsize> {
     });
     let calls = Arc::new(AtomicUsize::new(0));
     let recorded = calls.clone();
-    s.rig.machine.handler.on(CommandKind::ProviderRefresh,move |_| {
-        recorded.fetch_add(1,Ordering::SeqCst);
-        Ok(CommandResult::ProviderRefresh(ProviderRefreshResult {source:None,status:"ready".into(),facts:serde_json::from_value(json!({"plan":"plus","identity":"ada@example.invalid","windows":[],"credential_verified":verified})).unwrap()}))
-    });
+    s.rig
+        .machine
+        .handler
+        .on(CommandKind::ProviderRefresh, move |_| {
+            recorded.fetch_add(1, Ordering::SeqCst);
+            let mut facts = json!({"plan":"plus","identity":"ada@example.invalid","windows":[]});
+            if let Some(verified) = verified {
+                facts["credential_verified"] = json!(verified);
+            }
+            Ok(CommandResult::ProviderRefresh(ProviderRefreshResult {
+                source: None,
+                status: "ready".into(),
+                facts: serde_json::from_value(facts).unwrap(),
+            }))
+        });
     calls
 }
 
@@ -566,4 +582,40 @@ async fn trial_details_are_an_authorized_read_and_a_provider_only_key_never_name
         denied.code,
         orch_api_contract::common::ErrorCode::AuthzDenied
     );
+}
+
+#[tokio::test]
+async fn check_sign_in_reserves_the_trial_when_a_read_that_can_verify_told_nothing_of_the_credential()
+ {
+    let s = Scene::new().await;
+    // The program can verify, so no trial was offered before; this read told nothing, so the refusal stays.
+    let reads = vendor_read_telling(&s, true, None);
+    let (thread, first, _) = rejected(&s).await;
+    let before_read = reads.load(Ordering::SeqCst);
+    let reserved = s
+        .rig
+        .world
+        .app
+        .call(ProviderRefresh, &[&s.on.provider])
+        .body(&ProviderRefreshBody { retry: Some(true) })
+        .token(&s.ada.token)
+        .send()
+        .await
+        .ok();
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        before_read + 1,
+        "Check sign-in reads first"
+    );
+    let reserved = serde_json::to_value(&reserved).unwrap();
+    assert_eq!(reserved["trial"]["state"], "reserved");
+    assert_eq!(reserved["trial"]["input_ref"], json!(first));
+    // The one input the trial reserved is carried out: the turn starts by itself.
+    let trial = s.rig.turn_start(thread, 1).await;
+    let input: Id = sqlx::query_scalar("SELECT input_id FROM turns WHERE id = $1")
+        .bind(trial.turn_id)
+        .fetch_one(s.rig.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(input, first);
 }

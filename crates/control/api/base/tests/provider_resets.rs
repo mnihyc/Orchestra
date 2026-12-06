@@ -277,14 +277,15 @@ async fn a_lost_control_reply_joins_the_durable_reset_request_after_the_vendor_c
         .unwrap();
     assert_eq!(result.outcome, "reset");
     // This test's scripted link keeps its handles in memory; persist the actual safe command/result
-    // as the production command journal does, leaving no control-plane receipt for the lost reply.
+    // as the production command journal does, leaving no control-plane receipt for the lost reply. The engine
+    // may already have journalled the command by its operation: the row then becomes the succeeded one.
     let operation = orch_engine::provider_fact_reads::reset_operation(
         s.on.provider,
         s.ada.id(),
         body.request_id,
     );
     let request = consumed.lock().unwrap()[0].clone();
-    sqlx::query("INSERT INTO commands(id,machine_id,kind,body,state,result,deadline_at) VALUES($1,$2,'provider.reset',$3,'succeeded',$4,$5)")
+    sqlx::query("INSERT INTO commands(id,machine_id,kind,body,state,result,deadline_at) VALUES($1,$2,'provider.reset',$3,'succeeded',$4,$5) ON CONFLICT (id) DO UPDATE SET state='succeeded', result=EXCLUDED.result")
         .bind(operation).bind(s.rig.machine_id).bind(request).bind(serde_json::to_value(&result).unwrap())
         .bind(s.rig.world.now()+Duration::seconds(30)).execute(s.rig.db.pool()).await.unwrap();
     let replied = s
