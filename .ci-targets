@@ -1,0 +1,5 @@
+fmt
+test -p orch-adapter-claude-code --lib
+test -p orch-adapter-claude-code --test recorded_failures
+test -p orch-engine --test provider_rejection
+test -p orch-db --lib -- sign_in
