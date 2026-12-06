@@ -1,0 +1,5 @@
+fmt
+test -p orch-api-core --test provider_recovery
+test -p orch-engine --test provider_fact_reads
+test -p orch-engine --test provider_rejection
+test -p orch-engine --test provider_sign_in

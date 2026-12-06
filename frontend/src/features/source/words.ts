@@ -259,11 +259,22 @@ export function hunkChanged(comment: ReviewComment, liveDiff: string | null): bo
 }
 
 /** The icon and named menu use the same current permission, checkpoint and file-change decision. */
-export function restoreTurnActionState(thread: Thread | null, turn: Turn, hasChanges: boolean, readOnly: boolean, t: TFunction): { review: boolean; blocked: boolean; reason: string | null } {
+export function restoreTurnActionState(thread: Thread | null, turn: Turn, hasChanges: boolean, readOnly: boolean, t: TFunction, noFiles: string | null = null): { review: boolean; blocked: boolean; reason: string | null } {
   const reads = thread?.environment_permissions.includes('files.view') === true;
   const writes = thread?.environment_permissions.includes('files.manage') === true;
   const reason = readOnly ? t('messageVersions.activeActions') : !thread?.environment ? t('source.restore.noEnvironment')
     : !reads ? denial(t, 'files.view', thread.environment.name, thread.environment.owner) : !writes ? denial(t, 'files.manage', thread.environment.name, thread.environment.owner)
     : turn.completed_at === null ? t('thread.turnActions.turnRunning') : turn.before_snapshot_id === null && !hasChanges ? t('thread.turnActions.noCheckpoint') : null;
+  // Where the environment takes no files from Orch the restore stays where it is, shown unavailable with that one reason.
+  if (reason === null && noFiles !== null && thread !== null) return { review: false, blocked: true, reason: noFiles };
   return { review: reason !== null || thread === null, blocked: !reads || readOnly, reason };
+}
+
+/** What a restore plan does to the files, counting both: "2 files will be removed", "1 file will be restored · 2 removed". */
+export function restoreCountWords(t: TFunction, paths: readonly { action: 'add' | 'change' | 'remove' }[]): string {
+  const removed = paths.filter((path) => path.action === 'remove').length;
+  const restored = paths.length - removed;
+  if (restored === 0) return t('source.restore.willRemove', { count: removed });
+  if (removed === 0) return t('source.restore.willRestore', { count: restored });
+  return `${t('source.restore.willRestore', { count: restored })} · ${t('source.restore.willRemoveToo', { count: removed })}`;
 }
