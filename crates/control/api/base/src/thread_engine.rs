@@ -369,6 +369,13 @@ impl EventApplier for EngineApplier {
             .map_err(apply_error)
     }
 
+    fn sign_in_registered(&self, provider: Id) {
+        let engine = self.engine.clone();
+        tokio::spawn(async move {
+            crate::sign_in_provider::finish(&engine, provider).await;
+        });
+    }
+
     fn committed(&self, machine: Id, delivery: &Delivery) {
         let recheck = match delivery.stream {
             Stream::Env { environment_id }

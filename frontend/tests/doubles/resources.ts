@@ -76,6 +76,7 @@ import type {
 import { ACME, id as fixtureId, KIND, LATER_AT, MADE_AT, MODEL_ESTIMATE, RUNS_ON, USUAL_MODEL, userRef } from './fixtures.ts';
 import { acceptedEntry, checkEntry } from './model.ts';
 import { type Answer, type Person, Refusal, type World } from './world.ts';
+import { pageOf } from './collection.ts';
 import { hostTemplateSchema, templateSchema, templateProblems } from './template-specs.ts';
 import { EXECUTORS, MACHINE_EXECUTORS } from './executors.ts';
 import { harnessName, maybeHarnessName } from './harness-names.ts';
@@ -208,6 +209,12 @@ function policyDefinition(key: string): MachinePolicy['keys'][number]['definitio
 }
 
 interface MachineRecord {
+  /** Its installer's `--doors` was run: the environments on it report what the machine's own policy says of the two doors (the other machines of the world leave that unsaid). */
+  reportsDoors?: boolean;
+  /** The program's own sign-in is there: a subscription provider kept on this machine finds it and is ready when it is asked. */
+  signedIn?: boolean;
+  /** The signed-in program lists no model at all. */
+  noModel?: boolean;
   dataDirectory?: MachineDataInventory;
   revision?: number;
   programs?:MachineProgram[];
@@ -225,13 +232,19 @@ interface MachineRecord {
   linkRates?: Record<string, number | null>;
   /** A native measured sample, including absent and partial measurements. */
   rates?: Partial<Record<'round_trip_ms' | 'up_bps' | 'down_bps', number | null>>;
-  harnesses: { kind: string; path: string; version: string; daemon: boolean }[];
+  harnesses: { kind: string; path: string; version: string; daemon: boolean; sign_in?: { state: 'signed_in' | 'not_signed_in' | 'cannot_tell'; read_at: string; lapses_at?: string } }[];
   discoveredHarnesses?: MachineRecord['harnesses'];
   searchedHarnessKinds?: string[];
   policy: Record<string, unknown>;
   roles?: Machine['roles'];
   /** When its certificate ends, as a distance from when the world began (negative: it has ended). Absent: a good certificate, or the one a revoked machine had. */
   certEnds?: number;
+}
+
+/** What a control request says the program tells of its sign-in, as a member of the harness fact. */
+function programSignIn(state: unknown): Pick<MachineRecord['harnesses'][number], 'sign_in'> {
+  if (state !== 'signed_in' && state !== 'not_signed_in' && state !== 'cannot_tell') return {};
+  return { sign_in: { state, read_at: new Date().toISOString() } };
 }
 
 type ModelRecord = ProviderModel;
@@ -241,6 +254,8 @@ interface EnrollmentSelection { kind: 'connector' | 'node'; roles: string[]; del
 type ProviderFactsFixture = Pick<Provider, 'name' | 'facts_state' | 'sources'> & { facts: RecordedFacts };
 
 interface ProviderRecord {
+  /** The program's machine has answered about the sign-in: the first read after the provider was made finds it. */
+  observed?: boolean;
   modelGroupOptions?: NonNullable<Provider['model_group_options']>;
   serviceCatalogue?: NonNullable<Provider['service_catalogue']>;
   serviceOfferings?: NonNullable<Provider['service_offerings']>;
@@ -492,6 +507,8 @@ export class Resources {
   readonly world: World;
   machines: MachineRecord[] = [];
   providers: ProviderRecord[] = [];
+  /** The machine's sign-ins that were registered once, by the system or by a press: a deleted one is not made again by itself. */
+  private readonly signInsMade = new Set<string>();
   agents: AgentRecord[] = [];
   environments: EnvironmentRecord[] = [];
   hosts: HostRecord[] = [];
@@ -539,6 +556,7 @@ export class Resources {
   }
 
   reset(): void {
+    this.signInsMade.clear();
     this.gatewayStatuses.clear();
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
@@ -908,6 +926,16 @@ export class Resources {
     this.bindings.set(threadId, binding);
     const environment = this.environments.find((row) => row.id === binding.environment);
     if (environment?.config?.['env.lifetime'] === 'thread' && environment.temporary?.thread === null) environment.temporary.thread = threadId;
+  }
+
+  /** A machine goes away or comes back: the environments on it stand `offline` or `running`, and the threads bound to them are named. */
+  setMachinePresence(environmentId: string, online: boolean): string[] {
+    const environment = this.environments.find((row) => row.id === environmentId);
+    if (environment === undefined) return [];
+    const machine = this.machines.find((row) => row.id === environment.machine);
+    if (machine !== undefined) machine.online = online;
+    for (const row of this.environments) if (row.machine === environment.machine && (row.status === 'running' || row.status === 'offline')) row.status = online ? 'running' : 'offline';
+    return [...this.bindings].filter(([, binding]) => this.environments.some((row) => row.id === binding.environment && row.machine === environment.machine)).map(([thread]) => thread);
   }
 
   /** The parts of a binding as the API names them; one that is no longer there is `null`. */
@@ -1377,7 +1405,7 @@ export class Resources {
       sources,
       facts_overridden: [],
       last_reset: null,
-      facts_at: record.planUsage?.at ?? (record.facts.plan === null ? null : new Date(this.born - 5 * 60_000).toISOString()),
+      facts_at: record.planUsage?.at ?? (record.observed === true ? new Date().toISOString() : record.facts.plan === null ? null : new Date(this.born - 5 * 60_000).toISOString()),
       facts_requested_at: record.facts.plan === null ? null : record.planUsage?.at ?? new Date(this.born - 5 * 60_000).toISOString(),
       models_count: record.models.length,
       models: record.models,
@@ -1522,7 +1550,11 @@ export class Resources {
       support: this.world.browsers.support(record.id),
       granted_capabilities: [],
       status_detail: record.status === 'offline' ? 'Its machine is offline.' : null,
-      facts: { environment_descriptor: { lifecycle: record.template === null ? 'attach' : 'unit' } },
+      // What its machine's own policy says of the two doors the switches open, and whether it handed each to Orch (the server's report).
+      facts: { environment_descriptor: { lifecycle: record.template === null ? 'attach' : 'unit' },
+        ...(machine?.reportsDoors !== true ? {} : { machine_policy: { 'environment.after_up': machine.policy['environment.after_up'] === true,
+          'environment.remote_write': machine.policy['environment.remote_write'] === true, 'environment.terminal': machine.policy['environment.terminal'] === true,
+          handed_over: ['environment.remote_write', 'environment.terminal'].filter((key) => this.machineKeyHanded(machine, key)) } }) },
       manifest_at: null,
       last_activity_at: LATER_AT,
       idle_stop_at: null,
@@ -1836,6 +1868,11 @@ export class Resources {
     const owner = progress?.owner ?? (asText(body.owner) || 'ada');
     if (progress !== undefined && asText(body.owner) !== '' && body.owner !== owner) throw new Refusal(403, 'authz.denied', 'This enrollment belongs to another person.');
     const name = asText(body.name) === '' ? 'new-machine' : asText(body.name);
+    const programs = Array.isArray(body.agent_programs)
+      ? body.agent_programs.filter(isRecord).map((program) => ({ kind: asText(program.kind), path: asText(program.path), version: asText(program.version) || 'unknown', daemon: false,
+        // What the program says of its own sign-in, as the machine's connector reports it; a program that says nothing has none.
+        ...programSignIn(program.sign_in) }))
+      : undefined;
     const record: MachineRecord = {
       id: this.next(KIND.machine),
       name,
@@ -1847,8 +1884,17 @@ export class Resources {
       connector: '0.1.0',
       lastSeen: inMs(0),
       roundTripMs: 30,
-      harnesses: [{ kind: 'codex', path: '/usr/local/bin/codex', version: '0.162.1', daemon: false }],
-      policy: shippedPolicy(),
+      harnesses: programs ?? [{ kind: 'codex', path: '/usr/local/bin/codex', version: '0.162.1', daemon: false }],
+      // The directories its connector offers for environments: what the installer's folder option made one of; and the agent
+      // programs its installer listed, which the machine then reports as its own.
+      policy: shippedPolicy({ ...(Array.isArray(body.roots) ? { 'environment.roots': body.roots } : {}),
+        ...(typeof body.max_sandbox === 'string' ? { 'agent.max_sandbox': body.max_sandbox } : {}),
+        // The doors the installer's own command opened (`--doors`): none opened leaves both shut, as a connector ships them.
+        ...(Array.isArray(body.doors) ? { 'environment.remote_write': body.doors.includes('files'), 'environment.terminal': body.doors.includes('terminal') } : {}),
+        ...(programs === undefined ? {} : { 'agent.harnesses': programs.map((program) => ({ kind: program.kind, path: program.path })) }) }),
+      ...(Array.isArray(body.doors) ? { reportsDoors: true } : {}),
+      ...(body.signed_in === undefined ? {} : { signedIn: body.signed_in === true }),
+      ...(body.no_model === true ? { noModel: true } : {}),
       ...(selection === undefined ? {} : { roles: selection.roles, dedicated: selection.dedicated }),
     };
     if (selection !== undefined) {
@@ -2109,6 +2155,21 @@ export class Resources {
     return this.provider(person, record);
   }
 
+  /** What follows the registration of a machine's sign-in: the program is asked once, and the models it lists are switched on. */
+  private finishSignIn(record: ProviderRecord): void {
+    const keeper = this.machines.find((candidate) => candidate.id === record.keyMachine);
+    record.observed = true;
+    if (keeper?.signedIn === false) return;
+    record.facts = { ...record.facts, credential: { method: 'import', yields: 'login', issued_at: null, expires_at: null } };
+    if (keeper?.noModel !== true) {
+      const known = new Set(record.models.map((model) => model.model_name));
+      for (const suggestion of this.suggestions().filter((one) => !known.has(one.model_name))) {
+        record.models.push({ ...MODEL_ESTIMATE, id: this.next(KIND.model), model_name: suggestion.model_name, display_name: suggestion.display_name, enabled: true, source: 'suggested', groups: [], parameters: acceptedEntry(suggestion.parameters) });
+      }
+    }
+    this.recomputeStatus(record);
+  }
+
   private recomputeStatus(record: ProviderRecord): void {
     if (record.status === 'disabled' || record.status === 'exhausted' || record.status === 'error') return;
     const ready = (record.keySet || record.kind === 'subscription') && record.models.some((model) => model.enabled);
@@ -2125,9 +2186,10 @@ export class Resources {
     ];
   }
 
-  private models(person: Person, record: ProviderRecord, method: string, rest: string, body: Record<string, unknown>): Answer | null {
+  private models(person: Person, record: ProviderRecord, method: string, rest: string, body: Record<string, unknown>, query: URLSearchParams): Answer | null {
     let found: RegExpExecArray | null;
-    if (method === 'GET' && rest === '') return { status: 200, body: this.modelsOf(record.id) };
+    // A native page (ProviderModelPage), searched by routing and display name, as every growing list of the API is.
+    if (method === 'GET' && rest === '') return { status: 200, body: pageOf(this.modelsOf(record.id), query, (row) => `${row.model_name} ${row.display_name}`) };
     if (method === 'POST' && rest === '') {
       this.mustManageProvider(person, record);
       const routing = asText(body.model_name).trim();
@@ -2147,8 +2209,12 @@ export class Resources {
     if (method === 'GET' && rest === '/suggestions') {
       this.mustManageProvider(person, record);
       if (record.kind === 'api' && record.machine === null) throw new Refusal(503, 'provider.unavailable', 'the provider has no machine to ask');
+      // A program signed in on its machine lists its models; one that is not cannot be asked.
+      const keeper = this.machines.find((candidate) => candidate.id === record.keyMachine);
+      if (record.kind === 'subscription' && keeper?.signedIn === false) throw new Refusal(503, 'provider.unavailable', 'the program is not signed in');
+      if (record.kind === 'subscription' && keeper?.noModel === true) return { status: 200, body: pageOf([], query, () => '') };
       const known = new Set(record.models.map((model) => model.model_name));
-      return { status: 200, body: this.suggestions().filter((suggestion) => !known.has(suggestion.model_name)) };
+      return { status: 200, body: pageOf(this.suggestions().filter((suggestion) => !known.has(suggestion.model_name)), query, (row) => row.model_name) };
     }
     if (method === 'POST' && rest === '/suggestions/accept') {
       this.mustManageProvider(person, record);
@@ -2661,11 +2727,28 @@ export class Resources {
         descriptor: descriptor(kind, kind === 'codex' ? 'Codex' : kind, machine.harnesses.find((harness) => harness.kind === kind)?.version ?? '1.0.0'),
       };
       this.agents.push(record);
+      // A program that says it is signed in, on a machine that keeps subscriptions, is registered by the system itself, once: named as
+      // its profile is, with the models it lists.
+      const says = machine.harnesses.find((harness) => harness.kind === kind)?.sign_in?.state;
+      if (says === 'signed_in' && (machine.roles ?? ['agent', 'environment', 'provider']).includes('provider') && !this.signInsMade.has(`${machine.id}:${kind}`)) {
+        this.signInsMade.add(`${machine.id}:${kind}`);
+        const made = this.findProvider(person, this.makeProvider(person, { kind: 'subscription', home_id: record.home, agent_id: record.id, name: record.name,
+          runtime_location: { kind: 'machine', machine_id: machine.id }, keeper_machine_id: machine.id }).id);
+        this.finishSignIn(made);
+        // The machine's row follows, as its own report reaches the page and not as the answer to a request of the page: it now holds the provider.
+        setTimeout(() => { this.world.users.tellAll({ what: 'resources', kind: 'machine', id: machine.id }); }, 300);
+      }
       return { status: 200, body: this.agent(person, record) };
     }
     if ((found = /^POST \/machines\/([^/]+)\/providers$/.exec(route))) {
       const machine = this.findMachine(person, found[1] ?? '');
-      return {status:200,body:this.makeProvider(person,{...body,runtime_location:{kind:'machine',machine_id:machine.id},keeper_machine_id:machine.id})};
+      const made = this.makeProvider(person,{...body,runtime_location:{kind:'machine',machine_id:machine.id},keeper_machine_id:machine.id});
+      if (body.kind !== 'subscription') return {status:200,body:made};
+      // The press asks for the same registration: the program is asked once and its models are switched on before the provider is read.
+      const record = this.findProvider(person, made.id);
+      this.signInsMade.add(`${machine.id}:${record.harness ?? ''}`);
+      this.finishSignIn(record);
+      return {status:200,body:this.provider(person,record)};
     }
     if ((found = /^POST \/machines\/([^/]+)\/environments$/.exec(route))) {
       const machine = this.findMachine(person, found[1] ?? '');
@@ -2753,7 +2836,10 @@ export class Resources {
     }
     if ((found = /^(GET|PATCH|DELETE) \/providers\/([^/]+)$/.exec(route))) {
       const record = this.findProvider(person, found[2] ?? '');
-      if (found[1] === 'GET') return { status: 200, body: this.provider(person, record,true) };
+      if (found[1] === 'GET') {
+        if (record.kind === 'subscription' && this.machines.find((candidate) => candidate.id === record.keyMachine)?.signedIn !== undefined) record.observed = true;
+        return { status: 200, body: this.provider(person, record,true) };
+      }
       if (found[1] === 'PATCH') return { status: 200, body: this.changeProvider(person, record, body) };
       this.mustManageProvider(person, record);
       if (this.threadsOn(record.id).length > 0) throw new Refusal(409, 'resource.in_use', 'threads are bound to this provider');
@@ -2800,7 +2886,7 @@ export class Resources {
     }
     if ((found = /^(GET|POST|PATCH|DELETE) \/providers\/([^/]+)\/models(\/.*)?$/.exec(route))) {
       const record = this.findProvider(person, found[2] ?? '');
-      const answer = this.models(person, record, found[1] ?? '', found[3] ?? '', body);
+      const answer = this.models(person, record, found[1] ?? '', found[3] ?? '', body, query);
       if (answer !== null) return answer;
     }
     if ((found = /^GET \/providers\/([^/]+)\/threads$/.exec(route))) return { status: 200, body: this.providerThreads(this.findProvider(person, found[1] ?? '')) };
@@ -2939,6 +3025,13 @@ export class Resources {
       }
       this.revisionOk(body, record.revision);
       if (typeof body.name === 'string' && body.name.trim() !== '') record.name = body.name.trim();
+      // A switch is turned on only where the machine's own policy allows its door or handed that key to Orch.
+      const machineOf = this.machines.find((candidate) => candidate.id === record.machine);
+      for (const [asked, key] of [[body.remote_write, 'environment.remote_write'], [body.terminal, 'environment.terminal']] as const) {
+        if (asked === true && machineOf?.reportsDoors === true && machineOf.policy[key] !== true && !this.machineKeyHanded(machineOf, key)) {
+          throw new Refusal(409, 'policy.not_delegated', `${key}: kept by the machine's operator; change the value locally or ask that operator to hand it to Orch`, { keys: [key] });
+        }
+      }
       if (typeof body.remote_write === 'boolean') record.remoteWrite = body.remote_write;
       if (typeof body.terminal === 'boolean') record.terminal = body.terminal;
       if (isRecord(body.config)) record.config = { ...(record.config ?? {}), ...this.prepareProgramConsent(person,record,body.config) };
@@ -3202,8 +3295,12 @@ export class Resources {
           || !isRecord(body.facts.field_times) || !isRecord(body.facts_state) || !isRecord(body.sources)) {
           return { status: 400, body: { detail: 'Provider facts need a known provider and a native observation.' } };
         }
+        // The facts come as a provider's view gives them, with how many models were listed and not the list
+        // (`ProviderFacts.models_count`): the list the world holds stays where an observation does not give one.
+        const { models_count: _listed, ...observed } = body.facts;
         const fixture = {
-          name: body.name, facts: body.facts, facts_state: body.facts_state, sources: body.sources,
+          name: body.name, facts: { ...observed, models: Array.isArray(body.facts.models) ? body.facts.models : provider.facts.models },
+          facts_state: body.facts_state, sources: body.sources,
         } as unknown as ProviderFactsFixture;
         if (body.on_refresh === true) provider.nextFactsFixture = fixture;
         else {
@@ -3425,6 +3522,23 @@ export class Resources {
         if (environment === undefined) return { status: 404, body: { detail: 'no such environment' } };
         if (body.bare === false) this.bare.delete(environment.id);
         else this.bare.add(environment.id);
+        return { status: 204 };
+      }
+      case '/program-sign-in': {
+        // The program renewed (or lost) its sign-in: the machine reports what it now says, and the page follows.
+        const machine = this.machines.find((candidate) => candidate.name === asText(body.name));
+        const program = machine?.harnesses.find((row) => row.kind === asText(body.kind));
+        if (machine === undefined || program === undefined) return { status: 404, body: { detail: 'no such program' } };
+        if (body.state === 'signed_in' || body.state === 'not_signed_in' || body.state === 'cannot_tell') program.sign_in = { state: body.state, read_at: new Date().toISOString() };
+        // A program that newly says it is signed in is registered by the system itself, as the machine reports it.
+        const person = this.world.people.get(machine.owner);
+        const profile = this.agents.find((agent) => agent.machine === machine.id && agent.harness === program.kind);
+        if (body.state === 'signed_in' && person !== undefined && profile !== undefined && (machine.roles ?? ['agent', 'environment', 'provider']).includes('provider') && !this.signInsMade.has(`${machine.id}:${program.kind}`)) {
+          this.signInsMade.add(`${machine.id}:${program.kind}`);
+          this.finishSignIn(this.findProvider(person, this.makeProvider(person, { kind: 'subscription', home_id: profile.home, agent_id: profile.id, name: profile.name,
+            runtime_location: { kind: 'machine', machine_id: machine.id }, keeper_machine_id: machine.id }).id));
+        }
+        this.world.users.tellAll({ what: 'resources', kind: 'machine', id: machine.id });
         return { status: 204 };
       }
       case '/online': {

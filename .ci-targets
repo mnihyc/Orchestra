@@ -1,0 +1,7 @@
+fmt
+test -p orch-api --lib -- binding_tests
+test -p orch-connector --lib -- local_harnesses
+test -p orch-api-resources --lib -- models
+web typecheck
+web lint
+web test
