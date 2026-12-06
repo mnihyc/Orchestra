@@ -1,0 +1,4 @@
+fmt
+test -p orch-envhost --lib -- search::
+test -p orch-envhost --test environment -- a_folder_that_is_a_link
+test -p orch-envhost --test big_directory -- --test-threads=1

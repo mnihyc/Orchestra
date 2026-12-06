@@ -104,6 +104,9 @@ pub async fn rows_on_chain(
     let Some(keys) = keys else {
         return stored_rows(conn, nodes, None).await;
     };
+    if let Some(rows) = attempt_rows(conn, nodes, keys).await? {
+        return Ok(rows);
+    }
     let Some((places, unseen)) = with_opening(conn, |facts| {
         let places: BTreeSet<_> = std::iter::once(None)
             .chain(nodes.iter().copied().map(Some))
@@ -184,6 +187,83 @@ pub async fn rows_on_chain(
     } else {
         stored_rows(conn, nodes, Some(keys)).await
     }
+}
+
+/// A writer's attempt: the rows of every node asked (all their keys) and of the system place for the keys asked,
+/// in one statement for what has not been read in this attempt; none when no attempt is open.
+async fn attempt_rows(
+    conn: &mut Conn,
+    nodes: &[Id],
+    keys: &[String],
+) -> Result<Option<Vec<SettingRow>>, DbError> {
+    use super::read_facts::with_attempt_settings;
+    let Some((unseen_nodes, unseen_keys)) = with_attempt_settings(conn, |facts| {
+        let nodes: Vec<Id> = nodes
+            .iter()
+            .copied()
+            .filter(|node| !facts.nodes.contains_key(node))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let keys: Vec<String> = keys
+            .iter()
+            .filter(|key| !facts.system.contains_key(*key))
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        (nodes, keys)
+    }) else {
+        return Ok(None);
+    };
+    if !unseen_nodes.is_empty() || !unseen_keys.is_empty() {
+        let rows: Vec<SettingRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            setting_columns!(),
+            " FROM settings WHERE (node_id IS NULL AND key = ANY($1)) OR node_id = ANY($2)"
+        ))
+        .bind(&unseen_keys)
+        .bind(&unseen_nodes)
+        .fetch_all(&mut *conn)
+        .await?;
+        let _ = with_attempt_settings(conn, |facts| {
+            for node in &unseen_nodes {
+                facts.nodes.entry(*node).or_default();
+            }
+            for key in &unseen_keys {
+                facts.system.entry(key.clone()).or_insert(None);
+            }
+            for row in rows {
+                match row.node_id {
+                    Some(node) => facts.nodes.entry(node).or_default().push(row),
+                    None => {
+                        facts.system.insert(row.key.clone(), Some(row));
+                    }
+                }
+            }
+        });
+    }
+    Ok(with_attempt_settings(conn, |facts| {
+        let wanted: std::collections::BTreeSet<&String> = keys.iter().collect();
+        let mut rows: Vec<SettingRow> = Vec::new();
+        for key in &wanted {
+            if let Some(Some(row)) = facts.system.get(*key) {
+                rows.push(row.clone());
+            }
+        }
+        for node in nodes.iter().collect::<std::collections::BTreeSet<_>>() {
+            rows.extend(
+                facts
+                    .nodes
+                    .get(node)
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| wanted.contains(&row.key))
+                    .cloned(),
+            );
+        }
+        rows
+    }))
 }
 
 async fn stored_rows(
@@ -306,6 +386,7 @@ async fn update(
     stored: &Stored<'_>,
     expected: Option<i64>,
 ) -> Result<Option<SettingRow>, DbError> {
+    crate::pool::discard_attempt_settings();
     Ok(match node {
         Some(node) => {
             sqlx::query_as(concat!(
@@ -349,6 +430,7 @@ async fn insert(
     key: &str,
     stored: &Stored<'_>,
 ) -> Result<Option<SettingRow>, DbError> {
+    crate::pool::discard_attempt_settings();
     Ok(sqlx::query_as(concat!(
         "INSERT INTO settings (node_id, key, value, locked, revision, updated_by, updated_at)
          VALUES ($1, $2, $3, $4, 1, $5, $6)
@@ -386,6 +468,7 @@ pub async fn remove(
     key: &str,
     expected: Option<i64>,
 ) -> Result<Removed, DbError> {
+    crate::pool::discard_attempt_settings();
     let gone: Option<SettingRow> = match node {
         Some(node) => {
             sqlx::query_as(concat!(
