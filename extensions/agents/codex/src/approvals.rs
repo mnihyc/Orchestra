@@ -21,10 +21,12 @@
 use std::collections::BTreeMap;
 
 use orch_agent_contract::adapter::AdapterError;
+use orch_agent_contract::events::ApprovalMatcher;
 use orch_agent_contract::events::{
     ApprovalOption, FileChange, HarnessRequest, HarnessRequestDetail, HarnessRequestKind,
     OptionScope, OptionStyle, Question, QuestionOption,
 };
+use orch_agent_contract::rules::{command_matcher, file_changes_matcher};
 use orch_agent_contract::session::{ApprovalDecision, ElicitationAction};
 use orch_types::Json;
 use serde_json::json;
@@ -35,6 +37,8 @@ use crate::events::{display_command, first_line};
 pub const ONCE: &str = "once";
 /// The id of the option that allows for the rest of the session.
 pub const SESSION: &str = "session";
+/// The id of the option that allows for this thread: Orch keeps the rule, the harness is told a plain accept.
+pub const THREAD: &str = "thread";
 /// The id of the option that allows commands like this one from now on.
 pub const ALWAYS: &str = "always";
 /// The id of the option that allows a host from now on.
@@ -104,10 +108,64 @@ fn option(id: &str, label: &str, style: OptionStyle, scope: Option<OptionScope>)
         label: label.to_owned(),
         style,
         scope,
-        // No matcher of this harness is verified on a later request yet: nothing is offered for the thread.
+        // A rule for the thread is offered beside "Allow once" where a request has one (`offer_thread_rule`).
         rule: None,
         note: false,
     }
+}
+
+/// Offers "Allow for this thread" right after "Allow once": Orch keeps the rule, and when it answers a later request
+/// the harness gets its own plain accept. Nothing is offered where the request has no plain accept.
+fn offer_thread_rule(
+    options: &mut Vec<ApprovalOption>,
+    decisions: &mut BTreeMap<String, Json>,
+    rule: Option<ApprovalMatcher>,
+) {
+    let (Some(rule), Some(accept)) = (rule, decisions.get(ONCE).cloned()) else {
+        return;
+    };
+    let Some(at) = options.iter().position(|option| option.id == ONCE) else {
+        return;
+    };
+    let mut offered = option(
+        THREAD,
+        "Allow for this thread",
+        OptionStyle::Allow,
+        Some(OptionScope::Thread),
+    );
+    offered.rule = Some(rule);
+    options.insert(at + 1, offered);
+    decisions.insert(THREAD.to_owned(), accept);
+}
+
+/// The prefixes the harness proposes for its own rules: the amendment it proposes and those its decisions carry.
+fn proposed_prefixes(params: &Json) -> Vec<Vec<String>> {
+    let words = |value: &Json| -> Option<Vec<String>> {
+        value
+            .as_array()?
+            .iter()
+            .map(|word| word.as_str().map(str::to_owned))
+            .collect()
+    };
+    let mut found: Vec<Vec<String>> = Vec::new();
+    if let Some(amendment) = params.get("proposedExecpolicyAmendment") {
+        found.extend(words(amendment));
+    }
+    for decision in params
+        .get("availableDecisions")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(amendment) = decision
+            .get("acceptWithExecpolicyAmendment")
+            .and_then(|members| members.get("execpolicy_amendment"))
+        {
+            found.extend(words(amendment));
+        }
+    }
+    found.retain(|prefix| !prefix.is_empty());
+    found
 }
 
 fn text<'a>(value: &'a Json, key: &str) -> &'a str {
@@ -271,9 +329,15 @@ fn mcp_schema(params: &Json) -> (String, Json) {
 }
 
 /// The approval a request of the harness is, or `None` for a request that is not one of those the adapter
-/// answers. `changes` are the changes of the item the request is about, where it is a change of files.
+/// answers. `changes` are the changes of the item the request is about, where it is a change of files; `directory` is
+/// the thread's folder, which a rule for changes of files is held to.
 #[must_use]
-pub fn translate(method: &str, params: &Json, changes: Vec<FileChange>) -> Option<Translated> {
+pub fn translate(
+    method: &str,
+    params: &Json,
+    changes: Vec<FileChange>,
+    directory: &str,
+) -> Option<Translated> {
     let native_thread = text(params, "threadId").to_owned();
     let item = opt_text(params, "itemId");
     match method {
@@ -298,7 +362,14 @@ pub fn translate(method: &str, params: &Json, changes: Vec<FileChange>) -> Optio
                 .get("networkApprovalContext")
                 .filter(|value| !value.is_null());
             let listed = command_decisions(params, human);
-            let (options, decisions) = decision_options(Some(&listed), !human);
+            let (mut options, mut decisions) = decision_options(Some(&listed), !human);
+            if !human && network.is_none() && kind.and_then(Json::as_str) != Some("writeStdin") {
+                offer_thread_rule(
+                    &mut options,
+                    &mut decisions,
+                    command_matcher(&shown, text(params, "cwd"), &proposed_prefixes(params)),
+                );
+            }
             let (title, request_kind, detail) = if let Some(network) = network {
                 let host = text(network, "host");
                 let protocol = text(network, "protocol");
@@ -354,7 +425,20 @@ pub fn translate(method: &str, params: &Json, changes: Vec<FileChange>) -> Optio
             })
         }
         "item/fileChange/requestApproval" => {
-            let (options, decisions) = decision_options(None, false);
+            let (mut options, mut decisions) = decision_options(None, false);
+            // Changes inside the thread's folder; a request for more than that (`grantRoot`) is allowed once only.
+            if params.get("grantRoot").is_none_or(Json::is_null) {
+                offer_thread_rule(
+                    &mut options,
+                    &mut decisions,
+                    file_changes_matcher(
+                        directory,
+                        changes.iter().flat_map(|change| {
+                            std::iter::once(change.path.as_str()).chain(change.old_path.as_deref())
+                        }),
+                    ),
+                );
+            }
             let title = match changes.as_slice() {
                 [] => "Change files".to_owned(),
                 [one] => format!("Change {}", one.path),
@@ -649,7 +733,7 @@ mod tests {
     }
 
     fn translated(method: &str, params: &Json) -> Translated {
-        translate(method, params, Vec::new()).unwrap()
+        translate(method, params, Vec::new(), "/workspace").unwrap()
     }
 
     #[test]
@@ -761,11 +845,11 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            [ONCE, ALWAYS, DENY, ABORT],
+            [ONCE, THREAD, ALWAYS, DENY, ABORT],
             "the allowing ones first, then the refusing ones"
         );
         assert_eq!(approval.request.first_allowing().unwrap().id, ONCE);
-        let deny = &approval.request.options[2];
+        let deny = &approval.request.options[3];
         assert_eq!((deny.style, deny.scope), (OptionStyle::Deny, None));
         assert_eq!(approval.pending.kind, PendingKind::Command);
     }
@@ -818,7 +902,7 @@ mod tests {
             .iter()
             .map(|option| option.id.as_str())
             .collect();
-        assert_eq!(ids, [ONCE, SESSION, DENY, ABORT]);
+        assert_eq!(ids, [ONCE, THREAD, SESSION, DENY, ABORT]);
     }
 
     #[test]
@@ -832,7 +916,7 @@ mod tests {
             .iter()
             .map(|option| option.id.as_str())
             .collect();
-        assert_eq!(ids, [ONCE, SESSION, ALWAYS, DENY, ABORT]);
+        assert_eq!(ids, [ONCE, THREAD, SESSION, ALWAYS, DENY, ABORT]);
         let decision = answer(
             &approval.pending,
             &ApprovalDecision::Option {
@@ -865,6 +949,7 @@ mod tests {
             "item/fileChange/requestApproval",
             &json!({ "threadId": "thr_1", "turnId": "t", "itemId": "call_2", "reason": "outside the workspace", "grantRoot": null }),
             vec![change],
+            "/workspace",
         )
         .unwrap();
         assert_eq!(approval.title, "Change src/main.rs");
@@ -878,7 +963,138 @@ mod tests {
             .iter()
             .map(|option| option.id.as_str())
             .collect();
-        assert_eq!(ids, [ONCE, SESSION, DENY, ABORT]);
+        assert_eq!(ids, [ONCE, THREAD, SESSION, DENY, ABORT]);
+        let offered = &approval.request.options[1];
+        assert_eq!(
+            (offered.style, offered.scope, offered.rule.clone()),
+            (
+                OptionStyle::Allow,
+                Some(OptionScope::Thread),
+                Some(ApprovalMatcher::FileChanges {
+                    root: "/workspace".into()
+                })
+            )
+        );
+        // Orch keeps the rule; the harness is told its own plain accept, now and when the rule answers later.
+        assert_eq!(
+            answer(
+                &approval.pending,
+                &ApprovalDecision::Option {
+                    option_id: THREAD.into(),
+                    note: None
+                }
+            )
+            .unwrap(),
+            json!({"decision":"accept"})
+        );
+    }
+
+    #[test]
+    fn a_change_outside_the_folder_or_with_a_wider_grant_is_allowed_once_only() {
+        let change = |path: &str| FileChange {
+            before: None,
+            after: None,
+            path: path.into(),
+            change: orch_agent_contract::events::FileChangeKind::Modify,
+            old_path: None,
+            diff: None,
+            added: 0,
+            removed: 0,
+            binary: false,
+            truncated: false,
+        };
+        let ask = |params: Json, changes: Vec<FileChange>| {
+            translate(
+                "item/fileChange/requestApproval",
+                &params,
+                changes,
+                "/workspace",
+            )
+            .unwrap()
+            .request
+            .options
+            .iter()
+            .map(|option| option.id.clone())
+            .collect::<Vec<_>>()
+        };
+        let plain = json!({ "threadId": "thr_1", "turnId": "t", "itemId": "i", "grantRoot": null });
+        assert!(ask(plain.clone(), vec![change("/workspace/a.rs")]).contains(&THREAD.to_owned()));
+        for outside in ["/etc/hosts", "/workspace-two/a.rs", "../a.rs"] {
+            assert!(
+                !ask(plain.clone(), vec![change(outside)]).contains(&THREAD.to_owned()),
+                "{outside}"
+            );
+        }
+        assert!(
+            !ask(
+                plain.clone(),
+                vec![change("/workspace/a.rs"), change("/tmp/b")]
+            )
+            .contains(&THREAD.to_owned())
+        );
+        assert!(!ask(plain.clone(), Vec::new()).contains(&THREAD.to_owned()));
+        let wider = json!({ "threadId": "thr_1", "turnId": "t", "itemId": "i", "grantRoot": "/" });
+        assert!(!ask(wider, vec![change("/workspace/a.rs")]).contains(&THREAD.to_owned()));
+    }
+
+    #[test]
+    fn a_command_offers_the_rule_of_its_parts_and_a_plain_accept() {
+        let approval = translated("item/commandExecution/requestApproval", &command_request());
+        let offered = approval
+            .request
+            .options
+            .iter()
+            .find(|option| option.id == THREAD)
+            .unwrap();
+        assert_eq!(
+            (offered.label.as_str(), offered.style, offered.scope),
+            (
+                "Allow for this thread",
+                OptionStyle::Allow,
+                Some(OptionScope::Thread)
+            )
+        );
+        // `npm test` is the harness's own proposal for the first part; `echo` is the first word of the second.
+        assert_eq!(
+            offered.rule,
+            Some(ApprovalMatcher::CommandParts {
+                prefixes: vec![vec!["echo".into()], vec!["npm".into(), "test".into()]],
+                cwd: "/workspace/web".into()
+            })
+        );
+        assert_eq!(
+            answer(
+                &approval.pending,
+                &ApprovalDecision::Option {
+                    option_id: THREAD.into(),
+                    note: None
+                }
+            )
+            .unwrap(),
+            json!({"decision":"accept"})
+        );
+        // A heredoc, a command sent to a running one, a network prompt: exact, or no rule at all.
+        let mut heredoc = command_request();
+        heredoc["command"] = json!("/bin/bash -lc \"cat > a.js <<'EOF'\\nx\\nEOF\"");
+        let approval = translated("item/commandExecution/requestApproval", &heredoc);
+        assert!(matches!(
+            approval
+                .request
+                .options
+                .iter()
+                .find_map(|option| option.rule.clone()),
+            Some(ApprovalMatcher::CommandExact { .. })
+        ));
+        let mut stdin = command_request();
+        stdin["kind"] = json!("writeStdin");
+        let approval = translated("item/commandExecution/requestApproval", &stdin);
+        assert!(
+            approval
+                .request
+                .options
+                .iter()
+                .all(|option| option.rule.is_none())
+        );
     }
 
     #[test]
@@ -999,7 +1215,7 @@ mod tests {
             )
             .is_err()
         );
-        assert!(translate("item/tool/call", &json!({}), Vec::new()).is_none());
+        assert!(translate("item/tool/call", &json!({}), Vec::new(), "/workspace").is_none());
     }
 
     #[test]

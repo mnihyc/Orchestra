@@ -30,7 +30,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       { title: 'Image', turn: 'view-turn', at: AT, durationMs: null });
     if (picture.kind !== 'tool_call') throw new Error('The viewed image is a tool result');
     const image: Item = { ...picture, parent_item_id: 'view-call', payload: { ...picture.payload, raw: {
-      ...rawOf(picture), name: 'image_result', output: { inline: '', total_len: Buffer.byteLength(ORIGINAL), truncated: true, blob: RAW },
+      // A retained output is the full output only where it declares that its blob holds every byte of the original.
+      ...rawOf(picture), name: 'image_result', output: { inline: '', total_len: Buffer.byteLength(ORIGINAL), truncated: true, blob: RAW,
+        retained: { offset: 0, len: Buffer.byteLength(ORIGINAL) } },
     } } };
     const failed: Item = { ...errorItem('missing-view', 'The returned image could not be retained.', { turn: 'view-turn', at: AT }),
       parent_item_id: 'view-call', kind: 'error', payload: { code: 'image_result_unavailable', message: 'The returned image could not be retained.', retryable: false } };
