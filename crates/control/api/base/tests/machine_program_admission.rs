@@ -274,6 +274,7 @@ impl Floor {
             .call(ThreadInputCreate, &[&thread])
             .token(&self.owner.token)
             .body(&ThreadInputCreateBody {
+                draft_sent: false,
                 plan: false,
                 content: vec![ContentPart::Text { text: text.into() }],
                 delivery: Delivery::Queue,
