@@ -345,6 +345,7 @@ pub fn start_with_settler(
         stop_asked: None,
         reported_permission_mode: None,
         plan_proceeded: None,
+        plan_restore: None,
         instruction_sources: Vec::new(),
     };
     tokio::spawn(conversation.run(receiver));
@@ -680,6 +681,8 @@ struct Conversation {
     needs_restart: bool,
     /// The tool use of a plan a person proceeded with, until its result shows that plan mode was left.
     plan_proceeded: Option<String>,
+    /// The request that puts the thread's approval mode back after a proceeded plan.
+    plan_restore: Option<String>,
     requests: HashMap<String, oneshot::Sender<ControlOutcome>>,
     /// Requests for what fills the context, by their id.
     context_asks: HashMap<String, ContextAsk>,
@@ -1725,11 +1728,11 @@ impl Conversation {
         };
         live.plan = false;
         let mode = crate::approvals::permission_mode(live.approval_mode);
-        self.mapper.expect_permission_mode(mode);
-        self.mapper.forget_permission_report();
+        self.mapper.plan_left(mode);
         let id = self.next_request_id();
         let (reply, _) = oneshot::channel();
         self.requests.insert(id.clone(), reply);
+        self.plan_restore = Some(id.clone());
         if !self
             .write(&control_request(
                 &id,
@@ -1738,6 +1741,7 @@ impl Conversation {
             .await
         {
             self.requests.remove(&id);
+            self.plan_restore = None;
         }
     }
 
@@ -2189,6 +2193,7 @@ impl Conversation {
             && matches!(decision, ApprovalDecision::Option { option_id, .. } if option_id == crate::approvals::OPTION_PROCEED)
         {
             self.plan_proceeded = Some(ask.tool_use_id.clone().unwrap_or_default());
+            self.mapper.plan_is_being_left();
         }
         self.asks.remove(request_ref);
         if self.write(&line).await {
@@ -2331,6 +2336,15 @@ impl Conversation {
                 let modes = self.mapper.permission_mode_answer(&frame);
                 self.emit_all(modes).await;
                 if let Some((id, outcome)) = frame.control_outcome() {
+                    if self.plan_restore.as_deref() == Some(id.as_str()) {
+                        self.plan_restore = None;
+                        if matches!(outcome, ControlOutcome::Success(_)) {
+                            self.mapper.plan_left_into_the_threads_mode();
+                        } else {
+                            let held = self.mapper.plan_left_into_the_programs_mode();
+                            self.emit_all(held).await;
+                        }
+                    }
                     if self
                         .settings_ask
                         .as_ref()
@@ -2537,6 +2551,30 @@ impl Conversation {
             };
             let _ = self.write(&control_success(&ask.control_id, answer)).await;
             return;
+        }
+        // The harness's own `acceptEdits` allows its edit tools inside its working directory; a mode means the
+        // same when Orch's executor tools carry the work, so their file changes inside the thread's
+        // directory are allowed here the same way a bypass is.
+        if self.turn.is_some()
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.approval_mode == ApprovalMode::OnRequest && !live.plan)
+        {
+            let program = crate::sessions::through_executor(&self.params.spec).then(|| {
+                crate::sessions::working_directory(&self.params.setup, &self.params.spec)
+                    .display()
+                    .to_string()
+            });
+            if ask.is_edit_by_executor_inside(
+                &self.params.spec.settings.directory,
+                program.as_deref(),
+            ) {
+                let _ = self
+                    .write(&control_success(&ask.control_id, ask.allow()))
+                    .await;
+                return;
+            }
         }
         let ctx = ToolContext {
             outputs: None,
