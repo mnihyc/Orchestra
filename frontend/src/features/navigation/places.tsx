@@ -237,6 +237,11 @@ export function subtreeCounts(rows: ReadonlyMap<string, TreeNode>, id: string): 
   return counts;
 }
 
+/** A count said as a lower bound: the first number of the words, with a plus after it ("3+ running"). */
+export function atLeast(words: string, partial: boolean): string {
+  return partial ? words.replace(/\d+/, '$&+') : words;
+}
+
 /** What a card says of a place: how much work is open in it, and what of it needs a look. */
 export interface PlaceStats {
   /** The topics that lie directly in it and are open and not archived: a project's own, and not those of its folders. */
