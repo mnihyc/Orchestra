@@ -1,0 +1,2 @@
+fmt
+test -p orch-envhost --test environment -- a_folder_that_is_a_link

@@ -20,6 +20,7 @@ fn wires() -> Vec<Box<dyn WireProtocol>> {
         Box::new(orch_protocol_openai_responses::OpenAiChat),
         Box::new(orch_protocol_openai_responses::OpenAiEmbeddings),
         Box::new(orch_protocol_anthropic_messages::AnthropicMessages),
+        Box::new(orch_protocol_google_interactions::GoogleInteractions),
     ]
 }
 fn fixture() -> (Registry, Vec<ThreadContext>, Vec<Vec<u8>>) {
