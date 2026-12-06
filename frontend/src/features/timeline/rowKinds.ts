@@ -155,6 +155,17 @@ export function hiddenConversationItems(order: readonly string[], items: Readonl
       const key = noticeKey(item);
       if (rowKind(item) === 'diagnostics' || key !== null && told.has(inStream(item, key))) hidden.add(id);
     }
+    // The provider's usage state is told when it changes: a warning that stands as it was at the last answer is not
+    // told again (the status bar's usage chip is where the standing state is shown).
+    const standing = new Map<string, unknown>();
+    for (const id of order) {
+      const item = items.get(id);
+      if (item?.kind !== 'marker' || item.payload.marker !== 'harness_changed' || item.payload.data.change !== 'rate_limit') continue;
+      const value = record(item.payload.data.value);
+      const limit = JSON.stringify([item.thread_id, item.stream, value.limit_type ?? null]);
+      if (standing.has(limit) && standing.get(limit) === (value.status ?? null)) hidden.add(id);
+      standing.set(limit, value.status ?? null);
+    }
     // A wake's instruction to the agent (which background work finished and where its output is kept) is the agent's:
     // the marker of the wake tells the person, so the instruction stands only in Diagnostics.
     const woken = new Set<string>();

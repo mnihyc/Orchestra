@@ -231,4 +231,4 @@ pub mod workspace;
 
 mod landing;
 
-mod page_opening;
+pub(crate) mod page_opening;
