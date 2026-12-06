@@ -982,6 +982,7 @@ pub fn marker_words(marker: &MarkerPayload) -> String {
         ),
         M::LimitBypassed(m) => format!("{} let a turn past a limit", human(&m.by)),
         M::Archived(m) => format!("{} archived {}", human(&m.by), node(&m.node)),
+        M::Deleted(m) => format!("{} moved {} to the trash", human(&m.by), node(&m.node)),
         M::Unarchived(m) => format!("{} took {} out of the archive", human(&m.by), node(&m.node)),
         M::Restored(m) => format!("{} brought {} back", human(&m.by), node(&m.node)),
         M::Shared(m) => format!("{} shared something with its agent", human(&m.by)),
