@@ -172,7 +172,15 @@ async fn undo_summary_publication_rechecks_original_native_subjects_and_current_
         match mode {
             "unchanged" => assert_eq!(read(reply), before),
             "expired" => assert_eq!(reply.status, StatusCode::UNAUTHORIZED),
-            _ => assert!(reply.status.is_client_error()),
+            // A key narrowed while the reply waited no longer reaches the second subject: refused.
+            "scope_closed" => assert_eq!(reply.status, StatusCode::FORBIDDEN),
+            // A subject that moved keeps its place in the key's scope (it names the document, not its place): the
+            // summary is read again and is what a read made after the move shows, nothing of the earlier state.
+            _ => {
+                let now = read(call(&o, &manager.secret, import.id).await);
+                assert_eq!(read(reply), now);
+                assert_eq!(now.counts.documents, before.counts.documents);
+            }
         }
     }
 }
