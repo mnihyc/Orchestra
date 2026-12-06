@@ -19,6 +19,7 @@ async function destinations(page: Page) {
 for (const mode of SCREEN_PRESENTATIONS) {
   const words = (key: string, args: Record<string, string> = {}) => caption(`@${key}`, mode.locale).replace(/\{\{(\w+)\}\}/gu, (whole: string, name: string) => args[name] ?? whole);
   test(`MCP Move follows one native source-delete plan (${mode.locale}/${mode.theme}/${mode.width})`, async ({ page }, info) => {
+    // The destination is chosen in the shared place hierarchy, a tree of the places with each one's check beside it (6776a06340).
     // EN: MCP servers > menu > Move > other org > source deletion plan > confirm > actual acknowledged identity
     // 中文：MCP 服务器 > 菜单 > 移动 > 其他组织 > 原生删除计划 > 确认 > 打开回执中的实际对象
     await scenario(); await resourceFixtures(page); await destinations(page); await signInScreenRoute(page, mode);
@@ -35,7 +36,7 @@ for (const mode of SCREEN_PRESENTATIONS) {
     const name = await row.locator('a[href^="/resources/mcp/"]').first().innerText();
     await row.getByRole('button', { name: words('resources.act.menuOf', { name }), exact: true }).click(); await page.getByRole('menuitem', { name: words('duplicate.move'), exact: true }).click();
     const dialog = page.getByRole('dialog', { name: words('duplicate.moveTitle', { name }), exact: true }); await dialog.getByRole('combobox', { name: words('duplicate.destination'), exact: true }).click();
-    await page.getByRole('option').filter({ hasText: words('duplicate.choices.delete_preview') }).first().click(); await expect(dialog.getByRole('table', { name: words('duplicate.deletePlan'), exact: true })).toBeVisible();
+    await page.getByRole('treeitem').filter({ hasText: words('duplicate.choices.delete_preview') }).first().click(); await expect(dialog.getByRole('table', { name: words('duplicate.deletePlan'), exact: true })).toBeVisible();
     await expect(dialog.getByRole('combobox', { name: words('duplicate.machine'), exact: true })).toHaveCount(0);
     expect(writes).toEqual([]); await page.mouse.move(0, 0); await page.screenshot({ path: info.outputPath('mcp-native-move-plan.png'), animations: 'disabled' });
     await dialog.getByRole('button', { name: new RegExp(mode.locale === 'en' ? '^Copy to ' : '^复制到') }).click();
@@ -64,7 +65,7 @@ for (const mode of SCREEN_PRESENTATIONS) {
     if (await closeTeam.isVisible()) await closeTeam.click();
     await actions.click(); await page.getByRole('menuitem', { name: words('duplicate.move'), exact: true }).click();
     const dialog = page.getByRole('dialog', { name: words('duplicate.moveTitle', { name: 'Move crew' }), exact: true }); await dialog.getByRole('combobox', { name: words('duplicate.destination'), exact: true }).click();
-    await page.getByRole('option').filter({ hasText: words('duplicate.choices.delete_preview') }).first().click(); await expect(dialog.getByText(words('duplicate.moveEffects.end_group_and_history'), { exact: true })).toBeVisible();
+    await page.getByRole('treeitem').filter({ hasText: words('duplicate.choices.delete_preview') }).first().click(); await expect(dialog.getByText(words('duplicate.moveEffects.end_group_and_history'), { exact: true })).toBeVisible();
     const confirm = dialog.getByRole('button', { name: new RegExp(mode.locale === 'en' ? '^Copy to ' : '^复制到') }); await expect(confirm).toBeDisabled();
     await dialog.getByRole('button', { name: words('operation.notify', { number: '2' }), exact: true }).click(); await expect(page.getByText('Visible member', { exact: true })).toBeVisible(); await page.keyboard.press('Escape');
     await dialog.getByRole('checkbox').check(); await dialog.getByRole('textbox', { name: words('duplicate.typeName'), exact: true }).fill('Move crew');

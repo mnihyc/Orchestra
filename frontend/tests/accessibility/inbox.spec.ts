@@ -211,7 +211,7 @@ test('the dialog that connects a bot, and the one that makes a webhook', async (
 
 test('the notification settings that cannot reach the person: mail not confirmed, push refused', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(Notification, 'permission', { get: () => 'denied', configurable: true }));
-  await fetch(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double/notifications/mail/verified`, {
+  await fetch(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double/notifications/mail/verified`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ user: 'ada', verified: false }),

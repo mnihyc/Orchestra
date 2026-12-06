@@ -379,6 +379,13 @@ async fn real_document_waits_recheck_key_scope_expiry_placement_and_required_ori
             _ => {}
         }
         blocker.commit().await.unwrap();
+        eprintln!("DIAGIMP mode={mode} committed");
+        for n in 0..8 {
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            let j = state(&o, accepted.id).await;
+            eprintln!("DIAGIMP mode={mode} t={}s state={} error={:?} plan_runtime_keys={:?}", (n + 1) * 4, j.state, j.error, j.plan.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()));
+            if !j.is_open() { break; }
+        }
         let done = ended(&o, accepted.id).await;
         let after: i64 = sqlx::query_scalar("SELECT doc_seq FROM documents WHERE id=$1")
             .bind(o.document.base.id)

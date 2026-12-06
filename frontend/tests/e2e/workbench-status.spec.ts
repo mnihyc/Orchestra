@@ -1,6 +1,6 @@
 /** The thread's status bar shows its actual environment, workspace and shells and opens the matching view. */
 import { expect, test } from '@playwright/test';
-import { begin, MAIN, MAIN_ENVIRONMENT, openThread, showView, workspace } from './inspector-support.ts';
+import { begin, MAIN, openThread, showView, workspace } from './inspector-support.ts';
 import { emit } from './support.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -16,13 +16,14 @@ test('environment, branch and changed lines, isolation and shell count live in t
   await expect(status).toContainText('Connected');
   await expect(status.getByRole('button', { name: /^Workspace:/ })).toHaveText('main +3 −1');
   await expect(status).toContainText('Run with provider');
-  // Environment names now use the shared inspection card before their full-page link.
-  const environment = status.getByRole('button', { name: /^Environment:/ });
+  // The environment is the shared field of where the thread runs: it names the environment, opens on the one the thread runs in,
+  // and gives the keyboard back when it closes.
+  const environment = status.getByRole('combobox', { name: 'Where it runs', exact: true });
+  await expect(environment).toHaveValue('Workspace');
   await environment.click();
-  const card = page.getByRole('dialog', { name: 'Workspace', exact: true });
-  await expect(card.locator('[data-resource-card="environment"]')).toBeVisible();
-  await expect(card.getByRole('link', { name: 'Workspace', exact: true })).toHaveAttribute('href', `/resources/environments/${MAIN_ENVIRONMENT}`);
-  await page.keyboard.press('Escape'); await expect(card).toHaveCount(0);
+  const where = page.getByRole('dialog', { name: 'Where it runs', exact: true });
+  await expect(where.getByRole('option', { name: /^Workspace\b/ })).toHaveAttribute('aria-current', 'true');
+  await page.keyboard.press('Escape'); await expect(where).toHaveCount(0);
   await expect(environment).toBeFocused();
   // The workspace and shell acts still reveal their actual views from a closed bar.
   await page.getByRole('button', { name: 'Right bar', exact: true }).click();
@@ -51,7 +52,7 @@ for (const reason of ['not_a_repository', 'git_missing', 'offline', 'unknown']) 
     await showView(page, 'Git');
     await expect.poll(() => statuses.some((status) => status.available === false && status.reason === reason)).toBe(true);
     const status = page.getByRole('contentinfo', { name: 'Status' });
-    await expect(status.getByRole('button', { name: /^Environment:/ })).toBeVisible();
+    await expect(status.getByRole('combobox', { name: 'Where it runs', exact: true })).toHaveValue('Workspace');
     await expect(status.getByRole('button', { name: /^Workspace:/ })).toHaveCount(0);
     // Nothing needs Git: the bar says nothing about a missing or unreadable repository.
     await expect(status).not.toContainText(/Git|repository/);

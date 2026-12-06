@@ -326,7 +326,7 @@ it.each(['en', 'zh-CN'] as const)('starts a server update only on its explicit p
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
-it.each(['no_bundled_node', 'node_offline', 'docker_unavailable'] as const)('names %s beside the unchanged server updater command without starting a job', (availability) => {
+it.each(['no_bundled_node', 'node_offline', 'updater_unavailable'] as const)('names %s beside the unchanged server updater command without starting a job', (availability) => {
   const start = vi.fn<() => Promise<Job>>();
   show(<ServerUpdateRow view={{ ...serverView(), availability }} onStart={start} />);
   expect(screen.getByText(i18n.t(`serverUpdate.unavailable.${availability}`))).toBeVisible();
