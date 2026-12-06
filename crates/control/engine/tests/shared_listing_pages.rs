@@ -260,8 +260,7 @@ async fn archives_are_counted_once_until_asked_for_and_topic_rows_carry_their_ac
 }
 
 #[tokio::test]
-async fn the_default_fifty_row_page_reaches_the_end_and_the_existing_two_hundred_row_bound_is_enforced()
- {
+async fn the_default_fifty_row_page_reaches_the_end_and_a_wider_limit_is_served() {
     let world = a_world_whose_agent_takes_tools().await;
     let mine = world.thread("Reader").await;
     let mut conn = world.pool.acquire().await.unwrap();
@@ -306,8 +305,18 @@ async fn the_default_fifty_row_page_reaches_the_end_and_the_existing_two_hundred
     .await);
     assert_eq!(ids(&max).len(), 200);
     assert!(max["next_cursor"].is_string());
+    // The page length is the setting's default or the caller's own limit; no fixed bound caps it.
+    let wider = ok(call(
+        &world,
+        mine,
+        OrchTool::ListShared,
+        json!({"kinds":["thread"],"limit":201,"ids":true}),
+    )
+    .await);
+    assert_eq!(ids(&wider).len(), 201);
+    assert!(wider["next_cursor"].is_string());
     assert_eq!(
-        refused(&call(&world, mine, OrchTool::ListShared, json!({"limit":201})).await).0,
+        refused(&call(&world, mine, OrchTool::ListShared, json!({"limit":0})).await).0,
         "invalid"
     );
 }
