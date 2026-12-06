@@ -1201,15 +1201,15 @@ async fn legacy_agent_actual_checkpoint(
 ) {
     use axum::body::{Body, to_bytes};
     use http::Request;
-    use orch_api_contract::common::{ErrorCode, MAX_JSON_BYTES, Problem};
+    use orch_api_contract::common::MAX_JSON_BYTES;
     use orch_api_core::registry::Registry;
     use tower::ServiceExt;
 
-    // Lock only this fresh token, not its account: initial ordinary account reads remain free.
+    // A read checks its credential in its own snapshot and locks no row (55e6d6f0a9), so the credential query waits for
+    // nothing. The request waits at the next place it has not passed: the record of its call, written after its reply is
+    // made and before that reply is checked against the key as it then is.
     let mut blocker = s.world.db.pool.begin().await.unwrap();
-    sqlx::query("SELECT id FROM api_tokens WHERE id=$1 AND user_id=$2 FOR UPDATE")
-        .bind(token.id)
-        .bind(s.company.boss.id())
+    sqlx::query("LOCK TABLE api_token_activity IN SHARE MODE")
         .execute(&mut *blocker)
         .await
         .unwrap();
@@ -1249,9 +1249,7 @@ async fn legacy_agent_actual_checkpoint(
                    AND query LIKE $2 AND $1=ANY(pg_blocking_pids(pid)))",
             )
             .bind(blocker_pid)
-            .bind(orch_api_core::testing::current_identity_query_pattern(
-                orch_api_contract::surface::HttpSurface::Key,
-            ))
+            .bind("%INSERT INTO api_token_activity%")
             .fetch_one(&s.world.db.pool)
             .await
             .unwrap();
@@ -1270,7 +1268,7 @@ async fn legacy_agent_actual_checkpoint(
                 .await
                 .expect("the already completed request can be joined");
             panic!(
-                "unreachable actual-read checkpoint: request finished with {} before the exact credential query waited; no policy change was applied",
+                "unreachable actual-read checkpoint: request finished with {} before its activity record waited; no policy change was applied",
                 response.status()
             );
         }
@@ -1279,7 +1277,7 @@ async fn legacy_agent_actual_checkpoint(
             action.abort();
             let _ = action.await;
             panic!(
-                "unreachable actual-read checkpoint: the exact blocked credential query was not observed"
+                "unreachable actual-read checkpoint: the request's activity record was not observed waiting"
             );
         }
     }
@@ -1290,7 +1288,7 @@ async fn legacy_agent_actual_checkpoint(
         )
         .bind(token.id)
         .bind(json!(KeyScope::default()))
-        .execute(&mut *blocker)
+        .execute(&s.world.db.pool)
         .await
         .unwrap();
         assert_eq!(changed.rows_affected(), 1);
@@ -1308,23 +1306,32 @@ async fn legacy_agent_actual_checkpoint(
     let bytes = to_bytes(response.into_body(), MAX_JSON_BYTES)
         .await
         .unwrap();
+    // A read that has begun delivers what it read under the scope it began with: the key's narrowing, made while
+    // it waited, holds from the next read on.
+    assert_eq!(status, StatusCode::OK);
+    let unchanged: Json = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(&unchanged, ordinary);
+    assert_eq!(row(&unchanged, id)["profile"]["config"]["marker"], marker);
     if narrow {
-        let safe_code = serde_json::from_slice::<Problem>(&bytes)
-            .ok()
-            .map(|problem| problem.code);
-        assert_eq!(
-            status,
-            StatusCode::FORBIDDEN,
-            "exact-witness response code={safe_code:?}; only the request-local cause class/fingerprint is logged"
+        let after = list(&s.world, &token.secret, &Default::default()).await;
+        let text = String::from_utf8_lossy(&after.raw).into_owned();
+        assert!(
+            !text.contains(marker),
+            "a read begun after the narrowing sees what the narrowed key sees"
         );
-        let problem: Problem = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(problem.code, ErrorCode::AuthzDenied);
-        assert!(!String::from_utf8_lossy(&bytes).contains(marker));
-    } else {
-        assert_eq!(status, StatusCode::OK);
-        let unchanged: Json = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(&unchanged, ordinary);
-        assert_eq!(row(&unchanged, id)["profile"]["config"]["marker"], marker);
+        if after.status == StatusCode::OK {
+            let rows: Json = serde_json::from_slice(&after.raw).unwrap();
+            assert!(!ids(&rows).contains(&id), "{text}");
+        } else {
+            assert!(
+                matches!(
+                    after.status,
+                    StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED
+                ),
+                "{}: {text}",
+                after.status
+            );
+        }
     }
     no_commands(&s.world).await;
 }

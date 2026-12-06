@@ -33,12 +33,66 @@ fn bound_summary(summary: &mut AccessSummary, bounds: &crate::routes::access::pa
     }
 }
 
+/// How much of the answer is made: everything, what a picker draws (`choice`), or that with the previews of the page a thread
+/// made here would start with (`access`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Detail {
+    Full,
+    Choice,
+    Access,
+}
+
+impl Detail {
+    fn of(query: &NodeBindingOptionsGetQuery) -> ApiResult<Self> {
+        match query.detail.as_deref() {
+            None | Some("full") => Ok(Self::Full),
+            Some("choice") => Ok(Self::Choice),
+            Some("access") => Ok(Self::Access),
+            Some(_) => Err(ApiError::invalid(
+                "detail",
+                "is `full`, `choice` or `access`",
+            )),
+        }
+    }
+}
+
+/// What the query asks of the providers: one provider only (`provider_id`), and with less than the full detail what a picker
+/// draws. The declarations of each model (native tools, request options, what the endpoint offers, option schemas) belong to the
+/// model once chosen and the arrangements to the agent once chosen: only the agent the defaults name keeps its arrangements.
+fn narrow_providers(
+    providers: &mut Vec<BindingProvider>,
+    query: &NodeBindingOptionsGetQuery,
+    detail: Detail,
+    defaults: &BindingDefaults,
+) {
+    if let Some(only) = query.provider_id {
+        providers.retain(|provider| provider.provider.id == only);
+    }
+    if detail != Detail::Full {
+        for provider in providers.iter_mut() {
+            for model in &mut provider.models {
+                model.option_constraints.clear();
+                model.parameters.native_tools.clear();
+                model.parameters.request_options = None;
+                model.parameters.offered = None;
+            }
+            let chosen_provider = Some(provider.provider.id) == defaults.provider_id;
+            for agent in &mut provider.agents {
+                if !(chosen_provider && Some(agent.agent.id) == defaults.agent_id) {
+                    agent.arrangements.clear();
+                }
+            }
+        }
+    }
+}
+
 async fn render_selected(
     ctx: &Ctx,
     conn: &mut Conn,
     principal: &Principal,
     value: &operation::Selected,
 ) -> ApiResult<BindingOptions> {
+    let detail = Detail::of(&value.query)?;
     let context = &value.context;
     let id = context.node.id;
     let environment = context.judged.as_ref().map(|(environment, _)| environment);
@@ -159,6 +213,7 @@ async fn render_selected(
             }
         }
     }
+    narrow_providers(&mut providers, &value.query, detail, &defaults);
     let mut environments = environments_from(
         conn,
         principal,
@@ -319,14 +374,11 @@ async fn render_selected(
         .collect();
     Ok(BindingOptions {
         viewer_default: Some(viewer_default),
-        environment_readers: creation::environment_readers(
-            conn,
-            principal,
-            id,
-            &value.query,
-            environment,
-        )
-        .await?,
+        environment_readers: if detail == Detail::Choice {
+            None
+        } else {
+            creation::environment_readers(conn, principal, id, &value.query, environment).await?
+        },
         defaults,
         providers,
         environments,
@@ -334,9 +386,11 @@ async fn render_selected(
         default_environment,
         source,
         access,
-        agent_access: Some(
-            creation::availability(conn, principal, id, &value.query, environment).await?,
-        ),
+        agent_access: if detail == Detail::Choice {
+            None
+        } else {
+            Some(creation::availability(conn, principal, id, &value.query, environment).await?)
+        },
         new_environment,
         can_create: value.can_create.clone(),
         hosts,

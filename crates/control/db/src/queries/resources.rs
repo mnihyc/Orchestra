@@ -431,8 +431,58 @@ pub async fn set_machine_facts(
     if changed {
         crate::queries::access::bump_epoch(&mut tx).await?;
     }
+    let signed_in = programs_newly_signed_in(previous.as_ref(), facts);
+    if !signed_in.is_empty() {
+        // A provider that waits on its program's sign-in is asked again at the next look of the schedule, not
+        // after the long interval of an idle provider: the program says it is signed in.
+        sqlx::query("UPDATE providers SET facts_requested_at = NULL
+            WHERE COALESCE(key_machine_id, machine_id) = $1 AND harness_kind = ANY($2)
+              AND kind = 'subscription' AND status IN ('needs_setup','error') AND deleted_at IS NULL")
+            .bind(id)
+            .bind(&signed_in)
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
     Ok(())
+}
+
+/// The kinds of program that say in `facts` that they are signed in, where the machine's earlier report said
+/// otherwise or did not say it at that time. What a report says of an account is not in it.
+#[must_use]
+pub fn programs_newly_signed_in(previous: Option<&Json>, facts: &Json) -> Vec<String> {
+    let told = |facts: &Json| -> Vec<(String, String, String)> {
+        ["harnesses", "discovered_harnesses"]
+            .iter()
+            .filter_map(|member| facts.get(member)?.as_array())
+            .flatten()
+            .filter_map(|program| {
+                let sign_in = program.get("sign_in")?;
+                Some((
+                    program.get("kind")?.as_str()?.to_owned(),
+                    sign_in.get("state")?.as_str()?.to_owned(),
+                    sign_in
+                        .get("read_at")
+                        .map(ToString::to_string)
+                        .unwrap_or_default(),
+                ))
+            })
+            .collect()
+    };
+    let before = previous.map(told).unwrap_or_default();
+    let mut kinds: Vec<String> = told(facts)
+        .into_iter()
+        .filter(|(_, state, _)| state == "signed_in")
+        .filter(|now| {
+            !before
+                .iter()
+                .any(|then| then.0 == now.0 && then.1 == "signed_in" && then.2 == now.2)
+        })
+        .map(|(kind, _, _)| kind)
+        .collect();
+    kinds.sort();
+    kinds.dedup();
+    kinds
 }
 
 /// Stores only the authenticated machine's typed out-of-band storage observation.
@@ -924,6 +974,42 @@ pub mod thread_engine {
         .await?)
     }
 
+    /// The models named in `wanted` (provider, model name), as [`model`] reads each, in one statement: those that
+    /// are not there are absent.
+    pub async fn models_named(
+        conn: &mut Conn,
+        wanted: &[(Id, String)],
+    ) -> Result<Vec<((Id, String), ModelRow)>, DbError> {
+        #[derive(sqlx::FromRow)]
+        struct Named {
+            provider_id: Id,
+            #[sqlx(flatten)]
+            model: ModelRow,
+        }
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (providers, names): (Vec<Id>, Vec<&str>) = wanted
+            .iter()
+            .map(|(provider, name)| (*provider, name.as_str()))
+            .unzip();
+        let rows: Vec<Named> = sqlx::query_as(
+            "SELECT m.provider_id, m.model_name, m.display_name, m.parameters,
+                    provider_option_layers(m.provider_id, m.groups) AS option_layers, m.groups, m.enabled
+               FROM provider_models m
+               JOIN unnest($1::uuid[], $2::text[]) AS wanted(provider_id, model_name)
+                 ON m.provider_id = wanted.provider_id AND m.model_name = wanted.model_name",
+        )
+        .bind(&providers)
+        .bind(&names)
+        .fetch_all(conn)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| ((row.provider_id, row.model.model_name.clone()), row.model))
+            .collect())
+    }
+
     /// The selected model's display name, including models the provider has since disabled.
     pub async fn model_display_name(
         conn: &mut Conn,
@@ -1303,6 +1389,7 @@ pub mod testing {
 
     /// A person, with nothing else set.
     pub async fn insert_user(conn: &mut Conn, username: &str) -> Result<Id, DbError> {
+        crate::pool::discard_attempt_facts();
         let id = orch_types::new_id();
         sqlx::query(
             "INSERT INTO users (id, username, display_name, avatar_color) VALUES ($1, $2, $2, 3)",
@@ -1346,6 +1433,7 @@ pub mod testing {
 
     /// Makes a person a system administrator.
     pub async fn make_system_admin(conn: &mut Conn, user: Id) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query("UPDATE users SET is_system_admin = true WHERE id = $1")
             .bind(user)
             .execute(conn)
@@ -1952,6 +2040,7 @@ pub async fn take_entries_naming(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<Vec<EntryTaken>, DbError> {
+    crate::pool::discard_attempt_facts();
     let facts: Vec<String> = RESOURCE_KINDS
         .iter()
         .filter_map(|kind| facts_select(kind))
@@ -2368,6 +2457,7 @@ pub mod access_fixtures {
         owner: Id,
         name: &str,
     ) -> Result<Id, DbError> {
+        crate::pool::discard_attempt_facts();
         let machine = testing::insert_machine(conn, name, "connected").await?;
         sqlx::query("UPDATE machines SET owner_id=$2,home_id=n.id,org_id=n.org_id FROM users u,nodes n
                      WHERE machines.id=$1 AND u.id=$2 AND n.id=COALESCE(u.personal_org_id,u.service_org_id)")
@@ -3764,6 +3854,22 @@ pub mod routes {
         .await?)
     }
 
+    /// The environments among `ids` whose place is in the Trash (the place, or one above it, is deleted): their pages open
+    /// again only once the place is restored.
+    pub async fn environments_in_trash(conn: &mut Conn, ids: &[Id]) -> Result<Vec<Id>, DbError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(sqlx::query_scalar(
+            "SELECT e.id FROM environments e JOIN nodes n ON n.id = e.home_node_id
+              WHERE e.id = ANY($1)
+                AND EXISTS (SELECT 1 FROM nodes g WHERE g.id = ANY(n.path) AND g.deleted_at IS NOT NULL)",
+        )
+        .bind(ids)
+        .fetch_all(conn)
+        .await?)
+    }
+
     // ---- Agent profiles -----------------------------------------------------------------------
 
     /// An agent profile, as stored.
@@ -4016,8 +4122,11 @@ pub mod routes {
         /// The selected facts/models sources, learned descriptors and safe per-element errors.
         #[sqlx(default)]
         pub sources: Json,
-        /// What its harness or endpoint reported.
+        /// What its harness or endpoint reported, but for the model list ([`crate::queries::resources::keeper::listed_models`]).
         pub facts: Json,
+        /// How many models its models source lists; none where it has listed none.
+        #[sqlx(default)]
+        pub listed_models: Option<i32>,
         /// What was written in by hand over that.
         pub facts_overrides: Json,
         /// When the facts were taken.
@@ -4034,7 +4143,9 @@ pub mod routes {
 
     const PROVIDER_COLUMNS: &str = "id, name, owner_id, org_id, home_id, kind, harness_kind, agent_id, upstreams,
         config, model_group_options, service_offerings, protocols, provider_placement(machine_id) AS placement, machine_id, key_machine_id, arrangements, held_by_environment_id, held_since,
-        runtime_config, status, status_detail, runtime_unavailable, sources, facts, facts_overrides, facts_at, revision, observation_revision, created_at, updated_at";
+        runtime_config, status, status_detail, runtime_unavailable, sources, facts,
+        (SELECT catalogue.listed FROM provider_model_lists catalogue WHERE catalogue.provider_id = providers.id) AS listed_models,
+        facts_overrides, facts_at, revision, observation_revision, created_at, updated_at";
 
     /// The providers `ids` that are not deleted, in the order they were made.
     pub async fn providers(conn: &mut Conn, ids: &[Id]) -> Result<Vec<ProviderRow>, DbError> {
@@ -5009,7 +5120,96 @@ pub mod keeper {
         credit_source_revision: i64,
     }
 
-    /// Stores what the machine that keeps a provider reports of it. Nothing is written when it says what is
+    /// What a facts report says of the model list it may carry.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub enum ModelList<'a> {
+        /// It carries none: the stored list stays.
+        Kept,
+        /// It says there is none (`"models": null`).
+        Cleared,
+        /// The list as the source reported it.
+        Reported(&'a Json),
+    }
+
+    /// A provider's facts as its row keeps them, every member but the model list, and what the facts say of that
+    /// list, which is kept in a row of its own (`provider_model_lists`): the list can be megabytes, and every check,
+    /// list and view of a provider reads its row.
+    #[must_use]
+    pub fn listed_apart(facts: &Json) -> (Json, ModelList<'_>) {
+        let Some(members) = facts.as_object() else {
+            return (facts.clone(), ModelList::Kept);
+        };
+        let listed = match members.get("models") {
+            None => return (facts.clone(), ModelList::Kept),
+            Some(models) if models.is_array() => ModelList::Reported(models),
+            Some(_) => ModelList::Cleared,
+        };
+        let mut shown = members.clone();
+        shown.remove("models");
+        (Json::Object(shown), listed)
+    }
+
+    /// Keeps what a report says of the model list: a list replaces the stored one (nothing is written when it is
+    /// the same), `null` removes it, and a report without one keeps it. Says whether something was written.
+    pub async fn keep_listed(
+        conn: &mut Conn,
+        provider: Id,
+        listed: ModelList<'_>,
+    ) -> Result<bool, DbError> {
+        let written = match listed {
+            ModelList::Kept => 0,
+            ModelList::Cleared => {
+                sqlx::query("DELETE FROM provider_model_lists WHERE provider_id = $1")
+                    .bind(provider)
+                    .execute(conn)
+                    .await?
+                    .rows_affected()
+            }
+            ModelList::Reported(models) => sqlx::query(
+                "INSERT INTO provider_model_lists (provider_id, models) VALUES ($1, $2)
+                 ON CONFLICT (provider_id) DO UPDATE SET models = EXCLUDED.models
+                  WHERE provider_model_lists.models IS DISTINCT FROM EXCLUDED.models",
+            )
+            .bind(provider)
+            .bind(models)
+            .execute(conn)
+            .await?
+            .rows_affected(),
+        };
+        Ok(written > 0)
+    }
+
+    /// The model list a provider's models source last reported, as it reported it; none where it reported none.
+    pub async fn listed_models(conn: &mut Conn, provider: Id) -> Result<Option<Json>, DbError> {
+        Ok(
+            sqlx::query_scalar("SELECT models FROM provider_model_lists WHERE provider_id = $1")
+                .bind(provider)
+                .fetch_optional(conn)
+                .await?,
+        )
+    }
+
+    /// The entry the provider's models source last listed for the model `model_name`, as a list of that one entry (empty where
+    /// the source listed none, or none by that name): what a request about one model reads instead of the whole list, which
+    /// can be megabytes. The database picks the entry out; only it is sent.
+    pub async fn listed_model(
+        conn: &mut Conn,
+        provider: Id,
+        model_name: &str,
+    ) -> Result<Json, DbError> {
+        Ok(sqlx::query_scalar(
+            "SELECT COALESCE(jsonb_agg(entry), '[]'::jsonb)
+               FROM provider_model_lists listed, jsonb_array_elements(listed.models) entry
+              WHERE listed.provider_id = $1 AND entry->>'model_name' = $2",
+        )
+        .bind(provider)
+        .bind(model_name)
+        .fetch_one(conn)
+        .await?)
+    }
+
+    /// Stores what the machine that keeps a provider reports of it: the model list it may carry in its own row
+    /// ([`listed_apart`]), every other member in the provider's facts. Nothing is written when it says what is
     /// stored. The answer says whether something was.
     pub async fn set_facts(
         conn: &mut Conn,
@@ -5018,6 +5218,8 @@ pub mod keeper {
         at: DateTime<Utc>,
     ) -> Result<bool, DbError> {
         use sqlx::Connection;
+        let (facts, listed) = listed_apart(facts);
+        let facts = &facts;
         // A savepoint keeps the reading, its samples and its audit atomic. A non-key
         // lock orders observations without waiting for a thread's foreign-key reference.
         let mut tx = conn.begin().await?;
@@ -5046,6 +5248,17 @@ pub mod keeper {
         .execute(&mut *tx)
         .await?;
         let changed = done.rows_affected() == 1;
+        // A new list is an observation of the provider as a change of its facts is (its trigger counts a row that
+        // differs).
+        if keep_listed(&mut tx, provider, listed).await? && !changed {
+            sqlx::query("UPDATE providers SET observation_revision = observation_revision + 1, updated_at = $2 WHERE id = $1 AND deleted_at IS NULL")
+                .bind(provider)
+                .bind(at)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(true);
+        }
         if changed {
             crate::queries::provider_credits::record(
                 &mut tx,
@@ -5472,6 +5685,7 @@ pub mod binding {
         new: &NewMachineSubscription<'_>,
         at: DateTime<Utc>,
     ) -> Result<bool, DbError> {
+        let (facts, listed) = super::keeper::listed_apart(new.facts);
         let made = sqlx::query(
             "INSERT INTO providers (id, name, owner_id, org_id, home_id, kind, harness_kind, agent_id,
                                     machine_id, arrangements, status, facts, facts_at,
@@ -5488,11 +5702,14 @@ pub mod binding {
         .bind(new.agent_id)
         .bind(new.machine_id)
         .bind(new.arrangements)
-        .bind(new.facts)
+        .bind(&facts)
         .bind(at)
-        .execute(conn)
+        .execute(&mut *conn)
         .await?
         .rows_affected();
+        if made > 0 {
+            super::keeper::keep_listed(conn, new.id, listed).await?;
+        }
         Ok(made > 0)
     }
 
