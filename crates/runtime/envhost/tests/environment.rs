@@ -868,6 +868,97 @@ async fn a_first_turn_in_a_new_directory_records_and_restores_with_the_shipped_d
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_is_a_link_records_what_a_turn_wrote_and_restores_through_the_link() {
+    use orch_link_contract::source::{FsRecord, FsRestore, FsRestorePlan, RecordKind, RecordState};
+    let rig = rig_with(
+        &[("src/deep/code.txt", "before"), ("notes.txt", "one")],
+        |settings, attach| {
+            // The folder as registered is a link to the real one, as `~/orch` -> `~/big` was.
+            let real = PathBuf::from(attach.workspace_root.as_deref().unwrap());
+            let link = settings.data_dir.parent().unwrap().join("linked");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            attach.workspace_root = Some(link.to_string_lossy().into_owned());
+        },
+    )
+    .await;
+    let ask = || FsRecord {
+        access: orch_link_contract::commands::FsAccess::roots(),
+        environment_id: rig.env,
+        snapshot_id: orch_types::new_id(),
+        directory: String::new(),
+        wait_for_indexing: true,
+        kind: RecordKind::Turn,
+        record_days: orch_envhost::file_states::DEFAULT_RECORD_DAYS,
+        max_bytes: orch_envhost::file_states::DEFAULT_RECORD_MAX_BYTES,
+    };
+    let before = ask();
+    let first = rig.host.fs_record(&before, &rig.store).await.unwrap();
+    assert_eq!(first.state, RecordState::Complete, "{first:?}");
+    assert_eq!(first.files, 2);
+    // What a turn does: a file written below, one changed in place, one appended at the top.
+    std::fs::create_dir_all(rig.root.join("out")).unwrap();
+    std::fs::write(rig.root.join("out/f1.txt"), "1").unwrap();
+    std::fs::write(rig.root.join("src/deep/code.txt"), "after!").unwrap();
+    std::fs::write(rig.root.join("notes.txt"), "one two").unwrap();
+    let mut later = None;
+    for _ in 0..30 {
+        let now = rig.host.fs_record(&ask(), &rig.store).await.unwrap();
+        if now.manifest_blob != first.manifest_blob && now.files == 3 {
+            later = Some(now);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let later = later.expect("a record after the writes differs from the one before them");
+    assert_eq!(later.state, RecordState::Complete);
+    let plan = rig
+        .host
+        .fs_restore_plan(
+            &FsRestorePlan {
+                access: orch_link_contract::commands::FsAccess::roots(),
+                touched: None,
+                environment_id: rig.env,
+                snapshot_id: before.snapshot_id,
+                directory: String::new(),
+                turn_id: None,
+                record_days: None,
+                max_bytes: None,
+            },
+            &rig.store,
+        )
+        .await
+        .unwrap();
+    assert!(
+        plan.paths.len() >= 3,
+        "the plan names the three differing files: {:?}",
+        plan.paths
+    );
+    rig.host
+        .fs_restore(
+            &FsRestore {
+                access: orch_link_contract::commands::FsAccess::roots(),
+                work: None,
+                recovery_only: None,
+                environment_id: rig.env,
+                job_id: orch_types::new_id(),
+                snapshot_id: before.snapshot_id,
+                undo_snapshot_id: orch_types::new_id(),
+                plan_blob: plan.plan_blob,
+                generation: rig.facts.generation,
+            },
+            &rig.store,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(rig.root.join("src/deep/code.txt")).unwrap(),
+        b"before"
+    );
+    assert_eq!(std::fs::read(rig.root.join("notes.txt")).unwrap(), b"one");
+    assert!(!rig.root.join("out/f1.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn re_enabling_the_shipped_recording_policy_prepares_the_next_identity_before_answering() {
     use orch_link_contract::source::{FsRecord, RecordKind, RecordState};
     let rig = rig(&[("code.txt", "before")]).await;

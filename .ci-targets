@@ -1,0 +1,1 @@
+test -p orch-envhost --release --test big_directory -- --nocapture --test-threads=1 bigdir_search
