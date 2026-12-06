@@ -746,6 +746,12 @@ impl Connector {
             Arc::clone(&facts_now),
             stop.clone(),
         )));
+        // A program renews its own sign-in in the background: what the machine reports of it follows.
+        tasks.push(tokio::spawn({
+            let discovery = Arc::clone(&services.local_harnesses);
+            let stop = stop.clone();
+            async move { discovery.watch_sign_ins(stop).await }
+        }));
         tasks.push(tokio::spawn(
             Arc::clone(&data_directory).observe(stop.clone()),
         ));

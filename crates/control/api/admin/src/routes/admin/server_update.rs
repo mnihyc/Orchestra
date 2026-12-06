@@ -38,7 +38,7 @@ async fn node(conn: &mut Conn) -> ApiResult<(ServerUpdateAvailability, Option<(I
         .and_then(serde_json::Value::as_bool)
         != Some(true)
     {
-        return Ok((ServerUpdateAvailability::DockerUnavailable, selected));
+        return Ok((ServerUpdateAvailability::UpdaterUnavailable, selected));
     }
     Ok((ServerUpdateAvailability::Ready, selected))
 }
@@ -166,7 +166,7 @@ async fn start(
         &ctx,
         &mut tx,
         by,
-        AuditAction::ServerUpdateRequested,
+        orch_db::audit::action!(AuditAction::ServerUpdateRequested),
         Some(row.id),
         "Server release update requested",
         json!({"job":row.id,"host":host,"machine":machine,"release":body.release}),

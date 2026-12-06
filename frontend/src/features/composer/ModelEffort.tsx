@@ -187,11 +187,11 @@ function ThreadRunsChips({ thread, open, onOpenChange, readOnly }: Pick<ModelEff
           if (!effortWritable || model === undefined) return;
           change.mutate({ model: model.model_name, effort: row.id, option: model, effortOnly: true });
         }} />}
-      {speed !== undefined && <ModelParameterChoice state={speed}
+      {speed !== undefined && <ModelParameterChoice state={speed} chooser={runs.chooser(speed.key)} rate={model?.parameters.rate ?? null}
         writable={stateWritable(speed)} reason={stateWritable(speed) ? undefined : lockedWords(speed, readOnly ? t('composer.row.readOnly') : null, mayChange ? null : t('composer.model.readOnly', { who: thread.owner.display_name }), t)}
         open={current === 'speed'} onOpenChange={show('speed')} onChoose={(value) => runs.choose(speed, value)}
         below={<ReadFeedback reads={runs.reads} pending={runs.pending} />} />}
-      {access !== undefined && <ModelParameterChoice state={access} showSubject
+      {access !== undefined && <ModelParameterChoice state={access} chooser={runs.chooser(access.key)} showSubject
         writable={stateWritable(access)} reason={stateWritable(access) ? undefined : lockedWords(access, readOnly ? t('composer.row.readOnly') : null, mayChange ? null : t('composer.model.readOnly', { who: thread.owner.display_name }), t)}
         open={current === 'access'} onOpenChange={show('access')} onChoose={(value) => runs.choose(access, value)}
         below={<ReadFeedback reads={runs.reads} pending={runs.pending} />} />}
@@ -313,6 +313,6 @@ function ControlledModelEffort({ choice, open: controlledOpen, onOpenChange }: C
 /** The controls of a thread's model, or of a model chosen on its own entries; persistence and native reads stay with the caller. */
 export function ModelEffort(props: ModelEffortProps | ControlledModelEffortProps) {
   if ('choice' in props) return <ControlledModelEffort {...props} />;
-  return <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1" data-model-controls><ThreadRunsChips thread={props.thread} readOnly={props.readOnly === true}
+  return <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1 @max-sm/composer:w-full @max-sm/composer:flex-nowrap @max-sm/composer:[&_button]:shrink @max-sm/composer:[&_button]:min-w-0 @max-sm/composer:[&_button]:px-1.5 @max-sm/composer:[&_[data-composer-chip=effort]]:shrink-0 @max-sm/composer:[&_[data-composer-chip=effort]_button]:shrink-0" data-model-controls><ThreadRunsChips thread={props.thread} readOnly={props.readOnly === true}
     {...(props.open === undefined ? {} : { open: props.open })} {...(props.onOpenChange === undefined ? {} : { onOpenChange: props.onOpenChange })} /></span>;
 }

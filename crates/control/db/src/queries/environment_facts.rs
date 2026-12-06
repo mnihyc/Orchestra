@@ -126,11 +126,21 @@ async fn opening_profile(conn: &mut Conn, id: Id) -> Result<Option<Placement>, D
         let machine =
             EnvironmentMachine::from_report(machine_id, descriptor, policy, runtime.as_deref());
         let placement = machine_profile(Some(&machine));
-        let _ = with_snapshot(conn, |last| last.machine = Some((id, machine)));
+        let _ = with_snapshot(conn, |last| last.machine.insert(id, machine));
         placement
     };
-    let _ = with_snapshot(conn, |last| last.profile = Some((id, placement)));
+    let _ = with_snapshot(conn, |last| last.profile.insert(id, placement));
     Ok(Some(placement))
+}
+
+/// The environments asked for, each once, in the order asked.
+fn distinct(environments: &[Id]) -> Vec<Id> {
+    let mut seen = std::collections::HashSet::new();
+    environments
+        .iter()
+        .copied()
+        .filter(|id| seen.insert(*id))
+        .collect()
 }
 
 /// Permission columns for a frame's environments, from one batch of their physical machine facts.
@@ -142,21 +152,47 @@ pub async fn access_profiles(
     if environments.is_empty() {
         return Ok(Vec::new());
     }
-    if let [id] = environments
-        && let Some(row) =
-            with_snapshot(conn, |last| last.profile.filter(|(known, _)| known == id)).flatten()
-    {
-        return Ok(vec![row]);
+    let environments = &distinct(environments);
+    let known: Vec<Option<Placement>> = with_snapshot(conn, |last| {
+        environments
+            .iter()
+            .map(|id| last.profile.get(id).copied())
+            .collect()
+    })
+    .unwrap_or_else(|| vec![None; environments.len()]);
+    let missing: Vec<Id> = environments
+        .iter()
+        .zip(&known)
+        .filter_map(|(id, known)| known.is_none().then_some(*id))
+        .collect();
+    let mut read: std::collections::HashMap<Id, Placement> = std::collections::HashMap::new();
+    if let [id] = missing.as_slice() {
+        if with_opening(conn, |_| ()).is_some() {
+            if let Some(profile) = opening_profile(conn, *id).await? {
+                read.insert(*id, profile);
+            }
+        } else {
+            read.extend(profiles_of(conn, &missing).await?);
+        }
+    } else if !missing.is_empty() {
+        read.extend(profiles_of(conn, &missing).await?);
     }
-    if let [id] = environments
-        && with_opening(conn, |_| ()).is_some()
-    {
-        return Ok(opening_profile(conn, *id)
-            .await?
-            .map(|profile| (*id, profile))
-            .into_iter()
-            .collect());
+    if !read.is_empty() {
+        let _ = with_snapshot(conn, |last| last.profile.extend(read.iter().map(|(id, p)| (*id, *p))));
     }
+    Ok(environments
+        .iter()
+        .zip(known)
+        .filter_map(|(id, known)| known.or_else(|| read.get(id).copied()).map(|p| (*id, p)))
+        .collect())
+}
+
+/// The profiles of environments the snapshot has not met, read in one statement for their placement
+/// and one batch of machine facts for the directories among them.
+async fn profiles_of(
+    conn: &mut Conn,
+    environments: &[Id],
+) -> Result<Vec<(Id, Placement)>, DbError> {
     let units: Vec<(Id, bool)> = sqlx::query_as(
         "SELECT id, placement='managed' OR template_id IS NOT NULL FROM environments WHERE id=ANY($1)",
     ).bind(environments).fetch_all(&mut *conn).await?;
@@ -169,7 +205,7 @@ pub async fn access_profiles(
     } else {
         of_many(conn, &directories).await?.into_iter().collect()
     };
-    let profiles: Vec<_> = units
+    Ok(units
         .into_iter()
         .map(|(id, unit)| {
             (
@@ -181,11 +217,7 @@ pub async fn access_profiles(
                 },
             )
         })
-        .collect();
-    if let [profile] = profiles.as_slice() {
-        let _ = with_snapshot(conn, |last| last.profile = Some(*profile));
-    }
-    Ok(profiles)
+        .collect())
 }
 
 /// Current environment services; a unit connector never substitutes its policy for its host's.
@@ -204,17 +236,30 @@ pub async fn of_many(
     conn: &mut Conn,
     environments: &[Id],
 ) -> Result<Vec<(Id, EnvironmentMachine)>, DbError> {
-    if let [id] = environments
-        && let Some(row) = with_snapshot(conn, |last| {
-            last.machine
-                .as_ref()
-                .filter(|(known, _)| known == id)
-                .cloned()
-        })
-        .flatten()
-    {
-        return Ok(vec![row]);
+    let environments = &distinct(environments);
+    let known: Vec<Option<EnvironmentMachine>> = with_snapshot(conn, |last| {
+        environments
+            .iter()
+            .map(|id| last.machine.get(id).cloned())
+            .collect()
+    })
+    .unwrap_or_else(|| vec![None; environments.len()]);
+    if known.iter().all(Option::is_some) {
+        return Ok(environments
+            .iter()
+            .zip(known)
+            .filter_map(|(id, machine)| machine.map(|machine| (*id, machine)))
+            .collect());
     }
+    let mut served: Vec<(Id, EnvironmentMachine)> = Vec::new();
+    let mut missing: Vec<Id> = Vec::new();
+    for (id, machine) in environments.iter().zip(known) {
+        match machine {
+            Some(machine) => served.push((*id, machine)),
+            None => missing.push(*id),
+        }
+    }
+    let environments = missing.as_slice();
     type ReportRow = (Id, Option<Id>, Option<Json>, Option<Json>, Option<String>);
     let rows:Vec<ReportRow> = sqlx::query_as(
         "SELECT e.id,CASE WHEN r.id IS NOT NULL OR e.template_id IS NOT NULL THEN h.machine_id ELSE e.machine_id END AS machine_id,
@@ -262,10 +307,12 @@ pub async fn of_many(
             )
         })
         .collect();
-    if let [machine] = machines.as_slice() {
-        let _ = with_snapshot(conn, |last| last.machine = Some(machine.clone()));
-    }
-    Ok(machines)
+    let _ = with_snapshot(conn, |last| {
+        last.machine
+            .extend(machines.iter().map(|(id, machine)| (*id, machine.clone())));
+    });
+    served.extend(machines);
+    Ok(served)
 }
 
 /// The host that is the facade of the physical machine `machine`, if it is one.
@@ -505,6 +552,27 @@ pub async fn refuses(conn: &mut Conn, environment: Id, key: &str) -> Result<bool
                 .and_then(Json::as_bool)
                 != Some(true)
     }))
+}
+
+/// Whether a machine's reported policy lets the system change `key`: its owner handed the key over, by name or with the
+/// others, and kept no value of its own for it (the connector's own rule, read from what it reported).
+#[must_use]
+pub fn hands_over(policy: &Json, key: orch_link_contract::policy::PolicyKey) -> bool {
+    let delegated: Vec<String> = policy
+        .get("policy.delegated")
+        .and_then(Json::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    !policy
+        .get("policy.local")
+        .and_then(Json::as_object)
+        .is_some_and(|kept| kept.contains_key(key.as_str()))
+        && key.handed_by(&delegated)
 }
 
 /// Whether the resource has a unit recipe and therefore starts and stops a unit.
