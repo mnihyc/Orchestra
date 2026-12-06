@@ -1,0 +1,7 @@
+web typecheck
+web lint
+web test
+web-e2e tests/e2e/thread-start.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/layout-pane-resize.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/machine-doors.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/machine-first-programs.spec.ts --retries=0 --reporter=line

@@ -8,6 +8,7 @@
  * that cannot be had any more (the provider was changed under it) is not kept; an arrangement that cannot be had is
  * never swapped for another one behind the person's back: it stays listed as closed, with the server's reason.
  */
+import { ApiError } from '@/api/client';
 import type {
   Arrangement,
   ArrangementType,
@@ -30,8 +31,21 @@ export const NEW_ENVIRONMENT = 'new';
 export const CHOOSE_EXISTING_ENVIRONMENT = '\u0000existing-environment';
 
 /** Permission alone cannot make a failed or removed workspace a valid start/default. */
+/** The read of a dialog's choices and the act that followed it were refused for one reason: the dialog says it once, at the act. */
+export function sameRefusal(read: unknown, act: unknown): boolean {
+  return read instanceof ApiError && act instanceof ApiError && read.code === act.code;
+}
+
 export function canUseEnvironment(row: BindingEnvironment): boolean {
   return row.usable && !['failed', 'disabled', 'removed'].includes(row.environment.status);
+}
+
+/**
+ * Whether the missing host is worth saying: when the person is making a NEW environment, or when no environment at all can be
+ * chosen. Where one is chosen (or can be), what stands in the way of making another is not in the way of this thread.
+ */
+export function hostIsInTheWay(options: Pick<StartOptions, 'environments'>, chosen: string | null | undefined): boolean {
+  return chosen === NEW_ENVIRONMENT || !options.environments.some(canUseEnvironment);
 }
 
 /** Creation authority does not supply a host for the place's default environment. */
@@ -40,10 +54,16 @@ export function canCreateEnvironment(options: Pick<StartOptions, 'can_create' | 
 }
 
 /** A new default without a host falls back to a reported usable workspace, never to a guessed one. */
-export function noHostEnvironment(options: Pick<StartOptions, 'can_create' | 'hosts' | 'environments'>): BindingEnvironment | null {
+export function noHostEnvironment(options: Pick<StartOptions, 'can_create' | 'hosts' | 'environments'>, viewer: string | null = null): BindingEnvironment | null {
   if (!options.can_create.allowed || options.hosts.some((host) => host.usable)) return null;
   const rows = options.environments.filter(canUseEnvironment);
-  return rows.find((row) => row.is_default) ?? rows.find((row) => row.used === 'topic') ?? rows[0] ?? null;
+  return rows.find((row) => row.is_default) ?? rows.find((row) => row.used === 'topic') ?? ownEnvironment(rows, viewer) ?? rows[0] ?? null;
+}
+
+/** The environment the person owns that was made last (identifiers are time-ordered), before any that others own and they may use. */
+export function ownEnvironment(rows: readonly BindingEnvironment[], viewer: string | null): BindingEnvironment | null {
+  if (viewer === null) return null;
+  return rows.filter((row) => row.environment.owner.id === viewer).sort((one, other) => other.environment.id.localeCompare(one.environment.id))[0] ?? null;
 }
 
 /** What a person says of a new environment: who may use it, the files it starts with, and the host and template it is made from. */
@@ -107,8 +127,11 @@ export interface ArrangementRow {
 /** No provider is chosen. */
 export interface MissingProvider {
   kind: 'provider';
-  /** The place's default provider, when it is set and cannot be used. */
+  /** The place's default provider, when it is set and cannot be used; or, where nothing can be started with any provider,
+   * the provider the person used last, which is the one to say why of. */
   unusable: ProviderRow | null;
+  /** `unusable` is the provider used last, not the place's default. */
+  lastUsed: boolean;
   /** Whether the place names a default provider at all. */
   defaultSet: boolean;
   /** Whether there is no provider the person could choose. */
@@ -208,6 +231,8 @@ export interface Mode {
   suggest: boolean;
   /** An unavailable configured default needs a deliberate replacement, rather than a silent suggestion. */
   respectDefaults?: boolean;
+  /** The person asking: an environment they own is suggested before those of others where nothing else decides. */
+  viewer?: string | null;
 }
 
 /** A routing name remains a request value even when the provider reported no display name. */
@@ -240,6 +265,26 @@ function arrangementRows(agent: AgentRow | null): ArrangementRow[] {
     .map((entry) => ({ type: entry.type, entry, open: entry.available && entry.permitted }));
 }
 
+/** The agent can be started with this provider: the server lists it as usable and one of its arrangements can be had. */
+export function agentWorksOn(options: StartOptions, provider: ProviderRow, agentId: string | null | undefined): boolean {
+  return agentId !== null && agentId !== undefined && agentRows(provider, options).some((row) => row.id === agentId && row.startable);
+}
+
+/** The agent's program speaks the provider's model interface itself: the way it would be placed there translates nothing. */
+export function speaksNatively(options: StartOptions, provider: ProviderRow, agentId: string): boolean {
+  const agent = agentRows(provider, options).find((one) => one.id === agentId);
+  const translation = arrangementRows(agent ?? null).find((one) => one.open)?.entry.isolation.translation;
+  return translation === undefined || translation === null;
+}
+
+/** The providers an agent can be started with, the ones that can be chosen: those where its program speaks natively (no
+ * translation of the model's interface) first, a subscription before an API, then the server's order. */
+export function providersForAgent(options: StartOptions, agentId: string): ProviderRow[] {
+  const works = providerRows(options).filter((row) => row.choosable && agentWorksOn(options, row, agentId));
+  const rank = (row: ProviderRow): number => (speaksNatively(options, row, agentId) ? 0 : 2) + (row.entry.provider.kind === 'subscription' ? 0 : 1);
+  return works.map((row, at) => ({ row, at })).sort((a, b) => rank(a.row) - rank(b.row) || a.at - b.at).map(({ row }) => row);
+}
+
 /** The ways of an arrangement that the environment, not the provider or the policy, is what shuts. */
 export const ENVIRONMENT_SHUT: readonly string[] = ['executor_missing', 'agent_not_on_that_machine', 'handed_over_elsewhere', 'colocation_impossible'];
 
@@ -256,6 +301,29 @@ function noteOf(options: StartOptions, picks: Picks, environment: BindingEnviron
   return environment !== null && environment === shared && named.from !== null ? { kind: 'inherited', from: named.from } : null;
 }
 
+/** The machine the environment in view runs on, worked out before the profile and provider are: the environment the person
+ * named, else the place's shared default, else the one last used there. Null where none of these is on a machine. */
+function hereMachine(options: StartOptions, picks: Picks, last: Picks): string | null {
+  const usable = options.environments.filter(canUseEnvironment);
+  const row = picks.environment !== null
+    ? usable.find((candidate) => candidate.environment.id === picks.environment)
+    : options.environment_default === 'shared'
+      ? usable.find((candidate) => candidate.is_default) ?? usable.find((candidate) => candidate.environment.id === last.environment)
+      : undefined;
+  return row?.machine?.id ?? null;
+}
+
+/** The profile that was made for the person on that machine and can be started with a provider that may be chosen, the
+ * first in the server's order: the program that is installed where the thread works. */
+function agentOnMachine(options: StartOptions, choosable: ProviderRow[], machine: string | null): string | null {
+  if (machine === null) return null;
+  for (const row of choosable) {
+    const found = agentRows(row, options).find((one) => one.startable && one.entry.agent.machine?.id === machine);
+    if (found !== undefined) return found.id;
+  }
+  return null;
+}
+
 /** Works out what a thread would be bound to. */
 export function resolve(options: StartOptions, requested: Picks, mode: Mode, last: Picks = NO_PICKS): Resolved {
   const missing: Missing[] = [];
@@ -269,13 +337,65 @@ export function resolve(options: StartOptions, requested: Picks, mode: Mode, las
 
   const providers = providerRows(options);
   const choosable = providers.filter((row) => row.choosable);
-  const provider = defaults.locks.provider ? choosable.find((row) => row.id === defaults.provider_id) ?? null : choosable.find((row) => row.id === picks.provider) ?? choosable.find((row) => row.id === defaults.provider_id) ?? choosable.find((row) => row.id === last.provider) ?? (mode.suggest && (!mode.respectDefaults || defaults.provider_id === null) ? choosable[0] : undefined) ?? null;
+  // The agent leads where the person has not chosen the provider: the one they pick (or, where the place names no provider, the
+  // place's default agent and the one they used last with a provider that can still be chosen) is the first that some provider
+  // can run; the provider is then the one they last used it with, the place's default where that works with it, a provider whose
+  // model its program speaks natively (a subscription first), then any that runs it. A provider the person or the place chose
+  // is kept, and a default that cannot be used is never replaced behind the person's back.
+  const environments = options.environments.filter(canUseEnvironment);
+  const mayMake = canCreateEnvironment(options);
+  const choosingExisting = picks.environment === CHOOSE_EXISTING_ENVIRONMENT;
+  const named = picks.environment !== null && picks.environment !== NEW_ENVIRONMENT && !choosingExisting;
+  const kept = named ? (environments.find((candidate) => candidate.environment.id === picks.environment) ?? null) : null;
+  // An environment that was made a moment ago is the person's choice before the answer lists it.
+  const settling = named && !options.environments.some((candidate) => candidate.environment.id === picks.environment);
+  const unavailable = named && !settling && kept === null;
+  const shared = options.environment_default === 'shared' ? (environments.find((candidate) => candidate.is_default) ?? null) : null;
+  const previousEnvironment = picks.environment === null && shared === null && options.environment_default === 'shared' ? environments.find((candidate) => candidate.environment.id === last.environment) ?? null : null;
+  const viewer = mode.viewer ?? null;
+  const hostFallback = picks.environment === null ? noHostEnvironment(options, viewer) : null;
+  // What is pre-selected follows the place's own rule: its default environment where the person may use it, otherwise a new one.
+  const fresh = !choosingExisting && !settling && !unavailable && kept === null && previousEnvironment === null && (picks.environment === NEW_ENVIRONMENT ? options.can_create.allowed : shared === null && mayMake);
+  const environment = unavailable || picks.environment === NEW_ENVIRONMENT && !options.can_create.allowed ? null : kept ?? previousEnvironment ?? (fresh || settling ? null : (shared ?? hostFallback ?? (mode.suggest && !mode.respectDefaults ? (ownEnvironment(environments, viewer) ?? environments[0] ?? null) : null)));
+  // The machine in question is the machine of the environment the thread will run in: the one the person picked, the place's
+  // default, the one used last there, or the one suggested (their own): its program and its sign-in then lead together, so
+  // that a thread suggested on a person's own machine is not suggested with another machine's program.
+  const here = (fresh || settling ? null : environment?.machine?.id) ?? hereMachine(options, picks, last);
+  const onMachine = agentOnMachine(options, choosable, here);
+  const lastUsable = choosable.some((row) => row.id === last.provider) ? last.agent : null;
+  const leadingAgent = defaults.locks.provider || choosable.some((row) => row.id === picks.provider) ? null
+    // An environment the person picked in this dialog decides before the last use: the program on that environment's own machine
+    // leads, so that a thread put on a second computer does not run the first computer's program with its tools sent across.
+    : (picks.agent !== null ? [picks.agent] : defaults.provider_id === null ? [defaults.agent_id, kept !== null ? onMachine : null, lastUsable, onMachine] : []).find((id) => choosable.some((row) => agentWorksOn(options, row, id))) ?? null;
+  const ledProvider = leadingAgent === null ? undefined
+    : (last.agent === leadingAgent ? choosable.find((row) => row.id === last.provider && agentWorksOn(options, row, leadingAgent)) : undefined)
+      ?? (leadingAgent === onMachine ? choosable.find((row) => row.entry.origin_machine?.id === here && agentWorksOn(options, row, leadingAgent)) : undefined)
+      ?? choosable.find((row) => row.id === defaults.provider_id && agentWorksOn(options, row, leadingAgent))
+      ?? providersForAgent(options, leadingAgent)[0];
+  // Where neither the person nor the place decides, what is suggested is a provider with which a thread can be started: a
+  // profile that can be started with it and a model that may be used. Among those, the one whose profile is on the machine
+  // in question comes first, then the server's order. The provider used last is such a suggestion too: it yields when nothing
+  // can start with it now. A provider with which nothing can start is suggested only when no provider is better, and the form
+  // then says what is missing.
+  const starts = (row: ProviderRow): boolean => agentRows(row, options).some((one) => one.startable)
+    && modelsForPurpose(row.entry.models, 'generation').some((candidate) => candidate.allowed);
+  const suggesting = mode.suggest && (!mode.respectDefaults || defaults.provider_id === null);
+  // Nothing can be started with any provider, and the one the person used last is listed but cannot be chosen now (its
+  // sign-in is gone, say): the form says why of that one, and suggests no provider with which no agent can start.
+  const lastRow = providers.find((row) => row.id === last.provider) ?? null;
+  const lastIsWhy = suggesting && lastRow !== null && !lastRow.choosable && !choosable.some(starts);
+  const startsHere = here === null ? undefined : choosable.find((row) => starts(row) && agentRows(row, options).some((one) => one.startable && one.entry.agent.machine?.id === here));
+  const provider = defaults.locks.provider ? choosable.find((row) => row.id === defaults.provider_id) ?? null
+    : ledProvider ?? choosable.find((row) => row.id === picks.provider) ?? choosable.find((row) => row.id === defaults.provider_id)
+      ?? choosable.find((row) => row.id === last.provider && starts(row)) ?? (suggesting ? startsHere ?? choosable.find(starts) : undefined)
+      ?? choosable.find((row) => row.id === last.provider) ?? (suggesting && !lastIsWhy ? choosable[0] : undefined) ?? null;
   // Do not borrow another provider's profile/model/consent when a place default wins.
   const previous = provider?.id === last.provider ? last : NO_PICKS;
   if (provider === null) {
     missing.push({
       kind: 'provider',
-      unusable: providers.find((row) => row.isDefault && !row.choosable) ?? null,
+      unusable: providers.find((row) => row.isDefault && !row.choosable) ?? (lastIsWhy ? lastRow : null),
+      lastUsed: lastIsWhy && !providers.some((row) => row.isDefault && !row.choosable),
       defaultSet: defaults.provider_id !== null,
       none: choosable.length === 0,
     });
@@ -289,7 +409,7 @@ export function resolve(options: StartOptions, requested: Picks, mode: Mode, las
   const agent =
     provider === null
       ? null
-      : defaults.locks.agent && defaults.agent_id !== null ? startable.find((row) => row.id === defaults.agent_id) ?? null : (startable.find((row) => row.id === picks.agent) ?? startable.find((row) => row.id === defaults.agent_id) ?? startable.find((row) => row.id === previous.agent) ?? ((startable.length === 1 && !defaultBlocked) || (mode.suggest && (!mode.respectDefaults || !defaultBlocked)) ? startable[0] : undefined) ?? null);
+      : defaults.locks.agent && defaults.agent_id !== null ? startable.find((row) => row.id === defaults.agent_id) ?? null : (startable.find((row) => row.id === picks.agent) ?? startable.find((row) => row.id === defaults.agent_id) ?? startable.find((row) => row.id === leadingAgent) ?? startable.find((row) => row.id === previous.agent) ?? startable.find((row) => row.id === onMachine) ?? ((startable.length === 1 && !defaultBlocked) || (mode.suggest && (!mode.respectDefaults || !defaultBlocked)) ? startable[0] : undefined) ?? null);
   if (provider !== null && agent === null) {
     const unusable = agents.find((row) => row.isDefault && !row.startable) ?? null;
     missing.push({
@@ -322,20 +442,6 @@ export function resolve(options: StartOptions, requested: Picks, mode: Mode, las
           : model?.model_name === previous.model && efforts.includes(previous.effort ?? '') ? previous.effort : (model?.parameters.default_effort ?? efforts[0] ?? null);
 
   if (defaults.locks.effort && defaults.effort !== null && !efforts.includes(defaults.effort) && model !== null) missing.push({ kind: 'model', none: false });
-  const environments = options.environments.filter(canUseEnvironment);
-  const mayMake = canCreateEnvironment(options);
-  const choosingExisting = picks.environment === CHOOSE_EXISTING_ENVIRONMENT;
-  const named = picks.environment !== null && picks.environment !== NEW_ENVIRONMENT && !choosingExisting;
-  const kept = named ? (environments.find((candidate) => candidate.environment.id === picks.environment) ?? null) : null;
-  // An environment that was made a moment ago is the person's choice before the answer lists it.
-  const settling = named && !options.environments.some((candidate) => candidate.environment.id === picks.environment);
-  const unavailable = named && !settling && kept === null;
-  const shared = options.environment_default === 'shared' ? (environments.find((candidate) => candidate.is_default) ?? null) : null;
-  const previousEnvironment = picks.environment === null && shared === null && options.environment_default === 'shared' ? environments.find((candidate) => candidate.environment.id === last.environment) ?? null : null;
-  const hostFallback = picks.environment === null ? noHostEnvironment(options) : null;
-  // What is pre-selected follows the place's own rule: its default environment where the person may use it, otherwise a new one.
-  const fresh = !choosingExisting && !settling && !unavailable && kept === null && previousEnvironment === null && (picks.environment === NEW_ENVIRONMENT ? options.can_create.allowed : shared === null && mayMake);
-  const environment = unavailable || picks.environment === NEW_ENVIRONMENT && !options.can_create.allowed ? null : kept ?? previousEnvironment ?? (fresh || settling ? null : (shared ?? hostFallback ?? (mode.suggest && !mode.respectDefaults ? (environments[0] ?? null) : null)));
   if (!fresh && !settling && environment === null) missing.push({ kind: 'environment' });
   if (fresh && !mayMake) missing.push({ kind: 'environment' });
 

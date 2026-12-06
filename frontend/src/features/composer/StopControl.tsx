@@ -64,18 +64,20 @@ export function useStop(threadId: string, turnId: string | null, live: boolean, 
 }
 
 /** What the Stop button says: its own word, and while the stop is under way "Stopping…" with the time once it lasts more than a second. */
-function useStopLabel(stop: ReturnType<typeof useStop>): { label: string; stopping: boolean } {
+function useStopLabel(stop: ReturnType<typeof useStop>, name?: string): { label: string; stopping: boolean } {
   const { t } = useTranslation();
   const format = useFormatContext();
   const stopping = stop.pending || stop.since !== null;
   const now = useRunningClock(stopping);
-  if (!stopping) return { label: t('composer.stop'), stopping };
+  if (!stopping) return { label: name ?? t('composer.stop'), stopping };
   const since = stop.since === null ? Number.NaN : Date.parse(stop.since);
   const lasted = Number.isFinite(since) ? now - since : 0;
   return { label: lasted >= 1_000 ? t('composer.stoppingTime', { time: formatSpan(lasted, format) }) : t('composer.stopping'), stopping };
 }
 
-export function StopControl({ stop, entries, disabled = false, menuDisabled, reason, inlineFeedback = true }: {
+export function StopControl({ stop, entries, disabled = false, menuDisabled, reason, inlineFeedback = true, name }: {
+  /** What the button says while nothing is stopping, where "Stop" alone would not say what it stops. */
+  name?: string;
   stop: ReturnType<typeof useStop>;
   entries?: readonly MenuEntry[];
   disabled?: boolean;
@@ -86,7 +88,7 @@ export function StopControl({ stop, entries, disabled = false, menuDisabled, rea
 }) {
   const compact = useCompactControls();
   const { t } = useTranslation();
-  const { label, stopping } = useStopLabel(stop);
+  const { label, stopping } = useStopLabel(stop, name);
   return (
     <>
       {entries === undefined ? <Button size="sm" data-tutorial-target="thread-stop" variant="secondary" icon={<Square aria-hidden />} pending={stopping} disabled={disabled} onClick={() => stop.stop.mutate()}>
