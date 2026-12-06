@@ -225,8 +225,12 @@ async fn pending_followup_recovery(decision: RecoveryDecision) -> Proof {
             .await?
             .0;
             assert_eq!(
-                stopped["state"], "completed",
+                stopped["turn"]["state"], "completed",
                 "Stop must not resurrect the old turn"
+            );
+            assert!(
+                matches!(stopped["state"].as_str(), Some("stopping" | "stopped")),
+                "a Stop is recorded at once and answered stopping or stopped: {stopped}"
             );
             socket_until(
                 &mut socket,
