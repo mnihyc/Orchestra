@@ -291,35 +291,54 @@ fn excerpt(
     Ok(Some((line[begin_byte..end_byte].to_owned(), ranges)))
 }
 
-/// Streams matches of one selected text file; the caller owns continuation and cancellation.
-pub(crate) fn stream_file(
-    files: &Files,
+/// Whether `path` is a file the glob lets through.
+fn glob_admits(glob: Option<&Glob>, path: &RelPath, start: &RelPath) -> bool {
+    let Some(glob) = glob else { return true };
+    if glob.on_path {
+        path.strip_prefix(start)
+            .is_some_and(|below| glob.matcher.is_match(below.as_str()))
+    } else {
+        path.file_name()
+            .is_some_and(|name| glob.matcher.is_match(name))
+    }
+}
+
+/// Whether a pattern's meaning depends on where a line starts or ends (an anchor, or a class such as `\b`
+/// or `\A`). Escaped punctuation is a plain character.
+fn depends_on_line_edges(pattern: &str) -> bool {
+    let mut chars = pattern.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '^' | '$' => return true,
+            '\\' => {
+                if chars.next().is_none_or(char::is_alphanumeric) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Reads one opened regular file whole (no larger than the preview size) and streams the lines that
+/// match. A pattern that does not depend on line edges is first asked of the whole text at once: a
+/// file with no match, which is nearly every file of a search, is then passed in one scan of its
+/// bytes instead of one scan of every line.
+fn stream_opened(
+    file: &std::fs::File,
+    size: u64,
+    maximum: u64,
     path: &RelPath,
-    start: &RelPath,
     pattern: &Regex,
-    glob: Option<&Glob>,
     cancel: &tokio_util::sync::CancellationToken,
     emit: &mut dyn FnMut(FileMatch) -> Result<()>,
 ) -> Result<bool> {
-    if let Some(glob) = glob {
-        let matched = if glob.on_path {
-            path.strip_prefix(start)
-                .is_some_and(|below| glob.matcher.is_match(below.as_str()))
-        } else {
-            path.file_name()
-                .is_some_and(|name| glob.matcher.is_match(name))
-        };
-        if !matched {
-            return Ok(false);
-        }
-    }
-    let opened = files.open_regular(path)?;
-    let maximum = files.limits().preview_bytes;
-    if opened.meta.size > maximum {
+    if size > maximum {
         return Ok(false);
     }
-    let mut bytes = Vec::new();
-    Read::by_ref(&mut &*opened.file)
+    let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0).saturating_add(1));
+    Read::by_ref(&mut &*file)
         .take(maximum.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|error| HostError::io(format!("searching {path}"), error))?;
@@ -329,6 +348,9 @@ pub(crate) fn stream_file(
     let Ok(text) = String::from_utf8(bytes) else {
         return Ok(false);
     };
+    if !depends_on_line_edges(pattern.as_str()) && !pattern.is_match(&text) {
+        return Ok(true);
+    }
     for (number, line) in text.lines().enumerate() {
         if cancel.is_cancelled() {
             return Err(HostError::Cancelled);
@@ -344,6 +366,65 @@ pub(crate) fn stream_file(
         })?;
     }
     Ok(true)
+}
+
+/// Streams matches of one selected text file; the caller owns continuation and cancellation.
+pub(crate) fn stream_file(
+    files: &Files,
+    path: &RelPath,
+    start: &RelPath,
+    pattern: &Regex,
+    glob: Option<&Glob>,
+    cancel: &tokio_util::sync::CancellationToken,
+    emit: &mut dyn FnMut(FileMatch) -> Result<()>,
+) -> Result<bool> {
+    if !glob_admits(glob, path, start) {
+        return Ok(false);
+    }
+    let opened = files.open_regular(path)?;
+    stream_opened(
+        &opened.file,
+        opened.meta.size,
+        files.limits().preview_bytes,
+        path,
+        pattern,
+        cancel,
+        emit,
+    )
+}
+
+/// The same for a file of a directory the traversal holds open: the file is opened by its name in that
+/// directory, without walking the path from the root again. A file that has gone, or that cannot be
+/// opened as a regular file, is passed over like any file that is not text.
+pub(crate) fn stream_file_in(
+    files: &Files,
+    dir: &Dir,
+    name: &OsStr,
+    path: &RelPath,
+    start: &RelPath,
+    pattern: &Regex,
+    glob: Option<&Glob>,
+    cancel: &tokio_util::sync::CancellationToken,
+    emit: &mut dyn FnMut(FileMatch) -> Result<()>,
+) -> Result<bool> {
+    if !glob_admits(glob, path, start) {
+        return Ok(false);
+    }
+    let Ok(file) = dir.open_read(name) else {
+        return Ok(false);
+    };
+    let Ok(meta) = file.metadata() else {
+        return Ok(false);
+    };
+    stream_opened(
+        &file,
+        meta.len(),
+        files.limits().preview_bytes,
+        path,
+        pattern,
+        cancel,
+        emit,
+    )
 }
 
 struct Run<'a> {
@@ -406,6 +487,9 @@ impl Run<'_> {
             return false;
         };
         self.searched += 1;
+        if !depends_on_line_edges(self.pattern.as_str()) && !self.pattern.is_match(&text) {
+            return false;
+        }
         for (number, line) in text.lines().enumerate() {
             let cancel = tokio_util::sync::CancellationToken::new();
             let (text, ranges) = match excerpt(line, self.pattern, &cancel) {
@@ -879,5 +963,251 @@ mod tests {
             "the input does not match the expression"
         );
         worker.join().unwrap();
+    }
+
+    /// The CPU seconds this process has used (user and system), from the kernel's own count.
+    #[cfg(target_os = "linux")]
+    fn cpu_seconds() -> f64 {
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+        let after = &stat[stat.rfind(')').unwrap() + 2..];
+        let fields: Vec<&str> = after.split(' ').collect();
+        // Fields 14 and 15 of the line are the user and system ticks; `after` starts at field 3.
+        let ticks: f64 = fields[11].parse::<f64>().unwrap() + fields[12].parse::<f64>().unwrap();
+        ticks / 100.0
+    }
+
+    /// 60,000 files of about 4 KB in 3,000 directories, one of them holding a literal once.
+    #[cfg(target_os = "linux")]
+    fn big_tree(root: &std::path::Path) {
+        let mut line = String::new();
+        for (index, word) in [
+            "alpha", "beta", "gamma", "delta", "render", "parse", "config",
+        ]
+        .iter()
+        .cycle()
+        .take(40)
+        .enumerate()
+        {
+            line.push_str(&format!(
+                "export function {word}_{index}(x) {{ return x + {index}; }} // handler buffer\n"
+            ));
+        }
+        let body = line;
+        let mut written = 0;
+        for a in 0..10 {
+            for b in 0..10 {
+                for c in 0..30 {
+                    let dir = root.join(format!("src/a{a}/b{b}/c{c}"));
+                    std::fs::create_dir_all(&dir).unwrap();
+                    for number in 0..20 {
+                        let text = if (a, b, c, number) == (7, 3, 11, 5) {
+                            format!("{body}export const marker = \"zebrafishmarker9317\";\n")
+                        } else {
+                            body.clone()
+                        };
+                        std::fs::write(dir.join(format!("mod{number}.ts")), text).unwrap();
+                        written += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(written, 60_000);
+    }
+
+    /// Where the time of a search in files over a big tree goes. Prints one line per stage:
+    /// `bigdir-cost <stage> wall=<s> cpu=<s>`. Stages add one piece of the work each.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bigdir_cost_of_a_content_search_over_sixty_thousand_files() {
+        let root = tempfile::tempdir().unwrap();
+        big_tree(root.path());
+        std::fs::write(root.path().join(".gitignore"), "target/\n").unwrap();
+        let files = files_with(root.path(), &[], Limits::default());
+        let pattern = compile(&request("zebrafishmarker9317")).unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let measure = |stage: &str, work: &mut dyn FnMut() -> usize| {
+            let (wall, cpu) = (Instant::now(), cpu_seconds());
+            let count = work();
+            println!(
+                "bigdir-cost {stage} wall={:.2} cpu={:.2} entries={count}",
+                wall.elapsed().as_secs_f64(),
+                cpu_seconds() - cpu
+            );
+        };
+        // Warm the page cache first so that the stages differ in work, not in disk.
+        measure("warm-read", &mut || {
+            let mut count = 0;
+            walk(
+                files.root(),
+                files.ignore(),
+                &RelPath::root(),
+                &mut |entry| {
+                    if entry.meta.is_file() {
+                        let _ = std::fs::read(root.path().join(entry.path.as_str()));
+                        count += 1;
+                    }
+                    Flow::Continue
+                },
+            )
+            .unwrap();
+            count
+        });
+        measure("1-walk-with-ignore-rules", &mut || {
+            let mut count = 0;
+            walk(files.root(), files.ignore(), &RelPath::root(), &mut |_| {
+                count += 1;
+                Flow::Continue
+            })
+            .unwrap();
+            count
+        });
+        measure("2-directory-streams", &mut || {
+            let mut count = 0;
+            let mut stack = vec![files.live_directory_stream(&RelPath::root()).unwrap()];
+            while let Some(stream) = stack.last_mut() {
+                let Some(entry) = stream.next() else {
+                    stack.pop();
+                    continue;
+                };
+                let entry = entry.unwrap();
+                count += 1;
+                if entry.kind == orch_api_contract::workspace::DirEntryKind::Dir {
+                    let path = files.parse(&entry.path).unwrap();
+                    stack.push(files.live_directory_stream(&path).unwrap());
+                }
+            }
+            count
+        });
+        measure("3-streams-locate-gitignore", &mut || {
+            let mut count = 0;
+            let mut stack = vec![(
+                files.live_directory_stream(&RelPath::root()).unwrap(),
+                GitIgnores::new(files.root()),
+            )];
+            while let Some((stream, git)) = stack.last_mut() {
+                let Some(entry) = stream.next() else {
+                    stack.pop();
+                    continue;
+                };
+                let entry = entry.unwrap();
+                let path = files.parse(&entry.path).unwrap();
+                let located = files.root().locate(&path, Locate::ENTRY).unwrap();
+                let is_dir = entry.kind == orch_api_contract::workspace::DirEntryKind::Dir;
+                git.leaves_out(&path, is_dir, &located.parent);
+                count += 1;
+                if is_dir {
+                    stack.push((
+                        files.live_directory_stream(&path).unwrap(),
+                        GitIgnores::new(files.root()),
+                    ));
+                }
+            }
+            count
+        });
+        measure("4-whole-search-through-the-existing-walker", &mut || {
+            let found = files
+                .search(&RelPath::root(), &request("zebrafishmarker9317"))
+                .unwrap();
+            assert_eq!(found.matches.len(), 1);
+            usize::try_from(found.searched).unwrap()
+        });
+        measure("5-open-and-read-only", &mut || {
+            let mut count = 0;
+            walk(
+                files.root(),
+                files.ignore(),
+                &RelPath::root(),
+                &mut |entry| {
+                    if entry.meta.is_file() {
+                        let file = entry.parent.open_read(entry.name).unwrap();
+                        let mut bytes = Vec::new();
+                        Read::by_ref(&mut &file).read_to_end(&mut bytes).unwrap();
+                        count += bytes.len() / 4096;
+                    }
+                    Flow::Continue
+                },
+            )
+            .unwrap();
+            count
+        });
+        measure("6-streamed-file-search-by-path", &mut || {
+            let mut count = 0;
+            let start = RelPath::root();
+            let mut paths = Vec::new();
+            walk(files.root(), files.ignore(), &start, &mut |entry| {
+                if entry.meta.is_file() {
+                    paths.push(entry.path.clone());
+                }
+                Flow::Continue
+            })
+            .unwrap();
+            for path in paths {
+                stream_file(&files, &path, &start, &pattern, None, &cancel, &mut |_| {
+                    Ok(())
+                })
+                .unwrap();
+                count += 1;
+            }
+            count
+        });
+    }
+
+    #[test]
+    fn a_pattern_that_depends_on_line_edges_is_not_asked_of_the_whole_text() {
+        for pattern in ["^fn", "end$", r"\bword", r"\Aa", r"\d+", "[^a]"] {
+            assert!(depends_on_line_edges(pattern), "{pattern}");
+        }
+        for pattern in ["needle", r"a\.b", r"\$HOME", "a|b", "x+y"] {
+            assert!(!depends_on_line_edges(pattern), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn the_whole_text_pass_finds_what_the_lines_hold_with_any_line_ending() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("a.txt"),
+            "first\r\nsecond needle\r\nthird\r\n",
+        )
+        .unwrap();
+        std::fs::write(root.path().join("b.txt"), "no match here\nnor here\n").unwrap();
+        std::fs::write(root.path().join("c.txt"), "x\nneedle at the end").unwrap();
+        std::fs::write(
+            root.path().join("d.txt"),
+            "fn start\n  fn indented\nfn again\n",
+        )
+        .unwrap();
+        let files = files_with(root.path(), &[], Limits::default());
+        let places = |query: &str, regex: bool| -> Vec<(String, i64)> {
+            let found = files
+                .search(
+                    &RelPath::root(),
+                    &SearchRequest {
+                        regex,
+                        ..request(query)
+                    },
+                )
+                .unwrap();
+            assert_eq!(found.searched, 4);
+            found
+                .matches
+                .iter()
+                .map(|hit| (hit.path.clone(), hit.line))
+                .collect()
+        };
+        assert_eq!(
+            places("NEEDLE", false),
+            [("a.txt".to_owned(), 2), ("c.txt".to_owned(), 2)]
+        );
+        assert_eq!(
+            places("needle$", true),
+            [("a.txt".to_owned(), 2), ("c.txt".to_owned(), 2)],
+            "a line end is the end of the line, not of the file, and not after a carriage return"
+        );
+        assert_eq!(
+            places("^fn", true),
+            [("d.txt".to_owned(), 1), ("d.txt".to_owned(), 3)]
+        );
+        assert_eq!(places("absent-word", false), []);
     }
 }

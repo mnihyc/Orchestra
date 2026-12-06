@@ -1,0 +1,3 @@
+fmt
+test -p orch-envhost --lib -- search:: --nocapture
+test -p orch-envhost --test big_directory -- --nocapture --test-threads=1
