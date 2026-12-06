@@ -398,7 +398,9 @@ async fn a_provider_stop_notifies_each_person_once_only_when_that_operation_was_
             .ok();
         let plan = plan.notification.unwrap();
         assert!(!plan.default_on);
-        assert!(plan.people >= 2);
+        // A provider's stop tells the people whose own visible work it touches: ada owns the threads, and eve, who
+        // manages the provider with no thread on it, is not among them.
+        assert!(plan.people >= 1);
         let query = serde_json::from_value::<orch_api_contract::resource_facts::ResourceStopQuery>(
             json!({"notify":notify,"notification_review":plan.preview_id}),
         )

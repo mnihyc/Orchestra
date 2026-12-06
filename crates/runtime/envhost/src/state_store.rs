@@ -19,7 +19,7 @@ use orch_types::{Hash, Id, Time};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
-use crate::blobs::READ_CHUNK_BYTES;
+use crate::blobs::{READ_CHUNK_BYTES, scratch};
 use crate::error::{HostError, Result};
 use crate::manifest::{self, EntryKind, ManifestEntry};
 use crate::paths::{PathStyle, RelPath};
@@ -1502,7 +1502,7 @@ impl ObjectStore {
             .write_all(header.as_bytes())
             .map_err(|error| HostError::io("writing a blob header", error))?;
         let mut hash = Hash::hasher();
-        let mut buffer = vec![0u8; READ_CHUNK_BYTES];
+        let mut buffer = scratch(size, READ_CHUNK_BYTES);
         let mut read = 0u64;
         loop {
             let count = file
@@ -1971,7 +1971,7 @@ impl ObjectStore {
         let mut object_hash = Sha1::new();
         object_hash.update(&header);
         let mut content_hash = Hash::hasher();
-        let mut buffer = vec![0u8; READ_CHUNK_BYTES];
+        let mut buffer = scratch(u64::try_from(size).unwrap_or(0), READ_CHUNK_BYTES);
         let mut total = 0i64;
         loop {
             let count = source
