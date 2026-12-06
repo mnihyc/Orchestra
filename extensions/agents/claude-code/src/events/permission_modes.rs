@@ -11,6 +11,34 @@ impl EventMapper {
         self.requested_permission_mode = Some(mode.to_owned());
     }
 
+    /// A plan was proceeded with: the program leaves plan mode into its own default and the adapter puts the
+    /// thread's mode back at once, so what it reports in between is held, not told.
+    pub(crate) fn plan_is_being_left(&mut self) {
+        self.leaving_plan = true;
+        self.held_permission_report = None;
+    }
+
+    /// The thread's mode was asked for again: the report that came in between is dropped (the answer to the
+    /// request brings the mode in force).
+    pub(crate) fn plan_left(&mut self, mode: &str) {
+        self.leaving_plan = false;
+        self.requested_permission_mode = Some(mode.to_owned());
+        self.reported_permission_mode = None;
+    }
+
+    /// The program did not take the thread's mode: what it reported when it left plan mode stands, and is told.
+    pub(crate) fn plan_left_into_the_programs_mode(&mut self) -> Vec<SessionEvent> {
+        let mut out = Vec::new();
+        self.reported_permission_mode = self.held_permission_report.take();
+        self.report_permission_mode(&mut out);
+        out
+    }
+
+    /// The program took the thread's mode: nothing held is told.
+    pub(crate) fn plan_left_into_the_threads_mode(&mut self) {
+        self.held_permission_report = None;
+    }
+
     pub(crate) fn forget_permission_report(&mut self) {
         self.reported_permission_mode = None;
     }
@@ -53,6 +81,10 @@ impl EventMapper {
     }
 
     pub(super) fn report_permission_mode(&mut self, out: &mut Vec<SessionEvent>) {
+        if self.leaving_plan {
+            self.held_permission_report = self.reported_permission_mode.take();
+            return;
+        }
         let Some((frame, actual)) = self.reported_permission_mode.clone() else {
             return;
         };
