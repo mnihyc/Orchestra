@@ -2488,6 +2488,7 @@ impl Engine {
                             && !(failure.answered && phased.answers_are_final()) =>
                     {
                         attempts += 1;
+                        eprintln!("DIAGRETRY phase={} attempt={} failure={:?}", name, attempts, failure);
                         let pause = self.inner.config.hosting.phase_retry_pause;
                         let at = job.now();
                         let eligible = chrono::Duration::from_std(pause)
