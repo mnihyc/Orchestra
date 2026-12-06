@@ -1,0 +1,5 @@
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/walk-thread-layout.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/provider-sign-in-follows.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/background-header.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-top.spec.ts --retries=0 --reporter=line

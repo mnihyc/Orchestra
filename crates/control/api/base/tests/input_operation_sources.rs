@@ -105,6 +105,7 @@ fn file(hash: Hash, size: i64) -> ContentPart {
 
 fn input(content: Vec<ContentPart>) -> ThreadInputCreateBody {
     ThreadInputCreateBody {
+        draft_sent: false,
         content,
         delivery: Delivery::Queue,
         client_id: new_id().to_string(),
