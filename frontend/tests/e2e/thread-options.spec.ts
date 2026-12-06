@@ -6,7 +6,7 @@ import type { ResolvedSetting, Thread } from '../../src/generated/api-types';
 import { ACME, bodySent, emit, PEOPLE, scenario, signIn } from './support';
 import { showWorkbenchView } from './workbench-support';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const MAIN = ACME.mainThread;
 const INTERFACE = 'openai-responses';
 const KEY = `provider_options:${INTERFACE}`;
@@ -62,6 +62,9 @@ for (const language of ['en', 'zh-CN'] as const) for (const theme of ['light', '
       const panel = page.getByTestId('parameters-panel');
       const section = panel.getByRole('region', { name: words.inspector.parameters.group.provider, exact: true });
       const row = section.locator(`[data-provider-interface="${INTERFACE}"]`);
+      // A protocol's request options stay closed under their heading until they are opened.
+      await expect(row.locator('details')).not.toHaveAttribute('open');
+      await row.locator('summary').click();
       await expect(row.getByRole('textbox', { name: 'Region', exact: true })).toHaveValue('local');
       await expect(row.getByRole('textbox', { name: 'Region', exact: true })).toBeDisabled();
       await expect(row.getByText(words.providerOptions.fixedByProvider, { exact: true })).toBeVisible();

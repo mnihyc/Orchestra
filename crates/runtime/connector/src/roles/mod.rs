@@ -199,6 +199,7 @@ impl Services {
                 version: found.version.clone(),
                 sha256: None,
                 daemon: false,
+                sign_in: None,
             })
     }
 }

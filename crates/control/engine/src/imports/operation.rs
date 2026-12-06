@@ -154,7 +154,7 @@ impl Request {
         let stored:Stored=sqlx::query_as("SELECT i.user_id,i.node_id,i.job_id,i.request,encode(sha256(convert_to(i.request::text,'UTF8')),'hex') request_hash,j.plan->$3 origin,j.kind,j.created_by FROM imports i JOIN jobs j ON j.id=$2 WHERE i.id=$1")
             .bind(self.import).bind(self.job).bind(MEMBER).fetch_optional(&mut *conn).await.map_err(DbError::from)?.ok_or_else(refused)?;
         let actual: Self = serde_json::from_value(stored.origin.ok_or_else(refused)?)
-            .map_err(EngineError::from)?;
+            .map_err(|_| refused())?;
         if stored.user_id != Some(self.user)
             || stored.node_id != Some(self.node)
             || stored.job_id != Some(self.job)

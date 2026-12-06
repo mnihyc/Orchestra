@@ -84,8 +84,9 @@ async fn host(world: &World, owner: Id, home: Option<Id>, name: &str) -> Id {
     .await
     .unwrap();
     if home.is_none() {
-        // System membership cannot make this attribution-only owner an ordinary reader.
-        for permission in ["host.view", "host.use", "host.manage"] {
+        // System membership cannot make this attribution-only owner an ordinary reader. Starting a resource of
+        // the system for its maker alone already names the maker in its Use row.
+        for permission in ["host.view", "host.manage"] {
             orch_db::queries::access::testing::add_entry(
                 &mut conn,
                 &orch_db::queries::access::PageKey::new("host", id, "live"),
