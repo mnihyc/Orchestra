@@ -1186,40 +1186,11 @@ impl RoleHandler for ProviderRole {
     }
 
     async fn connected(&self, _session: Id) {
-        let _discovery = self.discovery.lock().await;
-        self.announced_sign_ins
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
-        if let Some(hosting) = self.services.agents.get() {
-            for found in crate::facts::local_sign_ins(hosting).await {
-                let key = (found.harness_kind.clone(), found.identity.clone());
-                if self
-                    .announced_sign_ins
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .contains(&key)
-                {
-                    continue;
-                }
-                match self
-                    .services
-                    .publisher
-                    .publish(Stream::Machine, Event::ProviderFound(found))
-                    .await
-                {
-                    Ok(()) => {
-                        self.announced_sign_ins
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .insert(key);
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "a locally found sign-in could not be reported")
-                    }
-                }
-            }
-        }
+        self.announce_sign_ins(true).await;
+    }
+
+    async fn sign_in_changed(&self) {
+        self.announce_sign_ins(false).await;
     }
 
     async fn recover(&self) {
@@ -1255,6 +1226,57 @@ impl RoleHandler for ProviderRole {
 }
 
 impl ProviderRole {
+    /// Tells the system of each program that says it is signed in on this machine, once per sign-in. On a new
+    /// connection everything is told again; afterwards only a program that newly says so.
+    async fn announce_sign_ins(&self, all: bool) {
+        let _discovery = self.discovery.lock().await;
+        let Some(hosting) = self.services.agents.get() else {
+            return;
+        };
+        let signed_in = self.services.local_harnesses.signed_in_kinds();
+        {
+            let mut announced = self
+                .announced_sign_ins
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if all {
+                announced.clear();
+            } else if signed_in
+                .iter()
+                .all(|kind| announced.iter().any(|(told, _)| told == kind))
+            {
+                return;
+            }
+        }
+        for found in crate::facts::local_sign_ins(hosting, &signed_in).await {
+            let key = (found.harness_kind.clone(), found.identity.clone());
+            if self
+                .announced_sign_ins
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&key)
+            {
+                continue;
+            }
+            match self
+                .services
+                .publisher
+                .publish(Stream::Machine, Event::ProviderFound(found))
+                .await
+            {
+                Ok(()) => {
+                    self.announced_sign_ins
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(key);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "a locally found sign-in could not be reported");
+                }
+            }
+        }
+    }
+
     fn open_lease(
         &self,
         body: &orch_link_contract::commands::LeaseOpen,
