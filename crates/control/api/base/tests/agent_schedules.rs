@@ -481,6 +481,7 @@ async fn an_agent_schedule_keeps_the_actual_starters_key_deadline_instead_of_min
         .call(ThreadInputCreate, &[&thread])
         .token(&secret)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             content: vec![ContentPart::Text {
                 text: "Schedule the requested follow-up".into(),
             }],

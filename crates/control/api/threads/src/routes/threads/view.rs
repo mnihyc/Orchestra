@@ -601,6 +601,7 @@ async fn thread_with_parts(
                 orch_tools_of(conn, id, environment, binding).await?
             };
             Some(ThreadBinding {
+                program_commands: binding.program_commands.clone(),
                 session_skills: binding.session_skills.clone(),
                 call_route: if inspecting {
                     None

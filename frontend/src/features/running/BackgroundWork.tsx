@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { BackgroundCommand, BackgroundWakeStatus, BackgroundWork, ThreadBackground } from '@/generated/api-types';
 import { Button } from '@/ui/Button';
+import { Tooltip } from '@/ui/Tooltip';
 import { backgroundName, backgroundNotice } from './backgroundWake';
 
 export function BackgroundWorkLine({ status, canManage, mayEnd, onSetting, onEnd, children, showHeldCompletions = true, endUnavailableReason }: {
@@ -20,8 +21,15 @@ export function BackgroundWorkLine({ status, canManage, mayEnd, onSetting, onEnd
 }) {
   const { t } = useTranslation();
   if (status === null || status.tasks.length === 0 && status.held_completions === 0 && !status.refresh_deferred) return children ?? null;
-  const notice = backgroundNotice(status, t);
-  const setting = t(status.effective ? 'backgroundWake.settingOn' : 'backgroundWake.settingOff');
+  const running = status.tasks.some((task) => task.state === 'running');
+  const wakes = status.setting && status.effective;
+  // While work runs and will wake the thread, the notice, the deferred update and the billing are one quiet line; the rest is its tooltip.
+  const calm = running && wakes;
+  const notice = calm ? t('thread.header.continuesInBackground') : backgroundNotice(status, t);
+  const rest = calm ? [backgroundNotice(status, t), status.refresh_deferred ? t('backgroundWake.deferred') : null, t('backgroundWake.overlapBilling')].filter((line) => line !== null).join('\n') : '';
+  // Wake is on unless somebody turned it off: only an Off is worth a label; while it is on, the notice (a button for whoever manages it) opens the setting.
+  const wakeOff = !status.effective || !status.setting;
+  const setting = t('backgroundWake.settingOff');
   const tasks = children === undefined ? status.tasks : status.tasks.filter((task) => task.kind === 'command');
   return <div role="group" aria-label={t('backgroundWake.work')} className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1" data-background-work>
     {tasks.length > 0 && <ul className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
@@ -39,11 +47,12 @@ export function BackgroundWorkLine({ status, canManage, mayEnd, onSetting, onEnd
     </ul>}
     {children}
     <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted" data-background-wake-notice>
-      {notice !== null && <span>{notice}</span>}
-      {canManage ? <Button size="sm" variant="ghost" onClick={onSetting}>{setting}</Button> : <span>{setting}</span>}
+      {notice !== null && (calm ? <Tooltip content={<span className="whitespace-pre-line">{rest}</span>}>{canManage ? <Button size="sm" variant="ghost" data-background-continues onClick={onSetting}>{notice}</Button> : <span tabIndex={0} data-background-continues>{notice}</span>}</Tooltip>
+        : canManage && !wakeOff ? <Button size="sm" variant="ghost" onClick={onSetting}>{notice}</Button> : <span>{notice}</span>)}
+      {wakeOff && (canManage ? <Button size="sm" variant="ghost" onClick={onSetting}>{setting}</Button> : <span>{setting}</span>)}
       {status.setting !== status.effective && <span>{t(status.setting ? 'backgroundWake.pendingOn' : 'backgroundWake.pendingOff')}</span>}
-      {status.refresh_deferred && <span>{t('backgroundWake.deferred')}</span>}
-      {status.tasks.some(task=>task.state==='running') && <span>{t('backgroundWake.overlapBilling')}</span>}
+      {!calm && status.refresh_deferred && <span>{t('backgroundWake.deferred')}</span>}
+      {!calm && running && <span>{t('backgroundWake.overlapBilling')}</span>}
     </span>
     {showHeldCompletions && status.held_completions > 0 && <span className="min-w-0 wrap-anywhere text-xs text-text-muted" data-background-held>{t('backgroundWake.held', { count: status.held_completions })}</span>}
   </div>;

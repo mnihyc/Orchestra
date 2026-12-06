@@ -1255,6 +1255,7 @@ impl Engine {
         selection: Option<orch_api_contract::input_schedules::NativeInvocation>,
         receipt_only: bool,
         operands: Option<&InputSourceOperands>,
+        draft_sent: bool,
     ) -> Result<SubmittedProjection, InputError> {
         let caller = principal.caller().clone();
         self.submit_input_projected_with(
@@ -1266,6 +1267,7 @@ impl Engine {
             selection,
             receipt_only,
             operands,
+            draft_sent,
         )
         .await
     }
@@ -1396,7 +1398,7 @@ impl Engine {
         selection: Option<orch_api_contract::input_schedules::NativeInvocation>,
     ) -> Result<Submitted, InputError> {
         self.submit_input_projected_with(
-            tx, caller, now, thread_id, request, selection, false, None,
+            tx, caller, now, thread_id, request, selection, false, None, false,
         )
         .await?
         .full()
@@ -1416,6 +1418,7 @@ impl Engine {
         selection: Option<orch_api_contract::input_schedules::NativeInvocation>,
         receipt_only: bool,
         operands: Option<&InputSourceOperands>,
+        draft_sent: bool,
     ) -> Result<SubmittedProjection, InputError> {
         let (finished, submitted, interrupt) = {
             let mut unit = Unit::new(&mut tx, now);
@@ -1432,6 +1435,10 @@ impl Engine {
                 )
                 .await?;
             let (mut submitted, interrupt) = taken.project(&mut *unit.conn, receipt_only).await?;
+            if submitted.created && draft_sent {
+                // The request says the person's own draft is what was sent: it goes with it, in the same transaction.
+                threads::drop_sent_draft(&mut *unit.conn, caller.user(), thread_id, now).await?;
+            }
             let finished = unit.finish().await?;
             if submitted.created {
                 submitted.seq = finished

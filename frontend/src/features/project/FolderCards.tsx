@@ -13,10 +13,10 @@ import { EmptyState } from '@/ui/EmptyState';
 
 import { AttentionChips } from '@/features/org/ProjectCards';
 import { NodeMenuButton } from '@/features/navigation/NodeMenu';
-import { PlaceLink, type PlaceStats, placeOfRow, placeStats } from '@/features/navigation/places';
+import { atLeast, PlaceLink, type PlaceStats, placeOfRow, placeStats } from '@/features/navigation/places';
 import type { AttentionFilter, TreeNode } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
-import { reloadOrgTree } from '@/realtime/live';
+import { reloadOrgTree, useTreeBelow } from '@/realtime/live';
 import { type OrgTree, useOrgTree } from '@/realtime/stores/tree';
 import { Section } from '@/shell/Page';
 import { ErrorState } from '@/ui/ErrorState';
@@ -74,7 +74,7 @@ export function holdings(rows: ReadonlyMap<string, TreeNode>, id: string): { top
 const CARD =
   'group relative flex min-w-0 items-start gap-3 px-3 py-2 transition-colors hover:bg-bg-subtle';
 
-function FolderCard({ row, tree, select, onPick }: { row: TreeNode; tree: OrgTree; select: ReactNode; onPick: (event: MouseEvent<HTMLLIElement>) => void }) {
+function FolderCard({ row, tree, partial, select, onPick }: { row: TreeNode; tree: OrgTree; partial: boolean; select: ReactNode; onPick: (event: MouseEvent<HTMLLIElement>) => void }) {
   const { t } = useTranslation();
   const stats = useMemo(() => placeStats(tree.nodes, row.id), [tree.nodes, row.id]);
   const held = useMemo(() => holdings(tree.nodes, row.id), [tree.nodes, row.id]);
@@ -91,10 +91,10 @@ function FolderCard({ row, tree, select, onPick }: { row: TreeNode; tree: OrgTre
               {row.name}
             </PlaceLink>
           </h3>
-      <AttentionChips stats={stats} />
+      <AttentionChips stats={stats} partial={partial} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text-muted">
-        <span>{t('places.cards.topics', { count: held.topics })}</span>
-        {held.folders > 0 && <span>{t('places.cards.folders', { count: held.folders })}</span>}
+        <span>{atLeast(t('places.cards.topics', { count: held.topics }), partial)}</span>
+        {held.folders > 0 && <span>{atLeast(t('places.cards.folders', { count: held.folders }), partial)}</span>}
         {stats.lastActivity !== null && (
           <RelativeTime at={stats.lastActivity} />
         )}
@@ -118,6 +118,8 @@ export function FolderCards({ projectId, orgId, expected, filters }: FolderCards
   const { t } = useTranslation();
   const locale = useAppearance((state) => state.locale);
   const tree = useOrgTree(orgId);
+  // The folders and what is inside them are read for this page itself: the left bar holds only the branches it has open.
+  const below = useTreeBelow(orgId, projectId);
   const folders = useMemo(() => foldersOf(tree.nodes, projectId, filters.archived, locale), [tree.nodes, projectId, filters.archived, locale]);
   const shown = useMemo(
     () => folders.filter((row) => folderStays(row, placeStats(tree.nodes, row.id), filters)),
@@ -135,11 +137,11 @@ export function FolderCards({ projectId, orgId, expected, filters }: FolderCards
   };
 
   // Nothing to say about folders where there are none, and the tree has said so.
-  if ((tree.loaded || expected === 0) && folders.length === 0) return null;
+  if ((below.loaded || expected === 0) && folders.length === 0) return null;
   const narrowed = folders.length - shown.length;
   return (
     <Section id="project-folders" title={t('folders.title')} lead={narrowed > 0 ? t('folders.narrowed', { count: narrowed }) : undefined}>
-      {!tree.loaded && tree.error === null ? (
+      {!below.loaded && below.error === null ? (
         <ul className="rounded-lg border border-border bg-surface" aria-hidden>
           {Array.from({ length: Math.min(Math.max(expected, 1), 3) }, (_, index) => (
             <li key={index} className={CARD}>
@@ -148,8 +150,8 @@ export function FolderCards({ projectId, orgId, expected, filters }: FolderCards
             </li>
           ))}
         </ul>
-      ) : !tree.loaded ? (
-        <ErrorState compact error={tree.error} onRetry={() => reloadOrgTree(orgId)} />
+      ) : !below.loaded ? (
+        <ErrorState compact error={below.error} onRetry={() => reloadOrgTree(orgId)} />
       ) : shown.length === 0 ? (
         <EmptyState compact title={t('folders.noneMatch')} />
       ) : (
@@ -159,7 +161,7 @@ export function FolderCards({ projectId, orgId, expected, filters }: FolderCards
           </SelectedBar>}
           <ul data-places-list className="divide-y divide-border rounded-lg border border-border bg-surface">
             {shown.map((row) => (
-              <FolderCard key={row.id} row={row} tree={tree}
+              <FolderCard key={row.id} row={row} tree={tree} partial={below.loaded && !below.complete}
                 select={<RowBox name={row.name} checked={selection.isTicked(row)} onChange={(on, range) => selection.toggle(row, on, range)} />}
                 onPick={(event) => { selection.click(row, event); }} />
             ))}
