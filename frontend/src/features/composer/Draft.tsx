@@ -31,6 +31,8 @@ export const DRAFT_SAVE_AFTER_MS = 1_000;
 // confirmed content, including a clear after sending, without changing the typing debounce.
 interface DraftWrite { key: string; request: Promise<void>; settled: boolean }
 const draftWrites = new Map<string, DraftWrite>();
+/** How many writes of drafts were begun: a message sent between two readings of it saw none begin. */
+let draftWritesBegun = 0;
 const draftWriters = new Map<string, Map<symbol, () => void>>();
 const draftNotices = new Map<string, () => void>();
 let draftLifetime = 0;
@@ -66,7 +68,8 @@ function useDraftWriter(threadId: string, enabled: boolean, storeKey: string): b
   return useSyncExternalStore(subscribe, snapshot);
 }
 
-function writeDraftOnce(threadId: string, content: ContentPart[], delivery: Delivery, storeKey = threadId, nativeAction?: NativeInvocation | null, stillCurrent?: () => boolean): Promise<void> {
+function writeDraftOnce(threadId: string, content: ContentPart[], delivery: Delivery, storeKey = threadId, nativeAction?: NativeInvocation | null, stillCurrent?: () => boolean, alreadyDone = false): Promise<void> {
+  // `alreadyDone`: the server emptied the draft itself when it took the message in; only what the page keeps of it is settled. The caller says so only when no save was under way or began while the message was on its way: a save that lands after the input was taken in would bring the draft back, and the clear then follows it.
   const clear = content.length === 0;
   const key = clear && nativeAction === undefined ? 'cleared' : JSON.stringify({ content, delivery, nativeAction });
   const previous = draftWrites.get(threadId);
@@ -78,6 +81,7 @@ function writeDraftOnce(threadId: string, content: ContentPart[], delivery: Deli
   const write = async () => {
     // A queued write from the previous account must never use the next account's credentials.
     if (lifetime !== draftLifetime || stillCurrent?.() === false) return;
+    if (alreadyDone) { acknowledged = true; return; }
     try {
       if (clear && nativeAction === undefined) await clearDraftText(threadId);
       else if (nativeAction === undefined) await saveDraft(threadId, content, delivery);
@@ -89,6 +93,7 @@ function writeDraftOnce(threadId: string, content: ContentPart[], delivery: Deli
   };
   const request = previous === undefined ? write() : previous.request.catch(() => undefined).then(write);
   const pending = { key, request, settled: false };
+  draftWritesBegun += 1;
   draftWrites.set(threadId, pending);
   void request.then(() => {
     if (lifetime !== draftLifetime) return;
@@ -326,8 +331,8 @@ export function noteSteerRefusal(target: ThreadReadTarget, turnId: string | null
   }
 }
 
-/** Sends a message. The box has been emptied by the caller; a refusal gives the text back. */
-export function submitInput(target: ThreadReadTarget, message: string | ContentPart[], delivery: Delivery, bypass?: LimitBypassRequest, clientId: string = newActKey(), plan = false): void {
+/** Sends a message. The box has been emptied by the caller; a refusal gives the text back. `fromBox`: the message is what the box held, so that the server drops the person's draft with it (a message sent again, or sent from elsewhere, leaves a draft being written alone). */
+export function submitInput(target: ThreadReadTarget, message: string | ContentPart[], delivery: Delivery, bypass?: LimitBypassRequest, clientId: string = newActKey(), plan = false, fromBox = false): void {
   const read = typeof target === 'string' ? defaultThreadRead(target) : target;
   const threadId = read.threadId;
   const lifetime = draftLifetime;
@@ -339,8 +344,10 @@ export function submitInput(target: ThreadReadTarget, message: string | ContentP
   const entry: SendingInput = { clientId, content, delivery, bypass, ...(plan ? { plan } : {}), state: 'sending', at: new Date().toISOString(),
     ...(continuation === undefined ? {} : { continuationId: continuation }) };
   setSending(threadId, (list) => [...list.filter((held) => held.clientId !== clientId), entry]);
+  const writesBegun = draftWritesBegun;
+  const saving = draftWrites.get(threadId)?.settled === false;
   composerWriter.clearRefusal(threadId);
-  sendInput(target, { content, delivery, clientId, ...(bypass === undefined ? {} : { bypass }), ...(plan ? { plan } : {}) }).then(
+  sendInput(target, { content, delivery, clientId, ...(bypass === undefined ? {} : { bypass }), ...(plan ? { plan } : {}), ...(fromBox ? { draftSent: true } : {}) }).then(
     (reply) => {
       if (lifetime !== draftLifetime) return;
       // The answer is taken like a row that came by the socket.
@@ -348,7 +355,7 @@ export function submitInput(target: ThreadReadTarget, message: string | ContentP
       setSending(threadId, (list) => list.filter((held) => held.clientId !== clientId));
       const current = useComposerStore.getState();
       if ((current.text[threadId] ?? '') === '' && (current.parts[threadId]?.length ?? 0) === 0) {
-        void writeDraftOnce(threadId, [], 'queue').catch(() => undefined);
+        void writeDraftOnce(threadId, [], 'queue', threadId, undefined, undefined, fromBox && !saving && draftWritesBegun === writesBegun).catch(() => undefined);
       }
     },
     (error: unknown) => {
