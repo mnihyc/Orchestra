@@ -333,3 +333,35 @@ describe('a turn that background work woke', () => {
     expect(ids(buildRows(viewOf([wake, other, answer]), options()))).toContain('other');
   });
 });
+
+describe('the provider usage state in a thread', () => {
+  const warning = (id: string, turnId: string, status = 'allowed_warning'): Item =>
+    ({ ...report('rate_limit', { status, limit_type: 'seven_day' }, { turn_id: turnId }, id), turn_id: turnId });
+  const twoTurns = [turn('t1', { ordinal: 1, state: 'completed', inputId: 'u-input' }), turn('t2', { ordinal: 2, state: 'completed', inputId: 'u2-input' })];
+
+  it('is told once while it stays as it is, and told again when it changes', () => {
+    const items = [
+      userMessage('hello', 'hello', { author: ADA, turn: 't1' }), agentMessage('one', 'ok', { turn: 't1' }), warning('first', 't1'),
+      userMessage('again', 'again', { author: ADA, turn: 't2' }), agentMessage('two', 'ok', { turn: 't2' }), warning('second', 't2'),
+    ];
+    expect(ids(buildRows(viewOf(items, twoTurns), options()))).toEqual(['hello', 'one', 'first', 'again', 'two']);
+    // The same standing state is kept as it was recorded where everything is asked for.
+    expect(ids(buildRows(viewOf(items, twoTurns), options({ detail: 'diagnostics' })))).toContain('second');
+    const changed = [...items.slice(0, 5), warning('second', 't2', 'rejected')];
+    expect(ids(buildRows(viewOf(changed, twoTurns), options()))).toContain('second');
+  });
+
+  it('never stands between two parts of the work of one turn', () => {
+    const items = [
+      userMessage('hello', 'hello', { author: ADA, turn: 't1' }),
+      command('first', { command: 'ls', exit: 0, turn: 't1' }), warning('usage', 't1'),
+      command('second', { command: 'pwd', exit: 0, turn: 't1' }), agentMessage('answer', 'ok', { turn: 't1' }),
+    ];
+    const rows = buildRows(viewOf(items), options());
+    const work = rows.filter((row) => row.kind === 'work');
+    expect(work).toHaveLength(1);
+    expect(work[0]).toMatchObject({ ids: ['first', 'second'] });
+    const kinds = rows.map((row) => row.kind === 'item' ? row.id : row.kind);
+    expect(kinds.indexOf('usage')).toBeGreaterThan(kinds.indexOf('footer'));
+  });
+});
