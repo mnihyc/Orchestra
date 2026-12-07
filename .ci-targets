@@ -1,0 +1,4 @@
+test -p orch-connector-core --test real_harnesses
+test -p orch-connector-core --test orch_server_harnesses
+test -p orch-connector-core --test source_golden
+test -p orch-conformance
