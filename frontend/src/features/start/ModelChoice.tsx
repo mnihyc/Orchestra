@@ -3,10 +3,11 @@
  * A change of model to one of another provider keeps the agent where it still works with that provider and otherwise
  * takes the first that does, and one line says so. A list of more than eight rows has search, and its own scroll.
  */
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
 import type { StartOptions } from '@/api/start';
-import { type AgentChoice, AgentChip, agentAfterProvider, agentChangedWords, agentChoicesOf, type ProviderChoice } from '@/features/composer/BindingLists';
+import { type AgentChoice, AgentChip, agentAfterProvider, agentChangedWords, agentChoicesOf, type ProviderChoice, refusalOf } from '@/features/composer/BindingLists';
 import { effortGroups, optionName } from '@/features/composer/modelRows';
 import { ChoiceChip } from '@/features/composer/PickList';
 import { ProviderModelChip, providerModelsOf } from '@/features/composer/ProviderModelChip';
@@ -16,7 +17,7 @@ import { offeredChoice } from '@/i18n/choices';
 import { SourceSettingLink } from '@/features/settings/SourceSettingLink';
 import type { ApprovalDefaultResolution, ModelOption } from '@/generated/api-types';
 
-import type { Picks, Resolved } from './choices';
+import { agentWorksOn, modelName, type Picks, providersForAgent, type Resolved, speaksNatively } from './choices';
 
 /** The agents of one provider as the dialog may start them: what the server lists for it, those that cannot be started marked. */
 function agentsOf(options: StartOptions, resolved: Resolved, providerId: string): AgentChoice[] {
@@ -26,6 +27,31 @@ function agentsOf(options: StartOptions, resolved: Resolved, providerId: string)
   });
 }
 
+/** The line under the choices that says what an earlier choice changed: said at once, or, where the model was changed with the
+ * agent, in the name of the model that stands now. */
+export type AgentNotice = string | { agent: string } | null;
+export function agentNoticeWords(notice: AgentNotice, resolved: Resolved, t: TFunction): string | null {
+  if (notice === null || typeof notice === 'string') return notice;
+  return resolved.model === null ? null : t('start.agent.modelChanged', { model: modelName(resolved.model), agent: notice.agent });
+}
+
+/** Every agent a provider can run with, not only those of the provider that is chosen: the agent leads, so none is shut for
+ * the sake of the model, and choosing one the provider does not run changes the provider and model to ones that do. */
+export function leadingAgents(options: StartOptions, resolved: Resolved): AgentChoice[] {
+  const current = resolved.provider === null ? [] : agentsOf(options, resolved, resolved.provider.id).filter((choice) => choice.fits);
+  const known = new Set(current.map((choice) => choice.id));
+  const elsewhere = new Map<string, AgentChoice>();
+  for (const row of resolved.providers) {
+    for (const entry of row.entry.agents) {
+      if (known.has(entry.agent.id) || elsewhere.get(entry.agent.id)?.usable === true) continue;
+      const works = agentWorksOn(options, row, entry.agent.id);
+      const refusal = works ? undefined : refusalOf(entry);
+      elsewhere.set(entry.agent.id, { id: entry.agent.id, name: entry.agent.name, fits: true, usable: works, reason: works ? null : entry.reason, ...(refusal === undefined ? {} : { refusal }) });
+    }
+  }
+  return [...current, ...elsewhere.values()];
+}
+
 export function StartModelChoice({ options, resolved, names, disabled = false, onPick }: {
   options: StartOptions;
   resolved: Resolved;
@@ -33,7 +59,7 @@ export function StartModelChoice({ options, resolved, names, disabled = false, o
   names: ReadonlyMap<string, string>;
   disabled?: boolean;
   /** What the choice changes of the picks, and the line to say where it changed the agent. */
-  onPick: (patch: Partial<Picks>, notice: string | null) => void;
+  onPick: (patch: Partial<Picks>, notice: AgentNotice) => void;
 }) {
   const { t } = useTranslation();
   const providers = providerModelsOf(options).map((entry) => ({ ...entry, provider: { ...entry.provider, name: names.get(entry.provider.id) ?? entry.provider.name } }));
@@ -66,22 +92,31 @@ export function StartModelChoice({ options, resolved, names, disabled = false, o
   </>;
 }
 
-/** The agent of a thread that is about to start: those that work with the provider of the chosen model, the rest greyed. */
+/** The agent of a thread that is about to start: every agent a provider can run, the one that leads. Choosing one the chosen
+ * provider does not run takes the provider and model that do (the program's own model first), and says so. */
 export function StartAgentChoice({ options, resolved, names, disabled = false, onPick }: {
   options: StartOptions;
   resolved: Resolved;
   names: ReadonlyMap<string, string>;
   disabled?: boolean;
-  onPick: (agent: string) => void;
+  onPick: (patch: Partial<Picks>, notice: AgentNotice) => void;
 }) {
   const { t } = useTranslation();
   const provider = resolved.provider;
   const approval = resolved.agent?.entry.approval_resolution;
   const facts = <ApprovalDefaultFacts approval={approval} />;
   if (provider === null) return null;
-  return <AgentChip choices={agentsOf(options, resolved, provider.id)} value={resolved.agent?.id ?? ''} name={resolved.agent?.entry.agent.name ?? ''}
+  const choose = (choice: AgentChoice) => {
+    const best = providersForAgent(options, choice.id)[0];
+    // The provider that stands is kept where it runs the agent and speaks its program as well as any does; else the best takes its place.
+    const keep = best === undefined || options.defaults.locks.provider
+      || agentWorksOn(options, provider, choice.id) && (speaksNatively(options, provider, choice.id) || !speaksNatively(options, best, choice.id));
+    if (keep) onPick({ agent: choice.id, provider: provider.id, arrangement: null }, null);
+    else onPick({ agent: choice.id, provider: best.id, model: null, effort: null, arrangement: null }, { agent: choice.name });
+  };
+  return <AgentChip choices={leadingAgents(options, resolved)} value={resolved.agent?.id ?? ''} name={resolved.agent?.entry.agent.name ?? ''}
     facts={facts} fragment={approval?.reason === undefined || approval.reason === null ? undefined : <span className="text-sm text-text-muted">{t('start.approvalFacts.replaced', { mode: approval.effective === null ? t('factDisclosure.notReported') : offeredChoice(t, 'approvalMode', approval.effective)?.name ?? approval.effective })}</span>}
-    provider={names.get(provider.id) ?? provider.entry.provider.name} disabled={disabled || options.defaults.locks.agent} reason={options.defaults.locks.agent ? t('start.locks.agent') : undefined} onChoose={(choice) => onPick(choice.id)} />;
+    provider={names.get(provider.id) ?? provider.entry.provider.name} disabled={disabled || options.defaults.locks.agent} reason={options.defaults.locks.agent ? t('start.locks.agent') : undefined} onChoose={choose} />;
 }
 
 export function ApprovalDefaultFacts({ approval }: { approval?: ApprovalDefaultResolution | null }) {
