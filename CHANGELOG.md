@@ -2,6 +2,107 @@
 
 All notable changes to Orch, newest first. Each version has the same parts, in the form of [the template](.github/release-notes/TEMPLATE.md); the entry for a version is also its release page.
 
+## 0.1.4
+
+Your own computer as a working place: threads in any of its directories, several at once, every turn recorded and restorable, and an agent program's sign-in that is followed by itself.
+
+**Status:** Stable. **Released:** 2026-12-08. [Upgrade notes](#upgrade-notes) · [Downloads](#downloads) · [Full list of changes](https://github.com/mnihyc/Orchestra/compare/v0.1.3...v0.1.4)
+
+### Upgrade notes
+
+- Install it by its tag in a new directory: `./update.sh first-start v0.1.4`.
+- This version requires a fresh installation with a fresh database. Settings, data and keys of 0.1.2 and 0.1.3 are not carried over.
+- Set `[system] public_url` to the address people open.
+- **Add machine** now allows the home directory of a person's own computer for environments. Turn **Folders: Home** off in the dialog to allow only the folder for work.
+- Where an agent program on an added machine is already signed in, its provider is made without a further step. Turn **Use the agent programs found** off to add none.
+
+### Breaking changes
+
+- A fresh installation is required (see above).
+- Configuration keys that were replaced or removed are refused at start like any unknown key. There is no compatibility layer for 0.1.x configuration files.
+
+### Highlights
+
+- **Any directory of your own computer.** **Where it runs** offers "Another directory on" each of your machines: pick a root, type the rest, and the thread works there.
+- **Turns are recorded in large directories.** A directory too big to index is recorded from the files `.gitignore` leaves in, several threads at once, and a turn that was not recorded says why.
+- **A sign-in that is followed.** When an agent program's sign-in ends, the thread says so within seconds and keeps your message; when it returns, the message is sent by itself.
+- **A first day without setup steps.** **Add machine** connects, finds the agent programs and their sign-in, and a thread made with every default answers.
+- **A working thread that reads well.** Background work is one run, a plan keeps its buttons in view, and the view follows the answer after you send.
+- **Search in files** goes on by itself, shows how far it has looked and can be stopped.
+
+### Changes
+
+#### Added
+- **Add machine** offers Files and Terminal of a person's own computer, and each can be switched off for a machine.
+- The composer's slash list shows the agent program's own commands.
+- A provider that lost its sign-in offers **Check sign-in**.
+- Restore says how many files it will restore and how many it will remove before you confirm.
+
+#### Changed
+- New thread suggests a provider and an agent that can start on the chosen environment's computer, and says why the provider used last cannot be used.
+- Two models of one name are told apart by their provider in the model list.
+- A thread title that does not fit its row wraps to a second line.
+- The phone composer shows its controls in two rows.
+- Creating a thread, sending a message and changing a composer setting ask the server for less.
+- A file search works in slices of two seconds (`workspace.search_slice_secs`) and reads each file once.
+
+#### Fixed
+- A thread made with every default sends its first message without stopping for a source or a tool access choice.
+- After you send, the view follows the answer from wherever you were reading.
+- On a fresh installation the first administrator may use the bundled host.
+- New thread no longer suggests an agent profile for a subscription that another profile signed in to.
+- `./update.sh doctor` no longer reports the edge as failed on an installation whose public address is the host's own loopback address.
+- Deleting a topic no longer removes its environments without saying so.
+- Disabling a provider happens at once, with **Undo**.
+- With administrator mode on, adding a provider in a new container for another person no longer fails with a server error.
+- A machine that goes offline is said on its threads within about a second.
+- Text typed into a file and not saved stays when the file is deleted, and a saved edit is what its tab shows when you come back.
+- A fork that shares its environment starts an environment that was stopped.
+- **Stop** on a turn that has already ended answers at once.
+- An archive or import job whose original request can no longer be read ends instead of waiting.
+- Remembered choices no longer add several buttons named "Details" to one screen.
+- An environment's Browsers and Displays tabs stay open when a live frame arrives before their first page.
+- Share opens with its field ready for typing, and a long conversation can be read up to its top.
+
+### Known issues
+
+- An environment's folder that is removed and made again while its connector runs is not recorded, and its turns can say that no file changed. Restart the connector on that machine.
+- The first turn in a very large directory, and the first after its connector restarts, is not recorded while the directory is read for the first time; the turn says so.
+- A directory with more than 250,000 files that recordings include is not recorded; the turn says so. Raise `workspace.index_entries` for that environment.
+- In a very large directory a turn's start, and on any machine the Terminal panel and saving a file, can take one to two seconds.
+- In the thread page's **Where it runs** dialog some long values are cut with no way to read them whole from the keyboard, and two of its buttons share a name.
+- On a thread whose message was not delivered, Undo of a move or of an archive can answer "A newer revision prevents Undo" and change nothing.
+- Google Gemini and Antigravity have not yet been tested against a live account.
+- A connector whose disk filled up may stop reconnecting until it is restarted.
+- A model pool cannot yet be chosen as a thread's model.
+- The Files view and a thread's raw event log still clear while they are read again.
+- Lines such as "Unrecognized Codex event …" can appear in conversations.
+- A thread's native history is not imported across builds of an agent program; the conversation is carried over as items.
+- Claude Code older than 2.1.319 and Codex older than 0.167.0 do not start.
+- Copying a thread with a very long history can exceed the API's 15-second statement limit and fail.
+
+The known issues of 0.1.3 that are not listed here are fixed.
+
+### Compatibility
+
+| | Tested |
+|---|---|
+| Claude Code | 2.1.322 (pinned) |
+| Codex | 0.167.2 (pinned) |
+| Server, node and managed environments | Linux x86_64, Linux ARM64 |
+| Connectors | Linux, macOS (Intel, Apple silicon), Windows (x86_64, ARM64) |
+
+### Downloads
+
+| File | For |
+|---|---|
+| `orch-deploy-v0.1.4.tar.gz` | The deployment directory (install and update) |
+| `orch-server-linux-<arch>.zip`, `orch-frontend-dist.tar.gz`, `orchctl-linux-<arch>-musl` | The server, the web application, the command line |
+| `orch-connector-<os>-<arch>` | The connector for a person's own machine |
+| `orch-node-linux-<arch>-musl` | The node for a Linux host |
+| `update.sh` | The updater: installs a release by its tag (`./update.sh first-start v0.1.4`) and checks every file against `version.json` |
+| `version.json` | Every file with its size and checksum; `update.sh` checks each file against it before it installs anything |
+
 ## 0.1.3
 
 A preview of the next release: agents and their sub-agents in the thread, Claude Code through Orch from its first turn to Stop, shortcuts, and faster pages that do not stop to ask.
@@ -11,6 +112,7 @@ A preview of the next release: agents and their sub-agents in the thread, Claude
 ### Upgrade notes
 
 - Install it by its tag in a new directory: `./update.sh first-start v0.1.3`. `latest` still installs 0.1.2.
+- After the first start and **/setup**, give yourself use of the bundled host: turn **As admin** on, open **Resources › Hosts › orch-node › Access**, add yourself under **Permissions** with **Can use**, then turn As admin off. Until then Add provider's default container and Add environment from a template find no host.
 - This version requires a fresh installation with a fresh database. Settings, data and keys of 0.1.2 are not carried over.
 - Set `[system] public_url` to the address people open.
 - Issue fresh personal and service-account API keys. Each key includes the public key ID shown in lists and audit events.
@@ -70,7 +172,14 @@ A preview of the next release: agents and their sub-agents in the thread, Claude
 
 ### Known issues
 
-- On a busy server, the first opening of Home, Providers and Machines can still take longer than a second, and the first page after about ten idle minutes is slower than the next ones.
+- On a fresh installation nobody, the first administrator included, may use the bundled host, so Add provider's default container and Add environment from a template answer that no host can run them. Give yourself **Can use** on it as the upgrade notes say.
+- On an installation whose public address is the host's own loopback address (as in the trial setup), `./update.sh doctor` and `orchctl doctor` in the API container report edge-page and edge-api as failed: from inside the container that address is the container itself. The checks from the host that follow pass, and on an address the containers can reach nothing fails.
+- New thread may suggest the built-in Claude Code profile with **Use local sign-in** for a subscription that another profile signed in to. Its first message then stays queued with "Agent setup unavailable: the provider and the harness have no form of the credential in common." Choose the subscription's own profile as **Agent** and run the thread in an environment you manage, for example **New environment** under **Where it runs**. On a directory of a machine that keeps file writes through Orch off, a thread made with New thread waits with "The source could not be prepared".
+- Deleting a topic also removes its environments without saying so, and Undo brings the topic back without them.
+- On a thread whose message was not delivered, Undo of a move or of an archive can answer "A newer revision prevents Undo" and change nothing.
+- Disabling a provider still asks in a dialog first.
+- With administrator mode on, adding a provider in a new container for another person can fail with a server error; add it with administrator mode off, or choose an environment under **Run the connection on**.
+- Over a slow connection (200 ms each way), a page can still take one to two seconds to open, and the first page after a pause three to six seconds. Switching between open tabs takes well under a second.
 - Google Gemini and Antigravity have not yet been tested against a live account.
 - A connector whose disk filled up may stop reconnecting until it is restarted.
 - A model pool cannot yet be chosen as a thread's model.
@@ -81,7 +190,7 @@ A preview of the next release: agents and their sub-agents in the thread, Claude
 - A thread's native history is not imported across builds of an agent program; the conversation is carried over as items.
 - Claude Code older than 2.1.319 and Codex older than 0.167.0 do not start.
 - Copying a thread with a very long history can exceed the API's 15-second statement limit and fail.
-- This preview was published before its whole automated test suite passed; some cases still fail.
+- The whole automated test run of this version, which ended after publishing, has failing cases in each area: server 150 of 13,601 (three more test groups left no record), page layout 1,520 of 2,908, page behaviour 865 of 3,094, speed 24 of 36 and development mode 8 of 207; the code checks for Linux, macOS and Windows and the dependency check fail too.
 
 The known issues of 0.1.2 are listed with that version.
 
@@ -100,6 +209,7 @@ The known issues of 0.1.2 are listed with that version.
 | `orch-server-linux-<arch>.zip`, `orch-frontend-dist.tar.gz`, `orchctl-linux-<arch>-musl` | The server, the web application, the command line |
 | `orch-connector-<os>-<arch>` | The connector for a person's own machine |
 | `orch-node-linux-<arch>-musl` | The node for a Linux host |
+| `update.sh` | The updater: installs a release by its tag (`./update.sh first-start v0.1.3`) and checks every file against `version.json` |
 | `version.json` | Every file with its size and checksum; `update.sh` checks each file against it before it installs anything |
 
 ## 0.1.2

@@ -12,11 +12,11 @@ publish.workspace = true
 [features]
 default = []
 test-observers = ["orch-link/test-observers"]
-test-support = ["dep:orch-telemetry", "dep:orch-blob-local", "dep:tracing-subscriber", "dep:orch-connector-core", "dep:orch-adapter-fake", "dep:orch-identity-oidc", "dep:orch-notifier-webhook", "dep:orch-testkit", "dep:tempfile", "dep:tokio-tungstenite"]
+test-support = ["dep:orch-blob-local", "dep:tracing-subscriber", "dep:orch-connector-core", "dep:orch-adapter-fake", "dep:orch-identity-oidc", "dep:orch-notifier-webhook", "dep:orch-testkit", "dep:tempfile", "dep:tokio-tungstenite"]
 
 [dependencies]
 inventory.workspace = true
-orch-telemetry = { workspace = true, optional = true }
+orch-telemetry.workspace = true
 orch-blob-local = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
 orch-connector-core = { workspace = true, optional = true }
