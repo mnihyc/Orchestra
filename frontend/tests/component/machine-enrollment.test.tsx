@@ -34,6 +34,16 @@ function reply(command:string):EnrollmentToken {return {token:'oenr_component.pi
 function connector(body:MachineEnrollmentTokenCreateBody):EnrollmentToken {
   return reply(`install.sh --roles '${body.roles?.join(',') ?? ''}' --delegate '${body.delegate?.join(',') ?? ''}'${body.dedicated===true?' --dedicated':''}`);
 }
+/** The dialog's first screen holds what a first day needs; the rest is under Options. */
+async function showAdd() {
+  const view=show(<AddMachineDialog onClose={vi.fn()}/>);
+  await userEvent.click(await screen.findByRole('button',{name:i18n.t('start.options.title')}));
+  return view;
+}
+async function showEntry(entry:'machine'|'host') {
+  if(entry==='machine')return showAdd();
+  return show(<AddHostDialog onClose={vi.fn()}/>);
+}
 async function showCommand() {const button=screen.getByRole('button',{name:i18n.t('machineInstallation.showCommand')});await waitFor(()=>expect(button).toBeEnabled());await userEvent.click(button);}
 /** The field's accessible name includes its visible optional marker in both languages. */
 function instanceName(name:string):boolean {
@@ -48,7 +58,7 @@ beforeEach(()=>{
 for(const locale of ['en','zh-CN'] as const) it(`names roles once and mints only on Show command (${locale})`,async()=>{
   await setLocale(locale);
   try {
-    const user=userEvent.setup();show(<AddMachineDialog onClose={vi.fn()}/>);
+    const user=userEvent.setup();await showAdd();
     const help=i18n.t('taskGuides.open',{title:i18n.t('taskGuides.connectMachine')});
     expect(screen.getAllByRole('button',{name:help})).toHaveLength(1);
     await user.click(screen.getByRole('button',{name:help}));
@@ -61,10 +71,9 @@ for(const locale of ['en','zh-CN'] as const) it(`names roles once and mints only
     await waitFor(()=>expect(screen.getByRole('button',{name:i18n.t('machineInstallation.showCommand')})).toBeEnabled());
     expect(screen.getByRole('button',{name:i18n.t('machineInstallation.showCommand')}).querySelector('[data-action-icon="show"].lucide-eye')).toBeInTheDocument();
     expect(createMachineToken).not.toHaveBeenCalled();expect(createHostToken).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('checkbox',{name:i18n.t('machines.add.roleChoices.provider.name')}));
     expect(createMachineToken).not.toHaveBeenCalled();
     await showCommand();
-    expect(await screen.findByText("install.sh --roles 'environment,agent,provider' --delegate '' --gateway automatic")).toBeVisible();
+    expect(await screen.findByText("install.sh --roles 'environment,agent,provider' --delegate '' --gateway automatic --folder '~/orch' --programs found --tool-access keep")).toBeVisible();
     expect(createMachineToken).toHaveBeenCalledTimes(1);
     await user.type(screen.getByRole('textbox',{name:instanceName}),'work');
     expect(screen.getByText(/install.sh.*--data-dir/u)).toHaveTextContent('/instances/work');
@@ -76,7 +85,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const entry of ['machine', '
   it(`keeps the ${entry} act named by its entrance when Node changes (${locale})`, async () => {
     await setLocale(locale);
     const user = userEvent.setup();
-    const view = show(entry === 'host' ? <AddHostDialog onClose={vi.fn()} /> : <AddMachineDialog onClose={vi.fn()} />);
+    const view = await showEntry(entry);
     try {
       const name = i18n.t(entry === 'host' ? 'hosts.list.add' : 'machines.list.add');
       const other = i18n.t(entry === 'host' ? 'machines.list.add' : 'hosts.list.add');
@@ -101,20 +110,20 @@ for (const locale of ['en', 'zh-CN'] as const) for (const entry of ['machine', '
 }
 
 it('hands over only selected roles and hides an old command until explicitly issuing new consent',async()=>{
-  const user=userEvent.setup();show(<AddMachineDialog onClose={vi.fn()}/>);await showCommand();
-  await screen.findByText("install.sh --roles 'environment,agent' --delegate '' --gateway automatic");
-  await user.click(screen.getByRole('checkbox',{name:'Agent'}));await user.click(screen.getByRole('checkbox',{name:'Provider'}));
+  const user=userEvent.setup();await showAdd();await showCommand();
+  await screen.findByText("install.sh --roles 'environment,agent,provider' --delegate '' --gateway automatic --folder '~/orch' --programs found --tool-access keep");
+  await user.click(screen.getByRole('checkbox',{name:'Agent'}));
   await user.click(within(screen.getByRole('group',{name:'Environment'})).getByRole('switch'));
   await user.click(screen.getByRole('switch',{name:'Full control'}));
   expect(screen.queryByRole('button',{name:'Copy the command'})).not.toBeInTheDocument();
   expect(createMachineToken).toHaveBeenCalledTimes(1);
   await showCommand();
-  expect(await screen.findByText("install.sh --roles 'environment,provider' --delegate 'environment' --dedicated --gateway automatic")).toBeVisible();
+  expect(await screen.findByText("install.sh --roles 'environment,provider' --delegate 'environment' --dedicated --gateway automatic --folder '~/orch'")).toBeVisible();
   expect(createMachineToken).toHaveBeenLastCalledWith(expect.any(String),{roles:['environment','provider'],delegate:['environment'],dedicated:true});
 });
 
 it('offers Node alone with its root/system paths and mints on the host route after a home is chosen',async()=>{
-  const user=userEvent.setup();show(<AddMachineDialog onClose={vi.fn()}/>);
+  const user=userEvent.setup();await showAdd();
   await user.click(screen.getByRole('checkbox',{name:'Node'}));
   expect(screen.getByText(/\/usr\/local\/bin/u)).toHaveTextContent('/var/lib/orch-node');
   expect(screen.getByText(/\/usr\/local\/bin/u)).toHaveTextContent('/etc/orch');
@@ -129,7 +138,7 @@ it('offers Node alone with its root/system paths and mints on the host route aft
 
 it('never mints or prints an installer command for a nonloopback HTTP system',async()=>{
   info.secure=false;info.public_url='http://orch.example';
-  show(<AddMachineDialog onClose={vi.fn()}/>);
+  await showAdd();
   expect(await screen.findByText('Configure public_url before enrolling a machine')).toBeVisible();
   expect(screen.getByRole('button',{name:'Show command'})).toBeDisabled();
   expect(createMachineToken).not.toHaveBeenCalled();expect(createHostToken).not.toHaveBeenCalled();
@@ -140,12 +149,12 @@ it('never displays a late token for a different home and requires another explic
   let finish:(token:EnrollmentToken)=>void=()=>{throw new Error('not requested');};
   const pending=new Promise<EnrollmentToken>((resolve)=>{finish=resolve;});
   vi.mocked(createMachineToken).mockImplementationOnce(()=>pending);
-  const user=userEvent.setup();show(<AddMachineDialog onClose={vi.fn()}/>);await showCommand();
+  const user=userEvent.setup();await showAdd();await showCommand();
   await user.selectOptions(screen.getByRole('combobox',{name:'Home'}),'org');
   await act(async()=>{finish(reply('OLD COMMAND'));await pending;});
   expect(screen.queryByText('OLD COMMAND --gateway automatic')).not.toBeInTheDocument();expect(createMachineToken).toHaveBeenCalledTimes(1);
   await showCommand();await waitFor(()=>expect(createMachineToken).toHaveBeenCalledTimes(2));
-  expect(createMachineToken).toHaveBeenLastCalledWith(expect.any(String),{home_id:'org',roles:['environment','agent'],delegate:[],dedicated:false});
+  expect(createMachineToken).toHaveBeenLastCalledWith(expect.any(String),{home_id:'org',roles:['environment','agent','provider'],delegate:[],dedicated:false});
 });
 
 it('writes foreground and named-instance choices without changing token permissions',()=>{
@@ -157,10 +166,10 @@ it('writes foreground and named-instance choices without changing token permissi
 
 it('honors loopback HTTP installer eligibility while retaining explicit Show command',async()=>{
   info.secure=true;info.public_url='http://127.0.0.1:3000';
-  show(<AddMachineDialog onClose={vi.fn()}/>);
+  await showAdd();
   await waitFor(()=>expect(screen.getByRole('button',{name:'Show command'})).toBeEnabled());
   expect(createMachineToken).not.toHaveBeenCalled();expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  await showCommand();expect(await screen.findByText("install.sh --roles 'environment,agent' --delegate '' --gateway automatic")).toBeVisible();
+  await showCommand();expect(await screen.findByText("install.sh --roles 'environment,agent,provider' --delegate '' --gateway automatic --folder '~/orch' --programs found --tool-access keep")).toBeVisible();
   expect(createMachineToken).toHaveBeenCalledTimes(1);
 });
 
@@ -169,7 +178,7 @@ for (const locale of ['en','zh-CN'] as const) for (const entry of ['machine','ho
   it(`withholds every ${entry} command and token until ${setting} is configured (${locale})`, async()=> {
     await setLocale(locale);
     info.secure=false; info.configure=setting;
-    const view=show(entry==='host'?<AddHostDialog onClose={vi.fn()}/>:<AddMachineDialog onClose={vi.fn()}/>);
+    const view=await showEntry(entry);
     try {
       expect(await screen.findByText(i18n.t('machineInstallation.configureAddress',{setting}))).toBeVisible();
       expect(screen.queryByRole('button',{name:i18n.t('machines.add.copy')})).not.toBeInTheDocument();
@@ -185,7 +194,7 @@ for(const locale of ['en','zh-CN'] as const) for(const entry of ['machine','host
     const expired={...reply('EXPIRED INSTALLER COMMAND'),expires_at:'2000-01-01T00:00:00Z'};
     if(entry==='host')vi.mocked(createHostToken).mockResolvedValueOnce(expired);
     else vi.mocked(createMachineToken).mockResolvedValueOnce(expired);
-    const view=show(entry==='host'?<AddHostDialog onClose={vi.fn()}/>:<AddMachineDialog onClose={vi.fn()}/>);
+    const view=await showEntry(entry);
     try {
       if(entry==='host')await userEvent.selectOptions(screen.getByRole('combobox',{name:'Home'}),'org');
       await showCommand();
@@ -198,28 +207,36 @@ for(const locale of ['en','zh-CN'] as const) for(const entry of ['machine','host
 }
 
 it('changes the gateway flag of the displayed installer without minting another consent token', async () => {
-  show(<AddMachineDialog onClose={vi.fn()} />);
+  await showAdd();
   await showCommand();
-  expect(await screen.findByText("install.sh --roles 'environment,agent' --delegate '' --gateway automatic")).toBeVisible();
+  expect(await screen.findByText("install.sh --roles 'environment,agent,provider' --delegate '' --gateway automatic --folder '~/orch' --programs found --tool-access keep")).toBeVisible();
   await userEvent.click(screen.getByRole('combobox', { name: i18n.t('regionalGateways.gateway') }));
   await userEvent.click(screen.getByRole('option', { name: 'Asia tools' }));
-  expect(await screen.findByText("install.sh --roles 'environment,agent' --delegate '' --gateway asia")).toBeVisible();
+  expect(await screen.findByText("install.sh --roles 'environment,agent,provider' --delegate '' --gateway asia --folder '~/orch' --programs found --tool-access keep")).toBeVisible();
   expect(createMachineToken).toHaveBeenCalledTimes(1);
-  expect(createMachineToken).toHaveBeenLastCalledWith(expect.any(String), { roles: ['environment', 'agent'], delegate: [], dedicated: false });
+  expect(createMachineToken).toHaveBeenLastCalledWith(expect.any(String), { roles: ['environment', 'agent', 'provider'], delegate: [], dedicated: false });
   expect(createHostToken).not.toHaveBeenCalled();
 });
 
-for(const locale of ['en','zh-CN'] as const) it(`shows the installed-sign-in enrollment preset before issuing its command (${locale})`,async()=>{
+for(const locale of ['en','zh-CN'] as const) it(`offers the folder, the agent programs found and the provider role by default, with no separate purpose (${locale})`,async()=>{
   await setLocale(locale);
   try {
-    const user=userEvent.setup();show(<AddMachineDialog onClose={vi.fn()}/>);
-    await user.click(screen.getByRole('combobox',{name:i18n.t('machineSignup.purpose')}));
-    await user.click(screen.getByRole('option',{name:i18n.t('machineSignup.useInstalled')}));
+    const user=userEvent.setup();await showAdd();
+    expect(screen.queryByRole('combobox',{name:i18n.t('machineSignup.purpose')})).toBeNull();
     for(const role of ['environment','agent','provider'] as const)expect(screen.getByRole('checkbox',{name:i18n.t(`machines.add.roleChoices.${role}.name`)})).toBeChecked();
+    const programs=screen.getByRole('switch',{name:i18n.t('machines.add.programs')});
+    expect(programs).toBeChecked();
     expect(createMachineToken).not.toHaveBeenCalled();
     await showCommand();
-    await waitFor(()=>expect(createMachineToken).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({roles:['environment','agent','provider'],delegate:['agent']})));
-    expect(await screen.findByText("install.sh --roles 'environment,agent,provider' --delegate 'agent' --gateway automatic")).toBeVisible();
+    await waitFor(()=>expect(createMachineToken).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({roles:['environment','agent','provider'],delegate:[]})));
+    expect(await screen.findByText("install.sh --roles 'environment,agent,provider' --delegate '' --gateway automatic --folder '~/orch' --programs found --tool-access keep")).toBeVisible();
+    // The choice is the installer's option, not the machine's consent: no other token is made for it.
+    await user.click(programs);
+    expect(await screen.findByText("install.sh --roles 'environment,agent,provider' --delegate '' --gateway automatic --folder '~/orch'")).toBeVisible();
+    expect(createMachineToken).toHaveBeenCalledTimes(1);
+    // Without the agent role there are no programs to list.
+    await user.click(screen.getByRole('checkbox',{name:i18n.t('machines.add.roleChoices.agent.name')}));
+    expect(screen.queryByRole('switch',{name:i18n.t('machines.add.programs')})).toBeNull();
   } finally {await setLocale('en');}
 });
 
@@ -227,7 +244,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const entry of ['machine', '
   it(`uses the chosen ${entry} name without issuing another permission token (${locale})`, async () => {
     await setLocale(locale);
     const user = userEvent.setup();
-    const view = show(entry === 'host' ? <AddHostDialog onClose={vi.fn()} /> : <AddMachineDialog onClose={vi.fn()} />);
+    const view = await showEntry(entry);
     try {
       if (entry === 'host') await user.selectOptions(screen.getByRole('combobox', { name: 'Home' }), 'org');
       const field = screen.getByRole('textbox', { name: (name) => name.startsWith(i18n.t('resources.edit.name')) });

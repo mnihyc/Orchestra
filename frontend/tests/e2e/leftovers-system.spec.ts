@@ -81,7 +81,7 @@ for (const mode of SCREEN_PRESENTATIONS) {
       { id: 'env-meta', name: 'environments', kind: 'environment_data', bytes: 4096, problem: null }, { id: 'logs-meta', name: 'logs', kind: 'logs', bytes: null, problem: 'unreadable' }, { id: 'sealed-not-a-file-address', name: 'credentials.db', kind: 'sealed_store', bytes: 128, problem: null },
     ] };
     // The native machine projection supplies both the joined opening and later detail reads.
-    expect((await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double/resources/machine-data-inventory`, {
+    expect((await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double/resources/machine-data-inventory`, {
       data: { id: RUNS_ON.laptop, inventory },
     })).ok()).toBe(true);
     await signInScreenRoute(page, mode); await page.goto(`/resources/machines/${RUNS_ON.laptop}`); await screenReady(page, mode.locale, mode.theme);

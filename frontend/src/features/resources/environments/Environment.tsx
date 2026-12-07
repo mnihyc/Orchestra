@@ -54,6 +54,7 @@ import { ResourceAccess } from '@/features/resources/ResourceAccess';
 import { useResourceHeading } from '@/features/resources/trail';
 import type { Environment as EnvironmentRow } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
+import { ShutDoorNote, shutToOrch } from '@/features/files/machineDoors';
 import { holds } from '@/lib/permissions';
 import { formatDateTime, useNow } from '@/lib/time';
 import { Page, PageHeader, PlaceMark, Section } from '@/shell/Page';
@@ -110,21 +111,24 @@ function Switches({ environment, manage }: { environment: EnvironmentRow; manage
   const asked = change.isPending ? change.variables : {};
   const write = asked.remote_write ?? environment.remote_write;
   const shell = asked.terminal ?? environment.terminal;
+  // A door the machine's own policy keeps shut, and did not hand to Orch, cannot be opened by a switch: the reason and the machine's command stand in its place.
+  const shutWrite = shutToOrch(environment, 'files');
+  const shutShell = shutToOrch(environment, 'terminal');
   return (
     <ul className="min-w-0 divide-y divide-border rounded-lg border border-border">
-      <SettingRow name={t('environments.overview.remoteWrite')} help={<Hint id="env-remote-write" />} readOnly={!manage} value={
+      <SettingRow name={t('environments.overview.remoteWrite')} help={<Hint id="env-remote-write" />} readOnly={!manage} {...(shutWrite ? { reason: <ShutDoorNote environment={environment} door="files" /> } : {})} value={
       <Switch
         label={<span className="sr-only">{t('environments.overview.remoteWrite')}</span>}
         checked={write}
-        disabled={!manage}
+        disabled={!manage || shutWrite}
         onCheckedChange={(next) => !change.isPending && change.mutate({ remote_write: next })}
       />
       } />
-      <SettingRow name={t('environments.overview.terminal')} help={<Hint id="env-terminal" />} readOnly={!manage} value={
+      <SettingRow name={t('environments.overview.terminal')} help={<Hint id="env-terminal" />} readOnly={!manage} {...(shutShell ? { reason: <ShutDoorNote environment={environment} door="terminal" /> } : {})} value={
       <Switch
         label={<span className="sr-only">{t('environments.overview.terminal')}</span>}
         checked={shell}
-        disabled={!manage}
+        disabled={!manage || shutShell}
         onCheckedChange={(next) => !change.isPending && change.mutate({ terminal: next })}
       />
       } />
@@ -169,7 +173,7 @@ function Overview({ environment }: { environment: EnvironmentRow }) {
       {indexing !== null && <InlineAlert tone="info">{t('largeTree.indexing', { files: new Intl.NumberFormat().format(indexing.total), percent: indexing.percent })}</InlineAlert>}
       {exclusions !== null && <p role="alert" className="text-xs text-danger-text">{exclusions}</p>}
       {exclusions === null && environment.index === 'live' && <p className="text-sm text-text-muted">{liveIndexReason(t, environment.index_reason, environment.facts)} · {t('largeTree.openFolders')}</p>}
-      <RecordingNotice environmentId={environment.id} reason={exclusions === null ? recordingReason(environment.facts) ?? (environment.index === 'live' ? 'live_tree' : null) : null} />
+      <RecordingNotice environmentId={environment.id} reason={exclusions === null ? recordingReason(environment.facts) : null} />
       <p className="text-xs text-text-muted">{t('source.restore.gitignore')}</p>
       <EnvironmentPrograms id={environment.id} machineId={environment.machine?.id} generation={environment.generation} />
       <Section id="environment-about" title={t('environments.overview.about')}>
