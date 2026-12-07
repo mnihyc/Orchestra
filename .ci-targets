@@ -1,0 +1,4 @@
+web-e2e tests/e2e/resources.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/temporary-environments.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/environment-deletion.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-start.spec.ts --retries=0 --reporter=line

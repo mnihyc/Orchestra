@@ -5,7 +5,7 @@ import { resourceFixtures, signInScreenRoute } from '../../e2e/layout-fixtures';
 import { SCREEN_PRESENTATIONS } from '../../e2e/layout-routes';
 import { screenReady } from '../../e2e/layout-rules-helpers';
 import type { CopyDestinationsRequest } from '../../src/api/copyDestinations';
-import type { EverythingRowPage, Provider } from '../../src/generated/api-types';
+import type { EverythingRowPage, Provider, ProviderListRow } from '../../src/generated/api-types';
 import { scenario } from './support';
 
 const COPY = '80000000-0000-4000-8000-000000000001';
@@ -41,15 +41,28 @@ for (const mode of SCREEN_PRESENTATIONS) test(`copy setup is visible before quic
     });
   });
   await signInScreenRoute(page, mode);
+  // A key provider whose credentials the reader does not own: the list draws each provider from its table row, and the copy's
+  // own page from the full view of the source, read with the list's own request.
+  const keyless = <T extends Provider | ProviderListRow>(provider: T): T => ({ ...provider, kind: 'api',
+    access: { ...provider.access, permissions: provider.access.permissions.filter((permission) => permission !== 'access.own') } });
   await page.route('**/api/v1/everything?*', async (route) => {
     const response = await route.fetch();
     const result = await response.json() as EverythingRowPage;
-    await route.fulfill({ response, json: { ...result, items: result.items.map((row) => {
-      if (row.resource?.kind !== 'provider') return row;
-      const provider: Provider = { ...row.resource.value, kind: 'api', access: { ...row.resource.value.access, permissions: row.resource.value.access.permissions.filter((permission) => permission !== 'access.own') } };
-      source ??= provider;
-      return { ...row, resource: { kind: 'provider', value: provider } };
-    }) } });
+    const items = [];
+    for (const row of result.items) {
+      if (row.resource_row?.kind === 'provider') {
+        if (source === null) {
+          const full = await route.fetch({ url: new URL(`/api/v1/providers/${row.resource_row.value.id}`, route.request().url()).href });
+          source = keyless(await full.json() as Provider);
+        }
+        items.push({ ...row, resource_row: { kind: 'provider' as const, value: keyless(row.resource_row.value) } });
+      } else if (row.resource?.kind === 'provider') {
+        const provider = keyless(row.resource.value);
+        source ??= provider;
+        items.push({ ...row, resource: { kind: 'provider' as const, value: provider } });
+      } else items.push(row);
+    }
+    await route.fulfill({ response, json: { ...result, items } });
   });
   await page.route(`**/api/v1/providers/${COPY}`, (route) => route.fulfill({ status: 200, json: copiedProvider() }));
   await page.route(/\/api\/v1\/providers\/[^/]+\/duplicate$/u, async (route) => {
@@ -86,6 +99,12 @@ async function bounded(page: Page) {
     const box = await dialog.boundingBox(); expect(box).not.toBeNull();
     if (box !== null) { expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual((page.viewportSize()?.width ?? 0) + 1); }
   }
+}
+/** The places a destination picker offers: a tree under the field's name (the left bar has a tree of its own), whose rows a
+ * refusal leaves disabled; the group of recent choices is a heading row, not a place. */
+function destinations(page: Page, label: string) {
+  const places = page.getByRole('tree', { name: label, exact: true }).locator('[role="treeitem"]:not([data-tree-row="recent-places"])');
+  return { allowed: places.and(page.locator(':not([aria-disabled="true"])')), refused: places.and(page.locator('[aria-disabled="true"]')) };
 }
 for (const mode of SCREEN_PRESENTATIONS) {
   const words = (key: string, values: Record<string, string> = {}) => caption(`@${key}`, mode.locale).replace(/\{\{(\w+)\}\}/gu, (whole: string, name: string) => values[name] ?? whole);
@@ -135,7 +154,7 @@ for (const mode of SCREEN_PRESENTATIONS) {
     };
     let dialog = await open(); await dialog.getByRole('button', { name: words('common.cancel'), exact: true }).click(); expect(writes).toEqual([]);
     dialog = await open(); await dialog.getByRole('combobox', { name: words('duplicate.destination'), exact: true }).click();
-    const allowed = page.locator('[role="option"]:not([aria-disabled="true"])').first();
+    const allowed = destinations(page, words('duplicate.destination')).allowed.first();
     await expect(allowed).toBeVisible(); const selected = await allowed.getAttribute('aria-label') ?? (await allowed.innerText()).split('\n')[0] ?? ''; await allowed.click();
     await bounded(page); await page.screenshot({ path: info.outputPath('copy-to-place.png'), animations: 'disabled' });
     await dialog.getByRole('button', { name: words('duplicate.now'), exact: true }).click();
@@ -166,10 +185,11 @@ for (const mode of SCREEN_PRESENTATIONS) test(`Move retains its resource identit
   await page.getByRole('menuitem', { name: words('duplicate.move'), exact: true }).click();
   const dialog = page.getByRole('dialog', { name: words('duplicate.moveTitle', { name }), exact: true });
   await dialog.getByRole('combobox', { name: words('duplicate.destination'), exact: true }).click();
-  await expect(page.locator('[role="option"]:not([aria-disabled="true"])').first()).toBeVisible();
-  const refused = page.locator('[role="option"][aria-disabled="true"]').filter({ hasText: words('duplicate.causes.owners_only') });
+  const places = destinations(page, words('duplicate.destination'));
+  await expect(places.allowed.first()).toBeVisible();
+  const refused = places.refused.filter({ hasText: words('duplicate.causes.owners_only') });
   await expect(refused.first()).toBeVisible(); await bounded(page); await page.screenshot({ path: info.outputPath('native-root-choices.png'), animations: 'disabled' });
-  await page.locator('[role="option"]:not([aria-disabled="true"])').first().click();
+  await places.allowed.first().click();
   await dialog.getByRole('button', { name: words('duplicate.moveConfirm'), exact: true }).click();
   await expect(dialog).toHaveCount(0); expect(writes).toHaveLength(1); expect(writes[0]?.key).toBeTruthy();
   expect(writes[0]?.body).toMatchObject({ home_id: expect.any(String) });
@@ -192,7 +212,7 @@ for (const mode of SCREEN_PRESENTATIONS) test(`Environment Duplicate to reviews 
   await row.getByRole('button', { name: words('resources.act.menuOf', { name }), exact: true }).click(); await page.getByRole('menuitem', { name: words('duplicate.to'), exact: true }).click();
   const dialog = page.getByRole('dialog', { name: words('duplicate.title', { name }), exact: true });
   await dialog.getByRole('combobox', { name: words('duplicate.destination'), exact: true }).click();
-  await page.locator('[role="option"]:not([aria-disabled="true"])').first().click();
+  await destinations(page, words('duplicate.destination')).allowed.first().click();
   await dialog.getByRole('combobox', { name: words('duplicate.placement'), exact: true }).click();
   await page.getByRole('option', { name: words('duplicate.managedPlacement'), exact: true }).click();
   await bounded(page); await page.screenshot({ path: info.outputPath('environment-copy-placement.png'), animations: 'disabled' });
