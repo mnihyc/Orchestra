@@ -22,7 +22,7 @@ for (const width of [400, 1440] as const) for (const theme of ['light', 'dark'] 
   test(`provider cost caveat survives opening its source ${width}/${theme}/${locale}`, async ({ page, request }) => {
     await scenario();
     const path = `/api/v1/providers/${RUNS_ON.openAiKey}`, writes: string[] = [];
-    const double = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+    const double = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
     const fixture = `${double}/__double/resources/provider-source-view`;
     const response = await request.post(fixture, { data: { id: RUNS_ON.openAiKey } }); expect(response.ok()).toBe(true);
     const body: unknown = await response.json();

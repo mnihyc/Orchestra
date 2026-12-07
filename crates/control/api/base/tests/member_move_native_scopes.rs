@@ -392,10 +392,24 @@ async fn member_move_preview_retains_the_producing_role_association_and_read_aut
                 checked(reply)["stays"]["roles"][0]["node"]["id"],
                 json!(first)
             );
+        } else if mode == "native-name" {
+            // The key and its reads are as they were; the person it acts for lost sight of the project while the
+            // preview waited. A preview that moved while it was answered is answered with its newer state (deb790b709),
+            // and that state names no project the person can no longer see.
+            let served = checked(reply);
+            assert_eq!(served["stays"]["roles"][0]["node"]["id"], json!(first));
+            assert_eq!(served["stays"]["roles"][0]["node"]["redacted"], true);
+            assert!(served["stays"]["roles"][0]["node"]["name"].is_null());
+            assert!(!served.to_string().contains("First private role source"));
         } else if mode == "expire" {
-            assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+            assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{mode}");
         } else {
-            assert_eq!(reply.status, StatusCode::FORBIDDEN);
+            assert_eq!(
+                reply.status,
+                StatusCode::FORBIDDEN,
+                "{mode}: {}",
+                String::from_utf8_lossy(&reply.raw)
+            );
         }
         if mode == "role-place" {
             assert_eq!(

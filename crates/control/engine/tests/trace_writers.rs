@@ -179,24 +179,12 @@ async fn approval_decided_is_one_factual_commit_and_a_failed_audit_leaves_it_pen
 }
 
 #[tokio::test]
-async fn turn_interrupted_records_only_the_first_accepted_stop_and_rolls_back_with_its_audit() {
+async fn turn_interrupted_records_only_the_first_accepted_stop_and_carries_it_out_with_its_audit() {
     let world = world().await;
     let thread = world.thread("Stop trace").await;
     let (turn, _) = world.running_turn(thread, "an active turn").await;
     veto(&world, "turn.interrupted").await;
-    assert!(
-        world
-            .engine()
-            .interrupt(&Caller::session(world.ada), thread, turn.turn_id)
-            .await
-            .is_err()
-    );
-    let stopped: Option<Id> = world
-        .scalar("SELECT interrupted_by FROM turns WHERE id=$1", turn.turn_id)
-        .await;
-    assert_eq!(stopped, None);
-    assert_eq!(count(&world, "turn.interrupted", thread).await, 0);
-    allow(&world).await;
+    // The Stop is recorded at once; the audit act is written when the thread's worker carries it out.
     scope_origin(
         origin(),
         world
@@ -205,6 +193,29 @@ async fn turn_interrupted_records_only_the_first_accepted_stop_and_rolls_back_wi
     )
     .await
     .unwrap();
+    let stopped: Option<Id> = world
+        .scalar("SELECT interrupted_by FROM turns WHERE id=$1", turn.turn_id)
+        .await;
+    assert_eq!(stopped, None);
+    assert_eq!(count(&world, "turn.interrupted", thread).await, 0);
+    let open: i64 = world
+        .scalar(
+            "SELECT count(*) FROM thread_stops WHERE thread_id=$1 AND applied_at IS NULL",
+            thread,
+        )
+        .await;
+    assert_eq!(
+        open, 1,
+        "the Stop stays open while its audit cannot be written"
+    );
+    allow(&world).await;
+    common::eventually("the Stop carried out with its audit", || async {
+        let by: Option<Id> = world
+            .scalar("SELECT interrupted_by FROM turns WHERE id=$1", turn.turn_id)
+            .await;
+        by == Some(world.ada) && count(&world, "turn.interrupted", thread).await == 1
+    })
+    .await;
     let _ = world
         .engine()
         .interrupt(&Caller::session(world.ada), thread, turn.turn_id)
@@ -437,6 +448,18 @@ async fn automatic_approval_is_one_committed_decision_even_if_its_native_request
         )
         .await
         .unwrap();
+    // A decision is recorded without waiting for the thread's row (df707d6d91): the rule it allows is kept when the
+    // decision is settled under that row.
+    common::eventually("the rule the person allowed is kept", || async {
+        let kept: i64 = world
+            .scalar(
+                "SELECT count(*) FROM thread_approval_rules WHERE thread_id=$1 AND revoked_at IS NULL",
+                thread,
+            )
+            .await;
+        kept == 1
+    })
+    .await;
     let rule: Id = world
         .scalar(
             "SELECT id FROM thread_approval_rules WHERE thread_id=$1 AND revoked_at IS NULL",
