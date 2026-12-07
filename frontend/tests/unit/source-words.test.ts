@@ -13,7 +13,7 @@ it.each(['en', 'zh-CN'] as const)('uses catalogue sentences for every recording 
   try {
     for (const [reason, key] of [
       ['live_tree', 'source.restore.why.liveTree'], ['not_ready', 'source.restore.why.notReady'],
-      ['store_unavailable', 'source.restore.why.storeUnavailable'], ['too_large', 'source.restore.why.tooLarge'],
+      ['store_unavailable', 'source.restore.why.storeUnavailable'], ['folder_missing', 'source.restore.why.folderMissing'], ['too_large', 'source.restore.why.tooLarge'],
       ['off', 'source.restore.why.recordingOff'], ['offline', 'source.restore.why.offline'],
       ['cancelled', 'source.restore.why.cancelled'], ['indexing', 'source.restore.why.indexing'],
       ['changed_during_recording', 'source.restore.why.changedDuring'], ['unreadable', 'source.restore.why.unreadable'],
@@ -74,6 +74,11 @@ describe('a whole directory is put back only from a complete record, through a p
     expect(unrecordedReason(t, snapshot({ state: 'expired' }))).toBe('The files recorded before this turn are no longer kept.');
     expect(unrecordedReason(t, snapshot({ missing_count: 2 }))).toBe('2 recorded files are missing.');
     expect(unrecordedReason(t, snapshot({ state: 'unavailable', unavailable_reason: 'too_large' }))).toBe('The files were too large to record as a whole.');
+  });
+  it('says in words, with the number, that the recorded files themselves were too many or took too long to list', () => {
+    expect(unrecordedReason(t, snapshot({ state: 'unavailable', unavailable_reason: 'recorded_over:250000' }))).toContain('more than 250,000 files');
+    expect(unrecordedReason(t, snapshot({ state: 'unavailable', unavailable_reason: 'recorded_slow:10' }))).toContain('10 seconds');
+    expect(unrecordedReason(t, snapshot({ state: 'unavailable', unavailable_reason: 'recorded_over:250000' }))).not.toContain('recorded_over');
   });
   it('asks for a fresh plan when the server refused a stale one before writing', () => {
     const problem = (code: Problem['code']) => new ApiError({ type: '', code, title: '', status: 409, detail: '', request_id: '' }, null);

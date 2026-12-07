@@ -1286,6 +1286,32 @@ impl Rig {
             });
     }
 
+    /// The tests' agent says, whenever its harness starts, that it can take a copy of a login that is shared
+    /// (an access token) beside the arrangements it declares otherwise.
+    pub fn agents_that_take_a_shared_login(&self) {
+        let mut declares = descriptor();
+        declares["arrangements"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "type": "credential_shared" }));
+        declares["credentials"] = json!({
+            "issues": [{ "form": "access_token", "custody": "shared", "lifetime_secs": 3600 }],
+            "accepts": ["access_token"]
+        });
+        let seen = Arc::clone(&self.seen);
+        self.machine
+            .handler
+            .on(CommandKind::AgentStart, move |command| {
+                lock(&seen.commands).push(command.clone());
+                Ok(CommandResult::AgentStart(AgentStartResult {
+                    home: None,
+                    reused: false,
+                    harness_version: "1.0.0".to_owned(),
+                    descriptor: serde_json::from_value(declares.clone()).unwrap(),
+                }))
+            });
+    }
+
     /// The segment a thread is in now.
     pub async fn segment_of(&self, thread: Id) -> Id {
         sqlx::query_scalar("SELECT current_segment_id FROM threads WHERE node_id = $1")
@@ -1720,6 +1746,7 @@ impl Scene {
             .call(ThreadInputCreate, &[&thread])
             .token(&by.token)
             .body(&ThreadInputCreateBody {
+                draft_sent: false,
                 plan: false,
                 content: vec![ContentPart::Text {
                     text: words.to_owned(),

@@ -17,7 +17,7 @@ When an agent program asks to run a command or change a file, a person who may m
 - **Ask** asks before actions that the agent program does not already trust.
 - **On request** asks when the agent program needs to, or when its rules for file access block an action.
 - **Auto** uses the reviewer of the agent program itself. An action that is allowed runs, and one that is denied does not. The review shows its model and its outcome in the thread. Auto is never the default.
-- **Bypass** lets the agent do anything in its environment without asking, and whoever chooses it answers for it. It needs another boundary that confines the agent, and a program that runs without root privileges. Questions and proposed plans still need your answer.
+- **Bypass** lets the agent act without asking, and whoever chooses it answers for it. It is offered in every environment. What the agent can reach is set by the thread's **Tool access**, up to the widest choice that the owner of the machine or the template allows. The program must run without root privileges. Questions and proposed plans still need your answer.
 
 A new thread uses the mode of its place when the chosen program offers it. Otherwise it starts with the default of the program, such as **Ask** for DeepSeek Harness. The modes the place allows, and the boundaries of the environment, still apply.
 
@@ -79,5 +79,11 @@ card; changed content makes a new request.
 ## Allow one routine action again
 
 When an agent program offers **Allow for this thread**, read its exact command or the host it matches. It answers matching requests in the current binding of this thread. It is not general access to another environment or to a shared sign-in that changed. **Parameters** lists these rules, and **Take back** removes one. Questions and forms still wait. A fork or a side thread does not inherit the rule.
+
+What a rule covers depends on the request, and the button says it before you choose. The same holds for Claude Code and Codex.
+
+- **A command made of simple commands** joined by `&&`, `||`, `;` or `|`, with plain redirections such as `2>&1` or `>/dev/null`, is remembered by the words each part begins with. Allowing `cd app && node --test a.test.js 2>&1 | tail` remembers `cd`, `node --test` and `tail` in that directory, so `cd app && node --test b.test.js | tail -5` runs without asking. A part that is new, such as `rm`, asks again. For programs with sub-commands (`git`, `npm`, `cargo` and a few more) the sub-command counts: `npm test` does not allow `npm publish`.
+- **Any other command** is remembered exactly: a heredoc, a redirection to a file, a substitution, a variable or a pattern in it. Allowing `cat > a.js <<'EOF'` does not allow the next file.
+- **A change of files** inside the thread's folder is remembered as edits in that folder. Allowing a Write in `app` lets later Write, Edit and notebook edits in `app` run without asking. A file outside the folder is allowed once only.
 
 To understand the separate **override** of an administrator, see [Who can see and do what](who-can-see-and-do-what.md).
