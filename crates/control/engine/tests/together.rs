@@ -96,6 +96,25 @@ async fn a_turn_on_the_machine_that_holds_the_sign_in_starts_the_harness_there_a
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_that_names_nothing_runs_the_program_in_the_workspace_where_one_machine_is_both_places()
+ {
+    // The provider keeps its sign-in on the environment's machine: the program runs there, in the workspace,
+    // with no executor between it and its own tools.
+    let world = World::new().await;
+    let thread = world.thread("Placed").await;
+    assert_eq!(world.arrangement_of(thread).await, "together");
+    say(&world, thread, "Go").await;
+    world.run_turn(thread, 0, "Done").await;
+    world.wait_state(thread, "idle").await;
+    let opens = world.seen.of_kind(CommandKind::SessionOpen);
+    let Command::SessionOpen(open) = &opens[0] else {
+        panic!("a session was opened");
+    };
+    assert!(open.exec.executor.is_none(), "{:?}", open.exec.executor);
+    assert!(!open.cwd.is_empty() && open.cwd.starts_with(&open.directory));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_use_of_a_turn_on_one_machine_is_put_down_once_from_the_totals_the_harness_reported() {
     let world = World::new().await;
     let thread = world.thread("Counted").await;

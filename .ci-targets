@@ -1,0 +1,4 @@
+web-e2e tests/e2e/provider-sources-native.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/provider-option-layers.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/provider-option-catalogue.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/model-family-groups.spec.ts --retries=0 --reporter=line
