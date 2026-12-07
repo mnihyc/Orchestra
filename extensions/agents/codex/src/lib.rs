@@ -2065,12 +2065,16 @@ impl AgentAdapter for CodexAdapter {
         })?;
         match shared.rpc().call("turn/start", params).await {
             Ok(_) => {
-                shared.with_session(turn.thread_id, |record| {
+                // The turn has begun in the program. A session the program lost in the same moment is reported by
+                // its own event, and is no reason to refuse a turn the program accepted.
+                match shared.with_session(turn.thread_id, |record| {
                     if let Some(reload) = &mut record.instruction_reload {
                         reload.native_history = true;
                     }
-                })?;
-                Ok(())
+                }) {
+                    Ok(()) | Err(AdapterError::SessionNotFound(_)) => Ok(()),
+                    Err(error) => Err(error),
+                }
             }
             Err(error) => {
                 abandon(&shared);

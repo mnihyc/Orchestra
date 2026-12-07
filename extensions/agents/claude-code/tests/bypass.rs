@@ -38,7 +38,8 @@ for line in sys.stdin:
     if frame.get('type') == 'control_request':
         with open(sys.argv[0] + '.controls', 'a', encoding='utf-8') as out:
             out.write(json.dumps(frame) + '\n')
-        send({'type':'control_response','response':{'subtype':'success','request_id':frame['request_id'],'response':{}}})
+        answer = {'current_permission_mode': frame['request'].get('mode')} if frame['request'].get('subtype') == 'set_permission_mode' else {}
+        send({'type':'control_response','response':{'subtype':'success','request_id':frame['request_id'],'response':answer}})
         if pending_finish and frame['request'].get('subtype') == 'set_permission_mode':
             pending_finish = False
             send({'type':'result','subtype':'success','is_error':False,'terminal_reason':'completed','result':'done','usage':{'input_tokens':1,'output_tokens':1}})
@@ -65,6 +66,8 @@ for line in sys.stdin:
         else:
             if revise:
                 pending_finish = True
+                # Leaving plan mode, the program reports its own default mode before it is asked for another.
+                send({'type':'system','subtype':'status','status':None,'permissionMode':'default'})
                 send({'type':'user','message':{'role':'user','content':[{'type':'tool_result','tool_use_id':'tool-2','content':'Plan approved'}]}})
             else:
                 send({'type':'result','subtype':'success','is_error':False,'terminal_reason':'completed','result':'done','usage':{'input_tokens':1,'output_tokens':1}})
@@ -346,6 +349,12 @@ async fn a_plan_can_be_revised_then_proceeded_with_under_the_composers_mode() {
             .unwrap();
         let ended = rig.until_the_turn_ends().await;
         assert_eq!(common::outcome(&ended), TurnOutcome::Completed);
+        assert!(
+            !serde_json::to_string(&ended)
+                .unwrap()
+                .contains("harness_diverged"),
+            "the mode the program reports while it leaves plan mode is not told: {ended:#?}"
+        );
         let answers = records(&program, ".answers");
         assert_eq!(
             answers[0]["response"]["response"],
