@@ -142,7 +142,7 @@ export class FirstStepsWorld implements Part {
     if (answer !== undefined) steps.push(step('away', outside?.ways.some((way) => way.state === 'ready') === true ? 'outward_enabled' : 'not_done', null, { url: '/settings/notifications', allowed: true, reason: null }));
     if (mode !== 'solo') {
       const members = this.world.places.memberList(person, org.id, new URLSearchParams()).items;
-      const invitations = this.world.places.access(person, org.id).permissions.includes('members.manage') ? this.world.places.handle(person, 'GET', '/invitations', new URLSearchParams({ org_id: org.id }), {})?.body as { uses: number; revoked: boolean }[] | undefined : undefined;
+      const invitations = this.world.places.access(person, org.id).permissions.includes('members.manage') ? (this.world.places.handle(person, 'GET', '/invitations', new URLSearchParams({ org_id: org.id, limit: '1000' }), {})?.body as { items: { uses: number; revoked: boolean }[] } | undefined)?.items : undefined;
       steps.push(step('teammate', members.length > 1 ? 'member_joined' : invitations?.some((entry) => entry.uses === 0 && !entry.revoked) ? 'invitation_waiting' : 'not_done', ref(org), this.action(person, org, `/org/${org.address}?tab=members`, 'members.manage')));
     }
     return { org: ref(org), work_mode: mode, steps, invitation_roles: this.roles(person, org), start_here: this.guide(person, org), as_of: new Date().toISOString() };
