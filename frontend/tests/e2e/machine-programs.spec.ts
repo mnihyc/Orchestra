@@ -1,8 +1,8 @@
 /** The fake world only supplies the machine connection; enrollment and both program workflows use the screens. */
 import { expect,test } from '@playwright/test';
 import { RUNS_ON } from '../doubles/fixtures.ts';
-import { PEOPLE,scenario,signIn } from './support.ts';
-const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+import { PEOPLE,readsApartFromOpening,scenario,signIn } from './support.ts';
+const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 test.beforeEach(async()=>{await scenario();});
 
 test('explicit enrollment opens one Programs workflow for agent adapters and provider sources',async({page})=>{
@@ -10,8 +10,10 @@ test('explicit enrollment opens one Programs workflow for agent adapters and pro
   let issued=0;page.on('request',(request)=>{if(request.method()==='POST' && request.url().endsWith('/machines/enrollment-tokens'))issued+=1;});
   await page.getByRole('button',{name:'Add machine'}).click();
   const enrollment=page.getByRole('dialog',{name:'Add machine'});
-  await enrollment.getByRole('checkbox',{name:'Provider',exact:true}).click();
+  await enrollment.getByRole('button',{name:'Options'}).click();
   for(const role of ['Environment','Agent','Provider'])await enrollment.getByRole('group',{name:role,exact:true}).getByRole('switch').click();
+  // The case is about Programs, which the machine's page holds: the dialog's own set-up of the programs found is left off.
+  await enrollment.getByRole('switch',{name:'Use the agent programs found'}).click();
   expect(issued).toBe(0);
   await enrollment.getByRole('button',{name:'Show command'}).click();
   const code=enrollment.locator('pre code');await expect(code).toContainText('oenr_');expect(issued).toBe(1);
@@ -24,8 +26,8 @@ test('explicit enrollment opens one Programs workflow for agent adapters and pro
   await expect(page.getByRole('heading',{name:'Programs machine',level:1,exact:true})).toBeVisible();
   await page.getByRole('tab',{name:/^Registered/u}).click();
   const sections=page.getByRole('tabpanel',{name:'Registered here',exact:true}).getByRole('navigation',{name:'Registered here',exact:true}).filter({has:page.getByRole('link',{name:'Programs',exact:true,includeHidden:true})});
-  await sections.getByRole('combobox',{name:'Registered here',exact:true}).click();
-  await page.getByRole('option',{name:'Programs',exact:true}).click();
+  // The sections are a list (a strip on a phone), not a picker: Programs is one of its links.
+  await sections.getByRole('link',{name:'Programs',exact:true}).click();
   for(const [contract,name,command] of [['Agent adapter','Local agent','/opt/local-agent --stdio'],['Provider source','GPU source','/opt/gpu-source --device 0']] as const){
     await page.getByRole('combobox',{name:'Contract',exact:true}).click();
     await page.getByRole('option',{name:new RegExp(contract,'u')}).click();
@@ -63,6 +65,7 @@ test('an environment read failure says what could not be read and Retry recovers
     });
   });
   await page.route(target,(route)=>route.fulfill({status:503,contentType:'application/problem+json',json:{type:'orch:error:source.offline',code:'source.offline',title:'Read failed',status:503,detail:'Stored report unavailable',request_id:'stored-read'}}));
+  await readsApartFromOpening(page);
   const failed=page.waitForResponse(target);
   await page.goto(`/resources/environments/${RUNS_ON.workspace}`);
   expect((await failed).status()).toBe(503);

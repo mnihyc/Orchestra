@@ -39,14 +39,14 @@ function nativeThread(): Thread {
 for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) for (const width of [400, 1440]) {
   it(`keeps approval with the sandbox inside it, and Plan, with actual defaults and one reader at ${locale}/${theme}/${width}`, async () => {
     await setLocale(locale); useAppearance.setState({ locale, theme, resolvedTheme: theme }); document.documentElement.dataset.theme = theme; document.documentElement.classList.toggle('dark', theme === 'dark'); const thread = nativeThread();
-    const view = show(<ViewCompactContext.Provider value={width === 400}><div style={{ width }}><ComposerControls thread={thread} attachment={<button>Attach</button>} delivery={<button>Send</button>} plan={<PlanSwitch on={false} defaulted onChange={() => undefined} />} /></div></ViewCompactContext.Provider>);
+    const view = show(<ViewCompactContext.Provider value={width === 400}><div style={{ width }}><ComposerControls thread={thread} attachment={<button>Attach</button>} delivery={<button>Send</button>} plan={<PlanSwitch on={false} onChange={() => undefined} />} /></div></ViewCompactContext.Provider>);
     const approval = await screen.findByRole('button', { name: i18n.t('composer.mode.label', { mode: i18n.t('composer.mode.labels.on_request') }) });
     expect(approval).toBeVisible();
     const order = Array.from(view.container.querySelectorAll<HTMLElement>('[data-composer-control]')).map((node) => node.dataset.composerControl);
     // The sandbox is no control of the row: it is the second level of the approval list.
     expect(order.slice(order.indexOf('mode'), order.indexOf('mode') + 2)).toEqual(['mode', 'plan']);
     expect(order).not.toContain('sandbox');
-    for (const key of ['composer.mode.placeDefault', 'composer.plan.placeDefault'] as const) expect(screen.getByText(i18n.t(key))).toBeVisible();
+    expect(screen.getByText(i18n.t('composer.mode.placeDefault'))).toBeVisible();
     // A narrow cell cuts the note of a place default instead of letting it run past its button.
     expect(screen.getByText(i18n.t('composer.mode.placeDefault'))).toHaveClass('min-w-0', 'truncate');
     expect(wire.settings).not.toHaveBeenCalled();
@@ -60,7 +60,6 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await waitFor(() => expect(wire.write).toHaveBeenCalledExactlyOnceWith(thread.id, 'sandbox.mode', { value: 'read_only', expected_revision: 0 }));
     expect(await screen.findByRole('button', { name: i18n.t('composer.confinement.label', { mode: i18n.t('choiceCatalog.sandboxLevel.read_only.name') }) })).toBeVisible();
     expect(screen.getByText(i18n.t('composer.mode.placeDefault'))).toBeVisible();
-    expect(screen.getByText(i18n.t('composer.plan.placeDefault'))).toBeVisible();
     expect(screen.queryByText(i18n.t('composer.confinement.placeDefault'))).toBeNull();
     expect(wire.settings).toHaveBeenCalledTimes(1); expect(wire.parameters).toHaveBeenCalledTimes(1);
   });
@@ -69,7 +68,7 @@ for (const reason of ['viewer', 'locked'] as const) it(`retains the sandbox valu
   const thread = nativeThread();
   if (reason === 'locked') wire.rows[1] = nativeModeSetting('sandbox.mode', 'workspace', 1, { available_values: ['read_only', 'workspace'], writable: false, locked_by: { scope: 'org', node: { id: 'org', kind: 'org', name: 'Acme', redacted: false } } });
   show(<ConfinementPicker thread={thread} readOnly={reason === 'viewer'} />);
-  await userEvent.click(await screen.findByRole('button', { name: 'Tool access: Workspace writes' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Tool access: Workspace' }));
   const choice = await screen.findByRole('button', { name: 'Read only' });
   await waitFor(() => expect(choice).toBeDisabled()); expect(choice).toHaveAttribute('aria-description', reason === 'viewer' ? i18n.t('composer.row.readOnly') : 'Decided by Acme');
   await userEvent.click(choice); expect(wire.write).not.toHaveBeenCalled();
@@ -83,7 +82,11 @@ it('shows only the latest actual native divergence in this session, and retires 
   const view = show(<ConfinementPicker thread={thread} />);
   expect(view.container.querySelector('[data-native-mode-report]')).toBeNull();
   act(() => threadWriter.apply(thread.id, { items: [report('current-report', 'readOnly', true, 'mode-session', 2)] }));
-  expect(await screen.findByText('Codex: Read only')).toBeVisible();
+  // The chip reads the mode in force; the setting is in its tooltip, and no second line stands beside it.
+  const chip = await screen.findByRole('button', { name: i18n.t('composer.confinement.label', { mode: 'Read only' }) });
+  expect(chip).toHaveAttribute('data-native-mode-report');
+  expect(chip).toHaveTextContent('Read only');
+  expect(chip).toHaveAttribute('aria-description', expect.stringContaining('Codex last reported'));
   act(() => threadWriter.apply(thread.id, { items: [report('current-agrees', 'workspaceWrite', false, 'mode-session', 3)] }));
   expect(view.container.querySelector('[data-native-mode-report]')).toBeNull();
 });
@@ -97,6 +100,9 @@ it('shows a reported approval mode in the chip by its name alone, and keeps the 
   const view = show(<ApprovalModePicker thread={thread} />);
   await waitFor(() => expect(view.container.querySelector('[data-native-mode-report]')).not.toBeNull());
   const chip = view.container.querySelector('[data-native-mode-report]');
-  expect(chip).toHaveTextContent(`Claude Code: ${i18n.t('choiceCatalog.approvalMode.on_request.name')}`);
+  expect(chip).toHaveTextContent(i18n.t('choiceCatalog.approvalMode.on_request.name'));
+  expect(chip).not.toHaveTextContent('Claude Code');
   expect(chip).not.toHaveTextContent('its own value');
+  expect(chip).toHaveAttribute('aria-description', expect.stringContaining('Claude Code last reported'));
+  expect(view.container.querySelectorAll('[data-native-mode-report]')).toHaveLength(1);
 });
