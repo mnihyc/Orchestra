@@ -29,6 +29,7 @@ orch-blob-contract.workspace = true
 orch-api-contract.workspace = true
 orch-build-info.workspace = true
 orch-config.workspace = true
+orch-heap.workspace = true
 orch-connector-core.workspace = true
 orch-driver-contract.workspace = true
 orch-driver-docker.workspace = true
