@@ -2079,7 +2079,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
   },
   {
     "key": "sandbox.mode",
-    "title": "Sandbox",
+    "title": "Tool access",
     "description": "What the harness's own sandbox lets an agent's commands do: read, write in the workspace, or anything.",
     "group": "confinement",
     "schema": {
@@ -4978,7 +4978,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       "environment"
     ],
     "merge": "replace",
-    "default": 20,
+    "default": 2,
     "example": 20,
     "text_key": "day100.builtin.workspace.search_slice_secs",
     "keywords": [],

@@ -36,7 +36,7 @@ test('one\'s own usage with a table narrowing it, the chart as a table, and the 
   await expect(page.getByRole('group', { name: 'What the screen is narrowed to' })).toContainText('Model: GPT-5.4');
   await expectAccessibleInBothThemes(page);
   await page.getByRole('button', { name: 'Show as table', exact: true }).click();
-  await expect(page.getByRole('table', { name: /Use over time/ })).toBeVisible();
+  await expect(page.getByRole('table', { name: /Usage over time/ })).toBeVisible();
   await expectAccessibleInBothThemes(page);
   await page.getByRole('button', { name: 'Custom…' }).click();
   await expect(page.getByRole('dialog', { name: 'Choose two days' })).toBeVisible();

@@ -13,6 +13,7 @@
  */
 import { mergeStopping } from '@/lib/threadStopping';
 import { currentThreadDisplay } from '@/lib/threadDisplay';
+import { treeWriter } from '@/realtime/stores/tree';
 import type { ThreadDisplay, ThreadStopping } from '@/generated/api-types';
 import { useCallback, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
@@ -553,10 +554,12 @@ export function agentCatalogItems(view: ThreadView): ThreadView['items'] {
 function update(threadId: ThreadReadTarget, change: (view: ThreadView) => ThreadView, pieces?: readonly Delta[]): void {
   const ref = threadReadTarget(threadId);
   const key = threadReadCacheKey(ref);
+  const shown: { now: { id: string; display: ThreadDisplay } | null } = { now: null };
   useThreadStore.setState((state) => {
     const before = state.byThread.get(key) ?? EMPTY_VIEW;
     const after = change(before);
     if (after === before) return state;
+    if (after.closed === null && after.thread?.display !== undefined && after.thread.display !== before.thread?.display) shown.now = { id: after.thread.id, display: after.thread.display };
     const byThread = new Map(state.byThread);
     const published = { ...after, ref };
     if (pieces !== undefined) {
@@ -579,6 +582,9 @@ function update(threadId: ThreadReadTarget, change: (view: ThreadView) => Thread
     byThread.set(key, published);
     return { byThread };
   });
+  // A thread that is open tells its own row in the tree (and so its tab and left-bar mark) what its feed says the moment it says
+  // it; the tree keeps whichever display is newer, and the places above follow when their own rows arrive.
+  if (shown.now !== null) treeWriter.display(shown.now.id, shown.now.display);
 }
 
 /** Selection is owned by the existing cache entry and evicted with it. No second branch map. */
@@ -1154,6 +1160,32 @@ export function useItem(threadId: ThreadReadTarget, itemId: string): Item | unde
 /** An input by its id. */
 export function useInput(threadId: ThreadReadTarget, inputId: string): ThreadInput | undefined {
   return useThreadPart(threadId, (view) => view.inputs.get(inputId));
+}
+
+/** The views held that the deletion of `placeId` closed: the place itself when it is a thread, or a thread in it. A view
+ * closed for another reason (access withdrawn) is not among them. */
+export function threadsClosedIn(placeId: string): ThreadReadTarget[] {
+  const found: ThreadReadTarget[] = [];
+  for (const view of useThreadStore.getState().byThread.values()) {
+    const thread = view.thread;
+    if (view.closed !== 'deleted' || thread === null) continue;
+    if (thread.id === placeId || thread.path.some((step) => step.id === placeId)) found.push(view.ref ?? thread.id);
+  }
+  return found;
+}
+
+/** Who is told that the threads a deleted place had closed are read again, now that it is back: the workbench names their
+ * hidden tabs from the left bar until they are shown. The live connection tells it here and reaches no screen itself. */
+const returnedListeners = new Set<(threadIds: ReadonlySet<string>) => void>();
+
+export function onThreadsReturned(listener: (threadIds: ReadonlySet<string>) => void): () => void {
+  returnedListeners.add(listener);
+  return () => { returnedListeners.delete(listener); };
+}
+
+export function tellThreadsReturned(threadIds: ReadonlySet<string>): void {
+  if (threadIds.size === 0) return;
+  for (const listener of returnedListeners) listener(threadIds);
 }
 
 /** The view of a thread outside a component. */
