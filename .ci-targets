@@ -1,0 +1,4 @@
+fmt
+contracts
+test -p orch-envhost --lib -- file_states restore:: index::
+test -p orch-link-contract --lib

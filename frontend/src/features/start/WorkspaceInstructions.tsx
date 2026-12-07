@@ -97,7 +97,7 @@ function InstructionFile({ environment, path, mayManage }: { environment: Enviro
   if (!editingAbsent && loading || currentHead === undefined) return <SkeletonRows rows={4} />;
   const reason: ReadOnlyReason | null = !mayManage ? { kind: 'permission' }
     : isAway(environment) ? { kind: 'offline', environment: environment.name, asOf: directory?.asOf ?? null }
-    : !environment.remote_write ? { kind: 'no_writes', machine: environment.machine?.name ?? null } : null;
+    : !environment.remote_write ? { kind: 'no_writes', machine: environment.machine?.name ?? null, environment } : null;
   const paused = capacity !== null || directory?.capacity !== undefined && directory.capacity !== null
     || directory?.watch === 'failed' || directory?.invalidated === true;
   return <div className="flex min-w-0 flex-col gap-1">

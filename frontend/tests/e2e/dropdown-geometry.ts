@@ -43,3 +43,34 @@ export async function expectRoomKept(field: Locator, label: string, promised = 4
   expect(shown.popupWidth, `${label}: the popup is as wide as its field`).toBeGreaterThanOrEqual(Math.min(shown.fieldWidth, shown.screenWidth - 16) - 1);
   return shown;
 }
+
+/** The list a chip of the composer or of a dialog opens (a dialog holding a menu of radio rows), measured as a dropdown's popup is. */
+export async function pickListShown(trigger: Locator, popup: Locator): Promise<DropdownShown> {
+  const frameBox = await trigger.evaluate((element) => { const box = element.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, width: box.width }; });
+  return popup.evaluate((element, field) => {
+    const popupBox = element.getBoundingClientRect();
+    const list = element.querySelector<HTMLElement>('[role="menu"]');
+    if (list === null) throw new Error('The popup has no list');
+    const frame = list.getBoundingClientRect();
+    const rows = Array.from(list.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
+    const inside = (row: Element) => { const box = row.getBoundingClientRect(); return box.top >= frame.top - 1 && box.bottom <= frame.bottom + 1; };
+    const focused = rows.filter((row) => row === document.activeElement);
+    return {
+      popupTop: popupBox.top, popupBottom: popupBox.bottom, fieldTop: field.top, fieldBottom: field.bottom, screen: innerHeight,
+      popupWidth: popupBox.width, fieldWidth: field.width, screenWidth: document.documentElement.clientWidth,
+      rows: rows.length, whole: rows.filter(inside).length, active: focused.every(inside),
+    };
+  }, frameBox);
+}
+
+/** The room that a chip's list promises, as `expectRoomKept` asks of a dropdown: on the screen, off its chip, its first rows whole and the row in focus whole. A chip is narrower than its list, so the width is not asked. */
+export async function expectPickListRoomKept(trigger: Locator, popup: Locator, label: string, promised = 4): Promise<DropdownShown> {
+  const shown = await pickListShown(trigger, popup);
+  expect(shown.popupTop, `${label}: the list stays on the screen`).toBeGreaterThanOrEqual(-1);
+  expect(shown.popupBottom, `${label}: the list stays on the screen`).toBeLessThanOrEqual(shown.screen + 1);
+  expect(shown.popupBottom <= shown.fieldTop + 1 || shown.popupTop >= shown.fieldBottom - 1, `${label}: the list does not cover its chip`).toBe(true);
+  expect(shown.popupWidth, `${label}: the list fits the screen`).toBeLessThanOrEqual(shown.screenWidth + 1);
+  expect(shown.whole, `${label}: the rows it promises are whole`).toBeGreaterThanOrEqual(Math.min(promised, shown.rows));
+  expect(shown.active, `${label}: the row in focus is whole`).toBe(true);
+  return shown;
+}
