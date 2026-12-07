@@ -1,0 +1,1 @@
+web-e2e tests/e2e/custody-enable.spec.ts --retries=0 --reporter=line --grep "1440px light en"

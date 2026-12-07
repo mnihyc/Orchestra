@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { ChoiceChip, type PickGroup, type PickRow } from '@/features/composer/PickList';
 import { providerSetupWords } from '@/features/resources/providers/state';
 import { arrangementWhy, reasonWords } from '@/features/start/words';
-import type { Arrangement, BindingOptions, BindingProviderSetup, MissingAccess, ProviderStatus, UserRef } from '@/generated/api-types';
+import type { Arrangement, BindingAgent, BindingOptions, BindingProviderSetup, MissingAccess, ProviderStatus, UserRef } from '@/generated/api-types';
 
 export interface ProviderChoice {
   id: string;
@@ -82,7 +82,7 @@ export function agentGroups(choices: readonly AgentChoice[], current: string, pr
   const fit = choices.filter((choice) => choice.fits);
   return [
     { id: 'fits', label: null, rows: fit.map((choice): PickRow => ({ id: choice.id, name: choice.name, checked: choice.id === current, disabled: !choice.usable, detail: choice.usable ? undefined : agentWhy(choice, t) })) },
-    { id: 'does-not-fit', label: t('composer.pick.agent.off', { provider }), rows: choices.filter((choice) => !choice.fits).map((choice): PickRow => ({ id: choice.id, name: choice.name, disabled: true, detail: choice.reason === null ? undefined : agentWhy(choice, t) })) },
+    { id: 'does-not-fit', label: t('composer.pick.agent.off', { provider }), rows: choices.filter((choice) => !choice.fits).map((choice): PickRow => ({ id: choice.id, name: choice.name, disabled: true, detail: choice.reason === null ? t('composer.pick.agent.why.notOffered') : agentWhy(choice, t) })) },
   ];
 }
 
@@ -106,17 +106,29 @@ export function providerChoicesOf(options: Pick<BindingOptions, 'providers'>): P
     usable: entry.usable, reason: entry.reason, owner: entry.owner }));
 }
 
+/** The reasons that belong to the agent and not to the provider it is listed with. */
+const AGENT_OWN_REASONS: readonly string[] = ['disabled', 'harness_unreported', 'harness_error'];
+
+/** The arrangement that refuses an agent, with the sentence the server gave for it: what every list says of why the agent cannot be chosen. */
+export function refusalOf(entry: Pick<BindingAgent, 'arrangements' | 'reason'>): Arrangement | undefined {
+  return entry.arrangements.find((choice) => (!choice.available || !choice.permitted) && (entry.reason === null || entry.reason === choice.reason));
+}
+
 /** The agents of an answer, for one provider: those it offers, and every other the answer names. */
 export function agentChoicesOf(options: Pick<BindingOptions, 'providers'>, providerId: string): AgentChoice[] {
   const chosen = options.providers.find((entry) => entry.provider.id === providerId);
   const fit = (chosen?.agents ?? []).map((entry): AgentChoice => {
-    const refusal = entry.arrangements.find((choice) => (!choice.available || !choice.permitted) && (entry.reason === null || entry.reason === choice.reason));
+    const refusal = refusalOf(entry);
     return { id: entry.agent.id, name: entry.agent.name, fits: true, usable: entry.usable, reason: entry.reason, ...(refusal === undefined ? {} : { refusal }) };
   });
   const others = new Map<string, AgentChoice>();
   for (const entry of options.providers) {
     for (const agent of entry.agents) {
-      if (!fit.some((one) => one.id === agent.agent.id) && !others.has(agent.agent.id)) others.set(agent.agent.id, { id: agent.agent.id, name: agent.agent.name, fits: false, usable: false, reason: null });
+      if (fit.some((one) => one.id === agent.agent.id)) continue;
+      // What is true of the agent itself (switched off, its program not reported or failing) is said wherever it is listed.
+      const own = agent.reason !== null && AGENT_OWN_REASONS.includes(agent.reason) ? agent.reason : null;
+      const known = others.get(agent.agent.id);
+      if (known === undefined || known.reason === null && own !== null) others.set(agent.agent.id, { id: agent.agent.id, name: agent.agent.name, fits: false, usable: false, reason: own });
     }
   }
   return [...fit, ...others.values()];
@@ -131,12 +143,15 @@ interface ChipProps {
   onOpenChange?: (open: boolean) => void;
   /** Said where the list has not been read yet. */
   pending?: boolean;
+  /** The name is cut in its middle where it does not fit. */
+  cutMiddle?: boolean;
 }
 
 const link = 'px-2 text-sm text-link hover:underline';
 
 /** The agent, as a control that shows its name alone and opens the list. */
 export function AgentChip({ choices, value, name, provider, onChoose, pending = false, loaded = true, facts, fragment, below, ...chip }: ChipProps & {
+  /** The current agent's facts, closed at the foot of its list until asked for. */
   facts?: ReactNode;
   fragment?: ReactNode;
   choices: readonly AgentChoice[];
@@ -156,7 +171,7 @@ export function AgentChip({ choices, value, name, provider, onChoose, pending = 
   return <><ChoiceChip what={t('composer.row.agentName')} value={name} title={name} control="agent" {...chip} disabled={facts === undefined && below === undefined && (chip.disabled === true || only)}
     reason={only ? t('composer.pick.agent.only') : chip.reason}
     groups={agentGroups(choices, value, provider, t).map((group) => ({ ...group, rows: group.rows.map((row) => chip.disabled === true || only ? { ...row, disabled: true } : row) }))} searchLabel={t('composer.pick.find')}
-    below={<>{facts}{value === '' ? null : <Link to="/resources/agents/$id" params={{ id: value }} className={link}>{t('composer.pick.agent.open')}</Link>}{below}</>}
+    below={<>{value === '' ? null : <Link to="/resources/agents/$id" params={{ id: value }} className={link}>{t('composer.pick.agent.open')}</Link>}{below}</>} facts={facts}
     empty={<p role="status" className="px-2 text-sm text-text-muted">{pending ? t('common.loading') : t('start.agent.none')}</p>}
     onChoose={(row, close) => {
       const choice = choices.find((one) => one.id === row.id);
