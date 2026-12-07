@@ -97,6 +97,7 @@ async fn the_changed_files_follow_the_latest_turn_diff_snapshot_and_keep_exact_t
                 Some(thread),
                 Some(turn.turn_id),
                 None,
+                false,
             )
             .await
             .unwrap();
@@ -121,6 +122,7 @@ async fn the_changed_files_follow_the_latest_turn_diff_snapshot_and_keep_exact_t
         Some(thread),
         Some(turn.turn_id),
         Some(original),
+        false,
     )
     .await
     .unwrap();

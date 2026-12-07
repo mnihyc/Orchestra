@@ -1,0 +1,4 @@
+test -p orch-api-core --test hosted_environments
+test -p orch-api-core --test threads_make
+test -p orch-api-core --test provider_managed
+test -p orch-api-core --test interactive_creation_replays
