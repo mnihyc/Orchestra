@@ -105,7 +105,8 @@ sees the choices read-only.
 - `FileDrops.tsx`: Folder discovery is visible and cancellable before its files enter the shared uploader.
 - `usePastedText.ts`: Folded paste drafts share one uploader and keep edits local until their replacement blob is ready.
 - `Mentions.tsx`: Workspace files and readable documents added as references to the unsent message.
-- `SlashMenu.tsx`: Conversation actions, a side thread and a fork among them.
+- `SlashMenu.tsx`: Conversation actions, a side thread and a fork among them; the program's own commands after them, and a quiet line for a slash word that is no command here.
+- `programCommands.ts`: The commands the thread's program listed when its session opened, as entries that put `/name ` into the box.
 - `Draft.tsx`: Per-user server-synchronized draft.
 - `DraftMark.tsx`: A small saving or failure mark in the composer row, announced as status and explained on hover.
 - `StopControl.tsx`: Explicit and keyboard interruption, for whoever may drive the thread.
