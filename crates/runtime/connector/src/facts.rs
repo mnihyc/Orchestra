@@ -30,6 +30,7 @@ pub(crate) async fn on_connections(
     stop: tokio_util::sync::CancellationToken,
 ) {
     let mut status = link.status();
+    let mut sign_ins = discovery.changes();
     let mut previous = None;
     loop {
         let session = match status.borrow_and_update().clone() {
@@ -61,18 +62,34 @@ pub(crate) async fn on_connections(
         tokio::select! {
             () = stop.cancelled() => return,
             changed = status.changed() => if changed.is_err() { return; },
+            changed = sign_ins.changed() => {
+                if changed.is_err() { return; }
+                // A program newly says it is signed in while the machine is connected.
+                if previous.is_some() {
+                    for role in &roles {
+                        role.sign_in_changed().await;
+                    }
+                }
+            }
         }
     }
 }
 
 /// Reads existing sign-ins only from harnesses the connected machine's owner already allowed.
-pub(crate) async fn local_sign_ins(hosting: &Hosting) -> Vec<ProviderFound> {
+pub(crate) async fn local_sign_ins(
+    hosting: &Hosting,
+    signed_in: &std::collections::BTreeSet<String>,
+) -> Vec<ProviderFound> {
     let services = hosting.services();
     let Some(policy) = services.policy.policy() else {
         return Vec::new();
     };
     let mut found = Vec::new();
     for harness in &policy.agent_harnesses {
+        // Only a program that says it is signed in is reported: one whose adapter cannot say keeps the person's press.
+        if !signed_in.contains(&harness.kind) {
+            continue;
+        }
         let Some(registration) = hosting.registry().get(&harness.kind) else {
             continue;
         };
@@ -362,6 +379,7 @@ mod tests {
                     version: "unknown".to_owned(),
                     sha256: None,
                     daemon: false,
+                    sign_in: None,
                 },
                 MachineFactsHarness {
                     kind: "missing".to_owned(),
@@ -369,6 +387,7 @@ mod tests {
                     version: "unknown".to_owned(),
                     sha256: None,
                     daemon: false,
+                    sign_in: None,
                 },
             ],
             ..Default::default()

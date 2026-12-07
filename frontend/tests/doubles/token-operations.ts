@@ -6595,7 +6595,7 @@ export const TOKEN_OPERATIONS: Operation[] = [
     "operation_id": "AuthLogin",
     "method": "POST",
     "path": "/auth/login",
-    "title": "Signs a person in with one proof, or two where they have a second step. Where the system asks a human check of this act, its token travels in the `X-Human-Check` header, on every call, the second step's included.",
+    "title": "Signs a person in with one proof, or two where they have a second step. Where the system asks a human check of this act, its token travels in the `X-Human-Check` header, on every call, the second step's included. When the sign-in succeeds and the query names reads, the answer goes on as the page opening's lines of JSON: the session first, then each read as it is ready.",
     "delegation": "authentication_protocol",
     "variants": []
   },

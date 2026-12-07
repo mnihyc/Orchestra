@@ -37,12 +37,15 @@ export interface ChoiceLocatorProps<Value extends string> extends FieldSlots {
   id?: string;
   fieldClassName?: string;
   className?: string;
+  /** What the whole choice is about, said once under its list, where it has the room to be read whole: never
+   * repeated under each option, where one line cuts it. */
+  about?: ReactNode;
 }
 
 const searchable = (text: string): string => text.normalize('NFKC').toLocaleLowerCase();
 
 export function ChoiceLocator<Value extends string>({ value, onValueChange, options, valueLabel, placeholder,
-  disabled = false, size = 'md', open, onOpenChange, onCloseAutoFocus, id, fieldClassName, className, ...field }: ChoiceLocatorProps<Value>) {
+  disabled = false, size = 'md', open, onOpenChange, onCloseAutoFocus, id, fieldClassName, className, about, ...field }: ChoiceLocatorProps<Value>) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const selected = options.find((option) => option.value === value);
@@ -73,7 +76,10 @@ export function ChoiceLocator<Value extends string>({ value, onValueChange, opti
   return <div className="contents" onKeyDownCapture={searchKey}>
     <Combobox {...field} query={query} onQueryChange={setQuery} open={shown} onOpenChange={changeOpen}
       aside={observation === undefined ? field.aside : <>{field.aside}<DeviceChoiceException observation={observation} /></>}
-      facts={observation === undefined ? undefined : <DeviceChoiceFacts observation={observation} current={selected === undefined ? undefined : choiceName(selected)} saved={saved === undefined ? undefined : choiceName(saved)} inline />}
+      facts={observation === undefined && (about === undefined || about === null || about === '') ? undefined : <>
+        {about !== undefined && about !== null && about !== '' && <p data-choice-about className="text-xs text-text-muted">{about}</p>}
+        {observation !== undefined && <DeviceChoiceFacts observation={observation} current={selected === undefined ? undefined : choiceName(selected)} saved={saved === undefined ? undefined : choiceName(saved)} inline />}
+      </>}
       onCloseAutoFocus={onCloseAutoFocus} initialActiveValue={value} displayFullValue={selected?.fullLabel} displayValue={valueLabel ?? (selected === undefined ? value : choiceName(selected))}
       placeholder={placeholder ?? t('ui.combobox.search')} empty={t('ui.combobox.empty')} disabled={disabled} size={size}
       {...(id === undefined ? {} : { id })} {...(fieldClassName === undefined ? {} : { fieldClassName })} {...(className === undefined ? {} : { className })}
