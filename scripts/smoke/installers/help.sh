@@ -54,6 +54,7 @@ for installer_test_lang in en zh_CN; do
     expect_once "$connector_help" 'service uninstall'
     expect_text "$connector_help" '--data-dir'
     expect_text "$connector_help" '--no-service'
+    expect_text "$connector_help" '--folders'
     expect_text "$connector_help" 'Ctrl+C'
     expect_text "$node_help" '/usr/local/bin/orch-node'
     expect_text "$node_help" '/etc/orch/orch.toml'

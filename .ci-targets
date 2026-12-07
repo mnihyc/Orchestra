@@ -1,0 +1,7 @@
+web typecheck
+web lint
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line --grep "layout rules 1440px.*(/thread/|/resources/machines)"
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line --grep "layout rules 400px.*(/thread/|/resources/machines)"
+web-e2e tests/e2e/walk-thread-layout.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-start.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/machine-doors.spec.ts --retries=0 --reporter=line
