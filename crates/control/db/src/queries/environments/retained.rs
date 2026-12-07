@@ -152,6 +152,7 @@ pub async fn keep_removed(
     revision: i64,
     now: DateTime<Utc>,
 ) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_settings();
     let changed = sqlx::query("UPDATE environments SET deleted_at=$3,machine_id=CASE WHEN placement='managed' THEN NULL ELSE machine_id END,status='removed',status_detail=NULL,removal_phase='kept',volumes_purge_at=$3 + make_interval(days=>removed_keep_days),remove_at=NULL,updated_at=$3,revision=revision+1 WHERE id=$1 AND removal_revision=$2 AND removal_phase='removing' AND deleted_at IS NULL")
         .bind(id).bind(revision).bind(now).execute(&mut *conn).await?.rows_affected()>0;
     if changed {

@@ -1,6 +1,6 @@
 /** Actual browser geometry for marked names, org marks, and complete words on the sign-in tiles. */
 import { expect, test } from '@playwright/test';
-import type { EverythingRowPage, Machine, MeBootstrapReply, Org } from '../../src/generated/api-types.ts';
+import type { EverythingRowPage, Machine, MachineListRow, MeBootstrapReply, Org } from '../../src/generated/api-types.ts';
 import { scenario, signIn } from './support.ts';
 import { signInForManagement } from './admin-mode-support.ts';
 
@@ -8,16 +8,16 @@ test.beforeEach(async () => { await scenario(); });
 
 test('a marked machine keeps its whole short name at 1440 and 400 pixels', async ({ page }) => {
   // These are presentation projections of full fixture rows, not a second authority evaluator.
-  const marked = (machine: Machine): Machine => ({ ...machine, name: 'alice-laptop', access: { ...machine.access!,
+  const marked = <Row extends Machine | MachineListRow>(machine: Row): Row => ({ ...machine, name: 'alice-laptop', access: { ...machine.access!,
     permissions: machine.access?.permissions ?? [], administers: machine.access?.administers ?? false, admin_only: [], participating: false, admin_access: { place: 'system', private: false } } });
   // Resource lists now read the native inventory; direct reads retain the same presentation fixture.
   await page.route(/\/api\/v1\/everything(?:\?|$)/, async (route) => {
     const response = await route.fetch();
     const body = await response.json() as EverythingRowPage;
-    const first = body.items.find((row) => row.resource?.kind === 'machine');
+    const first = body.items.find((row) => row.resource_row?.kind === 'machine');
     if (first === undefined) throw new Error('The scenario needs a complete machine fixture');
-    await route.fulfill({ response, json: { ...body, items: body.items.map((row) => row.id === first.id && row.resource?.kind === 'machine'
-      ? { ...row, name: 'alice-laptop', resource: { kind: 'machine', value: marked(row.resource.value) } } : row) } });
+    await route.fulfill({ response, json: { ...body, items: body.items.map((row) => row.id === first.id && row.resource_row?.kind === 'machine'
+      ? { ...row, name: 'alice-laptop', resource_row: { kind: 'machine', value: marked(row.resource_row.value) } } : row) } });
   });
   await page.route(/\/api\/v1\/machines(?:\?|$)/, async (route) => {
     const response = await route.fetch();

@@ -169,7 +169,7 @@ pub fn create_text_in<'a>(
             .await?;
         let result = create_text(&mut *tx, actor, parent, id, title, name, now).await;
         if result.is_err() {
-            sqlx::query("ROLLBACK TO SAVEPOINT document_text_create")
+            orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT document_text_create")
                 .execute(&mut **tx)
                 .await?;
         }
@@ -198,7 +198,7 @@ pub fn create_folder_in<'a>(
             .await?;
         let result = create_folder(&mut *tx, actor, parent, id, name, created_at, now).await;
         if result.is_err() {
-            sqlx::query("ROLLBACK TO SAVEPOINT document_folder_create")
+            orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT document_folder_create")
                 .execute(&mut **tx)
                 .await?;
         }
@@ -494,9 +494,10 @@ where
     }
     let result = finish_text(conn, &prepared.packet, now).await;
     if result.is_err()
-        && let Err(error) = sqlx::query("ROLLBACK TO SAVEPOINT document_text_prepared")
-            .execute(&mut *conn)
-            .await
+        && let Err(error) =
+            orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT document_text_prepared")
+                .execute(&mut *conn)
+                .await
     {
         return Ok(Err(error.into()));
     }

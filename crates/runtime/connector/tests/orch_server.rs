@@ -89,6 +89,35 @@ async fn rig_with_session(tools: &[&str]) -> (Rig, Id, Id) {
     (rig, thread, segment)
 }
 
+/// The body of a whole HTTP/1.1 response, read to its end: as it was sent, or put together from its chunks, as the
+/// connector streams each answer so that a withdrawn session member can cut it.
+fn http_body(response: &[u8]) -> Vec<u8> {
+    let split = response
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .expect("a complete native HTTP response");
+    let head = String::from_utf8_lossy(&response[..split]).to_ascii_lowercase();
+    let mut rest = &response[split + 4..];
+    if !head.contains("\r\ntransfer-encoding: chunked") {
+        return rest.to_vec();
+    }
+    let mut body = Vec::new();
+    loop {
+        let line = rest
+            .windows(2)
+            .position(|bytes| bytes == b"\r\n")
+            .expect("a chunk's size line");
+        let size = std::str::from_utf8(&rest[..line]).unwrap();
+        let size = usize::from_str_radix(size.split(';').next().unwrap().trim(), 16).unwrap();
+        rest = &rest[line + 2..];
+        if size == 0 {
+            return body;
+        }
+        body.extend_from_slice(&rest[..size]);
+        rest = &rest[size + 2..];
+    }
+}
+
 fn request(id: u64, method: &str, params: Json) -> Json {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
 }
@@ -173,7 +202,9 @@ async fn listings_reach_the_harness_as_relative_names_with_recency_children_topi
         .post(&request(1, "tools/list", json!({})))
         .await;
     let properties = &tools["result"]["tools"][0]["inputSchema"]["properties"];
-    assert_eq!(properties["limit"]["maximum"], 200);
+    // How many rows is a default the harness may go beyond, never a cap.
+    assert_eq!(properties["limit"]["minimum"], 1);
+    assert_eq!(properties["limit"]["maximum"], i64::MAX);
     assert_eq!(properties["cursor"]["type"], "string");
     assert_eq!(properties["sort"]["enum"], json!(["changed", "name"]));
     assert_eq!(properties["include_archived"]["type"], "boolean");
@@ -884,12 +915,8 @@ async fn delayed_mcp_request_bytes_cannot_borrow_the_next_turn_on_the_same_nativ
     })
     .await
     .expect("the delayed source refusal never arrived");
-    let split = response
-        .windows(4)
-        .position(|bytes| bytes == b"\r\n\r\n")
-        .expect("a complete native HTTP response");
     assert!(response.starts_with(b"HTTP/1.1 200 "));
-    let answer: Json = serde_json::from_slice(&response[split + 4..]).unwrap();
+    let answer: Json = serde_json::from_slice(&http_body(&response)).unwrap();
     assert_eq!(answer["result"]["isError"], true);
     assert!(
         answer["result"]["content"][0]["text"]

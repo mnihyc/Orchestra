@@ -1,6 +1,8 @@
-import { MachineCapacityLine } from '@/features/resources/machines/MachineCapacityLine';
+import { machineCapacityWords } from '@/features/resources/machines/MachineCapacityLine';
+import { factLine } from '@/ui/Choice';
 import { Select } from '@/ui/Select';
 import { ResourcePicker } from '@/ui/ResourcePicker';
+import { AnotherDirectory, useRegistrableMachines } from '@/features/start/AnotherDirectory';
 import { PlacePicker, type PlaceRow } from '@/features/start/PlacePicker';
 import { environmentPlaceWhy } from '@/features/start/words';
 /** Where the result works: the same environment, another one the person manages or a new one at a place, with the files that go along into it.
@@ -11,11 +13,13 @@ import { environmentPlaceWhy } from '@/features/start/words';
  * The places list is the hosts the person may use, with how full each is and what it has, and then the existing
  * environments they manage. A host that is full can still be chosen, unless it takes nothing more, and says so.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useStore } from 'zustand';
 import { client } from '@/api/client';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
+import { useFormatContext } from '@/lib/appearance';
 
 import { placesQuery } from '@/api/forks';
 import type { Choices, WhereChoice } from '@/features/change/choices';
@@ -39,6 +43,7 @@ const isHost = (place: Place): place is PlaceHost => 'automatic' in place;
 /** The destination's short name stays in the page; capacity and refusals are read inside its dropdown. */
 export function HostChoices({ hosts, value, onChange, loading, machines = [], machine = null, onMachine }: { hosts: readonly PlaceHost[]; value: string | null; onChange: (hostId: string | null) => void; loading: boolean; machines?: readonly MoveMachine[]; machine?: string | null; onMachine?: (id: string | null) => void }) {
   const { t } = useTranslation();
+  const format = useFormatContext();
   if (loading) return <p className="text-sm text-text-muted">{t('changeCompact.loadingPlaces')}</p>;
   const automatic = hosts.find((place) => place.automatic);
   return (
@@ -71,7 +76,7 @@ export function HostChoices({ hosts, value, onChange, loading, machines = [], ma
           };
         }),
         ...machines.map((place) => ({ value: `machine:${place.machine.id}`, name: place.machine.name, resource:{kind:'machine',id:place.machine.id,data:place},
-          description: <span className="flex flex-col gap-1"><MachineCapacityLine facts={place.capacity} />{t('uniformMoves.directory')}{!place.usable && <>{' '}{place.reasons.length === 0 ? t('uniformMoves.unavailable') : place.reasons.join(' ')}</>}</span>,
+          description: factLine([!place.usable && (place.reasons.length === 0 ? t('uniformMoves.unavailable') : place.reasons.join(' ')), t('uniformMoves.directory'), machineCapacityWords(place.capacity, t, format)], t('resourceFacts.separator')),
           disabled: !place.usable })),
       ]}
     />
@@ -93,6 +98,10 @@ export function Where({ thread, choices, onChange, fork, destinationTopic, carry
   const { t } = useTranslation();
   const places = useQuery(placesQuery(destinationTopic ?? thread.topic_id));
   const me = useStore(client.session, (state) => state.userId);
+  const queryClient = useQueryClient();
+  const registrable = useRegistrableMachines(undefined, true);
+  const [directoryOn, setDirectoryOn] = useState<string | null>(null);
+  const directoryMachine = registrable.machines.find((machine) => machine.id === directoryOn) ?? null;
   const where = choices.where;
   const set = (next: WhereChoice) => onChange({ where: next });
   const current = thread.environment;
@@ -129,7 +138,7 @@ export function Where({ thread, choices, onChange, fork, destinationTopic, carry
         <div className="flex flex-col gap-3">
           {places.isPending ? (
             <p className="text-sm text-text-muted">{t('changeCompact.loadingPlaces')}</p>
-          ) : environments.length === 0 ? (
+          ) : environments.length === 0 && registrable.machines.length === 0 ? (
             <InlineAlert tone="info">{t(hasSourceFiles ? 'change.where.noOther' : 'start.where.noExisting')}</InlineAlert>
           ) : (
             <PlacePicker
@@ -138,7 +147,8 @@ export function Where({ thread, choices, onChange, fork, destinationTopic, carry
               placeholder={t('changeCompact.chooseEnvironment')}
               fieldClassName="w-fit max-w-full"
               value={where.id === '' ? null : where.id}
-              onPick={(id) => set({ ...where, id })}
+              onPick={(id) => { setDirectoryOn(null); set({ ...where, id }); }}
+              directories={{ machines: registrable.machines, onPick: setDirectoryOn }}
               rows={environments.map((place): PlaceRow => ({
                 id: place.environment.id,
                 name: place.environment.name,
@@ -154,6 +164,8 @@ export function Where({ thread, choices, onChange, fork, destinationTopic, carry
               }))}
             />
           )}
+          {directoryMachine !== null && <AnotherDirectory machine={directoryMachine} homeId={thread.org_id} onCancel={() => setDirectoryOn(null)}
+            onRegistered={(id) => { setDirectoryOn(null); void queryClient.invalidateQueries({ queryKey: ['places'] }); set({ ...where, id }); }} />}
           {!carryWorkspace && hasSourceFiles && <FilesChoice value={where.files} onChange={(files) => set({ ...where, files })} />}
         </div>
       )}

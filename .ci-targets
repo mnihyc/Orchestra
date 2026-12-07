@@ -1,0 +1,4 @@
+web-e2e tests/e2e/custody-enable.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/custody-resource-plans.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/machine-first-programs.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/craft.spec.ts --retries=0 --reporter=line
