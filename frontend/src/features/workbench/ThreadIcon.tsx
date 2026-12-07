@@ -12,6 +12,7 @@ import { useThreadOpeningPaint } from '@/shell/useThreadOpeningPaint';
 import { useThreadPart } from '@/realtime/stores/thread';
 import { useTreeNode } from '@/realtime/stores/tree';
 import { ThreadStateIcon,useThreadStateLabel } from '@/ui/ThreadState';
+import { WorkingThreadStateIcon } from '@/features/thread/WorkingThreadStateIcon';
 
 type Props=ComponentProps<typeof ThreadStateIcon>&{threadId?:string|undefined;rootId?:string|undefined};
 
@@ -37,5 +38,7 @@ export function LiveThreadStateIcon({display,threadId,rootId,className,glyphRef}
   const observed=native===undefined||refused?null:currentThreadDisplay(held??undefined,currentThreadDisplay(native,currentThreadDisplay(row?.thread?.display,display??undefined)))??null;
   const label=useThreadStateLabel(observed);
   const snapshot=observed!==null&&(page?.live!=='current'||phase!=='ready'||metadata.error!==null);
-  return <ThreadStateIcon display={observed} label={snapshot?t('threadStates.lastReported',{state:label}):undefined} className={className} glyphRef={glyphRef}/>;
+  const said=snapshot?t('threadStates.lastReported',{state:label}):undefined;
+  return threadId===undefined?<ThreadStateIcon display={observed} label={said} className={className} glyphRef={glyphRef}/>
+    :<WorkingThreadStateIcon threadId={threadId} display={observed} label={said} className={className} glyphRef={glyphRef}/>;
 }
