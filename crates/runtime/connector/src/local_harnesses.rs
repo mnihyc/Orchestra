@@ -7,11 +7,14 @@ use std::process::Stdio;
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
+use crate::harnesses::SignInSource;
 use futures::future::join_all;
 use orch_agent_programs::manifest::{InterfaceProbe, Printed};
 use orch_api_contract::admin::HarnessBuildStatus;
 use orch_api_contract::machine_programs::InstalledProgramCheck;
 use orch_link_contract::commands::ToolInterface;
+use orch_link_contract::session::{HarnessSignIn, SignInState};
+use orch_types::Clock as _;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
@@ -22,6 +25,12 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 pub(crate) const PROGRAM_CHECKS_FILE: &str = "program-checks.json";
 /// A version or npm prefix is one short line; bound output from an unexpected program.
 const OUTPUT_LIMIT: u64 = 4096;
+/// A program's own answer about its sign-in is local and quick; one that takes longer than this is "cannot tell"
+/// rather than holding up the machine's first report of what it found.
+const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often the files a program's sign-in depends on are looked at. A look is a `stat` of two files, and a changed
+/// one is read at most once per look, so a program renewing its login many times a minute is asked once in a few seconds.
+const SIGN_IN_WATCH_EVERY: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Found {
@@ -37,6 +46,16 @@ struct Snapshot {
     configured: BTreeMap<String, String>,
     found: Vec<Found>,
     fingerprints: BTreeMap<PathBuf, Arc<OnceLock<Fingerprint>>>,
+    /// What each found program that can say told of its sign-in, by the path of the program.
+    sign_ins: BTreeMap<PathBuf, HarnessSignIn>,
+}
+
+/// The time and size of a watched file, or `None` where there is none.
+type Stamp = Option<(std::time::SystemTime, u64)>;
+
+fn stamp(path: &Path) -> Stamp {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 /// The file identity at observation time. A replacement invalidates the digest until the next refresh.
@@ -110,6 +129,10 @@ pub(crate) struct Discovery {
     checks: RwLock<BTreeMap<String, InstalledProgramCheck>>,
     checks_file: Option<PathBuf>,
     snapshot: RwLock<Snapshot>,
+    /// How the adapters that can say whether their program is signed in ask it, by kind.
+    sign_in_sources: BTreeMap<String, SignInSource>,
+    /// The watched files as they were when the sign-ins were last read.
+    watched: RwLock<BTreeMap<PathBuf, Stamp>>,
     refresh: tokio::sync::Mutex<()>,
     changes: tokio::sync::watch::Sender<()>,
     #[cfg(test)]
@@ -154,6 +177,12 @@ impl Discovery {
                 })
                 .collect(),
             snapshot: RwLock::new(Snapshot::default()),
+            sign_in_sources: registry
+                .kinds_with_a_program()
+                .into_iter()
+                .filter_map(|kind| Some((kind.to_owned(), registry.sign_in_of(kind)?)))
+                .collect(),
+            watched: RwLock::new(BTreeMap::new()),
             refresh: tokio::sync::Mutex::new(()),
             changes: tokio::sync::watch::channel(()).0,
             #[cfg(test)]
@@ -266,6 +295,21 @@ impl Discovery {
         }
     }
 
+    /// The kinds of the found programs that say they are signed in. A program whose adapter cannot say, and one
+    /// whose login has lapsed, is not among them.
+    pub(crate) fn signed_in_kinds(&self) -> std::collections::BTreeSet<String> {
+        let snapshot = self.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+        snapshot
+            .found
+            .iter()
+            .filter(|found| {
+                sign_in_now(&snapshot, &found.path)
+                    .is_some_and(|sign_in| sign_in.state == SignInState::SignedIn)
+            })
+            .map(|found| found.kind.clone())
+            .collect()
+    }
+
     /// A completed refresh may change the version at a selected path without changing policy.
     pub(crate) fn changes(&self) -> tokio::sync::watch::Receiver<()> {
         self.changes.subscribe()
@@ -296,15 +340,28 @@ impl Discovery {
             return;
         };
         // Search only the adapters this physical connector started with.
-        let kinds: Vec<String> = self.programs.keys().cloned().collect();
-        let configured: BTreeMap<String, String> = kinds
-            .iter()
+        let configured: BTreeMap<String, String> = self
+            .programs
+            .keys()
             .filter_map(|kind| {
                 policy
                     .harness(kind)
                     .map(|harness| (kind.clone(), harness.path.clone()))
             })
             .collect();
+        let mut snapshot = self.observe(configured).await;
+        snapshot.sign_ins = self.read_sign_ins(&snapshot.found).await;
+        *self
+            .snapshot
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = snapshot;
+        self.changes.send_replace(());
+    }
+
+    /// Searches this computer for the program of every adapter this connector started with; a kind that is in
+    /// `configured` is looked for at its path alone.
+    async fn observe(&self, configured: BTreeMap<String, String>) -> Snapshot {
+        let kinds: Vec<String> = self.programs.keys().cloned().collect();
         let search = self.search_inputs();
         let path = search.path.as_deref();
         #[cfg(test)]
@@ -348,17 +405,117 @@ impl Discovery {
                 (f.path.clone(), slot)
             })
             .collect();
-        *self
-            .snapshot
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = Snapshot {
+        Snapshot {
             observed: true,
             kinds,
             configured,
             found,
             fingerprints,
+            sign_ins: BTreeMap::new(),
+        }
+    }
+
+    /// Asks every found program whose adapter can say whether it is signed in. The files the answers depend on
+    /// are looked at before the programs are asked, so that a change while they answer is seen at the next look.
+    async fn read_sign_ins(&self, found: &[Found]) -> BTreeMap<PathBuf, HarnessSignIn> {
+        let asked: Vec<(&Found, &SignInSource)> = found
+            .iter()
+            .filter_map(|program| Some((program, self.sign_in_sources.get(&program.kind)?)))
+            .collect();
+        {
+            let mut watched = self.watched.write().unwrap_or_else(PoisonError::into_inner);
+            watched.clear();
+            for (_, source) in &asked {
+                for file in (source.watch)() {
+                    let seen = stamp(&file);
+                    watched.insert(file, seen);
+                }
+            }
+        }
+        join_all(asked.into_iter().map(|(program, source)| async move {
+            let reading =
+                tokio::time::timeout(SIGN_IN_TIMEOUT, (source.read)(program.path.clone()))
+                    .await
+                    .ok();
+            let read_at = orch_types::SystemClock.time();
+            let sign_in = match reading {
+                Some(reading) => HarnessSignIn {
+                    state: match reading.signed_in {
+                        Some(true) => SignInState::SignedIn,
+                        Some(false) => SignInState::NotSignedIn,
+                        None => SignInState::CannotTell,
+                    },
+                    read_at,
+                    lapses_at: reading.lapses_at,
+                },
+                None => HarnessSignIn {
+                    state: SignInState::CannotTell,
+                    read_at,
+                    lapses_at: None,
+                },
+            };
+            (program.path.clone(), sign_in)
+        }))
+        .await
+        .into_iter()
+        .collect()
+    }
+
+    /// Looks at the files the found programs' sign-ins depend on, and asks the programs again when one has changed
+    /// in time or size: a program renews its own login in the background, and what the machine reports follows it.
+    /// It only reads; no sign-in is started and no token is renewed.
+    pub(crate) async fn watch_sign_ins(&self, stop: CancellationToken) {
+        if self.sign_in_sources.is_empty() {
+            return;
+        }
+        loop {
+            tokio::select! {
+                () = stop.cancelled() => return,
+                () = tokio::time::sleep(SIGN_IN_WATCH_EVERY) => {}
+            }
+            self.look_at_sign_in_files().await;
+        }
+    }
+
+    /// One look at the watched files: the programs are asked again when one has changed in time or size.
+    pub(crate) async fn look_at_sign_in_files(&self) -> bool {
+        let changed = self
+            .watched
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|(file, before)| stamp(file) != *before);
+        if changed {
+            self.read_sign_ins_again().await;
+        }
+        changed
+    }
+
+    /// Asks the programs found at the last refresh about their sign-ins again, and tells what the machine reports.
+    pub(crate) async fn read_sign_ins_again(&self) {
+        let _refresh = self.refresh.lock().await;
+        let found = self
+            .snapshot
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .found
+            .clone();
+        let sign_ins = self.read_sign_ins(&found).await;
+        let mut snapshot = self
+            .snapshot
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let told = |all: &BTreeMap<PathBuf, HarnessSignIn>| {
+            all.iter()
+                .map(|(path, sign_in)| (path.clone(), (sign_in.state, sign_in.lapses_at)))
+                .collect::<BTreeMap<_, _>>()
         };
-        self.changes.send_replace(());
+        let moved = told(&snapshot.sign_ins) != told(&sign_ins);
+        snapshot.sign_ins = sign_ins;
+        drop(snapshot);
+        if moved {
+            self.changes.send_replace(());
+        }
     }
 
     /// Adds observations without turning an unconfirmed result into an authorized harness.
@@ -414,6 +571,7 @@ impl Discovery {
                                     .then(|| fingerprint.sha256.clone())
                             }),
                             daemon: false,
+                            sign_in: selected.and_then(|found| sign_in_now(&snapshot, &found.path)),
                         });
                 }
             } else if observed.is_none() {
@@ -428,12 +586,56 @@ impl Discovery {
                             version: found.version.clone(),
                             sha256: None,
                             daemon: false,
+                            sign_in: sign_in_now(&snapshot, &found.path),
                         }),
                 );
             }
         }
         facts.discovered_harnesses = Some(discovered);
     }
+}
+
+/// What the program at `path` last said of its sign-in; a login that has lapsed since is not a sign-in any more.
+fn sign_in_now(snapshot: &Snapshot, path: &Path) -> Option<HarnessSignIn> {
+    let mut sign_in = *snapshot.sign_ins.get(path)?;
+    if sign_in.state == SignInState::SignedIn
+        && sign_in
+            .lapses_at
+            .is_some_and(|at| at.get() <= orch_types::SystemClock.time().get())
+    {
+        sign_in.state = SignInState::NotSignedIn;
+    }
+    Some(sign_in)
+}
+
+/// A program of an adapter this connector carries, found on this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalProgram {
+    /// The harness kind the program is for.
+    pub kind: String,
+    /// Where the program is, as an absolute path.
+    pub path: String,
+    /// What it printed for `--version`, or `unknown`.
+    pub version: String,
+}
+
+/// What the connector's own discovery finds on this computer for every adapter in `registry` that needs a program,
+/// searched where the running connector searches (the shell's `PATH`, the person's own bin directories, the npm
+/// prefix): the same search, whatever the machine's limits list. Finding a program permits nothing.
+pub async fn find_local_programs(
+    registry: Arc<crate::harnesses::AdapterRegistry>,
+) -> Vec<LocalProgram> {
+    Discovery::new(registry)
+        .observe(BTreeMap::new())
+        .await
+        .found
+        .into_iter()
+        .map(|found| LocalProgram {
+            kind: found.kind,
+            path: found.path.to_string_lossy().into_owned(),
+            version: found.version,
+        })
+        .collect()
 }
 
 fn searched_names(kind: &str, declared: Vec<&str>) -> Vec<String> {
@@ -1210,6 +1412,7 @@ mod tests {
                     version: "2.1.309".into(),
                 },
             ],
+            sign_ins: BTreeMap::new(),
         };
         let mut policy = orch_link_contract::policy::LocalPolicy::default();
         policy
@@ -1264,5 +1467,170 @@ mod tests {
         discovery.apply(&mut after_removal);
         assert!(after_removal.harnesses.is_empty());
         assert_eq!(after_removal.discovered_harnesses.unwrap().len(), 1);
+    }
+
+    /// A registry whose Claude Code adapter says whatever `said` holds, and watches `watched`.
+    fn registry_that_says(
+        said: Arc<RwLock<crate::harnesses::SignInReading>>,
+        watched: PathBuf,
+    ) -> Arc<crate::harnesses::AdapterRegistry> {
+        use crate::harnesses::{AdapterRegistration, AdapterRegistry, HomeRule, SignInSource};
+        let mut registry = AdapterRegistry::new();
+        registry
+            .register(AdapterRegistration {
+                kind: "claude-code",
+                adapter_version: 1,
+                builtin: true,
+                needs_binary: true,
+                home_rule: HomeRule::Connector,
+                factory: Arc::new(|_| panic!("program discovery never starts a harness adapter")),
+            })
+            .unwrap();
+        registry.program_names("claude-code", &["claude"]);
+        registry.set_sign_in(
+            "claude-code",
+            SignInSource {
+                read: Arc::new(move |_| {
+                    let said = Arc::clone(&said);
+                    Box::pin(async move { *said.read().unwrap() })
+                }),
+                watch: Arc::new(move || vec![watched.clone()]),
+            },
+        );
+        Arc::new(registry)
+    }
+
+    async fn observed_with_sign_in(discovery: &Discovery) {
+        let mut snapshot = discovery.observe(BTreeMap::new()).await;
+        snapshot.sign_ins = discovery.read_sign_ins(&snapshot.found).await;
+        *discovery.snapshot.write().unwrap() = snapshot;
+    }
+
+    fn reported(discovery: &Discovery) -> orch_link_contract::session::MachineFactsHarness {
+        let mut facts = crate::facts::machine_facts(
+            &crate::facts::Host {
+                hostname: "test".into(),
+                os_version: "test".into(),
+                cpus: 1,
+                memory_bytes: 1,
+            },
+            crate::facts::FactsDraft::default(),
+            Some(orch_link_contract::policy::LocalPolicy::default()),
+            orch_link_contract::session::MachineFactsRates::default(),
+            0,
+        );
+        discovery.apply(&mut facts);
+        facts.discovered_harnesses.unwrap().remove(0)
+    }
+
+    #[tokio::test]
+    async fn only_a_program_that_says_it_is_signed_in_is_told_to_the_system_as_a_sign_in() {
+        use crate::harnesses::SignInReading;
+        let dir = tempfile::tempdir().unwrap();
+        program(dir.path(), "claude", "printf '2.1.309 (Claude Code)\\n'");
+        let said = Arc::new(RwLock::new(SignInReading {
+            signed_in: Some(true),
+            lapses_at: None,
+        }));
+        let discovery = Discovery::with_test_search(
+            registry_that_says(Arc::clone(&said), dir.path().join("credentials")),
+            dir.path().to_owned(),
+        );
+        observed_with_sign_in(&discovery).await;
+        assert_eq!(
+            discovery.signed_in_kinds().into_iter().collect::<Vec<_>>(),
+            ["claude-code"]
+        );
+        for not_now in [
+            // Its adapter cannot say: the person's press stays.
+            SignInReading {
+                signed_in: None,
+                lapses_at: None,
+            },
+            SignInReading {
+                signed_in: Some(false),
+                lapses_at: None,
+            },
+        ] {
+            *said.write().unwrap() = not_now;
+            observed_with_sign_in(&discovery).await;
+            assert!(discovery.signed_in_kinds().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_found_program_reports_what_it_says_of_its_sign_in_and_follows_its_renewal() {
+        use crate::harnesses::SignInReading;
+        let dir = tempfile::tempdir().unwrap();
+        program(dir.path(), "claude", "printf '2.1.309 (Claude Code)\\n'");
+        let login = dir.path().join("credentials");
+        let said = Arc::new(RwLock::new(SignInReading {
+            signed_in: Some(false),
+            lapses_at: None,
+        }));
+        let discovery = Discovery::with_test_search(
+            registry_that_says(Arc::clone(&said), login.clone()),
+            dir.path().to_owned(),
+        );
+        observed_with_sign_in(&discovery).await;
+        assert_eq!(
+            reported(&discovery).sign_in.map(|said| said.state),
+            Some(SignInState::NotSignedIn)
+        );
+        // Nothing changed in the files that are watched: the program is not asked again.
+        *said.write().unwrap() = SignInReading {
+            signed_in: Some(true),
+            lapses_at: None,
+        };
+        let mut changes = discovery.changes();
+        changes.borrow_and_update();
+        assert!(!discovery.look_at_sign_in_files().await);
+        assert_eq!(
+            reported(&discovery).sign_in.map(|said| said.state),
+            Some(SignInState::NotSignedIn)
+        );
+        // The program renews its login: the file changes, the program is asked, and the machine reports it.
+        std::fs::write(&login, "a renewed login").unwrap();
+        assert!(discovery.look_at_sign_in_files().await);
+        assert!(
+            changes.has_changed().unwrap(),
+            "the machine's facts are reported again"
+        );
+        assert_eq!(
+            reported(&discovery).sign_in.map(|said| said.state),
+            Some(SignInState::SignedIn)
+        );
+        // The same file again asks nothing more.
+        assert!(!discovery.look_at_sign_in_files().await);
+    }
+
+    #[tokio::test]
+    async fn a_lapsed_login_is_not_reported_as_a_sign_in_and_a_program_that_cannot_say_is_not_told()
+    {
+        use crate::harnesses::SignInReading;
+        let dir = tempfile::tempdir().unwrap();
+        program(dir.path(), "claude", "printf '2.1.309 (Claude Code)\\n'");
+        let lapsed = orch_types::Time::new(chrono::Utc::now() - chrono::Duration::minutes(5));
+        let said = Arc::new(RwLock::new(SignInReading {
+            signed_in: Some(true),
+            lapses_at: Some(lapsed),
+        }));
+        let discovery = Discovery::with_test_search(
+            registry_that_says(Arc::clone(&said), dir.path().join("credentials")),
+            dir.path().to_owned(),
+        );
+        observed_with_sign_in(&discovery).await;
+        let told = reported(&discovery).sign_in.unwrap();
+        assert_eq!(told.state, SignInState::NotSignedIn);
+        assert_eq!(told.lapses_at, Some(lapsed));
+        *said.write().unwrap() = SignInReading {
+            signed_in: None,
+            lapses_at: None,
+        };
+        observed_with_sign_in(&discovery).await;
+        assert_eq!(
+            reported(&discovery).sign_in.map(|said| said.state),
+            Some(SignInState::CannotTell)
+        );
     }
 }
