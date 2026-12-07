@@ -51,7 +51,9 @@ pub async fn clear(
     at: DateTime<Utc>,
     seq: Seq,
 ) -> Result<bool, DbError> {
-    Ok(sqlx::query("UPDATE turns SET offline_since=NULL,offline_machine_id=NULL,offline_after_secs=NULL,
+    // The turn's own clock does not count the wait: the seconds of the episode join what the turn has waited.
+    Ok(sqlx::query("UPDATE turns SET waited_ms=waited_ms+floor(GREATEST(0,extract(epoch FROM ($2::timestamptz-offline_since))*1000))::bigint,
+        offline_since=NULL,offline_machine_id=NULL,offline_after_secs=NULL,
         offline_episode=CASE WHEN offline_episode IS NULL THEN NULL ELSE jsonb_set(offline_episode,'{closed_at}',to_jsonb($2::timestamptz)) END,
         seq_updated=$3 WHERE id=$1 AND offline_since IS NOT NULL").bind(turn).bind(at).bind(seq).execute(conn).await?.rows_affected()==1)
 }
