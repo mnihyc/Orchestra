@@ -32,8 +32,6 @@ use orch_db::queries::resources;
 
 use orch_settings::Place;
 
-use orch_settings::get;
-
 use orch_settings_contract::registry::keys;
 
 use orch_types::Id;
@@ -126,14 +124,24 @@ pub async fn prepare(
         template.as_ref(),
     )
     .ok_or_else(|| ApiError::internal("the environment has no sandbox default"))?;
-    let requested = get(
+    let asked = orch_settings::resolve(
         conn,
         place.unwrap_or(Place::Node(row.home_node_id)),
         keys::SANDBOX_MODE,
     )
     .await
     .map_err(ApiError::internal)?
-    .unwrap_or(serde_json::from_value(fallback).map_err(ApiError::internal)?);
+    .resolved;
+    // Nobody chose the level where it is the registry's or the environment's own default.
+    let built_in = matches!(
+        asked.source.scope,
+        orch_settings_contract::provenance::SourceScope::Default
+            | orch_settings_contract::provenance::SourceScope::Environment
+    );
+    let requested = match asked.value {
+        Some(value) => serde_json::from_value(value).map_err(ApiError::internal)?,
+        None => serde_json::from_value(fallback).map_err(ApiError::internal)?,
+    };
     let descriptor = match agent {
         Some(id) => match resources::thread_engine::agent(conn, id).await? {
             Some(agent) => {
@@ -206,13 +214,20 @@ pub async fn prepare(
             }
         }
     }
+    // A level nobody set is fitted to what the machine can enforce, before any candidate is judged unready.
+    if built_in {
+        candidates = candidates
+            .into_iter()
+            .map(orch_engine::sessions::fit_built_in_default)
+            .collect();
+    }
     let sandbox = candidates
         .iter()
         .find(|candidate| candidate.ready)
         .cloned()
         .or_else(|| candidates.into_iter().next())
         .unwrap_or_else(|| {
-            orch_engine::sessions::sandbox_readiness(
+            let report = orch_engine::sessions::sandbox_readiness(
                 requested,
                 modes,
                 &row.facts,
@@ -220,7 +235,12 @@ pub async fn prepare(
                 template.as_ref(),
                 executor,
                 reason,
-            )
+            );
+            if built_in {
+                orch_engine::sessions::fit_built_in_default(report)
+            } else {
+                report
+            }
         });
     let (machine, policy_manage) = match physical.machine_id {
         Some(id) => {
