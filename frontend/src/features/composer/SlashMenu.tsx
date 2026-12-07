@@ -9,7 +9,7 @@
  * with a slash and is no command goes as a message. The commands of a side thread and a fork are added to
  * the list by the screens that have them.
  */
-import { type KeyboardEvent, type ReactNode, useId, useState } from 'react';
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { type ControlName, contextFits, forceLabel, type SpeedOrAccess, type State } from '@/features/composer/modelState';
@@ -32,14 +32,22 @@ export interface SlashCommand {
   off: string | null;
   /** Runs it with what was written after its name; answers what is wrong with the argument, or nothing. */
   run: (argument: string) => string | null;
+  /** Set on a command of the program: its group's name, and the words that choosing it puts in the box. */
+  program?: { name: string; fill: string };
 }
 
 /** What the box holds, read as a slash command: its name and what was written after it, or nothing where the text is no command. */
 export function readSlash(text: string): { name: string; argument: string; typing: boolean } | null {
-  const match = /^\/([a-z]*)(\s[^\n]*)?$/i.exec(text);
+  const match = /^\/([a-z0-9_:.-]*)(\s[^\n]*)?$/i.exec(text);
   if (match === null) return null;
   const argument = (match[2] ?? '').trim();
   return { name: (match[1] ?? '').toLowerCase(), argument, typing: match[2] === undefined };
+}
+
+/** The word a message begins with after a slash, whatever it holds: `/word`, or null where the message does not begin so. */
+export function slashWord(text: string): string | null {
+  const match = /^\/([^\s/][^\s]*)/.exec(text);
+  return match === null ? null : (match[1] ?? '');
 }
 
 /** The size a person wrote: "400k", "1M", "1.5m", "400000", with the grouping people put in a long number. */
@@ -130,6 +138,8 @@ export interface SlashMenu {
   list: ReactNode;
   /** What is wrong with the command that was written, for under the box. */
   problem: ReactNode;
+  /** The quiet line for a slash word that is no command here; nothing where it is one, or where the program's list is not known. */
+  unknown: ReactNode;
   /** For the box: what it controls and which option is active while the list is open. */
   boxProps: { 'aria-controls'?: string; 'aria-activedescendant'?: string };
   /** Offers the key to the list: true when it took it. */
@@ -137,7 +147,7 @@ export interface SlashMenu {
 }
 
 /** The slash menu of the box: what the text says, the commands that fit it, and the keys that walk and run them. */
-export function useSlashMenu(text: string, commands: readonly SlashCommand[], done: () => void): SlashMenu {
+export function useSlashMenu(text: string, commands: readonly SlashCommand[], done: () => void, fill: (text: string) => void = () => undefined, programKnown = false): SlashMenu {
   const { t } = useTranslation();
   const listId = useId();
   const [active, setActive] = useState(0);
@@ -153,6 +163,10 @@ export function useSlashMenu(text: string, commands: readonly SlashCommand[], do
   const run = (command: SlashCommand, argument: string) => {
     if (command.off !== null) {
       setWrong({ for: text, words: command.off });
+      return;
+    }
+    if (command.program !== undefined) {
+      fill(command.program.fill);
       return;
     }
     const problem = command.run(argument);
@@ -185,14 +199,14 @@ export function useSlashMenu(text: string, commands: readonly SlashCommand[], do
     }
     // A command written out with its argument: Enter runs it. A message that only begins with a slash is no command.
     if (event.key === 'Enter' && plain && !read.typing) {
-      const command = commands.find((candidate) => candidate.name === read.name);
+      const command = commands.find((candidate) => candidate.name === read.name && candidate.program === undefined);
       if (command === undefined) return false;
       event.preventDefault();
       run(command, read.argument);
       return true;
     }
     if (event.key === 'Enter' && plain && read.typing && read.name !== '') {
-      const command = commands.find((candidate) => candidate.name === read.name);
+      const command = commands.find((candidate) => candidate.name === read.name && candidate.program === undefined);
       if (command === undefined) return false;
       event.preventDefault();
       run(command, '');
@@ -208,11 +222,14 @@ export function useSlashMenu(text: string, commands: readonly SlashCommand[], do
         role="listbox"
         aria-label={t('composer.model.slash.list')}
         // It floats above the box: the conversation keeps the room it has.
-        className="absolute inset-x-0 bottom-full z-(--layer-dropdown) mb-2 flex flex-col gap-1 rounded-lg border border-border bg-surface-raised p-1 shadow-md"
+        className="absolute inset-x-0 bottom-full z-(--layer-dropdown) mb-2 flex max-h-72 flex-col gap-1 overflow-y-auto rounded-lg border border-border bg-surface-raised p-1 shadow-md"
       >
         {shown.map((command, index) => (
+          <Fragment key={command.name}>
+            {command.program !== undefined && shown[index - 1]?.program === undefined && (
+              <li role="presentation" className="px-2 pt-1 text-xs text-text-muted">{command.program.name}</li>
+            )}
           <li
-            key={command.name}
             id={idOf(command.name)}
             role="option"
             aria-selected={index === at}
@@ -224,12 +241,24 @@ export function useSlashMenu(text: string, commands: readonly SlashCommand[], do
           >
             <span className="flex flex-wrap items-baseline gap-x-2">
               <code className="font-medium">/{command.name}</code>
-              <span className="text-text-muted">{command.about}</span>
+              <span className={cx('min-w-0 text-text-muted', command.program !== undefined && 'truncate')}>{command.about}</span>
             </span>
             {command.off !== null && <span className="text-xs text-text-muted">{command.off}</span>}
           </li>
+          </Fragment>
         ))}
       </ul>
+    ) : null;
+  // A long list keeps the entry the keys are on in view.
+  const activeName = shown[at]?.name;
+  useEffect(() => {
+    if (activeName !== undefined) document.getElementById(`${listId}-${activeName}`)?.scrollIntoView({ block: 'nearest' });
+  }, [activeName, listId]);
+  // A word the box begins with that is neither Orch's command nor the program's, said while it is typed; the list's own matches speak for a word still being typed.
+  const word = slashWord(text);
+  const unknown =
+    programKnown && word !== null && !commands.some((command) => command.name.toLowerCase() === word.toLowerCase() || (read !== null && read.typing && command.name.toLowerCase().startsWith(word.toLowerCase()))) ? (
+      <p role="status" data-slash-unknown className="text-sm text-text-muted">{t('composer.model.slash.unknown', { word: `/${word}` })}</p>
     ) : null;
   const problem =
     wrong !== null && wrong.for === text ? (
@@ -239,6 +268,7 @@ export function useSlashMenu(text: string, commands: readonly SlashCommand[], do
   return {
     list,
     problem,
+    unknown,
     boxProps: open && shown.length > 0 ? { 'aria-controls': listId, 'aria-activedescendant': idOf(shown[at]?.name ?? '') } : {},
     onKeyDown,
   };
