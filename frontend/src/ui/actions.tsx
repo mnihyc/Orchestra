@@ -199,7 +199,7 @@ const COMPATIBLE_LABELS: Partial<Record<ActionId, readonly TranslationKey[]>> = 
   settings: ["screens.sections.settings", "access.area.settings", "places.org.settings", "places.topic.tabs.settings", "departments.openSettingsShort", "providers.tabs.settings", "environments.tabs.settings", "hosts.tabs.settings", "finder.groups.settings", "finder.modes.settings", "departments.openSettings"],
   layout: ["documents.history.layout"],
   resetLayout: ["settings.interface.device.reset", "commands.arrangement.reset"],
-  show: ["workbench.tab.show", "files.markdown.mode", "approvals.review", "ports.preview", "ports.reviewAgain", "ports.showPort", "export.page.more", "trace.inspect"],
+  show: ["workbench.tab.show", "files.markdown.mode", "ports.preview", "ports.reviewAgain", "ports.showPort", "export.page.more", "trace.inspect"],
   dismiss: ["common.close", "workbench.tab.close", "finder.legend.close", "ports.closeOpening", "trace.closeResults"],
   cancel: ["common.cancel", "approvals.cancel", "ports.cancel", "trace.clearSelection", "trace.clearPerson", "trace.clearFilters", "navigation.filter.clear", "export.list.cancel"],
   actions: ["access.roles.actions", "places.menu.more", "places.members.actions", "places.topics.actions", "documents.page.menu", "chat.row.menu", "resources.act.column", "resources.act.menuOf", "settings.editor.menuOf", "members.groups.columns.actions", "machines.menu.label", "providers.menu.label", "providers.models.actions", "providers.models.menuOf", "environments.menu.label", "agents.menu.label", "templates.menu.label", "hosts.menu.label", "hosts.runtimes.actions", "hosts.runtimes.menu", "files.menu.for", "processes.actions", "places.menu.of", "export.chatMenu", "export.list.menuOf", "trace.userMenu"],

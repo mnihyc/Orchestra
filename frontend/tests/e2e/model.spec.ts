@@ -1,5 +1,5 @@
-/** What a model can be run with and what a thread runs with: a provider's Models tab with the row editor of a model (its switches off until a manager turns each on, what a thread starts with, a largest context that is refused below the window, groups, the limits that cover it) and a thread's model control (Speed, Access and Context only where the model has them open, where each comes from, a change of model that drops what the new one lacks, a reader who may not change it), with the slash commands and the footer of a turn. */
-import { expect, type Page, test } from '@playwright/test';
+/** What a model can be run with and what a thread runs with: a provider's Models tab with the row editor of a model (its switches off until a manager turns each on, what a thread starts with, a largest context that is refused below the window, groups, the limits that cover it) and a thread's model controls (Speed, Access and Context only where the model has them open, where each comes from, a change of model that drops what the new one lacks, a reader who may not change it), with the slash commands and the footer of a turn. */
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { showWorkbenchView } from './workbench-support';
 
 import { id, MADE_AT } from '../doubles/fixtures.ts';
@@ -9,7 +9,7 @@ import { marker, turn } from '../doubles/thread-rows.ts';
 import { bodySent, ACME, configureThread, deny, emit, PEOPLE, playScene, scenario, signIn } from './support.ts';
 import { makeCap, writeHistory } from './usage-support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const MAIN = ACME.mainThread;
 /** The Codex subscription of the fake API: one model that offers a speed, two access programs and a larger context, none of it switched on. */
 const CODEX = id(0x22, 2);
@@ -48,34 +48,33 @@ test('Parameters uses the same speed, access and context choices and reports wha
   const panel = page.getByTestId('parameters-panel');
   await expect(panel).toBeVisible();
   const current = panel.getByRole('region', { name: 'Current choices', exact: true });
-  // The inspector reports the current choices. The message box owns the controls.
+  // The inspector reports the current choices. The message box owns the controls: since ac5282d505 each is a compact control of
+  // its own (Speed a switch, Access a list of its programs, the size of the context in the card of the ring beside Send).
   await expect(current.getByText('Change in the message box', { exact: true })).toBeVisible();
-  await openControl(page, 'GPT Sol \\(A\\)');
-  const picker = card(page);
-  await picker.getByRole('region', { name: 'Speed', exact: true }).getByRole('radio', { name: 'Fast', exact: true }).click();
-  await picker.getByRole('region', { name: 'Access', exact: true }).getByRole('combobox').click();
-  await page.getByRole('option', { name: 'Daybreak Blue', exact: true }).click();
+  await chip(page, 'Speed', 'Standard').click();
+  await expect(chip(page, 'Speed', 'Fast')).toHaveAttribute('aria-pressed', 'true');
+  await (await openList(page, 'Access', 'None')).getByRole('menuitemradio', { name: 'Daybreak Blue', exact: true }).click();
   await expect.poll(async () => ((await asAda('GET', `/nodes/${MAIN}/settings`)) as { key: string; own: { value: unknown } | null }[]).find((setting) => setting.key === 'agent.params')?.own?.value).toEqual({ service_tier: 'fast', cyber_access_program: 'Daybreak Blue' });
-  const context = picker.getByRole('region', { name: 'Context', exact: true });
+  const context = await openContext(page);
   await context.getByLabel('Another size, in tokens').fill('300000');
   await expect(context.getByLabel('Another size, in tokens')).toHaveValue('300000');
   await expect(context.getByRole('button', { name: 'Set', exact: true })).toBeEnabled();
   await context.getByLabel('Another size, in tokens').press('Enter');
   await expect(context.locator('[data-runs-with="context"]')).toHaveText('300K · chosen for this thread');
   await page.keyboard.press('Escape');
-  await expect(picker).toHaveCount(0);
+  await expect(contextCard(page)).toHaveCount(0);
   await expect(current.locator('[data-runs-with="speed"]')).toHaveText('Fast · chosen for this thread');
   await expect(current.locator('[data-runs-with="access"]')).toHaveText('Daybreak Blue · chosen for this thread');
   await expect(current.locator('[data-runs-with="context"]')).toHaveText('300K · chosen for this thread');
-  await openControl(page, 'GPT Sol \\(A\\)');
-  await picker.getByRole('menuitemradio', { name: 'GPT Mini', exact: true }).click();
-  // The state line of the open card; the page also announces it in its own polite live region, which the card's query leaves out.
-  await expect(picker.getByRole('status').filter({ hasText: 'Left behind with the change of model' })).toContainText('GPT Mini has no Fast speed switched on');
+  await (await openList(page, 'Model', 'GPT Sol (A)')).getByRole('menuitemradio', { name: 'GPT Mini', exact: true }).click();
+  // What the change left behind is a notice of the page now, as the list closes on the choice.
+  await expect(leftBehind(page)).toContainText('GPT Mini has no Fast speed switched on');
   await expect(current.getByText('GPT Mini', { exact: true })).toBeVisible();
   for (const name of ['Speed', 'Access', 'Context']) {
     await expect(current.getByRole('heading', { name, exact: true })).toHaveCount(0);
   }
-  await expect.poll(async () => ((await asAda('GET', `/nodes/${MAIN}/settings`)) as { key: string; own: { value: unknown } | null }[]).find((setting) => setting.key === 'agent.params')?.own).toBeNull();
+  // No choice is left: the change of model writes the thread's reviewed choices with it, as one guarded change (84f44a06e0).
+  await expect.poll(async () => ((await asAda('GET', `/nodes/${MAIN}/settings`)) as { key: string; own: { value: unknown } | null }[]).find((setting) => setting.key === 'agent.params')?.own?.value).toEqual({});
 });
 
 // ---------------------------------------------------------------- the provider's Models tab
@@ -226,7 +225,8 @@ test("a model's groups are chips: put in by typing, taken from the provider's ot
   await expect(chips.getByText('small')).toBeVisible();
   await groups.getByLabel('Put it in a group').fill('Big Group');
   await groups.getByLabel('Put it in a group').press('Enter');
-  await expect(groups.getByText('A group is named by 1 to 40 characters: letters a to z, digits 0 to 9, - and _. It must begin with a letter or a digit.')).toBeVisible();
+  // The rule as models.fault.groupName says it since 60018ea937 (that commit wrote a different sentence into this case).
+  await expect(groups.getByText('A group name has 1 to 40 characters: letters a to z, digits 0 to 9, - and _. It must begin with a letter or a digit.')).toBeVisible();
   await groups.getByLabel('Put it in a group').fill('vision');
   await groups.getByLabel('Put it in a group').press('Enter');
   await expect(chips.getByText('vision')).toBeVisible();
@@ -367,82 +367,147 @@ test('a Down and an Enter that reach the page together choose the option the Dow
   await expect(starts).toBeFocused();
 });
 
-// ---------------------------------------------------------------- the thread's model control
+// ---------------------------------------------------------------- the thread's model controls
 
-const trigger = (page: Page, name: string) => page.getByRole('button', { name: new RegExp(`^Model and effort: ${name}`) });
-const card = (page: Page) => page.getByRole('dialog', { name: 'Model and effort' });
+/**
+ * What a thread runs with is chosen beside its message box. The one "Model and effort" control with Speed, Access and Context
+ * inside became separate compact controls (ac5282d505, 1c90ec1066; owner C1223, C1224, C1228): Model and Effort each open a list
+ * of their own; Speed is a switch where the model has one speed beside Standard (its list opens by /speed); Access opens the list
+ * of its programs; the size of the context is chosen in the card of the ring beside Send. Each control is named by what it
+ * chooses and its value ("Speed: Fast"), and says where the value comes from as its description ("Fast · chosen for this thread").
+ */
+const controls = (page: Page) => page.locator('[data-screen="thread"]').getByRole('group', { name: 'Message controls', exact: true });
+/** A control of the row, by what it chooses and, where given, the value it shows. */
+const chip = (page: Page, what: string, value?: string) =>
+  controls(page).getByRole('button', value === undefined ? { name: new RegExp(`^${what}: `) } : { name: `${what}: ${value}`, exact: true });
+/** The list a control opens, named by what it chooses. */
+const pickList = (page: Page, what: string) => page.getByRole('dialog', { name: what, exact: true }).filter({ has: page.getByRole('menu', { name: what, exact: true }) });
+/** The ring beside Send, whose card holds the choice of the context's size. */
+const ring = (page: Page) => controls(page).locator('[data-composer-control="context"]').getByRole('button');
+const contextCard = (page: Page) => page.getByRole('dialog', { name: 'What fills the context', exact: true });
+/** What a change of model leaves behind, said in a notice of the page. */
+const leftBehind = (page: Page) => page.getByRole('region', { name: /^Notifications/ }).getByRole('listitem').filter({ hasText: 'Left behind with the change of model' });
 
 async function openThread(page: Page, person: { login: string; password: string } = PEOPLE.ada): Promise<void> {
   await signIn(page, person);
   await page.goto(`/thread/${MAIN}`);
 }
 
-async function openControl(page: Page, name: string): Promise<void> {
-  await trigger(page, name).click();
-  await expect(card(page)).toBeVisible();
-  await expect(card(page).getByRole('menu', { name: 'Models' })).toBeVisible();
+/** Opens the list of a control that shows `value`. */
+async function openList(page: Page, what: string, value: string): Promise<Locator> {
+  await chip(page, what, value).click();
+  await expect(pickList(page, what)).toBeVisible();
+  return pickList(page, what);
+}
+
+/** Opens the card of the ring and gives its choice of the context. */
+async function openContext(page: Page): Promise<Locator> {
+  await ring(page).click();
+  const context = contextCard(page).getByRole('region', { name: 'Context', exact: true });
+  await expect(context).toBeVisible();
+  return context;
+}
+
+/**
+ * Closes an open list, or the card of the ring, by Escape. The tooltip of a control under the pointer is a layer in front of the
+ * list and takes an Escape of its own first, as Escape closes the frontmost layer; so the pointer leaves and Escape is pressed
+ * until what was open is closed.
+ */
+async function closeByEscape(page: Page, open: Locator): Promise<void> {
+  await page.mouse.move(0, 0);
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await expect(open).toHaveCount(0, { timeout: 1_000 });
+  }).toPass();
+}
+
+/** The thread's parameters and own choices are read: the model in force can be changed from its list. Leaves the list closed. */
+async function readyToChoose(page: Page, model: string): Promise<void> {
+  await expect((await openList(page, 'Model', model)).getByRole('menuitemradio', { name: model, exact: true, checked: true })).toBeEnabled();
+  await closeByEscape(page, pickList(page, 'Model'));
+}
+
+/** Each option of a list spans it, with no pill around it: no border, no ground of its own, and the check only on the chosen one. */
+async function expectPlainRows(menu: Locator): Promise<void> {
+  const rows = menu.getByRole('menuitemradio');
+  const box = await menu.evaluate((element) => ({ x: element.getBoundingClientRect().left, width: element.clientWidth }));
+  for (const row of await rows.all()) {
+    const bounds = await row.boundingBox(); if (bounds === null) throw new Error('A model or effort option has no rendered bounds');
+    expect(Math.abs(bounds.x - box.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(bounds.width - box.width)).toBeLessThanOrEqual(1);
+    await expect(row.locator('..')).toHaveAttribute('data-choice-layout', 'picker');
+    await expect(row).not.toHaveAttribute('aria-pressed');
+    for (const edge of ['top', 'right', 'bottom', 'left']) await expect(row).toHaveCSS(`border-${edge}-color`, 'rgba(0, 0, 0, 0)');
+    await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(row.locator('svg.lucide-check')).toHaveCount(await row.getAttribute('aria-checked') === 'true' ? 1 : 0);
+  }
 }
 
 for (const width of [400, 1440]) {
   test(`model and effort options fill the list without pill borders at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await openThread(page); await openControl(page, 'GPT Sol \\(A\\)');
-    const menu = card(page).getByRole('menu', { name: 'Models', exact: true });
+    await openThread(page);
+    // The model and its effort are two lists now, each of plain rows.
+    const models = await openList(page, 'Model', 'GPT Sol (A)');
+    const menu = models.getByRole('menu', { name: 'Model', exact: true });
     const chosenModel = menu.getByRole('menuitemradio', { name: 'GPT Sol (A)', exact: true, checked: true });
-    const chosenEffort = menu.getByRole('group', { name: 'Efforts of GPT Sol (A)', exact: true }).getByRole('menuitemradio', { name: 'Medium', exact: true, checked: true });
-    await expect(chosenModel).toBeEnabled(); await expect(chosenEffort).toBeVisible();
-    await page.mouse.move(0, 0); await card(page).getByRole('textbox', { name: 'Find a model', exact: true }).focus();
+    await expect(chosenModel).toBeEnabled();
+    await page.mouse.move(0, 0); await models.getByRole('textbox', { name: 'Find a model', exact: true }).focus();
     await expect(chosenModel.locator('xpath=ancestor::li[1]')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    const rows = menu.getByRole('menuitemradio'); expect(await rows.count()).toBeGreaterThanOrEqual(4);
-    const list = await menu.evaluate((element) => ({ x: element.getBoundingClientRect().left, width: element.clientWidth }));
-    for (const row of await rows.all()) {
-      const box = await row.boundingBox(); if (box === null) throw new Error('A model or effort option has no rendered bounds');
-      expect(Math.abs(box.x - list.x)).toBeLessThanOrEqual(1);
-      expect(Math.abs(box.width - list.width)).toBeLessThanOrEqual(1);
-      await expect(row.locator('..')).toHaveAttribute('data-choice-layout', 'picker');
-      await expect(row).not.toHaveAttribute('aria-pressed');
-      for (const edge of ['top', 'right', 'bottom', 'left']) await expect(row).toHaveCSS(`border-${edge}-color`, 'rgba(0, 0, 0, 0)');
-      await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await expect(row.locator('svg.lucide-check')).toHaveCount(await row.getAttribute('aria-checked') === 'true' ? 1 : 0);
-    }
-    // The child effort's name is indented; its focus/click target still spans the same list.
+    expect(await menu.getByRole('menuitemradio').count()).toBeGreaterThanOrEqual(4);
+    await expectPlainRows(menu);
     await expect(chosenModel.locator('[data-choice-name]')).toHaveText('GPT Sol (A)');
-    await expect(chosenEffort.locator('[data-choice-name]')).toHaveText('Medium');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    // The model list and its settings must be reachable through the same popup viewport.
+    // Every model is reachable through one viewport: the list scrolls by itself (PickList, "its own scroll"), inside a card that does not.
     const scrollAreas = await menu.evaluate((list) => {
       const popup = list.closest('[role="dialog"]');
-      const areas: boolean[] = [];
+      const areas: string[] = [];
       for (let element: Element | null = list; element !== null; element = element.parentElement) {
         const { overflowY } = getComputedStyle(element);
         if ((overflowY === 'auto' || overflowY === 'scroll') && element.scrollHeight > element.clientHeight) {
-          areas.push(element === popup);
+          areas.push(element === list ? 'list' : element === popup ? 'card' : element.tagName);
         }
         if (element === popup) break;
       }
       return areas;
     });
-    expect(scrollAreas).toEqual([true]);
-    const customContext = card(page).getByRole('textbox', { name: 'Another size, in tokens', exact: true });
-    await customContext.scrollIntoViewIfNeeded();
-    await expect(customContext).toBeInViewport();
+    expect(scrollAreas).toEqual(['list']);
+    const last = menu.getByRole('menuitemradio').last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+    await closeByEscape(page, pickList(page, 'Model'));
+
+    const efforts = (await openList(page, 'Effort', 'Medium')).getByRole('menu', { name: 'Effort', exact: true });
+    const chosenEffort = efforts.getByRole('menuitemradio', { name: 'Medium', exact: true, checked: true });
+    await expect(chosenEffort).toBeVisible();
+    await expect(efforts.getByRole('menuitemradio')).toHaveCount(3);
+    // The list opens with the focus on the effort in force, which the keyboard's highlight marks; a row at rest has no ground.
+    await page.mouse.move(0, 0);
+    await expect(chosenEffort).toBeFocused();
+    await chosenEffort.evaluate((element) => { (element as HTMLElement).blur(); });
+    await expect(chosenEffort).toBeVisible();
+    await expectPlainRows(efforts);
+    await expect(chosenEffort.locator('[data-choice-name]')).toHaveText('Medium');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
 
 test('a model picker without effort choices has one Model question and no absent control’s help', async ({ page }) => {
-  const models = await asAda('GET', `/providers/${OPENAI}/models`) as { model_name: string }[];
+  const models = (await asAda('GET', `/providers/${OPENAI}/models`) as { items: { model_name: string }[] }).items;
   for (const { model_name } of models) {
     await control('/model/entry', { provider_id: OPENAI, model_name, parameters: { context_window: 200_000, efforts: [] } });
   }
   await openThread(page);
-  await openControl(page, 'GPT Sol \\(A\\)');
-  const picker = card(page);
-  await expect(picker.getByRole('group', { name: /^Efforts of/ })).toHaveCount(0);
+  const picker = await openList(page, 'Model', 'GPT Sol (A)');
+  await expect(picker.getByRole('menuitemradio', { name: 'GPT Sol (A)', exact: true, checked: true })).toBeEnabled();
+  // No effort is asked: there is no Effort control beside the model, and the model's list asks of the model alone.
+  await expect(chip(page, 'Effort')).toHaveCount(0);
   await expect(picker.locator('[data-help-article="resources"][data-help-heading="providers-and-models"]')).toHaveCount(1);
   await expect(picker.getByRole('button', { name: 'Help: Effort', exact: true })).toHaveCount(0);
   await expect(picker.getByRole('button', { name: 'Help: Agent parameters', exact: true })).toHaveCount(0);
   await picker.getByRole('button', { name: 'Help: Model', exact: true }).click();
-  const explanation = page.getByRole('dialog', { name: 'Model', exact: true });
+  // The explanation is a card named as the list is; it is the one without the models.
+  const explanation = page.getByRole('dialog', { name: 'Model', exact: true }).filter({ hasNot: page.getByRole('menu') });
   await expect(explanation.getByRole('button', { name: 'Open Model entry', exact: true })).toBeVisible();
   await expect(explanation.getByRole('button', { name: 'Open Effort entry', exact: true })).toHaveCount(0);
 });
@@ -467,8 +532,8 @@ interface SwitchSeen { frame: number | null; shown: number | null }
 
 /**
  * Watches from inside the page, as the page's own clock reads it, so that nothing the test does to find an element, and nothing the
- * first page does, is counted: the frame of the thread that names the model arrives (the socket's message), and the card of the model
- * control, open on it, shows that model checked. It runs before the page opens.
+ * first page does, is counted: the frame of the thread that names the model arrives (the socket's message), and the list of the
+ * Model control, open on it, shows that model checked. It runs before the page opens.
  */
 function watchSwitchTo({ feed, model, name }: { feed: string; model: string; name: string }): void {
   const seen: SwitchSeen = { frame: null, shown: null };
@@ -509,12 +574,12 @@ for (const hadTurns of [false, true]) {
     await other.goto(`/thread/${MAIN}`);
     let settingsReads = 0;
     other.on('request', (request) => { if (request.method() === 'GET' && new URL(request.url()).pathname.endsWith(`/nodes/${MAIN}/settings`)) settingsReads += 1; });
-    await openControl(other, 'GPT Sol');
-    await expect(card(other).getByRole('menuitemradio', { name: /^GPT Sol \(A\)/, checked: true })).toBeEnabled();
+    const otherList = await openList(other, 'Model', 'GPT Sol (A)');
+    await expect(otherList.getByRole('menuitemradio', { name: /^GPT Sol \(A\)/, checked: true })).toBeEnabled();
     const reads = settingsReads;
-    await openControl(page, 'GPT Sol');
+    const models = await openList(page, 'Model', 'GPT Sol (A)');
     const changed = page.waitForRequest((request) => request.method() === 'PUT' && new URL(request.url()).pathname.endsWith(`/nodes/${MAIN}/settings/agent.model`));
-    await card(page).getByRole('menuitemradio', { name: /^GPT Mini/ }).click();
+    await models.getByRole('menuitemradio', { name: /^GPT Mini/ }).click();
     const body: unknown = (await bodySent(await changed));
     expect(body).toMatchObject({ value: 'gpt-mini', expected_revision: 0 });
     // The promise is the other page's: from the frame that tells it to the model on its screen, one second. What the first page does
@@ -525,9 +590,9 @@ for (const hadTurns of [false, true]) {
     const seconds = seen.shown - seen.frame;
     test.info().annotations.push({ type: 'frame to screen', description: `${Math.round(seconds)} ms` });
     expect(seconds, `the model reached the other page ${Math.round(seconds)} ms after its frame`).toBeLessThanOrEqual(1_000);
-    await expect(card(other).getByRole('menuitemradio', { name: /^GPT Mini/, checked: true })).toBeVisible();
+    await expect(otherList.getByRole('menuitemradio', { name: /^GPT Mini/, checked: true })).toBeVisible();
     expect(settingsReads).toBeGreaterThan(reads);
-    await expect(trigger(other, 'GPT Mini')).toHaveCount(1);
+    await expect(chip(other, 'Model', 'GPT Mini')).toHaveCount(1);
     await other.close();
   });
 }
@@ -535,97 +600,114 @@ for (const hadTurns of [false, true]) {
 test("Speed, Access and Context are absent for a model whose provider enabled none of them, and there once a manager has", async ({ page }) => {
   await emit(MAIN, { thread: { model: 'gpt-mini', model_display: 'GPT Mini', effort: null } });
   await openThread(page);
-  await openControl(page, 'GPT Mini');
-  await expect(card(page).getByRole('region', { name: 'Speed' })).toHaveCount(0);
-  await expect(card(page).getByRole('region', { name: 'Access' })).toHaveCount(0);
-  await expect(card(page).getByRole('region', { name: 'Context' })).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  await readyToChoose(page, 'GPT Mini');
+  await expect(chip(page, 'Speed')).toHaveCount(0);
+  await expect(chip(page, 'Access')).toHaveCount(0);
+  await ring(page).click();
+  await expect(contextCard(page)).toBeVisible();
+  await expect(contextCard(page).getByRole('region', { name: 'Context' })).toHaveCount(0);
+  await closeByEscape(page, contextCard(page));
 
   // A manager of the provider switches a speed on for this model: no thread is made fast by it, it is there as a choice.
   await control('/model/entry', { model_name: 'gpt-mini', display_name: '', parameters: { service_tiers: [{ id: 'fast', label: 'Fast' }], context_window: 200_000 } });
   await page.reload();
-  await openControl(page, 'GPT Mini');
-  const speed = card(page).getByRole('region', { name: 'Speed' });
-  await expect(speed.getByText('Standard', { exact: true }).first()).toBeVisible();
-  await expect(speed.getByText('as this model starts')).toBeVisible();
-  await expect(speed.getByRole('radio', { name: 'Standard' })).toBeChecked();
-  await expect(speed.getByRole('radio', { name: 'Fast' })).not.toBeChecked();
-  await expect(card(page).getByRole('region', { name: 'Context' })).toHaveCount(0);
-  await expect(trigger(page, 'GPT Mini\\. Change')).toHaveCount(1);
+  // The switch of the speed is off: it reads Standard, as this model starts, and pressing it would choose Fast.
+  const speed = chip(page, 'Speed', 'Standard');
+  await expect(speed).toHaveAttribute('aria-pressed', 'false');
+  await expect(speed).toHaveAccessibleDescription('Standard · as this model starts');
+  await expect(speed).toBeEnabled();
+  await ring(page).click();
+  await expect(contextCard(page)).toBeVisible();
+  await expect(contextCard(page).getByRole('region', { name: 'Context' })).toHaveCount(0);
+  await closeByEscape(page, contextCard(page));
+  // The model alone, with no effort, no speed but Standard and no context of its own.
+  await expect(chip(page, 'Model', 'GPT Mini')).toHaveCount(1);
+  await expect(chip(page, 'Effort')).toHaveCount(0);
 });
 
 test('the control opens on what the model starts with, and says where each comes from', async ({ page }) => {
   await emit(MAIN, { thread: { model: 'gpt-sol-b', model_display: 'GPT Sol (B)', effort: 'low' } });
   await openThread(page);
   // The model's managers made Fast and a context of 200K what a thread on it starts with.
-  await expect(trigger(page, 'GPT Sol \\(B\\) \\(Low, Fast, 200K\\)')).toHaveCount(1);
-  await openControl(page, 'GPT Sol \\(B\\)');
-  const speed = card(page).getByRole('region', { name: 'Speed' });
-  await expect(speed.getByRole('radio', { name: 'Fast' })).toBeChecked();
-  await expect(speed.locator('[data-runs-with="speed"]')).toHaveText('Fast · as this model starts');
-  // A model's starting choice leaves the other available speeds selectable.
-  await expect(speed.getByRole('radio', { name: 'Standard' })).toBeEnabled();
-  await expect(speed.getByText('Threads on this model start with Fast, as its managers chose.', { exact: true })).toBeVisible();
-  const context = card(page).getByRole('region', { name: 'Context' });
+  await expect(chip(page, 'Model', 'GPT Sol (B)')).toHaveCount(1);
+  await expect(chip(page, 'Effort', 'Low')).toHaveCount(1);
+  const speed = chip(page, 'Speed', 'Fast');
+  await expect(speed).toHaveAttribute('aria-pressed', 'true');
+  // It says where Fast comes from: the start that the model's managers chose (once the sentence of the card,
+  // "Threads on this model start with Fast, as its managers chose.").
+  await expect(speed).toHaveAccessibleDescription('Fast · as this model starts');
+  // A model's starting choice leaves the other available speeds selectable: the switch can be pressed back to Standard.
+  await expect(speed).toBeEnabled();
+  const context = await openContext(page);
   await expect(context.locator('[data-runs-with="context"]')).toHaveText('200K · as this model starts');
   await expect(context.getByRole('radio', { name: '200K' })).toBeChecked();
+  await closeByEscape(page, contextCard(page));
   // This model has no access program open.
-  await expect(card(page).getByRole('region', { name: 'Access' })).toHaveCount(0);
+  await readyToChoose(page, 'GPT Sol (B)');
+  await expect(chip(page, 'Access')).toHaveCount(0);
 });
 
 test('a speed, an access program and a context are chosen for the thread, each saying who chose it, and the control shows what the thread runs with', async ({ page }) => {
   await openThread(page);
-  await expect(trigger(page, 'GPT Sol \\(A\\) \\(Medium, 1M\\)\\. Change')).toHaveCount(1);
-  await openControl(page, 'GPT Sol \\(A\\)');
-  const speed = card(page).getByRole('region', { name: 'Speed' });
+  await expect(chip(page, 'Model', 'GPT Sol (A)')).toHaveCount(1);
+  await expect(chip(page, 'Effort', 'Medium')).toHaveCount(1);
   // What the model starts with: the ordinary speed, no program, all of the largest context. Fast is a choice and no more.
-  await expect(speed.locator('[data-runs-with="speed"]')).toHaveText('Standard · as this model starts');
-  await speed.getByRole('radio', { name: 'Fast', exact: true }).hover();
-  await expect(page.locator('[data-tooltip-content]').filter({ hasText: 'Fast: quicker answers, counted at twice the rate here' })).toBeVisible();
-  await expect(speed.getByText('Takes effect from the next turn.')).not.toBeVisible();
-  const access = card(page).getByRole('region', { name: 'Access' });
-  await expect(access.locator('[data-runs-with="access"]')).toHaveText('None · as this model starts');
-  const context = card(page).getByRole('region', { name: 'Context' });
+  const speed = chip(page, 'Speed', 'Standard');
+  await expect(speed).toHaveAccessibleDescription('Standard · as this model starts');
+  await expect(controls(page).getByText('Takes effect from the next turn.')).not.toBeVisible();
+  await expect(chip(page, 'Access', 'None')).toHaveAccessibleDescription('None · as this model starts');
+  const context = await openContext(page);
   await expect(context.locator('[data-runs-with="context"]')).toHaveText('1M · as this model starts');
   await expect(context.getByText('Takes effect in a new session.')).not.toBeVisible();
   // Where the conversation is shortened is in the adapter's words, and nobody sets it.
   await expect(context.getByText(/Codex shortens the conversation before it reaches that size/)).toBeVisible();
+  await closeByEscape(page, contextCard(page));
 
-  await speed.getByRole('radio', { name: 'Fast' }).click();
-  await expect(speed.locator('[data-runs-with="speed"]')).toHaveText('Fast · chosen for this thread');
-  await expect(trigger(page, 'GPT Sol \\(A\\) \\(Medium, Fast, 1M\\)\\. Change')).toHaveCount(1);
+  await speed.click();
+  await expect(chip(page, 'Speed', 'Fast')).toHaveAccessibleDescription('Fast · chosen for this thread');
 
-  await access.getByRole('combobox', { name: 'Access' }).click();
-  await page.getByRole('option', { name: 'Daybreak Blue' }).click();
-  await expect(access.locator('[data-runs-with="access"]')).toHaveText('Daybreak Blue · chosen for this thread');
-  await expect(trigger(page, 'GPT Sol \\(A\\) \\(Medium, Fast, Daybreak Blue, 1M\\)\\. Change')).toHaveCount(1);
+  await (await openList(page, 'Access', 'None')).getByRole('menuitemradio', { name: 'Daybreak Blue', exact: true }).click();
+  await expect(chip(page, 'Access', 'Daybreak Blue')).toHaveAccessibleDescription('Daybreak Blue · chosen for this thread');
 
-  await context.getByRole('radio', { name: /^400K/ }).click();
-  await expect(context.locator('[data-runs-with="context"]')).toHaveText('400K · chosen for this thread');
+  const sizes = await openContext(page);
+  await sizes.getByRole('radio', { name: /^400K/ }).click();
+  await expect(sizes.locator('[data-runs-with="context"]')).toHaveText('400K · chosen for this thread');
   // Another number is chosen in its own field, within what the model opens.
-  await context.getByLabel('Another size, in tokens').fill('1000');
-  await context.getByLabel('Another size, in tokens').press('Enter');
-  await expect(context.getByText('At least 32K.')).toBeVisible();
-  await context.getByLabel('Another size, in tokens').fill('2000000');
-  await context.getByLabel('Another size, in tokens').press('Enter');
-  await expect(context.getByText('At most 1M, the largest open for this model.')).toBeVisible();
-  await context.getByLabel('Another size, in tokens').fill('750k');
-  await context.getByLabel('Another size, in tokens').fill('750000');
-  await context.getByLabel('Another size, in tokens').press('Enter');
-  await expect(context.locator('[data-runs-with="context"]')).toHaveText('750K · chosen for this thread');
-  await expect(trigger(page, 'GPT Sol \\(A\\) \\(Medium, Fast, Daybreak Blue, 750K\\)\\. Change')).toHaveCount(1);
+  await sizes.getByLabel('Another size, in tokens').fill('1000');
+  await sizes.getByLabel('Another size, in tokens').press('Enter');
+  await expect(sizes.getByText('At least 32K.')).toBeVisible();
+  await sizes.getByLabel('Another size, in tokens').fill('2000000');
+  await sizes.getByLabel('Another size, in tokens').press('Enter');
+  await expect(sizes.getByText('At most 1M, the largest open for this model.')).toBeVisible();
+  await sizes.getByLabel('Another size, in tokens').fill('750k');
+  await sizes.getByLabel('Another size, in tokens').fill('750000');
+  await sizes.getByLabel('Another size, in tokens').press('Enter');
+  await expect(sizes.locator('[data-runs-with="context"]')).toHaveText('750K · chosen for this thread');
+  await closeByEscape(page, contextCard(page));
+  // The controls show what the thread runs with: GPT Sol (A) at Medium, Fast, with Daybreak Blue, and 750K in the ring's card.
+  await expect(chip(page, 'Model', 'GPT Sol (A)')).toHaveCount(1);
+  await expect(chip(page, 'Effort', 'Medium')).toHaveCount(1);
+  await expect(chip(page, 'Speed', 'Fast')).toHaveCount(1);
+  await expect(chip(page, 'Access', 'Daybreak Blue')).toHaveCount(1);
 
-  // What was chosen is the thread's own, written as one object, and choosing what the model starts with takes it back.
+  // What was chosen is the thread's own, written as one object. Choosing Standard again is a choice of the thread as well:
+  // since 6a31e1740e ("Keep explicit Standard and None choices over inherited values") it is kept, never taken back to the start.
   await expect.poll(async () => ((await asAda('GET', `/nodes/${MAIN}/settings`)) as { key: string; own: { value: unknown } | null }[]).find((setting) => setting.key === 'agent.params')?.own?.value).toEqual({ service_tier: 'fast', cyber_access_program: 'Daybreak Blue', context: 750_000 });
-  await speed.getByRole('radio', { name: 'Standard' }).click();
-  await expect(speed.locator('[data-runs-with="speed"]')).toHaveText('Standard · as this model starts');
-  await expect.poll(async () => ((await asAda('GET', `/nodes/${MAIN}/settings`)) as { key: string; own: { value: unknown } | null }[]).find((setting) => setting.key === 'agent.params')?.own?.value).toEqual({ cyber_access_program: 'Daybreak Blue', context: 750_000 });
+  await chip(page, 'Speed', 'Fast').click();
+  await expect(chip(page, 'Speed', 'Standard')).toHaveAccessibleDescription('Standard · chosen for this thread');
+  await expect.poll(async () => ((await asAda('GET', `/nodes/${MAIN}/settings`)) as { key: string; own: { value: unknown } | null }[]).find((setting) => setting.key === 'agent.params')?.own?.value).toEqual({ service_tier: null, cyber_access_program: 'Daybreak Blue', context: 750_000 });
+});
+
+test('the speed switch, pointed at, says what Fast is', async ({ page }) => {
+  await openThread(page);
+  // The switch is what chooses Fast: pointed at, it says what Fast is (the line that Parameters still gives each speed).
+  await chip(page, 'Speed', 'Standard').hover();
+  await expect(page.locator('[data-tooltip-content]').filter({ hasText: 'Fast: quicker answers, counted at twice the rate here' })).toBeVisible();
 });
 
 test('a context that crosses a step of the rate says so', async ({ page }) => {
   await openThread(page);
-  await openControl(page, 'GPT Sol \\(A\\)');
-  const context = card(page).getByRole('region', { name: 'Context' });
+  const context = await openContext(page);
   // Not shown beside the sizes: the words are each size's hidden accessible description, which hover or focus shows.
   await expect(context.getByText('Prompts above 272K are counted at a higher rate.', { exact: true }).filter({ visible: true })).toHaveCount(0);
   const high = context.getByRole('radio', { name: '1M · higher rate', exact: true });
@@ -636,48 +718,64 @@ test('a context that crosses a step of the rate says so', async ({ page }) => {
   await expect(context.getByRole('radio', { name: '272K', exact: true })).toBeVisible();
   await context.getByRole('radio', { name: '272K', exact: true }).click();
   await expect(context.locator('[data-runs-with="context"]')).toHaveText('272K · chosen for this thread');
-  // Chosen, the model's own window is still one that crosses nothing: the line is about what is on offer.
-  await expect(trigger(page, 'GPT Sol \\(A\\) \\(Medium, 272K\\)\\. Change')).toHaveCount(1);
+  await expect(context.getByRole('radio', { name: '272K', exact: true })).toBeChecked();
+  // Chosen, the model's own window is still one that crosses nothing: the line is about what is on offer, and stays with the larger sizes.
+  await expect(context.getByRole('radio', { name: '1M · higher rate', exact: true })).toHaveAccessibleDescription('Prompts above 272K are counted at a higher rate.');
+  await expect(context.getByRole('radio', { name: '272K', exact: true })).not.toHaveAccessibleDescription(/higher rate/);
+  await closeByEscape(page, contextCard(page));
+  await expect(chip(page, 'Model', 'GPT Sol (A)')).toHaveCount(1);
+  await expect(chip(page, 'Effort', 'Medium')).toHaveCount(1);
 });
 
 test('Access is absent where the place has not switched access programs on', async ({ page }) => {
   await control('/model/feature', { feature: 'codex.cyber_access', on: false });
   await openThread(page);
-  await openControl(page, 'GPT Sol \\(A\\)');
-  await expect(card(page).getByRole('region', { name: 'Speed' })).toBeVisible();
-  await expect(card(page).getByRole('region', { name: 'Context' })).toBeVisible();
-  await expect(card(page).getByRole('region', { name: 'Access' })).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  await expect(chip(page, 'Speed', 'Standard')).toBeVisible();
+  await openContext(page);
+  await closeByEscape(page, contextCard(page));
+  await readyToChoose(page, 'GPT Sol (A)');
+  await expect(chip(page, 'Access')).toHaveCount(0);
   await control('/model/feature', { feature: 'codex.cyber_access', on: true });
   await page.reload();
-  await openControl(page, 'GPT Sol \\(A\\)');
-  await expect(card(page).getByRole('region', { name: 'Access' })).toBeVisible();
+  await expect(chip(page, 'Access', 'None')).toBeVisible();
 });
 
 test("a change of model drops a choice that the new model does not have, with a line saying so, and keeps one that fits", async ({ page }) => {
   await control('/thread/set', { thread: MAIN, params: { service_tier: 'fast', cyber_access_program: 'Daybreak Blue', context: 300_000 } });
   await openThread(page);
-  await expect(trigger(page, 'GPT Sol \\(A\\) \\(Medium, Fast, Daybreak Blue, 300K\\)')).toHaveCount(1);
-  await openControl(page, 'GPT Sol \\(A\\)');
+  await expect(chip(page, 'Model', 'GPT Sol (A)')).toHaveCount(1);
+  await expect(chip(page, 'Effort', 'Medium')).toHaveCount(1);
+  await expect(chip(page, 'Speed', 'Fast')).toHaveCount(1);
+  await expect(chip(page, 'Access', 'Daybreak Blue')).toHaveCount(1);
+  await expect((await openContext(page)).locator('[data-runs-with="context"]')).toHaveText(/^300K · /);
+  await closeByEscape(page, contextCard(page));
 
   // GPT Sol (B) opens Fast and up to 400K, and no program: the program goes, and the context of 300K fits.
-  await card(page).getByRole('menuitemradio', { name: /^GPT Sol \(B\)/ }).click();
-  const notice = card(page).getByRole('status').filter({ hasText: 'Left behind with the change of model' });
+  await (await openList(page, 'Model', 'GPT Sol (A)')).getByRole('menuitemradio', { name: /^GPT Sol \(B\)/ }).click();
+  const notice = leftBehind(page).filter({ hasText: 'GPT Sol (B)' });
   await expect(notice).toBeVisible();
   await expect(notice).toContainText('GPT Sol (B) has not switched Daybreak Blue on, so this thread uses no access program.');
   await expect(notice).not.toContainText('Fast');
   await expect(notice).not.toContainText('300K');
-  await expect(trigger(page, 'GPT Sol \\(B\\) \\(Medium, Fast, 300K\\)')).toHaveCount(1);
-  await expect(card(page).getByRole('region', { name: 'Access' })).toHaveCount(0);
+  await expect(chip(page, 'Model', 'GPT Sol (B)')).toHaveCount(1);
+  // GPT Sol (B) has no Medium: a model is chosen with the effort in force where it takes it, else its start, else the first it lists
+  // (effortAfterSwitch, ac5282d505, since the effort is no longer chosen in the same list as the model).
+  await expect(chip(page, 'Effort', 'Low')).toHaveCount(1);
+  await expect(chip(page, 'Speed', 'Fast')).toHaveCount(1);
+  await expect(chip(page, 'Access')).toHaveCount(0);
+  await expect((await openContext(page)).locator('[data-runs-with="context"]')).toHaveText(/^300K · /);
+  await closeByEscape(page, contextCard(page));
   await expect.poll(async () => ((await asAda('GET', `/nodes/${MAIN}/settings`)) as { key: string; own: { value: unknown } | null }[]).find((setting) => setting.key === 'agent.params')?.own?.value).toEqual({ service_tier: 'fast', context: 300_000 });
 
   // GPT Mini opens nothing: every choice goes, and the thread runs with what that model starts with.
-  await card(page).getByRole('menuitemradio', { name: /^GPT Mini/ }).click();
-  await expect(card(page).getByRole('status').filter({ hasText: 'Left behind with the change of model' })).toContainText('GPT Mini has no Fast speed switched on, so this thread runs at Standard.');
-  await expect(card(page).getByRole('status').filter({ hasText: 'Left behind with the change of model' })).toContainText('GPT Mini does not open a context of 300K, so this thread works with its own window.');
-  await expect(trigger(page, 'GPT Mini\\. Change')).toHaveCount(1);
-  await expect(card(page).getByRole('region', { name: 'Speed' })).toHaveCount(0);
-  await expect.poll(async () => ((await asAda('GET', `/nodes/${MAIN}/settings`)) as { key: string; own: { value: unknown } | null }[]).find((setting) => setting.key === 'agent.params')?.own).toBeNull();
+  await (await openList(page, 'Model', 'GPT Sol (B)')).getByRole('menuitemradio', { name: /^GPT Mini/ }).click();
+  const dropped = leftBehind(page).filter({ hasText: 'GPT Mini' });
+  await expect(dropped).toContainText('GPT Mini has no Fast speed switched on, so this thread runs at Standard.');
+  await expect(dropped).toContainText('GPT Mini does not open a context of 300K, so this thread works with its own window.');
+  await expect(chip(page, 'Model', 'GPT Mini')).toHaveCount(1);
+  await expect(chip(page, 'Speed')).toHaveCount(0);
+  // No choice is left: the change of model writes the thread's reviewed choices with it, as one guarded change (84f44a06e0).
+  await expect.poll(async () => ((await asAda('GET', `/nodes/${MAIN}/settings`)) as { key: string; own: { value: unknown } | null }[]).find((setting) => setting.key === 'agent.params')?.own?.value).toEqual({});
 });
 
 test("a choice is credited to whoever made it, as the history of the thread says", async ({ page }) => {
@@ -686,14 +784,14 @@ test("a choice is credited to whoever made it, as the history of the thread says
     items: [marker('m-speed', { marker: 'setting_changed', data: { by: GRACE, from: {}, key: 'agent.params', label: 'Speed', to: { service_tier: 'fast' } } })],
   });
   await openThread(page);
-  await openControl(page, 'GPT Sol \\(A\\)');
-  await expect(card(page).getByRole('region', { name: 'Speed' }).locator('[data-runs-with="speed"]')).toHaveText('Fast · chosen by Grace Hopper');
-  // Somebody else changes it while the control is open: the lines of the history say so, and the control reads again.
+  // The switch of the speed says where what it runs with comes from: here, from whoever chose it.
+  await expect(chip(page, 'Speed', 'Fast')).toHaveAccessibleDescription('Fast · chosen by Grace Hopper');
+  // Somebody else changes it while the page is open: the lines of the history say so, and the control reads again.
   await control('/thread/set', { thread: MAIN, params: {} });
   await emit(MAIN, {
     items: [marker('m-speed-2', { marker: 'setting_changed', data: { by: ADA, from: { service_tier: 'fast' }, key: 'agent.params', label: 'Speed', to: {} } })],
   });
-  await expect(card(page).getByRole('region', { name: 'Speed' }).locator('[data-runs-with="speed"]')).toHaveText('Standard · as this model starts');
+  await expect(chip(page, 'Speed', 'Standard')).toHaveAccessibleDescription('Standard · as this model starts');
 });
 
 test('somebody who only drives the thread reads the control and is told who can change it, and a place that fixes a choice says so', async ({ page }) => {
@@ -701,43 +799,54 @@ test('somebody who only drives the thread reads the control and is told who can 
   await deny('dora', ['thread.manage']);
   await openThread(page, PEOPLE.dora);
   await expect(page.getByRole('textbox', { name: 'Message to the agent' })).toBeEnabled();
-  await openControl(page, 'GPT Sol \\(A\\)');
-  await expect(card(page).getByText('Changing the model is for whoever manages this thread: Ada Lovelace')).toBeVisible();
-  await expect(card(page).getByRole('menuitemradio', { name: /^GPT Sol \(B\)/ })).toBeDisabled();
-  await expect(card(page).getByRole('radio', { name: 'Fast' })).toBeDisabled();
-  await expect(card(page).getByRole('combobox', { name: 'Access' })).toBeDisabled();
-  await expect(card(page).getByRole('radio', { name: /^400K/ })).toBeDisabled();
-  // What the thread runs with is still read.
-  await expect(card(page).getByRole('region', { name: 'Speed' }).locator('[data-runs-with="speed"]')).toHaveText('Standard · as this model starts');
+  const models = await openList(page, 'Model', 'GPT Sol (A)');
+  await expect(models.getByText('Changing the model is for whoever manages this thread: Ada Lovelace')).toBeVisible();
+  await expect(models.getByRole('menuitemradio', { name: /^GPT Sol \(B\)/ })).toBeDisabled();
+  await closeByEscape(page, pickList(page, 'Model'));
+  // What the thread runs with is still read, and each control says who may change it.
+  const speed = chip(page, 'Speed', 'Standard');
+  await expect(speed).toBeDisabled();
+  await expect(speed).toHaveAccessibleDescription('Changing the model is for whoever manages this thread: Ada Lovelace');
+  await expect((await openList(page, 'Access', 'None')).getByRole('menuitemradio', { name: 'Daybreak Blue', exact: true })).toBeDisabled();
+  await closeByEscape(page, pickList(page, 'Access'));
+  await expect((await openContext(page)).getByRole('radio', { name: /^400K/ })).toBeDisabled();
 });
 
 test('a place that decides the choices of its threads says so, and the choices stay as they are', async ({ page }) => {
   await control('/thread/set', { thread: MAIN, lock: { scope: 'project', name: 'Web' } });
   await openThread(page);
-  await openControl(page, 'GPT Sol \\(A\\)');
-  await expect(card(page).getByRole('region', { name: 'Speed' }).getByText('Web decides this for its threads, so it cannot be changed here.')).toBeVisible();
-  await expect(card(page).getByRole('radio', { name: 'Fast' })).toBeDisabled();
+  const speed = chip(page, 'Speed', 'Standard');
+  await expect(speed).toHaveAccessibleDescription('Web decides this for its threads, so it cannot be changed here.');
+  await expect(speed).toBeDisabled();
   // The model itself is still the manager's to change.
-  await expect(card(page).getByRole('menuitemradio', { name: /^GPT Sol \(B\)/ })).toBeEnabled();
+  await expect((await openList(page, 'Model', 'GPT Sol (A)')).getByRole('menuitemradio', { name: /^GPT Sol \(B\)/ })).toBeEnabled();
 });
 
 test('the model control is worked by the keyboard alone', async ({ page }) => {
   await openThread(page);
-  await trigger(page, 'GPT Sol \\(A\\)').focus();
+  await readyToChoose(page, 'GPT Sol (A)');
+  const model = chip(page, 'Model', 'GPT Sol (A)');
+  await model.focus();
   await page.keyboard.press('Enter');
-  await expect(card(page)).toBeVisible();
-  const standard = card(page).getByRole('radio', { name: 'Standard' });
-  for (let step = 0; step < 40 && !(await standard.evaluate((element) => element === document.activeElement)); step += 1) await page.keyboard.press('Tab');
-  // A group of choices takes one stop, and the arrow keys move within it.
-  await expect(standard).toBeFocused();
-  await page.keyboard.press('ArrowRight');
-  await expect(card(page).getByRole('radio', { name: 'Fast' })).toBeFocused();
+  const models = pickList(page, 'Model');
+  await expect(models).toBeVisible();
+  // A list takes one stop, and the arrow keys move within it, from the model in force.
+  await page.keyboard.press('ArrowDown');
+  await expect(models.getByRole('menuitemradio', { name: 'GPT Sol (A)', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(models.getByRole('menuitemradio', { name: 'GPT Sol (B)', exact: true })).toBeFocused();
+  // The row in focus may have a tooltip of its own (its words are cut): that layer takes the first Escape, so Escape is pressed until the list is closed.
+  await closeByEscape(page, models);
+  await expect(model).toBeFocused();
+  // The speed is the next stops on: its switch is pressed with Space, and keeps the focus.
+  const speed = chip(page, 'Speed');
+  for (let step = 0; step < 40 && !(await speed.evaluate((element) => element === document.activeElement)); step += 1) await page.keyboard.press('Tab');
+  await expect(speed).toBeFocused();
   await page.keyboard.press('Space');
-  await expect(card(page).getByRole('radio', { name: 'Fast' })).toBeChecked();
-  await expect(trigger(page, 'GPT Sol \\(A\\) \\(Medium, Fast, 1M\\)')).toHaveCount(1);
-  await page.keyboard.press('Escape');
-  await expect(card(page)).toHaveCount(0);
-  await expect(trigger(page, 'GPT Sol \\(A\\)')).toBeFocused();
+  await expect(chip(page, 'Speed', 'Fast')).toHaveAttribute('aria-pressed', 'true');
+  await expect(chip(page, 'Speed', 'Fast')).toBeFocused();
+  await expect(chip(page, 'Model', 'GPT Sol (A)')).toHaveCount(1);
+  await expect(chip(page, 'Effort', 'Medium')).toHaveCount(1);
 });
 
 // ---------------------------------------------------------------- the box and the footer
@@ -748,31 +857,40 @@ test('/speed, /access and /context are in the box where the model has them, open
   await openThread(page);
   await composer(page).fill('/');
   const list = page.getByRole('listbox', { name: 'Commands' });
-  await expect(list.getByRole('option')).toHaveCount(8);
-  for (const name of ['/model', '/effort', '/speed', '/access', '/context', '/goal', '/file', '/document']) await expect(list.getByRole('option', { name })).toBeVisible();
+  // Beside the commands of the model's choices the box lists /fast (the speed's switch written out), /side and /btw (a question on
+  // the side), /plan, /fork and /directory, all added with the separate controls (ac5282d505), as Codex and Claude list them.
+  await expect(list.getByRole('option')).toHaveCount(14);
+  for (const name of ['/model', '/effort', '/speed', '/access', '/context', '/fast', '/goal', '/side', '/btw', '/plan', '/fork', '/directory', '/file', '/document']) await expect(list.getByRole('option', { name })).toBeVisible();
   // One begins with what was typed; Enter runs it, and the control opens on its choice.
   await composer(page).fill('/sp');
   await expect(list.getByRole('option')).toHaveCount(1);
   await composer(page).press('Enter');
   await expect(composer(page)).toHaveValue('');
-  await expect(card(page)).toBeVisible();
-  await expect(card(page).getByRole('radio', { name: 'Standard' })).toBeFocused();
-  await page.keyboard.press('Escape');
+  await expect(pickList(page, 'Speed')).toBeVisible();
+  await closeByEscape(page, pickList(page, 'Speed'));
 
   // Written out with what to choose, the command makes the choice.
   await composer(page).fill('/speed fast');
   await composer(page).press('Enter');
   await expect(composer(page)).toHaveValue('');
-  await expect(trigger(page, 'GPT Sol \\(A\\) \\(Medium, Fast, 1M\\)')).toHaveCount(1);
+  await expect(chip(page, 'Speed', 'Fast')).toHaveCount(1);
   await composer(page).fill('/context 400k');
   await composer(page).press('Enter');
-  await expect(trigger(page, 'GPT Sol \\(A\\) \\(Medium, Fast, 400K\\)')).toHaveCount(1);
+  await expect(composer(page)).toHaveValue('');
+  await expect((await openContext(page)).locator('[data-runs-with="context"]')).toHaveText('400K · chosen for this thread');
+  await closeByEscape(page, contextCard(page));
   await composer(page).fill('/access daybreak blue');
   await composer(page).press('Enter');
-  await expect(trigger(page, 'GPT Sol \\(A\\) \\(Medium, Fast, Daybreak Blue, 400K\\)')).toHaveCount(1);
+  await expect(chip(page, 'Access', 'Daybreak Blue')).toHaveCount(1);
   await composer(page).fill('/speed standard');
   await composer(page).press('Enter');
-  await expect(trigger(page, 'GPT Sol \\(A\\) \\(Medium, Daybreak Blue, 400K\\)')).toHaveCount(1);
+  await expect(chip(page, 'Speed', 'Standard')).toHaveCount(1);
+  // The rest stays as it was: GPT Sol (A) at Medium, with Daybreak Blue and 400K.
+  await expect(chip(page, 'Model', 'GPT Sol (A)')).toHaveCount(1);
+  await expect(chip(page, 'Effort', 'Medium')).toHaveCount(1);
+  await expect(chip(page, 'Access', 'Daybreak Blue')).toHaveCount(1);
+  await expect((await openContext(page)).locator('[data-runs-with="context"]')).toHaveText('400K · chosen for this thread');
+  await closeByEscape(page, contextCard(page));
 
   // What is not open for this model is said, and nothing is sent.
   await composer(page).fill('/speed turbo');
@@ -787,21 +905,32 @@ test('/speed, /access and /context are in the box where the model has them, open
   await expect(page.getByRole('listbox', { name: 'Commands' })).toHaveCount(0);
 });
 
+test('/speed opens the list of speeds on the one in force, ready for the arrow keys', async ({ page }) => {
+  await openThread(page);
+  await composer(page).fill('/speed');
+  await composer(page).press('Enter');
+  await expect(pickList(page, 'Speed')).toBeVisible();
+  await expect(pickList(page, 'Speed').getByRole('menuitemradio', { name: 'Standard', checked: true })).toBeFocused();
+});
+
 test('the commands of a model that has none of the three leave them out, and a reader who may not manage the thread sees them disabled with the reason', async ({ page }) => {
   await emit(MAIN, { thread: { model: 'gpt-mini', model_display: 'GPT Mini', effort: null } });
   await deny('dora', ['thread.manage']);
   await openThread(page, PEOPLE.dora);
   await composer(page).fill('/');
   const list = page.getByRole('listbox', { name: 'Commands' });
-  await expect(list.getByRole('option')).toHaveCount(5);
+  // /model and /effort, and the commands added with the separate controls (ac5282d505) that do not depend on the model's three:
+  // /goal, /side, /btw, /plan, /fork, /directory, /file and /document.
+  await expect(list.getByRole('option')).toHaveCount(10);
   await expect(list.getByRole('option', { name: /^\/speed/ })).toHaveCount(0);
   await expect(list.getByRole('option', { name: /^\/access/ })).toHaveCount(0);
   await expect(list.getByRole('option', { name: /^\/context/ })).toHaveCount(0);
+  await expect(list.getByRole('option', { name: /^\/fast/ })).toHaveCount(0);
   await expect(list.getByRole('option', { name: /^\/goal/ })).toBeVisible();
   await expect(list.getByRole('option', { name: /^\/model/ })).toHaveAttribute('aria-disabled', 'true');
   await expect(list.getByText('Changing the model is for whoever manages this thread: Ada Lovelace').first()).toBeVisible();
   await composer(page).press('Enter');
-  await expect(card(page)).toHaveCount(0);
+  await expect(pickList(page, 'Model')).toHaveCount(0);
   await expect(page.getByRole('alert').filter({ hasText: 'Changing the model is for whoever manages this thread' })).toBeVisible();
 });
 
