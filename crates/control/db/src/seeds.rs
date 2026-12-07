@@ -1714,6 +1714,7 @@ mod tests {
             [
                 "Anthropic",
                 "DeepSeek",
+                "Google Gemini",
                 "Local embeddings",
                 "OpenAI",
                 "OpenRouter"

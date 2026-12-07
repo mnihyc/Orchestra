@@ -2,6 +2,7 @@
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
 import { inspectLayout, prepareLayoutPointer, trackLayoutPointer, type LayoutPointer, type DuplicateAllowance, type LayoutFault, type LayoutInput, type LayoutResult } from './layout-rules-dom.ts';
 import { RAW_VALUES } from './layout-routes.ts';
+import { caption } from './capture/open.ts';
 
 /** No duplicate-text exceptions are currently needed. Any future exception must name exact sites and a reason. */
 export const DUPLICATE_ALLOW_LIST: DuplicateAllowance[] = [];
@@ -157,6 +158,14 @@ async function hoverMeasured(page: Page, point: { x: number; y: number }): Promi
 }
 
 /** Chrome's accessibility tree supplies the browser's real computed names, not an approximation from aria-label. */
+/** A section that crashed into its error boundary leaves nothing of itself to measure, wherever on the screen it sits. */
+export async function crashedSections(page: Page, locale: string): Promise<LayoutFault[]> {
+  const text = caption('@ui.error.partFailed', locale === 'zh-CN' ? 'zh-CN' : 'en');
+  const crashed = page.getByText(text, { exact: true });
+  const count = await crashed.count();
+  return count === 0 ? [] : [{ rule: 'crashed-section', text, selectors: [], detail: `${count} section(s) of the screen crashed and show their error boundary instead of their content.` }];
+}
+
 export async function duplicateAccessibleNames(page: Page): Promise<LayoutFault[]> {
   const session = await page.context().newCDPSession(page);
   try {

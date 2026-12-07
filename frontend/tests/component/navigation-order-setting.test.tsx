@@ -15,7 +15,7 @@ import { treeNode } from '../doubles/tree-node';
 import { show } from './support';
 
 vi.mock('@/api/nodes', async (load) => ({ ...await load<typeof NodesApi>(), nodeQuery: (id: string) => ({ queryKey: ['order-node', id], queryFn: () => Promise.resolve({ id: 'org', org_id: 'org', name: 'Acme', kind: 'org' }) }) }));
-vi.mock('@/realtime/live', async (load) => ({ ...await load<object>(), useOrgTreeFeed: () => undefined }));
+vi.mock('@/realtime/live', async (load) => ({ ...await load<object>(), useOrgTreeFeed: () => undefined, useTreeBelow: () => ({ loaded: true, complete: true, error: null }) }));
 
 const target = { kind: 'node', id: 'org' } as const;
 beforeEach(() => {
