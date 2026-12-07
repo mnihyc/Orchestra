@@ -379,6 +379,12 @@ async fn real_document_waits_recheck_key_scope_expiry_placement_and_required_ori
             _ => {}
         }
         blocker.commit().await.unwrap();
+        // A write that meets the change at its row lost a race and is run again after the job's pause (half a
+        // second on the job's clock); the case holds that clock, so it lets the pause pass.
+        for _ in 0..5 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            o.s.rig.world.advance(chrono::Duration::seconds(1));
+        }
         let done = ended(&o, accepted.id).await;
         let after: i64 = sqlx::query_scalar("SELECT doc_seq FROM documents WHERE id=$1")
             .bind(o.document.base.id)

@@ -1,0 +1,2 @@
+test -p orch-engine --test source
+test -p orch-settings --lib
