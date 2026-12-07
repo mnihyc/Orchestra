@@ -334,6 +334,18 @@ impl Index {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The most entries a walk of the tree may count (`workspace.index_entries`).
+    #[must_use]
+    pub fn max_entries(&self) -> u64 {
+        self.max_entries
+    }
+
+    /// The longest a walk of the tree may take (`workspace.index_scan_secs`).
+    #[must_use]
+    pub fn scan_limit(&self) -> Duration {
+        self.scan_max
+    }
+
     /// Whether the index is kept, and if not why.
     #[must_use]
     pub fn state(&self) -> IndexState {
