@@ -110,6 +110,10 @@ pub enum Refreshed {
         reported_status: Option<String>,
         /// What the harness reported of its plan, as it reported it.
         facts: Json,
+        /// What THIS read told of the credential: the vendor found it good (`true`) or refused it (`false`). `None`
+        /// where the read told nothing of it, or was coalesced, untold or discarded: a word an earlier read left in
+        /// `facts` says nothing of the read just made.
+        credential_told: Option<bool>,
     },
     /// There is no such provider.
     Gone,
@@ -557,6 +561,7 @@ impl Engine {
                     status: row.status,
                     reported_status: None,
                     facts: row.facts,
+                    credential_told: None,
                 });
             }
             if renew
@@ -631,6 +636,7 @@ impl Engine {
                     status: row.status,
                     reported_status: None,
                     facts: row.facts,
+                    credential_told: None,
                 });
             };
             let profile = match row.agent_id {
@@ -668,6 +674,7 @@ impl Engine {
                     status: row.status,
                     reported_status: None,
                     facts: row.facts,
+                    credential_told: None,
                 });
             }
             if row.kind == "subscription" {
@@ -782,6 +789,14 @@ impl Engine {
                 .keep_refreshed(provider, &result, &credential_epoch)
                 .await?;
             let mut conn = self.inner.db.acquire().await?;
+            let credential_told = applied
+                .then(|| {
+                    result
+                        .facts
+                        .as_ref()
+                        .and_then(|facts| facts.credential_verified)
+                })
+                .flatten();
             Ok(match resources::provider(&mut conn, provider).await? {
                 Some(current) => Refreshed::Answered {
                     status: current.status,
@@ -792,6 +807,7 @@ impl Engine {
                         }))
                     .then_some(result.status),
                     facts: current.facts,
+                    credential_told,
                 },
                 None => Refreshed::Gone,
             })
@@ -965,6 +981,10 @@ impl Engine {
             }
             if changed {
                 orch_db::queries::access::bump_epoch(conn).await?;
+                if let Some(row) = previous.as_ref() {
+                    crate::providers::tell_managers_it_moved(conn, provider, row.owner_id, now)
+                        .await?;
+                }
                 if to == "exhausted" {
                     crate::notifications::provider_exhausted(conn, provider, None, now).await?;
                 }
