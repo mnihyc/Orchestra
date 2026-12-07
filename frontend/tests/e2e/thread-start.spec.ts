@@ -35,7 +35,8 @@ test('a thread is made from the defaults of its place, with a name and a first m
   await expect(list.getByText('Codex subscription', { exact: true })).toBeVisible();
   await expect(list.getByText('Team Anthropic', { exact: true })).toBeVisible();
   await expect(list.locator('[role="menuitemradio"][aria-checked="true"]')).toHaveCount(1);
-  await expect(list.locator('[role="menuitemradio"]:disabled')).toHaveCount(1);
+  // What may not be chosen stands last under its own heading, two rows here: a provider that needs setting up, and a model that is switched off.
+  await expect(list.locator('[role="menuitemradio"]:disabled')).toHaveCount(2);
   await page.keyboard.press('Escape');
   // The environment that the topic names is the one chosen, and the agent follows the provider of the model.
   await expect(form.getByRole('combobox', { name: 'Where it runs' })).toHaveValue(/Workspace/u);
@@ -104,13 +105,16 @@ test('a refusal says what is missing and whom to ask, and the dialog stays with 
 test('a provider that is not ready cannot be chosen, and the dialog says why', async ({ page }) => {
   await openDialog(page);
   const form = dialog(page);
-  const providers = form.getByRole('combobox', { name: 'Provider', exact: true });
-  await providers.click();
-  await expect(page.getByRole('option', { name: /Fresh key/ })).toHaveAttribute('aria-disabled', 'true');
-  await expect(page.getByRole('option', { name: /Fresh key/ })).toContainText('it needs a credential or a model before it can be used');
-  // A vendor-limited provider remains a binding choice and reports its reset time.
-  await expect(page.getByRole('option', { name: /Claude subscription/ })).not.toHaveAttribute('aria-disabled', 'true');
-  await expect(page.getByRole('option', { name: /Claude subscription/ })).toContainText('At limit until');
+  // The provider is the model's: the list of models is where a provider is chosen, and one that is not ready is a row that cannot be chosen, with its reason.
+  await form.getByRole('button', { name: /^Model:/ }).click();
+  const list = page.getByRole('dialog', { name: 'Model', exact: true });
+  const fresh = list.getByRole('menuitemradio', { name: /Fresh key/ });
+  await expect(fresh).toBeDisabled();
+  await expect(fresh).toContainText('Needs setup');
+  await expect(list.getByRole('menuitemradio', { name: /GPT-4\.1/ })).toBeDisabled();
+  // A vendor-limited provider remains a choice: its models can be chosen, and its heading says that it is at its limit.
+  await expect(list.getByText('Claude subscription, at its limit', { exact: true })).toBeVisible();
+  await expect(list.getByRole('menuitemradio', { name: /Claude Opus 5/ })).toBeEnabled();
   await page.keyboard.press('Escape');
-  await expect(providers).toHaveValue('OpenAI key');
+  await expect(form.getByRole('button', { name: /^Model:/ })).toContainText('GPT-5.4');
 });

@@ -1317,7 +1317,7 @@ mod tests {
             unavailable.state,
             orch_link_contract::source::RecordState::Unavailable
         );
-        assert_eq!(unavailable.reason.as_deref(), Some("live_tree"));
+        assert_eq!(unavailable.reason.as_deref(), Some("recorded_over:1"));
         let text = |value: &str| Some(Image::Text { text: value.into() });
         let mut request = FsRestorePlan {
             snapshot_id: snapshot,

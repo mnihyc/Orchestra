@@ -32,6 +32,7 @@ import { AsAdminMark, adminAccessOf } from '@/ui/AsAdminMark';
 import { PlaceLink, type PlaceRef } from '@/features/navigation/places';
 import type { TreeNode, TreeThread, AdminAccess } from '@/generated/api-types';
 import { denial } from '@/lib/permissions';
+import { useTreeBelow } from '@/realtime/live';
 import { useOrgTree } from '@/realtime/stores/tree';
 import { Badge } from '@/ui/Badge';
 import { Button } from '@/ui/Button';
@@ -92,6 +93,8 @@ interface TopicRow {
 function TopicThreadRows({ orgId, topicId, participating, text, compact }: TopicThreadsProps & { participating: boolean; text: string; compact: boolean }) {
   const { t } = useTranslation();
   const tree = useOrgTree(orgId), shown = useViewShown();
+  // The rows that tell this list when a thread came, went or changed: the topic's own, whether or not the left bar has it open.
+  const below = useTreeBelow(shown ? orgId : null, topicId, { kind: 'thread' });
   const reader = useStore(client.session, (state) => String(state.userId) + ':' + String(state.readerVersion));
   const match = useDebounced(text.trim());
   const options = everythingQuery(reader, topicId, { scope: 'mine', kinds: ['thread'], q: match,
@@ -120,7 +123,7 @@ function TopicThreadRows({ orgId, topicId, participating, text, compact }: Topic
         admin_access: row.admin_access }];
     });
   }, [list.data, tree.nodes, retired]);
-  const error = list.error ?? tree.error;
+  const error = list.error ?? below.error;
   const selection = useRowSelection(compact ? [] : threads, (thread) => thread.id);
   const trash = usePlaceTrash();
   const [trashing, setTrashing] = useState(false);
