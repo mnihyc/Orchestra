@@ -149,8 +149,8 @@ async fn a_place_that_forbids_or_requires_runtimes_refuses_an_environment_made_a
     set_policy(&world, json!({"kata": "require"})).await;
     let other = hosting::try_make(&world, template, "again", Some(host.id), &json!({})).await;
     assert!(
-        matches!(&other, Err(CreateError::Runtime(why)) if why.contains("kata")),
-        "the template's own runc is no longer allowed: {other:?}"
+        matches!(&other, Err(CreateError::Runtime(why)) if why.contains("runc")),
+        "a place that requires kata leaves out every runtime it does not require, so the template's own runc is refused as not allowed there: {other:?}"
     );
     hosting::make_with(
         &world,
@@ -188,8 +188,8 @@ async fn a_hosts_default_or_an_alias_does_not_bypass_the_places_runtime_policy()
     set_policy(&world, json!({"kata":"require"})).await;
     let refused = hosting::try_make(&world, template, "required", Some(host.id), &json!({})).await;
     assert!(
-        matches!(&refused,Err(CreateError::Runtime(why)) if why.contains("kata")),
-        "{refused:?}"
+        matches!(&refused,Err(CreateError::Runtime(why)) if why.contains("runc")),
+        "a place that requires kata leaves out the host's default runc: {refused:?}"
     );
     set_policy(&world, json!({"container-shim":"require"})).await;
     hosting::make_with(

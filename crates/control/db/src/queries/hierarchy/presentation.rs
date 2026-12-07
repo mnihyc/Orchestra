@@ -28,6 +28,7 @@ pub async fn change_with_own(
     expected: i64,
     now: DateTime<Utc>,
 ) -> Result<Option<i64>, DbError> {
+    crate::pool::discard_attempt_facts();
     Ok(sqlx::query_scalar(
         "UPDATE nodes SET name = COALESCE($2, name), description = COALESCE($3, description),
             title_source = CASE WHEN $2::text IS NULL THEN title_source ELSE 'user' END,

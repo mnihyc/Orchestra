@@ -2122,7 +2122,12 @@ async fn a_move_that_brings_the_home_tells_no_machine_of_any_thread_whatever_the
             threads.push(created.thread);
             natives.push(native);
         }
-        let before = f.world.ordered().len();
+        // The world records only the commands it scripts, and the move gives machines others (a runtime, an
+        // attachment, files): what the move gave is what the journal of commands holds besides these.
+        let before: Vec<Id> = sqlx::query_scalar("SELECT id FROM commands")
+            .fetch_all(f.world.pool.pool())
+            .await
+            .unwrap();
         let job = move_carrying_the_home(&f).await;
         f.target.wait_for(CommandKind::NodeRuntimeStart, 1).await;
         let runtime = f.target.started().unwrap();
@@ -2144,39 +2149,37 @@ async fn a_move_that_brings_the_home_tells_no_machine_of_any_thread_whatever_the
 
         // The commands the move gave to any machine speak of the environment and its volumes, never of a thread:
         // no session was opened or closed, no turn begun, no thread named.
-        let moved: Vec<Command> = f
-            .world
-            .ordered()
-            .into_iter()
-            .skip(before)
-            .map(|(_, command)| command)
-            .collect();
+        let moved: Vec<(String, String)> = sqlx::query_as(
+            "SELECT kind, body::text FROM commands WHERE id <> ALL($1) ORDER BY created_at, id",
+        )
+        .bind(&before)
+        .fetch_all(f.world.pool.pool())
+        .await
+        .unwrap();
         assert!(!moved.is_empty(), "the move gave the machines commands");
-        for command in &moved {
-            let body = serde_json::to_string(command).unwrap();
+        for (kind, body) in &moved {
             for thread in &threads {
                 assert!(
                     !body.contains(&thread.to_string()),
-                    "{count} threads: {:?} names thread {thread}",
-                    command.kind()
+                    "{count} threads: {kind:?} names thread {thread}"
                 );
             }
             assert!(
-                !matches!(
-                    command,
-                    Command::SessionOpen(_)
-                        | Command::SessionOpenFenced(_)
-                        | Command::TurnStart(_)
-                        | Command::TurnStartFenced(_)
-                ),
-                "{count} threads: the move gave {:?}",
-                command.kind()
+                ![
+                    CommandKind::SessionOpen,
+                    CommandKind::SessionOpenFenced,
+                    CommandKind::TurnStart,
+                    CommandKind::TurnStartFenced,
+                ]
+                .iter()
+                .any(|opening| opening.as_str() == kind),
+                "{count} threads: the move gave {kind:?}"
             );
         }
         kinds_of.push(
             moved
                 .iter()
-                .map(|command| command.kind().as_str())
+                .map(|(kind, _)| kind.clone())
                 .collect::<std::collections::BTreeSet<_>>(),
         );
 

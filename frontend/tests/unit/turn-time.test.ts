@@ -31,4 +31,11 @@ describe('the time a turn spent working', () => {
     expect(turnActiveMs({ ...working, waited_ms: 60_000 }, START + 1_000)).toBe(0);
     expect(turnActiveMs({ ...working, started_at: null }, START)).toBeNull();
   });
+
+  it('holds at the seconds worked while the machine is away and resumes without them', () => {
+    const away = { ...working, offline_episode: { began_at: at(9_000), closed_at: null, deadline: { kind: 'indefinite' as const }, policy_source: 'default' as const, episode_revision: 1 } };
+    expect(turnActiveMs(away, START + 600_000)).toBe(9_000);
+    const back = { ...working, waited_ms: 591_000 };
+    expect(turnActiveMs(back, START + 600_000)).toBe(9_000);
+  });
 });
