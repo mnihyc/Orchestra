@@ -995,7 +995,7 @@ impl Environment {
                 self.invalidate_directory_views().await;
                 self.git_watches.changed(self, &[], true);
                 if let Some(states) = &self.file_states {
-                    states.invalidate("live_tree");
+                    states.go_live();
                 }
                 self.index.give_up(crate::index::LiveReason::Watches);
                 self.follow_index_with_watches();
@@ -1124,8 +1124,8 @@ impl Environment {
     ) -> bool {
         loop {
             if !self.index.state().is_full() {
-                states.invalidate("live_tree");
-                return false;
+                // The recorded files are walked, as a live tree has nothing else to go by.
+                states.go_live();
             }
             // The first walk of a large tree makes the baselines by itself when it ends.
             if !self.initial_scan_complete() {
@@ -1139,7 +1139,7 @@ impl Environment {
             let kept = Arc::clone(states);
             let pass = blocking(move || {
                 let index = &environment.index;
-                let complete = index.fully_observed();
+                let complete = index.fully_observed() || !index.state().is_full();
                 if !complete {
                     // Lost notices: the index walks the tree again, and the batch that ends that walk
                     // starts this worker again.
@@ -1157,7 +1157,20 @@ impl Environment {
                     crate::file_states::Work::Paths(paths) => {
                         kept.refresh(&environment.files, index, Some(paths.as_slice()), true)?;
                     }
-                    _ => kept.reconcile(&environment.files, index, true)?,
+                    _ if index.state().is_full() => {
+                        kept.reconcile(&environment.files, index, true)?;
+                    }
+                    _ => {
+                        // A walk of a live tree and the recording prepared from it are one piece
+                        // of work: the recordings that wait for this walk are answered by it,
+                        // however many others ask for the next one meanwhile.
+                        kept.walk(
+                            &environment.files,
+                            index,
+                            environment.facts().generation,
+                            environment.inner()?.clock.time(),
+                        )?;
+                    }
                 }
                 Ok(true)
             });
@@ -2947,24 +2960,37 @@ impl EnvHost {
     /// Waits until `ready_by` for the baseline of `directory` to be ready, as long as background work that
     /// brings it up to date is going on: when none is left and the baseline is not ready, nothing more is
     /// coming, and the recording answers what it has.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one wait names its states, environment, directory, asking, end and cancellation"
+    )]
     async fn wait_for_file_states(
         &self,
         states: &Arc<crate::file_states::FileStates>,
         environment: &Environment,
         directory: &RelPath,
+        asked: Option<u64>,
         ready_by: Time,
         wait_for_indexing: bool,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
-        while states.needs_preparing(directory) {
+        // `asked`: the walk of a live tree this recording asked for; it waits for a state of that
+        // walk or a later one.
+        while match asked {
+            Some(asked) => states.awaits(directory, asked),
+            None => states.needs_preparing(directory),
+        } {
             let scanning = !environment.initial_scan_complete();
             if !states.work_in_flight() && !scanning {
                 return Ok(());
             }
             // A recording before this one already waited out a pass that is still going: this one
             // would wait the same time for the same answer, and the line of the environment would
-            // hold every start behind it.
+            // hold every start behind it. That is the first state of a large directory, which takes
+            // as long as its files are many; a state that is there and only walked again takes a
+            // moment, and is waited for.
             if !wait_for_indexing
+                && !(asked.is_some() && states.has_state(directory))
                 && (scanning || states.indexing().is_some() || states.is_impatient())
             {
                 return Ok(());
@@ -3008,7 +3034,9 @@ impl EnvHost {
             });
         };
         if !environment.index.state().is_full() {
-            states.invalidate("live_tree");
+            // Nothing tells a live tree what changed: its recorded files are walked again, in the
+            // background, for this recording to wait for.
+            states.go_live();
         } else if !environment.initial_scan_complete() {
             states.invalidate("indexing");
         } else if !environment.index.fully_observed() {
@@ -3022,6 +3050,8 @@ impl EnvHost {
         let cursor = environment.file_changes_cursor();
         let attachment = environment.directory_attachment;
         let cursor_directory = directory.to_string();
+        // The walk of a live tree that this recording asks for, once it does.
+        let mut asked = None;
         let cached = blocking(move || {
             kept.store().remember_changes(
                 request.snapshot_id,
@@ -3063,8 +3093,16 @@ impl EnvHost {
                 }
             })
             .await?;
+            if !environment.index.state().is_full() && environment.initial_scan_complete() {
+                asked = Some(states.walk_again());
+            }
             let needs_seed = states.request(&directory, body.max_bytes);
-            if needs_seed || states.needs_preparing(&directory) {
+            if needs_seed
+                || match asked {
+                    Some(asked) => states.awaits(&directory, asked),
+                    None => states.needs_preparing(&directory),
+                }
+            {
                 // A new directory and a re-enabled policy need their indexed baseline before
                 // this immutable identity is answered. Otherwise a scheduling race permanently
                 // freezes not_ready even though the worker completes a moment later. The pass that
@@ -3076,6 +3114,7 @@ impl EnvHost {
                     &states,
                     &environment,
                     &scope,
+                    asked,
                     ready_by,
                     body.wait_for_indexing,
                     &cancel,
@@ -3093,7 +3132,8 @@ impl EnvHost {
             until,
             cancel,
         };
-        blocking(move || states.capture(&files, &request, generation, now, &operation)).await
+        blocking(move || states.capture_after(&files, &request, generation, now, &operation, asked))
+            .await
     }
 
     /// `fs.record.read`: transfers verified captured bytes and the common manifest for a fork.
@@ -3555,13 +3595,45 @@ impl EnvHost {
             changed_paths,
             changed_paths_complete: environment.index.fully_observed(),
         };
-        if !environment.index.state().is_full() || !environment.index.fully_observed() {
+        let mut asked = None;
+        if !environment.index.state().is_full() {
+            // The end of a turn on a live tree is recorded like its start: the recorded files are
+            // walked again, and the end waits for that walk (half of this command's own time at most).
+            // Only a turn whose start was recorded has an end to compare with it: the end of any other
+            // waits for nothing, so the first turns in a large directory are not held by its first state.
+            states.go_live();
+            let recorded = body
+                .before_snapshot_id
+                .is_some_and(|before| states.store().has_root(before));
+            if !recorded || !environment.initial_scan_complete() {
+                return Ok(result);
+            }
+            asked = Some(states.walk_again());
+            environment.kick_file_states();
+            let patience = i64::from(
+                orch_link_contract::commands::CommandKind::WorkspaceObserve.deadline_secs(),
+            ) / 2;
+            let ready_by =
+                Time::new(self.inner.clock.time().get() + chrono::Duration::seconds(patience));
+            self.wait_for_file_states(
+                &states,
+                &environment,
+                &directory,
+                asked,
+                ready_by,
+                true,
+                &tokio_util::sync::CancellationToken::new(),
+            )
+            .await?;
+        } else if !environment.index.fully_observed() {
             return Ok(result);
         }
         let files = environment.files.clone();
         let generation = environment.generation();
         let now = self.inner.clock.time();
-        match blocking(move || states.seal_end(&files, &directory, generation, now)).await {
+        match blocking(move || states.seal_end_after(&files, &directory, generation, now, asked))
+            .await
+        {
             Ok((whole, patch)) => {
                 result.end_manifest_blob = whole;
                 result.end_patch_blob = patch;

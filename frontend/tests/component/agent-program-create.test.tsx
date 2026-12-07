@@ -148,7 +148,7 @@ it('copies the local command for the selected program and registers it after the
     show(<RegisterInstalledSignInDialog machineId={machine.id} initialHome="org" onClose={vi.fn()} onDone={vi.fn()}/>);
     const register=await screen.findByRole('button',{name:i18n.t('machineSignup.register')});
     expect(register).toHaveAttribute('aria-disabled','true');
-    const command=prefix+" set agent.harnesses '"+JSON.stringify([other,{kind:found.kind,path:found.path}])+"'";
+    const command='"/opt/Orch Connector" --data "/home/operator/testing" programs use-found';
     expect(screen.getByText(command,{selector:'code'})).toBeVisible();
     expect(screen.getByRole('button',{name:i18n.t('machines.policy.copy')})).toBeVisible();
     await user.click(screen.getByRole('button',{name:i18n.t('machinePrograms.nativeRefresh')}));
