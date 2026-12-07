@@ -356,6 +356,7 @@ impl EventMapper {
         let subtype = frame.subtype().unwrap_or("system");
         if subtype == "init" {
             if frame.get("parent_tool_use_id").is_none_or(Json::is_null) {
+                self.observe_program_commands(frame, out);
                 for server in frame
                     .get("mcp_servers")
                     .and_then(Json::as_array)
