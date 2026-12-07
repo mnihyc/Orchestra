@@ -1,0 +1,4 @@
+web-e2e tests/e2e/resources-expected.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/release-web.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/native-provider-plans.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/provider-admin-key.spec.ts --retries=0 --reporter=line

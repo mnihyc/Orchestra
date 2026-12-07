@@ -8,7 +8,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EmptyState } from '@/ui/EmptyState';
 
-import { machinesQuery, providersQuery } from '@/api/resources';
+import { providersQuery } from '@/api/resources';
 import { ResourceCreationActions } from '@/features/resources/ResourceCreation';
 import { providerPickerLabels } from '@/features/resources/providers/labels';
 import { useKnownPlaces } from '@/features/navigation/placeLabels';
@@ -29,8 +29,8 @@ import { Textarea } from '@/ui/Textarea';
 import { ArrangementSection } from './Arrangement';
 import { ChoiceOriginMark } from './ChoiceOrigin';
 import { useViewerDefault } from './viewerDefault';
-import { type Mode, NEW_ENVIRONMENT, NO_PICKS, type Picks } from './choices';
-import { StartAgentChoice, StartModelChoice } from './ModelChoice';
+import { type Mode, NEW_ENVIRONMENT, NO_PICKS, type Picks, sameRefusal } from './choices';
+import { type AgentNotice, agentNoticeWords, StartAgentChoice, StartModelChoice } from './ModelChoice';
 import { useStartOptions } from './options';
 import { useStart } from './start';
 import { DirectorySign } from './DirectorySign';
@@ -40,7 +40,10 @@ import { useOfferedAgentAccess } from './agentAccessOffer';
 import { TemporaryChoice } from '@/features/resources/environments/Temporary';
 import type { AgentAccessChoice, BindingEnvironment, CreateThread, CreateThreadProgram,WorkspaceFileEdit } from '@/generated/api-types';
 import { bindingReason } from './words';
+import { ModelTranslation } from '@/features/models/ModelTranslation';
 import { ProgramThread } from './ProgramThread';
+import { ProgramPlaceLine } from './ProgramPlace';
+import { useStartStops } from './StartStops';
 import { WorkspaceInstructions,StagedWorkspaceInstructions } from './WorkspaceInstructions';
 
 /** What the person typed and chose in the inline starter, which the dialog opens with. */
@@ -76,7 +79,11 @@ function Step({ title, mark, children }: { title: string; mark?: ReactNode; chil
 }
 
 export interface ThreadPreparation { initial?: CreateThread; onChoose: (config: CreateThread) => void }
-interface NewThreadDialogProps { parent: PlaceRef; open: boolean; onClose: () => void; draft?: StartDraft; prepare?: ThreadPreparation }
+interface NewThreadDialogProps { parent: PlaceRef; open: boolean; onClose: () => void; draft?: StartDraft; prepare?: ThreadPreparation;
+  /** An environment the dialog opens with chosen, where nothing else was drafted. */
+  environment?: string;
+  /** The agent profile and provider it opens with chosen, with that environment. */
+  agent?: string; provider?: string }
 
 export function NewThreadDialog(props: NewThreadDialogProps) {
   const layer = usePrompt(props.open, 'scope');
@@ -86,7 +93,7 @@ export function NewThreadDialog(props: NewThreadDialogProps) {
 function ThreadSetup(props: NewThreadDialogProps) {
   const initialProgram = props.prepare?.initial?.program;
   const [program, setProgram] = useState(initialProgram !== undefined && initialProgram !== null);
-  const [draft, setDraft] = useState<StartDraft | undefined>(props.draft);
+  const [draft, setDraft] = useState<StartDraft | undefined>(props.draft ?? (props.environment === undefined ? undefined : { picks: { ...NO_PICKS, environment: props.environment, agent: props.agent ?? null, provider: props.provider ?? null }, message: '' }));
   return program ? <ProgramThread {...props} draft={draft ?? { picks: NO_PICKS, message: '' }} onNative={(next) => { setDraft(next); setProgram(false); }} />
     : <NativeThreadSetup {...props} {...(draft === undefined ? {} : { draft })} onProgram={(next) => { setDraft(next); setProgram(true); }} />;
 }
@@ -118,7 +125,7 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
   const initialFileAdopted=useRef(false);
   const [fileEdits,setFileEdits]=useState<ReadonlyMap<string,WorkspaceFileEdit>>(()=>new Map(draft?.workspaceEdits));
   // The line that says where a choice of model changed the agent.
-  const [agentNotice, setAgentNotice] = useState<string | null>(null);
+  const [agentNotice, setAgentNotice] = useState<AgentNotice>(null);
   const making = parent.kind !== 'topic';
   const simpleAudience = access === 'defaults' || access === 'private';
   const catalogue = useQuery({ ...permissionsQuery, enabled: open && !simpleAudience });
@@ -126,7 +133,7 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
   const threadAccess = access === 'defaults' ? undefined : access === 'private' ? 'private' as const
     : catalogue.data === undefined ? undefined : generalAccessChange(indexCatalogue(catalogue.data), 'thread', parent.kind === 'topic' ? parent.id : null, access);
   const { setupObservation, options, resolved: checked, preview, loading, failed, refreshing, retry } = useStartOptions(parent.id, picks, SUGGEST, open && audienceReady,
-    threadAccess === undefined ? undefined : { threadAccess });
+    threadAccess === undefined ? undefined : { threadAccess }, undefined, false, true);
   const resolved = checked ?? (picks.environment === NEW_ENVIRONMENT ? preview : null);
   const viewers = useViewerDefault(parent.id, options, draft?.letIntoEnvironment ?? prepare?.initial?.let_into_environment ?? undefined);
   const agentAccess = useOfferedAgentAccess({ at: parent.id, enabled: open, initial: draft?.agentAccess,
@@ -137,11 +144,11 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
   // Drawn beside a choice and never the choice: what a provider is, where it runs and how much of it is used.
   const providers = useQuery({ ...providersQuery('all'), enabled: open });
   const places = useKnownPlaces({ trees: false });
-  const machines = useQuery({ ...machinesQuery, enabled: open && extraOpen });
   const place = useQuery({ ...nodeQuery(parent.id), enabled: open });
   const providerNames=providerPickerLabels(resolved?.providers.map((row)=>row.entry.provider) ?? [],providers.data ?? [],places);
 
   const make = useStart(() => onClose());
+  const stops = useStartStops({ parentId: parent.id, resolved, directory, onDirectory: setDirectory, onLeave: onClose, enabled: open && prepare === undefined && requesting === null });
   const refusal = useRef<HTMLDivElement>(null);
   const refused = make.error;
   // A refusal stands at the end of a form that scrolls: it is brought into view.
@@ -162,7 +169,7 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
       : refreshing || resolved.settling
         ? t('start.why.checking')
         : resolved.missing[0] === undefined
-          ? null
+          ? stops.blocking
           : t(`start.why.${resolved.missing[0].kind === 'agent' && resolved.missing[0].unreported ? 'agentUnreported' : resolved.missing[0].kind}`);
 
   const create = () => {
@@ -197,12 +204,14 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
       generalAccess: access,
       agentAccess: agentAccess.value,
       letIntoEnvironment: viewers.value,
+      ...(stops.toolAccess === null ? {} : { toolAccess: stops.toolAccess }),
       message: message.trim(),
     });
   };
 
   const whereValue = resolved === null ? null : resolved.fresh ? NEW_ENVIRONMENT : (resolved.environment?.environment.id ?? picks.environment);
-  const defaultDirectory = resolved?.environment?.directory ?? null;
+  // Left empty a thread works in the environment's own folder; the folder the server would name for this topic is only offered.
+  const suggestedDirectory = requesting === null && resolved?.environment !== null && resolved?.environment !== undefined ? resolved.environment.directory : '';
   const fileSourceKey=JSON.stringify([reader,parent.id,directory.trim(),resolved?.newEnvironment?.files,resolved?.newEnvironment?.template_id,options?.source]);
   const fileEdit=resolved?.fresh===true?fileEdits.get(fileSourceKey)??null:null;
   useEffect(()=>{
@@ -212,7 +221,7 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
   },[fileSourceKey,initialFileEdit,reader,resolved]);
   const optionsSummary = [
     (resolved?.arrangement === null || resolved?.arrangement === undefined) ? null : t(`choiceCatalog.arrangement.${resolved.arrangement}.name`),
-    directory.trim() === '' ? defaultDirectory === '' ? null : defaultDirectory : directory.trim(),
+    directory.trim() === '' ? null : directory.trim(),
     message.trim() === '' ? null : t('startImplicit.message', { value: message.trim() }),
     fileEdit===null?null:`AGENTS.md · ${t('start.instructions.edited')}`,
   ].filter((value): value is string => value !== null).join(t('startFlow.separator'));
@@ -226,7 +235,8 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
       dismissible={!make.pending}
       footer={
         <>
-          {footerReason !== null && <span className="basis-full text-sm text-text-muted">{footerReason}</span>}
+          {stops.view}
+          {footerReason !== null && footerReason !== stops.blocking && <span className="basis-full text-sm text-text-muted">{footerReason}</span>}
           <div role="group" aria-label={t('changeCompact.startActions')} className="flex basis-full flex-wrap justify-end gap-2" data-start-actions><span className="mr-auto inline-flex items-center"><SetupChoiceFacts options={options} resolved={resolved} observation={setupObservation} /></span>
             <Button disabled={make.pending} onClick={onClose}>
               {t('common.cancel')}
@@ -244,8 +254,8 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
           onClick={() => onProgram({ ...draft, picks, message, name, generalAccess: access, directory, prepareSource, workspaceEdits:[...fileEdits] })}>{t('ask.startProgram')}</Button>}
         {options === null || resolved === null ? (
           loading ? null : (
-            <><ErrorState compact error={failed} onRetry={retry} />
-              {picks.environment !== null && <Button size="sm" className="self-start" onClick={() => pick({ environment: null, arrangement: null })}>{t('startRecovery.elsewhere')}</Button>}
+            <>{!sameRefusal(failed, make.error) && <ErrorState compact error={failed} onRetry={retry} />}
+              {picks.environment !== null && !sameRefusal(failed, make.error) && <Button size="sm" className="self-start" onClick={() => pick({ environment: null, arrangement: null })}>{t('startRecovery.elsewhere')}</Button>}
             </>
           )
         ) : (
@@ -254,32 +264,34 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
             {options.defaults.locks.provider && <p className="text-sm text-text-muted">{t('start.provider.locked')}</p>}
 
             {(resolved.providers.every((row) => !row.choosable) || resolved.agents.every((row) => !row.startable)) && <ResourceCreationActions onReadChoices={retry} />}
-            <Step title={t('start.model.model')} mark={<ChoiceOriginMark origin={resolved.origins.model} />}>
-              {resolved.provider !== null && resolved.models.length === 0 && <InlineAlert tone="warning">{t('start.model.none')}</InlineAlert>}
-              <div className="flex flex-wrap items-center gap-2">
-                <StartModelChoice options={options} resolved={resolved} names={providerNames} disabled={make.pending} onPick={(patch, notice) => { setAgentNotice(notice); pick(patch); }} />
-                <ChoiceOriginMark origin={resolved.origins.effort} />
-              </div>
-            </Step>
-
             <Step title={t('start.agent.title')} mark={<ChoiceOriginMark origin={resolved.origins.agent} />}>
               {resolved.agents.length === 0 ? (
                 <EmptyState compact title={t('start.agent.none')} />
               ) : (
                 <div className="flex flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <StartAgentChoice options={options} resolved={resolved} names={providerNames} onPick={(agent) => { setAgentNotice(null); pick({ agent, arrangement: null }); }} />
+                    <StartAgentChoice options={options} resolved={resolved} names={providerNames} disabled={make.pending} onPick={(patch, notice) => { setAgentNotice(notice); pick(patch); }} />
                   </div>
-                  {agentNotice !== null && <p role="status" className="text-sm text-text-muted" data-agent-notice>{agentNotice}</p>}
+                  {agentNoticeWords(agentNotice, resolved, t) !== null && <p role="status" className="text-sm text-text-muted" data-agent-notice>{agentNoticeWords(agentNotice, resolved, t)}</p>}
                 </div>
               )}
             </Step>
 
+            <Step title={t('start.model.model')} mark={<ChoiceOriginMark origin={resolved.origins.model} />}>
+              {resolved.provider !== null && resolved.models.length === 0 && <InlineAlert tone="warning">{t('start.model.none')}</InlineAlert>}
+              <div className="flex flex-wrap items-center gap-2">
+                <StartModelChoice options={options} resolved={resolved} names={providerNames} disabled={make.pending} onPick={(patch, notice) => { setAgentNotice(notice); pick(patch); }} />
+                <ChoiceOriginMark origin={resolved.origins.effort} />
+              </div>
+              <ModelTranslation value={resolved.arrangements.find((row) => row.type === resolved.arrangement)?.entry.isolation.translation} />
+            </Step>
+
             <Step title={t('start.where.title')} mark={<ChoiceOriginMark origin={resolved.origins.environment} />}>
-              <Where compact assessed place={parent} options={options} value={whereValue} onChange={(next) => pick({ environment: next })} machines={machines.data ?? []} homeId={place.data?.org_id ?? ''} requesting={requesting} onRequestingChange={setRequesting} onRefresh={retry}
+              <Where compact assessed place={parent} options={options} value={whereValue} onChange={(next) => pick({ environment: next })} homeId={place.data?.org_id ?? ''} requesting={requesting} onRequestingChange={setRequesting} onRefresh={retry}
                 newEnvironment={picks.newEnvironment} onNewEnvironmentChange={(newEnvironment) => pick({ environment: NEW_ENVIRONMENT, newEnvironment })}
-                note={resolved.environmentNote} agentHere={resolved.agentHere} />
+                note={resolved.environmentNote} agentHere={resolved.agentHere} onLeave={onClose} />
               {failed !== null && <ErrorAlert error={failed} action={<Button size="sm" onClick={retry}>{t('common.tryAgain')}</Button>} />}
+              {requesting === null && <ProgramPlaceLine resolved={resolved} />}
               {requesting === null && resolved.fresh && <TemporaryChoice checked={temporary} onChange={setTemporary} disabled={make.pending} />}
             </Step>
           </>
@@ -299,18 +311,20 @@ function NativeThreadSetup({ parent, open, onClose, draft, prepare, onProgram }:
         </div>
         {extraOpen && <div id={optionsId} role="region" aria-label={t('start.options.title')} className="flex flex-col gap-3">
           {resolved !== null && options !== null && <>
-              <WhereOptions place={parent} options={options} value={whereValue} onChange={(next) => { setRequesting(null); pick({ environment: next }); }} machines={machines.data ?? []} machinesLoading={machines.isPending} homeId={place.data?.org_id ?? ''} />
+              <WhereOptions place={parent} options={options} onChange={(next) => { setRequesting(null); pick({ environment: next }); }} />
               <div className="flex min-w-0 flex-col gap-1"><Input
                 label={t('start.where.directory')}
                 optional
-                hint={requesting === null && resolved.environment !== null && resolved.environment.directory !== '' ? t('start.where.directoryIs', { directory: resolved.environment.directory }) : t('start.where.directoryHint')}
+                hint={t('start.where.directoryHint')}
                 value={directory}
                 onChange={(event) => setDirectory(event.target.value)}
                 autoComplete="off"
               />
+                {directory.trim() === '' && suggestedDirectory !== '' && <Button size="sm" variant="ghost" className="self-start" data-directory-suggestion
+                  onClick={() => setDirectory(suggestedDirectory)}>{t(resolved.environment?.used === 'topic' ? 'start.where.directorySuggestTopic' : 'start.where.directorySuggestNew', { directory: suggestedDirectory })}</Button>}
                 <DirectorySign environmentId={requesting !== null || resolved.fresh ? null : (resolved.environment?.environment.id ?? null)} directory={directory.trim()} />
               </div>
-              {requesting === null && !resolved.fresh && resolved.environment !== null && <WorkspaceInstructions environmentId={resolved.environment.environment.id} directory={directory.trim() === '' ? defaultDirectory ?? '' : directory.trim()} />}
+              {requesting === null && !resolved.fresh && resolved.environment !== null && <WorkspaceInstructions environmentId={resolved.environment.environment.id} directory={directory.trim()} />}
               {requesting===null&&resolved.fresh&&<StagedWorkspaceInstructions key={fileSourceKey} sourceKey={fileSourceKey} directory={directory.trim()} files={resolved.newEnvironment?.files} value={fileEdit} onChange={(edit)=>setFileEdits((before)=>new Map(before).set(fileSourceKey,edit))}/>}
               <RepositoryChoice source={options.source} checked={prepareSource} onChange={setPrepareSource} />
               {requesting === null && <ArrangementSection resolved={resolved} refreshing={refreshing} onChange={(type) => pick({ arrangement: type })} />}
