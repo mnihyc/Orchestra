@@ -39,9 +39,24 @@ interface BindingState {
   refused: { scope: string; environment: string; error: unknown } | null;
 }
 
+/**
+ * The choice form with the full entry of each provider that was asked for beside it, and the previews of the page a thread would
+ * start with, which the full form of one provider carries as the whole answer does.
+ */
+function withProviders(base: StartOptions, extras: readonly StartOptions[]): StartOptions {
+  if (extras.length === 0) return base;
+  const full = new Map(extras.flatMap((extra) => extra.providers.map((entry) => [entry.provider.id, entry] as const)));
+  const { agent_access, environment_readers } = extras[0] ?? base;
+  return { ...base, providers: base.providers.map((entry) => full.get(entry.provider.id) ?? entry),
+    ...(agent_access === undefined ? {} : { agent_access }), ...(environment_readers === undefined ? {} : { environment_readers }) };
+}
+
 /** What a thread made in a topic, or in a topic made in a project, could be bound to, and what the person's picks make of it. */
-/** `beside`: the starter stands beside the page's own content (a place's quick start), which is shown without waiting for it. */
-export function useStartOptions(nodeId: string, picks: Picks, mode: Mode, enabled = true, context?: CreationAccessContext, knownEnvironment?: string | null, beside = false): Started {
+/** `beside`: the starter stands beside the page's own content (a place's quick start), which is shown without waiting for it.
+ * `choiceFirst`: the place is asked in the choice form (what a picker draws), and the provider the choices rest on once more in full
+ * (its models' declarations, every agent's arrangements, the previews of the page a thread would start with): the whole form is never
+ * read for every provider. */
+export function useStartOptions(nodeId: string, picks: Picks, mode: Mode, enabled = true, context?: CreationAccessContext, knownEnvironment?: string | null, beside = false, choiceFirst = false): Started {
   const reader = useStore(client.session, (state) => `${state.userId}:${state.readerVersion}:${state.status}`);
   const [last, setupObservation] = useLastSetupObservation();
   const previous = last === null ? NO_PICKS : { ...last.picks, environment: last.place === nodeId ? last.picks.environment : null };
@@ -70,13 +85,32 @@ export function useStartOptions(nodeId: string, picks: Picks, mode: Mode, enable
   const waitingForNode = picks.environment === null && knownEnvironment === undefined && node === undefined && nodeRead.isFetching;
   const settling = picks.environment === null && knownEnvironment === undefined && node === undefined && committed !== scope;
   const paused = waitingForNode || settling;
-  const query = useQuery({ ...startOptionsQuery(nodeId, environment, context, picks.newEnvironment), enabled: enabled && !paused,
+  const query = useQuery({ ...startOptionsQuery(nodeId, environment, context, picks.newEnvironment, choiceFirst ? { level: 'choice' } : undefined), enabled: enabled && !paused,
     ...(beside ? { meta: { afterContent: true } } : {}) });
   // Preserve the loaded form while its newly chosen environment is being checked.
   // A different place, audience or reader never inherits that display snapshot.
-  const options = query.data ?? (held?.scope === scope ? held.options : null);
-  const judged = options === null ? null : resolve(options, picks, mode, previous);
-  const desired = judged?.fresh ? NEW_ENVIRONMENT : judged?.environment?.environment.id ?? null;
+  const base = query.data ?? (held?.scope === scope ? held.options : null);
+  const viewer = useStore(client.session, (state) => state.userId);
+  const baseJudged = base === null ? null : resolve(base, picks, { ...mode, viewer }, previous);
+  const desiredBase = baseJudged?.fresh ? NEW_ENVIRONMENT : baseJudged?.environment?.environment.id ?? null;
+  const nativeBase = base?.environment_default === 'shared'
+    ? base.environments.find((row) => row.is_default && canUseEnvironment(row))?.environment.id : undefined;
+  // The environment is settled by the choice form alone; the provider's full entry is asked for that environment.
+  const settledBase = query.data !== undefined && (picks.environment !== null || desiredBase === null || desiredBase === (environment ?? nativeBase ?? NEW_ENVIRONMENT));
+  // A query that is not asked has a key of its own, so that it never shows the data of another reader of the same place.
+  const fullFor = (provider: string | null) => choiceFirst && settledBase && provider !== null && enabled && !paused
+    ? { ...startOptionsQuery(nodeId, environment, context, picks.newEnvironment, { level: 'full', providerId: provider }), enabled: true, retry: false } : { ...startOptionsQuery(nodeId, environment, context, picks.newEnvironment, { level: 'full', providerId: '' }), enabled: false };
+  const firstId = base === null ? null : picks.provider ?? base.defaults.provider_id ?? baseJudged?.provider?.id ?? null;
+  const first = useQuery(fullFor(firstId));
+  const afterFirst = base === null || firstId === null || first.data === undefined ? null : resolve(withProviders(base, [first.data]), picks, { ...mode, viewer }, previous);
+  const secondId = afterFirst?.provider?.id !== undefined && afterFirst.provider.id !== firstId ? afterFirst.provider.id : null;
+  const second = useQuery(fullFor(secondId));
+  const loaded = [first.data, second.data].filter((entry): entry is StartOptions => entry !== undefined);
+  const options = base === null ? null : withProviders(base, loaded);
+  const complete = !choiceFirst || (settledBase && (firstId === null || first.data !== undefined && (secondId === null || second.data !== undefined)));
+  const incomplete = choiceFirst && base !== null && !complete && !first.isError && !second.isError;
+  const judged = options === null ? null : resolve(options, picks, { ...mode, viewer }, previous);
+  const desired = !complete ? desiredBase : judged?.fresh ? NEW_ENVIRONMENT : judged?.environment?.environment.id ?? null;
   const nativeDefault = options?.environment_default === 'shared'
     ? options.environments.find((row) => row.is_default && canUseEnvironment(row))?.environment.id : undefined;
   const actual = environment ?? nativeDefault ?? NEW_ENVIRONMENT;
@@ -104,7 +138,7 @@ export function useStartOptions(nodeId: string, picks: Picks, mode: Mode, enable
     }
   }
   if (next !== binding) setBinding(next);
-  const failed = paused && query.data === undefined ? null : query.isError ? query.error : rejectedChoice;
+  const failed = paused && query.data === undefined ? null : query.isError ? query.error : first.isError ? first.error : second.isError ? second.error : rejectedChoice;
   return {
     setupObservation,
     read: query,
@@ -113,10 +147,12 @@ export function useStartOptions(nodeId: string, picks: Picks, mode: Mode, enable
     preview: judged,
     loading: (paused || query.isPending) && options === null,
     failed,
-    refreshing: waitingForNode || (settling && options === null) || fallback || redirect || (query.isPending && options !== null),
+    refreshing: waitingForNode || (settling && options === null) || fallback || redirect || incomplete || (query.isPending && options !== null),
     retry: () => { if (enabled && !paused) {
       setBinding((state) => state.refused === null ? state : { ...state, refused: null });
       void query.refetch();
+      if (first.isError) void first.refetch();
+      if (second.isError) void second.refetch();
     } },
   };
 }
