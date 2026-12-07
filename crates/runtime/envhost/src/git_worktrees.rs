@@ -249,7 +249,7 @@ fn file_identity(file: &std::fs::File, size: u64, sha256: bool) -> Result<(Strin
     let mut raw = Hash::hasher();
     sha1.update(header.as_bytes());
     sha2.update(header.as_bytes());
-    let mut buffer = vec![0; crate::blobs::READ_CHUNK_BYTES];
+    let mut buffer = crate::blobs::scratch(size, crate::blobs::READ_CHUNK_BYTES);
     let mut offset = 0;
     loop {
         let count = platform::read_at(file, &mut buffer, offset)

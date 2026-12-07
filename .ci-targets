@@ -1,0 +1,4 @@
+web-e2e tests/e2e/model-sources.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/model.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/provider-model-report.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/provider-model-report-future.spec.ts --retries=0 --reporter=line
