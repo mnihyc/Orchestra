@@ -663,6 +663,7 @@ async fn creation_check(
 ) -> ApiResult<()> {
     let mut trial = tx.begin().await.map_err(DbError::from)?;
     let result = runner::validate(app, &mut trial, caller, row, operands).await;
+    orch_db::pool::discard_attempt();
     trial.rollback().await.map_err(DbError::from)?;
     result.map(|_| ())
 }

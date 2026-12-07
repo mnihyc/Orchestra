@@ -431,6 +431,7 @@ pub(crate) async fn scheduled_choices(
             worktree,
             titled_by_automation: false,
             settings,
+            own_settings: own_settings_of(body)?,
             page: page_of(body.access.as_ref())?,
         },
     ))
@@ -591,6 +592,7 @@ pub(crate) async fn resolve_in(
         worktree,
         titled_by_automation: body.name.is_none(),
         settings,
+        own_settings: own_settings_of(body)?,
         page,
     };
     Ok((new, birth, new_environment_home))
@@ -623,6 +625,37 @@ pub(crate) async fn create_in(
     one(ctx, conn, made.thread).await
 }
 orch_api_base::__api_bind_db6ac243da!();
+
+/// The settings the creator chose for the thread itself, in the order of their keys. The members that have their own
+/// place in the body (the model, effort, parameters and starting directory), and the settings whose values the settings
+/// route checks beyond the registry (a summarizer's configuration, the providers a value names), are written by their
+/// own request and are not taken here.
+pub(super) fn own_settings_of(body: &CreateThread) -> ApiResult<Vec<(String, Json)>> {
+    const OTHER_WAYS: &[&str] = &[
+        keys::AGENT_MODEL,
+        keys::AGENT_EFFORT,
+        keys::AGENT_PARAMS,
+        keys::THREAD_CWD,
+        keys::AUTO_SUMMARIZER,
+        keys::CALLS_RULES,
+        keys::AGENT_DEFAULT_PROVIDER_ID,
+        keys::SEARCH_SEMANTIC_EMBEDDINGS,
+        keys::ASK_MODELS,
+        keys::AGENTS_WEB_SEARCH_BACKEND,
+        keys::AGENTS_IMAGE_GENERATION_BACKEND,
+    ];
+    let mut chosen = Vec::new();
+    for (key, value) in body.settings.iter().flatten() {
+        if OTHER_WAYS.contains(&key.as_str()) {
+            return Err(invalid(
+                &format!("settings.{key}"),
+                "is set by its own member or by the settings request, not here",
+            ));
+        }
+        chosen.push((key.clone(), value.clone()));
+    }
+    Ok(chosen)
+}
 
 pub(super) fn worktree_of(
     body: &CreateThread,
@@ -667,15 +700,20 @@ async fn thread_create(ctx: Ctx, (): (), body: CreateThread) -> ApiResult<Thread
     if body.program.is_some() {
         return crate::ask::birth::create(ctx, body).await;
     }
-    if authorization::caller_of(ctx.user()?)?
-        .grant()
-        .is_some_and(|grant| grant.operation_scope().is_some())
-    {
-        return create_scoped(ctx, body).await;
-    }
-    thread_create_ordinary(ctx, body)
-        .await
-        .map(ThreadCreateResponse::full)
+    // What the topic's authority is read from (its governed ancestors, the pages and the caller's account) is read once per attempt
+    // until something it is read from is written.
+    orch_api_base::request_memo::attempts_remembered(async move {
+        if authorization::caller_of(ctx.user()?)?
+            .grant()
+            .is_some_and(|grant| grant.operation_scope().is_some())
+        {
+            return create_scoped(ctx, body).await;
+        }
+        thread_create_ordinary(ctx, body)
+            .await
+            .map(ThreadCreateResponse::full)
+    })
+    .await
 }
 
 async fn create_scoped(ctx: Ctx, body: CreateThread) -> ApiResult<ThreadCreateResponse> {
@@ -840,6 +878,7 @@ async fn thread_create_ordinary(ctx: Ctx, body: CreateThread) -> ApiResult<Threa
         worktree: worktree.clone(),
         titled_by_automation: name.is_none(),
         settings,
+        own_settings: own_settings_of(&body)?,
         page,
     };
     let mut discovered = false;

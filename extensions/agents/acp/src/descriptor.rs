@@ -208,6 +208,19 @@ pub fn arrangements(program: &AcpProgram, learned: &Learned) -> Vec<ArrangementE
             }),
         }
     }
+    // One machine that is both places runs the program in the workspace: `together` stands before `separated`.
+    if let (Some(together), Some(separated)) = (
+        entries
+            .iter()
+            .position(|entry| entry.kind == ArrangementType::Together),
+        entries
+            .iter()
+            .position(|entry| entry.kind == ArrangementType::Separated),
+    ) && together > separated
+    {
+        let moved = entries.remove(together);
+        entries.insert(separated, moved);
+    }
     if entries.is_empty() {
         entries.push(ArrangementEntry {
             kind: ArrangementType::Together,
