@@ -50,7 +50,7 @@ vi.mock('@/realtime/live', async (original) => {
   const { useNativeFeed } = await import('./workbench-content/fixture');
   return { ...actual, useThreadFeed: useNativeFeed, socket: {
     subscribe: calls.subscribe,
-    status: createStore<SocketStatus>(() => ({ phase: 'ready', lostAt: null, roundTripMs: null, usualRoundTripMs: null, slow: false, build: null, outdated: false })),
+    status: createStore<SocketStatus>(() => ({ phase: 'ready', lostAt: null, roundTripMs: null, usualRoundTripMs: null, slow: false, build: null, outdated: false, serverAnswers: null })),
   } };
 });
 vi.mock('@/api/workspace', async (original) => {
@@ -647,7 +647,7 @@ it('keeps unsaved instructions when another person deletes the file and recreate
   typeInstructions(body, 'Instructions to keep after deletion');
   world.remove();
   await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-  expect(await screen.findByText(i18n.t('files.edit.changed.title'))).toBeVisible();
+  expect(await screen.findByText(i18n.t('files.edit.changed.deletedTitle'))).toBeVisible();
   expect(body).toHaveTextContent('Instructions to keep after deletion');
   expect(world.text()).toBeNull();
   const keep = screen.getByRole('button', { name: 'Keep mine' });
