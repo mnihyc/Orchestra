@@ -120,6 +120,7 @@ pub mod port_capabilities;
 pub mod ports;
 pub mod preflight;
 pub mod preparation;
+pub mod program_sign_in;
 pub mod programs;
 pub mod projections;
 pub mod provider_fact_reads;
