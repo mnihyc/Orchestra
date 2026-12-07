@@ -14,8 +14,8 @@ import { Dialog } from '@/ui/Dialog';
 import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
 import { InlineAlert } from '@/ui/InlineAlert';
 import { ArrangementSection } from './Arrangement';
-import { NEW_ENVIRONMENT, NO_PICKS, type Picks } from './choices';
-import { StartAgentChoice, StartModelChoice } from './ModelChoice';
+import { NEW_ENVIRONMENT, NO_PICKS, type Picks, sameRefusal } from './choices';
+import { type AgentNotice, agentNoticeWords, StartAgentChoice, StartModelChoice } from './ModelChoice';
 import { useStartOptions } from './options';
 import { Where } from './Where';
 import { TemporaryChoice } from '@/features/resources/environments/Temporary';
@@ -32,7 +32,7 @@ export function SetUpThread({ thread, onClose }: { thread: Thread; onClose: () =
   const [requesting, setRequesting] = useState<BindingEnvironment | null>(null);
   const [temporary, setTemporary] = useState(false);
   // The line that says where a choice of model changed the agent.
-  const [agentNotice, setAgentNotice] = useState<string | null>(null);
+  const [agentNotice, setAgentNotice] = useState<AgentNotice>(null);
   const { setupObservation, options, resolved: checked, preview, loading, failed, refreshing, retry } = useStartOptions(thread.topic_id, picks, SUGGEST);
   const resolved = checked ?? (picks.environment === NEW_ENVIRONMENT ? preview : null);
   // A binding refusal leaves the accepted environment standing. Retry that same choice without making another.
@@ -63,7 +63,6 @@ export function SetUpThread({ thread, onClose }: { thread: Thread; onClose: () =
       if (held?.choice !== intent) {
         const answer = await placeUnboundThread(thread.id, {
           use: environment,
-          ...(resolved.environment?.directory ? { directory: resolved.environment.directory } : {}),
         });
         if (answer.environment !== null) placed.current = { choice: intent, environment: answer.environment.id };
       }
@@ -86,22 +85,22 @@ export function SetUpThread({ thread, onClose }: { thread: Thread; onClose: () =
       <Button variant="primary" pending={save.isPending} disabled={unavailable} onClick={() => save.mutate()}>{t('threadSetup.save')}</Button>
     </>}>
     <div className="flex flex-col gap-4 outline-none" data-thread-setup data-autofocus tabIndex={-1}>
-      {options === null || resolved === null ? loading ? <div className="h-32 animate-pulse rounded-md bg-bg-muted" aria-label={t('start.why.loading')} /> : <ErrorState compact error={failed} onRetry={retry} /> : <>
+      {options === null || resolved === null ? loading ? <div className="h-32 animate-pulse rounded-md bg-bg-muted" aria-label={t('start.why.loading')} /> : sameRefusal(failed, save.error) ? null : <ErrorState compact error={failed} onRetry={retry} /> : <>
+        <section className="flex flex-col gap-2"><h3 className="text-sm font-medium">{t('start.agent.title')}</h3>
+          <div className="flex flex-wrap items-center gap-2"><StartAgentChoice options={options} resolved={resolved} names={providerNames} disabled={save.isPending} onPick={(patch, notice) => { setAgentNotice(notice); pick(patch); }} /></div>
+          {agentNoticeWords(agentNotice, resolved, t) !== null && <p role="status" className="text-sm text-text-muted" data-agent-notice>{agentNoticeWords(agentNotice, resolved, t)}</p>}
+        </section>
         <section className="flex flex-col gap-2"><h3 className="text-sm font-medium">{t('start.model.model')}</h3>
           <div className="flex flex-wrap items-center gap-2"><StartModelChoice options={options} resolved={resolved} names={providerNames} disabled={save.isPending} onPick={(patch, notice) => { setAgentNotice(notice); pick(patch); }} /></div>
         </section>
-        <section className="flex flex-col gap-2"><h3 className="text-sm font-medium">{t('start.agent.title')}</h3>
-          <div className="flex flex-wrap items-center gap-2"><StartAgentChoice options={options} resolved={resolved} names={providerNames} disabled={save.isPending} onPick={(agent) => { setAgentNotice(null); pick({ agent, arrangement: null }); }} /></div>
-          {agentNotice !== null && <p role="status" className="text-sm text-text-muted" data-agent-notice>{agentNotice}</p>}
-        </section>
         <section className="flex flex-col gap-2"><h3 className="text-sm font-medium">{t('start.where.title')}</h3>
           <Where compact assessed place={place} options={options} value={resolved.fresh ? NEW_ENVIRONMENT : resolved.environment?.environment.id ?? null}
-            onChange={(environment) => { if (!save.isPending) pick({ environment }); }} machines={[]} homeId={thread.org_id} requesting={requesting} onRequestingChange={setRequesting} onRefresh={retry}
+            onChange={(environment) => { if (!save.isPending) pick({ environment }); }} homeId={thread.org_id} requesting={requesting} onRequestingChange={setRequesting} onRefresh={retry}
             newEnvironment={picks.newEnvironment} onNewEnvironmentChange={(newEnvironment) => { if (!save.isPending) pick({ environment: NEW_ENVIRONMENT, newEnvironment }); }}
             note={resolved.environmentNote} agentHere={resolved.agentHere} />
           {failed !== null && <ErrorAlert error={failed} action={<Button size="sm" onClick={retry}>{t('common.tryAgain')}</Button>} />}
           {resolved.fresh && requesting === null && <TemporaryChoice checked={temporary} onChange={setTemporary} disabled={save.isPending} forThread />}
-          {requesting === null && !resolved.fresh && resolved.environment !== null && <WorkspaceInstructions environmentId={resolved.environment.environment.id} directory={resolved.environment.directory} />}
+          {requesting === null && !resolved.fresh && resolved.environment !== null && <WorkspaceInstructions environmentId={resolved.environment.environment.id} directory="" />}
         </section>
         {requesting === null && <ArrangementSection resolved={resolved} refreshing={refreshing} onChange={(arrangement) => { if (!save.isPending) pick({ arrangement }); }} />}
       </>}
