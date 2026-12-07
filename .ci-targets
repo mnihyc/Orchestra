@@ -1,0 +1,1 @@
+test -p orch-envhost --release --test big_directory -- --ignored --nocapture --test-threads=1 bigdir_a_turn_of_two_thousand_files_and_its_restore
