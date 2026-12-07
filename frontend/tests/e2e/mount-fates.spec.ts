@@ -1,9 +1,19 @@
 /** A move offers each mount Detach, Mount as-is or Copy, preselected to its default, and the plan follows the choice. */
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 import { RUNS_ON } from '../doubles/fixtures.ts';
 import { BUILD_HOST, change, shot, wizard } from './change-support.ts';
-import { scenario, signIn } from './support.ts';
+import { mainArea, scenario, signIn } from './support.ts';
+
+/** Opens the menu of every act of the resource whose page is shown. The page keeps only its first act beside the name and
+ *  folds the others, with this menu, under Details (c6b932180c, "fold the remaining details"), so Details is opened first. */
+async function openResourceActs(page: Page, name: string): Promise<void> {
+  const header = mainArea(page).locator('header').filter({ has: page.getByRole('heading', { level: 1, name, exact: true }) });
+  const details = header.getByRole('button', { name: 'Details', exact: true });
+  if ((await details.getAttribute('aria-expanded')) !== 'true') await details.click();
+  await header.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+}
+
 
 test.beforeEach(async () => {
   await scenario();
@@ -15,7 +25,7 @@ for (const width of [1280, 390]) {
     await change.host({ id: BUILD_HOST, schedulable: true });
     await signIn(page);
     await page.goto(`/resources/environments/${RUNS_ON.sandbox}`);
-    await page.getByRole('button', { name: 'Actions for Sandbox' }).click();
+    await openResourceActs(page, 'Sandbox');
     await page.getByRole('menuitem', { name: 'Move to another machine…', exact: true }).click();
     const dialog = wizard(page, 'Move Sandbox');
     await dialog.getByRole('combobox', { name: 'Place', exact: true }).click();
