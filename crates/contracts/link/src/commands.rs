@@ -3471,7 +3471,9 @@ pub struct WorkspaceLimits {
     pub directory_builds: u64,
     /// Folder page bytes.
     pub directory_page_bytes: u64,
-    /// File search slice.
+    /// File search slice. Two seconds: the page goes on by itself, so a slice is only the cadence of its
+    /// progress line and of the first results; at 200 ms of latency one request's own overhead (0.2-0.4 s)
+    /// stays under a fifth of the time.
     pub search_slice_secs: u64,
     /// Diff bytes.
     pub git_diff_bytes: u64,
@@ -3492,7 +3494,7 @@ impl Default for WorkspaceLimits {
             directory_cache_bytes: 1073741824,
             directory_builds: 1,
             directory_page_bytes: 2097152,
-            search_slice_secs: 20,
+            search_slice_secs: 2,
             git_diff_bytes: 2097152,
         }
     }
