@@ -317,6 +317,19 @@
     "noHost": "No compatible machine is available for a new environment. Choose an existing environment or make room on a host.",
     "agentUnavailable": "{{agent}} cannot run here: {{why}}"
   },
+  "providerStanding": {
+    "signedOut": "{{provider}} is not signed in on {{machine}}. Messages are kept until it is.",
+    "signedOutHere": "{{provider}} is not signed in. Messages are kept until it is.",
+    "refused": "{{provider}}'s sign-in was refused. Messages are kept until it works.",
+    "back": "{{provider}} is back"
+  },
+  "machineAway": {
+    "idle": "{{environment}} is offline. Messages are kept until it is back.",
+    "running": "{{environment}} went offline · waiting for it",
+    "state": "Waiting for the machine",
+    "back": "{{environment}} is back",
+    "chip": "Offline"
+  },
   "startRecovery": {
     "retry": "Retry",
     "elsewhere": "Run somewhere else",
@@ -352,7 +365,6 @@
   "startFlow": {
     "separator": ", ",
     "modelEffort": "{{model}} ({{effort}})",
-    "machinesLoading": "Loading machines…",
     "providerLocationsLoading": "Reading provider locations…",
     "providerLocationsFailure": "Provider locations could not be read"
   },
@@ -414,7 +426,6 @@
       "keep": "The side thread becomes a separate thread."
     },
     "noModel": "No model",
-    "unnamedModel": "Model name unavailable",
     "otherEffort": "Custom effort",
     "modelChange": "Model: {{from}} → {{to}}",
     "reset": {
@@ -2467,15 +2478,15 @@
         "description": "Read files without changing them."
       },
       "workspace": {
-        "name": "Workspace writes",
+        "name": "Workspace",
         "description": "Allow writes in the workspace, within the limits the environment sets."
       },
       "workspace_write": {
-        "name": "Workspace writes",
+        "name": "Workspace",
         "description": "Allow writes in the workspace, within the limits the environment sets."
       },
       "open": {
-        "name": "Open",
+        "name": "Full access",
         "description": "Use the environment's available access without the agent program's file restriction."
       },
       "danger_full_access": {
@@ -5803,6 +5814,8 @@
     "noneMoved": "Nothing was moved to Trash",
     "stopped_one": "{{count}} running thread stopped",
     "stopped_other": "{{count}} running threads stopped",
+    "environments_one": "{{count}} environment stopped",
+    "environments_other": "{{count}} environments stopped",
     "refused": "Not moved: {{names}}",
     "because": "{{name}} ({{reason}})",
     "show": "Show",
@@ -6495,8 +6508,12 @@
       "sharedWriter": "{{name}} also works in this directory.",
       "noUndo": "A complete copy of the files as they are now cannot be kept, so this restore could not be undone and is not offered. Make a fresh plan to check again, or ask whoever manages the environment.",
       "noDifference": "No files differ",
-      "count_one": "{{count}} file will change",
-      "count_other": "{{count}} files will change",
+      "notRecorded": "This turn's changes were not recorded",
+      "willRestore_one": "{{count}} file will be restored",
+      "willRestore_other": "{{count}} files will be restored",
+      "willRemove_one": "{{count}} file will be removed",
+      "willRemove_other": "{{count}} files will be removed",
+      "willRemoveToo": "{{count}} removed",
       "laterCount_one": "{{count}} of them changed after the turn",
       "laterCount_other": "{{count}} of them changed after the turn",
       "paths": "Files the restore changes",
@@ -6524,6 +6541,7 @@
         "notReady": "Files were not recorded yet when this turn began.",
         "timeout": "The files were not ready in time when this turn began, so only the files the agent changes can be put back.",
         "storeUnavailable": "The file store could not provide a complete copy of this turn.",
+        "folderMissing": "The environment's folder was not there, so this turn was not recorded.",
         "tooLarge": "The files were too large to record as a whole.",
         "changedDuring": "Files were still changing when this turn began, so they could not be recorded as a whole.",
         "unreadable": "Some files could not be read when this turn began, so they could not be recorded as a whole.",
@@ -6549,6 +6567,15 @@
       "failed": "Failed",
       "cancelled": "Cancelled",
       "lost": "Lost"
+    },
+    "step": {
+      "validate": "Checking access",
+      "apply": "Preparing the files",
+      "verify": "Checking the result",
+      "files": "Writing the starting files",
+      "commit": "Finishing",
+      "other": "A step",
+      "line": "{{step}} · {{why}}"
     },
     "git": {
       "commit": "Commit…",
@@ -6628,7 +6655,6 @@
       }
     },
     "prepare": {
-      "pending": "The source is waiting to be prepared",
       "preparing": "Preparing the source",
       "failed": "The source could not be prepared",
       "again": "Prepare again",
@@ -6637,6 +6663,7 @@
       "held": "The first message waits until the source is ready.",
       "writeDisabled": "This environment or its machine does not allow Orch to write files here. Its managers can enable remote writes in the environment and machine policy, then prepare again.",
       "failureReason": "Preparation failed. Review the job's error and prepare again; existing files are kept.",
+      "failedKept": "Preparation failed; existing files are kept.",
       "stopped": "The source could not be prepared. {{reason}}",
       "reasons": {
         "timeout": "Source preparation did not finish in time. Review the job's progress, then choose Prepare again.",
@@ -8207,6 +8234,7 @@
     "unconfined": "{{name}} cannot restrict {{executor}}. Full access uses the environment's own protection.",
     "enforces": "Available access levels for {{executor}} on {{name}}: {{modes}}.",
     "limit": "This place asks for {{requested}}; the environment allows at most {{widest}} ({{source}}).",
+    "cannot": "Tool access “{{mode}}” is set for {{place}} and cannot be enforced on {{machine}}: {{cause}}.",
     "templateLimit": "The template also limits it to {{mode}}.",
     "probe": "Start or probe this environment to report its tools, or choose another environment.",
     "changeAgent": "Choose an agent and tools that offer the same access level.",
@@ -8532,6 +8560,7 @@
     "models": {
       "unsupported": "This source does not list models; add them by name.",
       "notRead": "Models · not read yet",
+      "reading": "Models · being read…",
       "empty": "The source lists no models.",
       "told": "Models reported by the source"
     }
@@ -8823,6 +8852,10 @@
     "reasons": {
       "unreadable": "Some workspace metadata could not be indexed; folders are still read live.",
       "entriesWithLimit": "This tree crossed the file-index entry limit ({{count}}). Files are listed live; no complete file index is kept.",
+      "recordedOver_one": "This directory has more than {{count, number}} file that recordings include, more than one recording holds. They remain in Files.",
+      "recordedOver_other": "This directory has more than {{count, number}} files that recordings include, more than one recording holds. They remain in Files.",
+      "recordedSlow_one": "Listing the files that recordings include took longer than {{count, number}} second. They remain in Files.",
+      "recordedSlow_other": "Listing the files that recordings include took longer than {{count, number}} seconds. They remain in Files.",
       "chosen": "Files are listed live because this workspace was set to use live listing. No complete file index is kept.",
       "entries": "This tree crossed the file-index entry limit. Files are listed live; no complete file index is kept.",
       "watches": "The machine could not watch the whole tree. Files are listed live; no complete file index is kept.",
@@ -9078,6 +9111,9 @@
     "open": "Open"
   },
   "ui": {
+    "tabs": {
+      "more": "More"
+    },
     "sectionNav": {
       "search": "Find a section"
     },
@@ -9179,6 +9215,7 @@
       "contextLimit": "This thread is too long for the model. Compact it or start a new thread.",
       "modelBusy": "The model is busy. Try again shortly.",
       "providerSignIn": "The provider's sign-in was refused. Check its sign-in and keys.",
+      "providerSignedOut": "The agent program is not signed in on its machine. Sign in there, then try again.",
       "quota": "The provider has reached its usage limit. Wait for its reset or choose another provider.",
       "imageGenerationLimit": "Image generation has reached its usage limit.",
       "imageGenerationFailed": "The image could not be generated.",
@@ -9328,6 +9365,7 @@
     "silent": "Request stalled",
     "failed": "Connection failed",
     "malformed": "Unexpected server response",
+    "serverDown": "Server not answering",
     "aborted": "Request cancelled"
   },
   "egress": {
@@ -9679,7 +9717,9 @@
       "update": "being replaced by an update",
       "remove": "being taken away"
     },
+    "reasonOwner": "its owner",
     "reason": {
+      "owner_no_host": "What is made here is {{owner}}'s, and {{owner}} may use no host that can make it: give {{owner}} Use of a host first, or make it where you are a member.",
       "own_work": "The runtime is {{work}} ({{step}}). Stopping or deleting it by force ends that work first.",
       "other_work": "Something else the provider takes part in is under way, such as a move or an update of an environment. Wait for it to end, then try again.",
       "past_commit": "That work is at its last step ({{step}}) and can no longer be ended. Try again in a moment.",
@@ -10687,7 +10727,11 @@
       "here_one": "{{count}} here",
       "here_other": "{{count}} here",
       "processes_one": "{{count}} process",
-      "processes_other": "{{count}} processes"
+      "processes_other": "{{count}} processes",
+      "changesKnown_one": "Known changes: {{count}} file +{{added}} −{{removed}}",
+      "changesKnown_other": "Known changes: {{count}} files +{{added}} −{{removed}}",
+      "changesReported_one": "{{count}} file reported by tools +{{added}} −{{removed}}",
+      "changesReported_other": "{{count}} files reported by tools +{{added}} −{{removed}}"
     },
     "targets": {
       "browsers": "Browsers",
@@ -10866,6 +10910,8 @@
       "reconnecting": "Reconnecting…",
       "reconnectingHint": "What is on screen stays and can be read. Approving and steering wait for the connection; typing does not.",
       "noLive": "No live updates · {{time}}",
+      "serverDown": "Server not answering · {{time}}",
+      "serverDownHint": "The server does not answer: it is stopped or starting again. This page connects as soon as it answers; what is on screen stays and can be read.",
       "noLiveHint": "Live updates cannot connect, so this page reads again every few seconds. If this stays, ask whoever runs this system to check that the HTTPS front passes WebSocket upgrades for /api/v1/ws; orchctl doctor --url shows it as edge-ws.",
       "slow": "Connection slower · {{ms}} ms",
       "slowHint": "Usually {{ms}} ms"
@@ -12108,8 +12154,6 @@
       "orgs_one": "{{count}} department",
       "orgs_other": "{{count}} departments",
       "projects_one": "{{count}} project",
-      "folders_one": "{{count}} folder",
-      "folders_other": "{{count}} folders",
       "projects_other": "{{count}} projects",
       "topics_one": "{{count}} topic",
       "topics_other": "{{count}} topics",
@@ -12126,6 +12170,8 @@
       "bodyEmpty": "This deletes {{name}}.",
       "running_one": "{{count}} running thread is stopped.",
       "running_other": "{{count}} running threads are stopped.",
+      "runningAtLeast_one": "At least {{count}} running thread is stopped.",
+      "runningAtLeast_other": "At least {{count}} running threads are stopped.",
       "recoverable": "It stays in the Trash, where it can be restored until it is purged.",
       "until": "Whoever manages {{place}} can bring it back from the Trash until {{date}}; then it is gone for good.",
       "untilOwners": "One of its owners, or a system admin, can bring it back until {{date}}; then it is gone for good.",
@@ -13553,12 +13599,17 @@
         "in_progress": "In progress",
         "completed": "Done"
       },
-      "proposed": "Proposed plan"
+      "proposed": "Proposed plan",
+      "showAll": "Show all {{count}}"
     },
     "planLine": {
       "done_one": "Plan complete · {{number}} step",
       "done_other": "Plan complete · {{number}} steps",
-      "step": "Step {{index}} of {{total}}"
+      "step": "Step {{index}} of {{total}}",
+      "underway_one": "{{number}} of {{total}} step in progress",
+      "underway_other": "{{number}} of {{total}} steps in progress",
+      "progress_one": "{{number}} of {{total}} step done",
+      "progress_other": "{{number}} of {{total}} steps done"
     },
     "error": {
       "menu": "An error"
@@ -13630,11 +13681,13 @@
         "interrupted": "stopped"
       },
       "orch": "Orch tool {{tool}}",
-      "commandPending": "Command"
+      "commandPending": "Command",
+      "changePending": "Change files"
     },
     "group": {
       "steps": "Steps",
       "workedFor": "Worked for {{time}}",
+      "waitedFor": "Waited {{time}} for approvals",
       "worked": "Worked",
       "failedAfter": "Failed after {{time}}",
       "failed": "Failed",
@@ -13643,8 +13696,6 @@
       "stoppedBy": "by {{name}}",
       "commands_one": "{{count}} command",
       "commands_other": "{{count}} commands",
-      "edited_one": "{{count}} file edited",
-      "edited_other": "{{count}} files edited",
       "read_one": "{{count}} file read",
       "read_other": "{{count}} files read",
       "searched_one": "{{count}} search",
@@ -13654,7 +13705,13 @@
       "subagents_one": "{{count}} sub-agent",
       "subagents_other": "{{count}} sub-agents",
       "tools_one": "{{count}} other tool call",
-      "tools_other": "{{count}} other tool calls"
+      "tools_other": "{{count}} other tool calls",
+      "changed_one": "{{count}} file changed",
+      "changed_other": "{{count}} files changed",
+      "known_one": "Known changes: {{count}} file",
+      "known_other": "Known changes: {{count}} files",
+      "reported_one": "{{count}} file reported by tools",
+      "reported_other": "{{count}} files reported by tools"
     },
     "figures": {
       "title": "Turn {{ordinal}}",
@@ -13668,6 +13725,7 @@
       "expand": "Expand the output",
       "shrink": "Shrink the output",
       "copyOutput": "Copy output",
+      "running": "Running · {{time}}",
       "tailOnly": "The end of the output ({{size}}) is shown.",
       "partial": "{{size}} of {{total}} shown.",
       "showAll": "Show all ({{size}})",
@@ -13771,7 +13829,11 @@
       "tokens_other": "{{tokens}} tokens",
       "effort": "Effort: {{effort}}",
       "effortDefault": "Default effort",
-      "retry": "Retry this turn"
+      "retry": "Retry this turn",
+      "filesStay": "its files stay",
+      "retryKeep": "Retry, keep the files",
+      "retryRestore_one": "Retry, restore the file first",
+      "retryRestore_other": "Retry, restore the {{count}} files first"
     },
     "start": {
       "line": "Started with {{agent}} on {{provider}}",
@@ -13784,8 +13846,8 @@
       "turns_other": "{{count}} turns completed",
       "commands_one": "{{count}} command run",
       "commands_other": "{{count}} commands run",
-      "files_one": "{{count}} file changed",
-      "files_other": "{{count}} files changed",
+      "files_one": "{{count}} file reported by tools",
+      "files_other": "{{count}} files reported by tools",
       "approvals_one": "{{count}} approval waiting",
       "approvals_other": "{{count}} approvals waiting",
       "errors_one": "{{count}} error",
@@ -13806,6 +13868,7 @@
       "modelChanged": "{{by}} changed the model to {{model}}",
       "modelChangedEffort": "{{by}} changed the model to {{model}} at {{effort}}",
       "settingChanged": "{{by}} changed {{label}}",
+      "settingSet": "{{by}} set {{label}} to {{value}}",
       "ownerChanged": "{{by}} made {{to}} the first owner, in place of {{from}}",
       "segmentStarted": "Started {{agent}} with {{provider}}",
       "segmentResumed": "Resumed {{agent}} with {{provider}}",
@@ -13856,12 +13919,14 @@
       },
       "limitBypassed": "{{by}} let a turn past a limit: {{limits}}",
       "archived": "{{by}} archived {{node}}",
+      "deleted": "{{by}} moved {{node}} to the Trash",
       "unarchived": "{{by}} took {{node}} out of the archive",
       "restored": "{{by}} brought {{node}} back",
       "shared": "{{by}} shared something with the agent",
       "unshared": "{{by}} stopped sharing something with the agent",
       "sharedDocument": "{{by}} shared the document “{{title}}” with the agent",
       "sourcePrepared": "{{by}} prepared the source in {{directory}}",
+      "sourcePreparedHere": "{{by}} prepared the source",
       "filesRestored": "{{by}} restored workspace files ({{count}})",
       "linksChanged": "{{by}} changed the links ({{count}})",
       "adopted_one": "{{by}} adopted a session begun outside Orch, with its {{count}} earlier turn",
@@ -13963,7 +14028,15 @@
     "waiting": "Waiting",
     "barWaiting_one": "{{count}} approval waiting",
     "barWaiting_other": "{{count}} approvals waiting",
-    "review": "Show waiting approval",
+    "place": "{{at}} of {{total}}",
+    "previous": "Previous request",
+    "next": "Next request",
+    "decided": {
+      "once": "Allowed once",
+      "thread": "Allowed for this thread",
+      "session": "Allowed for this session",
+      "deniedNote": "Denied: {{note}}"
+    },
     "allowOnce": "Allow once",
     "allowSession": "Allow for this session",
     "allowThread": "Allow for this thread",
@@ -13972,6 +14045,8 @@
     "matcher": {
       "prefix": "Commands that begin with {{command}}, in {{cwd}}",
       "exact": "Exactly {{command}}, in {{cwd}}",
+      "parts": "{{commands}} commands in {{cwd}}",
+      "edits": "Edits in {{root}}",
       "host": "{{host}} by {{protocol}} on port {{port}}"
     },
     "rules": {
@@ -14021,6 +14096,8 @@
       "answered": "Answered"
     },
     "askedBy": "Asked by",
+    "askedByMain": "Main agent",
+    "requestedAgo": "Requested {{time}} ago",
     "askedBySubagent": "Asked by {{agent}}",
     "askedByAgent": "Asked by the agent of {{thread}}",
     "takeBack": "Take the request back",
@@ -14165,8 +14242,8 @@
       "nativeChoice": "A mode offered by this agent program.",
       "saving": "Saving this mode…",
       "unavailable": "The current modes could not be read. Try opening this control again.",
-      "reported": "{{program}}: {{mode}}",
       "lastReported": "{{program}} last reported {{mode}} at {{time}}.",
+      "setTo": "Set to {{mode}}.",
       "requestPolicies": "Capability, port and access requests follow their own policies."
     },
     "plus": {
@@ -14174,8 +14251,11 @@
       "upload": "Attach files…",
       "file": "Mention a workspace file…",
       "document": "Mention a document…",
+      "help": "Help with the composer",
       "search": "Find a file or document",
       "nothing": "No matching files or documents",
+      "changed": "Changed",
+      "opened": "Opened",
       "noEnvironment": "This thread has no workspace to read files from.",
       "noFileAccess": "Reading these files needs access to the environment’s files.",
       "documentAbout": "The document is copied into your draft and sent only with your message.",
@@ -14222,6 +14302,7 @@
         "thread": "the thread"
       },
       "lockedBy": "{{place}} decides this for its threads, so it cannot be changed here.",
+      "onlyValueOffered": "only value offered by {{provider}}",
       "notAmongAllowedValues": "Not among allowed values",
       "speed": {
         "title": "Speed",
@@ -14280,6 +14361,7 @@
         "context": "Choose the context size, such as /context 400k",
         "done": "{{what}}: {{value}}",
         "notOpen": "{{what}} “{{given}}” is not open for this model. Open: {{list}}.",
+        "unknown": "{{word}} is not a command here; Enter sends it as a message.",
         "sizeInvalid": "Write a size such as 400K, 1M or 400000.",
         "fast": "Switch the fast speed on or off"
       },
@@ -14394,7 +14476,6 @@
       "runItLabel": "Run message {{number}} on your access"
     },
     "plan": {
-      "placeDefault": "First message default",
       "label": "Plan",
       "on": "Planning: the agent proposes a plan and changes nothing until somebody proceeds. The approval mode stays as it is.",
       "off": "Plan first: the agent proposes a plan and changes nothing until somebody proceeds.",
@@ -14410,7 +14491,8 @@
       "notOffered": "The agent program has not offered a tool access choice here.",
       "shortfall": "{{mode}} can't be enforced in {{place}}.",
       "shortfallHere": "{{mode}} can't be enforced where this thread runs.",
-      "runAs": "Use {{mode}}"
+      "runAs": "Use {{mode}}",
+      "fitted": "{{mode}} can't be enforced on {{place}}: {{cause}}"
     },
     "pick": {
       "find": "Search",
@@ -14439,7 +14521,8 @@
           "error": "reports an error",
           "disabled": "switched off",
           "noUse": "no access",
-          "unavailable": "unavailable"
+          "unavailable": "unavailable",
+          "notOffered": "not offered with this provider"
         }
       }
     },
@@ -14525,7 +14608,6 @@
       "reviewer": "Reviewer unavailable",
       "reviewerAccess": "Reviewer access required",
       "policy": "Not allowed here",
-      "isolation": "Required isolation unavailable",
       "build": "Build support required",
       "autoNotProven": "Auto approval check has not passed on this machine.",
       "autoCheckFailed": "Auto approval check failed on this machine.",
@@ -14536,7 +14618,6 @@
       "reviewer": "Native permission reviewer",
       "reviewerUse": "Reviewer model Use",
       "policy": "Allowed approval mode",
-      "isolation": "Driver-declared isolation",
       "build": "Compatible agent build"
     },
     "toolRate": {
@@ -14637,6 +14718,7 @@
       "noCheckpoint": "A complete checkpoint was not recorded before this message. Review and undo individual file changes.",
       "retryMiddle": "Only the last completed turn can be tried again. Fork from here to take this turn in another direction.",
       "retryHandled": "Automatic recovery is already handling this input.",
+      "restoreFailed": "The files could not be restored, so the turn was not retried.",
       "noInput": "The original input is not available in this view.",
       "noItems": "This turn has no loaded item to copy or link to.",
       "forkUnavailable": "Forking is not available for this thread.",
@@ -14655,10 +14737,20 @@
       "noMatches": "No matching files",
       "review": "Review",
       "thisTurn": "This turn",
+      "notRecorded": "This turn's changes were not recorded:",
       "changed_one": "{{count}} file changed",
       "changed_other": "{{count}} files changed",
       "known_one": "Known changes: {{count}} file",
-      "known_other": "Known changes: {{count}} files"
+      "known_other": "Known changes: {{count}} files",
+      "reasons": {
+        "off": "Recording is off for this environment",
+        "timeout": "Recording took too long",
+        "not_ready": "Recording was not ready",
+        "store_unavailable": "The recording store was unavailable",
+        "folder_missing": "The environment's folder was not there",
+        "unobserved": "No whole recording of this turn"
+      },
+      "turnNumber": "Turn {{number}}"
     },
     "pinnedApprovals": "Waiting for approval",
     "now": {
@@ -14673,7 +14765,9 @@
       "working": "Working",
       "needsInput": "Needs your input",
       "subagents_one": "{{count}} sub-agent working",
-      "subagents_other": "{{count}} sub-agents working"
+      "subagents_other": "{{count}} sub-agents working",
+      "commands_one": "{{count}} command running",
+      "commands_other": "{{count}} commands running"
     },
     "viewModes": {
       "label": "Detail",
@@ -14727,14 +14821,14 @@
       "environmentMaking": "Its environment is being made",
       "source": "Preparing the source",
       "files": "Writing the attached files",
-      "recording": "Recording the files before the turn",
+      "recording": "Saving a restore point",
       "behind": "{{what}} · waiting behind {{other}} on this environment",
       "work": {
         "fsStat": "Looking at the directory",
         "fsMkdir": "Making the directory",
         "gitPrepare": "Cloning the repository",
         "gitWorktree": "Making the worktree",
-        "fsRecord": "Recording the files before the turn",
+        "fsRecord": "Saving a restore point",
         "fsMaterialize": "Writing the attached files",
         "sessionOpen": "Opening the session",
         "fsNotesCopy": "Copying notes"
@@ -14793,6 +14887,7 @@
       "provider_exhausted": "provider limit reached",
       "environment_unavailable": "environment unavailable",
       "binding_invalid": "agent setup not allowed",
+      "tool_access": "tool access",
       "model_not_set": "no model",
       "model_not_allowed": "model not allowed",
       "quota_exceeded": "usage cap reached",
@@ -14819,6 +14914,8 @@
       "label": "Thread",
       "importedHistory": "Imported history",
       "needsSetup": "Needs setup",
+      "workingInBackground": "Working in the background",
+      "continuesInBackground": "Continues when the background work finishes",
       "chooseAgentProvider": "Choose agent and provider…",
       "view": "View",
       "organize": "Organize",
@@ -14887,10 +14984,7 @@
       "more_one": "Show {{count}} more",
       "more_other": "Show {{count}} more"
     },
-    "frame": {
-      "changesCounts": "Changes: {{added}} lines added, {{removed}} removed",
-      "changesUnknown": "Changes: counts not loaded"
-    },
+    "frame": {},
     "sent": {
       "waiting": "Sent, waiting for the agent to take it",
       "notDelivered": "Not delivered"
@@ -14928,6 +15022,9 @@
         "working": "Working",
         "failed": "One failed"
       },
+      "waitingApproval": "Waiting for you",
+      "stopTurn": "Stop the turn",
+      "stopTurnReach": "Stops the whole turn and every sub-agent in it",
       "backTo": "Back to {{name}}",
       "open": "Open conversation",
       "readOnly": "Read-only: {{name}}",
@@ -14996,6 +15093,11 @@
       "none": "There is no provider you can run work on yet. Somebody who manages providers has to add one, or give you the use of one.",
       "locked": "Provider fixed above",
       "notYours": "you may not use it; ask {{owner}}",
+      "setup": {
+        "signInLapsed": "its sign-in has expired",
+        "needsSignIn": "it needs to be signed in",
+        "needsModel": "it needs a model before it can be used"
+      },
       "status": {
         "needs_setup": "it needs a credential or a model before it can be used",
         "ready": "ready",
@@ -15005,8 +15107,18 @@
         "disabled": "it is switched off"
       }
     },
+    "stops": {
+      "noneEnforces": "No tool set offered on {{machine}} enforces it.",
+      "useHere": "Use {{mode}} here",
+      "usedHere": "Tool access: {{mode}} on {{machine}}",
+      "undo": "Undo",
+      "ownFolder": "Work in the {{environment}} folder",
+      "noWrites": "{{folder}} is not in {{environment}}, and {{machine}} does not accept writes from Orch.",
+      "allowWrites": "Allow writes on {{machine}}"
+    },
     "agent": {
       "title": "Agent",
+      "modelChanged": "Model changed to {{model}}: {{agent}} needs it",
       "none": "This provider offers no agent you can use.",
       "unreported": "its agent program has not reported yet",
       "programFailed": "The agent program reported an error. Choose another program.",
@@ -15019,7 +15131,6 @@
     },
     "where": {
       "title": "Where it runs",
-      "noMachines": "No machine of yours is connected, so no directory can be registered. Connect a machine first.",
       "filesFrom": "Start with files from…",
       "managers": "Who manages it",
       "fileThread": "Thread",
@@ -15030,7 +15141,6 @@
       "recordedFiles": "Recorded state",
       "snapshot": "Recorded state",
       "chooseSnapshot": "Choose a recorded state",
-      "chooseMachine": "Choose a machine",
       "noSnapshots": "No recorded states",
       "chooseFileThread": "Choose a thread",
       "useFiles": "Use these files",
@@ -15041,13 +15151,11 @@
       "noHost": "No host can make the default environment here",
       "chooseExisting": "Choose an environment",
       "noMatches": "No matching environment",
-      "machineTitle": "A directory on one of your machines",
-      "allOffline": "Your machines are all offline.",
-      "machine": "Machine",
+      "anotherDirectory": "Another directory on {{machine}}…",
       "envName": "Name of the environment",
       "use": "Use this directory",
       "directory": "Directory in that environment",
-      "directoryHint": "Where in the environment this thread works, relative to its root. Left empty, the server chooses.",
+      "directoryHint": "Where in the environment this thread works, relative to its root. Left empty, it works in the environment's own folder.",
       "directoryChecking": "Checking directory…",
       "directoryNotChecked": "Directory not checked",
       "directoryOffline": "Environment offline",
@@ -15059,7 +15167,6 @@
       "hostClosed": "cannot be used",
       "hostGone": "This host is no longer available",
       "templateGone": "This template is no longer available",
-      "hostDefault": "Default host",
       "hostDefaultNone": "No host you may use can make it: choose one, or ask its owner for Use.",
       "hostDefaultNoneProvider": "No host of yours can run it: choose a host or an environment.",
       "manageThread": "Manage Thread required",
@@ -15067,7 +15174,12 @@
       "review": "Review change",
       "makeOne": "New environment…",
       "mayNotMake": "You may not make an environment here. Ask whoever manages this place.",
-      "directoryIs": "Where in the environment this thread works. Left empty, it is {{directory}}.",
+      "runsOn": "Runs on {{where}}; tools on {{machine}}",
+      "runsOnly": "Runs on {{where}}",
+      "runsWith": "Runs with {{provider}}; tools on {{machine}}",
+      "runsWithOnly": "Runs with {{provider}}",
+      "directorySuggestNew": "New folder for this topic: {{directory}}",
+      "directorySuggestTopic": "This topic's folder: {{directory}}",
       "canUse": "Can use",
       "askAccess": "Ask for access",
       "newRow": "New environment…",
@@ -15100,7 +15212,13 @@
       "environmentName": "Environment name",
       "environmentNameDefault": "Automatic name",
       "template": "Template",
-      "templateDefault": "This place’s template"
+      "templateDefault": "This place’s template",
+      "noFolder": "No folder to work in",
+      "addFolder": "Add a folder…",
+      "noEnvironmentYet": "No environment yet",
+      "registerHere": "Register one…",
+      "offline": "Offline",
+      "lastSeen": "last seen"
     },
     "arrangement": {
       "asChosen": "As its place and the provider decide",
@@ -15192,6 +15310,7 @@
       "label": "What is missing",
       "providerNone": "There is no provider you can run work on here yet. Whoever manages providers can give you one.",
       "providerUnusable": "{{provider}} is the default here, and {{why}}.",
+      "providerLastUnusable": "{{provider}}, which you used last, cannot be used now: {{why}}.",
       "provider": "No provider is chosen for new threads in {{place}}.",
       "agentUnreported": "{{agent}} has not reported its capabilities",
       "agentNone": "{{provider}} offers no agent you can use.",
@@ -15443,6 +15562,7 @@
       "delete": "Delete…",
       "enable": "Enable",
       "disable": "Disable…",
+      "disableNow": "Disable",
       "start": "Start",
       "stop": "Stop",
       "refresh": "Refresh",
@@ -16730,12 +16850,41 @@
       "expired": "This command has expired.",
       "again": "Make a new command",
       "waiting": "Waiting for the machine to connect…",
+      "startIt": "With no service installed, start it there:",
       "arrived": "{{name}} has enrolled",
       "arrivedOnline": "It is connected now.",
       "connected": "Machine connected",
       "arrivedEnrolled": "It is enrolled and will be connected in a moment.",
       "open": "Open {{name}}",
-      "done": "Done"
+      "done": "Done",
+      "folder": "Folder for work",
+      "folderHint": "A place on this computer where agents may work. More can be added later on the machine’s page.",
+      "folderChecking": "Connected. Checking its folder…",
+      "folderRegistering": "Registering an environment in {{folder}}…",
+      "folderReady": "Environment <env>{{name}}</env> is ready.",
+      "programs": "Use the agent programs found",
+      "programsChecking": "Checking its agent programs…",
+      "programsNone": "No agent program found on {{machine}}",
+      "checkAgain": "Check again",
+      "programFound": "Found {{program}}",
+      "programsProfile": "Registering a profile for {{program}}…",
+      "signedIn": "{{program}} is signed in on {{machine}}",
+      "notSignedIn": "{{program}} is not signed in on {{machine}}: run `{{command}}` there once and sign in",
+      "useSignIn": "Use this sign-in",
+      "signInRegistering": "Checking the sign-in…",
+      "signInMaking": "Registering…",
+      "doorFiles": "File changes from Orch",
+      "doorTerminal": "Terminals from Orch",
+      "foldersHome": "Folders: Home",
+      "foldersFolder": "Folders: this folder only",
+      "toolAccess": "Tool access",
+      "toolAccessChoices": {"keep": "As strict as this computer can keep", "workspace": "Workspace only", "full": "Full access"},
+      "newProject": "New project…",
+      "noModel": "{{program}} is signed in on {{machine}}, but no model could be read from it",
+      "models": "Models",
+      "toolAccessIs": "Tool access on this computer: {{level}}",
+      "toolAccessLevel": {"workspace": "Workspace", "open": "Full access", "read_only": "Read only"},
+      "newThreadHere": "New thread here"
     },
     "tabs": {
       "label": "Parts of the machine's page",
@@ -16962,7 +17111,7 @@
       "sandbox": {
         "read_only": "Read only",
         "workspace": "Workspace",
-        "open": "Open"
+        "open": "Full access"
       },
       "keys": {
         "storages": {
@@ -17147,7 +17296,7 @@
       "title": "Capacity",
       "cpus": "{{number}} CPUs",
       "ram": "{{size}} RAM",
-      "disk": "{{size}} data disk",
+      "disk": "{{size}} disk (data directory)",
       "refresh": "Every {{interval}} while online"
     }
   },
@@ -17181,6 +17330,10 @@
       "needsRuntime": "Container not ready",
       "lapses_one": "Token lapses in {{count}} day",
       "lapses_other": "Token lapses in {{count}} days",
+      "lapsesHours_one": "Token lapses in {{count}} hour",
+      "lapsesHours_other": "Token lapses in {{count}} hours",
+      "lapsesMinutes_one": "Token lapses in {{count}} minute",
+      "lapsesMinutes_other": "Token lapses in {{count}} minutes",
       "limit": "Vendor limit reported · calls allowed",
       "limitResets": "Vendor limit reported · resets {{time}} · calls allowed",
       "limitUntil": "Limit reached · turns resume {{time}}",
@@ -17483,6 +17636,9 @@
       "disableTitle": "Disable {{name}}?",
       "disableConfirm": "Disable {{name}}",
       "disabled": "{{name}} was disabled",
+      "enabledAgain": "{{name}} is on again",
+      "notEnabled": "{{name}} was not switched on again",
+      "notDisabled": "{{name}} was not disabled",
       "enableSection": "Enable",
       "enable": "Enable",
       "deleteSection": "Delete",
@@ -17524,11 +17680,6 @@
       "disabled_other": "Disabled {{count}} providers",
       "deleted_one": "Deleted {{count}} provider",
       "deleted_other": "Deleted {{count}} providers",
-      "disableTitle_one": "Disable {{count}} provider?",
-      "disableTitle_other": "Disable {{count}} providers?",
-      "disableBody": "No thread can start a turn on them until they are enabled again. Turns that are running go on to their end.",
-      "disableConfirm_one": "Disable {{count}} provider",
-      "disableConfirm_other": "Disable {{count}} providers",
       "deleteTitle_one": "Delete {{count}} provider?",
       "deleteTitle_other": "Delete {{count}} providers?",
       "deleteConfirm_one": "Delete {{count}} provider",
@@ -17888,7 +18039,7 @@
     "title": "Storage",
     "lead": "Named places where this machine makes owned data. Choose these names in environment or managed provider container configuration.",
     "default": "{{name}} (default)",
-    "space": "{{free}} GB free of {{capacity}} GB",
+    "free": "{{free}} free of {{total}} disk (container data)",
     "none": "This machine has not reported any available storage."
   },
   "templates": {
@@ -18030,7 +18181,7 @@
             "description": "Allow writes within the workspace."
           },
           "open": {
-            "name": "Open",
+            "name": "Full access",
             "description": "Use the environment's full file permissions."
           }
         },
@@ -18494,7 +18645,7 @@
         "description": "Capabilities a manager may request later. Host policy and approval still apply."
       },
       "sandbox": {
-        "title": "Tool confinement",
+        "title": "Tool access",
         "description": "Agent file access inside the container, separate from its isolation from the host.",
         "default": {
           "title": "Initial tool access",
@@ -18843,7 +18994,7 @@
       "over": "More is declared than the host has.",
       "unknown": "The host reports no capacity.",
       "measuredMemory": "{{used}} used · {{free}} free of {{capacity}}",
-      "measuredStorage": "{{name}} · {{free}} free of {{capacity}}"
+      "measuredStorage": "{{name}} · {{free}} free of {{capacity}} disk"
     },
     "storages": {
       "title": "Storage",
@@ -18892,6 +19043,7 @@
       "state": "State",
       "driver": "Driver",
       "unowned": "A container with no owner",
+      "inTrash": "In the Trash",
       "active": "Last busy",
       "never": "Never",
       "actions": "Actions",
@@ -18936,6 +19088,21 @@
       "grantConfirm": "Grant Host Use",
       "grantNotice_one": "{{number}} host installed with the server may share its kernel",
       "grantNotice_other": "{{number}} hosts installed with the server may share its kernel"
+    },
+    "noneFor": {
+      "environment": {
+        "admin": "No host you may use can make a new environment: turn on As admin, or add yourself to Use in a host's Access.",
+        "adminOn": "No host you may use can make a new environment: add yourself to Use in a host's Access.",
+        "owner": "No host you may use can make a new environment: ask <person/> for Use of {{host}}.",
+        "ask": "No host you may use can make a new environment: ask a host's owner or an administrator for Use."
+      },
+      "provider": {
+        "admin": "No host of yours can run it: with As admin on, add yourself to Use in a host's Access, or choose an environment.",
+        "adminOn": "No host of yours can run it: add yourself to Use in a host's Access, or choose an environment.",
+        "owner": "No host of yours can run it: ask <person/> for Use of {{host}}, or choose an environment.",
+        "ask": "No host of yours can run it: ask a host's owner or an administrator for Use, or choose an environment."
+      },
+      "access": "{{host}} · Access"
     }
   },
   "help": {
@@ -19075,6 +19242,26 @@
         "title": "Let its limits be changed from Orch",
         "what": "Off, the machine's limits can only be changed on the machine itself. On, whoever manages what is registered from it can change the keys you hand over.",
         "which": "Leave it off for a personal computer."
+      },
+      "machine-programs": {
+        "title": "Agent programs found",
+        "what": "The installer lists the agent programs it finds on this computer (such as Claude Code) in the machine's own limits, and Orch then makes a profile for each. Its sign-in becomes a provider only when you choose Use this sign-in.",
+        "which": "Leave it on for your own computer."
+      },
+      "machine-doors-files": {
+        "title": "File changes from Orch",
+        "what": "Lets people change files on this computer through Orch: restoring, undoing, saving, uploading. Off, Orch only reads them.",
+        "which": "Leave it on for your own computer."
+      },
+      "machine-doors-terminal": {
+        "title": "Terminals from Orch",
+        "what": "Lets people open a terminal on this computer through Orch. The installer sets the machine's own policy (environment.terminal).",
+        "which": "Leave it on for your own computer."
+      },
+      "machine-folders": {
+        "title": "Folders",
+        "what": "Which directories environments may use on this computer: your whole home, so that a thread can work in any directory of it, or only the folder for work. The installer sets the machine's own directories (environment.roots).",
+        "which": "Leave Home on for your own computer."
       },
       "agent-pin": {
         "title": "Version it runs",
@@ -20306,11 +20493,16 @@
       "summary_other": "{{count}} lines in {{files}} files; {{searched}} files looked through.",
       "more": "Continue search",
       "continues": "Search can continue.",
-      "liveNames_one": "Live search; {{count}} entry checked.",
-      "liveNames_other": "Live search; {{count}} entries checked.",
+      "liveNames_one": "Live search; {{count, number}} entry checked.",
+      "liveNames_other": "Live search; {{count, number}} entries checked.",
       "cachedNames": "From the last complete file index.",
       "retry": "Retry search",
-      "restart": "Restart search"
+      "restart": "Restart search",
+      "progress_one": "{{count}} line in {{files}} files; {{searched, number}} files looked through…",
+      "progress_other": "{{count}} lines in {{files}} files; {{searched, number}} files looked through…",
+      "lookedNames_one": "{{count, number}} entry looked through…",
+      "lookedNames_other": "{{count, number}} entries looked through…",
+      "stop": "Stop"
     },
     "tree": {
       "count_one": "{{count}} entry",
@@ -20363,7 +20555,10 @@
       "why": {
         "away": "{{name}} is offline.",
         "noWrites": "{{machine}} takes no files from Orch.",
-        "noWritesHere": "Files are not written into this environment from here."
+        "noWritesHere": "Files are not written into this environment from here.",
+        "allow": "Allow it on {{machine}}: {{command}}",
+        "allowOn": "Allow it on {{machine}}:",
+        "copy": "Copy the command"
       }
     },
     "name": {
@@ -20407,7 +20602,7 @@
       "originalWorkspace": "This file remains in {{name}}, its original workspace.",
       "unknown": "This tab does not name a file.",
       "noDoor": "This file cannot be reached from here.",
-      "gone": "{{name}} is not there any more"
+      "gone": "This file was deleted"
     },
     "openWith": {
       "label": "Open with"
@@ -20435,6 +20630,7 @@
       },
       "changed": {
         "title": "This file changed while you were editing",
+        "deletedTitle": "This file was deleted while you were editing",
         "what": "Nothing was written. Choose what to do with your text.",
         "whatBy": "Changed by {{by}}. Nothing was written. Choose what to do with your text.",
         "compare": "Compare",
@@ -21003,6 +21199,8 @@
       "deleted": "The file was deleted",
       "noDifference": "There is no difference to add",
       "menuFor": "Actions for {{path}}",
+      "elsewhere": "{{name}} is not the thread in front",
+      "followFront": "Follow the thread in front",
       "byThis": "By this thread",
       "byOther": "By another thread",
       "all": "Every thread in this environment",
@@ -21010,7 +21208,12 @@
       "none": "This thread has changed no file yet",
       "noneAll": "No thread here has changed a file yet",
       "noneAbout": "Files its tool calls write appear here, newest first.",
-      "list": "Changed files"
+      "notRecorded": "These changes were not recorded",
+      "list": "Changed files",
+      "byCommand": "Changed by a command",
+      "edits_one": "{{count}} edit",
+      "edits_other": "{{count}} edits",
+      "edit": "Edit {{number}}"
     },
     "git": {
       "status": {
@@ -21268,6 +21471,7 @@
       "disabled_by_policy": "Terminals are turned off here by a setting of the place. Whoever manages the place can turn them on.",
       "environment_switch_off": "Terminals are turned off for this environment. Whoever manages it can turn them on in the Environment view.",
       "machine_policy": "Terminals are turned off on {{machine}} by its owner. Ask the owner to turn them on.",
+      "machineOff": "Terminals are turned off on {{machine}} by its owner.",
       "environment_stopping": "The environment is stopping",
       "environment_offline": "The environment is offline, so a terminal cannot be opened in it. Try again when it is online."
     },
@@ -22025,7 +22229,7 @@
     "unknownAction": "Unrecognized action: {{summary}}",
     "removeEntry": "Delete…",
     "home": "Home",
-    "recentDeletedLead": "Retained things you may inspect here. Restored places return archived; environments return stopped, and their threads are restored separately.",
+    "recentDeletedLead": "Retained things you may inspect here. A place comes back archived, with everything that was in it; environments come back stopped.",
     "removalScheduled": "Deletion scheduled for {{name}}",
     "retainedApproval": "Recorded request. Decisions remain read-only here.",
     "back": "Back",
@@ -25204,7 +25408,7 @@
         "mode": {
           "title": "$t(settingRegistry.sandbox.mode.title)",
           "description": "$t(settingRegistry.sandbox.mode.description)",
-          "keywords": "Sandbox"
+          "keywords": "Tool access"
         }
       },
       "binding": {
@@ -25721,7 +25925,6 @@
     "offline": "Offline",
     "offlineSince": "Offline since {{time}}",
     "full": "Full",
-    "free": "{{size}} free",
     "hostOffline": "Host offline",
     "idleFor": "idle {{time}}",
     "status": "Status",
@@ -25807,7 +26010,7 @@
     "environmentState": "Environment · {{state}}",
     "memoryFree": "{{free}} free of {{total}} memory",
     "memoryTotal": "{{total}} memory",
-    "diskFree": "{{free}} of {{total}} GB disk free"
+    "diskFree": "{{free}} free of {{total}} disk"
   },
   "statusItems": {
     "textEstimateHint": "Estimated from text length until the provider reports usage",
@@ -25822,6 +26025,8 @@
     "more": "More status items",
     "region": "{{place}} status items",
     "generating": "Generating",
+    "usageWarning": "Usage is near its limit, as the program reported at the last answer",
+    "usageRejected": "Usage is at its limit, as the program reported at the last answer",
     "speed": "{{value}} tok/s",
     "usage": "Usage",
     "context": "Context {{value}}",
@@ -25905,7 +26110,9 @@
     "updating": "Updating database",
     "migration": "migration {{version}} ({{done}} of {{total}})",
     "failed": "Database update failed · see the server's update log",
-    "restarting": "Database updated · reconnecting…",
+    "starting": "Server starting…",
+    "restarted": "Server restarted · reconnecting…",
+    "updated": "Database updated · reconnecting…",
     "rows": "{{done}} rows",
     "rowsTotal": "{{done}} of {{total}} rows"
   },
@@ -26841,7 +27048,8 @@
       "data_shared": "Shared with data that stays",
       "data_changed": "Data changed · review a fresh plan",
       "cascade_changed": "New work needs this host",
-      "cascade_failed": "A recovery or removal did not finish"
+      "cascade_failed": "A recovery or removal did not finish",
+      "place_gone": "Its place was deleted · bring it back to purge now"
     },
     "waitOperations_one": "Waiting for {{number}} recovery or removal",
     "waitOperations_other": "Waiting for {{number}} recoveries or removals",
@@ -27616,17 +27824,16 @@
     "keepCurrent": "Keep current"
   },
   "backgroundWake": {
-    "overlapBilling": "Overlapping usage is counted to the thread's first owner",
+    "overlapBilling": "Usage billed to the first owner",
     "work": "Background work",
     "willWake": "Will wake when these finish",
     "nextInput": "Results arrive with the next input",
     "lost": "Lost with the session",
     "settingTitle": "Background wake",
-    "settingOn": "Background wake: On",
-    "settingOff": "Background wake: Off",
+    "settingOff": "Wake when done: Off",
     "pendingOn": "Next session: On",
     "pendingOff": "Next session: Off",
-    "deferred": "Changes apply when the running tasks finish",
+    "deferred": "Update waits for running tasks",
     "held_one": "{{count}} finished task waiting",
     "held_other": "{{count}} finished tasks waiting",
     "endNamed": "End {{name}}",
@@ -27635,7 +27842,7 @@
     "unnamedSubagent": "Subagent",
     "finished": "{{label}} finished",
     "failed": "{{label}} failed",
-    "wokenBy": "Woken by: {{causes}}",
+    "wokenBy": "Woken: {{causes}}",
     "waitingBy": "Finished tasks waiting: {{causes}}",
     "reviewChanged": "This task changed or finished. Review the current list.",
     "wakeOffHold": "Background wake is off; results arrive with the next input.",
@@ -27828,8 +28035,8 @@
       "onFailure": "Ask after a failure",
       "custom": "Custom settings",
       "readOnly": "Read only",
-      "workspace": "Workspace writes",
-      "open": "Open",
+      "workspace": "Workspace",
+      "open": "Full access",
       "external": "Set outside Orch",
       "networkAllowed": "network access allowed",
       "networkBlocked": "network access blocked",
@@ -27924,8 +28131,6 @@
     "resultsRootPending": "The results’ organization cannot be opened yet. Try again in a moment.",
     "model": "Model summarizer",
     "details": "Summary details",
-    "hide": "Hide summary",
-    "show": "Show summary",
     "inputFacts": "Source items: {{included}} included · {{shortened}} shortened · {{omitted}} omitted",
     "baseRates": "Configured model base rates",
     "noRates": "No base rates reported",
@@ -27965,6 +28170,7 @@
     "empty": "No summary yet",
     "written": "Written by a person",
     "refresh": "Refresh summary",
+    "summarize": "Summarize",
     "summarizeAgain": "Summarize again",
     "changed": {
       "source_changed": "Source changed while writing · Result discarded · Usage still counted",
@@ -28985,10 +29191,8 @@
     }
   },
   "placeRoom": {
-    "unknown": "Capacity not reported",
     "cpuUnknown": "CPU not reported",
     "memoryUnknown": "Memory not reported",
-    "threadsUnknown": "Thread count not reported",
     "cpu_one": "{{n}} CPU free",
     "cpu_other": "{{n}} CPUs free",
     "memory": "{{amount}} free memory",
@@ -29230,9 +29434,10 @@
     "authority": "Authority"
   },
   "startWaitFacts": {
-    "acceptance": "Waiting for acceptance · Until",
-    "start": "Waiting for start · Until",
-    "events": "Taking in start events · Until",
+    "acceptance": "Waiting for the agent to take it",
+    "start": "Waiting for the agent to start",
+    "events": "Taking in the agent’s first events",
+    "givesUp": "Gives up at {{time}}",
     "began": "Stage began",
     "deadline": "Deadline",
     "source": "Admitted default source",
@@ -29350,6 +29555,7 @@
       "notSaved": "Not saved on this device",
       "unavailableChoice": "Using default · Saved choice unavailable",
       "unavailableRead": "Unable to read device storage",
+      "detailsOf": "Details: {{subject}}",
       "source": "Source",
       "current": "Current",
       "saved": "Saved",
@@ -29397,7 +29603,7 @@
     }
   },
   "directoryChoice": {
-    "root": "Root",
+    "root": "Root on {{machine}}",
     "subdirectory": "Subdirectory",
     "noRoots": "This machine offers no directory roots",
     "missingRoot": "Selected root unavailable",
@@ -29470,8 +29676,6 @@
     "agentNeeded": "Enable the Agent role on this machine",
     "rolesNeeded": "Enable the Provider and Agent roles on this machine",
     "notFound": "No installed program has been reported",
-    "purpose": "Use this computer for",
-    "connect": "Agents and workspaces",
     "useInstalled": "Use an installed sign-in"
   },
   "settingsSuggestions": {
@@ -29493,7 +29697,7 @@
       "no_bundled_node": "No bundled node",
       "ambiguous_bundled_nodes": "More than one bundled node",
       "node_offline": "Bundled node is offline",
-      "docker_unavailable": "Host Docker access is unavailable"
+      "updater_unavailable": "Host Docker access is unavailable"
     },
     "stages": {
       "queued": "Queued",
@@ -29558,7 +29762,8 @@
     "notRemoved": "Shortcut “{{name}}” could not be removed",
     "state": {
       "unavailable": "Unavailable",
-      "deleted": "Deleted"
+      "deleted": "Deleted",
+      "deletedNamed": "{{name}} · Deleted"
     },
     "of": "shortcut to a {{kind}}",
     "loading": "Loading shortcuts…",
