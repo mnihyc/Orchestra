@@ -47,7 +47,10 @@ fn main() -> anyhow::Result<()> {
         .thread_stack_size(worker_stack_bytes)
         .enable_all()
         .build()?
-        .block_on(Box::pin(composition::run(config, &args.secrets_dir, BUILD)));
+        .block_on(async {
+            let _heap = orch_heap::keep_giving_back(orch_heap::DEFAULT_PERIOD);
+            Box::pin(composition::run(config, &args.secrets_dir, BUILD)).await
+        });
     #[cfg(feature = "test-observers")]
     if result.is_ok()
         && let Some(observer) = observer
