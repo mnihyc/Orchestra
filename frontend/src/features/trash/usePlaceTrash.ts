@@ -2,7 +2,8 @@
  *
  * What is selected inside another selected place goes with that place and is not asked for again. A screen that was
  * showing something deleted goes to the place above before the tree drops it. The line says how many running threads
- * the act stopped, names whatever was refused, and offers Show (the trash of the place it lay in) and Undo.
+ * the act stopped and how many environments went with the places, stopped, names whatever was refused, and offers
+ * Show (the trash of the place it lay in) and Undo, which brings the environments back with them.
  */
 import { useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
@@ -14,7 +15,7 @@ import { type OrgTree, pathTo, useTreeStore } from '@/realtime/stores/tree';
 import { useCurrentHeading } from '@/shell/screen';
 import { useErrorText } from '@/ui/errorText';
 
-import { restorePlaces, runningIn, trashPlaces } from './places';
+import { restorePlaces, runningBelow, runningIn, trashPlaces } from './places';
 import { sayTrashed } from './tip';
 import { placeById } from './where';
 import { outermost, type TrashResult } from './trash';
@@ -50,7 +51,7 @@ export function usePlaceTrash(): (places: readonly PlaceRef[]) => Promise<TrashR
   const viewing = useCurrentHeading()?.nodeId;
   return async (selected) => {
     const places = outermost(selected, (place) => place.id, (place) => above(place.id));
-    const running = new Map(places.map((place) => [place.id, runningIn([place], (id) => {
+    const held = new Map(places.map((place) => [place.id, runningIn([place], (id) => {
       const tree = treeOf(id);
       return tree === null ? null : subtreeCounts(tree.nodes, id);
     }, (id) => {
@@ -59,6 +60,9 @@ export function usePlaceTrash(): (places: readonly PlaceRef[]) => Promise<TrashR
     })]));
     // Known before the request: once it is answered the tree has dropped what was deleted.
     const holding = viewing === undefined ? undefined : places.find((place) => place.id === viewing || above(viewing).includes(place.id));
+    // What runs below each place is asked of the server before it goes (the held tree has only what is open); where that
+    // cannot be read, what the held tree says stands.
+    const running = new Map(await Promise.all(places.map(async (place) => [place.id, await runningBelow(place) ?? held.get(place.id) ?? 0] as const)));
     const leaveTo = holding === undefined ? null : parentPlace(holding);
     const [first] = places;
     const trashOf = first === undefined ? null : parentPlace(first);
@@ -71,6 +75,7 @@ export function usePlaceTrash(): (places: readonly PlaceRef[]) => Promise<TrashR
       closed: result.done.filter(({ receipt }) => receipt.deletion_id === null).map(({ item }) => item.name),
       refused: result.failed.map(({ item, error }) => ({ name: item.name, reason: describe(error).message })),
       stopped: result.done.reduce((total, { item }) => total + (running.get(item.id) ?? 0), 0),
+      environments: result.done.reduce((total, { receipt }) => total + (receipt.environments ?? 0), 0),
       ...(trashOf === null ? {} : { show: () => openNodeDialog({ type: 'deleted', node: trashOf }) }),
       ...(result.done.some(({ receipt }) => receipt.deletion_id !== null) ? { undo: () => restorePlaces(result.done, (error) => describe(error).message) } : {}),
     });

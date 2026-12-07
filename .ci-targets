@@ -1,0 +1,4 @@
+fmt
+test -p orch-engine --test environments
+test -p orch-engine --test provider_updates
+test -p orch-engine --test updates
