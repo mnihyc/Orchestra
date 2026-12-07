@@ -2,9 +2,25 @@
 //!
 //! Background index work owns the first complete baseline and changed-file reads. Recording a
 //! turn publishes immutable metadata from that baseline; it never walks a directory or invokes
-//! Git. Missing coverage, a live tree, lost notices, changed bytes and a byte-bound failure are
-//! explained fallbacks. Immutable roots remain readable after a connector restart and project
-//! garbage collection because every retained object belongs to the separate store.
+//! Git. Missing coverage, lost notices, changed bytes and a byte-bound failure are explained
+//! fallbacks. Immutable roots remain readable after a connector restart and project garbage
+//! collection because every retained object belongs to the separate store.
+//!
+//! A live tree (the index gave up whole-tree coverage) does it differently, because it has neither
+//! the entries nor the notices to prepare a baseline from. What a recording holds is what `.gitignore`
+//! and the environment's own rules leave in, whatever the index covers, so the baseline is prepared
+//! from a walk of the recorded files alone: a directory the rules leave out is not entered, and
+//! the walk has the index's own two limits (its entry limit and its scan time), counted over the
+//! recorded entries only. Past either one the baseline is unavailable for a reason of its own
+//! (`recorded_over:<limit>`, `recorded_slow:<seconds>`), never `live_tree`. With no whole-tree
+//! notices to bring such a baseline up to date, every recording and every end of a turn asks for the
+//! recorded files to be walked again ([`FileStates::walk_again`]); the walk reads only what differs
+//! from the baseline (size, time and mode of a file), in the background. Asking gives a number, and
+//! a walk answers every recording whose number it had seen when it began: the state it leaves stays
+//! ready while the next walk is owed, so several threads that record at once share one walk and none
+//! takes another's answer away. A recording waits for the walk that answers it, as it never waits
+//! for the first state of a large directory. The full-index path above is exactly as it was and
+//! still never walks at record time.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
@@ -37,6 +53,12 @@ const PENDING_LIMIT: usize = 1_000_000;
 const RETRY_AFTER: Duration = Duration::from_secs(1);
 /// How long a pass over a whole tree that could not read something waits before it is tried again.
 const SEED_RETRY_AFTER: Duration = Duration::from_secs(30);
+/// A walk of a live tree that met a file changing while it was read looks at it again after this long,
+/// this many more times, before it gives the recording up: another thread's tool writes a file in
+/// milliseconds, so a tenth of a second lets it finish, and two more looks bound the cost at two more
+/// walks of what differs.
+const LIVE_TRY_AGAIN: Duration = Duration::from_millis(100);
+const LIVE_TRIES_MORE: usize = 2;
 /// How often a directory over the byte bound is measured again while it changes: it may have shrunk.
 const TOO_LARGE_RECHECK: Duration = Duration::from_secs(60);
 /// How many objects written without a flush of their own wait before the worker flushes them: the
@@ -165,9 +187,33 @@ struct Baseline {
     retry_at: Option<Instant>,
     /// Whether a directory over the byte bound changed since it was measured.
     changed_since: bool,
+    /// The reason as it is told where it carries a number (`recorded_over:250000`); the bare word otherwise.
+    reason_text: Option<String>,
+    /// On a live tree: the number of the last walk that had been asked for when the walk that made
+    /// this state began. The state answers the recordings that asked up to that number.
+    walked: u64,
+    /// Whether a whole pass has read this scope before and its entries are kept: the next pass
+    /// reads only what differs from them, which takes a moment, where the first one reads every file.
+    kept: bool,
 }
 
 impl Baseline {
+    /// The reason as it is reported to the system.
+    fn told_reason(&self) -> String {
+        self.reason_text
+            .clone()
+            .unwrap_or_else(|| self.reason.to_owned())
+    }
+
+    /// The recorded files themselves are more than a walk may count: nothing is kept, and the walk is made
+    /// again after a minute if a recording asks for it.
+    fn too_many(reason: &'static str, text: String, max_bytes: i64) -> Self {
+        let mut baseline = Self::exceeded(max_bytes);
+        baseline.reason = reason;
+        baseline.reason_text = Some(text);
+        baseline
+    }
+
     fn missing(max_bytes: i64) -> Self {
         Self {
             max_bytes,
@@ -183,6 +229,9 @@ impl Baseline {
             stale: true,
             retry_at: None,
             changed_since: false,
+            reason_text: None,
+            walked: 0,
+            kept: false,
         }
     }
 
@@ -203,6 +252,57 @@ impl Baseline {
             stale: false,
             retry_at: Some(Instant::now() + TOO_LARGE_RECHECK),
             changed_since: false,
+            reason_text: None,
+            walked: 0,
+            kept: false,
+        }
+    }
+
+    /// Whether a recording can be made from this state as it stands.
+    fn usable(&self) -> bool {
+        self.ready && self.prepared.is_some()
+    }
+
+    /// Whether the files and rules of two states are the same, entry by entry.
+    fn same_files(&self, other: &Self) -> bool {
+        self.total == other.total
+            && self.max_bytes == other.max_bytes
+            && self.ignore_fingerprint == other.ignore_fingerprint
+            && self.entries.len() == other.entries.len()
+            && self.entries.iter().zip(other.entries.iter()).all(
+                |((path, entry), (other_path, other_entry))| {
+                    path == other_path
+                        && entry.manifest == other_entry.manifest
+                        && entry.object == other_entry.object
+                },
+            )
+    }
+}
+
+/// How a pass over a directory reads its files.
+#[derive(Debug, Clone, Copy)]
+struct Pass {
+    /// Every file is read again, whatever was kept.
+    forced: bool,
+    /// A file that changes while it is read is tried again shortly instead of ending the pass.
+    tolerant: bool,
+    /// The entries are the ones a walk found by these very rules: none is left out again.
+    filtered: bool,
+}
+
+impl Pass {
+    fn new(forced: bool, tolerant: bool) -> Self {
+        Self {
+            forced,
+            tolerant,
+            filtered: false,
+        }
+    }
+
+    fn filtered(self) -> Self {
+        Self {
+            filtered: true,
+            ..self
         }
     }
 }
@@ -275,105 +375,178 @@ struct Pending {
 pub(crate) struct GitRules {
     scoped: BTreeMap<RelPath, Gitignore>,
     pub(crate) fingerprint: Hash,
+    /// The ignore files read so far, by path, and the directories they were looked for in.
+    fingerprints: BTreeMap<String, Hash>,
+    looked_in: BTreeSet<RelPath>,
+    directory: RelPath,
+    max_rule_bytes: u64,
     #[cfg(test)]
     visited: std::sync::atomic::AtomicUsize,
 }
 
 impl GitRules {
+    /// The rules of every directory the index knows of below `directory`, and of the ones above it.
     pub(crate) fn read(
         files: &Files,
         indexed: &[(RelPath, IndexEntry)],
         directory: &RelPath,
     ) -> Result<Self> {
+        let mut rules = Self::begin(files, directory)?;
+        for (path, entry) in indexed {
+            if entry.kind == platform::Kind::Dir && !path.has_component(".git") {
+                rules.add_directory(files, path)?;
+            }
+        }
+        rules.seal(files)
+    }
+
+    /// The rules of `directory` and of every directory above it, to which a walk adds each directory it
+    /// enters ([`GitRules::add_directory`]) before it looks at what is in it.
+    pub(crate) fn begin(files: &Files, directory: &RelPath) -> Result<Self> {
         let max_rule_bytes = files
             .ignore()
             .map_or(IGNORE_FILE_MAX_BYTES, |rules| rules.max_file_bytes());
-        let mut directories = std::collections::BTreeSet::from([RelPath::root()]);
+        let mut rules = Self {
+            scoped: BTreeMap::new(),
+            fingerprint: Hash::of(b""),
+            fingerprints: BTreeMap::new(),
+            looked_in: BTreeSet::new(),
+            directory: directory.clone(),
+            max_rule_bytes,
+            #[cfg(test)]
+            visited: std::sync::atomic::AtomicUsize::new(0),
+        };
+        rules.add_directory(files, &RelPath::root())?;
         let mut ancestor = Some(directory.clone());
         while let Some(path) = ancestor {
-            directories.insert(path.clone());
+            rules.add_directory(files, &path)?;
             ancestor = path.parent();
         }
-        for (path, entry) in indexed {
-            if entry.kind == platform::Kind::Dir && !path.has_component(".git") {
-                directories.insert(path.clone());
-            }
+        Ok(rules)
+    }
+
+    /// Reads the ignore files of `base`, once, if it lies on the way to or below the directory.
+    pub(crate) fn add_directory(&mut self, files: &Files, base: &RelPath) -> Result<()> {
+        if !self.owes(base) {
+            return Ok(());
         }
-        let mut fingerprints = BTreeMap::new();
-        let mut scoped = BTreeMap::new();
-        for base in directories {
-            if !base.starts_with(directory) && !directory.starts_with(&base) {
-                continue;
-            }
-            for name in [".gitignore", crate::ignore::IGNORE_FILE] {
-                let path = base.join(name)?;
-                let located = match files.root().locate(&path, Locate::ENTRY) {
-                    Ok(located) => located,
-                    Err(HostError::NotFound(_)) => continue,
-                    Err(error) => return Err(error),
-                };
-                let Some(meta) = located.meta else { continue };
-                if !meta.is_file() || meta.size > max_rule_bytes {
-                    return Err(HostError::Unsupported(
-                        "recording ignore rules are unavailable".to_owned(),
-                    ));
-                }
-                let file = located
-                    .parent
-                    .open_read(located.name()?)
-                    .map_err(|error| HostError::io("reading recording ignore rules", error))?;
-                let before = platform::file_meta(&file)
-                    .map_err(|error| HostError::io("checking recording ignore rules", error))?;
-                let mut bytes = Vec::new();
-                (&file)
-                    .take(max_rule_bytes.saturating_add(1))
-                    .read_to_end(&mut bytes)
-                    .map_err(|error| HostError::io("reading recording ignore rules", error))?;
-                let after = platform::file_meta(&file)
-                    .map_err(|error| HostError::io("checking recording ignore rules", error))?;
-                if bytes.len() as u64 > max_rule_bytes || before.identity() != after.identity() {
-                    return Err(HostError::Changed(
-                        "recording ignore rules changed while read".to_owned(),
-                    ));
-                }
-                fingerprints.insert(path.to_string(), Hash::of(&bytes));
-                if name == ".gitignore" {
-                    let text = std::str::from_utf8(&bytes).map_err(|_| {
-                        HostError::Unsupported("recording ignore rules are not UTF-8".to_owned())
-                    })?;
-                    let mut builder = GitignoreBuilder::new(".");
-                    builder
-                        .case_insensitive(!files.root().case_sensitive())
-                        .map_err(|error| HostError::Unsupported(error.to_string()))?;
-                    for line in text.lines() {
-                        builder
-                            .add_line(None, line)
-                            .map_err(|error| HostError::Unsupported(error.to_string()))?;
-                    }
-                    scoped.insert(
-                        base.clone(),
-                        builder
-                            .build()
-                            .map_err(|error| HostError::Unsupported(error.to_string()))?,
-                    );
-                }
-            }
+        for name in [".gitignore", crate::ignore::IGNORE_FILE] {
+            let path = base.join(name)?;
+            let located = match files.root().locate(&path, Locate::ENTRY) {
+                Ok(located) => located,
+                Err(HostError::NotFound(_)) => continue,
+                Err(error) => return Err(error),
+            };
+            let Some(meta) = located.meta else { continue };
+            self.take_rules(files, base, name, &located.parent, located.name()?, meta)?;
         }
+        Ok(())
+    }
+
+    /// [`GitRules::add_directory`] for a walk, which has `base` open as `dir`: the two ignore files are
+    /// looked for through that handle, two lookups a directory, where finding the directory again from
+    /// the root costs two for each of its names (about 130,000 more for 3,000 directories six deep).
+    pub(crate) fn add_directory_in(
+        &mut self,
+        files: &Files,
+        base: &RelPath,
+        dir: &platform::Dir,
+    ) -> Result<()> {
+        if !self.owes(base) {
+            return Ok(());
+        }
+        for name in [".gitignore", crate::ignore::IGNORE_FILE] {
+            let name_there = std::ffi::OsStr::new(name);
+            let meta = match dir.lstat(name_there) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(HostError::io("checking recording ignore rules", error));
+                }
+            };
+            self.take_rules(files, base, name, dir, name_there, meta)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the ignore files of `base` are still to be read: it lies on the way to or below the
+    /// directory and was not looked in before.
+    fn owes(&mut self, base: &RelPath) -> bool {
+        (base.starts_with(&self.directory) || self.directory.starts_with(base))
+            && self.looked_in.insert(base.clone())
+    }
+
+    /// Reads one ignore file of `base`, found as `name_there` in `parent`, into the rules.
+    fn take_rules(
+        &mut self,
+        files: &Files,
+        base: &RelPath,
+        name: &str,
+        parent: &platform::Dir,
+        name_there: &std::ffi::OsStr,
+        meta: platform::Meta,
+    ) -> Result<()> {
+        let max_rule_bytes = self.max_rule_bytes;
+        if !meta.is_file() || meta.size > max_rule_bytes {
+            return Err(HostError::Unsupported(
+                "recording ignore rules are unavailable".to_owned(),
+            ));
+        }
+        let file = parent
+            .open_read(name_there)
+            .map_err(|error| HostError::io("reading recording ignore rules", error))?;
+        let before = platform::file_meta(&file)
+            .map_err(|error| HostError::io("checking recording ignore rules", error))?;
+        let mut bytes = Vec::new();
+        (&file)
+            .take(max_rule_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|error| HostError::io("reading recording ignore rules", error))?;
+        let after = platform::file_meta(&file)
+            .map_err(|error| HostError::io("checking recording ignore rules", error))?;
+        if bytes.len() as u64 > max_rule_bytes || before.identity() != after.identity() {
+            return Err(HostError::Changed(
+                "recording ignore rules changed while read".to_owned(),
+            ));
+        }
+        self.fingerprints
+            .insert(base.join(name)?.to_string(), Hash::of(&bytes));
+        if name == ".gitignore" {
+            let text = std::str::from_utf8(&bytes).map_err(|_| {
+                HostError::Unsupported("recording ignore rules are not UTF-8".to_owned())
+            })?;
+            let mut builder = GitignoreBuilder::new(".");
+            builder
+                .case_insensitive(!files.root().case_sensitive())
+                .map_err(|error| HostError::Unsupported(error.to_string()))?;
+            for line in text.lines() {
+                builder
+                    .add_line(None, line)
+                    .map_err(|error| HostError::Unsupported(error.to_string()))?;
+            }
+            self.scoped.insert(
+                base.clone(),
+                builder
+                    .build()
+                    .map_err(|error| HostError::Unsupported(error.to_string()))?,
+            );
+        }
+        Ok(())
+    }
+
+    /// Fixes the fingerprint of everything read.
+    pub(crate) fn seal(mut self, files: &Files) -> Result<Self> {
         let configured = files
             .ignore()
             .map(|rules| rules.configured_patterns())
             .unwrap_or(&[]);
         let bytes = serde_json::to_vec(
-            &serde_json::json!({ "configured": configured, "files": fingerprints,
-            "case_sensitive": files.root().case_sensitive(), "directory": directory.as_str() }),
+            &serde_json::json!({ "configured": configured, "files": self.fingerprints,
+            "case_sensitive": files.root().case_sensitive(), "directory": self.directory.as_str() }),
         )
         .map_err(|error| HostError::Internal(error.to_string()))?;
-        Ok(Self {
-            scoped,
-            fingerprint: Hash::of(&bytes),
-            #[cfg(test)]
-            visited: std::sync::atomic::AtomicUsize::new(0),
-        })
+        self.fingerprint = Hash::of(&bytes);
+        Ok(self)
     }
 
     pub(crate) fn ignored(&self, path: &RelPath, is_dir: bool) -> bool {
@@ -411,6 +584,40 @@ impl GitRules {
         }
         false
     }
+
+    /// As [`GitRules::ignored`], for an entry whose every directory above it is already known to be left
+    /// in: a walk that does not enter what the rules leave out hands only such entries here. Only the
+    /// entry itself is matched, against the rules of the root and of each directory above it in turn, so
+    /// an entry costs one match for each rule file above it and not one for each of its names as well.
+    pub(crate) fn ignored_below_kept(&self, path: &RelPath, is_dir: bool) -> bool {
+        if path.file_name() == Some(".git") {
+            return true;
+        }
+        let text = path.as_str();
+        let mut ignored = false;
+        let mut decide = |base: &RelPath, relative: &str| {
+            let Some(rules) = self.scoped.get(base) else {
+                return;
+            };
+            #[cfg(test)]
+            self.visited
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            match rules.matched(relative, is_dir) {
+                ignore::Match::Ignore(_) => ignored = true,
+                ignore::Match::Whitelist(_) => ignored = false,
+                ignore::Match::None => {}
+            }
+        };
+        decide(&RelPath::root(), text);
+        // The directories above the entry, from the top down: `a` and `a/b` for `a/b/c`.
+        for (at, _) in text.match_indices('/') {
+            decide(
+                &RelPath::from_walked(text[..at].to_owned()),
+                &text[at + 1..],
+            );
+        }
+        ignored
+    }
 }
 
 /// The indexed baselines and immutable roots owned by one attached environment.
@@ -439,6 +646,12 @@ pub struct FileStates {
     /// Whether a recording has already waited out the work in flight: the ones that follow answer
     /// at once instead of each waiting as long, until the work has moved on.
     impatient: std::sync::atomic::AtomicBool,
+    /// Whether the index gave up whole-tree coverage: the baselines are then made by walks of the
+    /// recorded files, asked for by each recording, and no notice makes them stale.
+    live: std::sync::atomic::AtomicBool,
+    /// The number of the last walk of a live tree that was asked for ([`FileStates::walk_again`]).
+    /// It is changed only under the lock of the baselines.
+    asked: std::sync::atomic::AtomicU64,
 }
 
 /// Background work that brings baselines up to date, for as long as it is held: a recording that finds a
@@ -529,6 +742,8 @@ impl FileStates {
             worker: std::sync::atomic::AtomicBool::new(false),
             timer: std::sync::atomic::AtomicBool::new(false),
             impatient: std::sync::atomic::AtomicBool::new(false),
+            live: std::sync::atomic::AtomicBool::new(false),
+            asked: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -860,6 +1075,7 @@ impl FileStates {
                 baseline.ready = false;
                 baseline.prepared = None;
                 baseline.reason = "not_ready";
+                baseline.reason_text = None;
                 self.capture_wanted
                     .store(true, std::sync::atomic::Ordering::SeqCst);
                 baseline.stale = true;
@@ -892,7 +1108,7 @@ impl FileStates {
                 } else {
                     RecordState::Unavailable
                 },
-                reason: (!baseline.ready).then(|| baseline.reason.to_owned()),
+                reason: (!baseline.ready).then(|| baseline.told_reason()),
             })
     }
 
@@ -910,8 +1126,12 @@ impl FileStates {
     }
 
     /// Makes coverage unknown immediately when watching loses events or ignore rules change: every
-    /// scope is looked at again, in the background, by [`FileStates::take_work`].
+    /// scope is looked at again, in the background, by `FileStates::take_work`.
     pub fn invalidate(&self, reason: &'static str) {
+        if self.live.load(std::sync::atomic::Ordering::SeqCst) {
+            // A live tree is walked when it is recorded; nothing it hears of makes it stale.
+            return;
+        }
         self.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         for baseline in self
             .baselines
@@ -922,13 +1142,92 @@ impl FileStates {
             baseline.ready = false;
             baseline.prepared = None;
             baseline.reason = reason;
+            baseline.reason_text = None;
             baseline.stale = reason != "live_tree";
         }
+    }
+
+    /// The index gave up whole-tree coverage: from now on the baselines are made by walks of the recorded
+    /// files alone, one at once and again at each recording ([`FileStates::walk_again`]).
+    pub(crate) fn go_live(&self) {
+        if !self.live.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            self.walk_again();
+        }
+    }
+
+    /// Asks for the recorded files of every scope to be walked again and compared with what was kept: what a
+    /// recording of a live tree owes, since nothing tells it what changed. The answer is the number of
+    /// this asking: a state answers it once the walk that made the state began after it
+    /// ([`FileStates::awaits`]). A state that is ready stays ready meanwhile, for the recordings that asked
+    /// before; only a walk is owed. A scope that was found over the walk's limits is not walked again
+    /// before a minute has passed.
+    pub(crate) fn walk_again(&self) -> u64 {
+        let now = Instant::now();
+        let mut baselines = self
+            .baselines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let asked = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        for baseline in baselines.values_mut() {
+            if baseline.reason == "off" {
+                continue;
+            }
+            if matches!(
+                baseline.reason,
+                "too_large" | "recorded_over" | "recorded_slow"
+            ) && baseline.retry_at.is_some_and(|at| at > now)
+            {
+                continue;
+            }
+            baseline.stale = true;
+            baseline.retry_at = None;
+            if !baseline.usable() {
+                baseline.ready = false;
+                baseline.prepared = None;
+                baseline.reason = "not_ready";
+                baseline.reason_text = None;
+                baseline.changed_since = false;
+            }
+        }
+        drop(baselines);
+        self.capture_wanted
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        asked
+    }
+
+    /// Whether a recording that asked for walk number `asked` still has to wait for its state: there is
+    /// none yet and one is being made, or there is one from a walk that began before the asking.
+    pub(crate) fn awaits(&self, directory: &RelPath, asked: u64) -> bool {
+        self.baselines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(directory)
+            .is_none_or(|baseline| {
+                if baseline.usable() {
+                    baseline.walked < asked
+                } else {
+                    matches!(baseline.reason, "not_ready" | "indexing" | "off")
+                }
+            })
+    }
+
+    /// Whether a whole pass has read the scope before, whatever is owed to it now: such a scope is only
+    /// being brought up to date, which is short (also in the moment between a walk and the recording
+    /// prepared from it); a scope without one is being read for the first time.
+    pub(crate) fn has_state(&self, directory: &RelPath) -> bool {
+        self.baselines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(directory)
+            .is_some_and(|baseline| baseline.kept)
     }
 
     /// Makes affected scopes unknown the moment a watch batch arrives, before the index has taken it
     /// in. The paths are handed to the background worker by [`FileStates::queue`] once it has.
     pub fn changed(&self, paths: &[RelPath]) {
+        if self.live.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         self.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         for (directory, baseline) in self
             .baselines
@@ -955,7 +1254,10 @@ impl FileStates {
             if baseline.reason == "too_large" {
                 // A directory over the bound stays so, and is measured again at most once a minute.
                 baseline.changed_since = true;
-            } else if !matches!(baseline.reason, "live_tree" | "off") {
+            } else if !matches!(
+                baseline.reason,
+                "live_tree" | "off" | "recorded_over" | "recorded_slow"
+            ) {
                 baseline.ready = false;
                 baseline.prepared = None;
                 baseline.reason = "not_ready";
@@ -968,6 +1270,9 @@ impl FileStates {
     /// Hands paths that the index has taken in to the background worker: they are brought into every
     /// baseline one by one, by what changed and not by the size of the tree.
     pub fn queue(&self, paths: &[RelPath]) {
+        if self.live.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         {
             let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
             if pending.overflow || pending.paths.len().saturating_add(paths.len()) > PENDING_LIMIT {
@@ -992,7 +1297,7 @@ impl FileStates {
     /// Whether a scope owes a pass over everything that is due now.
     fn owes_a_pass(baseline: &Baseline, now: Instant) -> bool {
         let owed = match baseline.reason {
-            "live_tree" | "off" => false,
+            "live_tree" | "off" | "recorded_over" | "recorded_slow" => false,
             "too_large" => baseline.changed_since,
             _ => baseline.stale,
         };
@@ -1062,7 +1367,7 @@ impl FileStates {
             .values()
         {
             let waiting = match baseline.reason {
-                "live_tree" | "off" => false,
+                "live_tree" | "off" | "recorded_over" | "recorded_slow" => false,
                 "too_large" => baseline.changed_since,
                 _ => baseline.stale,
             };
@@ -1097,13 +1402,21 @@ impl FileStates {
         changed: Option<&[RelPath]>,
         complete: bool,
     ) -> Result<()> {
-        self.refresh_with(files, index, changed, complete, changed.is_none())
+        self.refresh_with(files, index, changed, complete, changed.is_none(), None)
     }
 
     /// Looks at everything again but reads only the files whose size, time or mode differ from what
     /// was kept: the pass after lost notices or a changed ignore rule.
     pub fn reconcile(&self, files: &Files, index: &Index, complete: bool) -> Result<()> {
-        self.refresh_with(files, index, None, complete, false)
+        self.refresh_with(files, index, None, complete, false, None)
+    }
+
+    /// The walk of a live tree as the background worker makes it: what [`FileStates::reconcile`] does
+    /// there, with the recording of each scope prepared before its new state takes the place of the
+    /// one before. A recording that waits for a walk so never finds, between a walk and the next, a
+    /// state it cannot be made from.
+    pub fn walk(&self, files: &Files, index: &Index, generation: i64, now: Time) -> Result<()> {
+        self.refresh_with(files, index, None, true, false, Some((generation, now)))
     }
 
     fn refresh_with(
@@ -1113,14 +1426,42 @@ impl FileStates {
         changed: Option<&[RelPath]>,
         complete: bool,
         forced: bool,
+        describe: Option<(i64, Time)>,
     ) -> Result<()> {
         let _refreshing = self
             .refreshing
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if !index.state().is_full() {
-            self.invalidate("live_tree");
+            // No entries and no notices to go by: the recorded files are walked (see the head comment).
+            // What the notices said of paths means nothing here.
+            self.go_live();
+            if changed.is_some() {
+                return Ok(());
+            }
+            // Every recording that asked up to here is answered by the walk that begins now.
+            let seen = self.asked.load(std::sync::atomic::Ordering::SeqCst);
+            self.seed(files, index, forced, Some(seen), describe)?;
             return Ok(());
+        }
+        if self.live.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            // The index is whole again: what the last walk left is brought up to date from its entries
+            // before a recording is made from it, since no notice covered the time between.
+            for baseline in self
+                .baselines
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .values_mut()
+            {
+                if baseline.reason != "off" {
+                    baseline.ready = false;
+                    baseline.prepared = None;
+                    baseline.reason = "not_ready";
+                    baseline.reason_text = None;
+                    baseline.stale = true;
+                    baseline.retry_at = None;
+                }
+            }
         }
         if !complete || index.changes_since(index.revision()).is_none() {
             self.invalidate("not_ready");
@@ -1128,7 +1469,7 @@ impl FileStates {
         }
         let epoch = self.epoch.load(std::sync::atomic::Ordering::SeqCst);
         match changed {
-            None => self.seed(files, index, forced)?,
+            None => self.seed(files, index, forced, None, None)?,
             Some(paths) => self.apply(files, index, paths)?,
         }
         self.settle(epoch);
@@ -1157,9 +1498,21 @@ impl FileStates {
         }
     }
 
-    /// A pass over everything, for every scope.
-    fn seed(&self, files: &Files, index: &Index, forced: bool) -> Result<()> {
-        let indexed = index.entries();
+    /// A pass over everything, for every scope. `walk` is given on a live tree: the number of the last
+    /// walk that had been asked for when this one began. A state such a walk makes is ready as it
+    /// stands, for the recordings that asked up to that number, and is owed another walk at once when
+    /// one was asked for meanwhile. With `describe` (the generation and the time) the recording of such
+    /// a state is prepared here, before the state takes the place of the one before.
+    fn seed(
+        &self,
+        files: &Files,
+        index: &Index,
+        forced: bool,
+        walk: Option<u64>,
+        describe: Option<(i64, Time)>,
+    ) -> Result<()> {
+        let full = index.state().is_full();
+        let indexed = if full { index.entries() } else { Vec::new() };
         let scopes: Vec<(RelPath, Baseline)> = self
             .baselines
             .lock()
@@ -1182,14 +1535,72 @@ impl FileStates {
                     .insert(directory, baseline);
                 continue;
             }
-            let result = self.prepare(files, &indexed, &directory, &previous, forced, true);
+            let result = if full {
+                self.prepare(
+                    files,
+                    &indexed,
+                    &directory,
+                    &previous,
+                    Pass::new(forced, true),
+                    None,
+                )
+            } else {
+                let mut result = self.prepare_live(files, index, &directory, &previous, forced);
+                for _ in 0..LIVE_TRIES_MORE {
+                    let Ok(partial) = &result else { break };
+                    if partial.reason != "changed_during_recording" {
+                        break;
+                    }
+                    // What was read stays read: only the files that were changing are read again.
+                    let kept = partial.clone();
+                    std::thread::sleep(LIVE_TRY_AGAIN);
+                    result = self.prepare_live(files, index, &directory, &kept, false);
+                }
+                result
+            };
+            // A whole walk of a live tree leaves a state a recording is made from.
+            let result = match result {
+                Ok(mut made) if walk.is_some() && made.reason == "not_ready" => {
+                    if previous.usable() && previous.same_files(&made) {
+                        // Nothing differs from what was kept: the recording prepared from it stands.
+                        made.prepared = previous.prepared.clone();
+                        made.end_base = previous.end_base;
+                        made.end_changes = previous.end_changes.clone();
+                        Ok(made)
+                    } else if let Some((generation, now)) = describe {
+                        self.describe(files, &directory, &made, generation, now)
+                            .map(|prepared| {
+                                made.end_base = Some(prepared.metadata.manifest_blob);
+                                made.prepared = Some(prepared);
+                                made
+                            })
+                    } else {
+                        Ok(made)
+                    }
+                }
+                other => other,
+            };
             let mut baselines = self
                 .baselines
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             match result {
-                Ok(prepared) => {
-                    baselines.insert(directory, prepared);
+                Ok(mut made) => {
+                    // A whole pass leaves entries to compare with; one that met changing files keeps
+                    // what was known before it; a scope over a limit keeps nothing.
+                    made.kept = made.reason == "not_ready"
+                        || (previous.kept
+                            && matches!(made.reason, "changed_during_recording" | "recorded_slow"));
+                    if let Some(seen) = walk
+                        && made.reason == "not_ready"
+                    {
+                        made.walked = seen;
+                        made.ready = true;
+                        // The number changes only under this lock: an asking is either seen here or
+                        // marks the state itself, never lost between the two.
+                        made.stale = self.asked.load(std::sync::atomic::Ordering::SeqCst) != seen;
+                    }
+                    baselines.insert(directory, made);
                 }
                 Err(HostError::TooLarge { .. }) => {
                     baselines.insert(directory, Baseline::exceeded(previous.max_bytes));
@@ -1229,7 +1640,10 @@ impl FileStates {
                 let Some(baseline) = baselines.get_mut(&directory) else {
                     continue;
                 };
-                if matches!(baseline.reason, "live_tree" | "off") {
+                if matches!(
+                    baseline.reason,
+                    "live_tree" | "off" | "recorded_over" | "recorded_slow"
+                ) {
                     continue;
                 }
                 if !changed
@@ -1449,6 +1863,113 @@ impl FileStates {
         })
     }
 
+    /// The recorded directory is there, is a directory and is not reached through a link.
+    fn check_directory(&self, files: &Files, directory: &RelPath) -> Result<()> {
+        let located = files.root().locate(directory, Locate::THROUGH)?;
+        if !located.meta.is_some_and(|meta| meta.is_dir()) || located.real != *directory {
+            return Err(HostError::NotFound(
+                "a recorded directory is absent or follows a link".to_owned(),
+            ));
+        }
+        files.check_visible(directory, &located, true)
+    }
+
+    /// The baseline of a live tree: the recorded files are found by a walk of their own, which does not
+    /// enter what the rules leave out, and handed to [`FileStates::prepare`] as the index's entries are
+    /// on a full tree. The walk has the index's limits, counted over the recorded entries alone.
+    fn prepare_live(
+        &self,
+        files: &Files,
+        index: &Index,
+        directory: &RelPath,
+        previous: &Baseline,
+        forced: bool,
+    ) -> Result<Baseline> {
+        self.check_directory(files, directory)?;
+        let limit = index.max_entries();
+        let scan_max = index.scan_limit();
+        let began = Instant::now();
+        let mut rules = GitRules::begin(files, directory)?;
+        let mut found: Vec<(RelPath, IndexEntry)> = Vec::new();
+        let mut over = false;
+        let mut failure: Option<HostError> = None;
+        // The directory itself is judged once, with every name above it; what the walk then finds lies
+        // below directories that are left in, so each entry is judged by its own name alone.
+        let left_out = !directory.is_root() && rules.ignored(directory, true);
+        let outcome = crate::walk::walk_streamed(
+            files.root(),
+            files.ignore(),
+            directory,
+            &mut || !left_out && began.elapsed() < scan_max,
+            &mut |entry| {
+                let is_dir = entry.meta.is_dir();
+                if rules.ignored_below_kept(&entry.path, is_dir) {
+                    return crate::walk::Flow::SkipDir;
+                }
+                if found.len() as u64 >= limit {
+                    over = true;
+                    return crate::walk::Flow::Stop;
+                }
+                if is_dir {
+                    // The directory is opened here as the walk opens it a moment later: by its
+                    // name in the directory that holds it, never through a link.
+                    let added = entry
+                        .parent
+                        .open_child(entry.name)
+                        .map_err(|error| HostError::io(format!("opening {}", entry.path), error))
+                        .and_then(|dir| rules.add_directory_in(files, &entry.path, &dir));
+                    if let Err(error) = added {
+                        failure = Some(error);
+                        return crate::walk::Flow::Stop;
+                    }
+                }
+                found.push((
+                    entry.path.clone(),
+                    IndexEntry::of(&entry.meta, entry.link_target.clone()),
+                ));
+                crate::walk::Flow::Continue
+            },
+        )?;
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        if over {
+            return Ok(Baseline::too_many(
+                "recorded_over",
+                format!("recorded_over:{limit}"),
+                previous.max_bytes,
+            ));
+        }
+        if outcome.stopped && !left_out {
+            // The walk ran out of its time (a busy machine, a cold disk): there is no state now, but
+            // what was kept stays, so that the next walk reads only what differs instead of every file
+            // again. It is not walked again before as long a time as it was given has passed.
+            let mut slow = previous.clone();
+            slow.ready = false;
+            slow.prepared = None;
+            slow.reason = "recorded_slow";
+            slow.reason_text = Some(format!("recorded_slow:{}", scan_max.as_secs()));
+            slow.stale = false;
+            slow.retry_at = Some(Instant::now() + scan_max);
+            slow.changed_since = false;
+            return Ok(slow);
+        }
+        if !outcome.unreadable.is_empty() {
+            return Err(HostError::Unsupported(
+                "the recorded directory holds entries that cannot be read".to_owned(),
+            ));
+        }
+        let rules = rules.seal(files)?;
+        self.prepare(
+            files,
+            &found,
+            directory,
+            previous,
+            Pass::new(forced, true).filtered(),
+            Some(rules),
+        )
+    }
+
     /// A pass over every included entry of `directory`. With `forced` every file is read again;
     /// without, an entry whose size, time and mode are what was kept is kept as it is. With
     /// `tolerant` a file that changes while it is read is tried again shortly instead of ending the
@@ -1459,24 +1980,26 @@ impl FileStates {
         indexed: &[(RelPath, IndexEntry)],
         directory: &RelPath,
         previous: &Baseline,
-        forced: bool,
-        tolerant: bool,
+        pass: Pass,
+        rules: Option<GitRules>,
     ) -> Result<Baseline> {
-        let located = files.root().locate(directory, Locate::THROUGH)?;
-        if !located.meta.is_some_and(|meta| meta.is_dir()) || located.real != *directory {
-            return Err(HostError::NotFound(
-                "a recorded directory is absent or follows a link".to_owned(),
-            ));
-        }
-        files.check_visible(directory, &located, true)?;
-        let rules = GitRules::read(files, indexed, directory)?;
+        let Pass {
+            forced,
+            tolerant,
+            filtered,
+        } = pass;
+        self.check_directory(files, directory)?;
+        let rules = match rules {
+            Some(rules) => rules,
+            None => GitRules::read(files, indexed, directory)?,
+        };
         let mut included = Vec::new();
         let mut total = 0i64;
         for (path, entry) in indexed {
             let Some(relative) = path.strip_prefix(directory).filter(|path| !path.is_root()) else {
                 continue;
             };
-            if rules.ignored(path, entry.kind == platform::Kind::Dir) {
+            if !filtered && rules.ignored(path, entry.kind == platform::Kind::Dir) {
                 continue;
             }
             let size = match entry.kind {
@@ -1565,6 +2088,9 @@ impl FileStates {
             stale: false,
             retry_at: None,
             changed_since: false,
+            reason_text: None,
+            walked: 0,
+            kept: false,
         })
     }
 
@@ -1585,53 +2111,7 @@ impl FileStates {
             .map(|(directory, baseline)| (directory.clone(), baseline.clone()))
             .collect();
         for (directory, baseline) in scopes {
-            self.pass_total.store(
-                baseline.entries.len() as u64,
-                std::sync::atomic::Ordering::SeqCst,
-            );
-            self.pass_done.store(0, std::sync::atomic::Ordering::SeqCst);
-            let _indexing = IndexingPass(&self.pass_total);
-            let entries: Vec<_> = baseline
-                .entries
-                .values()
-                .map(|entry| {
-                    self.pass_done
-                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    entry.manifest.clone()
-                })
-                .collect();
-            let objects = baseline
-                .entries
-                .iter()
-                .filter_map(|(path, entry)| {
-                    entry.object.as_ref().map(|oid| (path.clone(), oid.clone()))
-                })
-                .collect();
-            let manifest = manifest::build(
-                &manifest::header_for(files.root(), &directory, generation, now.get()),
-                entries.clone(),
-            )?;
-            manifest::parse(&manifest.bytes)?;
-            let root = StateRoot {
-                selected_paths: None,
-                snapshot_id: orch_types::Id::nil(),
-                request_hash: None,
-                directory: directory.to_string(),
-                generation,
-                kind: orch_link_contract::source::RecordKind::Turn,
-                tree_ref: self.store.write_tree(&entries, &objects)?,
-                manifest_blob: manifest.hash,
-                objects,
-                files: manifest.file_count,
-                bytes: baseline.total,
-                created_at: now,
-                expires_at: now,
-                repository_head: known_head(files, &directory),
-                ignore_fingerprint: baseline.ignore_fingerprint.ok_or_else(|| {
-                    HostError::Unsupported("recording ignore coverage is not ready".to_owned())
-                })?,
-            };
-            let prepared = self.store.prepare(&root, &manifest.bytes)?;
+            let prepared = self.describe(files, &directory, &baseline, generation, now)?;
             if let Some(current) = self
                 .baselines
                 .lock()
@@ -1651,6 +2131,65 @@ impl FileStates {
         Ok(())
     }
 
+    /// The immutable manifest, object map and tree of one scope's state, as a recording is made from
+    /// them. The caller holds the right to refresh.
+    fn describe(
+        &self,
+        files: &Files,
+        directory: &RelPath,
+        baseline: &Baseline,
+        generation: i64,
+        now: Time,
+    ) -> Result<PreparedState> {
+        self.pass_total.store(
+            baseline.entries.len() as u64,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        self.pass_done.store(0, std::sync::atomic::Ordering::SeqCst);
+        let _indexing = IndexingPass(&self.pass_total);
+        let entries: Vec<_> = baseline
+            .entries
+            .values()
+            .map(|entry| {
+                self.pass_done
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                entry.manifest.clone()
+            })
+            .collect();
+        let objects = baseline
+            .entries
+            .iter()
+            .filter_map(|(path, entry)| {
+                entry.object.as_ref().map(|oid| (path.clone(), oid.clone()))
+            })
+            .collect();
+        let manifest = manifest::build(
+            &manifest::header_for(files.root(), directory, generation, now.get()),
+            entries.clone(),
+        )?;
+        manifest::parse(&manifest.bytes)?;
+        let root = StateRoot {
+            selected_paths: None,
+            snapshot_id: orch_types::Id::nil(),
+            request_hash: None,
+            directory: directory.to_string(),
+            generation,
+            kind: orch_link_contract::source::RecordKind::Turn,
+            tree_ref: self.store.write_tree(&entries, &objects)?,
+            manifest_blob: manifest.hash,
+            objects,
+            files: manifest.file_count,
+            bytes: baseline.total,
+            created_at: now,
+            expires_at: now,
+            repository_head: known_head(files, directory),
+            ignore_fingerprint: baseline.ignore_fingerprint.ok_or_else(|| {
+                HostError::Unsupported("recording ignore coverage is not ready".to_owned())
+            })?,
+        };
+        self.store.prepare(&root, &manifest.bytes)
+    }
+
     /// Unit fixtures explicitly prepare their background metadata before synchronous recording.
     #[cfg(test)]
     pub fn record(
@@ -1667,7 +2206,7 @@ impl FileStates {
             .recording
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        self.record_locked(files, request, generation, now)
+        self.record_locked(files, request, generation, now, None)
     }
 
     /// Capture, open and pin are one critical section with respect to pruning.
@@ -1678,6 +2217,20 @@ impl FileStates {
         generation: i64,
         now: Time,
         operation: &RecordOperation,
+    ) -> Result<CapturedState> {
+        self.capture_after(files, request, generation, now, operation, None)
+    }
+
+    /// The capture itself. `asked` is given for a recording of a live tree, which asked for a walk of
+    /// that number: it is made only from a state whose walk began after that asking.
+    pub fn capture_after(
+        &self,
+        files: &Files,
+        request: &FsRecord,
+        generation: i64,
+        now: Time,
+        operation: &RecordOperation,
+        asked: Option<u64>,
     ) -> Result<CapturedState> {
         if operation.cancel.is_cancelled() {
             return Err(HostError::Cancelled);
@@ -1702,7 +2255,7 @@ impl FileStates {
         if operation.cancel.is_cancelled() {
             return Err(HostError::Cancelled);
         }
-        let result = self.record_locked(files, request, generation, now)?;
+        let result = self.record_locked(files, request, generation, now, asked)?;
         if operation.cancel.is_cancelled() {
             return Err(HostError::Cancelled);
         }
@@ -1737,6 +2290,7 @@ impl FileStates {
         request: &FsRecord,
         generation: i64,
         now: Time,
+        asked: Option<u64>,
     ) -> Result<FsRecordResult> {
         if let Some(reply) = self.store.recorded_reply(request)? {
             return Ok(reply);
@@ -1781,6 +2335,7 @@ impl FileStates {
             baseline.prepared = None;
             baseline.entries.clear();
             baseline.total = 0;
+            baseline.kept = false;
         }
         let baseline = self
             .baselines
@@ -1790,21 +2345,31 @@ impl FileStates {
             .map(|baseline| {
                 (
                     baseline.ready,
-                    baseline.reason,
+                    baseline.told_reason(),
                     baseline.total,
                     baseline.prepared.clone(),
+                    baseline.walked,
                 )
             });
         let mut result = if request.record_days == 0 {
             unavailable("off")
         } else {
             match baseline {
-                Some((true, _, bytes, _)) if bytes > request.max_bytes => unavailable("too_large"),
-                Some((true, _, _, Some(prepared))) => self
-                    .store
-                    .keep_turn(&prepared, request, &directory, generation, now)?,
-                Some((_, "off", _, _)) | None => unavailable("not_ready"),
-                Some((_, reason, _, _)) => unavailable(reason),
+                Some((true, _, bytes, _, _)) if bytes > request.max_bytes => {
+                    unavailable("too_large")
+                }
+                Some((true, _, _, Some(prepared), walked))
+                    if asked.is_none_or(|asked| walked >= asked) =>
+                {
+                    self.store
+                        .keep_turn(&prepared, request, &directory, generation, now)?
+                }
+                // A state, but of a walk that began before this recording asked: the walk that
+                // answers it did not end in the time the recording had.
+                Some((true, _, _, Some(_), _)) => unavailable("not_ready"),
+                Some((_, reason, _, _, _)) if reason == "off" => unavailable("not_ready"),
+                None => unavailable("not_ready"),
+                Some((_, reason, _, _, _)) => unavailable(&reason),
             }
         };
         if matches!(result.reason.as_deref(), Some("not_ready" | "indexing"))
@@ -1904,8 +2469,8 @@ impl FileStates {
             indexed,
             &directory,
             &Baseline::missing(request.max_bytes),
-            true,
-            false,
+            Pass::new(true, false),
+            None,
         )?;
         let entries: Vec<ManifestEntry> = prepared
             .entries
@@ -1970,7 +2535,8 @@ impl FileStates {
         Ok(root)
     }
 
-    /// Freezes only changes over an immutable prepared base when full encoding is still owed.
+    /// The end of a turn with no asking, as the unit cases seal it.
+    #[cfg(test)]
     pub(crate) fn seal_end(
         &self,
         files: &Files,
@@ -1978,12 +2544,29 @@ impl FileStates {
         generation: i64,
         now: Time,
     ) -> Result<(Option<Hash>, Option<Hash>)> {
+        self.seal_end_after(files, directory, generation, now, None)
+    }
+
+    /// Freezes only changes over an immutable prepared base when full encoding is still owed.
+    /// `asked` is given for the end of a turn on a live tree, which asked for a walk of that number:
+    /// the end is sealed only from the whole state of a walk that began after that asking. A live tree
+    /// keeps no changes beside its state, so there is no patch to seal from.
+    pub(crate) fn seal_end_after(
+        &self,
+        files: &Files,
+        directory: &RelPath,
+        generation: i64,
+        now: Time,
+        asked: Option<u64>,
+    ) -> Result<(Option<Hash>, Option<Hash>)> {
         let frozen = {
             let baselines = self
                 .baselines
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            let Some(baseline) = baselines.get(directory).filter(|baseline| baseline.ready) else {
+            let Some(baseline) = baselines.get(directory).filter(|baseline| {
+                baseline.ready && asked.is_none_or(|asked| baseline.walked >= asked)
+            }) else {
                 return Ok((None, None));
             };
             if let Some(prepared) = &baseline.prepared {
@@ -1992,6 +2575,9 @@ impl FileStates {
                         .then_some(prepared.metadata.manifest_blob),
                     None,
                 ));
+            }
+            if asked.is_some() {
+                return Ok((None, None));
             }
             let Some(base) = baseline.end_base else {
                 return Ok((None, None));
@@ -2551,10 +3137,11 @@ mod tests {
         let (_dir, files, index, states) = setup();
         let first = states.record(&files, &request(), 1, at()).unwrap();
         assert_eq!(first.reason.as_deref(), Some("not_ready"));
-        let live = Index::new(
-            IndexMode::Live,
-            orch_link_contract::commands::WorkspaceLimits::default().index_entries,
-        );
+        // A live tree whose recorded files are more than the walk may count: its own reason, not a
+        // partial state.
+        std::fs::write(files.root().root_path().join("code"), "large").unwrap();
+        std::fs::write(files.root().root_path().join("more"), "large").unwrap();
+        let live = Index::new(IndexMode::Live, 1);
         states.refresh(&files, &live, None, true).unwrap();
         assert_eq!(
             states
@@ -2562,9 +3149,8 @@ mod tests {
                 .unwrap()
                 .reason
                 .as_deref(),
-            Some("live_tree")
+            Some("recorded_over:1")
         );
-        std::fs::write(files.root().root_path().join("code"), "large").unwrap();
         index.scan(files.root(), files.ignore().unwrap()).unwrap();
         states.refresh(&files, &index, None, true).unwrap();
         let mut small = request();
@@ -2581,6 +3167,199 @@ mod tests {
                 .as_deref(),
             Some("not_ready")
         );
+    }
+
+    #[test]
+    fn a_full_index_records_without_walking_and_a_live_tree_walks_only_the_files_it_records() {
+        let (_dir, files, index, states) = setup();
+        let root = files.root().root_path().to_path_buf();
+        std::fs::write(root.join(".gitignore"), "big/\n").unwrap();
+        std::fs::write(root.join("code"), "one").unwrap();
+        std::fs::create_dir(root.join("big")).unwrap();
+        for n in 0..30 {
+            std::fs::write(root.join(format!("big/f{n}")), "x").unwrap();
+        }
+        index.scan(files.root(), files.ignore().unwrap()).unwrap();
+        states.refresh(&files, &index, None, true).unwrap();
+        crate::walk::ENUMERATED_NAMES.with(|count| count.set(0));
+        let full = states.record(&files, &request(), 1, at()).unwrap();
+        assert_eq!(full.state, RecordState::Complete);
+        assert_eq!(full.files, 2);
+        assert_eq!(
+            crate::walk::ENUMERATED_NAMES.with(std::cell::Cell::get),
+            0,
+            "a recording on a full index reads what the index holds and walks nothing"
+        );
+        // The same tree with an index that gave up (33 entries, a limit of 10): the recorded files are
+        // walked, and the thirty files below `big/` are not even listed.
+        let live = Index::new(IndexMode::Live, 10);
+        states.refresh(&files, &live, None, true).unwrap();
+        let walked = states.record(&files, &request(), 1, at()).unwrap();
+        assert_eq!(walked.state, RecordState::Complete);
+        assert_eq!(walked.files, 2);
+        assert_eq!(
+            crate::walk::ENUMERATED_NAMES.with(std::cell::Cell::get),
+            3,
+            "the three names of the folder; `big` is named and not entered"
+        );
+        // Nothing tells a live tree what changed: asking again walks again, and reads what differs.
+        std::fs::write(root.join("code"), "two!").unwrap();
+        states.walk_again();
+        states.refresh(&files, &live, None, true).unwrap();
+        let later = states.record(&files, &request(), 1, at()).unwrap();
+        assert_eq!(later.state, RecordState::Complete);
+        assert_ne!(later.manifest_blob, walked.manifest_blob);
+    }
+
+    #[test]
+    fn an_entry_below_directories_that_are_left_in_is_judged_as_its_whole_path_is() {
+        let (_dir, files, _index, _states) = setup();
+        let root = files.root().root_path().to_path_buf();
+        std::fs::write(
+            root.join(".gitignore"),
+            "build/\n*.log\n!keep.log\n/top.txt\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("src/deep/more")).unwrap();
+        std::fs::write(
+            root.join("src/.gitignore"),
+            "gen/\n*.tmp\n!important.log\n/only-here.txt\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("src/deep/.gitignore"),
+            "!again.tmp\nmore/secret\n",
+        )
+        .unwrap();
+        let mut rules = GitRules::begin(&files, &RelPath::root()).unwrap();
+        for directory in ["src", "src/deep", "src/deep/more"] {
+            rules
+                .add_directory(&files, &RelPath::from_walked(directory.to_owned()))
+                .unwrap();
+        }
+        let rules = rules.seal(&files).unwrap();
+        // Entries as a walk hands them over: every directory above each one is left in.
+        for (path, is_dir, left_out) in [
+            ("build", true, true),
+            ("build", false, false),
+            ("a.log", false, true),
+            ("keep.log", false, false),
+            ("top.txt", false, true),
+            ("src", true, false),
+            ("src/top.txt", false, false),
+            ("src/x.tmp", false, true),
+            ("src/important.log", false, false),
+            ("src/other.log", false, true),
+            ("src/only-here.txt", false, true),
+            ("src/gen", true, true),
+            ("src/deep", true, false),
+            ("src/deep/again.tmp", false, false),
+            ("src/deep/x.tmp", false, true),
+            ("src/deep/only-here.txt", false, false),
+            ("src/deep/more", true, false),
+            ("src/deep/more/secret", false, true),
+            ("src/deep/more/y.log", false, true),
+            ("src/deep/more/z.rs", false, false),
+            ("src/.git", true, true),
+        ] {
+            let path = RelPath::from_walked(path.to_owned());
+            assert_eq!(
+                rules.ignored_below_kept(&path, is_dir),
+                left_out,
+                "by its own name: {path}"
+            );
+            assert_eq!(
+                rules.ignored(&path, is_dir),
+                left_out,
+                "by its whole path: {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_walk_of_a_live_tree_answers_the_recordings_that_asked_before_it_began() {
+        let (_dir, files, _index, states) = setup();
+        let root = files.root().root_path().to_path_buf();
+        let here = RelPath::root();
+        std::fs::write(root.join("code"), "one").unwrap();
+        let live = Index::new(IndexMode::Live, 10);
+        let operation = || RecordOperation {
+            id: new_id(),
+            until: Time::new(at().get() + chrono::Duration::hours(6)),
+            cancel: tokio_util::sync::CancellationToken::new(),
+        };
+        // The first state of the directory.
+        states.refresh(&files, &live, None, true).unwrap();
+        states.prepare_recordings(&files, 1, at()).unwrap();
+        assert!(states.has_state(&here));
+        // Two recordings ask, one after the other, before anything is walked: the state stays, for
+        // whoever asked before, and answers neither of the two.
+        let one = states.walk_again();
+        let two = states.walk_again();
+        assert!(two > one);
+        assert!(states.has_state(&here), "asking takes no state away");
+        assert!(states.awaits(&here, one) && states.awaits(&here, two));
+        let early = states
+            .capture_after(&files, &request(), 1, at(), &operation(), Some(one))
+            .unwrap();
+        assert_eq!(
+            early.result.state,
+            RecordState::Unavailable,
+            "the state is of a walk that began before the asking"
+        );
+        assert_eq!(early.result.reason.as_deref(), Some("not_ready"));
+        // One walk answers both, with what changed meanwhile.
+        std::fs::write(root.join("code"), "two!").unwrap();
+        states.refresh(&files, &live, None, true).unwrap();
+        states.prepare_recordings(&files, 1, at()).unwrap();
+        assert!(!states.awaits(&here, one) && !states.awaits(&here, two));
+        let first = states
+            .capture_after(&files, &request(), 1, at(), &operation(), Some(one))
+            .unwrap();
+        let second = states
+            .capture_after(&files, &request(), 1, at(), &operation(), Some(two))
+            .unwrap();
+        assert_eq!(first.result.state, RecordState::Complete);
+        assert_eq!(second.result.state, RecordState::Complete);
+        assert_eq!(second.result.manifest_blob, first.result.manifest_blob);
+        // An asking after that walk is not answered by it, and the state is still there.
+        let three = states.walk_again();
+        assert!(states.awaits(&here, three) && states.has_state(&here));
+        // A walk that finds nothing changed keeps the recording that was prepared: no second
+        // preparation is needed before the asking is answered.
+        states.refresh(&files, &live, None, true).unwrap();
+        assert!(!states.awaits(&here, three));
+        let third = states
+            .capture_after(&files, &request(), 1, at(), &operation(), Some(three))
+            .unwrap();
+        assert_eq!(third.result.state, RecordState::Complete);
+        assert_eq!(third.result.manifest_blob, first.result.manifest_blob);
+        // The end of a turn is sealed from the state of a walk that began after its asking, never
+        // from an earlier one.
+        let four = states.walk_again();
+        assert_eq!(
+            states
+                .seal_end_after(&files, &here, 1, at(), Some(four))
+                .unwrap(),
+            (None, None)
+        );
+        states.refresh(&files, &live, None, true).unwrap();
+        let (whole, patch) = states
+            .seal_end_after(&files, &here, 1, at(), Some(four))
+            .unwrap();
+        assert_eq!(whole, first.result.manifest_blob);
+        assert_eq!(patch, None);
+        // The worker's walk prepares the recording of what it finds before the new state takes the
+        // place of the one before: the asking is answered as the walk ends, with nothing between.
+        std::fs::write(root.join("code"), "three!!").unwrap();
+        let five = states.walk_again();
+        states.walk(&files, &live, 1, at()).unwrap();
+        assert!(!states.awaits(&here, five));
+        let fifth = states
+            .capture_after(&files, &request(), 1, at(), &operation(), Some(five))
+            .unwrap();
+        assert_eq!(fifth.result.state, RecordState::Complete);
+        assert_ne!(fifth.result.manifest_blob, first.result.manifest_blob);
     }
 
     #[test]

@@ -7,7 +7,8 @@ import { show } from './support';
 it('shows a provider-only machine storage with its default and free capacity',()=>{
   show(<MachineStorages facts={{roles:['provider'],storages:[{name:'fast',default:true,capacity_gb:100,free_gb:40,private_views:false}]}} />);
   expect(screen.getByText('fast (default)')).toBeInTheDocument();
-  expect(screen.getByText('40 GB free of 100 GB')).toBeInTheDocument();
+  // What is free of what there is, and what the disk holds: the containers' data, not the data directory.
+  expect(screen.getByText('40 GB free of 100 GB disk (container data)')).toBeInTheDocument();
   expect(screen.getByText(/Choose these names/)).toBeInTheDocument();
 });
 

@@ -1,0 +1,1 @@
+web-e2e tests/e2e/thread-start.spec.ts tests/e2e/layout-pane-resize.spec.ts tests/e2e/thread-top.spec.ts tests/e2e/background-header.spec.ts --retries=0 --reporter=line
