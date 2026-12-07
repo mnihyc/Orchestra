@@ -1,0 +1,6 @@
+fmt
+test -p orch-envhost --lib -- file_states restore:: index::
+test -p orch-envhost --test environment
+test -p orch-envhost --release --test big_directory -- --ignored --nocapture bigdir_record_of_the_files_before_a_turn
+web typecheck
+web-e2e tests/e2e/turn-unrecorded.spec.ts --retries=0 --reporter=line
