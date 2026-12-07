@@ -10,6 +10,7 @@ import { nodeQuery } from '@/api/nodes';
 import { ChangeDirectory } from '@/features/change/Directory';
 import type { WhereChoice } from '@/features/change/choices';
 import { openChange } from '@/features/change/target';
+import { machineAway } from '@/features/thread/machineAway';
 import type { PlaceEnvironment, Thread } from '@/generated/api-types';
 import { holds } from '@/lib/permissions';
 import { Button } from '@/ui/Button';
@@ -55,7 +56,7 @@ export function ThreadWhere({ thread, autoOpen = false }: { thread: Thread; auto
     openChange({ kind: 'thread', id: thread.id }, { kind: 'switch', focus: 'environment',
       placement: { ...(where === undefined ? {} : { where }), ...(directory === null ? {} : { directory }) } });
   };
-  return <div ref={field} className="min-w-0"><PlacePicker label={t('start.where.title')} value={environment.id} rows={rows} size="sm" fieldClassName="min-w-0 max-w-full"
+  return <div ref={field} className="min-w-0"><PlacePicker label={t('start.where.title')} value={environment.id} rows={rows} mark={machineAway(thread) ? t('machineAway.chip') : null} size="sm" fieldClassName="min-w-0 max-w-full"
     open={open} onOpenChange={setOpen}
     onPick={(id) => { if (mayChange && id !== environment.id) review({ kind: 'use', id, files: { mode: 'all' } }); }}
     {...(mayChange ? { newRow: { onNew: () => review({ kind: 'new', hostId: null, name: '', files: { mode: 'all' }, home: false, privateViews: true, onlyMe: false }) } } : {})}

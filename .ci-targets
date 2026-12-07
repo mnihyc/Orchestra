@@ -1,0 +1,1 @@
+test -p orch-envhost --test environment -- a_directory_too_big_to_index recorded_files_that_are_themselves a_degraded_index_keeps_native

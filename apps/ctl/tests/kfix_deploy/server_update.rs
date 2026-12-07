@@ -12,7 +12,7 @@ fn a_failed_server_health_check_uses_the_existing_rollback_and_keeps_its_reason_
     .unwrap();
     std::fs::write(
         root.path().join("functions.sh"),
-        source.rsplit_once("main ").unwrap().0,
+        source.rsplit_once(UPDATE_MAIN_GUARD).unwrap().0,
     )
     .unwrap();
     let script = root.path().join("case.sh");
@@ -26,6 +26,8 @@ mkdir -p runtime/update runtime/node/server-updates/$ORCH_UPDATE_JOB
 J[from_tag]=v1.2.2; J[to_tag]=v1.2.3; J[kind]=update
 app_stop() { printf 'stop\n' >> steps; }
 take_dump() { printf 'dump\n' >> steps; }
+apply_files() { printf 'files\n' >> steps; }
+files_database_start() { :; }
 activate_payloads() { printf 'activate\n' >> steps; }
 app_start() { printf 'start\n' >> steps; }
 wait_ready() { printf 'health %s\n' "$1" >> steps; return 1; }
@@ -43,7 +45,7 @@ transact
     assert!(!result.status.success());
     assert_eq!(
         std::fs::read_to_string(root.path().join("steps")).unwrap(),
-        "stop\ndump\nactivate\nstart\nhealth v1.2.3\nrollback\n"
+        "stop\ndump\nfiles\nactivate\nstart\nhealth v1.2.3\nrollback\n"
     );
     let status = std::fs::read_to_string(
         root.path()
@@ -66,7 +68,7 @@ fn an_unfinished_server_update_keeps_its_job_identity_in_the_same_power_cut_jour
     .unwrap();
     std::fs::write(
         root.path().join("functions.sh"),
-        source.rsplit_once("main ").unwrap().0,
+        source.rsplit_once(UPDATE_MAIN_GUARD).unwrap().0,
     )
     .unwrap();
     std::fs::write(
