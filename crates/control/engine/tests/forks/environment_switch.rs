@@ -150,6 +150,13 @@ async fn switching_out_of_a_machine_directory_never_promises_to_remove_an_old_un
     let thread = rig.thread_with_history("Directory stays").await;
     let destination = rig.second_environment().await;
     let mut conn = rig.world.pool.acquire().await.unwrap();
+    // An environment made from a template is a unit though no host declares its driver (4ea859cb0f), so the
+    // directory this case leaves is declared as one: a machine's directory, with no template.
+    sqlx::query("UPDATE environments SET placement='connected',template_id=NULL WHERE id=$1")
+        .bind(rig.world.environment)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
     assert!(
         !orch_db::queries::environment_facts::has_unit(&mut conn, rig.world.environment)
             .await

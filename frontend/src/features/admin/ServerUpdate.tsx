@@ -16,7 +16,7 @@ import { RelativeTime } from '@/ui/RelativeTime';
 
 const LIMITS: Record<ServerUpdateAvailability, string> = {
   ready: 'serverUpdate.unavailable.ready', no_bundled_node: 'serverUpdate.unavailable.no_bundled_node',
-  node_offline: 'serverUpdate.unavailable.node_offline', docker_unavailable: 'serverUpdate.unavailable.docker_unavailable',
+  node_offline: 'serverUpdate.unavailable.node_offline', updater_unavailable: 'serverUpdate.unavailable.updater_unavailable',
   ambiguous_bundled_nodes: 'serverUpdate.unavailable.ambiguous_bundled_nodes',
 };
 const REASONS: Record<ServerUpdateFailure, string> = {
