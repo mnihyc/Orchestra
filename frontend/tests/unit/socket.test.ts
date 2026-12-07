@@ -58,7 +58,7 @@ class FakeSocket implements SocketLike {
   }
 }
 
-function harness(options: { token?: () => string | null; renew?: () => Promise<boolean> } = {}) {
+function harness(options: { token?: () => string | null; renew?: () => Promise<boolean>; probe?: (signal: AbortSignal) => Promise<boolean> } = {}) {
   const sockets: FakeSocket[] = [];
   const suspended = vi.fn();
   const socket = createRealtimeSocket({
@@ -66,6 +66,7 @@ function harness(options: { token?: () => string | null; renew?: () => Promise<b
     token: options.token ?? (() => 'token-1'),
     renew: options.renew ?? (() => Promise.resolve(true)),
     onSuspended: suspended,
+    ...(options.probe === undefined ? {} : { probe: options.probe }),
     connect: () => {
       const made = new FakeSocket();
       sockets.push(made);
@@ -537,6 +538,111 @@ describe('the connection', () => {
       }
       expect(sockets).toHaveLength(1);
       expect(socket.status.getState().phase).toBe('ready');
+    });
+  });
+
+  describe('while the line is down, the server is probed', () => {
+    /** A server that is down until the test says it answers, and how often it was asked. */
+    const server = () => {
+      const state = { up: false, asked: 0 };
+      const probe = vi.fn((_signal: AbortSignal) => { state.asked += 1; return Promise.resolve(state.up); });
+      return { state, probe };
+    };
+    /** Drops every attempt the pauses make for `ms`: the server is down. */
+    const downFor = async (sockets: FakeSocket[], ms: number) => {
+      for (let waited = 0; waited < ms; waited += 250) {
+        await vi.advanceTimersByTimeAsync(250);
+        const last = sockets.at(-1);
+        if (last?.readyState === 0) last.drop();
+      }
+    };
+
+    it('connects within a probe of the server answering again, not at the end of a fifteen-second pause', async () => {
+      const { state, probe } = server();
+      const { socket, sockets, last } = harness({ probe });
+      socket.start();
+      last().ready();
+      last().drop();
+      // Forty seconds down: the pause has grown to fifteen seconds.
+      await downFor(sockets, 40_000);
+      expect(socket.status.getState().serverAnswers).toBe(false);
+      const before = sockets.length;
+      const asked = state.asked;
+      state.up = true;
+      // The next probe (two seconds at most) answers, and the page connects at once.
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(state.asked).toBe(asked + 1);
+      expect(sockets).toHaveLength(before + 1);
+      last().ready();
+      expect(socket.status.getState()).toMatchObject({ phase: 'ready', serverAnswers: null, lostAt: null });
+      // Connected, it is not probed any more.
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(state.asked).toBe(asked + 1);
+    });
+
+    it('asks every two seconds while down, one probe at a time, and never while connected', async () => {
+      const { state, probe } = server();
+      const { socket, sockets, last } = harness({ probe });
+      socket.start();
+      last().ready();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(state.asked).toBe(0);
+      last().drop();
+      await downFor(sockets, 20_000);
+      expect(state.asked).toBe(10);
+      expect(probe.mock.calls.every(([signal]) => signal instanceof AbortSignal)).toBe(true);
+    });
+
+    it('does not connect more often than the pauses say when the server answered all along', async () => {
+      // A front that does not pass the socket's upgrade: the server answers, the socket never comes up.
+      const { state, probe } = server();
+      state.up = true;
+      const { socket, sockets, last } = harness({ probe });
+      socket.start();
+      last().ready();
+      last().drop();
+      const made: number[] = [];
+      let at = 0;
+      while (made.length < 6) {
+        await vi.advanceTimersByTimeAsync(250);
+        at += 250;
+        const latest = sockets.at(-1);
+        if (latest?.readyState === 0) { made.push(at); latest.drop(); }
+      }
+      expect(made).toEqual([500, 1_500, 3_500, 7_500, 15_500, 30_500]);
+      expect(socket.status.getState().serverAnswers).toBe(true);
+    });
+
+    it('after an attempt already on its way fails, tries again after the shortest pause once the server answers', async () => {
+      const { state, probe } = server();
+      const { socket, sockets, last } = harness({ probe });
+      socket.start();
+      last().ready();
+      last().drop();
+      await downFor(sockets, 30_000);
+      // An attempt is on its way when the server answers again.
+      while (sockets.at(-1)?.readyState !== 0 || sockets.length < 2) await vi.advanceTimersByTimeAsync(250);
+      const hanging = last();
+      state.up = true;
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(last()).toBe(hanging);
+      hanging.drop();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(last()).not.toBe(hanging);
+    });
+
+    it('stops probing when the page stops the connection', async () => {
+      const { state, probe } = server();
+      const { socket, sockets, last } = harness({ probe });
+      socket.start();
+      last().ready();
+      last().drop();
+      await downFor(sockets, 4_000);
+      const asked = state.asked;
+      socket.stop();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(state.asked).toBe(asked);
+      expect(socket.status.getState().serverAnswers).toBeNull();
     });
   });
 

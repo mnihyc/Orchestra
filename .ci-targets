@@ -1,0 +1,4 @@
+fmt
+test -p orch-envhost --test environment -- folder
+test -p orch-envhost --test environment -- several_threads_that_record
+test -p orch-envhost --test environment -- live
