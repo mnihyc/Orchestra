@@ -13,7 +13,7 @@
 import { useInfiniteQuery, useMutation, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { ArrowRightLeft, Plus } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { acceptSuggestions, providerFactsModelsQuery, refreshProvider, updateModel, providerModelsPageQuery, providerSuggestionsPageQuery, RESOURCE_PAGE_SIZE } from '@/api/resources';
@@ -35,10 +35,12 @@ import { openChange } from '@/features/change/target';
 import { GroupChip, GroupStrip } from '@/features/resources/providers/Groups';
 import { modelUnavailableAt, privateProvider } from '@/features/resources/providers/plan';
 import { detailState, modelsSource } from '@/features/resources/providers/details';
+import { providerState } from '@/features/resources/providers/state';
 import { SourceLine } from '@/features/resources/providers/ProviderUsageCard';
 import { programNameIn } from '@/features/resources/programNames';
 import type { ModelParameters, ModelSuggestion, Provider, ProviderModel } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
+import { useNow } from '@/lib/time';
 import { Section } from '@/shell/Page';
 import { Badge } from '@/ui/Badge';
 import { Button } from '@/ui/Button';
@@ -71,7 +73,7 @@ export function ModelsSourceState({ provider,reading=false }: { provider:Provide
   const buildReason = state === 'unsupported' && provider.harness_kind !== null && harness !== undefined
     ? t('programVersions.featureOff', { feature: t('programVersions.features.model_discovery'), name: programNameIn(provider, i18n.resolvedLanguage ?? i18n.language) ?? programNameIn(provider.agent, i18n.resolvedLanguage ?? i18n.language) ?? t('resources.harnessNameUnknown'), version: harness.harness_version }) : null;
   return <div className="flex flex-col gap-2" data-models-state={state}>
-    <p role={reading && state === 'not_read_yet' ? 'status' : undefined} aria-busy={reading} className="text-sm text-text-muted">{buildReason ?? t(state === 'unsupported' ? 'providerDetails.models.unsupported' : state === 'not_read_yet' ? 'providerDetails.models.notRead' : state === 'empty' ? 'providerDetails.models.empty' : 'providerDetails.models.told')}</p>
+    <p role={reading && state === 'not_read_yet' ? 'status' : undefined} aria-busy={reading} className="text-sm text-text-muted">{buildReason ?? t(state === 'unsupported' ? 'providerDetails.models.unsupported' : state === 'not_read_yet' ? reading ? 'providerDetails.models.reading' : 'providerDetails.models.notRead' : state === 'empty' ? 'providerDetails.models.empty' : 'providerDetails.models.told')}</p>
     {(state === 'told' || state === 'empty') && <SourceLine provider={provider} field="models" />}
     {error !== null && (error.code === 'too_large'
       ? <p role="alert" className="text-sm text-warning">{t('providerSources.modelListingTooLarge')}</p>
@@ -207,6 +209,20 @@ function Suggestions({ provider, listing }: { provider: Provider; listing: UseQu
   const state = detailState(provider,'models');
   const shown = useViewShown();
   const refresh = useMutation({ mutationFn: () => refreshProvider(provider.id) });
+  // A list that was never read is read once when its manager first looks at it: the same read as Refresh, and only
+  // where the provider lacks nothing but its models (a key, a sign-in or a container that is not up cannot be read
+  // through). A new provider's Models tab opened on "not read yet" and waited for that press.
+  const { mutate: read } = refresh;
+  const asked = useRef(false);
+  const timeZone = useAppearance((appearance) => appearance.timeZone);
+  const now = useNow();
+  const lacksOnlyModels = provider.status === 'ready' || (provider.status === 'needs_setup' && providerState(provider, t, { locale, timeZone }, now).next === 'models');
+  const readable = lacksOnlyModels && (provider.runtime === null || provider.runtime.state === 'running');
+  useEffect(() => {
+    if (asked.current || !shown || state !== 'not_read_yet' || !readable) return;
+    asked.current = true;
+    read();
+  }, [shown, state, readable, read]);
   const [text, setText] = useState('');
   const q = useDebounced(text.trim());
   const [chosen, setChosen] = useState<readonly string[]>([]);
