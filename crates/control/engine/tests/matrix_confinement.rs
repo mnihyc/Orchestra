@@ -74,11 +74,8 @@ fn expected(case: &Case, arrangement: &str) -> Result<(&'static str, &'static st
     if !allowed.contains(&mode) || !agent.contains(&mode) {
         return Err("binding_invalid");
     }
-    // Bypass is offered only where another boundary confines the agent: an environment whose driver
-    // declares isolation. The rig's environment is on no host, so no driver declares it.
-    if mode == "bypass" {
-        return Err("binding_invalid");
-    }
+    // Bypass is whoever chooses it's own responsibility in every environment, isolated or not: it goes on to
+    // the sandbox rules below like every other mode.
     let connected = case.is("placement", "connected");
     let asked = match (case.get("sandbox"), case.get("env_default")) {
         ("unset", "unset") => "workspace", // only a person's machine reaches this: the rule keeps it so

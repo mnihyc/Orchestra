@@ -10,6 +10,7 @@ import type { DirectoryWork, RestorePlan, ReviewComment, Snapshot, SourceInfo, T
 import { denial } from '@/lib/permissions';
 import { graphemeCount } from '@/lib/grapheme';
 import { fencedCode } from '@/lib/fencedCode';
+import { recordedLimitWords } from '@/features/source/recordedLimit';
 
 /** Why a source could not be prepared, in the reader's words and with the act that fits. Source writes obey the machine's
  * policy; a protocol code never becomes the explanation: each code the preparation can fail with has its own sentence, and a
@@ -72,6 +73,8 @@ export function unrecordedReason(t: TFunction, snapshot: Snapshot | null): strin
 
 /** A whole-state failure is an explanation for the selected-file form, never a raw protocol code. */
 export function wholeUnavailableReason(t: TFunction, reason: string): string {
+  const limit = recordedLimitWords(t, reason);
+  if (limit !== null) return limit;
   if (/^entries:\d+$/u.test(reason)) return t('largeTree.reasons.entriesWithLimit', { count: Number(reason.slice('entries:'.length)) });
   switch (reason) {
     case 'entries': return t('largeTree.reasons.entries');
@@ -259,11 +262,22 @@ export function hunkChanged(comment: ReviewComment, liveDiff: string | null): bo
 }
 
 /** The icon and named menu use the same current permission, checkpoint and file-change decision. */
-export function restoreTurnActionState(thread: Thread | null, turn: Turn, hasChanges: boolean, readOnly: boolean, t: TFunction): { review: boolean; blocked: boolean; reason: string | null } {
+export function restoreTurnActionState(thread: Thread | null, turn: Turn, hasChanges: boolean, readOnly: boolean, t: TFunction, noFiles: string | null = null): { review: boolean; blocked: boolean; reason: string | null } {
   const reads = thread?.environment_permissions.includes('files.view') === true;
   const writes = thread?.environment_permissions.includes('files.manage') === true;
   const reason = readOnly ? t('messageVersions.activeActions') : !thread?.environment ? t('source.restore.noEnvironment')
     : !reads ? denial(t, 'files.view', thread.environment.name, thread.environment.owner) : !writes ? denial(t, 'files.manage', thread.environment.name, thread.environment.owner)
     : turn.completed_at === null ? t('thread.turnActions.turnRunning') : turn.before_snapshot_id === null && !hasChanges ? t('thread.turnActions.noCheckpoint') : null;
+  // Where the environment takes no files from Orch the restore stays where it is, shown unavailable with that one reason.
+  if (reason === null && noFiles !== null && thread !== null) return { review: false, blocked: true, reason: noFiles };
   return { review: reason !== null || thread === null, blocked: !reads || readOnly, reason };
+}
+
+/** What a restore plan does to the files, counting both: "2 files will be removed", "1 file will be restored · 2 removed". */
+export function restoreCountWords(t: TFunction, paths: readonly { action: 'add' | 'change' | 'remove' }[]): string {
+  const removed = paths.filter((path) => path.action === 'remove').length;
+  const restored = paths.length - removed;
+  if (restored === 0) return t('source.restore.willRemove', { count: removed });
+  if (removed === 0) return t('source.restore.willRestore', { count: restored });
+  return `${t('source.restore.willRestore', { count: restored })} · ${t('source.restore.willRemoveToo', { count: removed })}`;
 }

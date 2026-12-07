@@ -995,7 +995,7 @@ impl Environment {
                 self.invalidate_directory_views().await;
                 self.git_watches.changed(self, &[], true);
                 if let Some(states) = &self.file_states {
-                    states.invalidate("live_tree");
+                    states.go_live();
                 }
                 self.index.give_up(crate::index::LiveReason::Watches);
                 self.follow_index_with_watches();
@@ -1124,8 +1124,8 @@ impl Environment {
     ) -> bool {
         loop {
             if !self.index.state().is_full() {
-                states.invalidate("live_tree");
-                return false;
+                // The recorded files are walked, as a live tree has nothing else to go by.
+                states.go_live();
             }
             // The first walk of a large tree makes the baselines by itself when it ends.
             if !self.initial_scan_complete() {
@@ -1139,7 +1139,7 @@ impl Environment {
             let kept = Arc::clone(states);
             let pass = blocking(move || {
                 let index = &environment.index;
-                let complete = index.fully_observed();
+                let complete = index.fully_observed() || !index.state().is_full();
                 if !complete {
                     // Lost notices: the index walks the tree again, and the batch that ends that walk
                     // starts this worker again.
@@ -3008,7 +3008,9 @@ impl EnvHost {
             });
         };
         if !environment.index.state().is_full() {
-            states.invalidate("live_tree");
+            // Nothing tells a live tree what changed: its recorded files are walked again, in the
+            // background, for this recording to wait for.
+            states.go_live();
         } else if !environment.initial_scan_complete() {
             states.invalidate("indexing");
         } else if !environment.index.fully_observed() {
@@ -3063,6 +3065,9 @@ impl EnvHost {
                 }
             })
             .await?;
+            if !environment.index.state().is_full() && environment.initial_scan_complete() {
+                states.walk_again();
+            }
             let needs_seed = states.request(&directory, body.max_bytes);
             if needs_seed || states.needs_preparing(&directory) {
                 // A new directory and a re-enabled policy need their indexed baseline before
@@ -3555,7 +3560,30 @@ impl EnvHost {
             changed_paths,
             changed_paths_complete: environment.index.fully_observed(),
         };
-        if !environment.index.state().is_full() || !environment.index.fully_observed() {
+        if !environment.index.state().is_full() {
+            // The end of a turn on a live tree is recorded like its start: the recorded files are
+            // walked again, and the end waits for that pass (half of this command's own time at most).
+            states.go_live();
+            if environment.initial_scan_complete() {
+                states.walk_again();
+                environment.kick_file_states();
+                let patience = i64::from(
+                    orch_link_contract::commands::CommandKind::WorkspaceObserve.deadline_secs(),
+                ) / 2;
+                let ready_by = Time::new(
+                    self.inner.clock.time().get() + chrono::Duration::seconds(patience),
+                );
+                self.wait_for_file_states(
+                    &states,
+                    &environment,
+                    &directory,
+                    ready_by,
+                    true,
+                    &tokio_util::sync::CancellationToken::new(),
+                )
+                .await?;
+            }
+        } else if !environment.index.fully_observed() {
             return Ok(result);
         }
         let files = environment.files.clone();

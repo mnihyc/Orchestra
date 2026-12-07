@@ -557,6 +557,58 @@ async fn choosing_a_recording_wait_also_waits_for_initial_indexing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_turn_whose_files_were_not_recorded_is_stored_as_not_complete_with_the_reason() {
+    let world = World::new().await;
+    world.machine.handler.on(CommandKind::FsRecord, |_| {
+        Ok(CommandResult::FsRecord(FsRecordResult {
+            reason: Some("recorded_over:250000".to_owned()),
+            ..fallback()
+        }))
+    });
+    // The machine could say nothing of what the turn changed: no list, no whole end.
+    world
+        .machine
+        .handler
+        .on(CommandKind::WorkspaceObserve, |_| {
+            Ok(CommandResult::WorkspaceObserve(WorkspaceObserveResult {
+                end_patch_blob: None,
+                end_manifest_blob: None,
+                changed_paths: None,
+                changed_paths_complete: false,
+            }))
+        });
+    let thread = world.thread("Files that were not recorded").await;
+    world
+        .engine()
+        .submit_input(&Caller::session(world.ada), thread, queued("Write files"))
+        .await
+        .unwrap();
+    let turn = world.run_turn(thread, 0, "Done").await;
+    world.wait_followed_up(thread).await;
+    assert_eq!(
+        world
+            .scalar::<Option<bool>>(
+                "SELECT files_changed_complete FROM turns WHERE id=$1",
+                turn.turn_id
+            )
+            .await,
+        Some(false),
+        "a turn nobody recorded is not stored as one without changes"
+    );
+    assert_eq!(
+        world
+            .scalar::<Option<String>>(
+                "SELECT recording_notice FROM turns WHERE id=$1",
+                turn.turn_id
+            )
+            .await
+            .as_deref(),
+        Some("recorded_over:250000")
+    );
+    world.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_turn_that_starts_during_indexing_keeps_the_progress_that_explains_its_restore_point() {
     let world = World::new().await;
     world.machine.handler.on(CommandKind::FsRecord, |_| {
@@ -1240,6 +1292,68 @@ async fn a_large_directory_turn_has_a_changed_files_count_without_a_whole_record
     let details: serde_json::Value = sqlx::query_scalar("SELECT details FROM audit_log WHERE action = 'workspace.changed_by_agent' AND node_id = $1")
         .bind(thread).fetch_one(&mut *conn).await.unwrap();
     assert_eq!(details["paths"], json!(["code.txt", "new.txt"]));
+    // The changes read's account of the turn names the files a command wrote: no tool reported them.
+    let environment: orch_types::Id =
+        sqlx::query_scalar("SELECT environment_id FROM threads WHERE node_id = $1")
+            .bind(thread)
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+    for (thread_scope, turn_scope) in [
+        (Some(thread), Some(start.turn_id)),
+        (Some(thread), None),
+        (None, None),
+    ] {
+        assert_eq!(
+            orch_db::queries::environments::workspace::observed_paths(
+                &mut conn,
+                environment,
+                thread_scope,
+                turn_scope,
+            )
+            .await
+            .unwrap(),
+            ["code.txt", "new.txt"]
+        );
+    }
+    assert!(
+        orch_db::queries::environments::workspace::observed_paths(
+            &mut conn,
+            environment,
+            Some(thread),
+            Some(orch_types::new_id()),
+        )
+        .await
+        .unwrap()
+        .is_empty(),
+        "another turn observed nothing"
+    );
+    assert!(
+        orch_db::queries::environments::workspace::observed_paths(
+            &mut conn,
+            environment,
+            Some(orch_types::new_id()),
+            None,
+        )
+        .await
+        .unwrap()
+        .is_empty(),
+        "another thread of the environment did not observe these files"
+    );
+    // The turn carries its own line totals beside its observed paths, and is written at a sequence of the thread,
+    // so that a page that is open is sent both with the turn's end.
+    let (added, removed, written, thread_seq): (Option<i64>, Option<i64>, i64, i64) = sqlx::query_as(
+        "SELECT t.files_added, t.files_removed, t.seq_updated, th.next_seq - 1 FROM turns t JOIN threads th ON th.node_id = t.thread_id WHERE t.id = $1",
+    )
+    .bind(start.turn_id)
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!((added, removed), (Some(0), Some(0)));
+    assert!(
+        written > 0 && written <= thread_seq,
+        "the observation is a change of the thread, not a silent write"
+    );
     assert_eq!(world.began(CommandKind::GitStatus), 0);
     drop(conn);
     world
