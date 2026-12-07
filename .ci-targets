@@ -1,0 +1,3 @@
+web typecheck
+web lint
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line --grep "layout rules 1440px light en .*/thread/"
