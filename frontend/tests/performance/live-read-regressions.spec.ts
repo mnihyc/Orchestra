@@ -3,7 +3,7 @@ import { expect, test, type APIRequestContext, type Page, type Request } from '@
 import { ACME, PEOPLE, scenario, signIn, arrived } from '../e2e/support.ts';
 import { RUNS_ON } from '../doubles/fixtures.ts';
 
-const API = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/api/v1`;
+const API = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/api/v1`;
 const IDLE_MS = 60_000;
 const FIRST_LOAD = 8;
 /** The topic shows its team chat beside its settings: that chat's catch-up summary and generated subject are two reads more. */
