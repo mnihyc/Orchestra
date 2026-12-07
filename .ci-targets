@@ -1,0 +1,3 @@
+fmt
+test -p orch-envhost --lib
+test -p orch-envhost --test environment
