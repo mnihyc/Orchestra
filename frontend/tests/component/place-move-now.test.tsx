@@ -23,7 +23,7 @@ vi.mock('@/api/nodes', async (original) => {
   return { ...actual, previewMove: calls.preview, moveNode: calls.move, readNode: calls.read,
     nodeQuery: (id: string) => ({ queryKey: ['place-move-now', id], queryFn: () => calls.read(id) }) };
 });
-vi.mock('@/realtime/live', async (load) => ({ ...await load<object>(), useOrgTreeFeed: () => undefined }));
+vi.mock('@/realtime/live', async (load) => ({ ...await load<object>(), useOrgTreeFeed: () => undefined, useTreeBelow: () => ({ loaded: true, complete: true, error: null }) }));
 // The hook alone is drawn outside a router; an org's own move navigates, which these places do not.
 vi.mock('@tanstack/react-router', async (load) => ({ ...await load<object>(), useNavigate: () => vi.fn() }));
 
