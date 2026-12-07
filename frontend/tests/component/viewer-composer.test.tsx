@@ -206,7 +206,7 @@ describe.each(modes)('a live viewer at $width px in $theme', mode => {
     expect(box).toBeEnabled();
     fireEvent.change(box, { target: { value: 'Hold this input for model access.' } });
     await user.click(screen.getByRole('button', { name: i18n.t('composer.send') }));
-    expect(calls.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(thread.id), [{ type: 'text', text: 'Hold this input for model access.' }], 'queue', undefined, undefined, false);
+    expect(calls.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(thread.id), [{ type: 'text', text: 'Hold this input for model access.' }], 'queue', undefined, undefined, false, true);
     expect(calls.request).not.toHaveBeenCalled();
   });
 });

@@ -38,6 +38,7 @@ summary: 选择需要的角色、目录和网关，将机器连接到 Orch。
 Linux 目录环境遵循机器的常规策略。在 macOS 和 Windows 上，可到**机器 → 策略 → 原生系统确认**确认正在运行的连接器构建。替换可执行文件后需要重新确认。撤销确认会关闭已连接的目录环境并保留其数据。已注册的代理程序可独立运行。在已确认的 Windows 连接器上，可以访问共享目录内的文件及已运行的本机回环 VNC 服务。原生进程树、终端、挂载和监听端口转发各自需要相应的平台能力。macOS 上的执行器会报告其实际可用的 shell、程序和沙盒模式。
 
 与服务器一同安装的主机在列表和概览中标为**服务器主机**，其容器可能共享服务器的内核。
+从首次启动起，第一位管理员无需开启**以管理员身份**即可使用它；在其**访问**中列出之前，其他人都不能使用。
 授予“使用主机”或转交其所有权时，须确认服务器主机的提示。
 `orchctl doctor --config <file> --only node` 会报告是否有非系统管理员账号拥有“使用主机”权限，
 包括通过更高权限获得的使用权。已经确认的共享选择不会让节点的健康检查失败。
@@ -105,7 +106,7 @@ Linux 目录环境遵循机器的常规策略。在 macOS 和 Windows 上，可�
 
 1. 选择 Orch 可以管理其设置的角色。本机保存的设置始终优先。每个角色的**将其设置交给 Orch**一开始是关闭的，打开它就把这个角色的策略交出去。另一个单独的**专用**开关（**完全控制**）声明这是一台只做这件事的虚拟机或电脑，可以作为隔离边界。这是本机的同意，Orch 之后无法替你打开它。
 2. 选择**显示命令**，复制适合那台电脑操作系统的命令，并在那里运行。命令会随你的每个选择而变化，所以请使用完整的命令。它的令牌只能使用一次，与你的选择绑定，并会过期。命令过期后请更换。选择另一个位置也会生成新命令：请使用现在显示的那一条。
-3. 第一次连接到达时，Orch 会确认它，关闭对话框并打开这台机器的页面。已保存但仍离线的登记会继续等待。
+3. 第一次连接到达时，Orch 会确认它并打开这台机器的页面。已保存但仍离线的登记会继续等待。带有环境角色的机器会被询问**工作文件夹**，默认为 `~/orch`。安装程序会创建该文件夹并把它设为环境目录（`--folder`，Windows 上为 `-Folder`），随后对话框会在那里登记一个以机器和文件夹命名的环境，并提供**在此新建线程**。带有智能体角色的机器还会被询问**使用找到的智能体程序**，默认打开：安装程序会把在那台电脑上找到的智能体程序（例如 Claude Code）列入机器自己的限制（`--programs found`，Windows 上为 `-Programs found`），对话框随后为每个程序登记一个档案；你选择**使用此登录**后，该程序在那里保存的登录会登记为提供方。**在此新建线程**随后会用这个程序开始。之后也可以在那台电脑上完成：`orch-connector programs` 显示找到的和已列入的程序，`orch-connector programs use-found` 把找到的列入。同一屏还会询问**工具权限**：*这台电脑能保持的最严格级别*（默认）、*仅工作区*或*完全访问*（`--tool-access keep|workspace|full`，Windows 上为 `-ToolAccess`）。安装程序随后设置机器自己的智能体工具上限（`agent.max_sandbox`），并说明设置了什么及原因，例如 Claude Code 的沙箱需要 bubblewrap 和 socat 而它们没有安装时设为完全访问。`orch-connector tool-access` 显示当前值，`orch-connector tool-access keep|workspace|full` 重新设置。这不会把任何东西交给 Orch。**选项**下的**Orch 的文件更改**和**Orch 的终端**（`--doors files,terminal|none`，Windows 上为 `-Doors`）会打开机器自己的策略默认关闭的两扇门（`environment.remote_write` 与 `environment.terminal`），安装程序为每一项输出“File changes from Orch: allowed”或“Terminals from Orch: allowed”。自己的电脑默认开启，供他人使用的机器默认关闭；之后也可以在那台电脑上完成：`orch-connector policy set environment.remote_write true`、`orch-connector policy set environment.terminal true`。旁边的**文件夹**（`--folders home|folder`，Windows 上为 `-Folders`）决定环境可以建在哪些目录：自己的电脑上是整个主目录，因此线程可以在其中任何目录运行；为他人使用而添加的机器则只有工作文件夹。安装程序会输出“The home directory … is a directory for environments on this machine”，之后也可以用 `orch-connector env add-root <目录>` 完成同样的事。这一屏的其余内容（连接器如何保持运行、网关、另一个实例、角色以及机器归属）都在**选项**下。
 
 在 Linux 和 macOS 上，命令里可能带有 `--roles environment,agent --delegate environment,agent --dedicated`。Windows 使用 `-Roles`、`-Delegate` 和 `-Dedicated`。`--delegate-policy`（`-DelegatePolicy`）则把策略的每一个键都交出去。只有在登记被信任之后，连接器才会保存角色及其设置部分。没有选择角色的旧令牌保持之前的默认行为。
 
