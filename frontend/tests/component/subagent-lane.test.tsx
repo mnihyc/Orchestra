@@ -489,7 +489,7 @@ it('shows local agents before the conversation paints, then pages and searches t
     next_before: options.q === '' && before === null ? 10 : null, total: 3, seq: 20 }));
   function Register({ painted }: { painted: boolean }) {
     const catalog = useAgentCatalog(THREAD, undefined, painted);
-    return <><AgentsFace entries={catalog.entries} count={catalog.count} /><AgentsPanel entries={catalog.entries} history={catalog.history} current={null} onMain={vi.fn()} onOpen={vi.fn()} onEnd={null} /></>;
+    return <><AgentsFace entries={catalog.entries} /><AgentsPanel entries={catalog.entries} history={catalog.history} current={null} onMain={vi.fn()} onOpen={vi.fn()} onEnd={null} /></>;
   }
   const view = show(<Register painted={false} />);
   expect(calls.outline).not.toHaveBeenCalled();
@@ -499,7 +499,8 @@ it('shows local agents before the conversation paints, then pages and searches t
   view.rerender(<Register painted />);
   expect(await screen.findByText('Recent reviewer')).toBeVisible();
   expect(calls.outline).toHaveBeenCalledTimes(1);
-  expect(screen.getByText(i18n.t('thread.agents.count', { count: 3 }))).toBeVisible();
+  // The button counts the agents that work now: the main agent's turn and the one running reviewer.
+  expect(screen.getByText(i18n.t('thread.agents.count', { count: 1 }))).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: i18n.t('ui.pagination.more') }));
   expect(await screen.findByText('Earlier reviewer')).toBeVisible();
   await userEvent.type(screen.getByRole('textbox', { name: i18n.t('thread.agents.search') }), 'Hidden reviewer');

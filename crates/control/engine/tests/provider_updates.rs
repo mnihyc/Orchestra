@@ -122,6 +122,47 @@ async fn updating_a_provider_retains_the_state_volume_and_the_same_provider_and_
     world.engine().stop();
 }
 
+/// A provider made with every default said "Update available" from its first minute: the page compared its unit with
+/// less than the unit was made from (no needs, no program list).
+#[tokio::test]
+async fn a_provider_unit_made_a_moment_ago_is_not_behind_its_template_and_a_changed_template_is_said()
+ {
+    use orch_api_contract::environment::UpdateWhat;
+    let (world, _host, _provider, runtime, _unit) = fixture().await;
+    let mut conn = world.pool.acquire().await.unwrap();
+    let fresh = world
+        .engine()
+        .pending_runtime_updates(&mut conn, &[runtime])
+        .await
+        .unwrap();
+    assert!(
+        fresh[&runtime].is_empty(),
+        "a unit made a moment ago is behind nothing: {:?}",
+        fresh[&runtime]
+    );
+    // The comparison is a live one: a template that did change is said.
+    sqlx::query(
+        "UPDATE env_templates SET spec = jsonb_set(spec,'{image}','\"busybox:newer\"') WHERE kind = 'provider'",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let changed = world
+        .engine()
+        .pending_runtime_updates(&mut conn, &[runtime])
+        .await
+        .unwrap();
+    assert!(
+        changed[&runtime]
+            .iter()
+            .any(|update| update.what == UpdateWhat::Template),
+        "a changed template is an update: {:?}",
+        changed[&runtime]
+    );
+    drop(conn);
+    world.engine().stop();
+}
+
 #[tokio::test]
 async fn a_provider_whose_successor_lost_its_sign_in_goes_back_to_its_old_unit() {
     let (world, host, provider, old, unit) = fixture().await;

@@ -87,7 +87,7 @@ async fn choosing_a_supported_default_does_not_widen_the_places_allowed_modes() 
             .fetch_one(world.pool.pool())
             .await
             .unwrap();
-    let expected = format!("Ask: {}", orch_engine::sessions::APPROVAL_NOT_ALLOWED);
+    let expected = orch_engine::sessions::disallowed_approval_detail(ApprovalMode::Ask);
     assert_eq!(detail.as_deref(), Some(expected.as_str()));
     let mut conn = world.pool.acquire().await.unwrap();
     let resolved = orch_engine::resolved::load(&mut conn, thread)
@@ -177,7 +177,7 @@ async fn an_explicit_birth_mode_is_kept_only_when_the_program_offers_it() {
             assert!(matches!(
                 made,
                 Err(orch_engine::binding::CreateThreadError::Setting(reason))
-                    if reason == orch_engine::sessions::APPROVAL_UNSUPPORTED
+                    if reason == orch_engine::sessions::unsupported_approval_detail(ApprovalMode::OnRequest)
             ));
         }
     }
