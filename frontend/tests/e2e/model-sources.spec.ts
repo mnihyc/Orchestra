@@ -5,7 +5,7 @@ import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { id } from '../doubles/fixtures';
 import { scenario, signIn } from './support';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const PROVIDER = id(0x22, 1);
 const MODEL = 'source-evidence-model';
 async function control(path: string, body: unknown) {
