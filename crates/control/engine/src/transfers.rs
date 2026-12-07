@@ -4,8 +4,8 @@
 //! of a machine, a fork, the files of a new environment, a recreated unit) is the transfer's own. It
 //! is never recorded as a cached version of a file. The transfer pins what it brings, as soon as the
 //! source has uploaded it, so that nothing collects it while the destination fetches it; and it lets
-//! go of every pin once, whatever its end, with [`release_transfer`]. What nothing else holds is then
-//! gone from the server at once ([`Released::settle`]), not after the grace that ordinary content gets.
+//! go of every pin once, whatever its end, with `release_transfer`. What nothing else holds is then
+//! gone from the server at once (`Released::settle`), not after the grace that ordinary content gets.
 //!
 //! Whether a place relays at all is its setting `storage.relay_transfers` ([`relay_on`]): a place that chose
 //! to cache keeps what it always did, the grace.
@@ -32,6 +32,9 @@ pub enum RetirementWhen {
     TransferEnded(DateTime<Utc>),
     /// Ordinary unreferenced content has had its configured grace.
     IdleSince(DateTime<Utc>),
+    /// The last owner of the content let it go at this time, as a person's removal of an archive does: nothing
+    /// refers to it any more, so it goes now, whether or not it was ever carried for a transfer.
+    Released(DateTime<Utc>),
 }
 
 /// What physical retirement removed from the catalogue in this run.
@@ -86,6 +89,7 @@ pub async fn retire_blobs(
             let (idle_since, inclusive, keep_private_uploads, relay_only) = match when {
                 RetirementWhen::TransferEnded(at) => (at, true, true, true),
                 RetirementWhen::IdleSince(at) => (at, false, false, false),
+                RetirementWhen::Released(at) => (at, true, true, false),
             };
             let rows = storage::lock_blob_retirements(
                 &mut tx,

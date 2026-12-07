@@ -215,6 +215,7 @@ pub fn arrangements() -> Vec<ArrangementEntry> {
         tool_sets: None,
     };
     vec![
+        plain(ArrangementType::Together),
         ArrangementEntry {
             kind: ArrangementType::Separated,
             executor: Some(EXECUTOR.to_owned()),
@@ -223,7 +224,6 @@ pub fn arrangements() -> Vec<ArrangementEntry> {
         },
         plain(ArrangementType::KeySeparated),
         plain(ArrangementType::CredentialShared),
-        plain(ArrangementType::Together),
     ]
 }
 
@@ -661,9 +661,14 @@ mod tests {
             [ArrangementType::Separated],
             "new native connections keep the credential where it is by default"
         );
-        let first = &declared.arrangements[0];
+        let first = declared.separated().next().unwrap();
         assert_eq!(first.executor.as_deref(), Some(EXECUTOR));
         assert_eq!(first.executor_version, Some(ExecutorBuild::Same));
+        assert_eq!(
+            declared.arrangements[0].kind,
+            ArrangementType::Together,
+            "one machine that is both places runs the program in the workspace before the way apart"
+        );
     }
 
     #[test]
