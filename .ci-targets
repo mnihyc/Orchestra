@@ -1,0 +1,4 @@
+web-e2e tests/e2e/measure-pages.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/frame-review.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/topic-tabs-wrap.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/topic-agents.spec.ts --retries=0 --reporter=line

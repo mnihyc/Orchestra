@@ -71,5 +71,6 @@ it('keeps a healthy or replaced cap out of the status and gives a reached cap pr
 
 it('summarizes only the changes in the supplied thread result', () => {
   const changes = [{ path: 'app.ts', added: 12, removed: 1 }, { path: 'util.ts', added: 2, removed: 3 }] as EnvironmentChange[];
-  expect(changeTotals(changes)).toEqual({ files: 2, added: 14, removed: 4 });
+  expect(changeTotals({ changes, observed: [] })).toEqual({ files: 2, added: 14, removed: 4 });
+  expect(changeTotals({ changes, observed: ['made-by-command.txt', 'app.ts'] })).toEqual({ files: 3, added: 14, removed: 4 });
 });

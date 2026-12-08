@@ -263,6 +263,8 @@ pub async fn begin(ctx: &Ctx) -> ApiResult<(Tx, Guard)> {
     } else {
         ctx.app.db.begin().await?
     };
+    // This transaction is the attempt's: what it reads is remembered once the identity statement armed the watch.
+    tx.remember_attempt();
     let guard = check(ctx, &mut tx).await?;
     Ok((tx, guard))
 }
@@ -448,8 +450,18 @@ pub async fn current_http_identity(
                 // for each other, while ordinary writes check the scope's epoch at commit.
                 rows::hold_change(conn, &place).await?;
             }
-            rows::lock_identity_for_write(conn, original.id(), credential, authority_change, place)
-                .await?
+            let locked = rows::lock_identity_for_write(
+                conn,
+                original.id(),
+                credential,
+                authority_change,
+                place,
+            )
+            .await?;
+            // The identity statement recorded the epochs this attempt commits under: from here the facts it reads are
+            // remembered (each first read arms the watch for its org, as every read of an attempt does).
+            orch_db::pool::attempt_watch_armed(conn);
+            locked
         }
         // A read checks its credential in its own snapshot and locks no row, so it writes nothing and its commit
         // waits for no disk: a sign-out or revocation committed before the check refuses it, and a read already past

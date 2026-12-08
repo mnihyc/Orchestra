@@ -196,6 +196,10 @@ pub struct Runtime {
     pub remove_at: Option<Time>,
     /// The environment, for an environment's runtime.
     pub environment: Option<EnvironmentRef>,
+    /// Whether the place of its environment is in the Trash: the environment's page opens again once the place is
+    /// restored, and the unit is stopped or removed here meanwhile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_trash: bool,
     /// The provider, for a provider's runtime.
     pub provider: Option<ProviderRef>,
     /// When something last happened in it.
@@ -477,7 +481,7 @@ pub enum BundledNodeEnrollment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ServerUpdateAvailability {
-    /// The current bundled node offers the host Docker path.
+    /// The current bundled node can run the installation's updater.
     Ready,
     /// No active node is marked as bundled with this installation.
     NoBundledNode,
@@ -485,8 +489,8 @@ pub enum ServerUpdateAvailability {
     AmbiguousBundledNodes,
     /// The bundled node has no current connection.
     NodeOffline,
-    /// The node cannot use the installation's local Docker daemon.
-    DockerUnavailable,
+    /// The bundled node cannot run the installation's updater.
+    UpdaterUnavailable,
 }
 
 /// One explicit offer selected by a system administrator, never a download URL or a shell command.
