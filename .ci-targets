@@ -1,0 +1,4 @@
+test -p orch-engine --test environment_moves
+test -p orch-engine --test matrix_confinement
+test -p orch-engine --test background_wake
+test -p orch-engine --test lifecycle

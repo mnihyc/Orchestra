@@ -228,6 +228,8 @@ async fn a_resumed_process_can_reuse_a_native_uuid_without_reusing_its_previous_
     actor.opened.as_ref().unwrap();
     let before = actor.collect().await;
     assert_unrecognized(&before, "Claude Code", "future_update", 1).unwrap();
+    // A file the first process read at its start is written: the next turn starts a process that resumes.
+    std::fs::write(actor.home().join("CLAUDE.md"), "written between the turns").unwrap();
     actor
         .handle
         .ask(|reply| Command::StartTurn {
@@ -276,6 +278,101 @@ async fn a_resumed_process_can_reuse_a_native_uuid_without_reusing_its_previous_
             .args
             .windows(2)
             .any(|args| args[0] == "--resume" && args[1] == SESSION)
+    );
+    actor.close().await;
+}
+
+#[tokio::test]
+async fn a_process_serves_the_next_turn_until_a_file_it_read_at_its_start_is_written() {
+    let user = |turn: Id, text: &str| {
+        to_native(
+            json!({"type":"user","uuid":turn,"message":{"role":"user","content":[{"type":"text","text":text}]}}),
+        )
+    };
+    let ended = |turns: u64, capture: &str| {
+        vec![
+            from_native(
+                json!({"type":"result","subtype":"success","is_error":false,"num_turns":turns,"result":""}),
+            ),
+            to_native(
+                json!({"type":"control_request","request_id":{"$replay_capture":capture},"request":{"subtype":"get_context_usage","detail":"summary"}}),
+            ),
+            from_native(
+                json!({"type":"control_response","response":{"subtype":"error","request_id":{"$replay_ref":capture},"error":"No breakdown in this fixture"}}),
+            ),
+        ]
+    };
+    let second_turn = Id::from_u128(5);
+    let third_turn = Id::from_u128(6);
+    // One process takes the first two inputs; the second process exists only for the third.
+    let mut first = handshake();
+    first.push(input());
+    first.extend(ended(1, "context-first"));
+    first.push(user(second_turn, "Second corpus input"));
+    first.extend(ended(2, "context-second"));
+    first.extend(barrier());
+    let mut second = handshake();
+    second.push(user(third_turn, "Third corpus input"));
+    second.extend(ended(3, "context-third"));
+    second.extend(barrier());
+    let scripts = Scripts::new(
+        vec![first, second],
+        orch_testkit::clock::manual(),
+        Bindings::new(),
+    );
+    let mut actor = Actor::start_with_scripts(scripts.clone(), Origin::New, false, false).await;
+    actor.opened.as_ref().unwrap();
+    let mut rows = collect_through(&mut actor.events, "turn.completed", WAIT)
+        .await
+        .unwrap();
+    // Work in the directory is no file a starting process reads.
+    std::fs::write(actor.home().join("notes-of-the-work.txt"), "work").unwrap();
+    actor
+        .next_turn(second_turn, "Second corpus input")
+        .await
+        .unwrap();
+    rows.extend(
+        collect_through(&mut actor.events, "turn.completed", WAIT)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(
+        scripts.launched.lock().unwrap().len(),
+        1,
+        "the second turn is taken by the process of the first"
+    );
+    std::fs::write(actor.home().join("CLAUDE.md"), "written between the turns").unwrap();
+    actor
+        .next_turn(third_turn, "Third corpus input")
+        .await
+        .unwrap();
+    rows.extend(
+        collect_through(&mut actor.events, "turn.completed", WAIT)
+            .await
+            .unwrap(),
+    );
+    let completed: Vec<_> = rows
+        .iter()
+        .filter(|row| row.name == "turn.completed")
+        .map(|row| row.body["turn_id"].clone())
+        .collect();
+    assert_eq!(
+        completed,
+        vec![json!(turn()), json!(second_turn), json!(third_turn)]
+    );
+    assert!(!rows.iter().any(|row| row.name == "session.lost"));
+    let starts = scripts.launched.lock().unwrap().clone();
+    assert_eq!(
+        starts.len(),
+        2,
+        "the turn after the instruction file was written starts a process"
+    );
+    assert!(
+        starts[1]
+            .args
+            .windows(2)
+            .any(|args| args[0] == "--resume" && args[1] == SESSION),
+        "and that process resumes the conversation"
     );
     actor.close().await;
 }
