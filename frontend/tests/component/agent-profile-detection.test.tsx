@@ -66,6 +66,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
   it('fills a confirmed program, labels actual observations, and preserves overrides through changed reports', async () => {
     await setLocale(locale); document.documentElement.dataset.theme = theme; const t = i18n.getFixedT(locale); const user = userEvent.setup(); open();
     expect(await screen.findByRole('combobox', { name: t('agents.add.harness') })).toHaveValue('');
+    // Nothing is chosen yet: the button that waits says what for.
+    expect(screen.getByRole('button', { name: t('agents.add.submit') })).toHaveAccessibleDescription(t('agentCreation.why.program'));
     await chooseMachine(user);
     const facts = screen.getByLabelText(t('agentDetection.title'));
     expect(within(facts).getByText('installed-2')).toBeInTheDocument(); expect(within(facts).queryByText('catalogue-99')).not.toBeInTheDocument();
@@ -73,6 +75,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     expect(within(facts).getByText(t('agentDetection.automatic'))).toBeInTheDocument();
     expect(calls.create).not.toHaveBeenCalled(); expect(calls.register).not.toHaveBeenCalled();
     await user.click(screen.getByRole('combobox', { name: t('agents.add.harness') })); await user.click(screen.getByRole('option', { name: 'Claude Code' }));
+    expect(screen.getByRole('button', { name: t('agents.add.submit') })).not.toHaveAccessibleDescription(t('agentCreation.why.program'));
     await user.click(screen.getByLabelText(t('agents.add.name'))); await user.paste('My retained profile');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Fixture home' }), 'other-home');
     await refresh({ ...machine, facts: { ...machine.facts as object, harnesses: [

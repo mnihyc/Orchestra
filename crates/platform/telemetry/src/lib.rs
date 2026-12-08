@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod cost;
 pub mod database;
 pub mod logging;
 pub mod metrics;

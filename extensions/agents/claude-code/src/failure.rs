@@ -354,19 +354,20 @@ pub fn classify<Z: TimeZone>(
     } else {
         row.retryable
     };
-    let mut error = TurnError::new(
-        row.code,
-        &message_of(&row, &facts, resets_at, &sentence),
-        retryable,
-    )
-    .resetting_at(resets_at)
-    .cut_short(incomplete)
-    .limited((row.code == turn_error::PROVIDER_EXHAUSTED).then(|| {
-        limit_of(
-            facts.limit.and_then(|limit| limit.kind.as_deref()),
-            retryable,
-        )
-    }));
+    let signed_out = row.code == turn_error::PROVIDER_UNAUTHORIZED && says_not_signed_in(&sentence);
+    let mut message = message_of(&row, &facts, resets_at, &sentence);
+    if signed_out {
+        "The program is not signed in.".clone_into(&mut message);
+    }
+    let mut error = TurnError::new(row.code, &message, retryable)
+        .resetting_at(resets_at)
+        .cut_short(incomplete)
+        .limited((row.code == turn_error::PROVIDER_EXHAUSTED).then(|| {
+            limit_of(
+                facts.limit.and_then(|limit| limit.kind.as_deref()),
+                retryable,
+            )
+        }));
     if row.code == turn_error::PROVIDER_EXHAUSTED {
         error.window = facts
             .limit
@@ -382,9 +383,19 @@ pub fn classify<Z: TimeZone>(
     if !sentence.trim().is_empty() {
         error = error.saying(&said(&sentence, &notes.retries, row.retryable));
     }
-    error.reason = shared(&facts).reason;
+    error.reason = if signed_out {
+        Some(turn_error::REASON_SIGNED_OUT.to_owned())
+    } else {
+        shared(&facts).reason
+    };
     error.status = facts.status;
     error
+}
+
+/// Whether the program says that nothing is signed in ("Not logged in · Please run /login"), which is no vendor's
+/// refusal of a credential that was there: there was none to refuse.
+fn says_not_signed_in(sentence: &str) -> bool {
+    sentence.to_ascii_lowercase().contains("not logged in")
 }
 
 /// The limit a `rate_limit_info` names by its window: the plan's session or week, one family's week, or the

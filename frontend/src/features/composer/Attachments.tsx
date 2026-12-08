@@ -30,7 +30,11 @@ import { Button } from '@/ui/Button';
 import { Badge } from '@/ui/Badge';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { cx } from '@/ui/cx';
+import { useComposerPhone } from '@/features/composer/ComposerFrame';
 import { UploadHelp } from '@/features/composer/UploadHelp';
+import { useGuideEntry } from '@/features/help/guideEntries';
+import { useHelpOpener } from '@/features/help/open';
+import { UPLOAD_HELP, uploadHelpHeading } from '@/help/uploads';
 import { JobActivityLine } from '@/features/change/Progress';
 export { carriesFiles } from '@/lib/drop';
 
@@ -38,13 +42,21 @@ export { carriesFiles } from '@/lib/drop';
 export function AttachButton({ onPress, label, disabled = false, onFile, onDocument, fileReason = false, help = 'message-files', extras = [] }: { onPress: () => void; label?: string; disabled?: boolean; onFile?: () => void; onDocument?: () => void; fileReason?: string | false; help?: 'message-files' | 'documents'; extras?: readonly MenuEntry[] }) {
   const { t } = useTranslation();
   const name = label ?? t(onFile !== undefined && onDocument !== undefined ? 'composer.plus.label' : 'composer.attach');
+  // On a phone the row has no room for the question mark: the same help is the menu's last entry (the help of `UPLOAD_HELP[help]`, which `UploadHelp` draws beside the plus on a wider row).
+  const phone = useComposerPhone();
+  const openHelp = useHelpOpener();
+  const entry = UPLOAD_HELP[help];
+  const heading = uploadHelpHeading(help);
+  const { hidden: helpHidden } = useGuideEntry(entry.article, heading);
+  const helpEntries: MenuEntry[] = phone && !helpHidden ? [{ id: 'help', label: t('composer.plus.help'), onSelect: () => openHelp(entry.article, heading) }] : [];
   const button = onFile !== undefined && onDocument !== undefined ? <Menu label={name} side="top" trigger={<IconButton size="sm" label={name} icon={<Plus aria-hidden />} disabled={disabled} />} entries={[
     { id: 'upload', label: t('composer.plus.upload'), onSelect: onPress },
     { id: 'file', label: t('composer.plus.file'), disabled: fileReason, onSelect: onFile },
     { id: 'document', label: t('composer.plus.document'), onSelect: onDocument },
     ...(extras.length === 0 ? [] : [{ type: 'separator', id: 'acts-separator' } as MenuEntry, ...extras]),
+    ...(helpEntries.length === 0 ? [] : [{ type: 'separator', id: 'help-separator' } as MenuEntry, ...helpEntries]),
   ]} /> : <IconButton size="sm" label={name} icon={<Paperclip aria-hidden />} disabled={disabled} onClick={onPress} />;
-  return <span className="inline-flex items-center gap-0.5">{button}<UploadHelp topic={help} /></span>;
+  return <span className="inline-flex items-center gap-0.5">{button}{!phone && <UploadHelp topic={help} />}</span>;
 }
 
 interface UploadQueue {
@@ -169,7 +181,7 @@ function ReadyAttachment({ part, index, onRemove, destination, readPaste, onPast
     <div className={cx('flex min-w-0 flex-wrap items-center gap-y-1', part.type === 'pasted_text' ? 'gap-x-1' : 'gap-x-2')}>
       {part.type === 'pasted_text' ? <div className="flex w-full min-w-0 items-center gap-1"><FileText aria-hidden className="size-4 shrink-0 text-text-muted" /><button type="button" className="focus-inset min-w-0 truncate text-left" aria-expanded={open} onClick={() => setOpen(!open)}>{name}</button><UploadHelp topic="pasted-text" />
         <span className="min-w-0 flex-1 truncate text-text-muted tabular-nums" title={characterLabel ?? undefined}>{characterLabel}</span>
-        {onRemove !== undefined && <IconButton size="sm" label={t('uploads.remove', { name })} icon={<X aria-hidden />} onClick={() => onRemove(index)} />}</div> : part.blob === null ? part.type === 'file' && <FilePathAttachment path={part.path} name={part.name} size={part.size} /> : <FileAttachment source={blobSource('upload', '', part.blob, part.name, 'size' in part ? part.size : undefined, 'media_type' in part ? part.media_type : undefined)} />}
+        {onRemove !== undefined && <IconButton size="sm" label={t('uploads.remove', { name })} icon={<X aria-hidden />} onClick={() => onRemove(index)} />}</div> : part.blob === null ? part.type === 'file' && <FilePathAttachment path={part.path} name={part.name} size={part.size} /> : <FileAttachment row source={blobSource('upload', '', part.blob, part.name, 'size' in part ? part.size : undefined, 'media_type' in part ? part.media_type : undefined)} />}
       {part.type === 'pasted_text' && onPasteDelivery !== undefined && <>
         <SegmentedControl<'inline' | 'file'> size="sm" label={t('uploads.pasteDelivery')} value={part.delivery ?? (inlinePaste === undefined ? null : inlinePaste ? 'inline' : 'file')}
           onValueChange={(value) => onPasteDelivery(part, value)} segments={[{value:'inline',name:t('uploads.inMessage')},{value:'file',name:t('uploads.asFile')}]} />
