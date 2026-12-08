@@ -1,0 +1,3 @@
+web-e2e tests/e2e/topic-order.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/measure-pages.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/frame-review.spec.ts --retries=0 --reporter=line

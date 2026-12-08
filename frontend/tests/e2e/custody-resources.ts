@@ -3,6 +3,7 @@ import tokenDensity from '../../../crates/control/engine/data/token-density.json
 import { expect, type Page } from '@playwright/test';
 import type { Agent, Environment, FactTarget, HiddenItem, Provider, ProviderModel } from '../../src/generated/api-types';
 import { resourceRows } from '../../src/api/listed';
+import { readsApartFromOpening } from './support';
 
 export type Kind = 'provider' | 'model' | 'agent' | 'environment';
 export interface Fixture {
@@ -53,6 +54,9 @@ export async function resourceFixture(page: Page, kind: Kind, headers: Record<st
 export async function resourceLive(page:Page,source:Fixture) {
   // The authorized native row also reaches the page through cached directory
   // entries and the user feed. All fixture projections must agree with its point read.
+  // A built page asks its first reads in one opening request, which none of the routes below sees: with it
+  // refused the page asks each read itself, and this fixture's row is the one it shows.
+  await readsApartFromOpening(page);
   const mirror=(value:unknown):unknown=>{
     if(Array.isArray(value))return value.map(mirror);
     if(typeof value!=='object'||value===null)return value;
