@@ -128,15 +128,27 @@ it('withdraws an old attachment when the current thread source revision changes'
 it('does not fan out from an environment thread list before gateway details are opened', async () => {
   show(<ThreadGatewayDetails threadId={tunnel.thread_id} />);
   expect(calls.thread).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByText(i18n.t('regionalGateways.toolConnection'), { exact: true }));
+  await userEvent.click(screen.getByRole('button', { name: i18n.t('regionalGateways.toolConnection') }));
   await screen.findByText('Asia tools', { exact: true });
   expect(calls.thread).toHaveBeenCalledExactlyOnceWith(tunnel.thread_id);
 });
 
-it('reads a fresh pair when an unreported thread gateway is inspected', async () => {
-  calls.thread.mockResolvedValueOnce({ ...tunnel, state: 'unknown', attached_gateway_id: null });
+it('draws nothing in the conversation while the connection is the ordinary one', async () => {
+  calls.thread.mockResolvedValue({ ...tunnel, state: 'unknown', attached_gateway_id: null });
   show(<ThreadGatewayStatus threadId={tunnel.thread_id} executionRevision={1} line />);
-  await userEvent.click(await screen.findByText(i18n.t('regionalGateways.toolConnection'), { exact: true }));
+  await waitFor(() => expect(calls.thread).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByText(i18n.t('regionalGateways.toolConnection'), { exact: true })).not.toBeInTheDocument();
+});
+
+it('reads a fresh pair when an unreported thread gateway is inspected in Diagnostics, folded under the product\'s own chevron', async () => {
+  calls.thread.mockResolvedValueOnce({ ...tunnel, state: 'unknown', attached_gateway_id: null });
+  const view = show(<ThreadGatewayStatus threadId={tunnel.thread_id} executionRevision={1} line diagnostics />);
+  const fold = await screen.findByRole('button', { name: i18n.t('regionalGateways.toolConnection') });
+  expect(fold).toHaveAttribute('aria-expanded', 'false');
+  expect(view.container.querySelector('details')).toBeNull();
+  await userEvent.click(fold);
+  expect(fold).toHaveAttribute('aria-expanded', 'true');
   await screen.findByText('Asia tools', { exact: true });
   expect(calls.thread).toHaveBeenCalledTimes(2);
 });
