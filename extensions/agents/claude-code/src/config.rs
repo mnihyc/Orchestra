@@ -162,6 +162,14 @@ pub const STDERR_KEPT_LINES: usize = 40;
 /// the harness writes is larger than a request it can make of its model (32 MiB) plus its framing.
 pub const FRAME_MAX_BYTES: usize = 64 * 1024 * 1024;
 
+/// How many entries of the configuration directories (rules, commands, skills, agents, output styles) a stamp of
+/// what a starting process reads holds ([`crate::directory_files`]). Those of a large project are some hundreds of
+/// files, and looking at one takes microseconds, so a whole stamp stays within a few milliseconds on Linux and some
+/// tens on Windows, where looking at a file costs ten times as much: far less than the start of a process it saves.
+/// A session with more is not stamped and is started again before every turn, which is what a stamp of tens of
+/// thousands of entries would cost there anyway. Profiles can change this default; `0` takes no stamp at all.
+pub const DEFAULT_STAMP_ENTRIES: u64 = 4_096;
+
 /// How many failed attempts in a row the harness announces before a turn says so to the people watching:
 /// the first retries are routine, the fifth is not. Profiles can change this default.
 pub const RETRY_NOTICE_ATTEMPT: u64 = 5;
@@ -209,6 +217,10 @@ pub struct ProfileConfig {
     /// is kept, and the engine refuses a profile that sets it so long that the wait and those 8 seconds do not fit
     /// under what the engine gives an unanswered interrupt.
     pub child_usage_wait_ms: u64,
+    /// How many entries of rules, commands, skills, agents and output styles a stamp of what a starting process
+    /// reads holds (see [`DEFAULT_STAMP_ENTRIES`]). A session with more is started again before every turn; `0`
+    /// takes no stamp, so every session whose files are on this machine is.
+    pub stamp_entries: u64,
 }
 
 impl Default for ProfileConfig {
@@ -223,6 +235,7 @@ impl Default for ProfileConfig {
             stop_grace_secs: DEFAULT_STOP_GRACE_SECS,
             retry_notice_attempt: RETRY_NOTICE_ATTEMPT,
             child_usage_wait_ms: DEFAULT_CHILD_USAGE_WAIT_MS,
+            stamp_entries: DEFAULT_STAMP_ENTRIES,
         }
     }
 }
@@ -258,6 +271,9 @@ impl ProfileConfig {
         }
         if let Some(wait) = map.get("child_usage_wait_ms").and_then(Json::as_u64) {
             options.child_usage_wait_ms = wait;
+        }
+        if let Some(entries) = map.get("stamp_entries").and_then(Json::as_u64) {
+            options.stamp_entries = entries;
         }
         if let Some(sources) = map.get("setting_sources").and_then(Json::as_str) {
             let known = ["user", "project", "local"];
@@ -324,6 +340,21 @@ mod tests {
         assert_eq!(
             ProfileConfig::from_json(&json!({ "stop_grace_secs": 2 })).stop_grace(),
             Some(Duration::from_secs(2))
+        );
+    }
+
+    #[test]
+    fn the_size_of_a_stamp_is_a_default_a_profile_can_change() {
+        assert_eq!(ProfileConfig::default().stamp_entries, 4_096);
+        for value in [0, 100, 1_000_000] {
+            assert_eq!(
+                ProfileConfig::from_json(&json!({"stamp_entries":value})).stamp_entries,
+                value
+            );
+        }
+        assert_eq!(
+            ProfileConfig::from_json(&json!({"stamp_entries":"many"})).stamp_entries,
+            4_096
         );
     }
 

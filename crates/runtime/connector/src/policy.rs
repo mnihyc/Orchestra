@@ -91,8 +91,19 @@ fn resolve_environment_path(
             "an existing directory must be an absolute path".into(),
         ));
     }
-    let real = std::fs::canonicalize(path)
-        .map_err(|error| refused(format!("cannot open {}: {error}", path.display())))?;
+    // Said in a person's words where the cause is plain: this text is shown beside the field they typed the path in.
+    let real = std::fs::canonicalize(path).map_err(|error| {
+        refused(match error.kind() {
+            std::io::ErrorKind::NotFound => {
+                format!("there is no {} on this machine", path.display())
+            }
+            std::io::ErrorKind::PermissionDenied => format!(
+                "this machine's connector is not allowed to open {}",
+                path.display()
+            ),
+            _ => format!("cannot open {}: {error}", path.display()),
+        })
+    })?;
     if directory && !real.is_dir() {
         return Err(refused(format!("{} is not a directory", path.display())));
     }
@@ -1798,6 +1809,47 @@ mod tests {
             environment_roots: vec!["/srv/work".to_owned()],
             ..LocalPolicy::default()
         }
+    }
+
+    #[test]
+    fn a_directory_that_cannot_be_used_is_refused_in_words_a_person_reads_beside_the_field() {
+        let offered = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::fs::write(offered.path().join("notes.txt"), "a file").unwrap();
+        let policy = LocalPolicy {
+            environment_roots: vec![offered.path().display().to_string()],
+            ..LocalPolicy::default()
+        };
+        let refusal = |path: &Path| {
+            let error = resolve_environment_directory(&policy, path).unwrap_err();
+            assert_eq!(error.code, ErrorCode::PolicyRootNotAllowed.as_str());
+            error.message
+        };
+        let missing = offered.path().join("no-such-directory");
+        assert_eq!(
+            refusal(&missing),
+            format!(
+                "environment.roots: there is no {} on this machine",
+                missing.display()
+            )
+        );
+        let file = offered.path().join("notes.txt");
+        assert_eq!(
+            refusal(&file),
+            format!("environment.roots: {} is not a directory", file.display())
+        );
+        assert_eq!(
+            refusal(elsewhere.path()),
+            format!(
+                "environment.roots: {} is outside the directories this machine's owners allow",
+                elsewhere.path().display()
+            )
+        );
+        assert_eq!(
+            refusal(Path::new("relative/path")),
+            "environment.roots: an existing directory must be an absolute path"
+        );
+        assert!(resolve_environment_directory(&policy, offered.path()).is_ok());
     }
 
     #[test]
