@@ -10,6 +10,8 @@ import { limitReachedNow } from '@/features/usage/ForecastLine';
 
 /** As shipped, how many days before a token lapses its provider says so (`providers.expiry_notice_days`). */
 export const EXPIRY_NOTICE_DAYS = 14;
+const HOUR_MS = 3_600_000;
+const MINUTE_MS = 60_000;
 
 
 /** What a provider's page can point to as the next step of setting it up. */
@@ -38,12 +40,18 @@ export interface ProviderState {
 /** Whether a provider has a model that may be chosen. */
 export const hasEnabledModel = (provider: Pick<Provider, 'models'> | Pick<ProviderListRow, 'enabled_models_count'>): boolean => 'models' in provider ? provider.models.some((model) => model.enabled) : provider.enabled_models_count > 0;
 
-/** The days left before the provider's token lapses, when it has one that lapses within the notice. */
-export function daysUntilLapse(provider: Pick<Provider, 'facts'>, now: number): number | null {
+/** How long is left before the provider's token lapses, when it has one that lapses within the notice: in days from a
+ * day on, in hours under a day, in minutes under an hour. */
+export function timeUntilLapse(provider: Pick<Provider, 'facts'>, now: number): { count: number; unit: 'days' | 'hours' | 'minutes' } | null {
   const ends = provider.facts.credential?.expires_at;
   if (ends === null || ends === undefined) return null;
-  const left = Math.ceil((Date.parse(ends) - now) / DAY_MS);
-  return left <= EXPIRY_NOTICE_DAYS ? Math.max(left, 0) : null;
+  const left = Date.parse(ends) - now;
+  if (left >= DAY_MS) {
+    const days = Math.ceil(left / DAY_MS);
+    return days <= EXPIRY_NOTICE_DAYS ? { count: days, unit: 'days' } : null;
+  }
+  if (left >= HOUR_MS) return { count: Math.floor(left / HOUR_MS), unit: 'hours' };
+  return { count: Math.max(Math.ceil(left / MINUTE_MS), 1), unit: 'minutes' };
 }
 
 /** When a provider can take a turn again, while a window of its whole plan is used up (its card says "Limit reached"):
@@ -104,8 +112,8 @@ export function providerState(provider: Provider | ProviderListRow, t: TFunction
       if (provider.runtime?.update_required === true) return { tone: 'warning', text: t('providers.phrase.updateRequired'), next: null };
       const until = planLimitUntil(provider, now);
       if (until !== null) return { tone: 'warning', text: t('providers.phrase.limitUntil', { time: formatTimeOfDay(until, context, now) }), next: null };
-      const days = daysUntilLapse(provider, now);
-      if (days !== null) return { tone: 'warning', text: t('providers.phrase.lapses', { count: days }), next: provider.kind === 'api' ? 'key' : 'signIn' };
+      const lapse = timeUntilLapse(provider, now);
+      if (lapse !== null) return { tone: 'warning', text: t(lapse.unit === 'days' ? 'providers.phrase.lapses' : lapse.unit === 'hours' ? 'providers.phrase.lapsesHours' : 'providers.phrase.lapsesMinutes', { count: lapse.count }), next: provider.kind === 'api' ? 'key' : 'signIn' };
       if ((provider.runtime?.updates.length ?? 0) > 0) return { tone: 'info', text: t('providers.phrase.updateAvailable'), next: null };
       if (provider.runtime?.state === 'stopped') return { tone: 'idle', text: t('providers.phrase.stopped'), next: null };
       return { tone: 'success', text: t('providers.phrase.ready'), next: null };
