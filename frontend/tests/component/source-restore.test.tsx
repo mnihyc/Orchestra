@@ -10,7 +10,7 @@ import type { Job, RestorePlan, Snapshot, Thread } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { show } from './support';
 
-const calls = vi.hoisted(() => ({ plans: [] as { snapshot: string; options: unknown; overwrite: string[] }[], confirmed: [] as { preflight: string; key: string }[], job: null as Job | null, stale: false, snapshotReason: null as string | null, snapshotExpiresAt: null as string | null }));
+const calls = vi.hoisted(() => ({ plans: [] as { snapshot: string; options: unknown; overwrite: string[] }[], confirmed: [] as { preflight: string; key: string }[], job: null as Job | null, stale: false, writing: true, snapshotReason: null as string | null, snapshotExpiresAt: null as string | null, paths: 2 }));
 
 const environment = { id: 'env-1', name: 'Main', owner: { id: 'u1', username: 'ada', display_name: 'Ada Lovelace' } } as unknown as Thread['environment'];
 
@@ -33,7 +33,7 @@ function planFor(snapshotId: string, count: number): RestorePlan {
     namespace_fingerprint: 'n', options: { active_turn: 'wait', keep_previous: false, stop_processes: false, verify_timeout_secs: 60, wait_minutes: 10 },
     paths: paths.slice(0, count),
     preflight_id: `plan-${snapshotId}-${calls.plans.length}`, snapshot: snapshot(snapshotId), undo_available: true,
-    writers: [{ thread: { id: 't2', kind: 'thread', name: 'Fix login', redacted: false }, active: true }],
+    writers: [{ thread: { id: 't2', kind: 'thread', name: 'Fix login', redacted: false }, active: calls.writing }],
   };
 }
 
@@ -41,7 +41,7 @@ vi.mock('@/api/source', () => ({
   snapshotQuery: (id: string) => ({ queryKey: ['test-snapshot', id], queryFn: () => Promise.resolve(snapshot(id)) }),
   planRestore: (_environment: string, snapshotId: string, options: unknown, overwrite: string[] = []) => {
     calls.plans.push({ snapshot: snapshotId, options, overwrite });
-    return Promise.resolve(planFor(snapshotId, 2));
+    return Promise.resolve(planFor(snapshotId, calls.paths));
   },
   restoreFiles: (_environment: string, preflight: string, key: string) => {
     calls.confirmed.push({ preflight, key });
@@ -69,7 +69,8 @@ function draw(onClose = vi.fn()) {
 }
 
 beforeEach(() => {
-  calls.snapshotReason = null; calls.snapshotExpiresAt = null;
+  calls.writing = true;
+  calls.snapshotReason = null; calls.snapshotExpiresAt = null; calls.paths = 2;
   calls.plans = [];
   calls.confirmed = [];
   calls.stale = false;
@@ -79,6 +80,7 @@ beforeEach(() => {
 for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) {
   it.each([
     ['store_unavailable', 'source.restore.why.storeUnavailable'],
+    ['folder_missing', 'source.restore.why.folderMissing'],
     ['future_recording_failure', 'source.restore.why.other'],
   ] as const)(`explains %s in ${locale}/${theme} without exposing a protocol code`, async (reason, key) => {
     const previousTheme = document.documentElement.getAttribute('data-theme');
@@ -100,6 +102,26 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
   });
 }
 
+for (const locale of ['en', 'zh-CN'] as const)
+it(`says that a turn whose files were not recorded has no recording, and why, and never that no files differ in ${locale}`, async () => {
+  await setLocale(locale);
+  try {
+    calls.snapshotReason = 'recorded_over:250000'; calls.paths = 0;
+    draw();
+    expect(await screen.findByText(i18n.t('source.restore.notRecorded'))).toBeVisible();
+    expect(screen.getAllByText((text) => text.includes(i18n.t('largeTree.reasons.recordedOver', { count: 250000 }))).length).toBeGreaterThan(0);
+    expect(screen.queryByText(i18n.t('source.restore.noDifference'))).not.toBeInTheDocument();
+    expect(screen.queryByText(/recorded_over/u)).not.toBeInTheDocument();
+  } finally { await setLocale('en'); }
+});
+
+it('still says that no files differ when a complete recording is the same as the files now', async () => {
+  calls.paths = 0;
+  draw();
+  expect(await screen.findByText(i18n.t('source.restore.noDifference'))).toBeVisible();
+  expect(screen.queryByText(i18n.t('source.restore.notRecorded'))).not.toBeInTheDocument();
+});
+
 describe('a restore is planned before anything is written', () => {
   it('shows the paths, the later change with who made it, the writer at work and the ignored paths before confirming', async () => {
     draw();
@@ -109,6 +131,16 @@ describe('a restore is planned before anything is written', () => {
     expect(screen.getByText('Fix login is writing in this directory now.')).toBeInTheDocument();
     expect(screen.getByText('1 ignored path is left as it is')).toBeInTheDocument();
     expect(calls.confirmed).toEqual([]);
+    expect(calls.plans).toHaveLength(1);
+  });
+
+  it('asks what to do with a running turn only where one runs in the directory', async () => {
+    calls.writing = false;
+    draw();
+    expect(await screen.findByText('src/login.ts')).toBeInTheDocument();
+    expect(screen.getByText('Fix login also works in this directory.')).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'Interrupt' })).toBeNull();
+    expect(screen.queryByLabelText('Wait at most (minutes)')).toBeNull();
     expect(calls.plans).toHaveLength(1);
   });
 
