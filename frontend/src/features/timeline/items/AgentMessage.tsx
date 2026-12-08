@@ -27,7 +27,7 @@ export function AgentMessage({ item, answer = false, quiet = false }: { item: Ag
   const said = (
     <div className="min-w-0">
       <AgentReferences threadId={threadId}>
-        <Markdown text={item.payload.text} streaming={running} compact={compact || quiet} {...(quiet ? { className: QUIET } : {})} />
+        <Markdown text={item.payload.text} breaks streaming={running} compact={compact || quiet} {...(quiet ? { className: QUIET } : {})} />
       </AgentReferences>
     </div>
   );

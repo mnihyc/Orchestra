@@ -35,7 +35,9 @@ import { ConnectionPart, ThreadStatusParts } from '@/features/workbench/StatusPa
 import { useWorkbench } from '@/features/workbench/store';
 import { type BarId, barHasViews } from '@/features/workbench/layout';
 import { Banners } from '@/shell/Banners';
+import { useRootStaysPut } from '@/shell/rootStaysPut';
 import { MobileNavigation } from '@/shell/MobileNavigation';
+import { noteWideLayout } from '@/features/workbench/phoneSheets';
 import { clearSelectedOrg } from '@/shell/org';
 import { Rail } from '@/shell/Rail';
 import { type KeyActionId, keysAct } from '@/shell/keyActions';
@@ -61,9 +63,9 @@ import { lazyPart } from '@/features/files/lazy';
 import { ContentBoundary } from '@/ui/ContentBoundary';
 import type { FrameServicesProps } from '@/shell/FrameServices';
 
-const FrameServices = lazyPart<FrameServicesProps>(() => import('@/shell/FrameServices'));
+const FrameServices = lazyPart<FrameServicesProps>(() => import(/* first-screen */ '@/shell/FrameServices'));
 
-const Sidebar = lazyPart<ViewProps>(() => import('@/features/navigation/Sidebar').then((module) => ({ default: module.Sidebar })));
+const Sidebar = lazyPart<ViewProps>(() => import(/* first-screen */ '@/features/navigation/Sidebar').then((module) => ({ default: module.Sidebar })));
 const SidebarActions = lazyPart<Partial<ViewMenuProps>>(() => import('@/features/navigation/Sidebar').then((module) => ({ default: module.NavigationActions })));
 
 function NavigationActions(props: Partial<ViewMenuProps>) {
@@ -135,6 +137,7 @@ function TitleBar({ beside }: { beside: boolean }) {
 }
 
 export function Shell({ leavingAdmin = false }: { children: ReactNode; leavingAdmin?: boolean }) {
+  useRootStaysPut();
   useEffect(() => {
     window.addEventListener('dragover', unclaimedFileDrop);
     window.addEventListener('drop', unclaimedFileDrop);
@@ -219,6 +222,7 @@ const ShellFrame = memo(function ShellFrame({ userId, leavingAdmin, ready }: { u
   useEffect(() => { if (admitted) viewAdmission.current?.admit(); }, [admitted, userId, readerVersion]);
   const shape = useShape();
   const beside = shape === 'wide';
+  useLayoutEffect(() => { if (shape !== 'small') noteWideLayout(); }, [shape]);
   const [shortcutList, setShortcutList] = useState(false);
   const showShortcuts = useCallback(() => setShortcutList(true), []);
   const focusMode = useWorkbench((state) => state.focusMode);
