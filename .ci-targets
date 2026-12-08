@@ -1,0 +1,4 @@
+test -p orch-engine --test native_executor_loss
+test -p orch-engine --test executor_session_builds
+test -p orch-engine --test shared_message_files
+test -p orch-engine --test creator_source_authority
