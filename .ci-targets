@@ -1,0 +1,4 @@
+web-e2e tests/e2e/combobox-room.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/documents.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/reconnect.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/navigation-review.spec.ts --retries=0 --reporter=line

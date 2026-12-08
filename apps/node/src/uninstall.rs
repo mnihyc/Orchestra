@@ -52,6 +52,16 @@ fn registrations(settings: &NodeSettings) -> Registrations {
     registrations
 }
 
+/// Whether any of the node's drivers declares that its records live in the data and units directories, and the
+/// drivers that remain to be read through an inventory.
+fn by_directory(drivers: &[String], registrations: &Registrations) -> (bool, Vec<String>) {
+    let (directory, inventory): (Vec<String>, Vec<String>) = drivers
+        .iter()
+        .cloned()
+        .partition(|driver| registrations.keeps_records_in_directories(driver));
+    (!directory.is_empty(), inventory)
+}
+
 fn manager(arguments: &[&str]) -> anyhow::Result<()> {
     let status = std::process::Command::new("systemctl")
         .args(arguments)
@@ -88,8 +98,8 @@ pub async fn run(
     // The host driver keeps its records in the data directory and each unit's own directory and the default
     // storage's volumes in the units directory beside it: a purge removes its units and then that directory,
     // rather than an inventory the driver does not keep.
-    let host = settings.drivers.iter().any(|driver| driver == "host");
-    settings.drivers.retain(|driver| driver != "host");
+    let (host, kept) = by_directory(&settings.drivers, &crate::composition::registrations());
+    settings.drivers = kept;
     let units = settings.units_dir();
     let drivers = DriverHost::load(
         &settings,
@@ -273,4 +283,23 @@ pub fn record(
         true,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_drivers_that_declare_it_are_removed_by_directory() {
+        let registrations = crate::composition::registrations();
+        assert!(registrations.keeps_records_in_directories("host"));
+        assert!(!registrations.keeps_records_in_directories(crate::docker::NAME));
+        let drivers = vec![crate::docker::NAME.to_owned(), "host".to_owned()];
+        let (directory, inventory) = by_directory(&drivers, &registrations);
+        assert!(directory);
+        assert_eq!(inventory, [crate::docker::NAME]);
+        let (none, all) = super::by_directory(&inventory, &registrations);
+        assert!(!none);
+        assert_eq!(all, inventory);
+    }
 }
