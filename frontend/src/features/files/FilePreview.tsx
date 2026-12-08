@@ -54,7 +54,7 @@ export function useFileVisible(enabled = true) {
 }
 
 /** All kinds share this slot: an image when cheap, otherwise its glyph and a truthful state. */
-export function FilePreview({ source, details = false, enabled = true }: { source: FileSource; details?: boolean; enabled?: boolean }) {
+export function FilePreview({ source, details = false, enabled = true, small = false }: { source: FileSource; details?: boolean; enabled?: boolean; /** A thumbnail of a small control's height, to stand beside a name in a row. */ small?: boolean }) {
   const { t } = useTranslation();
   const { ref, visible } = useFileVisible();
   const hint = sourceFacts(source);
@@ -69,10 +69,10 @@ export function FilePreview({ source, details = false, enabled = true }: { sourc
   const visual = viewer === 'image' || viewer === 'pdf' || viewer === 'media' && !facts.mediaType.startsWith('audio/');
   const text = preview?.text;
   const state = query.isError ? fileFailure(query.error) : preview?.state === 'too_large' ? 'too_large' : 'unavailable';
-  return <span ref={ref} className={cx('flex max-w-full flex-col gap-1 overflow-hidden rounded-md', visual && 'h-28 w-48 items-center justify-center border border-border bg-bg-subtle')} data-file-preview="">
+  return <span ref={ref} className={cx('flex max-w-full flex-col gap-1 overflow-hidden rounded-md', visual && (small ? 'size-(--control-sm) shrink-0 items-center justify-center border border-border bg-bg-subtle' : 'h-28 w-48 items-center justify-center border border-border bg-bg-subtle'))} data-file-preview="">
     {query.isError && state === 'private' ? <FileState state="private" /> : (query.isPending || query.isFetching) && (visual || details) ? <Skeleton className={visual ? 'h-full w-full' : 'h-16 w-full'} /> : visual && preview?.image !== null && preview?.image !== undefined && failedImage !== preview.image ?
       <img src={preview.image} alt={source.name} loading="lazy" decoding="async" style={CHECKERBOARD} className="h-full w-full object-contain" onError={() => setFailedImage(preview.image)} /> : <>
-        <FileGlyph source={source} preview={query.data} className={visual ? 'size-6' : undefined} />
+        <FileGlyph source={source} preview={query.data} className={visual ? small ? 'size-4' : 'size-6' : undefined} />
         {(visual || details) && (text === null || text === undefined) && (visual || preview?.state !== 'ready') && (preview?.allowance !== null && preview?.allowance !== undefined ? <span className="text-sm text-text-muted" role="status">{t('fileFacts.previewExceeded')}</span> : <FileState state={state} />)}
         {details && typeof text === 'string' && <span className="max-h-28 overflow-hidden whitespace-pre-wrap font-mono text-xs wrap-anywhere">{text}</span>}
       </>}

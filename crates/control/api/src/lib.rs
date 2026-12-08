@@ -431,6 +431,12 @@ pub mod backplane {
         }
         #[cfg(test)]
         #[tokio::test]
+        async fn a_signed_in_program_is_registered_once_named_for_its_machine_and_not_again_once_deleted()
+         {
+            orch_api_base::backplane::binding_tests::__api_run_a_signed_in_program_is_registered_once_named_for_its_machine_and_not_again_once_deleted().await
+        }
+        #[cfg(test)]
+        #[tokio::test]
         async fn a_profile_pointed_at_another_home_is_never_reused_for_the_default_sign_in() {
             orch_api_base::backplane::binding_tests::__api_run_a_profile_pointed_at_another_home_is_never_reused_for_the_default_sign_in().await
         }
