@@ -67,7 +67,10 @@ export function DetailSections<Value extends string>({ label, sections, value, d
   return <div className={cx('@container min-w-0', className)}>
     <div data-resource-sections className="flex h-full min-w-0 flex-col gap-4 @min-[600px]:flex-row @min-[600px]:items-start">
       <SectionNav label={label} current={selected.value} items={sections.map((section) => ({ id: section.value, label: section.label,
-        link: <PathLink id={`${id}-choice-${section.value}`} href={hrefOf?.(section.value) ?? `#${id}-${section.value}`} aria-controls={`${id}-${section.value}`} aria-disabled={blocked || undefined} onClick={(event) => {
+        // A section's panel is drawn once it has been opened: a link names the panel it controls only while that panel
+        // is in the document, since a name that points at nothing is an invalid reference to a screen reader.
+        link: <PathLink id={`${id}-choice-${section.value}`} href={hrefOf?.(section.value) ?? `#${id}-${section.value}`}
+          aria-controls={section.value === selected.value || visited.has(section.value) ? `${id}-${section.value}` : undefined} aria-disabled={blocked || undefined} onClick={(event) => {
           if (hrefOf !== undefined && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)) return;
           event.preventDefault(); change(section.value);
         }} />,

@@ -12,7 +12,6 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useStore } from 'zustand';
 import { client } from '@/api/client';
-import { everythingQuery } from '@/api/everything';
 import { useDebounced } from '@/lib/debounce';
 import { Pagination } from '@/ui/Pagination';
 import { participates } from '@/features/access/participation';
@@ -32,6 +31,7 @@ import { AsAdminMark, adminAccessOf } from '@/ui/AsAdminMark';
 import { PlaceLink, type PlaceRef } from '@/features/navigation/places';
 import type { TreeNode, TreeThread, AdminAccess } from '@/generated/api-types';
 import { denial } from '@/lib/permissions';
+import { useTreeBelow } from '@/realtime/live';
 import { useOrgTree } from '@/realtime/stores/tree';
 import { Badge } from '@/ui/Badge';
 import { Button } from '@/ui/Button';
@@ -43,6 +43,7 @@ import { ThreadStateChip } from '@/ui/ThreadState';
 import { type Column, Table } from '@/ui/Table';
 import { AllBox, type PickingClick, RowBox, SelectedBar, useRowSelection } from '@/ui/RowSelection';
 import { usePlaceTrash } from '@/features/trash/usePlaceTrash';
+import { topicThreadsQuery } from '@/features/topic/threadsRead';
 
 /** The threads directly in a topic, in the order they were made, from the rows of its tree. */
 export function threadsOfTopic(rows: ReadonlyMap<string, TreeNode>, topicId: string): TreeNode[] {
@@ -92,10 +93,11 @@ interface TopicRow {
 function TopicThreadRows({ orgId, topicId, participating, text, compact }: TopicThreadsProps & { participating: boolean; text: string; compact: boolean }) {
   const { t } = useTranslation();
   const tree = useOrgTree(orgId), shown = useViewShown();
+  // The rows that tell this list when a thread came, went or changed: the topic's own, whether or not the left bar has it open.
+  const below = useTreeBelow(shown ? orgId : null, topicId, { kind: 'thread' });
   const reader = useStore(client.session, (state) => String(state.userId) + ':' + String(state.readerVersion));
   const match = useDebounced(text.trim());
-  const options = everythingQuery(reader, topicId, { scope: 'mine', kinds: ['thread'], q: match,
-    owner: null, createdFrom: '', createdTo: '', sort: 'created', direction: 'asc', showArchived: true, participating });
+  const options = topicThreadsQuery(reader, topicId, match, participating);
   const list = useInfiniteQuery({ ...options, enabled: shown });
   const retired = useListingRetired(options.queryKey, list.error);
   const membership = useMemo(() => JSON.stringify(threadsOfTopic(tree.nodes, topicId).map((row) => [row.id, row.name, row.archived, participates(row)])), [tree.nodes, topicId]);
@@ -120,7 +122,7 @@ function TopicThreadRows({ orgId, topicId, participating, text, compact }: Topic
         admin_access: row.admin_access }];
     });
   }, [list.data, tree.nodes, retired]);
-  const error = list.error ?? tree.error;
+  const error = list.error ?? below.error;
   const selection = useRowSelection(compact ? [] : threads, (thread) => thread.id);
   const trash = usePlaceTrash();
   const [trashing, setTrashing] = useState(false);
@@ -185,7 +187,7 @@ function TopicThreadRows({ orgId, topicId, participating, text, compact }: Topic
       {selection.selected.length > 0 && <SelectedBar count={selection.selected.length} busy={trashing} onClear={selection.clear}>
         <Button size="sm" variant="danger-ghost" icon={<Trash2 aria-hidden />} pending={trashing} onClick={() => void trashSelected()}>{t('trash.delete')}</Button>
       </SelectedBar>}
-      <Table key={`${participating}:${match}`} virtual boundedIdentity label={t('places.topic.threads')} columns={columns} rows={threads} rowKey={(thread) => thread.id} rowClassName={(thread) => (thread.archived || error !== null ? 'opacity-60' : undefined)}
+      <Table key={`${participating}:${match}`} virtual boundedIdentity tall label={t('places.topic.threads')} columns={columns} rows={threads} rowKey={(thread) => thread.id} rowClassName={(thread) => (thread.archived || error !== null ? 'opacity-60' : undefined)}
         {...(compact ? {} : { onRowClick: (thread: TopicRow, event: PickingClick) => { selection.click(thread, event); } })} />
       <Pagination hasMore={list.hasNextPage} loading={list.isFetchingNextPage} error={list.isFetchNextPageError ? list.error : undefined} onMore={() => void list.fetchNextPage()} />
     </div>

@@ -10,7 +10,7 @@ import { useStore } from 'zustand';
 import { ApiError, client } from '@/api/client';
 import { type Environment } from '@/generated/api-types';
 import { type Tab } from '@/features/workbench/layout';
-import { useTabName } from '@/features/workbench/store';
+import { useTabName, useWorkbench } from '@/features/workbench/store';
 import { fileLine } from '@/features/workbench/contentAddress';
 import { openContent, type ContentHistory } from '@/features/workbench/contentNavigation';
 import type { ViewProps } from '@/features/workbench/views';
@@ -31,7 +31,7 @@ import { directoryKey } from '@/realtime/stores/environment';
 import { useDirectoryTree } from './useDirectoryTree';
 
 import { downloadFile, invalidateHead, useFileHead } from './content';
-import { lazyPart } from './lazy';
+import { type LazyPart, lazyPart } from './lazy';
 import { Unavailable } from './Unavailable';
 import { isAway, useEnvironment, useWorkspaceDoor, type EnvironmentWorkspaceAccess, workspaceBinding, workspaceDenial } from './door';
 import { chosenViewer, factsOf, rememberChoice, type ReadOnlyReason, useViewerChoiceObservation, type Viewer, type ViewerId, VIEWERS, viewersFor, type ViewerProps } from './viewers';
@@ -142,7 +142,7 @@ export function openDifference(options: { kind: 'change' | 'git'; environmentId:
 /** The component of each viewer, fetched when first drawn. */
 const SLOTS: Record<ViewerId, ComponentType<ViewerProps>> = Object.fromEntries(VIEWERS.map((viewer) => [viewer.id, lazyPart<ViewerProps>(viewer.load)])) as Record<
   ViewerId,
-  ComponentType<ViewerProps>
+  LazyPart<ViewerProps>
 >;
 
 function ViewerSlot({ viewer, props }: { viewer: Viewer; props: ViewerProps }) {
@@ -162,7 +162,7 @@ function whyReadOnly(
 ): ReadOnlyReason | null {
   if (!mayManage) return { kind: 'permission' };
   if (isAway(environment)) return { kind: 'offline', environment: environmentName, asOf };
-  if (environment !== undefined && !environment.remote_write) return { kind: 'no_writes', machine: environment.machine?.name ?? null };
+  if (environment !== undefined && !environment.remote_write) return { kind: 'no_writes', machine: environment.machine?.name ?? null, environment };
   if (!viewer.edits || !isText) return { kind: 'viewer' };
   return null;
 }
@@ -198,6 +198,7 @@ function FileBody({ tab, of, userId, access }: { tab: Tab; of: FileTabOf; userId
   const parent = parentOf(of.path);
   const binding = environment === undefined ? null : workspaceBinding(environment);
   const { head, error, loading, reload } = useFileHead(door, of.path, binding);
+  const unsaved = useWorkbench((state) => state.unsaved.has(tab.id));
   const { directories, capacity, tree } = useDirectoryTree(door, parent, binding);
   const directory = directories.get(directoryKey(door.environmentId, parent));
   const [override, setOverride] = useState<ViewerId | null>(null);
@@ -235,19 +236,18 @@ function FileBody({ tab, of, userId, access }: { tab: Tab; of: FileTabOf; userId
 
   if (directory?.watch === 'refused') return <ErrorState compact className="h-full" error={directory.error} />;
 
-  if (error !== null && head === undefined) {
-    const gone = error instanceof ApiError && error.is('not_found');
-    return gone ? (
-      <EmptyState compact className="h-full" icon={<FileQuestion aria-hidden />} title={t('files.tab.gone', { name: baseName(of.path) })} description={of.path} />
-    ) : (
-      <ErrorState compact className="h-full" error={error} onRetry={reload} />
-    );
+  // A file found gone on its read (also the read that follows its deletion while it is open) says so in place of the old text.
+  // Text that was typed and not saved stays in its editor, which says the same and saves it as the file made again.
+  const gone = error instanceof ApiError && error.is('not_found');
+  if (gone && (head === undefined || !unsaved)) {
+    return <EmptyState compact className="h-full" icon={<FileQuestion aria-hidden />} title={t('files.tab.gone')} description={of.path} />;
   }
+  if (error !== null && head === undefined) return <ErrorState compact className="h-full" error={error} onRetry={reload} />;
   if (loading || head === undefined || viewer === null) return <SkeletonRows rows={8} />;
 
   const facts = factsOf(head.stat);
   const reason = whyReadOnly(access.mayManage, environment, access.environment.name, directory?.asOf ?? null, viewer, head.stat.is_text);
-  const props: ViewerProps = { door, path: of.path, head, workspaceBinding: binding, line: jump?.line ?? null, endLine: fileLine(of.endLine), lineRequest: jump?.nonce, tabId: tab.id, whyReadOnly: reason, thread: access.thread, openAs: setOverride };
+  const props: ViewerProps = { door, path: of.path, head, gone, workspaceBinding: binding, line: jump?.line ?? null, endLine: fileLine(of.endLine), lineRequest: jump?.nonce, tabId: tab.id, whyReadOnly: reason, thread: access.thread, openAs: setOverride };
   const choices = viewersFor(facts);
   const savedViewer = VIEWERS.find((candidate) => candidate.id === choiceObservation?.saved);
   const observation = choiceObservation === undefined ? undefined : { ...choiceObservation, effective: viewer.id,

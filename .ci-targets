@@ -1,0 +1,3 @@
+fmt
+test -p orch-authz
+test -p orch-api-core --test request_cost -- --nocapture
