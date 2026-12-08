@@ -10,6 +10,7 @@ import { nodeQuery } from '@/api/nodes';
 import { ChangeDirectory } from '@/features/change/Directory';
 import type { WhereChoice } from '@/features/change/choices';
 import { openChange } from '@/features/change/target';
+import { machineAway } from '@/features/thread/machineAway';
 import type { PlaceEnvironment, Thread } from '@/generated/api-types';
 import { holds } from '@/lib/permissions';
 import { Button } from '@/ui/Button';
@@ -18,6 +19,7 @@ import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
 import { PromptScope, usePrompt } from '@/ui/PromptScope';
 import { StateLine } from '@/ui/StateLine';
 import { SkeletonRows } from '@/ui/Skeleton';
+import { AnotherDirectory, useRegistrableMachines } from './AnotherDirectory';
 import { PlacePicker, type PlaceRow } from './PlacePicker';
 import { environmentPlaceWhy } from './words';
 
@@ -29,9 +31,11 @@ export function ThreadWhere({ thread, autoOpen = false }: { thread: Thread; auto
   const [open, setOpen] = useState(autoOpen);
   const field = useRef<HTMLDivElement>(null);
   useEffect(() => { if (autoOpen) field.current?.querySelector<HTMLInputElement>('[role="combobox"]')?.focus(); }, [autoOpen]);
+  const registrable = useRegistrableMachines(undefined, autoOpen);
+  const [directoryOn, setDirectoryOn] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ scope: string; directory: string | null }>({ scope, directory: null });
   const directory = draft.scope === scope ? draft.directory : null;
-  if (draft.scope !== scope) { setDraft({ scope, directory: null }); setOpen(false); }
+  if (draft.scope !== scope) { setDraft({ scope, directory: null }); setOpen(false); setDirectoryOn(null); }
   const environment = thread.environment;
   const mayChange = !thread.archived && holds(thread.access, 'thread.manage') && thread.side_of === null && thread.lock === null;
   const places = useQuery({ ...placesQuery(thread.topic_id), enabled: open && mayChange });
@@ -55,9 +59,11 @@ export function ThreadWhere({ thread, autoOpen = false }: { thread: Thread; auto
     openChange({ kind: 'thread', id: thread.id }, { kind: 'switch', focus: 'environment',
       placement: { ...(where === undefined ? {} : { where }), ...(directory === null ? {} : { directory }) } });
   };
-  return <div ref={field} className="min-w-0"><PlacePicker label={t('start.where.title')} value={environment.id} rows={rows} size="sm" fieldClassName="min-w-0 max-w-full"
-    open={open} onOpenChange={setOpen}
-    onPick={(id) => { if (mayChange && id !== environment.id) review({ kind: 'use', id, files: { mode: 'all' } }); }}
+  const directoryMachine = registrable.machines.find((machine) => machine.id === directoryOn) ?? null;
+  return <div ref={field} className="flex min-w-0 flex-col gap-2"><PlacePicker label={t('start.where.title')} value={environment.id} rows={rows} mark={machineAway(thread) ? t('machineAway.chip') : null} size="sm" fieldClassName="min-w-0 max-w-full"
+    open={open} onOpenChange={setOpen} onWarm={registrable.warm}
+    {...(mayChange ? { directories: { machines: registrable.machines, onPick: (id: string) => { setOpen(false); setDirectoryOn(id); } } } : {})}
+    onPick={(id) => { setDirectoryOn(null); if (mayChange && id !== environment.id) review({ kind: 'use', id, files: { mode: 'all' } }); }}
     {...(mayChange ? { newRow: { onNew: () => review({ kind: 'new', hostId: null, name: '', files: { mode: 'all' }, home: false, privateViews: true, onlyMe: false }) } } : {})}
     footer={<div className="flex min-w-0 flex-col gap-2">
       <span className="truncate text-sm text-text-muted" title={thread.directory}>{thread.directory || t('change.directory.root')}</span>
@@ -65,7 +71,9 @@ export function ThreadWhere({ thread, autoOpen = false }: { thread: Thread; auto
       {mayChange && places.isError && <ErrorAlert error={places.error} action={<Button size="sm" onClick={() => void places.refetch()}>{t('common.tryAgain')}</Button>} />}
       {mayChange && <><ChangeDirectory value={directory} current={thread.directory} door={{ environmentId: environment.id, threadId: thread.id }} onChange={(directory) => setDraft({ scope, directory })} />
         {directory !== null && <Button size="sm" className="self-end" onClick={() => review()}>{t('start.where.review')}</Button>}</>}
-    </div>} /></div>;
+    </div>} />
+    {mayChange && directoryMachine !== null && <AnotherDirectory machine={directoryMachine} homeId={thread.org_id} onCancel={() => setDirectoryOn(null)}
+      onRegistered={(id) => { setDirectoryOn(null); review({ kind: 'use', id, files: { mode: 'all' } }); }} />}</div>;
 }
 
 /** The directory command opens the same field, with the current thread read under current authority. */

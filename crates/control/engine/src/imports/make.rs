@@ -765,7 +765,7 @@ async fn make_with(
             Ok(made)
         }
         Err(error @ (MakeError::Refused(_) | MakeError::Damaged(_) | MakeError::Coded { .. })) => {
-            sqlx::query("ROLLBACK TO SAVEPOINT import_object")
+            orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT import_object")
                 .execute(&mut **tx)
                 .await
                 .map_err(DbError::from)?;
