@@ -68,7 +68,7 @@ export function Part({ part, owner, updatedAt, thread: sourceThread, imageDelive
           {part.author !== null && ('display_name' in part.author ? <UserChip user={part.author} size="row" /> : <AgentChip name={part.author.agent} {...(part.from.kind === 'thread' ? { thread: part.from.thread } : {})} />)}
           <TimeOfDay at={part.at} />
         </p>
-        <Markdown text={part.text} compact />
+        <Markdown text={part.text} breaks compact />
         <div className="flex flex-wrap gap-1">
           {part.images.map((image, index) => (
             <FileAttachment key={image.blob} source={{ ...blobSource('thread', threadId, image.blob, image.name, undefined, image.media_type), imageDelivery: imageDeliveries?.find((receipt) => receipt.forwarded_image === index) ?? null, owner: part.author !== null && 'id' in part.author ? part.author : undefined, updatedAt: part.at }} />

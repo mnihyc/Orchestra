@@ -1,0 +1,4 @@
+web-e2e tests/e2e/settings-rows.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/walk-settings.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/summary-options.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/usage-purpose-services.spec.ts --retries=0 --reporter=line
