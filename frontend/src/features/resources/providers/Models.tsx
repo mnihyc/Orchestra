@@ -13,7 +13,7 @@
 import { useInfiniteQuery, useMutation, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { ArrowRightLeft, Plus } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { acceptSuggestions, providerFactsModelsQuery, refreshProvider, updateModel, providerModelsPageQuery, providerSuggestionsPageQuery, RESOURCE_PAGE_SIZE } from '@/api/resources';
@@ -35,10 +35,12 @@ import { openChange } from '@/features/change/target';
 import { GroupChip, GroupStrip } from '@/features/resources/providers/Groups';
 import { modelUnavailableAt, privateProvider } from '@/features/resources/providers/plan';
 import { detailState, modelsSource } from '@/features/resources/providers/details';
+import { providerState } from '@/features/resources/providers/state';
 import { SourceLine } from '@/features/resources/providers/ProviderUsageCard';
 import { programNameIn } from '@/features/resources/programNames';
 import type { ModelParameters, ModelSuggestion, Provider, ProviderModel } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
+import { useNow } from '@/lib/time';
 import { Section } from '@/shell/Page';
 import { Badge } from '@/ui/Badge';
 import { Button } from '@/ui/Button';
@@ -63,7 +65,7 @@ import { ArticleGuideLink } from '@/features/help/ArticleGuideLink';
 const shownName = (model: Pick<ProviderModel, 'display_name' | 'model_name'>,t:TFunction): string => modelDisplayName(model.display_name,t);
 
 /** Source support is separate from an empty discovery and from the manager's enabled model list. */
-export function ModelsSourceState({ provider,reading=false }: { provider:Provider;reading?:boolean }) {
+export function ModelsSourceState({ provider,reading=false,busy=reading }: { provider:Provider;reading?:boolean;busy?:boolean }) {
   const { t, i18n }=useTranslation();
   const state=detailState(provider,'models');
   const error=modelsSource(provider).last_error;
@@ -71,7 +73,7 @@ export function ModelsSourceState({ provider,reading=false }: { provider:Provide
   const buildReason = state === 'unsupported' && provider.harness_kind !== null && harness !== undefined
     ? t('programVersions.featureOff', { feature: t('programVersions.features.model_discovery'), name: programNameIn(provider, i18n.resolvedLanguage ?? i18n.language) ?? programNameIn(provider.agent, i18n.resolvedLanguage ?? i18n.language) ?? t('resources.harnessNameUnknown'), version: harness.harness_version }) : null;
   return <div className="flex flex-col gap-2" data-models-state={state}>
-    <p role={reading && state === 'not_read_yet' ? 'status' : undefined} aria-busy={reading} className="text-sm text-text-muted">{buildReason ?? t(state === 'unsupported' ? 'providerDetails.models.unsupported' : state === 'not_read_yet' ? 'providerDetails.models.notRead' : state === 'empty' ? 'providerDetails.models.empty' : 'providerDetails.models.told')}</p>
+    <p role={reading && state === 'not_read_yet' ? 'status' : undefined} aria-busy={busy} className="text-sm text-text-muted">{buildReason ?? t(state === 'unsupported' ? 'providerDetails.models.unsupported' : state === 'not_read_yet' ? reading ? 'providerDetails.models.reading' : 'providerDetails.models.notRead' : state === 'empty' ? 'providerDetails.models.empty' : 'providerDetails.models.told')}</p>
     {(state === 'told' || state === 'empty') && <SourceLine provider={provider} field="models" />}
     {error !== null && (error.code === 'too_large'
       ? <p role="alert" className="text-sm text-warning">{t('providerSources.modelListingTooLarge')}</p>
@@ -201,12 +203,46 @@ function EnabledSwitch({ provider, model, manage, onEnable, onDisable }: {
     checked={model.enabled} onCheckedChange={(on) => { if (on) onEnable(); else onDisable(); }} />;
 }
 
+/** How long the Models tab goes on saying that the list is being read after the server took the request: the server's
+ * own wait for a provider to come up (sixty seconds) and a long catalogue's read (twelve to nineteen seconds measured),
+ * rounded up. The list or the source's error ends it at once. */
+const READ_WAIT_MS = 90_000;
+
 function Suggestions({ provider, listing }: { provider: Provider; listing: UseQueryResult<ModelSuggestion[]> }) {
   const { t } = useTranslation();
   const locale = useAppearance((state) => state.locale);
   const state = detailState(provider,'models');
   const shown = useViewShown();
-  const refresh = useMutation({ mutationFn: () => refreshProvider(provider.id) });
+  // The request for a read answers as soon as the provider's facts are read; the list is read on at the server and
+  // arrives by itself, twelve to nineteen seconds later for a long catalogue. Until the list's time or the source's
+  // error changes, or the wait passes, this page goes on saying that the list is being read: it said "not read yet"
+  // for those seconds. Refresh itself is busy only while the request is, so that it can be pressed again.
+  const listAt = provider.facts.field_times.models ?? null;
+  const sourceError = JSON.stringify(modelsSource(provider).last_error ?? null);
+  const [awaited, setAwaited] = useState<{ listAt: string | null; error: string } | null>(null);
+  const refresh = useMutation({ mutationFn: () => refreshProvider(provider.id), onMutate: () => { setAwaited({ listAt, error: sourceError }); }, onError: () => { setAwaited(null); } });
+  const awaiting = awaited !== null && awaited.listAt === listAt && awaited.error === sourceError;
+  useEffect(() => {
+    if (!awaiting) return undefined;
+    const timer = setTimeout(() => { setAwaited(null); }, READ_WAIT_MS);
+    return () => { clearTimeout(timer); };
+  }, [awaiting]);
+  const reading = refresh.isPending || awaiting;
+  // A list that was never read is read once when its manager first looks at it: the same read as Refresh, and only
+  // where the provider's own state says "Needs a model" (a key, a sign-in or a container that is not up cannot be read
+  // through, and a provider that already has its models needs nothing read for it). A new provider's Models tab opened
+  // on "not read yet" and waited for that press.
+  const { mutate: read } = refresh;
+  const asked = useRef(false);
+  const timeZone = useAppearance((appearance) => appearance.timeZone);
+  const now = useNow();
+  const needsAModel = provider.status === 'needs_setup' && providerState(provider, t, { locale, timeZone }, now).next === 'models';
+  const readable = needsAModel && (provider.runtime === null || provider.runtime.state === 'running');
+  useEffect(() => {
+    if (asked.current || !shown || state !== 'not_read_yet' || !readable) return;
+    asked.current = true;
+    read();
+  }, [shown, state, readable, read]);
   const [text, setText] = useState('');
   const q = useDebounced(text.trim());
   const [chosen, setChosen] = useState<readonly string[]>([]);
@@ -247,7 +283,8 @@ function Suggestions({ provider, listing }: { provider: Provider; listing: UseQu
   };
   const addAll = [...new Set([...all,...suggestions].map((suggestion) => suggestion.model_name))];
   return <Section id="provider-suggestions" title={t('providers.models.suggestions')} lead={t('providers.models.suggestionsNote')}>
-    <ModelsSourceState provider={provider} reading={refresh.isPending} />
+    {/* Busy only while the request is: the words carry the server's read, and a screen is not held unsettled by it. */}
+    <ModelsSourceState provider={provider} reading={reading} busy={refresh.isPending} />
     {state !== 'unsupported' && <Button admin={adminSpec(provider,'provider.manage')} size="sm" className="self-start" pending={refresh.isPending} onClick={() => refresh.mutate()}>{t('providers.overview.refresh')}</Button>}
     {refresh.error !== null && <ErrorAlert error={refresh.error} />}
     {(all.length > 10 || text !== '') && <FilterBar search={<Input type="search" hideLabel label={t('providers.models.findSuggestions')} placeholder={t('ui.combobox.search')} value={text} onChange={(event) => setText(event.target.value)} />} />}

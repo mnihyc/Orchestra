@@ -1,0 +1,2 @@
+web-e2e tests/e2e/craft.spec.ts -g "phone Comments and files" --retries=0 --reporter=line
+web-e2e tests/e2e/craft.spec.ts --retries=0 --reporter=line
