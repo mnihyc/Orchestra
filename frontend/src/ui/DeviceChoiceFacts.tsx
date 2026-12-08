@@ -28,14 +28,27 @@ export function useDeviceChoiceGroups(observation: DeviceChoiceDetails | undefin
   return { groups, fragment };
 }
 
-export function DeviceChoiceFacts({ observation, current, saved, title, inline = false }: {
+/** Beside its control a remembered choice says nothing while it is read and saved as usual: a page's last view is no
+ *  setting. Only its exception stands there (not saved, unreadable, the saved choice gone), with the facts behind it,
+ *  named by the control among several on one screen. */
+export function DeviceChoiceNotice({ groups, fragment, subject, className }: {
+  groups: readonly FactGroup[]; fragment: ReactNode; subject?: string; className?: string;
+}) {
+  const { t } = useTranslation();
+  if (fragment === undefined || fragment === null || groups.length === 0) return null;
+  return <FactDisclosure groups={groups} fragment={fragment} {...(subject === undefined ? {} : { label: t('clientFacts.device.detailsOf', { subject }) })} {...(className === undefined ? {} : { className })} />;
+}
+
+export function DeviceChoiceFacts({ observation, current, saved, title, inline = false, subject, className }: {
   observation?: DeviceChoiceObservation; current: ReactNode; saved?: ReactNode; title?: ReactNode; inline?: boolean;
+  /** The control's own name: it names the opening of its exception among several on one screen. */
+  subject?: string; className?: string;
 }) {
   const { groups: facts, fragment } = useDeviceChoiceGroups(observation, current, saved);
   const groups = title === undefined ? facts : facts.map((group) => ({ ...group, title }));
   if (groups.length === 0) return null;
-  return inline ? <FactDisclosureBody groups={groups} />
-    : <FactDisclosure groups={groups} fragment={fragment} />;
+  if (inline) return <FactDisclosureBody groups={groups} />;
+  return <DeviceChoiceNotice groups={groups} fragment={fragment} {...(subject === undefined ? {} : { subject })} {...(className === undefined ? {} : { className })} />;
 }
 
 /** An existing picker owns the opening; only its actual exception appears beside the closed value. */
@@ -44,12 +57,12 @@ export function DeviceChoiceException({ observation }: { observation: DeviceChoi
   return fragment === undefined ? null : <span className="text-sm text-text-muted" data-device-choice-exception>{fragment}</span>;
 }
 
-export function DeviceToggleFacts({ writer, checked, inline = false }: { writer: object; checked: boolean; inline?: boolean }) {
+export function DeviceToggleFacts({ writer, checked, inline = false, subject }: { writer: object; checked: boolean; inline?: boolean; subject?: string }) {
   const { t } = useTranslation();
   const observation = deviceChoiceOf(writer);
   if (observation === undefined) return null;
   const name = (value: unknown) => typeof value === 'boolean' ? t(value ? 'common.on' : 'common.off') : undefined;
-  return <DeviceChoiceFacts observation={{ ...observation, effective: checked }} current={name(checked)} saved={name(observation.saved)} inline={inline} />;
+  return <DeviceChoiceFacts observation={{ ...observation, effective: checked }} current={name(checked)} saved={name(observation.saved)} inline={inline} {...(subject === undefined ? {} : { subject })} />;
 }
 
 export function DeviceChoiceWriterException({ writer }: { writer: object }) {

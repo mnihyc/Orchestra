@@ -12,8 +12,9 @@ import { poolQuery } from '@/api/pools';
 import { usePoolTargetChoices } from '@/features/resources/pools/targetChoices';
 import { HOST_POOL_PREFIX, hostChoiceTarget, hostPoolId, singleHostId } from '@/features/resources/pools/hostTarget';
 import { ResourceHint } from '@/features/resource-facts/ResourceFacts';
-import { hostUnavailable, templateUnavailable } from '@/features/resources/choiceAvailability';
+import { hostUnavailable, mayUseAnyHost, templateUnavailable } from '@/features/resources/choiceAvailability';
 import { HostCapacityLine } from '@/features/start/PlaceCapacity';
+import { NoHostLine } from '@/features/resources/hosts/NoHostLine';
 import { hostNotes } from '@/features/resources/hosts/words';
 import { NewAccess } from '@/features/resources/NewAccess';
 import type { PlaceRef } from '@/features/navigation/places';
@@ -31,7 +32,7 @@ const DEFAULT_HOST = '\u0000default-host';
 const PLACE_TEMPLATE = '\u0000place-template';
 const isHost = (place: Place): place is PlaceHost => 'automatic' in place;
 
-/** Whether "Default host" comes to a host for this person when the place names none: the usable one with the most room.
+/** Whether "Automatic" (the place's own choice) comes to a host for this person when the place names none: the usable one with the most room.
  * A provider's new container holds its sign-in, so the server places it by itself only on a host of its owner's or one
  * nobody owns; another person's host takes it only when it is named. Hosts are their owners' unless shared, the bundled
  * host included, so this is false for anyone who may use none. */
@@ -79,7 +80,8 @@ export function PlacementFields({ hosts, value, onChange, kind = 'environment', 
   const goneName = remembered !== null && remembered.id === hostId && remembered.reader === reader ? remembered.name : t('start.where.unavailable');
   const poolLabel = poolName ?? t(selectedPool.isPending ? 'common.loading' : 'resourceGroups.selectionUnavailable');
   const selectedValue = poolId === undefined ? hostId : `${HOST_POOL_PREFIX}${poolId}`;
-  const defaultHost = t('start.where.hostDefault');
+  // The place's own choice, named as the default of every Host field (Add environment's included): one name for one default.
+  const defaultHost = t('choiceCatalog.placement.automatic.name');
   const driver = (templates.data ?? []).find((row) => row.id === (template ?? defaultTemplate))?.driver;
   const defaultWorks = automaticHostWorks(hosts, kind, me, (entry) => hostUnavailable(entry, t, kind, driver));
   const matches = (name: string, query: string) => name.normalize('NFKC').toLocaleLowerCase(i18n.language).includes(query.trim().normalize('NFKC').toLocaleLowerCase(i18n.language));
@@ -145,8 +147,10 @@ export function PlacementFields({ hosts, value, onChange, kind = 'environment', 
       hostId !== undefined && chosenHost === undefined && !pending && !failed ? t('start.where.hostGone') : null,
       missingTemplate && templates.isSuccess ? t('start.where.templateGone') : null,
     ].filter((reason) => reason !== null).join(' · ')}</span>}
-    {host === undefined && !pending && !failed && !defaultWorks && <span role="status" className="text-sm text-warning-text" data-default-host="none">
-      {t(kind === 'provider' ? 'start.where.hostDefaultNoneProvider' : 'start.where.hostDefaultNone')}</span>}
+    {host === undefined && !pending && !failed && !defaultWorks && (mayUseAnyHost(hosts, kind)
+      ? <span role="status" className="text-sm text-warning-text" data-default-host="none">
+        {t(kind === 'provider' ? 'start.where.hostDefaultNoneProvider' : 'start.where.hostDefaultNone')}</span>
+      : <NoHostLine kind={kind} hosts={hosts} />)}
     {failed !== undefined && failed !== null && <ErrorAlert error={failed} action={onRetry === undefined ? undefined : <Button size="sm" onClick={onRetry}>{t('common.tryAgain')}</Button>} />}
     {templates.isError && <ErrorAlert error={templates.error} action={<Button size="sm" onClick={() => void templates.refetch()}>{t('common.tryAgain')}</Button>} />}
   </div>;

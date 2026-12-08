@@ -221,6 +221,7 @@ mod tests {
             version: version.into(),
             sha256: None,
             daemon: false,
+            sign_in: None,
         }
     }
 
