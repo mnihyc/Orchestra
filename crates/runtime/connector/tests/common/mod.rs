@@ -117,7 +117,8 @@ fn owners_values(mut config: ConnectorConfig) -> ConnectorConfig {
 }
 
 /// Assert the declared existing-directory platform fact without skipping the other connector roles.
-/// Linux keeps the successful native premise; other platforms must return its exact declared refusal.
+/// Linux keeps the successful native premise; other platforms refuse it as unsupported, with the reason their facts
+/// declare for a borrowed harness home.
 pub fn existing_directory_result(reply: Progress) -> Option<Json> {
     if cfg!(target_os = "linux") {
         match reply {
@@ -133,7 +134,7 @@ pub fn existing_directory_result(reply: Progress) -> Option<Json> {
         assert_eq!(error.code, "unsupported");
         assert_eq!(
             error.detail,
-            "this platform cannot verify an existing directory beneath environment.roots"
+            "this native harness cannot retain a borrowed home through process retirement on this system; it can use its own home"
         );
         None
     }

@@ -1,0 +1,4 @@
+test -p orch-engine --test forks
+test -p orch-engine --test instruction_sources
+test -p orch-engine --test instruction_refresh
+test -p orch-engine --test approvals

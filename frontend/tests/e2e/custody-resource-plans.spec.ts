@@ -38,7 +38,13 @@ for(const kind of ['provider','model','agent','environment'] as const)for(const 
     });
     await page.goto(source.path);await screenReady(page,locale,theme);
     if(kind==='model'&&act==='disable')await page.getByRole('switch',{name:caption('@providers.models.enabledLabel',locale).replace('{{name}}',source.name),exact:true}).click();
-    else{
+    // A provider's menu switches it off at once, with Undo (852d3639c4); its plan, with the turns that stop and a note, is asked from Availability in its Settings.
+    else if(kind==='provider'&&act==='disable'){
+      await page.getByRole('tab',{name:caption('@providers.tabs.settings',locale),exact:true}).click();
+      await page.getByRole('button',{name:caption('@providers.danger.disable',locale),exact:true}).click();
+    }else{
+      // A resource's one-row header shows its name, its state and its primary act; its menu is under its Details.
+      if(kind!=='model')await page.locator('[data-main-area]:visible').first().locator('header').first().getByRole('button',{name:caption('@common.details',locale),exact:true}).click();
       await page.getByRole('button',{name:caption(kind==='model'?'@providers.models.menuOf':'@resources.act.menuOf',locale).replace('{{name}}',source.name),exact:true}).click();
       await page.getByRole('menuitem',{name:caption(act==='disable'?'@resources.act.disable':'@resources.act.delete',locale),exact:true}).click();
     }

@@ -47,6 +47,7 @@ use crate::unit::{Finished, Unit};
 use orch_access_contract::decisions::{Decision, Refusal};
 use orch_access_contract::permissions::Permission;
 use orch_agent_contract::credentials::CredentialPath;
+use orch_agent_contract::session::{MEMORY_INDEX_FILE, MEMORY_SUBDIRECTORY, MemoryKeeper};
 use orch_api_contract::threads::{ContentPart, SessionReopenReason, Turn};
 use orch_authz::{Act, Caller, Principal, nodes};
 use orch_db::queries::approvals as approval_queries;
@@ -55,8 +56,8 @@ use orch_db::queries::threads::{
     self, InputChange, InputRow, ThreadRow, TurnRow, input_state, thread_state, turn_state,
 };
 use orch_link_contract::commands::{
-    ErrorCode, FsMkdir, SerialKey, SessionMode, SessionOpenResult, TurnInterrupt, TurnStart,
-    TurnSteer,
+    ErrorCode, FsMkdir, FsStat, SerialKey, SessionMode, SessionOpenResult, TurnInterrupt,
+    TurnStart, TurnSteer,
 };
 use orch_types::{Id, Json, Time};
 use serde_json::json;
@@ -2067,7 +2068,8 @@ impl Engine {
 
     /// Makes the directory the thread works in, with those above it, in its environment: the harness is
     /// started in it (a process cannot start in a place that is not there), and the tools of a harness that
-    /// runs elsewhere run in it. A directory that is there is taken for done. A machine that does not let
+    /// runs elsewhere run in it. A directory that is there is taken for done, and nothing is sent to write it
+    /// (it is asked for first). A machine that does not let
     /// Orch write in its workspace says so, and the turn goes on: the directory may be there already, and
     /// where it is not the harness says so itself.
     async fn make_thread_directory(&self, snap: &StartSnapshot) -> Result<(), EngineError> {
@@ -2076,6 +2078,24 @@ impl Engine {
         };
         let path = sessions::workspace_path(&snap.thread.workspace_dir, &snap.settings.cwd);
         if path.is_empty() {
+            return Ok(());
+        }
+        // A directory that is there needs no write, so a machine that lets Orch write nothing still starts the
+        // thread. Only where it is not there (or the machine cannot say) is it made, as before.
+        let asked = Outgoing::new(
+            ids::thread_directory_stat(snap.turn.id),
+            machine,
+            SerialKey::Environment(snap.environment.id),
+            &FsStat {
+                access: orch_link_contract::commands::FsAccess::roots(),
+                environment_id: snap.environment.id,
+                mount: None,
+                path: path.clone(),
+            },
+        )?;
+        if let Ok(Outcome::Succeeded(found)) = self.run_noted(snap.thread.node_id, asked).await
+            && found.get("type").and_then(Json::as_str) == Some("dir")
+        {
             return Ok(());
         }
         let command = Outgoing::new(
@@ -2093,6 +2113,42 @@ impl Engine {
             tracing::info!(thread = %snap.thread.node_id, ?outcome, "the directory of the thread could not be made; the turn goes on");
         }
         Ok(())
+    }
+
+    /// Whether the notes an agent keeps itself have their index yet, asked of the machine that holds the thread's
+    /// directory. None where no machine holds it or the machine did not say: the agent is then told to look.
+    async fn notes_are_kept(&self, snap: &StartSnapshot) -> Option<bool> {
+        let machine = snap.environment.machine_id?;
+        let path = [
+            snap.thread.workspace_dir.trim_matches('/'),
+            MEMORY_SUBDIRECTORY,
+            MEMORY_INDEX_FILE,
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("/");
+        let asked = Outgoing::new(
+            ids::notes_index_stat(snap.turn.id),
+            machine,
+            SerialKey::Environment(snap.environment.id),
+            &FsStat {
+                access: orch_link_contract::commands::FsAccess::roots(),
+                environment_id: snap.environment.id,
+                mount: None,
+                path,
+            },
+        )
+        .ok()?;
+        match self.run_noted(snap.thread.node_id, asked).await {
+            // A link to an index kept elsewhere is an index all the same.
+            Ok(Outcome::Succeeded(found)) => Some(matches!(
+                found.get("type").and_then(Json::as_str),
+                Some("file" | "symlink")
+            )),
+            Ok(Outcome::Failed(error)) if error.known() == Some(ErrorCode::NotFound) => Some(false),
+            _ => None,
+        }
     }
 
     /// The text a turn is started with, block by block in the order they go: where the agent is, what a side
@@ -2158,9 +2214,16 @@ impl Engine {
         let mut blocks: Vec<ModelBlock> = Vec::new();
         // Where the agent is goes first of all (T3): whole with a session's first input and after a compaction, and
         // otherwise what changed of it since it was last told. It is a message, not a new session.
-        if let Some(block) =
-            instructions::context_changes(&snap.context_lines(), &snap.context_sent)
-        {
+        let lines = snap.context_lines();
+        if let Some(mut block) = instructions::context_changes(&lines, &snap.context_sent) {
+            // An agent that keeps its notes itself is told, with the line that says where they are, whether any
+            // are kept. It is not left to look: looking is a step of its first answer and, where its commands are
+            // asked for, an approval before it has said a word.
+            if snap.memory_plan().kept_by == MemoryKeeper::Agent
+                && instructions::context_tells(&lines, &snap.context_sent, instructions::NOTES_KEY)
+            {
+                block = instructions::with_notes_now(&block, self.notes_are_kept(snap).await);
+            }
             blocks.push(ModelBlock::new(
                 instructions::WHERE_YOU_ARE_KEY,
                 "orch",
@@ -3657,6 +3720,8 @@ impl Engine {
         self.reconciliation_phase(|| self.drive_goal(thread_id))
             .await?;
         self.reconciliation_phase(|| self.recheck_waiting(thread_id))
+            .await?;
+        self.reconciliation_phase(|| self.drive_source(thread_id))
             .await?;
         self.reconciliation_phase(|| self.drive_preparation(thread_id))
             .await?;
