@@ -996,6 +996,34 @@ pub mod routes {
         .await?)
     }
 
+    /// The first of `base`, `base 2`, `base 3`, … that no environment of `owner` in the tree of the root org `org` goes
+    /// by, compared as [`named`] compares. One of the first `count + 1` candidates is free when `count` names are
+    /// taken, so the search needs no bound of its own and no name is ever refused for the numbers running out.
+    pub async fn free_name(
+        conn: &mut Conn,
+        owner: Id,
+        org: Id,
+        base: &str,
+    ) -> Result<String, DbError> {
+        let number: i64 = sqlx::query_scalar(
+            "SELECT min(n) FROM generate_series(1, (SELECT count(*) + 1 FROM environments
+                WHERE owner_id = $1 AND org_id = $2 AND deleted_at IS NULL)) AS n
+              WHERE NOT EXISTS (SELECT 1 FROM environments e
+                WHERE e.owner_id = $1 AND e.org_id = $2 AND e.deleted_at IS NULL
+                  AND lower(e.name) = lower(CASE WHEN n = 1 THEN $3 ELSE $3 || ' ' || n::text END))",
+        )
+        .bind(owner)
+        .bind(org)
+        .bind(base)
+        .fetch_one(conn)
+        .await?;
+        Ok(if number == 1 {
+            base.to_owned()
+        } else {
+            format!("{base} {number}")
+        })
+    }
+
     /// How many threads that are not deleted are bound to an environment.
     pub async fn threads_bound(conn: &mut Conn, id: Id) -> Result<i64, DbError> {
         Ok(sqlx::query_scalar(
@@ -1237,16 +1265,26 @@ pub mod workspace {
     }
 
     /// The latest reported change per path, using a turn's diff snapshot where one is available.
-    /// An exact item still returns that item's historical file changes.
+    /// An exact item still returns that item's historical file changes. With `every_edit`, every
+    /// reported edit of every path instead, oldest first.
     pub async fn latest_changes(
         conn: &mut Conn,
         environment: Id,
         thread: Option<Id>,
         turn: Option<Id>,
         item: Option<Id>,
+        every_edit: bool,
     ) -> Result<Vec<ChangeRow>, DbError> {
-        let rows: Vec<(Id, Id, DateTime<Utc>, Json)> = sqlx::query_as(
-            "SELECT DISTINCT ON (c.change ->> 'path') i.id, i.thread_id, i.updated_at, c.change
+        let (head, order) = if every_edit {
+            ("SELECT", "i.updated_at, i.seq_updated, c.n")
+        } else {
+            (
+                "SELECT DISTINCT ON (c.change ->> 'path')",
+                "c.change ->> 'path', i.updated_at DESC, i.seq_updated DESC, c.n DESC",
+            )
+        };
+        let sql = String::from(
+            "{head} i.id, i.thread_id, i.updated_at, c.change
                FROM items i
                JOIN threads t ON t.node_id = i.thread_id
               CROSS JOIN LATERAL jsonb_array_elements(CASE
@@ -1270,14 +1308,16 @@ pub mod workspace {
                 AND ($2::uuid IS NULL OR i.thread_id = $2)
                 AND ($3::uuid IS NULL OR i.turn_id = $3)
                 AND ($4::uuid IS NULL OR i.id = $4)
-              ORDER BY c.change ->> 'path', i.updated_at DESC, i.seq_updated DESC, c.n DESC",
-        )
-        .bind(environment)
-        .bind(thread)
-        .bind(turn)
-        .bind(item)
-        .fetch_all(conn)
-        .await?;
+              ORDER BY {order}")
+        .replace("{head}", head)
+        .replace("{order}", order);
+        let rows: Vec<(Id, Id, DateTime<Utc>, Json)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(environment)
+            .bind(thread)
+            .bind(turn)
+            .bind(item)
+            .fetch_all(conn)
+            .await?;
         Ok(rows
             .into_iter()
             .map(|(item_id, thread_id, at, change)| ChangeRow {
@@ -1287,6 +1327,31 @@ pub mod workspace {
                 change,
             })
             .collect())
+    }
+
+    /// The paths the turns of a scope observed changed (`turns.files_changed_paths`): one turn's, a thread's
+    /// or an environment's, each once, in name order.
+    pub async fn observed_paths(
+        conn: &mut Conn,
+        environment: Id,
+        thread: Option<Id>,
+        turn: Option<Id>,
+    ) -> Result<Vec<String>, DbError> {
+        Ok(sqlx::query_scalar(
+            "SELECT DISTINCT p.path FROM turns u
+               JOIN threads t ON t.node_id = u.thread_id
+              CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(u.files_changed_paths) = 'array'
+                THEN u.files_changed_paths ELSE '[]'::jsonb END) AS p(path)
+              WHERE t.environment_id = $1
+                AND ($2::uuid IS NULL OR u.thread_id = $2)
+                AND ($3::uuid IS NULL OR u.id = $3)
+              ORDER BY p.path",
+        )
+        .bind(environment)
+        .bind(thread)
+        .bind(turn)
+        .fetch_all(conn)
+        .await?)
     }
 }
 

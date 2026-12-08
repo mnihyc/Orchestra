@@ -101,6 +101,18 @@ pub fn thread_directory(turn: Id) -> Id {
     of("fs.mkdir.thread", &[turn])
 }
 
+/// `fs.stat` of the directory a turn's thread works in, asked before it is made.
+#[must_use]
+pub fn thread_directory_stat(turn: Id) -> Id {
+    of("fs.stat.thread", &[turn])
+}
+
+/// `fs.stat` of the index of the notes an agent keeps itself, asked when a turn's input tells it where they are.
+#[must_use]
+pub fn notes_index_stat(turn: Id) -> Id {
+    of("fs.stat.notes", &[turn])
+}
+
 /// Verification of the instruction-root directory for this turn's session-open attempt.
 #[must_use]
 pub fn instruction_root(turn: Id, attempt: u32) -> Id {

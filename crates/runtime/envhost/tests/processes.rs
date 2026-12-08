@@ -665,3 +665,44 @@ async fn a_new_native_hold_after_an_external_continue_cannot_be_released_by_the_
         platform::os::state_of(pid).is_some_and(|state| state != 'T')
     });
 }
+
+/// The descriptors this process holds on `path`.
+#[cfg(target_os = "linux")]
+fn descriptors_on(path: &str) -> usize {
+    std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .flatten()
+        .filter(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == Path::new(path)))
+        .count()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_that_ended_between_two_listings_leaves_nothing_behind() {
+    let procs = processes(ScopeKind::Started);
+    let mut started = Started::new();
+    let _ = procs.list();
+    let before = procs.tracked();
+    let mut command = Command::new("sleep");
+    command
+        .arg("300")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let child = procs
+        .spawn_tracked(&mut command, RootKind::Executor)
+        .unwrap();
+    let pid = started.adopt(child);
+    let stat = format!("/proc/{pid}/stat");
+    let listed = procs.list();
+    assert!(listed.iter().any(|p| p.info.pid == pid), "{listed:?}");
+    assert!(procs.tracked() > before, "the listing read the process");
+
+    // It ends, and the next listing does not name it.
+    platform::send_group(pid, Sig::Kill).unwrap();
+    started.children.last_mut().unwrap().wait().unwrap();
+    let listed = procs.list();
+    assert!(!listed.iter().any(|p| p.info.pid == pid));
+    assert_eq!(procs.tracked(), before);
+    assert_eq!(descriptors_on(&stat), 0, "the ended process's stat file");
+}

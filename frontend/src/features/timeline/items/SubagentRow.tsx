@@ -20,13 +20,14 @@ import { StepState } from '@/features/timeline/items/StepState';
 import { Display, useRawCopies } from '@/features/timeline/items/ToolCall';
 import { RawCall } from '@/features/timeline/RawCall';
 import { timelineUi, useThreadUi } from '@/features/timeline/state';
-import { subagentLine, subagentTask, subagentToolCount } from '@/features/timeline/subagents';
+import { subagentLine, subagentStanding, subagentTask, subagentToolCount, subagentWaits } from '@/features/timeline/subagents';
 import type { ToolItem } from '@/features/timeline/titles';
 import { revealView } from '@/features/workbench/openView';
 import { useFormatContext } from '@/lib/appearance';
 import { formatNumber, formatTokens } from '@/lib/format';
 import { formatSpan, useRunningClock } from '@/lib/time';
 import { useThreadPart } from '@/realtime/stores/thread';
+import { StatusDot } from '@/ui/StatusDot';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { IconButton } from '@/ui/IconButton';
 import { cx } from '@/ui/cx';
@@ -42,8 +43,11 @@ function SubagentRowView({ item }: { item: ToolItem }) {
   const ui = useThreadUi(context.threadId);
   const tool = item.payload.tool;
   const stream = tool.kind === 'subagent' ? tool.child_stream : '';
-  const running = item.status === 'in_progress' && !recorded;
-  const failed = item.status === 'failed' || tool.kind === 'subagent' && tool.state === 'failed';
+  // How it stands is one thing in the head, the foot, the agents list and here: the roster of background work has the last word.
+  const roster = useThreadPart(context.threadId, (view) => view.thread?.background?.tasks.find((one) => one.kind === 'subagent' && one.item_id === item.id && one.turn_id === item.turn_id));
+  const standing = tool.kind === 'subagent' ? subagentStanding(tool, item.status, recorded, roster) : 'completed';
+  const running = standing === 'running';
+  const failed = item.status === 'failed' || standing === 'failed';
   // What it does now or came to, and how many tools it used, from its own items as they arrive.
   const [tools, lineKind, lineText] = useThreadPart(context.threadId, useShallow((view) => {
     const line = subagentLine(view, stream, running, t);
@@ -54,6 +58,8 @@ function SubagentRowView({ item }: { item: ToolItem }) {
     const turn = item.turn_id === null ? undefined : view.turns.get(item.turn_id);
     return turn?.usage_detail?.by_subagent.find((share) => share.stream === stream)?.tokens.output_tokens ?? null;
   });
+  // A request or an approval of its own waits for a person: it reads so, in the words of the thread's head.
+  const waiting = useThreadPart(context.threadId, (view) => running && subagentWaits(view, stream));
   const now = useRunningClock(running);
   // Selecting it shows its conversation in place of the main one; where that cannot be, the row opens it under itself.
   const switching = switchTo !== null && stream !== '';
@@ -73,7 +79,7 @@ function SubagentRowView({ item }: { item: ToolItem }) {
   const figures = [tools === null || tools === 0 ? null : t('timeline.subagent.tools', { count: tools, number: formatNumber(tools, format.locale) }),
     tokensOut === null ? null : t('thread.agents.tokens', { value: formatTokens(tokensOut, format.locale) }), model]
     .filter((part) => part !== null).join(' · ');
-  const stateWord = recorded && item.status === 'in_progress' ? t('timeline.step.recordedRunning') : t(`timeline.step.subagentState.${tool.state}`);
+  const stateWord = standing === 'recorded' ? t('timeline.step.recordedRunning') : waiting ? t('thread.agents.waitingApproval') : standing === 'lost' ? t('backgroundWake.states.lost') : t(`timeline.step.subagentState.${standing}`);
   // Read aloud as one line: what it is, how it stands, its figures and its line.
   const head = named !== null || role !== null ? t('timeline.step.subagent', { name: named ?? role }) : t('timeline.step.subagentUnnamed');
   const label = [head, named === null ? null : role, stateWord, took, figures === '' ? null : figures, lineText]
@@ -96,8 +102,8 @@ function SubagentRowView({ item }: { item: ToolItem }) {
             </span>
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="flex min-w-0 items-baseline gap-2">
-                {role !== null && <span data-subagent-role data-overflow-text={role} className="max-w-1/3 shrink-0 truncate font-medium text-text">{role}</span>}
-                {task !== null && <span data-subagent-task data-overflow-text={task} className={cx('min-w-0 truncate', !failed && 'text-text')}>{task}</span>}
+                {task !== null && <span data-subagent-task data-overflow-text={task} className={cx('min-w-0 truncate font-medium', !failed && 'text-text')}>{task}</span>}
+                {role !== null && <span data-subagent-role data-overflow-text={role} className="max-w-1/3 shrink-[100000] truncate text-xs text-text-muted">{role}</span>}
               </span>
               {(figures !== '' || lineText !== null) && <span data-subagent-summary={lineKind ?? undefined} data-overflow-text={[figures, lineText].filter((part) => part !== '' && part !== null).join(' · ')}
                 className="truncate text-xs text-text-muted">
@@ -106,12 +112,14 @@ function SubagentRowView({ item }: { item: ToolItem }) {
                 {lineText}
               </span>}
             </span>
-            <span className="inline-flex h-5 shrink-0 items-center">
+            <span className="inline-flex h-5 shrink-0 items-center gap-2">
+              {waiting && <span data-subagent-waiting className="inline-flex items-center gap-1 text-xs text-warning-text"><StatusDot tone="warning" label={stateWord} />{stateWord}</span>}
               <StepState item={item} failed={failed} took={took} recorded={recorded} cancelled={t('timeline.group.stopped')} />
             </span>
           </button>
-          {shownInline && <IconButton size="sm" icon={<Braces aria-hidden />} label={raw ? t('timeline.step.showDisplay') : t('timeline.step.showRaw')} pressed={raw}
-            onClick={() => { if (switching) timelineUi.setStep(read, item.id, false); timelineUi.toggleRaw(read, item.id); }} />}
+          {/* Where selecting the row shows the sub-agent's conversation instead of opening it, the raw call is still one press away: it opens under the row. */}
+          {(shownInline || switching) && <IconButton size="sm" icon={<Braces aria-hidden />} label={raw ? t('timeline.step.showDisplay') : t('timeline.step.showRaw')} pressed={raw}
+            onClick={() => { if (switching) timelineUi.setStep(read, item.id, !raw); timelineUi.toggleRaw(read, item.id); }} />}
           {context.inspection === undefined && <IconButton size="sm" icon={<PanelRightOpen aria-hidden />} label={t('timeline.subagent.openPanel')} blocked={stream === ''} reason={stream === '' ? t('timeline.subagent.unavailable') : undefined}
             onClick={() => revealView('subagent', { thread: context.threadId, item: item.id, ...(continuation === undefined ? {} : { continuation }) })} />}
         </div>

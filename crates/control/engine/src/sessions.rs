@@ -250,7 +250,49 @@ pub fn sandbox_readiness(
         enforceable,
         agent_modes: agent_modes.unwrap_or_default().to_vec(),
         reason,
+        fitted: None,
     }
+}
+
+/// The strictest of the levels `usable` that is no stricter than `requested` and that the policy `widest`
+/// allows: what a tool access that nobody set comes to where its default cannot be had. A level stricter than
+/// the default is never taken (a thread that may only read would start and could do none of its work).
+/// Nothing where the policy allows none of them.
+#[must_use]
+pub fn strictest_within(
+    requested: SandboxMode,
+    widest: SandboxMode,
+    usable: &[SandboxMode],
+) -> Option<SandboxMode> {
+    usable
+        .iter()
+        .copied()
+        .filter(|mode| *mode >= requested && *mode <= widest)
+        .min()
+}
+
+/// A readiness for a request that is the built-in default (no person, place, org or system chose a level):
+/// where that level cannot be enforced, the thread takes the strictest level that can be and the machine's
+/// policy allows, and the report says which (`fitted`) and is ready. A level somebody set goes through
+/// [`sandbox_readiness`] alone and stops as it did.
+#[must_use]
+pub fn fit_built_in_default(
+    mut report: orch_api_contract::environment::SandboxReadiness,
+) -> orch_api_contract::environment::SandboxReadiness {
+    if report.ready {
+        return report;
+    }
+    let usable: Vec<_> = report
+        .enforceable
+        .iter()
+        .copied()
+        .filter(|mode| report.agent_modes.is_empty() || report.agent_modes.contains(mode))
+        .collect();
+    if let Some(mode) = strictest_within(report.requested, report.widest, &usable) {
+        report.fitted = Some(mode);
+        report.ready = true;
+    }
+    report
 }
 
 fn sandbox_name(mode: SandboxMode) -> &'static str {
@@ -261,17 +303,12 @@ fn sandbox_name(mode: SandboxMode) -> &'static str {
     }
 }
 
-/// A refusal identifies the actual requested mode, limit source and reported executor capability.
+/// A refusal in two short sentences: what cannot be had and why, as a fact, then the one act. `name` is the
+/// environment the thread runs in; the cause is the program's own sentence, or what its executor reports.
 pub fn sandbox_explanation(
     name: &str,
     report: &orch_api_contract::environment::SandboxReadiness,
 ) -> String {
-    use orch_api_contract::environment::SandboxLimitSource as Source;
-    let source = match report.source {
-        Source::MachinePolicy => "machine policy",
-        Source::Template => "template limit",
-        Source::Default => "cautious default",
-    };
     let modes = report
         .enforceable
         .iter()
@@ -285,16 +322,17 @@ pub fn sandbox_explanation(
             .map_or(kind, |executor| executor.title.en()),
         None => "this agent's own tools",
     };
-    let capability = if modes.is_empty() {
-        format!("{executor} has reported no usable sandbox")
-    } else if report.enforceable.len() == 1
-        && report.enforceable.first() == Some(&SandboxMode::Open)
-    {
-        format!(
-            "{executor} cannot confine commands; it supports Full access within the environment"
-        )
-    } else {
-        format!("{executor} can enforce {modes}")
+    let cause = match report.reason.as_deref().map(str::trim) {
+        Some(reason) if !reason.is_empty() => reason.trim_end_matches('.').to_owned(),
+        _ if modes.is_empty() => format!("{executor} has reported no usable tool access"),
+        _ if report.enforceable.len() == 1
+            && report.enforceable.first() == Some(&SandboxMode::Open) =>
+        {
+            format!(
+                "{executor} cannot confine commands; it supports Full access within the environment"
+            )
+        }
+        _ => format!("{executor} can enforce {modes}"),
     };
     let usable: Vec<_> = report
         .enforceable
@@ -302,48 +340,41 @@ pub fn sandbox_explanation(
         .copied()
         .filter(|mode| report.agent_modes.is_empty() || report.agent_modes.contains(mode))
         .collect();
-    let mut acts = Vec::new();
-    if report.enforceable.is_empty() {
-        acts.push("Start or probe the environment so it reports its tools, or choose another environment.".to_owned());
+    let act = if report.enforceable.is_empty() {
+        "Start or probe the environment so it reports its tools, or choose another environment."
+            .to_owned()
     } else if let Some(target) = usable.iter().min().copied() {
         if report.requested < target {
-            acts.push(format!(
-                "Allow {} in this place's Sandbox setting.",
+            format!(
+                "Allow {} in this place's Tool access setting.",
                 sandbox_name(target)
-            ));
-        }
-        if report.machine_limit < target {
-            acts.push(format!(
-                "Allow {} in this machine's policy.",
+            )
+        } else if report.machine_limit < target {
+            format!("Allow {} in this machine's policy.", sandbox_name(target))
+        } else if report.template_limit.is_some_and(|limit| limit < target) {
+            format!(
+                "Allow {} in the environment template's widest tool access.",
                 sandbox_name(target)
-            ));
+            )
+        } else {
+            format!(
+                "Choose an environment and tools that can enforce {}.",
+                sandbox_name(report.requested)
+            )
         }
-        if report.template_limit.is_some_and(|limit| limit < target) {
-            acts.push(format!(
-                "Allow {} in the environment template's widest sandbox.",
-                sandbox_name(target)
-            ));
-        }
-        acts.push(format!(
-            "Or choose an environment and tools that can enforce {}.",
-            sandbox_name(report.requested)
-        ));
     } else {
-        acts.push("Choose an agent and executor with a sandbox mode in common.".to_owned());
-    }
-    let reason = report.reason.as_deref().unwrap_or("");
+        "Choose an agent and executor with a sandbox mode in common.".to_owned()
+    };
     format!(
-        "Sandbox: {name}: {capability}. This place asks for {}; the environment allows at most {} ({source}). {reason} {}",
+        "Tool access “{}” is set for {name} and cannot be enforced there: {cause}. {act}",
         sandbox_name(report.requested),
-        sandbox_name(report.widest),
-        acts.join(" ")
     )
 }
 
 /// Distinguish this refusal from other binding problems before adding sandbox-specific recovery acts.
 #[must_use]
 pub fn is_sandbox_refusal(detail: &str) -> bool {
-    detail.starts_with("Sandbox: ")
+    detail.starts_with("Tool access ")
         || detail == SANDBOX_UNSUPPORTED
         || detail.starts_with("no sandbox mode at or below ")
 }
@@ -479,6 +510,12 @@ pub fn confinement(
             .collect()
     };
     sandbox_for_turn(settings.sandbox_mode, report.widest, &usable)
+        .or_else(|| {
+            settings
+                .sandbox_built_in
+                .then(|| strictest_within(report.requested, report.widest, &usable))
+                .flatten()
+        })
         .map(|sandbox| (mode, sandbox))
         .ok_or_else(|| sandbox_explanation(&environment.name, &report))
 }
@@ -652,7 +689,7 @@ impl StartSnapshot {
                 .then(|| {
                     serde_json::json!({
                         "model":self.turn.model,"effort":self.turn.effort,
-                        "params":self.adapter_params().unwrap_or_else(|_| self.turn.params.clone()),
+                        "params":harnesses::chosen_params(&self.adapter_params().unwrap_or_else(|_| self.turn.params.clone())),
                         "approval_mode":self.approval,"sandbox_mode":self.sandbox,
                     })
                 }),
@@ -1450,13 +1487,6 @@ impl Engine {
         ) else {
             return Ok(StartLoad::Unstartable(turn.id));
         };
-        if self
-            .bypass_environment(conn, environment.id, approval)
-            .await?
-            .is_some()
-        {
-            return Ok(StartLoad::Unstartable(turn.id));
-        }
         let model = resources::model(conn, provider.id, &turn.model).await?;
         let available_models = if approval == ApprovalMode::Auto {
             self.review_models(conn, &thread, provider.id, input.author_id, &settings)
@@ -1717,7 +1747,7 @@ mod tests {
         assert!(
             words.contains("world-box")
                 && words.contains("cannot confine commands")
-                && words.contains("Workspace (machine policy)")
+                && words.contains("“Full access” is set for world-box")
         );
         assert!(words.contains("machine's policy"));
         machine.policy = Some(json!({"agent.max_sandbox":"open"}));
@@ -1754,7 +1784,9 @@ mod tests {
             None,
         );
         assert!(!requested.ready);
-        assert!(sandbox_explanation("world-box", &requested).contains("place's Sandbox setting"));
+        assert!(
+            sandbox_explanation("world-box", &requested).contains("place's Tool access setting")
+        );
         let unknown = sandbox_readiness(
             SandboxMode::Open,
             Some(&modes),
@@ -1806,10 +1838,13 @@ mod tests {
         assert_eq!(refused.enforceable, [SandboxMode::Open]);
         assert_eq!(refused.reason.as_deref(), Some(reason));
         let words = sandbox_explanation("Lab workspace", &refused);
-        assert!(words.starts_with("Sandbox: Lab workspace: "), "{words}");
-        assert!(words.contains(reason), "{words}");
+        assert_eq!(
+            words,
+            "Tool access “Workspace” is set for Lab workspace and cannot be enforced there: Claude Code's sandbox needs bubblewrap (bwrap) and socat, which are not installed on this machine. Allow Full access in this place's Tool access setting.",
+            "{words}"
+        );
         assert!(
-            words.contains("Allow Full access in this place's Sandbox setting."),
+            words.contains("Allow Full access in this place's Tool access setting."),
             "{words}"
         );
         assert!(is_sandbox_refusal(&words));
@@ -1834,6 +1869,117 @@ mod tests {
             Some(reason),
         );
         assert_eq!(through.reason.as_deref(), Some("Executor words."));
+    }
+
+    fn claude_code_without_a_sandbox() -> (
+        orch_db::queries::environment_facts::EnvironmentMachine,
+        &'static str,
+    ) {
+        (
+            orch_db::queries::environment_facts::EnvironmentMachine {
+                machine_id: Some(new_id()),
+                descriptor: Some(json!({"confinement":"none","lifecycle":"attach"})),
+                policy: Some(json!({"agent.max_sandbox":"open"})),
+            },
+            "Claude Code's sandbox needs bubblewrap (bwrap) and socat, which are not installed on this machine.",
+        )
+    }
+
+    #[test]
+    fn a_tool_access_nobody_set_takes_the_strictest_level_the_machine_can_enforce() {
+        let (machine, reason) = claude_code_without_a_sandbox();
+        // Only Full access can be had, and the policy allows it: the built-in default runs with it, and says so.
+        let report = sandbox_readiness(
+            SandboxMode::Workspace,
+            Some(&[SandboxMode::Open]),
+            &json!({}),
+            &machine,
+            None,
+            None,
+            Some(reason),
+        );
+        assert!(!report.ready && report.fitted.is_none());
+        let fitted = fit_built_in_default(report.clone());
+        assert!(fitted.ready);
+        assert_eq!(fitted.fitted, Some(SandboxMode::Open));
+        assert_eq!(fitted.requested, SandboxMode::Workspace);
+        assert_eq!(fitted.reason.as_deref(), Some(reason));
+        assert_eq!(
+            strictest_within(report.requested, report.widest, &[SandboxMode::Open]),
+            Some(SandboxMode::Open)
+        );
+        // A level stricter than the default is never taken: where Read only and Full access can be enforced
+        // and Workspace cannot, the thread works with Full access, not with a level that lets it change nothing.
+        assert_eq!(
+            strictest_within(
+                SandboxMode::Workspace,
+                SandboxMode::Open,
+                &[SandboxMode::ReadOnly, SandboxMode::Open]
+            ),
+            Some(SandboxMode::Open)
+        );
+        // Where the default itself can be enforced among others, it is the default.
+        assert_eq!(
+            strictest_within(
+                SandboxMode::Workspace,
+                SandboxMode::Open,
+                &[
+                    SandboxMode::ReadOnly,
+                    SandboxMode::Workspace,
+                    SandboxMode::Open
+                ]
+            ),
+            Some(SandboxMode::Workspace)
+        );
+        // A policy that allows none of them leaves it unfitted: it stops as before.
+        assert_eq!(
+            strictest_within(
+                SandboxMode::Workspace,
+                SandboxMode::Workspace,
+                &[SandboxMode::Open]
+            ),
+            None
+        );
+        let mut narrow = machine.clone();
+        narrow.policy = Some(json!({"agent.max_sandbox":"workspace"}));
+        let stopped = fit_built_in_default(sandbox_readiness(
+            SandboxMode::Workspace,
+            Some(&[SandboxMode::Open]),
+            &json!({}),
+            &narrow,
+            None,
+            None,
+            Some(reason),
+        ));
+        assert!(!stopped.ready && stopped.fitted.is_none());
+    }
+
+    #[test]
+    fn a_level_that_can_be_enforced_is_unchanged_and_a_set_level_is_never_fitted() {
+        let (machine, reason) = claude_code_without_a_sandbox();
+        let modes = [SandboxMode::Workspace, SandboxMode::Open];
+        let ready = fit_built_in_default(sandbox_readiness(
+            SandboxMode::Workspace,
+            Some(&modes),
+            &json!({}),
+            &machine,
+            None,
+            None,
+            None,
+        ));
+        assert!(ready.ready && ready.fitted.is_none());
+        // A level somebody set goes through the readiness alone: it stops where it cannot be enforced.
+        let set = sandbox_readiness(
+            SandboxMode::Workspace,
+            Some(&[SandboxMode::Open]),
+            &json!({}),
+            &machine,
+            None,
+            None,
+            Some(reason),
+        );
+        assert!(!set.ready && set.fitted.is_none());
+        assert!(sandbox_explanation("Lab workspace", &set).contains("is set for Lab workspace"));
     }
 
     #[test]
