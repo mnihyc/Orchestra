@@ -1,0 +1,4 @@
+web-e2e tests/e2e/openings.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/temporary-environments.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/topic-agents.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/resource-picker-access.spec.ts --retries=0 --reporter=line
