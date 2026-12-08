@@ -281,7 +281,10 @@ async fn duplicate_recovery_of_started_state_has_one_durable_refusal_without_rec
     rig.server.on_cmd(cmd).await;
     assert_eq!(rig.handler.calls.load(Ordering::SeqCst), 0);
     let journal = Journal::open(rig.directory.path(), Duration::from_secs(86_400), rig.now)?;
-    assert_eq!(journal.get(first).and_then(Entry::result), Some(&result));
+    assert_eq!(
+        journal.get(first).and_then(|entry| entry.result().cloned()),
+        Some(result)
+    );
     assert_eq!(rig.server.in_hand(), 0);
     Ok(())
 }
