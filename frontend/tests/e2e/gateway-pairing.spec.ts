@@ -54,14 +54,19 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     });
     const words = (locale === 'en' ? english : chinese).regionalGateways;
     await page.goto(`/thread/${ACME.mainThread}`);
+    // The ordinary connection is folded under the product's chevron in Diagnostics reading only: choose it (the control is in the head at full width).
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('[data-thread-header] [data-thread-detail]').getByRole('combobox').click();
+    await page.getByRole('option', { name: locale === 'en' ? 'Diagnostics' : '诊断', exact: true }).click();
+    await page.setViewportSize({ width, height: 900 });
     const refresh = () => page.getByLabel(words.toolConnection, { exact: true }).first().locator('..').getByRole('button', { name: words.refresh, exact: true }).click();
     await expect(page.getByLabel(words.toolConnection, { exact: true }).first()).toContainText('Asia tools');
     state = 'unknown';
     const unknownReply = page.waitForResponse((reply) => reply.request().method() === 'GET' && new URL(reply.url()).pathname === `/api/v1/threads/${ACME.mainThread}/gateway`);
     await refresh(); await unknownReply;
-    const details = page.locator('details').filter({ has: page.locator('summary', { hasText: words.toolConnection }) }).first();
-    await expect(details).toBeVisible();
-    if (await details.getAttribute('open') === null) await details.locator('summary').click();
+    const fold = page.getByRole('button', { name: words.toolConnection, exact: true });
+    await expect(fold).toBeVisible();
+    if (await fold.getAttribute('aria-expanded') !== 'true') await fold.click();
     await expect(page.getByLabel(words.toolConnection, { exact: true }).first()).toContainText(words.notReported);
     state = 'attached'; recovered = true;
     await refresh();

@@ -1,5 +1,6 @@
 /** A model alone is saved through the thread's ordinary revision-guarded setting writer. */
 import { useMutation } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { Choices } from '@/features/change/choices';
@@ -40,16 +41,19 @@ export function ModelSettingChange({ thread, choices, onChange, simple, open, on
       onClose();
     },
   });
-  const canSave = runs.ready && option?.allowed === true && writable && !save.isPending;
+  // Another directory's control standing open is a choice not yet made: nothing is saved with the one that stood before.
+  const [choosingDirectory, setChoosingDirectory] = useState(false);
+  const canSave = runs.ready && option?.allowed === true && writable && !save.isPending && !choosingDirectory;
   const reason = save.isPending ? t('changeReady.applying') : runs.failed !== null && runs.failed !== undefined ? t('changeReady.failed')
-    : !runs.ready || option === undefined ? t('changeReady.checking') : !writable || !option.allowed ? t('providerOptions.unavailable') : null;
+    : !runs.ready || option === undefined ? t('changeReady.checking') : !writable || !option.allowed ? t('providerOptions.unavailable')
+    : choosingDirectory ? t('start.why.directory') : null;
   return <Frame title={t('change.title.switch', { name: thread.name })} steps={false} size={simple ? 'md' : 'lg'} at="plan" open={open} onClose={onClose} dismissible={!save.isPending}
     footer={<><span role="status" className="min-w-0 flex-1 text-sm text-text-muted">{reason}</span>
       <Button disabled={save.isPending} onClick={onClose}>{t('common.cancel')}</Button>
       <Button variant="primary" blocked={!canSave} pending={save.isPending} onClick={() => { if (canSave) save.mutate(); }}>{t('common.save')}</Button></>}>
     <fieldset disabled={save.isPending} className="flex min-w-0 flex-col gap-3">
       <RunsOn thread={thread} choices={choices} onChange={onChange} compact={simple} />
-      {!simple && <Where thread={thread} choices={choices} onChange={onChange} fork={false} />}
+      {!simple && <Where thread={thread} choices={choices} onChange={onChange} fork={false} onChoosingDirectoryChange={setChoosingDirectory} />}
     </fieldset>
     {runs.failed !== null && runs.failed !== undefined && <ErrorAlert error={runs.failed} action={<Button size="sm" pending={(runs.reads ?? []).some((read) => read.isFetching === true)} onClick={() => {
       for (const read of runs.reads ?? []) if (read.isError === true) void read.refetch?.();

@@ -1,5 +1,6 @@
 /** Recorded destinations, rather than the unchanged provider, describe an environment switch. */
 import { cleanup, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it } from 'vitest';
 import { changeJobWords } from '@/features/change/jobWords';
 import type { PlanContext } from '@/features/change/plan';
@@ -79,4 +80,15 @@ for (const locale of ['en', 'zh-CN'] as const) it(`uses the admitted new place a
   const known = changeJobWords(fresh, false, true, t, planContext, []);
   view.rerender(<JobProgress job={nativeJob} heading={known.heading} reconnecting={false} />);
   expect(screen.getByRole('heading', { name: locale === 'en' ? 'Switching to New work on Build host' : '正在切换到 Build host 上的 New work' })).toBeVisible();
+});
+
+it('opens "and 1 more" on the line that was folded into the first, naming it', async () => {
+  const by = plan.owner.after;
+  const first = marker('m1', { marker: 'setting_changed', data: { by, label: 'Sandbox' } } as MarkerPayload);
+  const second = marker('m2', { marker: 'setting_changed', data: { by, label: 'Approval' } } as MarkerPayload);
+  if (first.kind !== 'marker' || second.kind !== 'marker') throw new Error('Markers are needed');
+  show(<TimelineContextValue.Provider value={context}><MarkerLine item={first} others={[second]} /></TimelineContextValue.Provider>);
+  expect(screen.queryByText(/Approval/)).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: /and 1 more/ }));
+  expect(await screen.findByText(/changed Approval/)).toBeVisible();
 });
