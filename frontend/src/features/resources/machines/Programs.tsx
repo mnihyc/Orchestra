@@ -18,6 +18,7 @@ import { FACT_MEMBERS } from '@/features/resources/providers/details';
 import { machineProgramName } from '@/features/resources/machines/programNames';
 import { useHarnessTitle } from '@/features/resources/harnesses';
 import { AddMachineDialog } from '@/features/resources/machines/Enrollment';
+import { FirstProgramsLines, useFirstPrograms } from '@/features/resources/machines/FirstPrograms';
 import { commandArguments } from '@/lib/commandLine';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
@@ -136,7 +137,13 @@ export function RegisterMachineProgram({machineId,kind,onRegistered,onClose}:{ma
 }
 
 /** This tab alone subscribes to program data; hidden tabs create no query or native request. */
-export function MachineProgramsTab({machine}:{machine:Pick<Machine,'id'|'facts'|'roles'|'role_management'> & Partial<Pick<Machine,'installation'|'platform_os'|'access'|'execution_approvals'>>}) {
+/** What became of the listed programs' sign-ins: the lines Add machine shows, on the machine's page, from the same hook. */
+function MachineSignIns({machine}:{machine:Pick<Machine,'id'|'name'|'online'>}) {
+  const first=useFirstPrograms(machine.id,machine.online,true,'',false);
+  return <FirstProgramsLines machineName={machine.name} first={first}/>;
+}
+
+export function MachineProgramsTab({machine}:{machine:Pick<Machine,'id'|'facts'|'roles'|'role_management'> & Partial<Pick<Machine,'installation'|'platform_os'|'access'|'execution_approvals'|'name'|'online'>>}) {
   const {t}=useTranslation();
   const client=useQueryClient();
   const held=client.getQueryState<Machine>(machineKey(machine.id));
@@ -212,6 +219,8 @@ export function MachineProgramsTab({machine}:{machine:Pick<Machine,'id'|'facts'|
       {programs.can_manage && !nativeRole && <p className="text-sm text-text-muted">{t('machinePrograms.nativeRoleNeeded')}</p>}
       {programs.can_manage && nativeKept && (!nativeFetch || nativeRows.length>0) && <p className="text-sm text-text-muted">{t(facts.policy===null?'machinePrograms.nativeCommandNotReported':'machinePrograms.nativeKept')}</p>}
     </section>}
+    {nativeRole && machine.roles.includes('agent') && machine.name!==undefined && machine.online===true && harnesses.some((harness)=>harness.signIn!==undefined) &&
+      <MachineSignIns machine={{id:machine.id,name:machine.name,online:machine.online}}/>}
     {kinds.length===0 && !nativeRelevant && <EmptyState compact title={t(programs.capabilities.length===0 && !machine.roles.includes('node')?'machinePrograms.notReported':'machinePrograms.roleNeeded')}
       action={programs.can_manage?canChangeRoles?<Button asChild><Link to="/resources/machines/$id" params={{id:machine.id}} search={{tab:'overview'}}>{t('machineRoles.edit')}</Link></Button>:<Button onClick={()=>setEnrolling(true)}>{t('machinePrograms.addConnector')}</Button>:undefined}/>}
     {programs.entries.length===0?(kinds.length===0?null:<EmptyState compact title={t('machinePrograms.empty')} />):
