@@ -84,9 +84,6 @@ pub(crate) async fn definition(
     provider: Id,
     template: &Json,
 ) -> Result<Json, EngineError> {
-    let mut definition = template.clone();
-    let plugins = orch_settings_contract::unit::template_plugins(template, true)
-        .map_err(EngineError::unreadable)?;
     let needs: Option<Json> =
         setting(conn, SettingsPlace::Provider(provider), keys::RUNTIME_NEEDS).await?;
     let limits: Option<Json> = setting(
@@ -95,8 +92,26 @@ pub(crate) async fn definition(
         keys::RUNTIME_RESOURCES,
     )
     .await?;
-    let limits = crate::places::limits_of(template, limits.as_ref());
-    let needs = crate::places::needs_of(template, needs.as_ref(), Some(&limits));
+    let variables = variables(conn, provider).await?;
+    assembled(template, needs.as_ref(), limits.as_ref(), variables)
+}
+
+/// A provider unit's definition from its template and what its provider resolves: the needs a host counts it with,
+/// and its variables and program list beside the template's own. The unit that is made and the comparison a page
+/// shows of a running one both go through this one assembly, so a unit is behind its template only when the template
+/// or one of these values changed. (The page once assembled less than the unit was made from, and every provider's
+/// unit said "Update available" from its first minute.)
+pub(crate) fn assembled(
+    template: &Json,
+    needs: Option<&Json>,
+    limits: Option<&Json>,
+    variables: serde_json::Map<String, Json>,
+) -> Result<Json, EngineError> {
+    let mut definition = template.clone();
+    let plugins = orch_settings_contract::unit::template_plugins(template, true)
+        .map_err(EngineError::unreadable)?;
+    let limits = crate::places::limits_of(template, limits);
+    let needs = crate::places::needs_of(template, needs, Some(&limits));
     // The frozen unit declaration also counts inherited needs when a host reports its load.
     definition["needs"] = serde_json::json!({"cpu_millis":needs.cpu_millis,"memory_mb":needs.memory_mb,"disk_gb":needs.disk_gb});
     let mut env = definition
@@ -104,7 +119,7 @@ pub(crate) async fn definition(
         .and_then(Json::as_object)
         .cloned()
         .unwrap_or_default();
-    env.extend(variables(conn, provider).await?);
+    env.extend(variables);
     env.insert(
         "ORCH_PLUGINS".into(),
         Json::String(serde_json::to_string(&plugins).map_err(EngineError::from)?),

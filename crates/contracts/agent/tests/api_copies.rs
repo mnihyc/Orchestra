@@ -145,15 +145,18 @@ one_shape!(
 );
 
 /// A tool call is written with its raw form and shown without it, so that the thread's timeline does not carry the same
-/// content twice: the API's member is optional where the agent's is required, and in every other member the two agree.
+/// content twice: the API's member is optional where the agent's is required, and in every other member the two agree
+/// but for the names of the fields whose public text the API masks, which Orch writes and the harness never does.
 #[test]
 fn tool_call_payload_has_the_shape_of_the_apis_but_for_its_optional_raw_form() {
     let without_raw = |mut schema: Json| {
-        schema["properties"].as_object_mut().unwrap().remove("raw");
+        let properties = schema["properties"].as_object_mut().unwrap();
+        properties.remove("raw");
+        properties.remove("masked_fields");
         schema["required"]
             .as_array_mut()
             .unwrap()
-            .retain(|name| name != "raw");
+            .retain(|name| name != "raw" && name != "masked_fields");
         schema
     };
     assert_eq!(
