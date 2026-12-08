@@ -1562,6 +1562,21 @@ impl Engine {
             _ => false,
         };
         if !crate::providers::request_status_available(&provider.status) && !trial {
+            if provider.status == "needs_setup"
+                && provider.kind == "subscription"
+                && provider.status_detail.is_some()
+            {
+                // Its sign-in lapsed or was found missing, and the program may have renewed it since it was last
+                // asked: ask once more now (a minute's read bound applies), and the thread goes on by itself when
+                // the answer is a sign-in.
+                let engine = self.clone();
+                let provider_id = provider.id;
+                tokio::spawn(async move {
+                    if let Err(error) = engine.refresh_provider(provider_id).await {
+                        tracing::debug!(%provider_id, %error, "the provider could not be asked again at a start");
+                    }
+                });
+            }
             return Ok(Err(Blocked::new(
                 "provider_unavailable",
                 crate::providers::unavailable_detail(&provider),
@@ -1710,12 +1725,6 @@ impl Engine {
             return Ok(Err(Blocked::new("binding_invalid", why)));
         }
         // 9
-        if let Some(why) = self
-            .bypass_environment(conn, environment.id, settings.approval_mode)
-            .await?
-        {
-            return Ok(Err(Blocked::new("binding_invalid", why)));
-        }
         if let Some(blocked) =
             environment_unavailable(&environment, machine_of_environment.as_ref())
         {
