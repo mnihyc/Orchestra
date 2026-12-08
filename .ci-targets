@@ -1,0 +1,1 @@
+web-e2e tests/e2e/frame-review.spec.ts --retries=0 --reporter=line --grep "collapse at 400px" --repeat-each 8 --workers 1

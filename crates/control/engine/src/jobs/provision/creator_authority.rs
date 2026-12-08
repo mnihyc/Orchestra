@@ -414,14 +414,17 @@ pub async fn retain_fork_wake(
                 .get("mode")
                 .and_then(Json::as_str)
                 .ok_or_else(closed)?;
+            let started = if mode == "start" {
+                runtime.as_ref().map(|unit| json!(unit.id))
+            } else {
+                None
+            };
             if !matches!(mode, "make" | "start")
                 || env.status != status::PROVISIONING
                 || row.plan.get("generation") != Some(&json!(env.generation))
                 || mode == "start" && runtime.is_none()
-                || row
-                    .plan
-                    .get("runtime")
-                    .is_some_and(|value| !value.is_null())
+                // A start names the unit it starts (its admission captured it); a make names none.
+                || row.plan.get("runtime").filter(|value| !value.is_null()) != started.as_ref()
             {
                 return Err(closed());
             }
