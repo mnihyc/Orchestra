@@ -2,6 +2,14 @@
 import type { TFunction } from 'i18next';
 import type { Isolation } from '@/generated/api-types';
 
+/** The ways that let the credential, or the whole sign-in, out of the provider: what the server calls `credential_leaves`. `together` is not among them: nothing leaves a machine that is both places. */
+const CREDENTIAL_LEAVES: readonly string[] = ['credential_shared', 'handed_over'];
+
+/** Whether an arrangement lets the credential out of the provider, so that it is drawn with a warning. */
+export function leavesCredential(type: string): boolean {
+  return CREDENTIAL_LEAVES.includes(type);
+}
+
 /** Select declared words in the reader's language, with their English fallback. */
 export function localizedText(value: unknown, locale: string): string | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
