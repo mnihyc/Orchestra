@@ -2,7 +2,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { TFunction } from 'i18next';
 import type { CopyDestinationsRequest, CopyDestinationsResponse } from '../../src/api/copyDestinations';
-import type { AgentListed, ForkRequest, ProviderModel } from '../../src/generated/api-types';
+import type { AgentListed, BindingOptions, ForkRequest, ProviderModel } from '../../src/generated/api-types';
 import { id, KIND } from '../doubles/fixtures';
 import { language } from './ask-support';
 import { ACME, scenario } from './support';
@@ -15,9 +15,16 @@ async function availability(page: Page) {
     const response = await route.fetch(); const agents = await response.json() as AgentListed[];
     await route.fulfill({ response, json: agents.map((agent) => agent.content_hidden || agent.id !== scripted ? agent : { ...agent, disabled: true }) });
   });
-  await page.route(`**/api/v1/providers/${subscription}/models`, async (route) => {
-    const response = await route.fetch(); const models = await response.json() as ProviderModel[];
-    await route.fulfill({ response, json: models.map((model) => ({ ...model, parameters: { ...model.parameters, efforts: ['medium'], default_effort: 'medium' } })) });
+  // What the subscription's models take is told wherever the forms read it: with the providers a thread or a destination may choose, and in the provider's own list.
+  const onlyMedium = <Model extends Pick<ProviderModel, 'parameters'>>(model: Model): Model => ({ ...model, parameters: { ...model.parameters, efforts: ['medium'], default_effort: 'medium' } });
+  await page.route((url) => /^\/api\/v1\/(nodes|threads)\/[^/]+\/binding\/options$/.test(url.pathname), async (route) => {
+    const response = await route.fetch(); const options = await response.json() as BindingOptions;
+    await route.fulfill({ response, json: { ...options, providers: options.providers.map((entry) => entry.provider.id === subscription ? { ...entry, models: entry.models.map(onlyMedium) } : entry) } });
+  });
+  // The read asks for its pages with a query, so the path is what names it.
+  await page.route((url) => url.pathname === `/api/v1/providers/${subscription}/models`, async (route) => {
+    const response = await route.fetch(); const listed = await response.json() as { items: ProviderModel[] };
+    await route.fulfill({ response, json: { ...listed, items: listed.items.map(onlyMedium) } });
   });
   // The shared double has no destination judge yet. A thread destination requires its real fork plan,
   // rather than a synthetic permission grant; the unmodified preflight below still decides the proposal.
@@ -86,8 +93,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     await scenario(); await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: theme });
     const t = await language(page, request, locale, theme); const { previews, admitted } = await availability(page);
     await page.goto(`/thread/${ACME.mainThread}`); const form = await openChange(page, t, 'fork');
-    const destination = form.getByRole('combobox', { name: t('duplicate.destination'), exact: true });
-    await destination.fill('Fix login'); await page.getByRole('option', { name: /Fix login/ }).click();
+    // The destination is chosen in the shared place tree, which its field opens with a search of its own.
+    await form.getByRole('combobox', { name: t('duplicate.destination'), exact: true }).click();
+    await page.getByRole('searchbox', { name: t('settings.place.placeholder'), exact: true }).fill('Fix login');
+    await page.getByRole('treeitem', { name: /Fix login$/ }).click();
     // The provider is the model's: choosing a model of the Codex subscription chooses it, with its keeper agent.
     await form.getByRole('button', { name: new RegExp(`^${t('composer.model.chip')}`) }).click();
     await page.getByRole('menuitemradio', { name: 'GPT-5.5 Codex', exact: true }).click();

@@ -1,0 +1,2 @@
+test -p orch-authz --test environments
+test -p orch-authz --test resource_properties
