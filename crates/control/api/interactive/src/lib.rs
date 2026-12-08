@@ -1,5 +1,9 @@
 //! Internal route family implementation.
 #![forbid(unsafe_code)]
+// The route families' futures nest past the default depth of 128 when a crate is built for release (E0275 in
+// resources on 2026-11-22 and in threads on 2026-12-07, each found only by a release build), so every family has
+// the same limit.
+#![recursion_limit = "256"]
 #![cfg_attr(
     any(test, feature = "test-support"),
     allow(
