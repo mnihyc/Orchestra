@@ -1,0 +1,4 @@
+test -p orch-api-core --test threads_make
+test -p orch-api-core --test hosted_environments
+test -p orch-engine --test connected
+test -p orch-engine --test forks
