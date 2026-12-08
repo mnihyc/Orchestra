@@ -459,10 +459,49 @@ impl BuiltinThreadProgram {
     }
 }
 
+/// Where a command of the program comes from, as far as the program tells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramCommandKind {
+    /// One the program ships with.
+    Program,
+    /// One the person or the project wrote, or a plugin brings.
+    Custom,
+    /// A skill the program offers as a command.
+    Skill,
+}
+
+/// One command the thread's program runs when a message begins with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProgramCommand {
+    /// Its name as it is typed, with the slash.
+    pub name: String,
+    /// Its one line of description, where the program gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Where it comes from, where the program tells it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ProgramCommandKind>,
+}
+
+/// The commands the thread's program listed when its session last opened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProgramCommands {
+    /// The program's name as a person knows it.
+    pub program: String,
+    /// The commands, in the program's order; a long list is cut.
+    pub commands: Vec<ProgramCommand>,
+    /// How many the program listed; more than `commands` holds when the list was cut.
+    pub total: u32,
+}
+
 /// What a thread runs on: an agent profile on a provider, placed in one of the arrangement types. A
 /// thread holds no access of its own; whoever acts on it uses what they themselves hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ThreadBinding {
+    /// What the program lists as its own commands, from its last session opening; absent before the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_commands: Option<ProgramCommands>,
     /// Actual accepted-session skill state, absent when no outcome was captured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_skills: Option<crate::skills::SessionSkillsSummary>,
@@ -2107,6 +2146,8 @@ pub enum MarkerKind {
     LimitBypassed,
     /// It, or a place above it, was archived.
     Archived,
+    /// It, or a place above it, was moved to the trash.
+    Deleted,
     /// It, or a place above it, was taken out of the archive.
     Unarchived,
     /// It, or a place above it, was brought back after deletion.
@@ -2771,8 +2812,8 @@ pub struct MarkerLimitBypassed {
     pub limits: Vec<MarkerLimit>,
 }
 
-/// The thread itself, or a place above it, was archived, taken out of the
-/// archive, or brought back.
+/// The thread itself, or a place above it, was archived, moved to the trash,
+/// taken out of the archive, or brought back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MarkerNodeAct {
     /// What the act was done to.
@@ -2942,6 +2983,8 @@ pub enum MarkerPayload {
     LimitBypassed(MarkerLimitBypassed),
     /// It, or a place above it, was archived.
     Archived(MarkerNodeAct),
+    /// It, or a place above it, was moved to the trash.
+    Deleted(MarkerNodeAct),
     /// It, or a place above it, was taken out of the archive.
     Unarchived(MarkerNodeAct),
     /// It, or a place above it, was brought back after deletion.
@@ -3022,6 +3065,7 @@ impl MarkerPayload {
             Self::SessionReopened(_) => MarkerKind::SessionReopened,
             Self::LimitBypassed(_) => MarkerKind::LimitBypassed,
             Self::Archived(_) => MarkerKind::Archived,
+            Self::Deleted(_) => MarkerKind::Deleted,
             Self::Unarchived(_) => MarkerKind::Unarchived,
             Self::Restored(_) => MarkerKind::Restored,
             Self::Shared(_) => MarkerKind::Shared,
@@ -3329,7 +3373,8 @@ pub struct TurnError {
     pub message: String,
     /// Whether trying again may help.
     pub retryable: bool,
-    /// A refusal's cyber, safety or other cause, or missing model access.
+    /// A refusal's cyber, safety or other cause, missing model access, or `signed_out` where the program says
+    /// nothing is signed in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// The HTTP status actually received, where the harness supplied it.
@@ -3449,6 +3494,12 @@ pub struct Turn {
     /// True for complete change coverage, false for scoped known edits, null when unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_changed_complete: Option<bool>,
+    /// The lines the turn's tools reported added, summed over every edit of every file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_added: Option<i64>,
+    /// The lines the turn's tools reported removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_removed: Option<i64>,
     /// Why whole recording is unavailable, on the thread's first affected turn only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording_notice: Option<String>,
@@ -4708,6 +4759,9 @@ pub struct ThreadInputCreateBody {
     /// Refused where the thread's agent program has no plan mode; the approval mode stays as it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan: bool,
+    /// The sender's own saved draft of this thread held exactly what this input says: it is dropped with the input, in the same request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft_sent: bool,
 }
 
 /// The input that was queued, and the thread's sequence then.
