@@ -33235,6 +33235,31 @@
               "description": "Choose the scheduler's host rather than inheriting the place's configured host.\nRequires environment_new and cannot be combined with host_id.",
               "default": false
             }
+          },
+          {
+            "name": "detail",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "How much is answered: `full` (when omitted) carries everything. `choice` carries what a picker draws and leaves out each\nmodel's declarations (native tools, request options, what the endpoint offers, option schemas), the arrangements of every\nagent but the one the defaults name, and the previews of the page a thread made here would start with\n(`environment_readers`, `agent_access`). `access` is `choice` with those two previews."
+            }
+          },
+          {
+            "name": "provider_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid",
+              "description": "Answer only this provider (with `detail` as asked): what is read when one provider is chosen."
+            }
           }
         ]
       }
@@ -37042,6 +37067,18 @@
                 "null"
               ],
               "description": "With a thread: the changes of every thread of the environment."
+            }
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "Read the scope as the turns' account: every edit of each path, oldest first, and with them the paths the\nturns observed changed that no tool reported (written by a command)."
             }
           }
         ]
@@ -116228,6 +116265,13 @@
             ],
             "description": "The target as its reader sees it now; absent unless the target is open to them."
           },
+          "last_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a deleted target: the name it had when it was deleted, given only to a reader who would find it by that name\nin the trash where it lies; it opens nothing and grants nothing."
+          },
           "org_id": {
             "type": [
               "string",
@@ -118959,7 +119003,7 @@
               "string",
               "null"
             ],
-            "description": "The secret, in the first answer only; `null` when the same creation is asked again with its key,\nsince no secret is kept to be given twice. The canonical encoding is\nopat_<lowercase hyphenated key UUID>_<43 base64url secret characters><6 Base62 CRC32 digits>.",
+            "description": "The secret, in the first answer only; `null` when the same creation is asked again with its key,\nsince no secret is kept to be given twice. The canonical encoding is\n`opat_<lowercase hyphenated key UUID>_<43 base64url secret characters><6 Base62 CRC32 digits>`.",
             "x-storage-exact": true
           },
           "info": {
@@ -124428,6 +124472,17 @@
               "null"
             ],
             "description": "A reported executor refusal or missing-facts explanation, without guessed capability."
+          },
+          "fitted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SandboxMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The level a thread runs with instead, where the request is the built-in default (nobody set a level)\nand cannot be enforced: the strictest level that can be, within what the machine's policy allows.\n`ready` then holds; a level somebody set is never replaced."
           }
         },
         "required": [
@@ -124717,6 +124772,17 @@
       "ThreadBinding": {
         "type": "object",
         "properties": {
+          "program_commands": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProgramCommands"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the program lists as its own commands, from its last session opening; absent before the first."
+          },
           "session_skills": {
             "anyOf": [
               {
@@ -124815,6 +124881,85 @@
           "plan_mechanics"
         ],
         "description": "What a thread runs on: an agent profile on a provider, placed in one of the arrangement types. A\nthread holds no access of its own; whoever acts on it uses what they themselves hold."
+      },
+      "ProgramCommands": {
+        "type": "object",
+        "properties": {
+          "program": {
+            "type": "string",
+            "description": "The program's name as a person knows it."
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProgramCommand"
+            },
+            "description": "The commands, in the program's order; a long list is cut."
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "How many the program listed; more than `commands` holds when the list was cut."
+          }
+        },
+        "required": [
+          "program",
+          "commands",
+          "total"
+        ],
+        "description": "The commands the thread's program listed when its session last opened."
+      },
+      "ProgramCommand": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name as it is typed, with the slash."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its one line of description, where the program gives one."
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProgramCommandKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where it comes from, where the program tells it."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "description": "One command the thread's program runs when a message begins with it."
+      },
+      "ProgramCommandKind": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "program",
+            "description": "One the program ships with."
+          },
+          {
+            "type": "string",
+            "const": "custom",
+            "description": "One the person or the project wrote, or a plugin brings."
+          },
+          {
+            "type": "string",
+            "const": "skill",
+            "description": "A skill the program offers as a command."
+          }
+        ],
+        "description": "Where a command of the program comes from, as far as the program tells it."
       },
       "SessionSkillsSummary": {
         "type": "object",
@@ -133170,7 +133315,6 @@
           "reviewer_unavailable",
           "reviewer_access_required",
           "not_allowed_here",
-          "required_isolation_unavailable",
           "not_supported_by_build",
           "auto_not_proven",
           "auto_check_needs_host",
@@ -133185,7 +133329,6 @@
           "native_reviewer",
           "reviewer_use",
           "policy_allowance",
-          "isolated_environment",
           "agent_build",
           "auto_check"
         ]
@@ -133799,6 +133942,14 @@
               "null"
             ],
             "description": "A subdirectory of that directory where the agent starts, written as\n`thread.cwd`."
+          },
+          "settings": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "description": "The thread's own settings chosen with it, by key (for example `sandbox.mode`): written in the same\ntransaction as the thread, after the check that writing each afterwards would ask of the creator.\n`model`, `effort`, `params` and `cwd` have members of their own."
           },
           "first_input": {
             "anyOf": [
@@ -141718,7 +141869,7 @@
           "network_egress": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/EgressMode"
+              "$ref": "#/components/schemas/DriverEgressMode"
             },
             "description": "The egress modes proved under this class: `restricted` only where a unit of this class was seen to reach\nnothing but its proxy.",
             "default": []
@@ -141834,7 +141985,7 @@
         ],
         "description": "Everything a driver declares about itself."
       },
-      "EgressMode": {
+      "DriverEgressMode": {
         "oneOf": [
           {
             "type": "string",
@@ -144675,11 +144826,11 @@
         "type": "object",
         "properties": {
           "mode": {
-            "$ref": "#/components/schemas/EgressMode2",
+            "$ref": "#/components/schemas/EgressMode",
             "description": "The mode it has."
           },
           "required_mode": {
-            "$ref": "#/components/schemas/EgressMode2",
+            "$ref": "#/components/schemas/EgressMode",
             "description": "The mode asked of it, which a failed restriction keeps beside the mode it has."
           },
           "network_mode": {
@@ -144775,7 +144926,7 @@
         ],
         "description": "A unit's network: the mode it has and the one asked for, the other names and where they come\nfrom, the trusted endpoints, the revisions in force, whether it is ready, and the last refusal."
       },
-      "EgressMode2": {
+      "EgressMode": {
         "oneOf": [
           {
             "type": "string",
@@ -150802,6 +150953,17 @@
               }
             ],
             "description": "The comparison a turn is admitted by, where the effective sandbox choice cannot be enforced for this\nthread's agent where it runs: what the line beside the tool access control says before a turn is sent.\nAbsent while it can be, and while the environment has not reported its tools."
+          },
+          "sandbox_fitted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SandboxReadiness"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where nobody set a tool access and the built-in default cannot be enforced where this thread runs, the\ncomparison it was fitted by (`fitted` is the level in use, and `sandbox_mode` says the same): what the\ntooltip of the control says. Absent otherwise."
           }
         },
         "required": [
@@ -156744,6 +156906,53 @@
               "port"
             ],
             "description": "One host, by protocol and port."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "prefixes": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "description": "The words each part begins with, sorted and without duplicates."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Where it runs."
+              },
+              "type": {
+                "type": "string",
+                "const": "command_parts"
+              }
+            },
+            "required": [
+              "type",
+              "prefixes",
+              "cwd"
+            ],
+            "description": "A command made of simple parts, each by the words it begins with, run in this directory."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "root": {
+                "type": "string",
+                "description": "The folder."
+              },
+              "type": {
+                "type": "string",
+                "const": "file_changes"
+              }
+            },
+            "required": [
+              "type",
+              "root"
+            ],
+            "description": "Changes of files inside this folder."
           }
         ],
         "description": "What a rule kept for a thread answers: the requests a harness can hold to exactly this."
@@ -158831,6 +159040,14 @@
             ],
             "format": "uuid",
             "description": "The deletion group; `null` for a side thread that was closed."
+          },
+          "environments": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many environments at home in what was deleted went to the trash with it: their running work stopped, and\nthey come back with it. Given to a person's own session only, where there were any; otherwise absent."
           }
         },
         "required": [
@@ -165248,7 +165465,7 @@
               "string",
               "null"
             ],
-            "description": "A refusal's cyber, safety or other cause, or missing model access."
+            "description": "A refusal's cyber, safety or other cause, missing model access, or `signed_out` where the program says\nnothing is signed in."
           },
           "status": {
             "type": [
@@ -170068,6 +170285,23 @@
             "properties": {
               "marker": {
                 "type": "string",
+                "const": "deleted"
+              },
+              "data": {
+                "$ref": "#/components/schemas/MarkerNodeAct"
+              }
+            },
+            "required": [
+              "marker",
+              "data"
+            ],
+            "description": "It, or a place above it, was moved to the trash."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "marker": {
+                "type": "string",
                 "const": "unarchived"
               },
               "data": {
@@ -172028,7 +172262,7 @@
           "node",
           "by"
         ],
-        "description": "The thread itself, or a place above it, was archived, taken out of the\narchive, or brought back."
+        "description": "The thread itself, or a place above it, was archived, moved to the trash,\ntaken out of the archive, or brought back."
       },
       "MarkerShare": {
         "type": "object",
@@ -172930,6 +173164,22 @@
               "null"
             ],
             "description": "True for complete change coverage, false for scoped known edits, null when unknown."
+          },
+          "files_added": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The lines the turn's tools reported added, summed over every edit of every file."
+          },
+          "files_removed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The lines the turn's tools reported removed."
           },
           "recording_notice": {
             "type": [
@@ -176696,6 +176946,10 @@
           "plan": {
             "type": "boolean",
             "description": "Work it in plan mode: the agent reads and proposes a plan, and changes nothing until somebody proceeds.\nRefused where the thread's agent program has no plan mode; the approval mode stays as it is."
+          },
+          "draft_sent": {
+            "type": "boolean",
+            "description": "The sender's own saved draft of this thread held exactly what this input says: it is dropped with the input, in the same request."
           }
         },
         "required": [
@@ -179305,6 +179559,21 @@
             "type": "boolean",
             "description": "Choose the scheduler's host rather than inheriting the place's configured host.\nRequires environment_new and cannot be combined with host_id.",
             "default": false
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How much is answered: `full` (when omitted) carries everything. `choice` carries what a picker draws and leaves out each\nmodel's declarations (native tools, request options, what the endpoint offers, option schemas), the arrangements of every\nagent but the one the defaults name, and the previews of the page a thread made here would start with\n(`environment_readers`, `agent_access`). `access` is `choice` with those two previews."
+          },
+          "provider_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Answer only this provider (with `detail` as asked): what is read when one provider is chosen."
           }
         },
         "required": [
@@ -183761,6 +184030,13 @@
               "null"
             ],
             "description": "With a thread: the changes of every thread of the environment."
+          },
+          "account": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Read the scope as the turns' account: every edit of each path, oldest first, and with them the paths the\nturns observed changed that no tool reported (written by a command)."
           }
         },
         "description": "Which changes to list."
@@ -183774,6 +184050,13 @@
               "$ref": "#/components/schemas/EnvironmentChange"
             },
             "description": "The changes."
+          },
+          "observed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "With the account: the paths the turns of the scope observed changed that no change above names."
           }
         },
         "required": [
@@ -204916,6 +205199,10 @@
             ],
             "description": "The environment, for an environment's runtime."
           },
+          "in_trash": {
+            "type": "boolean",
+            "description": "Whether the place of its environment is in the Trash: the environment's page opens again once the place is\nrestored, and the unit is stopped or removed here meanwhile."
+          },
           "provider": {
             "anyOf": [
               {
@@ -216214,7 +216501,7 @@
           {
             "type": "string",
             "const": "ready",
-            "description": "The current bundled node offers the host Docker path."
+            "description": "The current bundled node can run the installation's updater."
           },
           {
             "type": "string",
@@ -216233,8 +216520,8 @@
           },
           {
             "type": "string",
-            "const": "docker_unavailable",
-            "description": "The node cannot use the installation's local Docker daemon."
+            "const": "updater_unavailable",
+            "description": "The bundled node cannot run the installation's updater."
           }
         ],
         "description": "Whether the bundled node can run this installation's existing updater."
@@ -237835,7 +238122,7 @@
           {
             "type": "string",
             "const": "together",
-            "description": "One machine is both places: a person's own, with harness, login and tools. Never chosen: it is what\nany arrangement amounts to when the provider's runtime and the environment are one machine."
+            "description": "One machine is both places: a person's own, with harness, login and tools; the harness runs in the\nworkspace. It is a candidate only where the provider's runtime and the environment are one machine, and\nan adapter declares it before `separated`, so a thread that names nothing takes it there."
           }
         ],
         "description": "The five ways to place a harness, its tools and its credential for a thread. This is the only list of\nthem: an adapter declares the types its harness can run in, a provider's owner says in which the provider\nmay be used, a policy narrows and orders them, and a thread shows the one it has."

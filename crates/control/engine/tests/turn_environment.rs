@@ -141,6 +141,51 @@ async fn a_turn_makes_the_directory_of_its_thread_in_the_environment_before_anyt
     world.wait_state(thread, "idle").await;
 }
 
+/// One thread in `web`, the machine answering that `there` is a directory; returns the machine's writes of directories.
+async fn writes_for_a_thread_in_web(there: &str) -> usize {
+    let world = World::new().await;
+    serve(&world);
+    let host = ScriptedHost::on(&world, "host-1", 16_384).await;
+    let template = template(&world).await;
+    let (environment, _runtime, unit) = hosting::running(&world, &host, template, "Up").await;
+    let thread = world.thread("work").await;
+    hosting::bind(&world, thread, environment).await;
+    sqlx::query("UPDATE threads SET workspace_dir = 'web' WHERE node_id = $1")
+        .bind(thread)
+        .execute(world.pool.pool())
+        .await
+        .unwrap();
+    hosting::physical::existing_thread_directory(&world, &unit, environment, there);
+    world
+        .engine()
+        .submit_input(&Caller::session(world.ada), thread, queued("hello"))
+        .await
+        .unwrap();
+    eventually("the turn to be handed to the harness", || async {
+        world.ran(K::TurnStart) == 1
+    })
+    .await;
+    unit.count(K::FsMkdir)
+}
+
+#[tokio::test]
+async fn a_thread_whose_directory_is_there_sends_no_write_to_its_machine() {
+    assert_eq!(
+        writes_for_a_thread_in_web("web").await,
+        0,
+        "the directory is asked for first and, being there, is not written"
+    );
+}
+
+#[tokio::test]
+async fn a_thread_whose_directory_is_not_there_has_it_made() {
+    assert_eq!(
+        writes_for_a_thread_in_web("elsewhere").await,
+        1,
+        "a directory the machine says is not there is made, once"
+    );
+}
+
 #[tokio::test]
 async fn a_thread_that_works_at_the_root_of_the_workspace_has_nothing_to_make() {
     let world = World::new().await;
