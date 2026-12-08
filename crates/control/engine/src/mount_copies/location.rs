@@ -89,7 +89,8 @@ impl Maker {
         .flatten();
         // Match the same priority as data_driver: a direct data maker precedes node drivers.
         let declaration = if let Some(direct) = direct.filter(|value| {
-            value["name"].as_str() == Some(driver.as_str())
+            let declared = value["name"].as_str();
+            declared == Some(driver.as_str())
                 && matches!(
                     value["data_storage"]["made_by_orch"].as_str(),
                     Some("volume" | "directory")

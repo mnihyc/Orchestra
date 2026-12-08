@@ -18,8 +18,18 @@ export function architectureName(value: string, t: TFunction): string {
 /** A round trip above this many milliseconds marks a link as slow: whoever wonders why a file or a shell there is slow reads the reason. */
 export const SLOW_LINK_MS = 150;
 
+/** What a program says of its own sign-in on the machine, and when it was asked; nothing of the account is in it. */
+export interface HarnessSignIn {
+  state: 'signed_in' | 'not_signed_in' | 'cannot_tell';
+  readAt: string | null;
+  /** When the sign-in lapses, where the program says so. */
+  lapsesAt: string | null;
+}
+
 export interface FoundHarness {
   sha256?: string;
+  /** Absent where the program's adapter cannot ask; the page then says nothing of it. */
+  signIn?: HarnessSignIn;
   title?:string;
   kind: string;
   path: string;
@@ -72,7 +82,10 @@ const count = (value: unknown): number | null => (typeof value === 'number' && N
 
 function harness(entry: Record<string, unknown>): FoundHarness | null {
   const kind = text(entry.kind);
-  return kind === null ? null : { kind, path: text(entry.path) ?? '', version: text(entry.version) ?? '', ...(typeof entry.sha256 === 'string' ? {sha256: entry.sha256} : {}), daemon: entry.daemon === true };
+  const said = isRecord(entry.sign_in) ? entry.sign_in : null;
+  const state = said === null ? null : text(said.state);
+  const signIn: HarnessSignIn | null = state === 'signed_in' || state === 'not_signed_in' || state === 'cannot_tell' ? { state, readAt: text(said?.read_at), lapsesAt: text(said?.lapses_at) } : null;
+  return kind === null ? null : { kind, path: text(entry.path) ?? '', version: text(entry.version) ?? '', ...(typeof entry.sha256 === 'string' ? {sha256: entry.sha256} : {}), ...(signIn === null ? {} : { signIn }), daemon: entry.daemon === true };
 }
 
 function list<Item>(value: unknown, read: (entry: Record<string, unknown>) => Item | null): Item[] {

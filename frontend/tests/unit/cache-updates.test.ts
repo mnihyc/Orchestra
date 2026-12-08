@@ -1,8 +1,8 @@
 /** Act answers and live rows replace loaded projections without refetching unrelated resources or any lists. */
-import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { InfiniteQueryObserver, QueryClient, QueryObserver } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { applyChanges, findAct, resourceChanges } from '@/api/acts';
-import { applyRow, cachedRow } from '@/api/cache';
+import { applyRow, applyThread, cachedRow } from '@/api/cache';
 import { resourceRows, type ResourceRows } from '@/api/listed';
 import { LiveQueryClient, queryClient } from '@/api/query';
 import { createApiClient, type Act } from '@/api/client';
@@ -13,7 +13,7 @@ import { jobQuery as forkJob } from '@/api/forks';
 import { jobQuery as exportJob } from '@/api/exports';
 import { retentionJobQuery } from '@/api/trace';
 import { answerChanges } from '@/api/actAnswers';
-import type { Environment, HiddenItem } from '@/generated/api-types';
+import type { Environment, HiddenItem, Thread } from '@/generated/api-types';
 
 const before = { id: 'p1', name: 'Team provider', status: 'active', home: { id: 'o1', name: 'Acme' }, access: { permissions: ['provider.view', 'provider.use'], administers: false }, revision: 1 };
 const after = { ...before, name: 'Research provider', revision: 2 };
@@ -57,6 +57,30 @@ describe('answers replace rows', () => {
       expect(updated?.pageParams).toBe(original.pageParams);
       expect(updated?.pages[0]?.next_cursor).toBe('next');
     } finally { cache.clear(); }
+  });
+
+  it('writes nothing where a row says nothing new, so that a read of the list on its way is not thrown away', async () => {
+    const cache = new LiveQueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const key = ['shortcuts', 'project'];
+    const kept = { id: 'kept', node_id: 'project', target: { kind: 'thread', id: 'thread' }, position: '1', state: 'deleted', item: null, last_name: 'Notes', org_id: null, view: null };
+    const original = { pages: [{ items: [kept], next_cursor: null }], pageParams: [null] };
+    cache.setQueryData(key, original);
+    let answer: (page: unknown) => void = () => undefined;
+    const observer = new InfiniteQueryObserver(cache, { queryKey: key, initialPageParam: null, getNextPageParam: () => null,
+      queryFn: () => new Promise((resolve) => { answer = resolve; }) });
+    const stop = observer.subscribe(() => undefined);
+    try {
+      const count = cache.getQueryState(key)?.dataUpdateCount;
+      // The thread comes back (an Undo): its list of shortcuts is read again, and the thread's tree row arrives meanwhile,
+      // with nothing that the shortcut holds of it changed.
+      const reading = cache.refetchQueries({ queryKey: key, exact: true });
+      await applyChanges([{ row: { kind: 'node', id: 'thread', value: { id: 'thread', kind: 'thread', name: 'Notes', parent_id: 'topic', tree_seq: 9 }, partial: true } }], cache);
+      expect(cache.getQueryData(key)).toBe(original);
+      expect(cache.getQueryState(key)?.dataUpdateCount).toBe(count);
+      answer({ items: [{ ...kept, state: 'open', last_name: null, item: { name: 'Notes', path: [], org_id: 'org', archived: false, color: null } }], next_cursor: null });
+      await reading;
+      expect(cache.getQueryData<typeof original>(key)?.pages[0]?.items[0]?.state).toBe('open');
+    } finally { stop(); cache.clear(); }
   });
 
   it.each(['before', 'after', 'overlap'] as const)('keeps renamed profile answers unique %s their live row', async (timing) => {
@@ -424,5 +448,41 @@ describe('one key and no background refresh', () => {
     expect(cache.getQueryState(['providers'])?.isInvalidated).toBe(false);
     expect(read).not.toHaveBeenCalled();
     off(); cache.clear();
+  });
+  it('a model written with its companions leaves the settings read again, so that a second change in a row is made on the revisions now held', async () => {
+    const cache = new QueryClient();
+    const key = ['settings', 'thread-1'];
+    const row = (name: string, revision: number | null) => ({ key: name, value: null, source: { scope: 'thread', node: null }, own: revision === null ? null : { value: null, locked: false, revision }, locked_by: null, writable: true, parts: [] });
+    cache.setQueryData(key, [row('agent.model', null), row('agent.effort', null), row('agent.params', 1)]);
+    const read = vi.fn(() => Promise.resolve([row('agent.model', 1), row('agent.effort', 1), row('agent.params', 2)]));
+    const observer = new QueryObserver(cache, { queryKey: key, queryFn: read, staleTime: 60_000 });
+    const off = observer.subscribe(() => undefined);
+    try {
+      const act = { method: 'PUT', path: '/nodes/thread-1/settings/agent.model', input: { value: 'gpt-b', expected_revision: 0, model_choice: { effort: { value: 'low', expected_revision: 0 }, params: { value: {}, expected_revision: 1 } } }, answer: row('agent.model', 1) } as unknown as Act;
+      await applyChanges(findAct('PUT', '/nodes/thread-1/settings/agent.model', act)?.changes ?? [], cache);
+      const held = cache.getQueryData<{ key: string; own: { revision: number } | null }[]>(key)!;
+      expect(held.find((setting) => setting.key === 'agent.params')?.own?.revision).toBe(2);
+      expect(held.find((setting) => setting.key === 'agent.effort')?.own?.revision).toBe(1);
+      // A model written alone moves nothing beside it: the answer is all that is applied.
+      read.mockClear();
+      const alone = { ...act, input: { value: 'gpt-b', expected_revision: 1 } } as unknown as Act;
+      await applyChanges(findAct('PUT', '/nodes/thread-1/settings/agent.model', alone)?.changes ?? [], cache);
+      expect(read).not.toHaveBeenCalled();
+    } finally { off(); cache.clear(); }
+  });
+  it('a row that says nothing new of a projection leaves it alone, so that a read of it under way is not retired', () => {
+    const cache = new QueryClient();
+    const key = ['thread-parameters', 'thread-1'];
+    const row = { id: 'thread-1', kind: 'thread', name: 'Main', seq: 3, access: { permissions: ['thread.view'] } };
+    const held = { thread: { ...row }, parameters: [{ key: 'service_tier', value: 'fast' }] };
+    cache.setQueryData(key, held);
+    const updated = cache.getQueryState(key)?.dataUpdateCount;
+    applyThread(cache, { ...row } as unknown as Thread);
+    expect(cache.getQueryState(key)?.dataUpdateCount).toBe(updated);
+    expect(cache.getQueryData(key)).toBe(held);
+    // A row that does say something new is written.
+    applyThread(cache, { ...row, name: 'Renamed', seq: 4 } as unknown as Thread);
+    expect(cache.getQueryData<typeof held>(key)!.thread.name).toBe('Renamed');
+    cache.clear();
   });
 });
