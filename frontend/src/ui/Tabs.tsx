@@ -4,11 +4,12 @@
  * The tabs are a row of names with a line under the one that is chosen, the arrow keys go from one to
  * the next, and the panel under them is named by the tab that opened it. What is chosen is the
  * caller's to keep, so that it can live in the address and a link can name it. Where the row is
- * wider than its room, its names wrap onto the next row so every destination stays visible.
+ * wider than its room, its names wrap onto the next row so every destination stays in view: no tab
+ * waits behind a menu or out of a strip that scrolls.
  * Arrow keys include every enabled tab, and long names wrap inside the room the page leaves.
  */
 import { Tabs as Primitive } from 'radix-ui';
-import { type ReactNode, useRef } from 'react';
+import { type KeyboardEvent, type ReactNode, useRef } from 'react';
 
 import { Badge } from '@/ui/Badge';
 import { cx } from '@/ui/cx';
@@ -65,25 +66,28 @@ export function Tabs<Value extends string>({
       if (tab !== undefined) tab.focus({ preventScroll: true });
     });
   };
+  // The arrows, Home and End go through every enabled tab and choose it, the focus going with the choice. Each tab handles
+  // them before the primitive's own roving focus, so a choice that draws the page again keeps the focus on its tab.
+  const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
+    const available = tabs.filter((tab) => !tab.disabled);
+    const index = available.findIndex((tab) => tab.value === event.currentTarget.dataset.tabValue);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1 : event.key === 'ArrowRight' ? (index + 1) % available.length : event.key === 'ArrowLeft' ? (index - 1 + available.length) % available.length : null;
+    const tab = next === null ? undefined : available[next];
+    if (tab !== undefined) { event.preventDefault(); choose(tab.value); }
+  };
   const contents = (tab: TabDefinition<Value>) => <>{tab.icon !== undefined && <span className="flex shrink-0 text-text-subtle">{tab.icon}</span>}<span className="min-w-0 text-left wrap-anywhere">{tab.label}</span>{tab.count !== undefined && <Badge count={tab.count} className="h-5 min-w-5 shrink-0 text-xs" />}</>;
   const panelAttributes = (tab: TabDefinition<Value>) => navigation ? {} : {
     role: 'region' as const, 'aria-labelledby': undefined, 'aria-label': tab.menuLabel ?? (typeof tab.label === 'string' ? tab.label : label),
   };
   const strip=<div data-navigation-strip="tabs" hidden={!navigation} style={navigation ? undefined : { display: 'none' }} className={cx('relative flex min-w-0 max-w-full shrink-0 items-stretch border-b border-border', listClassName)}>
-      <Primitive.List ref={list} aria-label={label} className="flex min-w-0 flex-1 flex-wrap items-stretch" onKeyDown={(event) => {
-        if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || (event.target as HTMLElement).getAttribute('role') !== 'tab') return;
-        const available = tabs.filter((tab) => !tab.disabled);
-        const index = available.findIndex((tab) => tab.value === (event.target as HTMLElement).dataset.tabValue);
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1 : event.key === 'ArrowRight' ? (index + 1) % available.length : event.key === 'ArrowLeft' ? (index - 1 + available.length) % available.length : null;
-        const tab = next === null ? undefined : available[next];
-        if (tab !== undefined) { event.preventDefault(); choose(tab.value); }
-      }}>
-        {tabs.map((tab) => <Primitive.Trigger key={tab.value} value={tab.value} disabled={tab.disabled} data-tab-value={tab.value} aria-label={tab.menuLabel}
+      <Primitive.List ref={list} aria-label={label} className="flex min-w-0 flex-1 flex-wrap items-stretch">
+        {tabs.map((tab) => <Primitive.Trigger key={tab.value} value={tab.value} disabled={tab.disabled} data-tab-value={tab.value} aria-label={tab.menuLabel} onKeyDown={onTabKey}
           className={cx(TAB_TRIGGER, 'text-text-muted hover:text-text data-[state=active]:text-text after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-transparent data-[state=active]:after:bg-accent disabled:cursor-not-allowed disabled:text-text-disabled')}>
           {contents(tab)}
         </Primitive.Trigger>)}
       </Primitive.List>
-      {observation !== undefined && <span className="inline-flex min-w-0 items-center px-2"><DeviceChoiceFacts observation={observation} current={selected?.menuLabel ?? selected?.label} saved={saved?.menuLabel ?? saved?.label} /></span>}
+      {observation !== undefined && <DeviceChoiceFacts observation={observation} current={selected?.menuLabel ?? selected?.label} saved={saved?.menuLabel ?? saved?.label} subject={label} className="px-2" />}
     </div>;
   const panels=tabs.map((tab) => <Primitive.Content key={tab.value} value={tab.value} {...panelAttributes(tab)} className={cx('min-w-0', panelClassName)}>{tab.panelBoundary === false ? tab.panel : <ContentBoundary resetKey={tab.value}>{tab.panel}</ContentBoundary>}</Primitive.Content>);
   return <Primitive.Root value={value} onValueChange={(next) => onValueChange(next as Value)} className={cx('flex min-w-0 flex-col', className)}>

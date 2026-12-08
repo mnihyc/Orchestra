@@ -832,18 +832,65 @@ pub fn context_lines(place: &Place<'_>) -> Vec<(&'static str, String)> {
     }
     if let Some(keeper) = place.notes {
         lines.push((
-            "notes",
+            NOTES_KEY,
             match keeper {
                 NoteKeeper::Harness => format!(
-                    "- Notes from earlier sessions: {directory}/.orch/memory, kept for you by your harness."
+                    "{NOTES_LINE_START}{directory}/.orch/memory, kept for you by your harness."
                 ),
+                // The line says nothing of whether any notes are kept: that changes while the agent works, and a
+                // line that changed would be told again. It is said beside the line when the line is told
+                // ([`with_notes_now`]).
                 NoteKeeper::Agent => format!(
-                    "- Notes from earlier sessions: {directory}/.orch/memory. Read MEMORY.md there now if it exists. Keep it an index of one line for each note, under 200 lines, with the notes in files beside it."
+                    "{NOTES_LINE_START}{directory}/.orch/memory. MEMORY.md there is their index: keep it one line for each note, under 200 lines, with the notes in files beside it."
                 ),
             },
         ));
     }
     lines
+}
+
+/// The key of the line that says where the agent's notes are.
+pub const NOTES_KEY: &str = "notes";
+
+/// How the line of the notes begins, whoever keeps them.
+const NOTES_LINE_START: &str = "- Notes from earlier sessions: ";
+
+/// Whether the line `key` of where the agent is goes with the next input: it is among `lines`, and the segment was
+/// not given it as it is now (nothing was given yet, the harness shortened the conversation since, or the line
+/// changed). The same rule as [`context_changes`], for one line.
+#[must_use]
+pub fn context_tells(lines: &[(&'static str, String)], sent: &Json, key: &str) -> bool {
+    let Some((_, line)) = lines.iter().find(|(current, _)| *current == key) else {
+        return false;
+    };
+    sent.get("lines")
+        .and_then(Json::as_object)
+        .filter(|_| sent.get("resend").and_then(Json::as_bool) != Some(true))
+        .is_none_or(|said| said.get(key).and_then(Json::as_str) != Some(line.as_str()))
+}
+
+/// `block` (what an input is told of where the agent is) with what holds of the agent's own notes at this moment,
+/// under the line that names them: that none are kept yet, so that it does not go and look for them; that some
+/// are, so that it reads their index now; or, where the machine could not say (`None`), to read the index if it is
+/// there. An agent that looks by itself spends a step of its first answer on it and, where its commands are asked
+/// for, stops at an approval before it has said a word. A block without the line of the notes is left as it is.
+#[must_use]
+pub fn with_notes_now(block: &str, kept: Option<bool>) -> String {
+    let now = match kept {
+        Some(true) => {
+            "- Some notes are kept there. Read MEMORY.md now, with your tool for reading files where you have one."
+        }
+        Some(false) => "- No notes are kept there yet.",
+        None => "- Read MEMORY.md there now if it exists.",
+    };
+    block
+        .lines()
+        .flat_map(|line| {
+            let after = line.starts_with(NOTES_LINE_START).then_some(now);
+            std::iter::once(line).chain(after)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn mounts_line(mounts: &[orch_api_contract::mounts::EnvMount]) -> String {
@@ -1904,7 +1951,10 @@ mod tests {
         let change = context_changes(&current, &given).unwrap();
         assert!(change.contains("Notes from earlier sessions are no longer enabled"));
         assert!(!change.contains("- Directory "));
-        assert!(!change.contains("Read MEMORY.md"));
+        assert!(!change.contains("MEMORY.md"));
+        // The line that retires the notes is no line of where they are: nothing is said of what is kept.
+        assert_eq!(with_notes_now(&change, Some(true)), change);
+        assert!(!context_tells(&current, &given, NOTES_KEY));
         assert_eq!(
             context_changes(&current, &context_record(&current)),
             None,
@@ -1920,9 +1970,56 @@ mod tests {
         ));
         let agent = where_you_are(&place(&[], Some(NoteKeeper::Agent)));
         assert!(agent.contains(
-            "\n- Notes from earlier sessions: /workspace/web/.orch/memory. Read MEMORY.md there now if it exists. Keep it an index of one line for each note, under 200 lines, with the notes in files beside it.\n"
+            "\n- Notes from earlier sessions: /workspace/web/.orch/memory. MEMORY.md there is their index: keep it one line for each note, under 200 lines, with the notes in files beside it.\n"
         ));
         assert!(!agent.contains("kept for you by your harness"));
+        // Nothing in the line tells the agent to go and look: whether notes are kept is said beside it.
+        assert!(!agent.contains("Read MEMORY.md"));
+    }
+
+    #[test]
+    fn what_is_kept_of_the_agents_own_notes_is_said_under_their_line_and_only_with_it() {
+        let own = place(&[], Some(NoteKeeper::Agent));
+        let lines = context_lines(&own);
+        let whole = where_you_are(&own);
+        let line = "- Notes from earlier sessions: /workspace/web/.orch/memory. MEMORY.md there is their index: keep it one line for each note, under 200 lines, with the notes in files beside it.";
+        for (kept, now) in [
+            (Some(false), "- No notes are kept there yet."),
+            (
+                Some(true),
+                "- Some notes are kept there. Read MEMORY.md now, with your tool for reading files where you have one.",
+            ),
+            (None, "- Read MEMORY.md there now if it exists."),
+        ] {
+            let told = with_notes_now(&whole, kept);
+            assert!(told.contains(&format!("\n{line}\n{now}\n")), "{told}");
+            assert_eq!(told.lines().count(), whole.lines().count() + 1);
+            assert!(told.starts_with("<orch>\nWhere you are\n") && told.ends_with("\n</orch>"));
+        }
+        // The line goes with a session's first input, and again after the harness shortened the conversation.
+        assert!(context_tells(&lines, &Json::Null, NOTES_KEY));
+        assert!(context_tells(&lines, &serde_json::json!({}), NOTES_KEY));
+        let given = context_record(&lines);
+        assert!(!context_tells(&lines, &given, NOTES_KEY));
+        let mut shortened = given.clone();
+        shortened["resend"] = Json::Bool(true);
+        assert!(context_tells(&lines, &shortened, NOTES_KEY));
+        // Another line that changed does not bring the notes with it, and a block without their line says nothing of
+        // them: what is kept is not told again with every change of the place.
+        let neighbours = vec!["Docs".to_owned()];
+        let shared = context_lines(&place(&neighbours, Some(NoteKeeper::Agent)));
+        assert!(!context_tells(&shared, &given, NOTES_KEY));
+        let change = context_changes(&shared, &given).unwrap();
+        assert_eq!(with_notes_now(&change, Some(false)), change);
+        // A place whose notes nobody keeps has no line to tell.
+        assert!(!context_tells(
+            &context_lines(&place(&[], None)),
+            &Json::Null,
+            NOTES_KEY
+        ));
+        // The harness's own notes need no word about what is kept: the line is the harness's to honour.
+        let harness = context_lines(&place(&[], Some(NoteKeeper::Harness)));
+        assert!(context_tells(&harness, &Json::Null, NOTES_KEY));
     }
 
     #[test]

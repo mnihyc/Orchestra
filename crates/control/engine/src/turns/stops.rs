@@ -429,7 +429,15 @@ impl Engine {
         }
         self.inner
             .commands
+            .cancel(ids::thread_directory_stat(turn.id))
+            .await?;
+        self.inner
+            .commands
             .cancel(ids::thread_directory(turn.id))
+            .await?;
+        self.inner
+            .commands
+            .cancel(ids::notes_index_stat(turn.id))
             .await?;
         Ok(())
     }
