@@ -127,13 +127,16 @@ pub fn mount(registry: &mut Registry) {
 
 /// The comparison a turn is admitted by ([`orch_engine::sessions::confinement`]), where the thread's tool access
 /// cannot be enforced by its agent where it runs; nothing while it can, and while the environment has not reported
-/// the executor it runs on. The ceilings are read only where the reported modes already fall short.
+/// the executor it runs on. The ceilings are read only where the reported modes already fall short. Where nobody
+/// set the level (`built_in`) and another can be had, the report is ready and names the level the thread runs
+/// with (`fitted`).
 async fn sandbox_shortfall(
     conn: &mut orch_db::Conn,
     environment: orch_types::Id,
     facts: &Value,
     descriptor: &orch_agent_contract::descriptor::AgentDescriptor,
     requested: orch_agent_contract::descriptor::SandboxMode,
+    built_in: bool,
     executor: Option<&str>,
 ) -> ApiResult<Option<orch_api_contract::environment::SandboxReadiness>> {
     let reported = match executor {
@@ -173,7 +176,12 @@ async fn sandbox_shortfall(
         executor,
         descriptor.sandbox_reason.as_deref(),
     );
-    Ok((!report.ready).then_some(report))
+    let report = if built_in {
+        orch_engine::sessions::fit_built_in_default(report)
+    } else {
+        report
+    };
+    Ok((!report.ready || report.fitted.is_some()).then_some(report))
 }
 
 /// Only the exact currently selected session's accepted offer supplies this observation.
@@ -738,14 +746,11 @@ pub(super) async fn parameters_in(
             .app
             .engine
             .approval_choices_with_binding(
-                conn,
-                environment_id,
                 descriptor,
                 &settings.allowed_modes,
                 &review_models,
                 review_binding,
             )
-            .await
             .map_err(ApiError::internal)?,
         _ => Vec::new(),
     };
@@ -1056,7 +1061,7 @@ pub(super) async fn parameters_in(
                 })
                 .unwrap_or_default(),
         });
-    let sandbox_shortfall = match (environment_row.as_ref(), descriptor) {
+    let sandbox_report = match (environment_row.as_ref(), descriptor) {
         (Some(environment), Some(descriptor)) => {
             sandbox_shortfall(
                 conn,
@@ -1064,11 +1069,18 @@ pub(super) async fn parameters_in(
                 &environment.facts,
                 descriptor,
                 settings.sandbox_mode,
+                settings.sandbox_built_in,
                 thread_row.executor.as_deref(),
             )
             .await?
         }
         _ => None,
+    };
+    // A level that cannot be had stops the thread; a built-in default that was fitted does not.
+    let (sandbox_shortfall, sandbox_fitted) = match sandbox_report {
+        Some(report) if report.fitted.is_some() => (None, Some(report)),
+        Some(report) => (Some(report), None),
+        None => (None, None),
     };
     let gone = gone_of(
         conn,
@@ -1140,13 +1152,21 @@ pub(super) async fn parameters_in(
                     || !descriptor.is_some_and(|d| d.approval_modes.contains(&settings.approval_mode)
                        && d.approval_auto.as_ref().is_some_and(|p| p.state == orch_agent_contract::descriptor::AutoApprovalState::Passed))),
             approval_default: of(keys::APPROVAL_MODE).source.scope != SettingScope::Thread,
-            sandbox_mode: of(keys::SANDBOX_MODE)
-                .value
+            sandbox_mode: sandbox_fitted
                 .as_ref()
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+                .and_then(|report| report.fitted)
+                .and_then(|mode| serde_json::to_value(mode).ok())
+                .and_then(|mode| mode.as_str().map(str::to_owned))
+                .or_else(|| {
+                    of(keys::SANDBOX_MODE)
+                        .value
+                        .as_ref()
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                }),
             sandbox_default: of(keys::SANDBOX_MODE).source.scope != SettingScope::Thread,
             sandbox_shortfall,
+            sandbox_fitted,
         }),
         agent,
         environment,

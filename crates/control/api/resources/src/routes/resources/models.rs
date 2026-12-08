@@ -54,6 +54,12 @@ use orch_api_contract::resources::ModelSuggestion;
 
 use orch_api_contract::resources::is_model_group_name;
 
+use orch_api_base::sign_in_provider::AddSwitches;
+
+use orch_api_base::sign_in_provider::accepted_parameters;
+
+use orch_api_base::sign_in_provider::add_switches;
+
 use orch_db::DbError;
 
 use orch_db::queries::resources::routes as queries;
@@ -412,7 +418,7 @@ async fn defaults(
     let provider = provider_for(&mut conn, &principal, id, Permission::ProviderManage).await?;
     let switches = add_switches(&mut conn, provider.home_id).await?;
     Ok(catalogued(
-        &provider.facts,
+        &catalogue(&mut conn, id, &query.model_name).await?,
         &query.model_name,
         &ModelParameters::default(),
         switches,
@@ -426,11 +432,21 @@ async fn facts_models(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<ModelSuggestion
     let id = ctx.id("id")?;
     let mut conn = ctx.app.db.acquire().await?;
     let principal = ctx.operation_principal(&mut conn).await?;
-    let row = provider_for(&mut conn, &principal, id, Permission::ProviderView).await?;
-    let Some(listed) = row.facts.get("models").filter(|listed| listed.is_array()) else {
+    provider_for(&mut conn, &principal, id, Permission::ProviderView).await?;
+    let Some(listed) = orch_db::queries::resources::keeper::listed_models(&mut conn, id).await?
+    else {
         return Ok(Vec::new());
     };
-    serde_json::from_value(listed.clone()).map_err(ApiError::internal)
+    serde_json::from_value(listed).map_err(ApiError::internal)
+}
+
+/// What the provider's models source last gave for one model, as `catalogued` reads it (`{"models": [...]}`, with that model's
+/// entry only); empty where it gave none. The list is kept apart from the provider's facts, which every view of the provider
+/// reads, and is not read whole for one model.
+async fn catalogue(conn: &mut orch_db::Conn, provider: Id, model_name: &str) -> ApiResult<Json> {
+    let entry =
+        orch_db::queries::resources::keeper::listed_model(conn, provider, model_name).await?;
+    Ok(json!({ "models": entry }))
 }
 
 /// Adds a model to a provider, enabled.
@@ -461,20 +477,21 @@ async fn create(
     ) {
         return Err(exists(&ctx, existing));
     }
+    let listed = catalogue(&mut tx, id, &definition.routing).await?;
     definition.parameters = match &body.parameters {
         None => parameters_json(&catalogued(
-            &row.facts,
+            &listed,
             &definition.routing,
             &ModelParameters::default(),
             add_switches(&mut tx, row.home_id).await?,
         ))?,
         Some(asked) => {
             let mut written = parameters_json(asked)?;
-            fill_catalogue_facts(&mut written, &row.facts, &definition.routing);
+            fill_catalogue_facts(&mut written, &listed, &definition.routing);
             // Source offers are facts; carrying them never enables an optional choice.
             if asked.offered.is_none() {
                 let catalogue = catalogued(
-                    &row.facts,
+                    &listed,
                     &definition.routing,
                     &ModelParameters::default(),
                     AddSwitches::Nothing,
@@ -825,7 +842,11 @@ async fn update(
             {
                 members.insert("offered".to_owned(), offered.clone());
             }
-            fill_catalogue_facts(&mut written, &row.facts, &stored.model_name);
+            fill_catalogue_facts(
+                &mut written,
+                &catalogue(&mut tx, id, &stored.model_name).await?,
+                &stored.model_name,
+            );
             Some(written)
         }
         None => None,
@@ -1095,12 +1116,9 @@ async fn suggestions(
         .await?
         .pop()
         .ok_or_else(ApiError::not_found)?;
+    let listed = orch_db::queries::resources::keeper::listed_models(&mut conn, id).await?;
     drop(conn);
-    let cached = row
-        .facts
-        .get("models")
-        .filter(|value| !value.is_null())
-        .cloned()
+    let cached = listed
         .map(serde_json::from_value::<Vec<ModelSuggestion>>)
         .transpose()
         .map_err(ApiError::internal)?;
@@ -1135,106 +1153,6 @@ async fn suggestions(
         items: page.items.into_iter().map(|(_, row)| row).collect(),
         next_cursor: page.next_cursor,
     })
-}
-
-/// What the organization has chosen to switch on when a model is added from the catalogue.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AddSwitches {
-    /// Efforts, the window, every context size, every speed and every access program.
-    All,
-    /// Efforts, the window and every context size.
-    Basic,
-    /// What the model states of itself, its window and its efforts; the rest stays on offer.
-    Nothing,
-}
-
-impl AddSwitches {
-    /// The choice as the setting words it; an unset or unknown word is the shipped one.
-    fn read(word: Option<&str>) -> Self {
-        match word {
-            Some("basic") => Self::Basic,
-            Some("nothing") => Self::Nothing,
-            _ => Self::All,
-        }
-    }
-}
-
-/// What the organization that holds a provider has chosen to switch on for the models added to it.
-async fn add_switches(conn: &mut orch_db::Conn, home: Id) -> ApiResult<AddSwitches> {
-    let word = orch_settings::get::<String>(
-        conn,
-        orch_settings::Place::Node(home),
-        orch_settings_contract::registry::keys::MODELS_ADD_SWITCHES_ON,
-    )
-    .await
-    .map_err(ApiError::internal)?;
-    Ok(AddSwitches::read(word.as_deref()))
-}
-
-/// What a suggestion becomes when it is accepted. The window is the model's own: the one its source gives,
-/// or else the largest context the source says the model takes, since an entry without one cannot measure its
-/// context. What the speeds, the access programs and a context larger than the window do depends on what the
-/// organization chose to switch on: each is either enabled on the entry or left on offer, and a manager
-/// enables the rest by writing it in. What a thread starts with is a manager's choice and never discovery's,
-/// so no start comes from a suggestion, except that a larger context that is switched on leaves a thread
-/// starting with the model's own window, which costs no more than before; the larger sizes are a choice.
-fn accepted_parameters(suggested: &ModelParameters, switches: AddSwitches) -> ApiResult<Json> {
-    let mut parameters = suggested.clone();
-    let mut offered = parameters.offered.take().unwrap_or_default();
-    if let Some(modes) = parameters.web_search.take() {
-        offered.web_search.get_or_insert(modes);
-    }
-    if let Some(lifetimes) = parameters.cache_lifetimes.take() {
-        offered.cache_lifetimes.get_or_insert(lifetimes);
-    }
-    parameters.default_web_search = None;
-    if let Some(modes) = parameters.reasoning_modes.take() {
-        offered.reasoning_modes.get_or_insert(modes);
-    }
-    parameters.default_reasoning_mode = None;
-    if let Some(tiers) = parameters.service_tiers.take() {
-        offered.service_tiers.get_or_insert(tiers);
-    }
-    if let Some(tiers) = parameters.capacity_tiers.take() {
-        offered.capacity_tiers.get_or_insert(tiers);
-    }
-    parameters.default_capacity_tier = None;
-    if let Some(programs) = parameters.access_programs.take() {
-        offered.access_programs.get_or_insert(programs);
-    }
-    if let Some(largest) = parameters.context_max.take() {
-        offered.context_max.get_or_insert(largest);
-    }
-    parameters.default_service_tier = None;
-    parameters.default_access_program = None;
-    parameters.default_context = None;
-    parameters.request_options = None;
-    // A model with no window of its own has the one its source reports.
-    if parameters.context_window.is_none() {
-        parameters.context_window = offered.context_max.filter(|largest| *largest > 0);
-    }
-    // A context that is no more than the model's own window offers nothing.
-    if let (Some(largest), Some(window)) = (offered.context_max, parameters.context_window)
-        && largest <= window
-    {
-        offered.context_max = None;
-    }
-    if switches != AddSwitches::Nothing
-        && let Some(largest) = offered.context_max
-    {
-        parameters.context_max = Some(largest);
-        parameters.default_context = parameters.context_window;
-    }
-    if switches == AddSwitches::All {
-        parameters.service_tiers.clone_from(&offered.service_tiers);
-        parameters
-            .access_programs
-            .clone_from(&offered.access_programs);
-    }
-    if offered != api::ModelOffered::default() {
-        parameters.offered = Some(offered);
-    }
-    parameters_json(&parameters)
 }
 
 /// A model saved without a window of its own has the one its source reports, so long as that does not pass
