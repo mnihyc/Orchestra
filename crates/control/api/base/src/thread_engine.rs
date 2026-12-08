@@ -369,6 +369,13 @@ impl EventApplier for EngineApplier {
             .map_err(apply_error)
     }
 
+    fn sign_in_registered(&self, provider: Id) {
+        let engine = self.engine.clone();
+        tokio::spawn(async move {
+            crate::sign_in_provider::finish(&engine, provider).await;
+        });
+    }
+
     fn committed(&self, machine: Id, delivery: &Delivery) {
         let recheck = match delivery.stream {
             Stream::Env { environment_id }
@@ -396,6 +403,21 @@ impl EventApplier for EngineApplier {
             }
             _ => None,
         };
+        if delivery.stream == Stream::Machine
+            && delivery
+                .events
+                .iter()
+                .any(|event| event.kind == "machine.facts")
+        {
+            // What the machine says of its programs' sign-ins is acted on when it is stored: a loss and a
+            // return are seen on the providers and threads within seconds.
+            let engine = self.engine.clone();
+            tokio::spawn(async move {
+                if let Err(error) = engine.follow_program_sign_ins(machine).await {
+                    tracing::warn!(%error, %machine, "a change in a program's sign-in could not be followed");
+                }
+            });
+        }
         if let Some((machine, environment)) = recheck {
             let engine = self.engine.clone();
             tokio::spawn(async move {

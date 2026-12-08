@@ -608,14 +608,15 @@ test('an edited document title remains fully visible when the desktop inspector 
   await expect.poll(() => page.getByRole('textbox', { name: '标题', exact: true }).evaluate((field) => field.scrollHeight - field.clientHeight)).toBeLessThanOrEqual(1);
 });
 
-test('the waiting notice names showing the approval and gives that act the common Show sign', async ({ page }) => {
+test('waiting approvals stand as one compact card above the composer, one at a time, and leave no row of their own in the conversation', async ({ page }) => {
   await playScene(ACME.mainThread, 'everything'); await signIn(page); await page.goto(`/thread/${ACME.mainThread}`);
   for (const locale of ['en', 'zh-CN'] as const) {
     await language(page, locale);
-    const shows = page.getByRole('button', { name: locale === 'en' ? 'Show waiting approval' : '查看待处理的审批', exact: true });
-    // The complete scene now has several independent waiting notices; audit every offered action.
-    await expect(shows.first()).toBeVisible();
-    for (const show of await shows.all()) await expect(show.locator('[data-action-icon="show"]')).toBeVisible();
+    const dock = page.locator('[data-pinned-approvals]');
+    await expect(dock).toHaveCount(1);
+    await expect(dock.locator('[data-approval]')).toHaveCount(1);
+    await expect(dock.getByText(locale === 'en' ? '1 of 6' : '第 1 项，共 6 项')).toBeVisible();
+    await expect(page.getByRole('button', { name: locale === 'en' ? 'Show waiting approval' : '查看待处理的审批', exact: true })).toHaveCount(0);
   }
 });
 
