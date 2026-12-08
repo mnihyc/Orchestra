@@ -1,6 +1,7 @@
 /** One shell read primes the existing caches before any of its descendants can request them. */
 import { queryIsCurrent, supersededRead } from '@/api/reads';
-import { takeSignInLanding, holdLanding, rememberedThread } from '@/api/landingOpening';
+import { takeSignInLanding, takeSignInAnswer, holdLanding, rememberedThread, type SignInAnswer } from '@/api/landingOpening';
+import { pageHtmlReads } from '@/api/htmlReads';
 import { devicePlace } from '@/features/navigation/lastPlace';
 import { READ_NOW } from '@/api/freshness';
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -185,12 +186,54 @@ export function shellCheckQuery(cache: QueryClient, userId: string, readerVersio
   };
 }
 
-/** Only the first shell after signing in at the application's entrance carries the saved destination. */
+let documentLandingTaken = false;
+/**
+ * The landing this document asked with its session at the application's own address (`startup.inline.js`): taken by the
+ * first shell read only, as the same read, so that its answer is the one already on its way.
+ */
+function takeDocumentLanding(): { thread: string | null } | null {
+  const asked = documentLandingTaken ? undefined : pageHtmlReads()?.shellRead;
+  const landing = asked === undefined ? null : /^\/me\/landing(?:\?thread=([0-9a-f-]{36}))?$/i.exec(asked);
+  if (landing === null) return null;
+  documentLandingTaken = true;
+  return { thread: landing[1] ?? null };
+}
+
+/**
+ * The landing the sign-in's own answer carried, when it is the one this read would ask for: the same person, and the conversation
+ * this device remembers for them (or none to name). Anything else is asked as it always was.
+ */
+async function readSignInAnswer(given: SignInAnswer, userId: string, reader: number | undefined): Promise<MeBootstrapReply | null> {
+  const reply = await given.reply;
+  if (reply === null || (given.user !== null && given.user !== userId)) return null;
+  const local = devicePlace();
+  const thread = rememberedThread(local);
+  const landing = 'shell' in reply ? reply : null;
+  const shell = landing === null ? reply as MeBootstrapReply : landing.shell;
+  const session = client.session.getState();
+  if (shell.person.id !== userId || session.userId !== userId || session.readerVersion !== reader) return null;
+  // A place of the device that is no conversation is read as the shell alone, as it is without a sign-in answer.
+  const shellAlone = local !== null && thread === null;
+  if (landing === null) return shellAlone ? shell : null;
+  if (shellAlone) return shell;
+  if (thread !== null && landing.thread_id !== thread) return null;
+  if (location.pathname === '/' || /^\/login\/?$/.test(location.pathname)) holdLanding(landing, reader);
+  return shell;
+}
+
+/** Only the first shell after signing in, or of a document, at the application's entrance carries the saved destination. */
 async function readShell(userId: string, reader: number | undefined): Promise<MeBootstrapReply> {
-  if (takeSignInLanding(userId)) {
-    const local = devicePlace();
-    const thread = rememberedThread(local);
-    if (local === null || thread !== null) {
+  const signIn = takeSignInLanding(userId);
+  const given = takeSignInAnswer();
+  if (given !== null) {
+    const shell = await readSignInAnswer(given, userId, reader);
+    if (shell !== null) return shell;
+  }
+  const opened = takeDocumentLanding();
+  if (opened !== null || signIn) {
+    const local = opened === null ? devicePlace() : null;
+    const thread = opened === null ? rememberedThread(local) : opened.thread;
+    if (opened !== null || local === null || thread !== null) {
       const reply = await ok(api.GET('/me/landing', { params: { query: { thread } } }));
       const session = client.session.getState();
       if (reply.shell.person.id !== userId || session.userId !== userId || session.readerVersion !== reader) throw supersededRead();
