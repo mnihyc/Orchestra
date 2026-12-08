@@ -612,6 +612,51 @@ async fn a_turn_waits_for_the_attach_of_its_directory_and_runs_when_it_is_up() {
 }
 
 #[tokio::test]
+async fn a_thread_that_names_nothing_is_not_run_on_one_machine_when_the_sign_in_is_kept_on_another()
+{
+    use orch_agent_contract::arrangement::Incompatible;
+    use orch_engine::binding::{CreateThreadError, NewThread};
+    let world = World::new().await;
+    // The subscription's sign-in is kept on a machine other than the environment's: the two are not one
+    // machine, so `together`, which the adapter declares first, is no candidate (the way apart is chosen
+    // where the world's keeper can run the program: see the contract's own case for two machines).
+    let keeper = connector(&world, "keeper", &["agent"]).await;
+    sqlx::query("UPDATE providers SET key_machine_id=$2 WHERE id=$1")
+        .bind(world.provider)
+        .bind(keeper.id)
+        .execute(world.pool.pool())
+        .await
+        .unwrap();
+    let refused = world
+        .engine()
+        .create_thread(
+            &Caller::session(world.ada),
+            NewThread {
+                topic: world.topic,
+                name: "Apart".into(),
+                agent: world.agent,
+                provider: world.provider,
+                environment: world.environment,
+                directory: "web".into(),
+                arrangement: Some(orch_agent_contract::descriptor::ArrangementType::Together),
+                model: Some(common::MODEL.into()),
+                effort: None,
+            },
+        )
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(CreateThreadError::Incompatible(
+                Incompatible::ColocationImpossible
+            ))
+        ),
+        "together needs one machine: {:?}",
+        refused.err()
+    );
+}
+
+#[tokio::test]
 async fn a_directory_without_a_template_runs_with_its_machines_full_access_ceiling() {
     use orch_agent_contract::descriptor::ArrangementType;
     use orch_engine::binding::{CreateThreadError, NewThread};
@@ -846,7 +891,10 @@ async fn a_directory_without_a_template_runs_with_its_machines_full_access_ceili
                     .unwrap();
             let detail = detail.unwrap();
             assert!(detail.contains("cannot confine commands"), "{detail}");
-            assert!(detail.contains("Workspace (machine policy)"), "{detail}");
+            assert!(
+                detail.contains("Tool access “Full access” is set for"),
+                "{detail}"
+            );
             assert!(
                 detail.contains("Allow Full access in this machine's policy"),
                 "{detail}"
@@ -869,6 +917,299 @@ async fn a_directory_without_a_template_runs_with_its_machines_full_access_ceili
         }
         world.engine().stop();
     }
+}
+
+/// A directory on a machine whose policy allows Full access, whose one executor (Orch's own tools) confines nothing:
+/// a place that asks for Workspace blocks its separated threads before they start. The topic asks for Workspace here.
+async fn place_asks_more_than_its_tools_enforce(world: &mut World) {
+    use orch_settings_contract::registry::keys;
+    assert_eq!(
+        sqlx::query(
+            "UPDATE providers SET key_machine_id=machine_id WHERE id=$1 AND kind='subscription'"
+        )
+        .bind(world.provider)
+        .execute(world.pool.pool())
+        .await
+        .unwrap()
+        .rows_affected(),
+        1
+    );
+    let machine = primary(world);
+    hosting::physical::report(world, machine.id, true, Some(true), "open").await;
+    machine.added.machine.handler.on(K::EnvAttach, |command| {
+        let mut facts = hosting::facts();
+        facts["executors"][0]["sandbox_modes"] = json!(["open"]);
+        if let orch_link_contract::commands::Command::EnvAttach(attach) = command {
+            facts["workspace_root"] = json!(attach.workspace_root);
+            facts["generation"] = json!(attach.data_generation.unwrap_or(0));
+        }
+        Ok(orch_link_contract::commands::CommandResult::EnvAttach(
+            serde_json::from_value(facts).unwrap(),
+        ))
+    });
+    let environment = directory(world, machine.id, "Acme workspace", "/home/ada/work").await;
+    hosting::physical::existing_thread_directory(world, &machine, environment, "web");
+    world.environment = environment;
+    hosting::physical::attached(world, environment).await;
+    world
+        .set(world.topic, keys::SANDBOX_MODE, json!("workspace"))
+        .await;
+}
+
+/// A separated thread of the world's topic on its directory, through Orch's own tools.
+async fn separated_thread(world: &World, name: &str) -> Id {
+    use orch_agent_contract::descriptor::ArrangementType;
+    let created = world
+        .engine()
+        .create_thread(
+            &Caller::session(world.ada),
+            orch_engine::binding::NewThread {
+                topic: world.topic,
+                name: name.into(),
+                agent: world.agent,
+                provider: world.provider,
+                environment: world.environment,
+                directory: "web".into(),
+                arrangement: Some(ArrangementType::Separated),
+                model: Some(common::MODEL.into()),
+                effort: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.arrangement.executor.as_deref(), Some("orch-exec"));
+    created.thread
+}
+
+/// Sends a message and waits until the thread is blocked because its tools cannot enforce what its place asks.
+async fn blocked_by_its_tool_access(world: &World, thread: Id) {
+    world
+        .engine()
+        .submit_input(&Caller::session(world.ada), thread, queued("hello"))
+        .await
+        .unwrap();
+    hosting::physical::wait(
+        world,
+        world.environment,
+        thread,
+        "the place's Workspace to block the thread",
+        || async { world.state(thread).await.0 == "blocked" },
+    )
+    .await;
+    let detail: Option<String> =
+        sqlx::query_scalar("SELECT blocked_detail FROM threads WHERE node_id=$1")
+            .bind(thread)
+            .fetch_one(world.pool.pool())
+            .await
+            .unwrap();
+    let detail = detail.unwrap();
+    assert!(detail.contains("cannot confine commands"), "{detail}");
+    assert!(world.turn_starts(thread).is_empty());
+}
+
+#[tokio::test]
+async fn a_thread_blocked_by_its_places_tool_access_starts_as_soon_as_the_place_changes_it() {
+    use orch_settings_contract::registry::keys;
+    // The recheck that looks at blocked threads now and then is an hour away: only the change itself may free it.
+    let mut world =
+        World::tuned(|config| config.recheck_every = std::time::Duration::from_secs(3_600)).await;
+    place_asks_more_than_its_tools_enforce(&mut world).await;
+    let thread = separated_thread(&world, "work").await;
+    blocked_by_its_tool_access(&world, thread).await;
+    world
+        .set(world.topic, keys::SANDBOX_MODE, json!("open"))
+        .await;
+    world
+        .engine()
+        .admission_scope_changed(world.topic)
+        .await
+        .unwrap();
+    hosting::physical::wait(
+        &world,
+        world.environment,
+        thread,
+        "the thread to start once its place allows Full access",
+        || async { !world.turn_starts(thread).is_empty() },
+    )
+    .await;
+    assert_eq!(
+        world.turn_starts(thread)[0].sandbox_mode,
+        orch_link_contract::commands::SandboxMode::Open
+    );
+    world.run_turn(thread, 0, "Hello!").await;
+    world.wait_state(thread, "idle").await;
+    world.engine().stop();
+}
+
+#[tokio::test]
+async fn an_agent_that_keeps_its_own_notes_is_told_whether_any_are_kept_when_it_is_told_where_they_are()
+ {
+    use orch_api_contract::workspace::{DirEntry, DirEntryKind, FileStat};
+    use orch_link_contract::commands::{Command, CommandResult};
+    use orch_settings_contract::registry::keys;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const INDEX: &str = "web/.orch/memory/MEMORY.md";
+    let mut world = World::new().await;
+    place_asks_more_than_its_tools_enforce(&mut world).await;
+    world
+        .set(world.topic, keys::SANDBOX_MODE, json!("open"))
+        .await;
+    // The machine says what is in the thread's directory: the directory itself, and the index once notes are kept.
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let kept = Arc::new(AtomicBool::new(false));
+    {
+        let (asked, kept) = (asked.clone(), kept.clone());
+        let at = orch_types::Time::new(world.clock.now());
+        primary(&world)
+            .added
+            .machine
+            .handler
+            .on(K::FsStat, move |command| {
+                let Command::FsStat(body) = command else {
+                    unreachable!()
+                };
+                asked.lock().unwrap().push(body.path.clone());
+                let kind = match body.path.as_str() {
+                    "web" => DirEntryKind::Dir,
+                    INDEX if kept.load(Ordering::SeqCst) => DirEntryKind::File,
+                    _ => {
+                        return Err(CommandError::new(
+                            ErrorCode::NotFound,
+                            "the fixture has no such path",
+                        ));
+                    }
+                };
+                Ok(CommandResult::FsStat(FileStat {
+                    facts: None,
+                    entry: DirEntry {
+                        name: body.path.rsplit('/').next().unwrap_or_default().to_owned(),
+                        path: body.path.clone(),
+                        kind,
+                        size: 0,
+                        mtime: at,
+                        mode: 0o644,
+                        link_target: None,
+                        cached: false,
+                    },
+                    hash: None,
+                    media_type: "text/markdown".into(),
+                    is_text: kind == DirEntryKind::File,
+                }))
+            });
+    }
+    let index_asked = || {
+        asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|path| *path == INDEX)
+            .count()
+    };
+    // Its tools run apart from the harness, so the agent keeps its notes itself.
+    let thread = separated_thread(&world, "notes").await;
+    let world = &world;
+    let send = |words: &'static str| async move {
+        world
+            .engine()
+            .submit_input(&Caller::session(world.ada), thread, queued(words))
+            .await
+            .unwrap();
+    };
+    let started = |turns: usize| async move {
+        hosting::physical::wait(
+            world,
+            world.environment,
+            thread,
+            "the turn to start",
+            || async { world.turn_starts(thread).len() >= turns },
+        )
+        .await;
+        world.turn_starts(thread)[turns - 1].text.clone()
+    };
+    let line = "\n- Notes from earlier sessions: /home/ada/work/web/.orch/memory. MEMORY.md there is their index: keep it one line for each note, under 200 lines, with the notes in files beside it.\n";
+
+    // The session's first input says where the notes are and, under that line, that none are kept: it is not left
+    // to look for an index that is not there.
+    send("hello").await;
+    let first = started(1).await;
+    assert!(first.contains(line), "{first}");
+    assert!(
+        first.contains(&format!("{line}- No notes are kept there yet.\n")),
+        "{first}"
+    );
+    assert!(!first.contains("Read MEMORY.md"), "{first}");
+    assert_eq!(index_asked(), 1);
+    world.run_turn(thread, 0, "Hello!").await;
+    world.wait_state(thread, "idle").await;
+
+    // The agent wrote its first note meanwhile. Nothing of where it is changed, so the next input says nothing of
+    // the place and the machine is not asked again.
+    kept.store(true, Ordering::SeqCst);
+    send("again").await;
+    let second = started(2).await;
+    assert!(!second.contains("Notes"), "{second}");
+    assert_eq!(index_asked(), 1);
+    world.run_turn(thread, 1, "Again.").await;
+    world.wait_state(thread, "idle").await;
+
+    // The harness shortened the conversation: where the agent is goes whole again, with what holds of the notes now.
+    sqlx::query(
+        "UPDATE segments SET context_sent = '{\"resend\": true}'::jsonb WHERE id = (SELECT current_segment_id FROM threads WHERE node_id=$1)",
+    )
+    .bind(thread)
+    .execute(world.pool.pool())
+    .await
+    .unwrap();
+    send("once more").await;
+    let third = started(3).await;
+    assert!(
+        third.contains(&format!(
+            "{line}- Some notes are kept there. Read MEMORY.md now, with your tool for reading files where you have one.\n"
+        )),
+        "{third}"
+    );
+    assert_eq!(index_asked(), 2);
+    world.run_turn(thread, 2, "Read.").await;
+    world.wait_state(thread, "idle").await;
+    world.engine().stop();
+}
+
+#[tokio::test]
+async fn the_recheck_goes_round_every_blocked_thread_however_few_it_takes_at_a_time() {
+    use orch_settings_contract::registry::keys;
+    // One thread a pass: the first stays blocked by its own Read only, which nothing here can enforce; before, the
+    // recheck took that same first thread every time and never came to the second.
+    let mut world = World::tuned(|config| config.sweep_batch = 1).await;
+    place_asks_more_than_its_tools_enforce(&mut world).await;
+    // The recheck takes threads in the order of their ids: the one it meets first is the one kept blocked.
+    let (one, other) = (
+        separated_thread(&world, "one").await,
+        separated_thread(&world, "other").await,
+    );
+    let (first, second) = (one.min(other), one.max(other));
+    world
+        .set(first, keys::SANDBOX_MODE, json!("read_only"))
+        .await;
+    blocked_by_its_tool_access(&world, first).await;
+    blocked_by_its_tool_access(&world, second).await;
+    // Nothing tells the engine of this change: only its recheck finds it.
+    world
+        .set(world.topic, keys::SANDBOX_MODE, json!("open"))
+        .await;
+    hosting::physical::wait(
+        &world,
+        world.environment,
+        second,
+        "the second blocked thread to be looked at again and start",
+        || async { !world.turn_starts(second).is_empty() },
+    )
+    .await;
+    assert_eq!(world.state(first).await.0, "blocked");
+    assert!(world.turn_starts(first).is_empty());
+    world.run_turn(second, 0, "Hello!").await;
+    world.wait_state(second, "idle").await;
+    world.engine().stop();
 }
 
 #[tokio::test]
