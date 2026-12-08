@@ -40,6 +40,6 @@ testkit as its only provider (`tests/dsh_real.rs`).
 | [session](src/session.rs) | One conversation: turns, requests of the agent, interrupts, the end of the process. |
 | [mapper](src/mapper.rs) | The updates of a turn as neutral events. |
 | [tools](src/tools.rs) | What a tool call is understood as, and the payload it makes. |
-| [approvals](src/approvals.rs) | Requests to be allowed something and questions, as approvals, and their answers. |
+| [approvals](src/approvals.rs) | Requests to be allowed something and questions, as approvals, and their answers; a request for one of the executor's tools that only read is answered with the agent's own option for the one call, with nobody asked. |
 | [client](src/client.rs) | The client's file and terminal methods, carried out through Orch's executor. |
 | [extensions](src/extensions.rs) | Orch's own `_orch/*` messages and the companion plugin's hello. |

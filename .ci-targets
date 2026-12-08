@@ -1,0 +1,4 @@
+fmt
+test -p orch-db --test participation_summaries
+test -p orch-db --lib
+test -p orch-authz
