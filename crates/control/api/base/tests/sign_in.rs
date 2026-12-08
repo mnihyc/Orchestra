@@ -172,6 +172,137 @@ async fn signing_in_gives_an_access_token_a_session_cookie_and_the_mark_of_the_b
     assert!(world.audit().await.contains(&"auth.login".to_owned()));
 }
 
+/// A sign-in as a browser sends it, with the reads its query names (none when `reads` is empty).
+async fn naming(
+    world: &World,
+    body: &AuthLoginBody,
+    reads: &[&str],
+    ip: &str,
+) -> orch_api_core::testing::RawReply {
+    let query = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(reads.iter().map(|read| ("read", read)))
+        .finish();
+    let mut call = world
+        .app
+        .call(orch_api_contract::auth::AuthLogin, &[])
+        .peer(std::net::SocketAddr::new(ip.parse().unwrap(), 0))
+        .header("user-agent", "tests/1.0");
+    if !query.is_empty() {
+        call = call.raw_query(&query);
+    }
+    call.body(body).send_bytes().await
+}
+
+#[tokio::test]
+async fn a_sign_in_that_names_reads_answers_the_session_and_then_each_read_as_the_page_opening_does()
+ {
+    let world = World::new().await;
+    world.person("ada").await;
+    let body = with("ada", Some(PASSWORD), None, None);
+    let plain = naming(&world, &body, &[], "203.0.113.1").await;
+    assert_eq!(plain.status, 200);
+    assert_eq!(plain.headers["content-type"], "application/json");
+    let plain_session: Value = serde_json::from_slice(&plain.raw).unwrap();
+
+    let reply = naming(
+        &world,
+        &body,
+        &["/me/bootstrap", "me/bootstrap", "/me/landing"],
+        "203.0.113.1",
+    )
+    .await;
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.headers["content-type"], "application/x-ndjson");
+    assert_eq!(reply.headers["cache-control"], "no-store");
+    assert!(!reply.headers.contains_key("content-length"));
+    // The cookies of the plain answer, the session's and the browser's mark, and no others.
+    let cookies = |headers: &http::HeaderMap| {
+        let mut names: Vec<String> = headers
+            .get_all("set-cookie")
+            .iter()
+            .map(|value| {
+                value
+                    .to_str()
+                    .unwrap()
+                    .split('=')
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(cookies(&reply.headers), cookies(&plain.headers));
+    assert_eq!(cookies(&reply.headers), ["orch_device", "orch_session"]);
+
+    let mut lines = reply
+        .raw
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice::<Value>(line).unwrap());
+    let session = lines.next().unwrap();
+    assert_eq!(
+        session["session"]["user"]["id"],
+        plain_session["user"]["id"]
+    );
+    let token = session["session"]["access_token"].as_str().unwrap();
+    assert!(token.starts_with("oat_"));
+    let mut answered = std::collections::BTreeMap::new();
+    for line in lines {
+        answered.insert(line["read"].as_u64().unwrap(), line);
+    }
+    assert_eq!(answered.len(), 3);
+    // Each read is what that read answers the session just made.
+    assert_eq!(answered[&0]["status"], "ready");
+    assert!(!answered[&0]["data"]["person"].is_null());
+    assert_eq!(answered[&1]["status"], "failed");
+    assert_eq!(answered[&1]["problem"]["status"], 400);
+    assert_eq!(answered[&2]["status"], "ready");
+    assert!(!answered[&2]["data"]["shell"]["person"].is_null());
+    // The access token in the first line is the session's: it reads as the person.
+    let me = world.app.call(MeGet, &[]).token(token).send().await.ok();
+    assert_eq!(me.user.username, "ada");
+}
+
+#[tokio::test]
+async fn a_sign_in_that_does_not_succeed_answers_as_plain_json_whether_it_names_reads_or_not() {
+    let world = World::locking_after(3).await;
+    world.person("ada").await;
+    let reads = ["/me/bootstrap"];
+    let wrong = with("ada", Some("this is not the password"), None, None);
+    let nothing = only("ada");
+    for (body, ip) in [(&wrong, "198.51.100.30"), (&nothing, "198.51.100.31")] {
+        let without = naming(&world, body, &[], ip).await;
+        let with_reads = naming(&world, body, &reads, ip).await;
+        assert!(!without.status.is_success());
+        assert_eq!(with_reads.status, without.status);
+        assert_eq!(
+            with_reads.headers.get("content-type"),
+            without.headers.get("content-type")
+        );
+        assert_eq!(
+            with_reads.headers.get("content-type").unwrap(),
+            "application/problem+json"
+        );
+        assert!(!with_reads.headers.contains_key("set-cookie"));
+        assert_eq!(with_reads.problem().code, without.problem().code);
+        assert_eq!(told(&with_reads.problem()), told(&without.problem()));
+    }
+    // A locked name is refused the same, with the wait it asks for.
+    for index in 0..3 {
+        naming(&world, &wrong, &[], &address(index)).await;
+    }
+    let without = naming(&world, &wrong, &[], "198.51.100.40").await;
+    let with_reads = naming(&world, &wrong, &reads, "198.51.100.41").await;
+    assert_eq!(with_reads.status, without.status);
+    assert_eq!(
+        with_reads.headers.get("retry-after").is_some(),
+        without.headers.get("retry-after").is_some()
+    );
+    assert_eq!(with_reads.problem().code, without.problem().code);
+}
+
 #[tokio::test]
 async fn a_sign_in_takes_one_proof_or_two_and_never_an_authenticators_code_alone() {
     let world = World::new().await;

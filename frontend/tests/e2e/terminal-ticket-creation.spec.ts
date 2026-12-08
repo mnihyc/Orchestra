@@ -7,7 +7,7 @@ import { begin, MAIN, workspace } from './inspector-support';
 import { signIn } from './support';
 import { showWorkbenchView } from './workbench-support';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440])
 for (const theme of ['light', 'dark'] as const) for (const kind of ['shell', 'agent'] as const) {
