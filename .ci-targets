@@ -1,0 +1,4 @@
+fmt
+test -p orch-engine --lib
+test -p orch-engine --test model_inputs
+test -p orch-engine --test shared_message_files

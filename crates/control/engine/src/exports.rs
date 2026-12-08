@@ -1823,7 +1823,7 @@ impl Engine {
                 self.db(),
                 store.as_ref(),
                 &[hash],
-                crate::transfers::RetirementWhen::TransferEnded(self.inner.clock.now()),
+                crate::transfers::RetirementWhen::Released(self.inner.clock.now()),
             )
             .await
         {

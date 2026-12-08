@@ -16,6 +16,7 @@ use orch_api_contract::chats::{
     ChatMemberRemove, ChatMessageDelete, ChatMessagePinSet, ChatMessageReactionAdd,
     ChatMessageUpdate, ChatMessageUpdateBody, ChatRead, ChatReadBody, ChatUpdate, ChatUpdateBody,
 };
+use orch_api_contract::ownership::{NodeDelete, NodeDeleteBody};
 use orch_config::ServerConfig;
 use orch_db::Db;
 use orch_types::{Clock, Id};
@@ -304,6 +305,50 @@ async fn membership_lost_closes_the_subscription_with_revoked_before_any_further
     }
     let revoked = cai.until("closed").await;
     assert_eq!(revoked.last().unwrap()["reason"], "revoked");
+    server.stop().await;
+}
+
+/// The chat of a place goes to the trash with the place. Its subscription ends as `deleted`, a new one is refused as
+/// `not_found`, and the connection goes on with every other feed: reading the deleted place's chat settings used to end
+/// the whole connection (1011), at once and at every reconnect, so a page that had the chat open lost every live update.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_places_chat_ends_as_deleted_and_the_connection_goes_on() {
+    let room = Room::new().await;
+    let server = serve(&room).await;
+    let feed = format!("chat:{}", room.chat);
+    let mut ada = follow(&server, &room.ada, 1, &feed, None).await;
+    ada.expect("subscribed").await;
+    ada.expect("presence").await;
+    room.world
+        .app
+        .call(NodeDelete, &[&room.topic])
+        .token(&room.ada.token)
+        .body(&NodeDeleteBody::default())
+        .send()
+        .await
+        .ok();
+    let ended = ada.until("closed").await;
+    let last = ended.last().unwrap();
+    assert_eq!(
+        (last["reason"].as_str(), last["id"].as_i64()),
+        (Some("deleted"), Some(1))
+    );
+    // A new subscription to it, as a page makes after a reconnect, is refused on its own.
+    ada.sub(2, &feed, None).await;
+    let refused = ada.until("error").await.pop().unwrap();
+    assert_eq!(
+        (refused["code"].as_str(), refused["id"].as_i64()),
+        (Some("not_found"), Some(2))
+    );
+    // And the same connection still follows what is not gone.
+    ada.sub(3, &format!("org:{}", room.root), None).await;
+    assert_eq!(ada.until("subscribed").await.pop().unwrap()["id"], 3);
+    let mut fresh = follow(&server, &room.ada, 1, &feed, None).await;
+    assert_eq!(
+        fresh.until("error").await.pop().unwrap()["code"],
+        "not_found"
+    );
+    assert!(fresh.is_quiet_for(Duration::from_millis(400)).await);
     server.stop().await;
 }
 
