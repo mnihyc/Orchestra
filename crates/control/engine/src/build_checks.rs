@@ -260,6 +260,7 @@ impl Claim {
     }
     /// Keep authority in its own server-private column, in the same transaction as the claim.
     pub async fn store(&self, conn: &mut Conn) -> Result<(), EngineError> {
+        orch_db::pool::discard_attempt_settings();
         let value = serde_json::to_value(self)?;
         sqlx::query("UPDATE settings SET harness_check_origin=$2 WHERE node_id IS NULL AND key=$1")
             .bind(&self.key)
@@ -285,6 +286,7 @@ impl Claim {
     }
     /// Release only this accepted claim without granting a new certification or reviving a key.
     pub async fn release(&self, conn: &mut Conn, at: Time) -> Result<(), EngineError> {
+        orch_db::pool::discard_attempt_settings();
         let value = serde_json::to_value(self)?;
         sqlx::query("UPDATE settings SET value=jsonb_set(value,'{status}','\"untested\"'),revision=revision+1,updated_at=$3
             WHERE node_id IS NULL AND key=$1 AND harness_check_origin=$2 AND value->>'status'='checking' AND value->>'sha256'=$4")
@@ -299,6 +301,7 @@ impl Claim {
         check: &Json,
         at: Time,
     ) -> Result<(), EngineError> {
+        orch_db::pool::discard_attempt_settings();
         let status = match status {
             orch_api_contract::admin::HarnessBuildStatus::Untested => "untested",
             orch_api_contract::admin::HarnessBuildStatus::Failed => "failed",
