@@ -1,0 +1,4 @@
+web-e2e tests/e2e/topic-order.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/topic-status.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/id-reference-paint.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/reference-access.spec.ts --retries=0 --reporter=line
