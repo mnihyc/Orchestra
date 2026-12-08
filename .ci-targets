@@ -1,0 +1,4 @@
+web-e2e tests/accessibility/places.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/resources-expected.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/resources-expected.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/craft.spec.ts --retries=0 --reporter=line

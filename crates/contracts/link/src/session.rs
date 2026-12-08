@@ -372,6 +372,33 @@ pub struct MachineFactsHarness {
     pub sha256: Option<String>,
     /// Whether it runs as a daemon the connector attaches to.
     pub daemon: bool,
+    /// What the program says of its own sign-in on this machine; absent where its adapter cannot ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<HarnessSignIn>,
+}
+
+/// Whether a program is signed in on the machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInState {
+    /// The program says it is signed in.
+    SignedIn,
+    /// The program says it is not.
+    NotSignedIn,
+    /// The program could not be asked, or does not say.
+    CannotTell,
+}
+
+/// What a program said of its sign-in, and when it was asked. No account, credential or token is in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HarnessSignIn {
+    /// What it said.
+    pub state: SignInState,
+    /// When the connector asked.
+    pub read_at: orch_types::Time,
+    /// When the sign-in lapses, where the program says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lapses_at: Option<orch_types::Time>,
 }
 
 /// An adapter a connector has: a harness kind it can drive.
