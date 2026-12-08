@@ -665,8 +665,14 @@ pub struct EventMapper {
     requested_model: Option<(String, String)>,
     requested_permission_mode: Option<String>,
     reported_permission_mode: Option<(Frame, String)>,
+    /// While a proceeded plan leaves plan mode, the mode the program reports is kept here and not told.
+    leaving_plan: bool,
+    held_permission_report: Option<(Frame, String)>,
     /// Replayed init frames do not repeat the same current-turn notice.
     reroute_noticed: Option<String>,
+    /// The command list this mapper last reported: an opening that lists the same reports nothing. A session that is
+    /// opened again takes a new mapper and reports its list once more, for the segment it may then write to.
+    told_commands: Option<orch_agent_contract::events::ProgramCommands>,
     /// What the stream has said of a failure during this turn, for the `result` that ends it.
     failure: Notes,
     /// The row of the table of failures that found the last failed turn, for a log and for the tests.
@@ -747,7 +753,10 @@ impl EventMapper {
             requested_model: None,
             requested_permission_mode: None,
             reported_permission_mode: None,
+            leaving_plan: false,
+            held_permission_report: None,
             reroute_noticed: None,
+            told_commands: None,
             failure: Notes::default(),
             last_failure_row: None,
         }
@@ -924,6 +933,8 @@ impl EventMapper {
         self.native_counts.start(fresh);
         self.running_model = None;
         self.reported_permission_mode = None;
+        self.leaving_plan = false;
+        self.held_permission_report = None;
         self.reroute_noticed = None;
         self.native_generation = self.native_generation.saturating_add(1);
         self.resuming_process = false;
@@ -5064,6 +5075,24 @@ mod tests {
     }
 
     #[test]
+    fn a_program_that_is_not_signed_in_says_so_and_a_refused_credential_does_not() {
+        let reason = |text: &str| {
+            let error = failure(Some(401), "api_error", text).1.unwrap();
+            assert_eq!(error.code, "provider_unauthorized");
+            error.reason
+        };
+        assert_eq!(
+            reason("Not logged in \u{b7} Please run /login").as_deref(),
+            Some("signed_out")
+        );
+        assert_eq!(reason("Invalid API key \u{b7} Please run /login"), None);
+        assert_eq!(
+            reason("Failed to authenticate. API Error: 401 invalid x-api-key"),
+            None
+        );
+    }
+
+    #[test]
     fn a_failure_is_given_the_code_that_says_what_the_people_can_do_about_it() {
         let code = |outcome: (TurnOutcome, Option<TurnError>)| {
             let error = outcome.1.unwrap();
@@ -6223,6 +6252,7 @@ mod retry_transitions;
 #[path = "events/native_changes.rs"]
 mod native_changes;
 mod permission_modes;
+mod program_commands;
 mod rate_limits;
 mod session_lifecycle;
 

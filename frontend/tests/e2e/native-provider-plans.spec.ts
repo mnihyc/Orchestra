@@ -6,7 +6,7 @@ import { RUNS_ON } from '../doubles/fixtures';
 import { planProvider } from '../unit/provider-plan-fixtures';
 import { FACT_MEMBERS } from '../../src/features/resources/providers/details';
 import type { LibraryEntry, Provider } from '../../src/generated/api-types';
-import { scenario, signIn } from './support';
+import { readsApartFromOpening, scenario, signIn } from './support';
 
 const PLANS = [
   ['pro', 'Pro (More)'], ['prolite', 'Pro'], ['promax', 'Pro (Max)'], ['ent26', 'Enterprise'],
@@ -16,7 +16,7 @@ const PLANS = [
 ] as const;
 
 async function seedProviderFacts(provider: Provider, onRefresh = false): Promise<void> {
-  const double = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+  const double = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
   const response = await fetch(`${double}/__double/resources/provider-facts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -135,6 +135,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
         dependents: [{ relation: 'binding', count: 1, hidden: 0, until: null, visible: [{ object: null, name: 'Visible conversation', relation: 'binding', until: null }] }],
         uses: { kind: 'turn', all_time: 1, last_30_days: 1, people: 1, people_30_days: 1, last_used_at: null, coverage: { state: 'complete' } } },
     };
+    // A built page asks its first reads in one opening request, which the route below never sees: with it refused the page asks the library itself.
+    await readsApartFromOpening(page);
     await page.route('**/api/v1/resources/library', async (route) => { await route.fulfill({ json: [entry] }); });
     await signIn(page);
     await page.goto('/settings/interface');
@@ -157,6 +159,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await expect(summary).toHaveText(words.providerDetails.notSuppliedMembers.replace('{{members}}', names));
     await expect(summary).not.toContainText(words.providerDetails.keeperSource);
     await expect(card.getByRole('meter')).toHaveCount(0);
+    // A resource's one-row header keeps its use counts under its Details.
+    await page.locator('[data-main-area]:visible').first().locator('header').first().getByRole('button', { name: words.common.details, exact: true }).click();
     const counts = page.locator('[data-library-counts]').first();
     const lifetime = locale === 'en' ? '1 turn all time' : '累计 1 轮';
     const recent = locale === 'en' ? '1 turn in the last 30 days' : '最近 30 天 1 轮';
