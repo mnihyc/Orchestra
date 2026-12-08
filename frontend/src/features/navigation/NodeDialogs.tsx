@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import type { Shortcut } from '@/api/shortcuts';
 import type { DocPlace, PlaceRef } from '@/features/navigation/places';
 import type { ShortcutTarget } from '@/features/navigation/shortcuts';
+import { readStartOptionsAhead } from '@/features/start/readAhead';
 
 /** What can be asked for: each is a dialog the host draws. */
 export type NodeDialog =
@@ -12,7 +13,7 @@ export type NodeDialog =
   | { type: 'new-project'; parent: PlaceRef }
   | { type: 'new-folder'; parent: PlaceRef }
   | { type: 'new-topic'; parent: PlaceRef }
-  | { type: 'new-thread'; parent: PlaceRef }
+  | { type: 'new-thread'; parent: PlaceRef; /** An environment the dialog opens with chosen. */ environment?: string; /** The agent profile and the provider the dialog opens with chosen. */ agent?: string; provider?: string }
   | { type: 'new-document'; parent: PlaceRef }
   | { type: 'rename'; node: PlaceRef }
   | { type: 'archive'; node: PlaceRef }
@@ -50,7 +51,8 @@ export const useDialogState = create<DialogState>((set, get) => ({
   },
 }));
 
-/** Opens one of the dialogs. */
+/** Opens one of the dialogs. What the New thread dialog reads first is asked here, at the press, and not once it is drawn. */
 export function openNodeDialog(dialog: NodeDialog): void {
+  if (dialog.type === 'new-thread') readStartOptionsAhead(dialog.parent.id, dialog.environment, dialog.provider);
   useDialogState.getState().show(dialog);
 }

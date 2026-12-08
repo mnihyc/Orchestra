@@ -1,0 +1,2 @@
+test -p orch-api-core --test request_cost -- --nocapture
+test -p orch-authz --test resource_properties
