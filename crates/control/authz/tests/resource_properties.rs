@@ -349,6 +349,8 @@ impl Scene {
 #[tokio::test]
 async fn nobodys_holding_or_use_of_a_resource_grows_when_an_entry_is_removed_or_expires() {
     let mut took_something_away = 0_usize;
+    // What each round took away, for the message of a run in which none took anything.
+    let mut tried: Vec<String> = Vec::new();
     for seed in 0..WORLDS {
         let mut scene = Scene::new(seed + 300).await;
         let held_before = scene.held(Caller::session).await;
@@ -362,6 +364,20 @@ async fn nobodys_holding_or_use_of_a_resource_grows_when_an_entry_is_removed_or_
                 break;
             };
             let now = scene.w.now.get();
+            let (object, permission, holder, role, expired): (
+                String,
+                String,
+                String,
+                Option<String>,
+                bool,
+            ) = sqlx::query_as(
+                "SELECT object_kind, permission, holder_kind, holder_role, COALESCE(expires_at <= $2, false) FROM permission_entries WHERE id = $1",
+            )
+            .bind(entry)
+            .bind(now)
+            .fetch_one(&scene.w.db.pool)
+            .await
+            .unwrap();
             if round % 2 == 0 {
                 let mut conn = scene.w.conn().await;
                 remove_entry(&mut conn, entry, scene.w.boss, now)
@@ -390,11 +406,20 @@ async fn nobodys_holding_or_use_of_a_resource_grows_when_an_entry_is_removed_or_
             took_something_away += usize::from(
                 held_after.len() < held_before.len() || uses_after.len() < uses_before.len(),
             );
+            tried.push(format!(
+                "seed {seed} round {round}: {permission} of a {object} for {holder}{}{}: held {} -> {}, uses {} -> {}",
+                role.map(|role| format!(" {role}")).unwrap_or_default(),
+                if expired { " (expired before)" } else { "" },
+                held_before.len(),
+                held_after.len(),
+                uses_before.len(),
+                uses_after.len(),
+            ));
         }
     }
     assert!(
         took_something_away > 0,
-        "the worlds are such that removing an entry sometimes takes something away"
+        "the worlds are such that removing an entry sometimes takes something away: {tried:#?}"
     );
 }
 

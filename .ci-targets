@@ -1,0 +1,1 @@
+test -p orch-authz --test resource_properties
