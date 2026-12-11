@@ -25,10 +25,15 @@ export const isBootstrapRead = (key: QueryKey): boolean => policyFor(key)?.boots
 let settings: () => Record<string, unknown> = () => ({});
 export function readFreshnessSettings(source: () => Record<string, unknown>): void { settings = source; }
 
+/** How long an answer of one of the windows counts as current: the reader's own setting, or the default. */
+export function freshnessOf(window: Window): number {
+  const own = settings()[window];
+  return typeof own === 'number' && Number.isSafeInteger(own) && own >= 0 ? own : DEFAULT_READ_FRESHNESS_MS[window];
+}
+
 export function readFreshness(key: QueryKey): number {
   const policy = policyFor(key)?.policy ?? 'shown';
   if (policy === 'release' || policy === 'session') return Infinity;
   if (policy === 'shown') return 0;
-  const own = settings()[policy];
-  return typeof own === 'number' && Number.isSafeInteger(own) && own >= 0 ? own : DEFAULT_READ_FRESHNESS_MS[policy];
+  return freshnessOf(policy);
 }

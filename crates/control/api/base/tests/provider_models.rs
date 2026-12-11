@@ -389,6 +389,17 @@ async fn a_provider_is_ready_only_while_it_has_a_model_that_is_enabled() {
     assert_eq!(status().await, ProviderStatus::NeedsSetup);
 }
 
+/// How many times the provider's model source was asked on `machine`.
+async fn model_lists_asked(world: &World, machine: Id) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM commands WHERE machine_id = $1 AND kind = 'provider.discover_models'",
+    )
+    .bind(machine)
+    .fetch_one(&world.db.pool)
+    .await
+    .unwrap()
+}
+
 fn discovered() -> serde_json::Value {
     json!({ "suggestions": [
         { "model_name": "gpt-6-sol", "display_name": "GPT-6 Sol", "listed": true,
@@ -426,7 +437,7 @@ async fn a_program_source_lists_models_before_any_is_enabled_and_acceptance_retu
     let report = json!({"source":{"descriptor":descriptor,"supported":true,"error":null},"suggestions":[
         {"model_name":"gpu-small","display_name":"GPU Small","listed":true,"parameters":{"context_window":32768}},
         {"model_name":"gpu-large","display_name":"GPU Large","listed":true,"parameters":{"context_window":131072}}]});
-    let native = answer_discovery(&world, machine, report.clone());
+    let native = answer_discovery(&world, machine, report);
     let suggestions = world
         .app
         .call(ProviderModelSuggestionList, &[&id])
@@ -469,7 +480,7 @@ async fn a_program_source_lists_models_before_any_is_enabled_and_acceptance_retu
         saved, 0,
         "a source read suggests models without choosing them for the manager"
     );
-    let native = answer_discovery(&world, machine, report);
+    // The names were chosen from the kept list: the acceptance reads their entries there and asks the source nothing.
     let accepted = world
         .app
         .call(ProviderModelSuggestionAccept, &[&id])
@@ -482,7 +493,11 @@ async fn a_program_source_lists_models_before_any_is_enabled_and_acceptance_retu
         .ok()
         .into_full()
         .expect("the ordinary caller receives the full suggestion acceptance");
-    native.await.unwrap();
+    assert_eq!(
+        model_lists_asked(&world, machine).await,
+        1,
+        "only the first listing asked the source"
+    );
     assert_eq!(accepted.added.len(), 2);
     assert!(accepted.added.iter().all(|model| model.enabled));
     assert_eq!(accepted.provider.models.len(), 2);
@@ -727,7 +742,7 @@ async fn accepted_suggestions_are_added_with_what_they_offer_switched_on() {
             .to_string()
             .contains("model_names[1]")
     );
-    let machine_says = answer_discovery(&world, machine, discovered());
+    // The refused acceptance asked the source, which lists both names now kept with the provider: this one reads them there.
     let added = world
         .app
         .call(ProviderModelSuggestionAccept, &[&id])
@@ -738,7 +753,7 @@ async fn accepted_suggestions_are_added_with_what_they_offer_switched_on() {
         .ok()
         .into_full()
         .expect("the ordinary caller receives the full suggestion acceptance");
-    machine_says.await.unwrap();
+    assert_eq!(model_lists_asked(&world, machine).await, 1);
     assert_eq!(
         added.provider.models.len(),
         2,
@@ -822,7 +837,6 @@ async fn accepted_suggestions_are_added_with_what_they_offer_switched_on() {
         .ok();
     refresh_answer.abort();
     assert_eq!(ready.base.status, ProviderStatus::Ready);
-    let machine_says = answer_discovery(&world, machine, discovered());
     let again = world
         .app
         .call(ProviderModelSuggestionAccept, &[&id])
@@ -833,7 +847,7 @@ async fn accepted_suggestions_are_added_with_what_they_offer_switched_on() {
         .ok()
         .into_full()
         .expect("the ordinary caller receives the full suggestion acceptance");
-    machine_says.await.unwrap();
+    assert_eq!(model_lists_asked(&world, machine).await, 1);
     assert!(again.added.is_empty());
     assert_eq!(again.provider.models.len(), 2);
 }
@@ -962,7 +976,7 @@ async fn the_upstream_lists_96_models(world: &World, id: Id) {
         })
         .collect();
     sqlx::query(
-        "UPDATE providers SET facts = facts || jsonb_build_object('models', $2::jsonb) WHERE id = $1",
+        "INSERT INTO provider_model_lists (provider_id, models) VALUES ($1, $2) ON CONFLICT (provider_id) DO UPDATE SET models = EXCLUDED.models",
     )
     .bind(id)
     .bind(serde_json::Value::Array(listing))

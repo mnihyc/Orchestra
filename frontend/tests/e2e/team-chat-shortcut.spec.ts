@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import { ACME, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 async function documentBesideChat(): Promise<string> {
   const response = await fetch(`${DOUBLE}/__double/documents/make`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ user: 'ada', node: ACME.fixLogin, title: 'Keep this document open', count: 1 }) });

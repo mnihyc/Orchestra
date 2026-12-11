@@ -156,9 +156,10 @@ fn intent(source: &SkillSource) -> ApiResult<Intent> {
 
 impl Opening {
     pub async fn capture(ctx: &Ctx, body: &api::SkillCreateBody) -> ApiResult<Self> {
-        let state = match ctx.retained_source::<Invocation>() {
-            Ok(state) => state,
-            Err(_) => {
+        // A first request has retained nothing yet: asked as an absence, so that no failure is logged for it.
+        let state = match ctx.optional_retained_source::<Invocation>()? {
+            Some(state) => state,
+            None => {
                 ctx.retain_source(Invocation {
                     id: orch_types::new_id(),
                     body: body.clone(),
@@ -573,7 +574,7 @@ pub(super) async fn create(
     (): (),
     body: api::SkillCreateBody,
 ) -> ApiResult<api::SkillCreateResponse> {
-    if let Ok(state) = ctx.retained_source::<Invocation>()
+    if let Some(state) = ctx.optional_retained_source::<Invocation>()?
         && state.body == body
         && let Some((completed, accepted)) = state.completed.get()
     {

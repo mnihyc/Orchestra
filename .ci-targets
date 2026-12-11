@@ -1,0 +1,5 @@
+test -p orch-api-core --test provider_models
+test -p orch-api-core --test provider_model_operation_scopes
+test -p orch-api-core --test model_entries
+test -p orch-api-core --test provider_harness
+fmt
