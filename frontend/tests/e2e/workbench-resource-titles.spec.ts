@@ -24,7 +24,8 @@ for (const locale of ['en', 'zh-CN'] as const) test(`resource tabs retain names,
   page.on('pageerror', (error) => faults.push(error.message));
   page.on('request', (request) => {
     const url = new URL(request.url());
-    if (request.method() === 'GET' && url.pathname === '/api/v1/everything' && url.searchParams.get('resource_details') === 'true') reads.push(url.searchParams.get('kinds') ?? '');
+    // A list reads its rows as its table draws them (`resource_rows`), not each resource's whole page.
+    if (request.method() === 'GET' && url.pathname === '/api/v1/everything' && url.searchParams.get('resource_rows') === 'true') reads.push(url.searchParams.get('kinds') ?? '');
   });
   for (const [kind, nativeKind, english, chinese] of resources) {
     const title = locale === 'en' ? english : chinese;
@@ -36,10 +37,19 @@ for (const locale of ['en', 'zh-CN'] as const) test(`resource tabs retain names,
     await expect(tab).toHaveAttribute('aria-selected', 'true');
     const identity = await tab.getAttribute('id');
     if (identity === null) throw new Error('The resource tab lost its identity');
-    saved.set(title, identity);
-    for (const [name, id] of saved) await expect(main.getByRole('tab', { name, exact: true })).toHaveAttribute('id', id);
+    // The pages of Resources share one tab (31734eb67d): it keeps its identity while its name follows the kind drawn, and
+    // no tab is left behind under the name of a kind that was shown before.
+    if (!saved.has('resources')) saved.set('resources', identity);
+    expect(identity).toBe(saved.get('resources'));
+    for (const [, , otherEnglish, otherChinese] of resources) {
+      const other = locale === 'en' ? otherEnglish : otherChinese;
+      if (other !== title) await expect(main.getByRole('tab', { name: other, exact: true })).toHaveCount(0);
+    }
   }
   reads.length = 0;
+  // A returning document asks for the reads this device remembers inside its opening request (not counted as the page's
+  // own reads); forgetting them as the document starts leaves the list's read to the page, where it is counted.
+  await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* no storage: nothing remembered */ } });
   await page.reload();
   await expect(main.getByRole('heading', { name: locale === 'en' ? 'Mounts' : '挂载', exact: true })).toBeVisible();
   await expect.poll(() => reads).toEqual(['mount']);
@@ -55,7 +65,7 @@ for (const locale of ['en', 'zh-CN'] as const) test(`resource tabs retain names,
     const viewport = strip.getBoundingClientRect(), bounds = close.getBoundingClientRect();
     return bounds.left >= viewport.left + strip.clientLeft && bounds.right <= viewport.left + strip.clientLeft + strip.clientWidth;
   })).toBe(true);
-  for (const [name, id] of saved) await expect(main.getByRole('tab', { name, exact: true })).toHaveAttribute('id', id);
+  await expect(selected).toHaveAttribute('id', saved.get('resources') ?? '');
   await expect(page).toHaveURL(/\/resources\/mounts\/?$/);
   expect(faults).toEqual([]);
   await page.screenshot({ path: info.outputPath(`resource-titles-${locale}.png`), animations: 'disabled' });
@@ -64,6 +74,7 @@ for (const locale of ['en', 'zh-CN'] as const) test(`resource tabs retain names,
     name: locale === 'en' ? 'Close Mounts' : '关闭“挂载”', exact: true, includeHidden: true,
   }).click();
   await expect(selected).toHaveCount(0);
-  await expect(page).toHaveURL(/\/resources\/mcp\/?$/);
-  await expect.poll(() => reads).toEqual(['mcp_server']);
+  // Closing the one shared tab leaves Resources for the tab beside it, and no resource list is read for it.
+  await expect(page).not.toHaveURL(/\/resources(\/|$)/);
+  expect(reads).toEqual([]);
 });

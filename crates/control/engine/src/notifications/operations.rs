@@ -55,7 +55,7 @@ pub async fn operation_audience(
         let Some(environment) = environments::hosting::environment(conn, *id).await? else {
             continue;
         };
-        let mut people = managers(
+        let mut people = match managers(
             conn,
             principal,
             ObjectRef {
@@ -64,7 +64,13 @@ pub async fn operation_audience(
             },
             Permission::EnvironmentManage,
         )
-        .await?;
+        .await
+        {
+            Ok(people) => people,
+            // What a deleted place kept has no home whose managers can be told; its owner still is.
+            Err(error) if crate::jobs::retained::place_gone(&error) => Vec::new(),
+            Err(error) => return Err(error),
+        };
         people.push(environment.owner_id);
         let threads = environments::threads_in(conn, &[*id]).await?;
         for user in people {
@@ -436,6 +442,7 @@ pub(crate) async fn operation_job_finished(
     match finish_notice(&mut notice, id, at).await {
         Ok(()) => notice.commit().await.map_err(orch_db::DbError::from)?,
         Err(error) => {
+            orch_db::pool::discard_attempt();
             notice.rollback().await.map_err(orch_db::DbError::from)?;
             tracing::warn!(operation = %id, %error, "Could not update the operation notice");
         }

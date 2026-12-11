@@ -103,6 +103,7 @@ pub(super) fn scan_selected(
         versions,
         directory_version: PathVersion::of(&meta),
         ignore_fingerprint,
+        rules: None,
     })
 }
 fn image_hash(image: &FileChangeImage) -> Option<Hash> {
