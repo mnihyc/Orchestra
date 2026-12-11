@@ -132,9 +132,10 @@ expect "it reports the Docker driver" "docker" "$(printf '%s' "$HOSTS" | jq -r '
 TEMPLATE_ID="$(call GET /templates | jq -r '[.[] | select(.name == "Default")][0].id')"
 check "the Default template is listed" test -n "$TEMPLATE_ID" -a "$TEMPLATE_ID" != null
 # The host installed with the server is its installer's, the first administrator's, and names nobody else until she
-# shares it: environments on it run beside the server's database and secrets.
+# shares it: environments on it run beside the server's database and secrets. Her own use of it is an entry of her own
+# (a fresh installation gives it to her, so that she can make an environment there without a further step).
 expect "it is the server's own host, the first administrator's, and its page names nobody else for it" "true $ADMIN_NAME 0" \
-  "$(call GET "/hosts/$HOST_ID" | jq -r '"\(.bundled_with_server) \(.owner.username) \([.access.through[]? | select(.holder != null)] | length)"')"
+  "$(call GET "/hosts/$HOST_ID" | jq -r --arg admin "$ADMIN_NAME" '"\(.bundled_with_server) \(.owner.username) \([.access.through[]? | select(.holder != null) | select(.holder.user.username != $admin)] | length)"')"
 
 step "a person who is no administrator may use that host once its owner shares it, and may not manage it"
 BEA='bea'
@@ -230,7 +231,7 @@ PROVIDER="$(call POST "/machines/$LAB_ID/providers" "$(jq -cn --arg org "$ORG" -
 check "the provider was registered from the machine" test -n "$PROVIDER" -a "$PROVIDER" != null
 expect "it waits for a key" "needs_setup" "$(call GET "/providers/$PROVIDER" | jq -r .status)"
 check "its key was given to the system, which keeps it sealed" api PUT "/providers/$PROVIDER/key" "$(jq -cn --arg key "$MODEL_KEY" '{api_key:$key}')"
-SUGGESTED="$(call GET "/providers/$PROVIDER/models/suggestions" | jq -r '[.[].model_name] | sort | join(",")')"
+SUGGESTED="$(call GET "/providers/$PROVIDER/models/suggestions" | jq -r '[.items[].model_name] | sort | join(",")')"
 expect "the models the scripted server lists come back through the machine, which opened the key the system sealed to it" \
   "mock-large,mock-small" "$SUGGESTED"
 check "one is added with its rate" api POST "/providers/$PROVIDER/models" \
@@ -243,7 +244,7 @@ check "the scripted agent's profile is there" test -n "$AGENT" -a "$AGENT" != nu
 
 step "POST /environments from the Default template on the bundled host"
 MADE="$(call POST /environments "$(jq -cn --arg home "$PROJECT_ID" --arg template "$TEMPLATE_ID" --arg host "$HOST_ID" \
-  '{name:"Main",home_node_id:$home,template_id:$template,host_id:$host}')")"
+  '{name:"Main",home_node_id:$home,template_id:$template,host_id:{type:"single",resource:{kind:"host",id:$host}}}')")"
 ENV_ID="$(printf '%s' "$MADE" | jq -r .id)"
 JOB_ID="$(printf '%s' "$MADE" | jq -r '.job.id // empty')"
 check "the environment was made and a job runs" test -n "$ENV_ID" -a "$ENV_ID" != null -a -n "$JOB_ID"
