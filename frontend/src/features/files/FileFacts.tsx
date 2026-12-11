@@ -117,7 +117,7 @@ export function FilePolicyDisclosure({ policy }: { policy?: FileSourcePolicy | n
 }
 
 /** One source opening reads only its small authorized transfer row, once per explicit opening. */
-export function FileSourceDisclosure({ door, readTransfer, ...props }: FactsProps & { door?: Door; readTransfer?: () => Promise<FileTransferReply> }) {
+export function FileSourceDisclosure({ door, readTransfer, label, ...props }: FactsProps & { door?: Door; readTransfer?: () => Promise<FileTransferReply>; label?: string }) {
   const { t } = useTranslation();
   const format = useFormatContext();
   const [open, setOpen] = useState(false);
@@ -132,7 +132,7 @@ export function FileSourceDisclosure({ door, readTransfer, ...props }: FactsProp
   const source = props.facts?.policy.kind;
   const fragment = privateSource ? undefined : transfer?.state === 'interrupted' && transfer.expires_at !== null
     ? t('fileFacts.transferExpires', { at: formatDateTime(transfer.expires_at, format) }) : source === 'machine' ? t('fileReach.machine') : source === 'mount' ? t('fileFacts.readOnlyMount') : source === 'owned_data' ? t('fileFacts.ownedWhole') : undefined;
-  return <FactDisclosure open={open} onOpenChange={setOpen} fragment={fragment}
+  return <FactDisclosure open={open} onOpenChange={setOpen} fragment={fragment} {...(label === undefined ? {} : { label })}
     groups={privateSource ? [{ key: 'private', facts: [{ key: 'source', label: t('fileFacts.source'), value: t('fileFacts.notShared') }] }] : groupsOf({ ...props, showSource: true, transfer }, t, format)}>
     {query.error !== null && !privateSource && <ErrorAlert error={query.error} />}
   </FactDisclosure>;

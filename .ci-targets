@@ -1,0 +1,3 @@
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line --grep "layout rules .*/org/acme/settings/defaults menu part"
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line --grep "layout rules .*/project/00000000-0000-4000-8003-000000000002/settings\?section=defaults menu part"
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line --grep "layout rules .*/topic/00000000-0000-4000-8003-000000000003\?tab=settings&section=defaults menu part"

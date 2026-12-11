@@ -99,6 +99,34 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(screen.queryByText(i18n.t('workbench.status.connecting'))).not.toBeInTheDocument();
   });
 }
+for (const locale of ['en', 'zh-CN'] as const) {
+  it(`says that the server does not answer while its probes find it down, and connects as soon as it answers, in ${locale}`, async () => {
+    useAppearance.setState({ locale }); await setLocale(locale);
+    let up = true;
+    state.socket = createRealtimeSocket({ token: () => 'test-access', renew: () => Promise.resolve(true), onSuspended: () => undefined,
+      url: () => 'ws://localhost/test', random: () => 0.5, connect: () => { const peer = new Peer(); peers.push(peer); return peer; },
+      probe: () => Promise.resolve(up) });
+    state.socket.start();
+    show(<ConnectionPart />);
+    act(() => { peers[0]!.open(); peers[0]!.ready(); });
+    up = false;
+    act(() => peers[0]!.close(1006));
+    // Every attempt the pauses make is refused while the server is down.
+    for (let waited = 0; waited < 40_000; waited += 250) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+      const last = peers.at(-1)!;
+      if (last.readyState === 0) act(() => last.close(1006));
+    }
+    expect(screen.getByText(i18n.t('workbench.status.serverDown', { time: formatSpan(40_000, { locale }, 'short') }))).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t('workbench.status.noLive', { time: formatSpan(40_000, { locale }, 'short') }))).not.toBeInTheDocument();
+    const attempts = peers.length;
+    up = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(peers).toHaveLength(attempts + 1);
+    act(() => { peers.at(-1)!.open(); peers.at(-1)!.ready(); });
+    expect(screen.getByText(i18n.t('workbench.status.connected'))).toBeInTheDocument();
+  });
+}
 it('leaves an idle socket unlabelled', () => {
   show(<div data-testid="connection"><ConnectionPart /></div>);
   expect(screen.getByTestId('connection')).toBeEmptyDOMElement();
