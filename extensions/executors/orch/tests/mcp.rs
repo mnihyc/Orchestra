@@ -94,6 +94,7 @@ fn scope(rig: &Rig, set: ToolSet, mode: SandboxMode) -> SessionScope {
         tool_set: set,
         directory: rig.work.display().to_string(),
         cwd: None,
+        program_directory: None,
         sandbox_mode: mode,
         mounts: vec![],
         generation: None,
@@ -1286,4 +1287,46 @@ async fn an_executor_that_is_dropped_without_being_stopped_ends_its_commands() {
     let Rig { exec, .. } = rig;
     drop(exec);
     eventually("the command is ended", || !process_exists(&pid_file)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_whose_program_works_elsewhere_has_its_paths_there_taken_as_the_workspaces_and_every_agent_is_told_where_it_works()
+ {
+    let mut rig = rig().await;
+    let program = rig.work.parent().unwrap().join("sessions/k/work");
+    let mut session = scope(&rig, ToolSet::ClaudeCode, SandboxMode::Workspace);
+    session.program_directory = Some(program.display().to_string());
+    let client = connect(&rig, &session).await;
+    let sentence = format!(
+        "Relative paths are in the workspace {}.",
+        rig.work.display()
+    );
+    let tools = client.list_all_tools().await.unwrap();
+    for name in ["Bash", "Read", "Write", "Edit", "Glob", "Grep"] {
+        let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+        assert!(
+            tool.description.as_deref().unwrap().ends_with(&sentence),
+            "{name}"
+        );
+    }
+    let stop = tools.iter().find(|tool| tool.name == "TaskStop").unwrap();
+    assert!(!stop.description.as_deref().unwrap().contains(&sentence));
+    let instructions = client.peer_info().unwrap().instructions.clone();
+    assert_eq!(instructions.as_deref(), Some(sentence.as_str()));
+
+    let written = call(
+        &client,
+        "Write",
+        json!({ "file_path": program.join("check/c.txt").display().to_string(), "content": "x\n" }),
+    )
+    .await;
+    assert!(!is_error(&written), "{}", text(&written));
+    assert_eq!(
+        std::fs::read_to_string(rig.work.join("check/c.txt")).unwrap(),
+        "x\n"
+    );
+    assert!(!program.join("check/c.txt").exists());
+    let read = call(&client, "Read", json!({ "file_path": "check/c.txt" })).await;
+    assert!(text(&read).contains('x'), "{}", text(&read));
+    rig.exec.stop().await.unwrap();
 }

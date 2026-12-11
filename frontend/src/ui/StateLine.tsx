@@ -38,6 +38,6 @@ export function StateLine({ title, message, icon, action, tone = 'neutral', role
       {hasTitle && hasMessage && !separateMessage && ' '}
       {hasMessage && <div className={separateMessage ? 'block text-text-muted [&>p]:block' : 'inline [&>p]:inline'}>{message}</div>}
     </div>
-    {action !== undefined && action !== null && action !== false && <div data-state-action className="min-w-0 max-w-full shrink-0 self-start [&_button]:h-auto [&_button]:min-h-(--control-sm) [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:wrap-anywhere [&>a]:min-h-(--control-sm)">{action}</div>}
+    {action !== undefined && action !== null && action !== false && <div data-state-action className="min-w-0 max-w-full shrink-0 self-start [&_button:not([data-help-hint])]:h-auto [&_button:not([data-help-hint])]:min-h-(--control-sm) [&_button]:max-w-full [&_button:not([data-help-hint])]:whitespace-normal [&_button]:wrap-anywhere [&>a]:min-h-(--control-sm)">{action}</div>}
   </div>;
 }

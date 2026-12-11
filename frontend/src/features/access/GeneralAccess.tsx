@@ -83,9 +83,13 @@ export function EnvironmentAccessChoice({ label, checked, onCheckedChange, disab
 }) {
   const { t } = useTranslation();
   const term = label ?? t('access.general.letIn');
-  return <div className="flex min-w-0 items-center gap-1">
+  // The help mark stands on the label's first line: a box one line high holds it, as the checkbox's own mark is held,
+  // so that the mark's centre is the line's and not that of a row made taller by the mark itself.
+  return <div className="flex min-w-0 items-start gap-1">
     <Checkbox label={term} tooltip={tooltip} checked={checked} onCheckedChange={onCheckedChange} disabled={disabled} />
-    <HelpHint term={term} what={t(manage ? 'access.general.environmentManageHelp' : 'access.general.environmentViewHelp')}
-      which={t('access.general.environmentOffHelp')} where={tooltip} />
+    <span className="flex h-[1lh] shrink-0 items-center">
+      <HelpHint term={term} what={t(manage ? 'access.general.environmentManageHelp' : 'access.general.environmentViewHelp')}
+        which={t('access.general.environmentOffHelp')} where={tooltip} />
+    </span>
   </div>;
 }
