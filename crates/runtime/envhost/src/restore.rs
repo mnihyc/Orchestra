@@ -74,9 +74,18 @@ struct Journal {
     phase: JournalPhase,
     next: usize,
     rollback_next: usize,
+    /// The steps of the plan this journal names, in the order they are taken. They follow from the
+    /// plan alone ([`steps`]), which is read before any journal is, so they are not written with every
+    /// step taken: a journal that held them was written whole once a step, which for a restore of
+    /// thousands of files is thousands of times all of them.
+    #[serde(skip)]
     steps: Vec<Step>,
     result: Option<orch_link_contract::source::FsRestoreResult>,
 }
+
+/// How often a running restore keeps its place. Each keeping is two flushes to disk; a restart looks again
+/// at no more than the steps of this long.
+const KEEP_PLACE_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 
 fn journal_path(states: &FileStates, job: Id) -> std::path::PathBuf {
     states
@@ -368,10 +377,18 @@ fn apply_with_checkpoints(
         ));
     }
     let path = journal_path(states, request.job_id);
-    let mut journal = if path.exists() {
+    // A journal that is found was made by an earlier call, which a restart or a failure ended.
+    let resumed = path.exists();
+    let mut journal = if resumed {
         let bytes = read_bounded(&path, crate::manifest::MANIFEST_MAX_EXPANDED_BYTES)?;
-        let journal: Journal = serde_json::from_slice(&bytes)
+        let mut journal: Journal = serde_json::from_slice(&bytes)
             .map_err(|_| HostError::Unsupported("the restore journal needs recovery".to_owned()))?;
+        journal.steps = steps(&plan);
+        if journal.next > journal.steps.len() || journal.rollback_next > journal.steps.len() {
+            return Err(HostError::Unsupported(
+                "the restore journal needs recovery".to_owned(),
+            ));
+        }
         if journal.job_id != request.job_id
             || journal.plan_blob != request.plan_blob
             || journal.snapshot_id != request.snapshot_id
@@ -388,11 +405,17 @@ fn apply_with_checkpoints(
                 "the original restore journal is unavailable".to_owned(),
             ));
         }
-        recheck(files, states, &plan, generation, now)?;
-        let observed = observe_plan(files, &plan, plan.record_policy)?;
-        let mut undo = states.capture_explicit(
+        // The undo is captured from the very reading that was held against the plan.
+        let mut observed = recheck_seen(files, states, &plan, generation, now)?;
+        let as_planned =
+            |seen: &[ManifestEntry]| Ok(namespace_fingerprint(seen)? == plan.namespace_fingerprint);
+        let mut undo = states.capture_scanned(
             files,
             &observed.indexed,
+            observed
+                .rules
+                .take()
+                .map(|rules| (rules, &as_planned as crate::file_states::AsRead<'_>)),
             &orch_link_contract::source::FsRecord {
                 access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: request.environment_id,
@@ -467,23 +490,24 @@ fn apply_with_checkpoints(
     if journal.phase == JournalPhase::Prepared {
         // This journal already held both roots while they were unexpired. A restart may cross
         // their retention deadline, but must still finish or return this same operation safely.
-        recheck_namespace(files, &plan, generation)?;
-        // Verify all target and undo bytes before the first workspace effect, not halfway
-        // through applying a state whose objects became unreadable since preflight.
-        for entry in plan
-            .target
-            .iter()
-            .filter(|entry| matches!(entry.t, EntryKind::File | EntryKind::Link))
-        {
-            states.store().read_entry(&target, entry)?;
+        // A journal this very call made was held against the directory a moment ago, after its
+        // undo was captured; one that an earlier call left is held against it here. Each step
+        // refuses a path that is neither as the plan read it nor as the step puts it.
+        if resumed {
+            recheck_namespace(files, &plan, generation)?;
         }
-        let undo_entries = states.store().load_for_recovery(undo.snapshot_id)?.1;
-        for entry in undo_entries
-            .entries
-            .iter()
-            .filter(|entry| matches!(entry.t, EntryKind::File | EntryKind::Link))
-        {
-            states.store().read_entry(&undo, entry)?;
+        // Verify, before the first workspace effect, every byte this job can write: what each step
+        // puts (from the target) and what taking that step back would put (from the undo), not
+        // halfway through applying a state whose objects became unreadable since preflight. A file
+        // that is as it was recorded is in no step and is not written, so its object is not read.
+        let raw = |entry: &&ManifestEntry| matches!(entry.t, EntryKind::File | EntryKind::Link);
+        for step in &journal.steps {
+            if let Some(after) = step.after.as_ref().filter(raw) {
+                states.store().read_entry(&target, after)?;
+            }
+            if let Some(before) = step.before.as_ref().filter(raw) {
+                states.store().read_entry(&undo, before)?;
+            }
         }
         journal.phase = JournalPhase::Applying;
         keep_journal(states, &journal)?;
@@ -550,6 +574,7 @@ fn apply_with_checkpoints(
     };
     report(files_done, true);
     if journal.phase == JournalPhase::Applying {
+        let mut place_kept = std::time::Instant::now();
         while journal.next < journal.steps.len() {
             let step = &journal.steps[journal.next];
             checkpoint("before_effect", journal.next)?;
@@ -580,7 +605,13 @@ fn apply_with_checkpoints(
             report(files_done, false);
             checkpoint("after_effect", journal.next)?;
             journal.next += 1;
-            keep_journal(states, &journal)?;
+            // The place is kept a few times a second and at the last step, not after each of thousands of
+            // files: a step taken and not yet kept is found done when the job is taken up again (a path that
+            // is already as its step puts it is left as it is).
+            if journal.next == journal.steps.len() || place_kept.elapsed() >= KEEP_PLACE_EVERY {
+                keep_journal(states, &journal)?;
+                place_kept = std::time::Instant::now();
+            }
             checkpoint("after_advance", journal.next)?;
         }
     }
@@ -729,6 +760,8 @@ struct Observed {
     directory_version: PathVersion,
     fingerprint: Hash,
     ignore_fingerprint: Hash,
+    /// The rules of the walk that found the entries, for the capture of a complete undo; a touched-files scan has none.
+    rules: Option<GitRules>,
 }
 
 fn semantic(entry: &ManifestEntry) -> serde_json::Value {
@@ -755,27 +788,50 @@ fn scan(files: &Files, directory: &RelPath, policy: RecordPolicy) -> Result<Obse
         ));
     }
     files.check_visible(directory, &located, true)?;
+    // One walk, which does not enter what the rules leave out and reads each included file through
+    // the directory the walk holds it in: a plan costs what the files a recording includes cost, not
+    // what the whole tree holds, and no path is found again from the root.
+    let mut rules = GitRules::begin(files, directory)?;
+    let left_out = !directory.is_root() && rules.ignored(directory, true);
     let mut indexed = Vec::new();
+    let mut entries = Vec::new();
+    let mut versions = BTreeMap::new();
+    let mut bytes = 0i64;
+    let mut failure: Option<HostError> = None;
     let outcome = walk(files.root(), files.ignore(), directory, &mut |entry| {
-        if entry.path.has_component(".git") {
+        if left_out || rules.ignored_below_kept(&entry.path, entry.meta.is_dir()) {
             return Flow::SkipDir;
         }
-        indexed.push((
-            entry.path.clone(),
-            IndexEntry {
-                kind: entry.meta.kind,
-                size: if entry.meta.is_file() {
-                    entry.meta.size
-                } else {
-                    0
-                },
-                mtime_ns: entry.meta.mtime_ns,
-                mode: entry.meta.mode,
-                link_target: entry.link_target.clone(),
-            },
-        ));
-        Flow::Continue
+        match observe(files, directory, &mut rules, entry, policy, &mut bytes) {
+            Ok(Some(observed)) => {
+                indexed.push((
+                    entry.path.clone(),
+                    IndexEntry {
+                        kind: entry.meta.kind,
+                        size: if entry.meta.is_file() {
+                            entry.meta.size
+                        } else {
+                            0
+                        },
+                        mtime_ns: entry.meta.mtime_ns,
+                        mode: entry.meta.mode,
+                        link_target: entry.link_target.clone(),
+                    },
+                ));
+                versions.insert(observed.p.clone(), PathVersion::of(&entry.meta));
+                entries.push(observed);
+                Flow::Continue
+            }
+            Ok(None) => Flow::Continue,
+            Err(error) => {
+                failure = Some(error);
+                Flow::Stop
+            }
+        }
     })?;
+    if let Some(error) = failure {
+        return Err(error);
+    }
     if !outcome.unreadable.is_empty() || outcome.stopped {
         return Err(HostError::Unsupported(
             "the current directory cannot supply complete undo coverage".to_owned(),
@@ -795,99 +851,7 @@ fn scan(files: &Files, directory: &RelPath, policy: RecordPolicy) -> Result<Obse
         ));
         ancestor = path.parent();
     }
-    let rules = GitRules::read(files, &indexed, directory)?;
-    let mut entries = Vec::new();
-    let mut versions = BTreeMap::new();
-    let mut bytes = 0i64;
-    for (path, index) in &indexed {
-        let Some(relative) = path.strip_prefix(directory).filter(|path| !path.is_root()) else {
-            continue;
-        };
-        if rules.ignored(path, index.kind == platform::Kind::Dir) {
-            continue;
-        }
-        let located = files.root().locate(path, Locate::ENTRY)?;
-        let meta = located.meta.ok_or_else(|| {
-            HostError::Changed("an included restore path disappeared while planning".to_owned())
-        })?;
-        if meta.kind != index.kind {
-            return Err(HostError::Changed(
-                "an included restore path changed type while planning".to_owned(),
-            ));
-        }
-        let (hash, link, size) = match meta.kind {
-            platform::Kind::File => {
-                let size = i64::try_from(meta.size)
-                    .map_err(|_| HostError::Unsupported("complete undo is too large".to_owned()))?;
-                bytes = bytes.checked_add(size).ok_or_else(|| {
-                    HostError::Unsupported("undo byte count overflowed".to_owned())
-                })?;
-                if bytes > policy.max_bytes {
-                    return Err(HostError::TooLarge {
-                        what: "complete undo".to_owned(),
-                        size: bytes,
-                        limit: policy.max_bytes,
-                    });
-                }
-                let file = located
-                    .parent
-                    .open_read(located.name()?)
-                    .map_err(|error| HostError::io("opening current restore bytes", error))?;
-                let before = platform::file_meta(&file)
-                    .map_err(|error| HostError::io("checking current restore bytes", error))?;
-                let hash = crate::blobs::hash_file(&file)
-                    .map_err(|error| HostError::io("hashing current restore bytes", error))?;
-                let after = platform::file_meta(&file)
-                    .map_err(|error| HostError::io("rechecking current restore bytes", error))?;
-                if before.identity() != after.identity()
-                    || before.mode != after.mode
-                    || before.identity() != meta.identity()
-                {
-                    return Err(HostError::Changed(
-                        "current restore bytes changed during the scan".to_owned(),
-                    ));
-                }
-                (Some(hash), None, size)
-            }
-            platform::Kind::Symlink => {
-                let link = located
-                    .parent
-                    .read_link(located.name()?)
-                    .map_err(|error| HostError::io("reading current restore link text", error))?
-                    .into_string()
-                    .map_err(|_| {
-                        HostError::Unsupported("current link text is not UTF-8".to_owned())
-                    })?;
-                bytes = bytes.checked_add(link.len() as i64).ok_or_else(|| {
-                    HostError::Unsupported("undo byte count overflowed".to_owned())
-                })?;
-                if bytes > policy.max_bytes {
-                    return Err(HostError::TooLarge {
-                        what: "complete undo".to_owned(),
-                        size: bytes,
-                        limit: policy.max_bytes,
-                    });
-                }
-                (None, Some(link), 0)
-            }
-            platform::Kind::Dir => (None, None, 0),
-            platform::Kind::Other => {
-                return Err(HostError::Unsupported(
-                    "a special file prevents complete undo".to_owned(),
-                ));
-            }
-        };
-        versions.insert(relative.to_string(), PathVersion::of(&meta));
-        entries.push(ManifestEntry {
-            p: relative.to_string(),
-            t: meta.kind.into(),
-            s: size,
-            m: meta.mtime_ns,
-            x: meta.mode,
-            h: hash,
-            l: link,
-        });
-    }
+    let rules = rules.seal(files)?;
     entries.sort_by(|left, right| left.p.cmp(&right.p));
     entries.dedup_by(|left, right| left.p == right.p);
     Ok(Observed {
@@ -897,7 +861,100 @@ fn scan(files: &Files, directory: &RelPath, policy: RecordPolicy) -> Result<Obse
         versions,
         directory_version: PathVersion::of(&meta),
         ignore_fingerprint: rules.fingerprint,
+        rules: Some(rules),
     })
+}
+
+/// One included entry of the directory as a plan compares it. A file is read and hashed where the walk
+/// found it; a directory gives its ignore files to the rules before the walk enters it.
+fn observe(
+    files: &Files,
+    directory: &RelPath,
+    rules: &mut GitRules,
+    entry: &crate::walk::Entry<'_>,
+    policy: RecordPolicy,
+    bytes: &mut i64,
+) -> Result<Option<ManifestEntry>> {
+    let Some(relative) = entry
+        .path
+        .strip_prefix(directory)
+        .filter(|path| !path.is_root())
+    else {
+        return Ok(None);
+    };
+    let meta = entry.meta;
+    let within = |bytes: &mut i64, more: i64| -> Result<()> {
+        *bytes = bytes
+            .checked_add(more)
+            .ok_or_else(|| HostError::Unsupported("undo byte count overflowed".to_owned()))?;
+        if *bytes > policy.max_bytes {
+            return Err(HostError::TooLarge {
+                what: "complete undo".to_owned(),
+                size: *bytes,
+                limit: policy.max_bytes,
+            });
+        }
+        Ok(())
+    };
+    let (hash, link, size) = match meta.kind {
+        platform::Kind::File => {
+            let size = i64::try_from(meta.size)
+                .map_err(|_| HostError::Unsupported("complete undo is too large".to_owned()))?;
+            within(bytes, size)?;
+            let file = entry
+                .parent
+                .open_read(entry.name)
+                .map_err(|error| HostError::io("opening current restore bytes", error))?;
+            let before = platform::file_meta(&file)
+                .map_err(|error| HostError::io("checking current restore bytes", error))?;
+            let hash = crate::blobs::hash_file(&file)
+                .map_err(|error| HostError::io("hashing current restore bytes", error))?;
+            let after = platform::file_meta(&file)
+                .map_err(|error| HostError::io("rechecking current restore bytes", error))?;
+            if before.identity() != after.identity()
+                || before.mode != after.mode
+                || before.identity() != meta.identity()
+            {
+                return Err(HostError::Changed(
+                    "current restore bytes changed during the scan".to_owned(),
+                ));
+            }
+            (Some(hash), None, size)
+        }
+        platform::Kind::Symlink => {
+            let link = entry
+                .parent
+                .read_link(entry.name)
+                .map_err(|error| HostError::io("reading current restore link text", error))?
+                .into_string()
+                .map_err(|_| HostError::Unsupported("current link text is not UTF-8".to_owned()))?;
+            within(bytes, link.len() as i64)?;
+            (None, Some(link), 0)
+        }
+        platform::Kind::Dir => {
+            // Opened as the walk opens it a moment later: by its name in the directory that holds it.
+            let dir = entry
+                .parent
+                .open_child(entry.name)
+                .map_err(|error| HostError::io(format!("opening {}", entry.path), error))?;
+            rules.add_directory_in(files, &entry.path, &dir)?;
+            (None, None, 0)
+        }
+        platform::Kind::Other => {
+            return Err(HostError::Unsupported(
+                "a special file prevents complete undo".to_owned(),
+            ));
+        }
+    };
+    Ok(Some(ManifestEntry {
+        p: relative.to_string(),
+        t: meta.kind.into(),
+        s: size,
+        m: meta.mtime_ns,
+        x: meta.mode,
+        h: hash,
+        l: link,
+    }))
 }
 
 fn effects(current: &[ManifestEntry], target: &[ManifestEntry]) -> Result<Vec<RestorePath>> {
@@ -1015,15 +1072,19 @@ pub fn plan(
         },
         None => orch_api_contract::source::RestoreForm::WholeDirectory,
     };
-    // Validate every target object before presenting a whole-state plan.
-    for entry in read
-        .entries
+    let paths = effects(&current.entries, &read.entries)?;
+    // Validate, before the plan is presented, every object the restore would write: the files it adds
+    // or changes. A recorded file that is as it was recorded is not touched, so its object is not read.
+    let written: std::collections::BTreeSet<&str> = paths
         .iter()
-        .filter(|entry| matches!(entry.t, EntryKind::File | EntryKind::Link))
-    {
+        .filter(|path| matches!(path.action, RestoreAction::Add | RestoreAction::Change))
+        .map(|path| path.path.as_str())
+        .collect();
+    for entry in read.entries.iter().filter(|entry| {
+        matches!(entry.t, EntryKind::File | EntryKind::Link) && written.contains(entry.p.as_str())
+    }) {
         states.store().read_entry(&read.root, entry)?;
     }
-    let paths = effects(&current.entries, &read.entries)?;
     let plan = StoredPlan {
         overwrite: Vec::new(),
         target_root: None,
@@ -1126,6 +1187,17 @@ pub fn recheck(
     generation: i64,
     now: Time,
 ) -> Result<()> {
+    recheck_seen(files, states, plan, generation, now).map(|_| ())
+}
+
+/// As [`recheck`], handing back the directory as it was seen to match the plan.
+fn recheck_seen(
+    files: &Files,
+    states: &FileStates,
+    plan: &StoredPlan,
+    generation: i64,
+    now: Time,
+) -> Result<Observed> {
     files.gates().require_remote_write()?;
     if !plan.blockers.is_empty() {
         return Err(HostError::Unsupported(
@@ -1150,7 +1222,7 @@ pub fn recheck(
             "the recorded target changed after this plan".to_owned(),
         ));
     }
-    recheck_namespace(files, plan, generation)
+    namespace_as_planned(files, plan, generation)
 }
 
 fn observe_plan(files: &Files, plan: &StoredPlan, policy: RecordPolicy) -> Result<Observed> {
@@ -1162,6 +1234,11 @@ fn observe_plan(files: &Files, plan: &StoredPlan, policy: RecordPolicy) -> Resul
 }
 
 fn recheck_namespace(files: &Files, plan: &StoredPlan, generation: i64) -> Result<()> {
+    namespace_as_planned(files, plan, generation).map(|_| ())
+}
+
+/// Reads the directory again and refuses it where it is not what the plan was made from.
+fn namespace_as_planned(files: &Files, plan: &StoredPlan, generation: i64) -> Result<Observed> {
     files.gates().require_remote_write()?;
     if generation != plan.generation {
         return Err(HostError::Changed(
@@ -1204,7 +1281,7 @@ fn recheck_namespace(files: &Files, plan: &StoredPlan, generation: i64) -> Resul
             "the included restore paths changed; make a new restore plan".to_owned(),
         ));
     }
-    Ok(())
+    Ok(observed)
 }
 
 #[cfg(test)]
@@ -1226,10 +1303,19 @@ mod tests {
     }
 
     fn fixture() -> (tempfile::TempDir, Files, FileStates, FsRestorePlan) {
+        fixture_of(&[("code", "before")])
+    }
+
+    /// A recorded workspace of these files (a path with `/` makes its directories).
+    fn fixture_of(made: &[(&str, &str)]) -> (tempfile::TempDir, Files, FileStates, FsRestorePlan) {
         let dir = tempfile::tempdir().unwrap();
         let workspace = dir.path().join("workspace");
         std::fs::create_dir(&workspace).unwrap();
-        std::fs::write(workspace.join("code"), "before").unwrap();
+        for (path, text) in made {
+            let path = workspace.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
         let rules = Arc::new(IgnoreRules::new(&[], true));
         let files = Files::workspace(
             Workspace::open(&workspace, &[], PathStyle::Posix, true).unwrap(),
@@ -1317,7 +1403,7 @@ mod tests {
             unavailable.state,
             orch_link_contract::source::RecordState::Unavailable
         );
-        assert_eq!(unavailable.reason.as_deref(), Some("live_tree"));
+        assert_eq!(unavailable.reason.as_deref(), Some("recorded_over:1"));
         let text = |value: &str| Some(Image::Text { text: value.into() });
         let mut request = FsRestorePlan {
             snapshot_id: snapshot,
@@ -2012,6 +2098,143 @@ mod tests {
             JournalPhase::RollingBack,
             "recovery remains held instead of claiming success"
         );
+    }
+
+    #[test]
+    fn a_whole_plan_lists_only_what_recordings_include_and_reads_only_what_a_restore_writes() {
+        let (_dir, files, states, request) = fixture_of(&[
+            (".gitignore", "left-out/\n"),
+            ("code", "before"),
+            ("kept/same", "as recorded"),
+            ("kept/other", "also as recorded"),
+            ("left-out/one", "x"),
+            ("left-out/deep/two", "x"),
+            ("left-out/deep/three", "x"),
+        ]);
+        let workspace = files.root().root_path().to_path_buf();
+        std::fs::write(workspace.join("code"), "current").unwrap();
+        std::fs::write(workspace.join("left-out/later"), "made later, left out").unwrap();
+        // The stored bytes of a file that is as it was recorded are damaged: no restore writes them.
+        let root = states.store().load(request.snapshot_id, at()).unwrap().0;
+        let object = |path: &str| {
+            let oid = root.objects.get(path).unwrap();
+            states
+                .store()
+                .root()
+                .join("git/objects")
+                .join(&oid[..2])
+                .join(&oid[2..])
+        };
+        std::fs::write(object("kept/same"), "damaged").unwrap();
+        crate::walk::ENUMERATED_NAMES.with(|count| count.set(0));
+        let (_, result) = super::plan(&files, &states, &request, 1, at()).unwrap();
+        assert_eq!(
+            crate::walk::ENUMERATED_NAMES.with(std::cell::Cell::get),
+            6,
+            "the four names of the directory and the two of `kept`; `left-out` is named and not entered"
+        );
+        assert_eq!(
+            result
+                .paths
+                .iter()
+                .map(|path| (path.path.as_str(), path.action))
+                .collect::<Vec<_>>(),
+            [("code", RestoreAction::Change)],
+            "what the rules leave out is in no plan"
+        );
+        // The bytes a restore would write are read before its plan is shown.
+        std::fs::write(workspace.join("kept/same"), "changed since").unwrap();
+        assert!(
+            super::plan(&files, &states, &request, 1, at()).is_err(),
+            "a plan that would write damaged bytes is not offered"
+        );
+        std::fs::write(workspace.join("kept/same"), "as recorded").unwrap();
+        let (_, result) = super::plan(&files, &states, &request, 1, at()).unwrap();
+        let apply = confirmation(&request, &result);
+        let done = super::apply(&files, &states, &apply, 1, at()).unwrap();
+        assert!(!done.undone);
+        assert_eq!(std::fs::read(workspace.join("code")).unwrap(), b"before");
+        assert_eq!(
+            std::fs::read(workspace.join("left-out/later")).unwrap(),
+            b"made later, left out"
+        );
+    }
+
+    #[test]
+    fn the_undo_holds_the_bytes_of_a_file_rewritten_with_its_size_and_time_kept() {
+        let (_dir, files, states, request) = fixture_of(&[("code", "before"), ("other", "kept")]);
+        let workspace = files.root().root_path().to_path_buf();
+        // The same length at the same time: what the last recording kept of the file still fits its size and time.
+        let code = workspace.join("code");
+        let written = std::fs::metadata(&code).unwrap().modified().unwrap();
+        std::fs::write(&code, "BEFORE").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&code)
+            .unwrap()
+            .set_modified(written)
+            .unwrap();
+        assert_eq!(
+            std::fs::metadata(&code).unwrap().modified().unwrap(),
+            written
+        );
+        let (_, result) = super::plan(&files, &states, &request, 1, at()).unwrap();
+        assert_eq!(
+            result
+                .paths
+                .iter()
+                .map(|path| (path.path.as_str(), path.action))
+                .collect::<Vec<_>>(),
+            [("code", RestoreAction::Change)]
+        );
+        let apply = confirmation(&request, &result);
+        let done = super::apply(&files, &states, &apply, 1, at()).unwrap();
+        assert!(!done.undone);
+        assert_eq!(std::fs::read(&code).unwrap(), b"before");
+        // The undo is what the file held, not what was kept of it.
+        let (undo, kept) = states.store().load(done.undo_snapshot_id, at()).unwrap();
+        let entry = kept.entries.iter().find(|entry| entry.p == "code").unwrap();
+        assert_eq!(
+            std::fs::read(states.store().read_entry(&undo, entry).unwrap().path()).unwrap(),
+            b"BEFORE"
+        );
+    }
+
+    #[test]
+    fn the_journal_of_a_restore_does_not_grow_with_the_files_it_restores() {
+        let (_dir, files, states, request) = fixture();
+        let workspace = files.root().root_path().to_path_buf();
+        std::fs::create_dir(workspace.join("made")).unwrap();
+        for number in 0..40 {
+            std::fs::write(workspace.join(format!("made/file-{number}")), "later").unwrap();
+        }
+        let (_, result) = super::plan(&files, &states, &request, 1, at()).unwrap();
+        assert_eq!(result.paths.len(), 41);
+        let apply = confirmation(&request, &result);
+        let mut largest = 0;
+        let mut interrupted = false;
+        let now = at();
+        let outcome =
+            apply_with_checkpoints(&files, &states, &apply, 1, now, &mut |phase, taken| {
+                if let Ok(meta) = std::fs::metadata(journal_path(&states, apply.job_id)) {
+                    largest = largest.max(meta.len());
+                }
+                if phase == "after_advance" && taken == 20 && !interrupted {
+                    interrupted = true;
+                    return Err(HostError::Internal("simulated restart".to_owned()));
+                }
+                Ok(())
+            });
+        assert!(interrupted && outcome.is_err());
+        assert!(
+            largest < 1_000,
+            "the journal holds its place, not the forty-one steps: {largest} bytes"
+        );
+        // The same job goes on from its place with the steps the plan names.
+        let done = super::apply(&files, &states, &apply, 1, at()).unwrap();
+        assert!(!done.undone);
+        assert!(!workspace.join("made").exists());
+        assert_eq!(std::fs::read(workspace.join("code")).unwrap(), b"before");
     }
 
     #[test]

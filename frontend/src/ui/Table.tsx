@@ -66,6 +66,8 @@ export interface TableProps<Row> {
   boundedIdentity?: boolean;
   /** Keep the table bounded and draw only visible rows when a long, paged list has been loaded. */
   virtual?: boolean;
+  /** The main list of its page: as tall as the window leaves under the page's head, and never lower than an ordinary table. */
+  tall?: boolean;
   /** Open row work stays mounted even after its keyboard focus moves into a portal. */
   retainKeys?: ReadonlySet<string>;
   /** Classes of a row, to say that it is archived or marked. */
@@ -83,6 +85,13 @@ export interface TableProps<Row> {
   } & ({ entries: (row: Row) => readonly MenuEntry[]; content?: never } | { entries?: never; content: (row: Row) => ReactNode });
   className?: string;
 }
+
+/** How tall the main list of a page may grow: the window's height less what stands above and under a list on a
+ * page, so that its end is in view without the page being scrolled; an ordinary table's 24rem at the least. Above it
+ * stand the top bar, the pane's tabs, the page's head with a summary row, its tabs and the list's own filter row:
+ * about 20rem on a wide window (22rem with room under the list), and about 27rem on a phone, where the head and the
+ * filter take two rows each and a bar of 3.5rem stands under the page (31rem together). */
+const TALL = 'max-h-[max(24rem,calc(100dvh-31rem))] md:max-h-[max(24rem,calc(100dvh-22rem))]';
 
 /** The entries of one row, made as its menu opens. */
 function RowEntries<Row>({ row, entries }: { row: Row; entries: (row: Row) => readonly MenuEntry[] }) {
@@ -138,7 +147,7 @@ function useRoom(): [(element: HTMLDivElement | null) => void, number, HTMLDivEl
   return [attach, width, element];
 }
 
-export function Table<Row>({ label, columns, rows, sections, rowKey, rowClassName, rowMenu, onRowClick, className, boundedIdentity = false, virtual = false, retainKeys }: TableProps<Row>) {
+export function Table<Row>({ label, columns, rows, sections, rowKey, rowClassName, rowMenu, onRowClick, className, boundedIdentity = false, virtual = false, tall = false, retainKeys }: TableProps<Row>) {
   const [ref, room, scroller] = useRoom();
   const shown = columns.filter((column) => column.from === undefined || room >= ROOM[column.from]);
   const shownIds = new Set(shown.map((column) => column.id));
@@ -174,7 +183,7 @@ export function Table<Row>({ label, columns, rows, sections, rowKey, rowClassNam
   const windowed = virtual && items.length > 10;
   return (
     <TableRoom.Provider value={room}>
-    <ScrollRegion ref={ref} kind="table" label={label} className={cx('max-h-96 overflow-y-auto rounded-lg border border-border bg-surface', className)}>
+    <ScrollRegion ref={ref} kind="table" label={label} className={cx(tall ? TALL : 'max-h-96', 'overflow-y-auto rounded-lg border border-border bg-surface', className)}>
       <table aria-label={label} aria-rowcount={windowed ? items.length + 1 : undefined} className="w-full table-auto border-collapse text-left text-base">
         <thead className="sticky top-0 z-(--layer-sticky)">
           <tr aria-rowindex={windowed ? 1 : undefined} className="border-b border-border bg-bg-subtle text-sm font-medium text-text-muted">
