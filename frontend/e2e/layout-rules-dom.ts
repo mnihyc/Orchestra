@@ -55,7 +55,13 @@ export async function inspectLayout(input: LayoutInput): Promise<LayoutResult> {
   if (input.pointerTarget !== undefined) {
     const target = document.querySelector(input.pointerTarget);
     const path = (globalThis as typeof globalThis & { __layoutPointer?: { targets: EventTarget[] } }).__layoutPointer?.targets;
-    if (target === null || path?.includes(target) !== true) throw new Error(`The pointer did not reach ${input.pointerTarget}`);
+    if (target === null || path?.includes(target) !== true) {
+      // Say what the pointer reached instead, so that a covered control is found from the report alone.
+      const reached = path?.[0] instanceof Element ? `${path[0].tagName.toLowerCase()}${path[0].getAttribute('class') === null ? '' : `.${String(path[0].getAttribute('class')).slice(0, 80)}`} "${(path[0].textContent ?? '').trim().slice(0, 40)}"` : 'nothing';
+      const box = target?.getBoundingClientRect();
+      const named = target === null ? 'nothing' : `${target.getAttribute('aria-label') ?? target.textContent?.trim().slice(0, 30) ?? ''} at ${Math.round(box?.left ?? 0)},${Math.round(box?.top ?? 0)} ${Math.round(box?.width ?? 0)}x${Math.round(box?.height ?? 0)} in a ${innerWidth}x${innerHeight} window, inside ${target.closest('[role="dialog"]')?.getAttribute('aria-label') ?? 'no dialog'}`;
+      throw new Error(`The pointer did not reach ${input.pointerTarget} (${named}); it reached ${reached}`);
+    }
   }
   const faults: LayoutFault[] = [];
   const cuts: CutValue[] = [];

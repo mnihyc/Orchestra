@@ -1,0 +1,6 @@
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line --grep "layout rules .*/admin(/overview|/system|/runtimes)? menu part"
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line --grep "layout rules .*/settings/interface menu part"
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line --grep "layout rules .*/resources/(environments/00000000-0000-4000-8024-000000000001\?tab=files|hosts/00000000-0000-4000-8025-000000000002\?tab=policy) menu part"
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line --grep "layout rules .*/resources/(pools/00000000-0000-4000-8033-000000000001|templates/00000000-0000-4000-8026-000000000001\?tab=spec) menu part"
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line --grep "layout rules .*/topic/00000000-0000-4000-8003-000000000003 menu part"
+web-e2e e2e/layout-rules.spec.ts --retries=0 --reporter=line --grep "layout rules .*/thread/00000000-0000-4000-8003-000000000004 .(background-finished|agent-access-ladders|agent-share-ladders). menu part"

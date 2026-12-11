@@ -69,9 +69,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       expect(screen.getByRole('alert')).toHaveTextContent(locale === 'en' ? english : chinese);
       const duration = formatSpan(22_000, { locale });
       expect(screen.queryByText(duration, { exact: true })).not.toBeInTheDocument();
-      const button = screen.getByRole('button', { name: i18n.t('common.details') });
+      const button = screen.getByRole('button', { name: i18n.t('ui.error.details') });
       button.focus(); await userEvent.keyboard('{Enter}');
-      const facts = await screen.findByRole('dialog', { name: i18n.t('common.details') });
+      const facts = await screen.findByRole('dialog', { name: i18n.t('ui.error.details') });
       expect(facts).toHaveTextContent(duration);
       expect(facts).toHaveTextContent(locale === 'en' ? 'Applied deadline' : '实际期限');
       expect(facts).not.toHaveTextContent(/earlier-database-request|Do not inspect SQL|idle_transaction/u);
@@ -83,7 +83,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
         title: 'Request failed', detail: 'Unknown database cause', request_id: 'later-request' }, null)} />);
       expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('errors.internal'));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-      expect(screen.queryByRole('button', { name: i18n.t('common.details') })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: i18n.t('ui.error.details') })).not.toBeInTheDocument();
       expect(screen.queryByText(duration, { exact: true })).not.toBeInTheDocument();
     } finally { fetch.mockRestore(); }
   });
@@ -96,8 +96,8 @@ for (const locale of ['en', 'zh-CN'] as const) {
       title: 'Request failed', detail: 'Native timeout without a pool profile', request_id: 'unreported-deadline',
       database_wait: { phase: 'statement', applied_limit_ms: null, service: 'api', occurrence_id: 'unreported-deadline' },
     }, null)} />);
-    await userEvent.click(screen.getByRole('button', { name: i18n.t('common.details') }));
-    const facts = await screen.findByRole('dialog', { name: i18n.t('common.details') });
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('ui.error.details') }));
+    const facts = await screen.findByRole('dialog', { name: i18n.t('ui.error.details') });
     expect(facts).toHaveTextContent(locale === 'en' ? 'Not reported' : '尚未报告');
     expect(facts).not.toHaveTextContent(/0 s|0秒|No deadline|无截止时间/u);
   });
@@ -112,7 +112,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
       title: 'Request failed', detail: 'Untrusted text is not the timeout cause', request_id: 'current-request', database_wait: receipt,
     } as unknown as Problem, null)} />);
     expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('errors.internal'));
-    expect(screen.queryByRole('button', { name: i18n.t('common.details') })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: i18n.t('ui.error.details') })).not.toBeInTheDocument();
   });
 }
 
@@ -125,13 +125,13 @@ for (const locale of ['en', 'zh-CN'] as const) it(`keeps native failure facts in
   }, null);
   show(<ErrorState error={error} message="A contextual read failed" recovery={{ label: 'Recover source', content: <button>Use retained source</button> }} />);
   expect(screen.getByRole('alert')).toHaveTextContent(locale === 'en' ? 'Database statement timed out' : '数据库语句执行超时');
-  expect(screen.queryByRole('button', { name: i18n.t('common.details') })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: i18n.t('ui.error.details') })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Recover source' }));
   const opening = await screen.findByRole('dialog', { name: 'Recover source' });
   expect(opening).toHaveTextContent(formatSpan(22_000, { locale }));
   expect(opening.querySelectorAll('[data-fact-disclosure-body]')).toHaveLength(1);
   expect(screen.getByRole('button', { name: 'Use retained source' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: i18n.t('common.details') })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: i18n.t('ui.error.details') })).not.toBeInTheDocument();
 });
 
 
@@ -148,9 +148,9 @@ it('keeps one opening for a captured database failure and its current safe-read 
   scheduleReadRetry(owner, error, 20_000);
   try {
     show(<ErrorAlert error={error} />);
-    expect(screen.getAllByRole('button', { name: i18n.t('common.details') })).toHaveLength(1);
-    await userEvent.click(screen.getByRole('button', { name: i18n.t('common.details') }));
-    const opening = await screen.findByRole('dialog', { name: i18n.t('common.details') });
+    expect(screen.getAllByRole('button', { name: i18n.t('ui.error.details') })).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('ui.error.details') }));
+    const opening = await screen.findByRole('dialog', { name: i18n.t('ui.error.details') });
     expect(opening).toHaveTextContent(i18n.t('databaseWait.deadline'));
     expect(opening).toHaveTextContent(i18n.t('clientFacts.readAttempt'));
     expect(opening).toHaveTextContent(formatSpan(22_000, { locale: 'en' }));

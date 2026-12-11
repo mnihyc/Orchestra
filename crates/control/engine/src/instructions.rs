@@ -837,8 +837,11 @@ pub fn context_lines(place: &Place<'_>) -> Vec<(&'static str, String)> {
                 NoteKeeper::Harness => format!(
                     "- Notes from earlier sessions: {directory}/.orch/memory, kept for you by your harness."
                 ),
+                // The reading tool is named because a command is asked for where commands are: an agent sent to look
+                // "if it exists" ran `cat … 2>/dev/null` and a new thread's first answer waited at an approval. A
+                // read is never asked for, and one that finds nothing says so.
                 NoteKeeper::Agent => format!(
-                    "- Notes from earlier sessions: {directory}/.orch/memory. Read MEMORY.md there now if it exists. Keep it an index of one line for each note, under 200 lines, with the notes in files beside it."
+                    "- Notes from earlier sessions: {directory}/.orch/memory. Read MEMORY.md there now with your tool for reading files (a command only where you have no such tool); if it is not there, no notes are kept yet. Keep it an index of one line for each note, under 200 lines, with the notes in files beside it."
                 ),
             },
         ));
@@ -1920,7 +1923,7 @@ mod tests {
         ));
         let agent = where_you_are(&place(&[], Some(NoteKeeper::Agent)));
         assert!(agent.contains(
-            "\n- Notes from earlier sessions: /workspace/web/.orch/memory. Read MEMORY.md there now if it exists. Keep it an index of one line for each note, under 200 lines, with the notes in files beside it.\n"
+            "\n- Notes from earlier sessions: /workspace/web/.orch/memory. Read MEMORY.md there now with your tool for reading files (a command only where you have no such tool); if it is not there, no notes are kept yet. Keep it an index of one line for each note, under 200 lines, with the notes in files beside it.\n"
         ));
         assert!(!agent.contains("kept for you by your harness"));
     }

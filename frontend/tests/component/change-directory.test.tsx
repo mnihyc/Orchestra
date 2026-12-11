@@ -103,7 +103,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
       canNext: false, page: { incoming: null, revision: 'native-completion', ordinal: 1 } }));
     const user = userEvent.setup(); show(<Field />);
     await user.click(screen.getByRole('button', { name: i18n.t('change.directory.change') }));
-    expect(screen.queryByRole('combobox', { name: i18n.t('directoryChoice.root') })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: /Root/u })).not.toBeInTheDocument();
     const input = screen.getByRole('combobox', { name: i18n.t('change.directory.label') });
     await user.type(input, 'or');
     expect(await screen.findByRole('option', { name: 'orch' })).toBeInTheDocument();
