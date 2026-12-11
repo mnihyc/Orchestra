@@ -1,0 +1,4 @@
+test -p orch-notifier-email
+test -p orch-pki
+test -p orch-worker-core --lib -- email
+fmt

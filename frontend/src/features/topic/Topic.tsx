@@ -6,8 +6,8 @@
  * files and documents, its Activity and its settings. The status and the tags are set by whoever may
  * start work in the topic; the bell and the star are each person's own and show at once.
  *
- * Which tab is open is in the address, so that a link reproduces it. A tab whose part is not built
- * yet says so in words and says what it will show.
+ * Which tab is open is in the address, so that a link reproduces it. The tabs wrap onto a second row where the pane is
+ * narrow, every one of them in view. A tab whose part is not built yet says so in words and says what it will show.
  */
 import { ResourceSummary } from '@/features/summaries/ResourceSummary';
 import { useContentFocused } from '@/features/workbench/instance';
@@ -39,7 +39,7 @@ import { TopicDocuments } from '@/features/topic/Documents';
 import { TopicAgents } from '@/features/topic/Agents';
 import { SubscriptionBell } from '@/features/thread/SubscriptionBell';
 import { canCreateIn, holds } from '@/lib/permissions';
-import { useOrgTreeFeed } from '@/realtime/live';
+import { useOrgTreeFeed, useTreeBelow } from '@/realtime/live';
 import { useOrgTree } from '@/realtime/stores/tree';
 import { selectOrg } from '@/shell/org';
 import { Page, PageHeader, PlaceMark } from '@/shell/Page';
@@ -92,6 +92,8 @@ export function Topic({ topicId, tab, onTab, section, onSection, q, onThreadQuer
   const query = useQuery({ ...topicQuery(topicId, tab === 'overview' ? usage : undefined), enabled: !opening.waiting });
   const topic = query.data;
   const tree = useOrgTree(topic?.org_id ?? null);
+  // The threads of the topic are read for this page itself: the left bar holds only the branches it has open.
+  const below = useTreeBelow(tab === 'settings' || topic === undefined ? null : topic.org_id, topic === undefined ? null : topicId, { kind: 'thread' });
 
   useEffect(() => {
     if (focusedContent && topic !== undefined) selectOrg(userId, topic.org_id);
@@ -180,7 +182,7 @@ export function Topic({ topicId, tab, onTab, section, onSection, q, onThreadQuer
           {
             value: 'threads',
             label: t('places.topic.tabs.threads'),
-            count: tree.loaded ? threadCount : undefined,
+            count: below.complete ? threadCount : undefined,
             panel: <TopicThreads orgId={data.org_id} topicId={data.id} topic={place} allowed={canCreateIn('topic', data.access)} owner={data.owner} q={q} onQuery={onThreadQuery} />,
           },
           { value: 'environments', label: t('places.topic.tabs.environments'), count: data.environments.length, panel: <TopicEnvironments topic={data} /> },
