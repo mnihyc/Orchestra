@@ -10,7 +10,7 @@ use orch_provider_contract::source::SourceDescriptorModels;
 use orch_provider_contract::{
     ModelsReport, ModelsSource, SourceAsk, SourceDescriptor, SourceError, SourceErrorCode,
 };
-use std::collections::{BTreeSet, btree_map::Entry};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// The current endpoints and their protocols as one model source, using the forwarder's bounded transport.
@@ -60,14 +60,17 @@ impl ModelsSource for Endpoints {
         let models = list(&self.forwarder, &self.provider)
             .await
             .map_err(super::adapter::command_error)?;
-        Ok(ModelsReport::listed(&models))
+        Ok(ModelsReport::listed_owned(models))
     }
 }
 
-/// Catalogue mappings fill missing declarations, preserving actual supplied support and its source.
-fn enrich_with_catalogue(
+/// The catalogue fills a missing web search offer, preserving actual supplied support and its source.
+///
+/// The catalogue's tool bindings are not copied into the list: the forwarder (`declared_parameters`) and the server's
+/// capability routes take them from the installed catalogue at each use. A copy would repeat one declaration in every
+/// model of a long list (OpenRouter: one 19 KB search binding in each of 811 models) and would outlive a newer catalogue.
+pub fn enrich_with_catalogue(
     suggestion: &mut ModelSuggestion,
-    protocol: &str,
     projected: orch_provider_contract::capabilities::EndpointProjection,
 ) {
     if let Some(binding) = projected.native_tools.get("web_search")
@@ -92,27 +95,6 @@ fn enrich_with_catalogue(
         suggestion
             .origins
             .insert("/parameters/offered/web_search".into(), "catalogue".into());
-    }
-    if !projected.native_tools.is_empty() {
-        let native = suggestion
-            .parameters
-            .native_tools
-            .entry(protocol.into())
-            .or_default();
-        for (tool, binding) in projected.native_tools {
-            if let Entry::Vacant(slot) = native.entry(tool.clone()) {
-                slot.insert(binding);
-                let pointer = |part: &str| part.replace('~', "~0").replace('/', "~1");
-                suggestion.origins.insert(
-                    format!(
-                        "/parameters/native_tools/{}/{}",
-                        pointer(protocol),
-                        pointer(&tool)
-                    ),
-                    "catalogue".into(),
-                );
-            }
-        }
     }
 }
 
@@ -149,7 +131,7 @@ pub async fn list(
                             endpoint.base_url(),
                             &suggestion.model_name,
                         );
-                        enrich_with_catalogue(&mut suggestion, endpoint.protocol(), projected);
+                        enrich_with_catalogue(&mut suggestion, projected);
                         if !found
                             .iter()
                             .any(|known| known.model_name == suggestion.model_name)
@@ -243,7 +225,7 @@ mod tests {
             "/parameters/native_tools/future~1wire/web_search".into(),
             "vendor".into(),
         );
-        enrich_with_catalogue(&mut model, "future/wire", catalogue());
+        enrich_with_catalogue(&mut model, catalogue());
         assert_eq!(
             model.parameters.offered.as_ref().unwrap().web_search,
             Some(Vec::new())
@@ -257,10 +239,11 @@ mod tests {
             model.origins["/parameters/native_tools/future~1wire/web_search"],
             "vendor"
         );
-        assert_eq!(
-            model.origins["/parameters/native_tools/future~1wire/future~1tool"],
-            "catalogue"
-        );
+        // The catalogue's own bindings stay in the catalogue: nothing of them is copied beside the vendor's.
+        assert_eq!(model.parameters.native_tools["future/wire"].len(), 1);
+        assert!(!model
+            .origins
+            .contains_key("/parameters/native_tools/future~1wire/future~1tool"));
         assert!(model.parameters.web_search.is_none());
     }
 
@@ -268,9 +251,9 @@ mod tests {
     fn missing_values_are_catalogue_proposals_and_an_empty_extension_changes_nothing() {
         let mut model = ModelSuggestion::named("fixture-model", None);
         let unchanged = serde_json::to_vec(&model).unwrap();
-        enrich_with_catalogue(&mut model, "future/wire", EndpointProjection::default());
+        enrich_with_catalogue(&mut model, EndpointProjection::default());
         assert_eq!(serde_json::to_vec(&model).unwrap(), unchanged);
-        enrich_with_catalogue(&mut model, "future/wire", catalogue());
+        enrich_with_catalogue(&mut model, catalogue());
         assert_eq!(
             model.parameters.offered.unwrap().web_search,
             Some(vec!["live".into()])
@@ -278,5 +261,7 @@ mod tests {
         assert_eq!(model.origins["/parameters/offered/web_search"], "catalogue");
         assert!(model.parameters.web_search.is_none());
         assert!(model.parameters.default_web_search.is_none());
+        assert!(model.parameters.native_tools.is_empty());
+        assert_eq!(model.origins.len(), 1);
     }
 }

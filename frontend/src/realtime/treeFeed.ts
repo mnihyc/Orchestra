@@ -16,7 +16,20 @@ interface Branch {
   next?:boolean;
 }
 interface Source {feed:string;subscription:Subscription|null}
+/** A first page that came beside another branch's read (`open`), kept for that branch's own first read. */
+interface Ahead {reader:number|undefined;selection:string;data:TreeReply;at:number}
 const FIRST='';
+/**
+ * How long a page read ahead waits for its branch. A branch shows it at once when its parent's rows come; the live
+ * window it then opens brings what changed since, so the bound only keeps pages of places nobody opened from piling up.
+ */
+const AHEAD_MS=30_000;
+/**
+ * How much of a read's request line the open places may take: the shipped edge refuses a request line over its 8 KiB
+ * header buffer, and the rest of the line (path, order, language, the branch) takes well under a kilobyte. About eighty
+ * places; more are read as before.
+ */
+const OPEN_BYTES=3_000;
 export const hierarchySearchKey=(query:string)=>`search:${query}`;
 
 function failure(code:string):ApiError {
@@ -28,8 +41,11 @@ function failure(code:string):ApiError {
 
 const cursorBoundary=(cursor:string|null|undefined):string|null=>{if(!cursor)return null;const parts=cursor.split('|');if(parts.length===5)parts[2]='current';return parts.join('|');};
 
-export function createHierarchyFeeds(socket:Pick<RealtimeSocket,'subscribe'>&Partial<Pick<RealtimeSocket,'status'>>, changed?:(org:string,rows:TreeReply['nodes'])=>void) {
+export function createHierarchyFeeds(socket:Pick<RealtimeSocket,'subscribe'>&Partial<Pick<RealtimeSocket,'status'>>, changed?:(org:string,rows:TreeReply['nodes'],parent:string)=>void) {
   const branches=new Map<string,Branch>(),sources=new Map<string,Source>(),contexts=new Map<string,{selection:TreeSelection;signal:unknown}>();
+  // The places a view keeps open (`openAhead`): the next first read of a branch of their org brings their first pages too,
+  // so that a left bar asks its open places once instead of one level after another.
+  const wanted=new Map<string,{places:readonly string[];kinds:readonly string[]}>(),ahead=new Map<string,Ahead>(),carried=new Map<string,Promise<void>>();
   let nextWindow=1;
   const key=(org:string,parent:string)=>JSON.stringify([org,parent]);
   const current=(branch:Branch,generation:number)=>branch.users>0&&branch.generation===generation&&branch.reader===client.session.getState().readerVersion;
@@ -41,7 +57,7 @@ export function createHierarchyFeeds(socket:Pick<RealtimeSocket,'subscribe'>&Par
     const rows=new Map(pages.flatMap((page)=>page.nodes.map((row)=>[row.id,row] as const)));
     const hidden=new Map(pages.flatMap((page)=>[...page.hidden,...page.ancestorHidden??[]].map((row)=>[row.id,row] as const)));
     const ancestors=new Map(pages.flatMap((page)=>(page.ancestors??[]).map((row)=>[row.id,row] as const)));
-    changed?.(branch.org,[...ancestors.values(),...rows.values()]);
+    changed?.(branch.org,[...ancestors.values(),...rows.values()],branch.parent);
     treeWriter.branch(branch.org,branch.parent,[...rows.values()],pages.reduce((seq,page)=>Math.max(seq,page.seq),0),[...hidden.values()],[...ancestors.values()],pages.at(-1)?.next_cursor??null,pages.flatMap((page)=>page.ordering?[page.ordering]:[]));
     const partError=[...branch.pages.values()].find((page)=>page.error!==null)?.error;
     treeWriter.branchState(branch.org,branch.parent,branch.controller!==null,branch.error??partError??null,branch.controller!==null&&branch.next===true);
@@ -97,28 +113,98 @@ export function createHierarchyFeeds(socket:Pick<RealtimeSocket,'subscribe'>&Par
     source.subscription=followHierarchy(socket,org,{since:()=>null,hierarchy:()=>inOrg(org).flatMap((branch)=>[...branch.pages.values()].map((page)=>({window:page.window,root:org,query:page.query}))),onFrame:(frame)=>receive(org,source,frame)});
   }
 
+  /** The open places a first read of `branch` takes along: wanted, not shown, not on their way, within the line's room. */
+  function carry(branch:Branch):string[] {
+    // Only a branch's own first page takes places along: a search or a path is a read of its own kind.
+    if(Object.keys(branch.selection).join()!=='parent_id')return [];
+    const places:string[]=[];let bytes=0;
+    for(const parent of wanted.get(branch.org)?.places??[]) {
+      const id=key(branch.org,parent),known=branches.get(id);
+      if(parent===branch.parent||ahead.has(id)||carried.has(id)||known!==undefined&&(known.pages.size>0||known.controller!==null))continue;
+      if(bytes+parent.length+1>OPEN_BYTES)break;
+      places.push(parent);bytes+=parent.length+1;
+    }
+    return places;
+  }
+
+  /** Draws a page read ahead for a branch nobody follows yet, as `publish` draws a followed one. */
+  function drawAhead(org:string,parent:string,page:TreeReply):void {
+    if(branches.get(key(org,parent))?.pages.size)return;
+    const ancestors=page.ancestors??[];
+    changed?.(org,[...ancestors,...page.nodes],parent);
+    treeWriter.branch(org,parent,page.nodes,page.seq,[...page.hidden,...page.ancestorHidden??[]],ancestors,page.next_cursor??null,page.ordering?[page.ordering]:[]);
+  }
+
+  /** Shows the first page read ahead for `branch`, if one waits for it under this reader and order. */
+  function takeAhead(branch:Branch,selection:Record<string,unknown>):boolean {
+    const id=key(branch.org,branch.parent),kept=ahead.get(id);
+    if(kept===undefined)return false;
+    ahead.delete(id);
+    if(kept.reader!==branch.reader||kept.selection!==JSON.stringify(selection)||Date.now()-kept.at>AHEAD_MS||!kept.data.feed||readHierarchyFeed(kept.data.feed)===null)return false;
+    branch.pages.set(FIRST,{window:nextWindow++,data:kept.data,query:selection,version:0,error:null});publish(branch);syncSource(branch.org);
+    return true;
+  }
+
   async function read(branch:Branch,cursor=FIRST):Promise<void> {
     if(branch.controller!==null)return;
     const generation=branch.generation,controller=new AbortController(),held=branch.pages.get(cursor),version=held?.version;
     branch.controller=controller;branch.error=null;branch.next=cursor!==FIRST&&held===undefined;
     treeWriter.branchState(branch.org,branch.parent,true,null,branch.next);
+    let release:()=>void=()=>undefined;
+    const bringing:string[]=[],kinds:string[]=[];
     try {
       const selected={...contexts.get(branch.org)?.selection,...branch.selection,...(cursor===FIRST?{}:{cursor})};
-      const data=await loadWithRetries(()=>fetchTreePage(branch.org,selected,controller.signal),controller.signal);
+      if(cursor===FIRST&&held===undefined) {
+        // The view's effects of the same commit run before this continues: its open places are known to `carry` then.
+        await Promise.resolve();
+        if(!current(branch,generation)||branch.controller!==controller)return;
+        // A read on its way that brings this page is waited for, then the page it brought is shown.
+        const coming=carried.get(key(branch.org,branch.parent));
+        if(coming!==undefined){await coming;if(!current(branch,generation)||branch.controller!==controller)return;}
+        if(takeAhead(branch,selected))return;
+        bringing.push(...carry(branch));
+        // A first visit of a small tree opens its places of these kinds: the root's first read asks for them all at once.
+        if(branch.parent===branch.org&&Object.keys(branch.selection).join()==='parent_id')kinds.push(...wanted.get(branch.org)?.kinds??[]);
+        if(bringing.length>0) {
+          const done=new Promise<void>((resolve)=>{release=resolve;});
+          for(const parent of bringing)carried.set(key(branch.org,parent),done);
+        }
+      }
+      // The open places ride on this request only: the page's own query (its live window) stays the branch's.
+      const asked={...selected,...(bringing.length===0?{}:{open:bringing.join(',')}),...(kinds.length===0?{}:{open_kinds:kinds.join(',')})};
+      const data=await loadWithRetries(()=>fetchTreePage(branch.org,asked,controller.signal),controller.signal);
+      for(const one of data.open??[])ahead.set(key(branch.org,one.parent_id),{reader:branch.reader,selection:JSON.stringify({...selected,parent_id:one.parent_id}),data:one.page,at:Date.now()});
       if(!current(branch,generation)||branch.controller!==controller||held!==undefined&&(branch.pages.get(cursor)!==held||held.version!==version))return;
       const locator=data.feed?readHierarchyFeed(data.feed):null;
       if(locator===null)throw failure('internal');
       if(held!==undefined&&cursorBoundary(held.data.next_cursor)!==cursorBoundary(data.next_cursor)){
         let later=false;for(const key of branch.pages.keys()){if(later)branch.pages.delete(key);if(key===cursor)later=true;}
       }
-      branch.pages.set(cursor,{window:held?.window??nextWindow++,data,query:selected,version:0,error:null});publish(branch);syncSource(branch.org);
+      const {open:_brought,...page}=data;
+      branch.pages.set(cursor,{window:held?.window??nextWindow++,data:page,query:selected,version:0,error:null});publish(branch);syncSource(branch.org);
+      // The pages that came along are drawn at once, parents before children, so that the tree opens in one pass: each
+      // branch the view then opens shows the same page (`takeAhead`) and follows it live from there.
+      for(const one of [...data.open??[]].sort((a,b)=>(a.page.ancestors?.length??0)-(b.page.ancestors?.length??0)))drawAhead(branch.org,one.parent_id,one.page);
     } catch(error) {
       if(!current(branch,generation)||controller.signal.aborted)return;
       branch.error=error;
-      if(error instanceof ApiError&&(error.is('authz.denied')||error.is('not_found'))){branch.pages.clear();treeWriter.releaseBranch(branch.org,branch.parent);syncSource(branch.org);}
+      if(error instanceof ApiError&&(error.is('authz.denied')||error.is('not_found'))){
+        branch.pages.clear();treeWriter.releaseBranch(branch.org,branch.parent);syncSource(branch.org);
+        // A place whose contents are not found is gone (deleted, by anyone): it leaves the tree rather than standing there
+        // with Try again under it. A restore's newer row brings it back.
+        if(error.is('not_found')&&branch.parent!==branch.org)treeWriter.drop(branch.parent);
+      }
     } finally {
+      for(const parent of bringing)carried.delete(key(branch.org,parent));
+      release();
       if(current(branch,generation)&&branch.controller===controller){branch.controller=null;publish(branch);}
     }
+  }
+
+  /** The places `org`'s view keeps open, and the kinds a first visit opens; the next first read of one of its branches
+   * brings their first pages too (the root's for the kinds). */
+  function openAhead(org:string,parents:readonly string[],kinds:readonly string[]=[]):void {
+    if(parents.length===0&&kinds.length===0)wanted.delete(org);else wanted.set(org,{places:parents,kinds});
   }
 
   function configure(org:string,selection:TreeSelection,signal?:unknown):void {
@@ -151,6 +237,7 @@ export function createHierarchyFeeds(socket:Pick<RealtimeSocket,'subscribe'>&Par
   });
   const stopReader=client.session.subscribe((next,previous)=>{
     if(next.readerVersion===previous.readerVersion)return;
+    ahead.clear();
     const orgs=new Set([...branches.values()].map((branch)=>branch.org));
     for(const org of orgs)stopSource(org);treeWriter.clear();
     for (const branch of branches.values()) {
@@ -167,6 +254,6 @@ export function createHierarchyFeeds(socket:Pick<RealtimeSocket,'subscribe'>&Par
     }
     if(next.status==='signed_out')branches.clear();
   });
-  const dispose=()=>{stopStatus?.();stopReader();for(const org of sources.keys())stopSource(org);for(const branch of branches.values())stopBranch(branch);branches.clear();contexts.clear();};
-  return {watch,more,refresh,configure,dispose};
+  const dispose=()=>{stopStatus?.();stopReader();for(const org of sources.keys())stopSource(org);for(const branch of branches.values())stopBranch(branch);branches.clear();contexts.clear();wanted.clear();ahead.clear();};
+  return {watch,more,refresh,configure,openAhead,dispose};
 }

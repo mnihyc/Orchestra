@@ -56,9 +56,10 @@ it('a tree released during a reader change never opens for the replacement reade
 it('replacing the reader retires its pending answer and starts a current native opening',async()=>{
   const pending:((value:Reply)=>void)[]=[];calls.get.mockImplementation(()=>new Promise((resolve)=>{pending.push(resolve);}));
   const live=setup();live.feeds.watch('root','root');
+  // The first reader's read is on its way (a first read waits one turn for the view's open places) when the reader changes.
+  await vi.waitFor(()=>expect(pending).toHaveLength(1));
   client.session.setState({status:'signed_in',userId:'second-person',readerVersion:(client.session.getState().readerVersion??0)+1});
-  await Promise.resolve();
-  expect(pending).toHaveLength(2);pending[1]?.(reply('Second reader',2));
+  await vi.waitFor(()=>expect(pending).toHaveLength(2));pending[1]?.(reply('Second reader',2));
   await vi.waitFor(()=>expect(nodes()?.get('project')?.name).toBe('Second reader'));
   pending[0]?.(reply('First reader',1));await Promise.resolve();await Promise.resolve();
   expect(nodes()?.get('project')?.name).toBe('Second reader');
@@ -150,4 +151,79 @@ it('keeps the visible pages in flight when the sidebar first reports its saved o
   await vi.waitFor(() => expect(nodes()?.has('project')).toBe(true));
   feeds.configure('root', selection, 'changed order');
   await vi.waitFor(() => expect(calls.get).toHaveBeenCalledTimes(4));
+});
+
+it('the open places a view names come with the next branch read, and each shows from that answer without a read of its own',async()=>{
+  const topic=listedTreeNode({id:'topic',kind:'topic',parent_id:'project',tree_seq:1});
+  const thread=listedTreeNode({id:'thread',kind:'thread',parent_id:'topic',tree_seq:1});
+  const page=(nodes:OrgTreeGetReply['nodes']):OrgTreeGetReply=>({seq:1,since:null,complete:true,feed:hierarchyFeed(),page_size:50,ancestors:[root],nodes});
+  const asked:Record<string,unknown>[]=[];
+  calls.get.mockImplementation(((_path:string,init:{params:{query:Record<string,unknown>}})=>{
+    asked.push(init.params.query);
+    const parent=init.params.query.parent_id;
+    const data:OrgTreeGetReply=parent==='root'
+      ?{...page([project]),open:[{parent_id:'project',page:page([topic])},{parent_id:'topic',page:page([thread])}]}
+      :parent==='project'?page([topic]):page([thread]);
+    return Promise.resolve({data,response:new Response(null,{status:200})});
+  }) as never);
+  const live=setup();
+  live.feeds.configure('root',{sort:'navigation',locale:'en'});
+  live.feeds.openAhead('root',['project','topic']);
+  live.feeds.watch('root','root');
+  await vi.waitFor(()=>expect(nodes()?.has('project')).toBe(true));
+  // The branches open as the view reaches them, one level after another, from the answer already here.
+  live.feeds.watch('root','project');
+  await vi.waitFor(()=>expect(nodes()?.has('topic')).toBe(true));
+  live.feeds.watch('root','topic');
+  await vi.waitFor(()=>expect(nodes()?.has('thread')).toBe(true));
+  expect(asked).toEqual([{sort:'navigation',locale:'en',parent_id:'root',open:'project,topic'}]);
+  // Each open branch keeps a live window of its own, under its own query.
+  await vi.waitFor(()=>expect(live.listeners).toHaveLength(1));
+  expect(live.listeners[0]?.hierarchy?.().map((window)=>window.query)).toEqual([
+    {sort:'navigation',locale:'en',parent_id:'root'},
+    {sort:'navigation',locale:'en',parent_id:'project'},
+    {sort:'navigation',locale:'en',parent_id:'topic'},
+  ]);
+});
+
+it('a branch whose page the carried read did not bring reads it alone, and a search never carries places',async()=>{
+  const asked:Record<string,unknown>[]=[];
+  calls.get.mockImplementation(((_path:string,init:{params:{query:Record<string,unknown>}})=>{
+    asked.push(init.params.query);
+    return Promise.resolve(reply());
+  }) as never);
+  const live=setup();
+  live.feeds.openAhead('root',['gone']);
+  live.feeds.watch('root','root');
+  await vi.waitFor(()=>expect(asked).toHaveLength(1));
+  expect(asked[0]).toEqual({parent_id:'root',open:'gone'});
+  live.feeds.watch('root','gone');
+  await vi.waitFor(()=>expect(asked).toHaveLength(2));
+  expect(asked[1]).toEqual({parent_id:'gone'});
+  live.feeds.openAhead('root',['other']);
+  live.feeds.watch('root','search:x',{q:'x'});
+  await vi.waitFor(()=>expect(asked).toHaveLength(3));
+  expect(asked[2]).toEqual({q:'x'});
+});
+
+it('a first visit asks the kinds it opens with the root\'s first read, and the branches it then opens read nothing more',async()=>{
+  const topic=listedTreeNode({id:'topic',kind:'topic',parent_id:'project',tree_seq:1});
+  const page=(nodes:OrgTreeGetReply['nodes']):OrgTreeGetReply=>({seq:1,since:null,complete:true,feed:hierarchyFeed(),page_size:50,ancestors:[root],nodes});
+  const asked:Record<string,unknown>[]=[];
+  calls.get.mockImplementation(((_path:string,init:{params:{query:Record<string,unknown>}})=>{
+    asked.push(init.params.query);
+    const data:OrgTreeGetReply=init.params.query.parent_id==='root'?{...page([project]),open:[{parent_id:'project',page:page([topic])}]}:page([topic]);
+    return Promise.resolve({data,response:new Response(null,{status:200})});
+  }) as never);
+  const live=setup();
+  live.feeds.openAhead('root',[],['org','project']);
+  live.feeds.watch('root','root');
+  await vi.waitFor(()=>expect(nodes()?.has('project')).toBe(true));
+  live.feeds.watch('root','project');
+  await vi.waitFor(()=>expect(nodes()?.has('topic')).toBe(true));
+  expect(asked).toEqual([{parent_id:'root',open_kinds:'org,project'}]);
+  // A later branch read of the same org takes no kinds along: they belong to the root's first page.
+  live.feeds.watch('root','topic');
+  await vi.waitFor(()=>expect(asked).toHaveLength(2));
+  expect(asked[1]).toEqual({parent_id:'topic'});
 });

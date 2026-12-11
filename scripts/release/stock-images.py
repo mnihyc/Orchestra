@@ -14,6 +14,8 @@ import sys
 REGISTRY_SECONDS = 90
 INDEX_TYPES = {"application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json"}
 PIN = re.compile(r"[^@\s]+:[^:@/\s]+@sha256:[0-9a-f]{64}\Z")
+# What an image reference may be made of; anything else in a default's place is a pattern or a format, not a reference.
+REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]*")
 # Executable inputs are discovered throughout the tree, including test network
 # recipes. Documentation strings and test assertions do not select build inputs.
 CODE_SUFFIXES = {".py", ".sh", ".yml", ".yaml", ".json", ".toml"}
@@ -97,10 +99,18 @@ def shell_images(text):
         lexer.whitespace_split=True
         tokens=[]
         index=None
-        for token in lexer:
+        assertion=False
+        while index is None:
+            try: token=lexer.get_token()
+            except ValueError:
+                # The words stand at the end of a quoted argument (a test's `grep -q 'docker pull … image' file`):
+                # the quote closes inside what would be the command, so this is an assertion's text, not a command.
+                assertion=True
+                break
+            if token is None: break
             tokens.append(token)
             index=image_operand(tokens)
-            if index is not None: break
+        if assertion: continue
         if index is not None:
             reference=tokens[index]
             if reference.startswith('$'): reference=assignments.get(reference.removeprefix('$').strip('{}'),'')
@@ -187,7 +197,10 @@ def inputs(root):
                 raise ValueError(f'{relative}: {error}') from error
             for reference in references:
                 matches.extend((match.start(),match.end(),reference) for match in re.finditer(re.escape(reference),text))
-            matches.extend(match for match in re.finditer(r'''\b[A-Z_]*IMAGE=["']?([a-z0-9][^\s"'$]+)''',text) if ':' in match[1] or '/' in match[1])
+            # A default that is not shaped like an image reference is a pattern or a format (a sed program that reads
+            # `ARG POSTGRES_IMAGE=postgres:\([0-9]*\)`, a printf of `postgres:%s-alpine`), and selects nothing.
+            matches.extend(match for match in re.finditer(r'''\b[A-Z_]*IMAGE=["']?([a-z0-9][^\s"'$]+)''',text)
+                           if (':' in match[1] or '/' in match[1]) and REFERENCE.fullmatch(match[1]))
             if path.suffix in {'.json','.toml'}:
                 # Only a value shaped like an image reference: a schema's field mapping such as "image": "image[]" names no image.
                 matches.extend(re.finditer(r'''(?m)(?:["']image["']\s*:|\bimage\s*=)\s*["']([A-Za-z0-9][A-Za-z0-9._/:@-]*)["']''',text))
@@ -202,10 +215,21 @@ def inputs(root):
     return sorted(set(selected))
 
 
+# A recipe whose base is an image this repository builds itself, just before, from one of its own recipes: the
+# recipe, the base's name, and the recipe the base is built from (whose own inputs are checked like any other).
+# Named one by one: a name alone exempts nothing, since Docker would pull an unknown name from a registry.
+LOCAL_BASES = {
+    # The developer's image starts from the separately built local development image.
+    Path("images/orch-env-dev/Dockerfile"): ("orch-env-base:dev", "images/orch-env-base/Dockerfile"),
+    # The hosted tests' desktop peer starts from the environment base that .github/scripts/ci_fixtures.py builds first.
+    Path("crates/control/api/base/tests/displays_support/Dockerfile"): ("orch-display-fixture-base", "images/orch-env-base/Dockerfile"),
+}
+
+
 def local_base(root, path, reference):
-    """The developer recipe's default is the separately built local development image."""
-    return (path == Path("images/orch-env-dev/Dockerfile") and reference == "orch-env-base:dev"
-            and (root / "images/orch-env-base/Dockerfile").is_file())
+    """Whether this recipe's base is the local image named for it, with the recipe that builds that image present."""
+    known = LOCAL_BASES.get(Path(path))
+    return known is not None and reference == known[0] and (root / known[1]).is_file()
 
 
 def check(root, selected):

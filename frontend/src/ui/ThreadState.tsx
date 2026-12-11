@@ -24,7 +24,7 @@ export const threadDisplayState = (display: ThreadDisplay | null | undefined): T
 const SECOND_MS = 1_000;
 
 /** A short localized fragment with only the safe particulars the server supplied. */
-export function threadStateLabel(display: ThreadDisplay, t: TFunction, context: TimeContext, now: number | null): string {
+export function threadStateLabel(display: ThreadDisplay, t: TFunction, context: TimeContext, now: number | null, toolAccess = false): string {
   const recovery = display.recovery;
   if (recovery !== undefined && recovery !== null) {
     const kind = t(`calls.kinds.${recovery.failure_kind}`);
@@ -51,12 +51,14 @@ export function threadStateLabel(display: ThreadDisplay, t: TFunction, context: 
   if (display.state === 'waiting_approval' && display.waiting_inputs > 0) return t('threadStates.waitingInputs', { count: display.waiting_inputs, figure: formatNumber(display.waiting_inputs, context.locale) });
   if (display.state === 'waiting_approval' && display.waiting_for_answer) return t('thread.header.waitingForAnswer');
   if (display.state === 'blocked' && display.blocked_reason === 'unbound') return t('thread.header.needsSetup');
+  if (display.state === 'blocked' && display.blocked_reason === 'binding_invalid' && toolAccess) return t('threadStates.blocked', { reason: t('thread.blockedWhy.tool_access') });
   if (display.state === 'blocked' && display.blocked_reason !== null) return t('threadStates.blocked', { reason: t(`thread.blockedWhy.${display.blocked_reason}`) });
   if (display.state === 'finished' && display.finished_at !== null && now !== null) return t('threadStates.finished', { time: formatRelative(display.finished_at, context, now) });
   return t(`state.${display.state}`);
 }
 
-export function useThreadStateLabel(display: ThreadDisplay | null | undefined): string | undefined {
+/** `toolAccess`: the thread is blocked because its tool access cannot be had, which its head names instead of the agent setup. */
+export function useThreadStateLabel(display: ThreadDisplay | null | undefined, toolAccess = false): string | undefined {
   const { t } = useTranslation();
   const context = useFormatContext();
   const now = useNow();
@@ -64,7 +66,7 @@ export function useThreadStateLabel(display: ThreadDisplay | null | undefined): 
   const countdown = display?.state === 'queued' && recovery !== undefined && recovery !== null && recovery.due_at !== null;
   const seconds = useRunningClock(countdown);
   const serverNow = useServerNow(seconds);
-  return display === null || display === undefined ? '—' : threadStateLabel(display, t, context, countdown ? serverNow : now);
+  return display === null || display === undefined ? '—' : threadStateLabel(display, t, context, countdown ? serverNow : now, toolAccess);
 }
 
 /** An old or incomplete row is not evidence that its work is idle. */
@@ -76,12 +78,13 @@ function UnreportedThreadState({ className }: { className?: string | undefined }
 }
 
 /** The small state record carried with a thread's existing heading and tab name. */
-export interface ThreadIconFacts { id: string; display: ThreadDisplay; rootId?:string }
+/** `rootId` is null when the thread itself says its organization is hidden from this reader. */
+export interface ThreadIconFacts { id: string; display: ThreadDisplay; rootId?:string|null }
 
 /** A cached row keeps its identity until its state facts arrive. */
-export function threadIconFacts(thread: { id: string; org_id?:string; path?:readonly {id:string}[]; display?: ThreadDisplay | null | undefined } | null | undefined): ThreadIconFacts | undefined {
+export function threadIconFacts(thread: { id: string; org_id?:string; path?:readonly {id:string;redacted?:boolean}[]; display?: ThreadDisplay | null | undefined } | null | undefined): ThreadIconFacts | undefined {
   if (!thread?.display) return undefined;
-  const rootId=thread.org_id??thread.path?.[0]?.id;
+  const rootId=thread.path?.[0]?.redacted===true?null:thread.org_id??thread.path?.[0]?.id;
   return { id: thread.id, display: thread.display,...(rootId===undefined?{}:{rootId}) };
 }
 

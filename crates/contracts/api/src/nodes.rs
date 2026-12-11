@@ -764,6 +764,18 @@ pub struct OrgTreeGetReply {
     /// visible ones marked as `deleted`. A private node its reader administers
     /// and may not view is its minimal row.
     pub nodes: Vec<Listed<TreeNode>>,
+    /// The first pages of the places the query named in `open`, in its order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<OrgTreeOpenPage>,
+}
+
+/// The first page of one open place, read beside a branch (`OrgTreeGetQuery::open`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct OrgTreeOpenPage {
+    /// The place whose children the page holds.
+    pub parent_id: Id,
+    /// Its first page, as a read with `parent_id` set to that place answers.
+    pub page: Box<OrgTreeGetReply>,
 }
 
 impl OrgTreeGetReply {
@@ -1251,6 +1263,11 @@ pub struct CreateThread {
     /// `thread.cwd`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// The thread's own settings chosen with it, by key (for example `sandbox.mode`): written in the same
+    /// transaction as the thread, after the check that writing each afterwards would ask of the creator.
+    /// `model`, `effort`, `params` and `cwd` have members of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<BTreeMap<String, Json>>,
     /// What to say to the agent at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_input: Option<FirstInput>,
@@ -1852,6 +1869,16 @@ pub struct OrgTreeGetQuery {
     /// A branch snapshot cannot be combined with `since`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<Id>,
+    /// With `parent_id`: the places, comma-separated ids, whose first pages come in the same answer (`open`), each as
+    /// its own read with `parent_id` set to it answers. A left bar asks its open places once instead of one level after
+    /// another. A place that cannot be read this way is left out; its own read says why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
+    /// With `parent_id` set to the root: when the root's readable tree is small (`TreeFold::small_tree`), the first
+    /// pages of every place of these kinds in it (comma-separated, e.g. `org,project`) come in `open` too, as a first
+    /// visit opens them; otherwise nothing more. A first visit asks its tree once instead of one level after another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_kinds: Option<String>,
     /// Only the nodes that changed after this tree sequence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<Seq>,
