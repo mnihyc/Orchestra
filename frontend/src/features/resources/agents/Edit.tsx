@@ -81,6 +81,7 @@ export function EditAgent({ agent, only, onProfile, onClose }: EditAgentProps) {
       title={only === 'name' ? t('resources.edit.renameTitle', { name: agent.name }) : t('resources.edit.title', { name: agent.name })}
       changed={nameChanged || pinChanged || onChanged}
       valid={name.trim() !== ''}
+      waits={t('resources.edit.waitsName')}
       pending={save.isPending}
       error={save.error}
       onSave={() => save.mutate()}

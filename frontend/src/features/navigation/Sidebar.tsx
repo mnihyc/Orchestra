@@ -47,6 +47,8 @@ import {
   othersFolded,
   placeAbove,
   projectOf,
+  FIRST_VISIT_KINDS,
+  openAheadOf,
   readBeginning,
   readOpen,
   useTreeActs,
@@ -102,7 +104,7 @@ import { useAppearance } from '@/lib/appearance';
 import { readViewChoice, writeViewChoice, useViewChoice } from '@/lib/viewChoices';
 import { holds } from '@/lib/permissions';
 import { useNavigationReadsReady } from '@/shell/useThreadOpeningPaint';
-import { reloadOrgTree, useOrgTreeFeed, useScopedTreeBranches, loadMoreTree } from '@/realtime/live';
+import { openOrgTreeAhead, reloadOrgTree, useOrgTreeFeed, useScopedTreeBranches, loadMoreTree } from '@/realtime/live';
 import { useChatStates } from '@/realtime/stores/chat';
 import { pathTo, useOrgTree } from '@/realtime/stores/tree';
 import { useActionKeys, useKeyAction } from '@/shell/keys';
@@ -297,6 +299,7 @@ const OVER_THE_PAGE = '[role="dialog"], [role="alertdialog"], [role="menu"]';
 
 const NO_NEEDS: SectionNeeds = { unread: false, waiting: 0, mentions: 0 };
 const NO_GROUPS: readonly GroupChat[] = [];
+const NO_KINDS: readonly string[] = [];
 
 interface Shortcut {
   place: PlaceRef;
@@ -391,6 +394,14 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
     if (orgId !== null && orgId !== selected) selectOrg(userId, orgId);
   }, [orgId, selected, userId]);
 
+  // Before the tree's first read starts: the places on the way to what the page shows, and the places this device
+  // keeps open or a first visit's kinds, come with it.
+  const wayAhead = (heading?.path ?? []).filter((place) => !place.redacted && place.id !== orgId && place.id !== heading?.nodeId).map((place) => place.id).join(',');
+  useEffect(() => {
+    if (!shown || orgId === null) return;
+    const open = openAheadOf(userId, orgId);
+    openOrgTreeAhead(orgId, { places: [...new Set([...wayAhead.split(',').filter((id) => id !== ''), ...open.places])], kinds: open.kinds });
+  }, [shown, orgId, userId, wayAhead]);
   useOrgTreeFeed(shown ? orgId : null,treeOrder.revision);
   useAttentionFeed(shown ? orgId : null);
   const tree = useOrgTree(orgId);
@@ -546,7 +557,9 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
       if (ancestor.id !== orgId) addressBranches.push(ancestor.id);
     }
   }
-  useScopedTreeBranches(shown?orgId:null,expanded,currentId??currentThread,filter,addressBranches);
+  // A first visit (nothing kept on this device, nothing opened here yet) opens a small tree's orgs and projects: the
+  // tree's first read brings their pages at once.
+  useScopedTreeBranches(shown?orgId:null,expanded,currentId??currentThread,filter,addressBranches,keptOpen===null&&opened?.orgId!==orgId?FIRST_VISIT_KINDS:NO_KINDS);
 
   const filterField = useRef<HTMLInputElement>(null);
   // Once the rows are drawn again, the tree's own row takes the keyboard.

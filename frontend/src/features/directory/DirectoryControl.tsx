@@ -43,11 +43,19 @@ function childrenOf(kept: readonly string[], target: DirectoryTarget, root: stri
   const prefix = parent === '' ? '' : `${parent}/`;
   return [...new Set(paths.flatMap((path) => path.startsWith(prefix) ? [path.slice(prefix.length).split('/')[0] ?? ''].filter(Boolean) : []))];
 }
+/** The key of the machine setting that a machine's own refusal of a directory begins with. */
+const ROOTS_KEY = 'environment.roots:';
+/** A machine's own refusal of a directory as a person reads it beside the field: the machine's words without the
+ * setting's key before them, beginning with a capital. */
+function machineWords(message: string): string {
+  const words = message.slice(ROOTS_KEY.length).trim();
+  return words === '' ? message : `${words.charAt(0).toLocaleUpperCase()}${words.slice(1)}`;
+}
 export function directoryProblem(error: unknown): string | undefined {
   if (error === null || error === undefined) return undefined;
   if (error instanceof ApiError) {
-    const native = error.extra('request.invalid')?.errors.find((fault) => (fault.path === 'path' || fault.path === 'root') && fault.message.startsWith('environment.roots:'));
-    return native?.message ?? error.faults().find((fault) => fault.path === 'path' || fault.path === 'root')?.message ?? error.message;
+    const native = error.extra('request.invalid')?.errors.find((fault) => (fault.path === 'path' || fault.path === 'root') && fault.message.startsWith(ROOTS_KEY));
+    return native !== undefined ? machineWords(native.message) : error.faults().find((fault) => fault.path === 'path' || fault.path === 'root')?.message ?? error.message;
   }
   return error instanceof Error ? error.message : typeof error === 'string' ? error : undefined;
 }
@@ -108,7 +116,7 @@ function DirectorySession({ target, value, onChange, error, disabled = false, on
   const choose = (path: string) => { write(path === '' ? '' : `${path}/`); remember(path); };
   const emptyRoots = machine !== null && roots.isSuccess && !roots.isFetching && offered.length === 0;
   const rootError = machine === null ? undefined : roots.isError ? directoryProblem(roots.error) : emptyRoots ? t('directoryChoice.noRoots') : root !== '' && !selected && !roots.isFetching ? t('directoryChoice.missingRoot') : undefined;
-  const rootPicker = machine === null ? null : <Combobox label={t('directoryChoice.root')} query={rootSearch} onQueryChange={searchRoot}
+  const rootPicker = machine === null ? null : <Combobox label={t('directoryChoice.root', { machine: machine.name })} query={rootSearch} onQueryChange={searchRoot}
     displayValue={root === '' ? undefined : selected ? root : t('directoryChoice.missingRoot')} loading={roots.isFetching} disabled={disabled || !roots.isSuccess || emptyRoots}
     error={rootError} fieldClassName="min-w-0 basis-32 grow" empty={t('directoryChoice.noRootsMatching')}
     aside={emptyRoots && machine.owner?.id === user ? <PathLink href={`/resources/machines/${encodeURIComponent(machine.id)}?tab=policy`} className="rounded-sm text-accent-text underline underline-offset-2">{t('environmentData.editPolicy')}</PathLink> : undefined}

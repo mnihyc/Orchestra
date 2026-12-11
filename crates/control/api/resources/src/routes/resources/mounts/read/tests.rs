@@ -430,7 +430,7 @@ async fn native_get_context_uses_actual_session_mode_and_the_same_principal_time
     use axum::body::{Body, to_bytes};
     use http::Request;
     use tower::ServiceExt;
-    // Scheduling headroom only: the witnessed PostgreSQL identity lock decides the cut.
+    // Scheduling headroom only.
     let watchdog = std::time::Duration::from_secs(30);
     let world = World::new().await;
     let owner = crate::places::admin(&world, "current-read-owner").await;
@@ -441,14 +441,12 @@ async fn native_get_context_uses_actual_session_mode_and_the_same_principal_time
             .fetch_one(&world.db.pool)
             .await
             .unwrap();
-    let mut blocker = world.db.pool.begin().await.unwrap();
-    sqlx::query("SELECT id FROM sessions WHERE id=$1 FOR UPDATE")
+    // The session was opened as an administrator's. A read checks its credential in its own snapshot and locks no
+    // row, so what it renders with is the session as it stands when the read begins: the mode the session has now, and
+    // the one time its principal was made at (both asserted where the native frame is prepared).
+    sqlx::query("UPDATE sessions SET as_admin=false WHERE id=$1")
         .bind(session)
-        .execute(&mut *blocker)
-        .await
-        .unwrap();
-    let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-        .fetch_one(&mut *blocker)
+        .execute(&world.db.pool)
         .await
         .unwrap();
     let mut registry = Registry::new();
@@ -457,7 +455,8 @@ async fn native_get_context_uses_actual_session_mode_and_the_same_principal_time
         .into_router_for(orch_api_contract::surface::HttpSurface::Browser)
         .with_state(world.app.app.clone());
     let reached = Arc::new(AtomicUsize::new(0));
-    let mut action = tokio::spawn(
+    let response = tokio::time::timeout(
+        watchdog,
         CUT.scope(
             Cut {
                 clock: world.app.clock.clone(),
@@ -473,52 +472,10 @@ async fn native_get_context_uses_actual_session_mode_and_the_same_principal_time
                     .unwrap(),
             ),
         ),
-    );
-    let waiting = tokio::time::timeout(watchdog, async {
-        loop {
-            if action.is_finished() {
-                return false;
-            }
-            let witnessed: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity
-                  WHERE datname=current_database() AND wait_event_type='Lock'
-                    AND query LIKE $2 AND $1=ANY(pg_blocking_pids(pid)))",
-            )
-            .bind(blocker_pid)
-            .bind(crate::testing::current_identity_query_pattern(
-                orch_api_contract::surface::HttpSurface::Browser,
-            ))
-            .fetch_one(&world.db.pool)
-            .await
-            .unwrap();
-            if witnessed {
-                return true;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
-    if !matches!(waiting, Ok(true)) {
-        blocker.rollback().await.unwrap();
-        action.abort();
-        let _ = action.await;
-        panic!("the real Session identity checkpoint was not witnessed; no mode change applied");
-    }
-    sqlx::query("UPDATE sessions SET as_admin=false WHERE id=$1")
-        .bind(session)
-        .execute(&mut *blocker)
-        .await
-        .unwrap();
-    world.advance(chrono::Duration::seconds(1));
-    blocker.commit().await.unwrap();
-    let response = match tokio::time::timeout(watchdog, &mut action).await {
-        Ok(response) => response.unwrap().unwrap(),
-        Err(_) => {
-            action.abort();
-            let _ = action.await;
-            panic!("the released actual Session read did not complete");
-        }
-    };
+    )
+    .await
+    .expect("the read completed")
+    .unwrap();
     assert_eq!(response.status(), http::StatusCode::OK);
     let bytes = to_bytes(response.into_body(), MAX_JSON_BYTES)
         .await

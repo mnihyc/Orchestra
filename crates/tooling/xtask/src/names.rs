@@ -20,6 +20,10 @@ const NAMES: [&str; 7] = [
     "google",
 ];
 
+/// Text about the captcha service of the human check (Google's reCAPTCHA): where it names Google it names that
+/// service, not the vendor of an agent program.
+const CAPTCHA_SERVICE_TEXT: [&str; 2] = ["recaptcha", "google cloud project"];
+
 /// A short name that is a program only as a whole word, so it is looked for as one.
 const WORDS: [&str; 1] = ["dsh"];
 
@@ -299,6 +303,10 @@ fn named(text: &str, kind: &Kind) -> Option<&'static str> {
         }
     }
     if let Some(name) = NAMES.iter().copied().find(|name| lower.contains(*name)) {
+        // The human check's settings say which captcha service they speak of; that service is not an agent's vendor.
+        if name == "google" && CAPTCHA_SERVICE_TEXT.iter().any(|text| lower.contains(text)) {
+            return None;
+        }
         return Some(name);
     }
     WORDS.iter().copied().find(|word| {
@@ -466,6 +474,13 @@ mod tests {
             assert!(!found(&format!(r#"fn select() {{ let vendor = "{name}"; }}"#)).is_empty());
         }
         assert!(found("const FORMAT: &str = OPENAI_RESPONSES;").is_empty());
+    }
+
+    #[test]
+    fn the_captcha_service_of_the_human_check_is_not_an_agents_vendor() {
+        assert!(found("let help = \"Load Google Cloud Fraud Defense (reCAPTCHA) from www.recaptcha.net\";").is_empty());
+        assert!(found("let title = \"Google Cloud project\";").is_empty());
+        assert!(!found("let vendor = \"google\";").is_empty());
     }
 
     #[test]

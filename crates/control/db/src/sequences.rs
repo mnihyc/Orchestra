@@ -585,7 +585,7 @@ mod tests {
             .await
             .unwrap();
         notify_user_event(&mut tx, &[second], &event).await.unwrap();
-        sqlx::query("ROLLBACK TO SAVEPOINT trial")
+        crate::pool::rollback_query("ROLLBACK TO SAVEPOINT trial")
             .execute(&mut *tx)
             .await
             .unwrap();

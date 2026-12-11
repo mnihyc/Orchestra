@@ -27,7 +27,9 @@ use orch_connector_core::enrollment::{
 };
 use orch_connector_core::facts::Host;
 use orch_connector_core::forwarder::{ProtocolEntry, Protocols};
-use orch_connector_core::harnesses::{AdapterRegistration, AdapterRegistry, HomeRule};
+use orch_connector_core::harnesses::{
+    AdapterRegistration, AdapterRegistry, HomeRule, SignInReading, SignInSource,
+};
 use orch_connector_core::roles::environment::EnvironmentParts;
 use orch_connector_core::roles::provider::{ProviderParts, plug_in};
 use orch_connector_core::session::{detect_platform, tls_dialer};
@@ -147,8 +149,92 @@ pub fn adapters_for(programs: &Programs) -> anyhow::Result<AdapterRegistry> {
             factory: (carried.factory)(manifest),
         })?;
         registry.program_names(kind, &manifest.program_names());
+        if manifest.protocol == "claude_stream_json" {
+            registry.set_sign_in(kind, claude_code_sign_in());
+        } else if manifest.protocol == "codex_app_server" {
+            registry.set_sign_in(kind, codex_sign_in());
+        }
     }
     Ok(registry)
+}
+
+/// The programs among `kinds` whose own sandbox cannot confine the agent's tools to its workspace on this computer,
+/// each with its name and the reason its adapter gives, by the adapter's own check (the one that decides what Claude
+/// Code declares). Codex confines its tools itself and needs nothing more of the computer.
+pub async fn programs_whose_sandbox_cannot_keep_workspace(kinds: &[&str]) -> Vec<(String, String)> {
+    let mut cannot = Vec::new();
+    if kinds.contains(&"claude-code") {
+        let environment: std::collections::BTreeMap<String, String> = ["PATH", "HOME"]
+            .iter()
+            .filter_map(|name| {
+                std::env::var(name)
+                    .ok()
+                    .map(|value| ((*name).to_owned(), value))
+            })
+            .collect();
+        let support = orch_adapter_claude_code::sandbox::probe(
+            &orch_adapter_claude_code::process::DirectLauncher,
+            &environment,
+        )
+        .await;
+        if !support.workspace {
+            cannot.push((
+                "Claude Code".to_owned(),
+                support
+                    .reason
+                    .unwrap_or_else(|| "its sandbox cannot start here".to_owned()),
+            ));
+        }
+    }
+    cannot
+}
+
+/// How Claude Code's sign-in is read where a person runs it: its own `auth status`, and the login file and the
+/// settings it keeps in its home. Reading starts no sign-in and renews no token.
+fn claude_code_sign_in() -> SignInSource {
+    fn person() -> std::collections::BTreeMap<String, String> {
+        std::env::vars().collect()
+    }
+    SignInSource {
+        read: Arc::new(|program| {
+            Box::pin(async move {
+                let reading = orch_adapter_claude_code::provider::read_sign_in(
+                    &orch_adapter_claude_code::process::DirectLauncher,
+                    &program,
+                    &person(),
+                    SystemClock.time(),
+                )
+                .await;
+                SignInReading {
+                    signed_in: reading.signed_in,
+                    lapses_at: reading.lapses_at,
+                }
+            })
+        }),
+        watch: Arc::new(|| orch_adapter_claude_code::provider::sign_in_files(&person())),
+    }
+}
+
+/// How Codex's sign-in is read where a person runs it: its own `login status`, and the login file of its home.
+/// Reading starts no sign-in and renews no token.
+fn codex_sign_in() -> SignInSource {
+    SignInSource {
+        read: Arc::new(|program| {
+            Box::pin(async move {
+                SignInReading {
+                    signed_in: orch_adapter_codex::provider::read_sign_in(
+                        &orch_adapter_codex::process::DirectLauncher,
+                        &program.display().to_string(),
+                    )
+                    .await,
+                    lapses_at: None,
+                }
+            })
+        }),
+        watch: Arc::new(|| {
+            orch_adapter_codex::provider::sign_in_files(&std::env::vars().collect())
+        }),
+    }
 }
 
 /// What the environment role is given: the executors an environment can run (Orch's own, and the exec server of
@@ -1154,6 +1240,12 @@ mod tests {
         assert!(!registry.get("fake").unwrap().needs_binary);
         assert!(registry.get("codex").unwrap().needs_binary);
         assert!(registry.get("claude-code").unwrap().needs_binary);
+        // Each program whose own command says how it is signed in is asked; the programs that speak ACP have none.
+        let says: Vec<&str> = ["antigravity", "claude-code", "codex", "dsh", "fake"]
+            .into_iter()
+            .filter(|kind| registry.sign_in_of(kind).is_some())
+            .collect();
+        assert_eq!(says, ["claude-code", "codex"]);
     }
 
     #[test]

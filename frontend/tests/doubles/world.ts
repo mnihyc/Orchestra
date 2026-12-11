@@ -111,6 +111,9 @@ export interface Answer {
   cookies?: Record<string, string | null>;
   /** Lines written as each is ready, as a page's first reads are sent: the answer ends when they all are written. */
   lines?: AsyncIterable<string>;
+  /** For an answer in lines: the JSON a case may ask for as this request's answer (a sign-in's session, which a case reads
+   * after the page has gone on to its landing). */
+  kept?: unknown;
 }
 
 export interface Subscriber {
@@ -133,6 +136,12 @@ export interface Part {
   frame?: (subscriber: Subscriber, person: Person | undefined, frame: Record<string, unknown>) => boolean;
   /** A live connection ended. */
   gone?: (subscriber: Subscriber) => void;
+}
+
+/** The first of `base`, `base 2`, `base 3`, … that is not taken: how the server names what nobody named. */
+export function freeName(base: string, taken: (candidate: string) => boolean): string {
+  if (!taken(base)) return base;
+  for (let number = 2; ; number += 1) if (!taken(`${base} ${number}`)) return `${base} ${number}`;
 }
 
 export class Refusal extends Error {
@@ -174,6 +183,19 @@ interface HierarchyView {
   feed:string;
   queries:Map<number,{root:string;query:Record<string,unknown>}>;
   pending:{window:number;root:string;bytes:Buffer}|null;
+}
+
+/** What the pages of one tree request share, worked out once: the rows the reader may see, what lies below each, the access of each. */
+interface TreeMemo {all?:TreeNode[];allowed?:Set<string>;inside?:Map<string,TreeNode[]>;access?:Map<string,{effective_subscription:unknown}>;facts?:Map<string,TreeNode>}
+
+/** The rows of `all` below each row (by `path`, the way from the root down to a row), in the order of `all`. */
+function rowsBelow(all:readonly TreeNode[],path:(id:string)=>TreeNode[]):Map<string,TreeNode[]> {
+  const inside=new Map<string,TreeNode[]>();
+  for(const row of all)for(const ancestor of path(row.id)){
+    if(ancestor.id===row.id)continue;
+    const rows=inside.get(ancestor.id);if(rows===undefined)inside.set(ancestor.id,[row]);else rows.push(row);
+  }
+  return inside;
 }
 
 export class World {
@@ -354,6 +376,7 @@ export class World {
     this.firstSteps = new FirstStepsWorld(this);
     this.users.inbox = this.notifications;
     this.users.onJoin = (listener) => this.requestFeeds.prime(listener);
+    this.users.onTell = (username, data) => this.hierarchyReadersChanged(username, data);
     this.outbox = [];
     this.delayMs = scenario.delayMs ?? 0;
     this.confirmAddresses = scenario.confirmAddresses ?? false;
@@ -1066,10 +1089,56 @@ export class World {
     return { status: 200, body: this.places.org(person, row) };
   }
 
+  /** A branch's first page with the first pages of the places `open` names, each as its own read answers (the server's
+   * `OrgTreeGetQuery::open`); a place that cannot be read so is left out. */
   tree(person: Person, orgId: string, since: number | null, query = new URLSearchParams()): Answer {
+    interface Page {nodes?:TreeNode[];ancestors?:TreeNode[];page_size?:number}
+    const open=query.get('open'),openKinds=query.get('open_kinds');
+    // What every page of one request shares (the rows the reader may see, what lies below each, the access of each) is worked out once.
+    const memo:TreeMemo={};
+    if(open===null&&openKinds===null)return this.treePage(person,orgId,since,query,memo);
+    if(open!==null&&(query.get('parent_id')===null||since!==null||['cursor','path_to','q','kind','below_id'].some((name)=>query.has(name))))
+      return refuse(400,'request.invalid','open goes only with a branch\'s first page (parent_id)');
+    if(openKinds!==null&&(query.get('parent_id')!==orgId||since!==null||query.has('cursor')))
+      return refuse(400,'request.invalid','open_kinds goes only with the root\'s first page (parent_id set to the root)');
+    const places=[...new Set((open??'').split(',').map((part)=>part.trim()).filter((part)=>part!==''))];
+    if(places.some((id)=>!/^[0-9a-f-]{36}$/i.test(id)))return refuse(400,'request.invalid','open is a comma-separated list of place ids');
+    const kinds=[...new Set((openKinds??'').split(',').map((part)=>part.trim()).filter((part)=>part!==''))];
+    if(kinds.some((kind)=>!['org','project','topic','thread'].includes(kind)))return refuse(400,'request.invalid','open_kinds names place kinds');
+    const own=new URLSearchParams(query);own.delete('open');own.delete('open_kinds');
+    const main=this.treePage(person,orgId,since,own,memo);
+    if(main.status!==200)return main;
+    const pages:{parent_id:string;page:unknown}[]=[],done=new Set([query.get('parent_id')]);
+    const beside=(id:string):Page|null=>{
+      const branch=new URLSearchParams(own);branch.set('parent_id',id);
+      const page=this.treePage(person,orgId,null,branch,memo);
+      if(page.status!==200)return null;
+      pages.push({parent_id:id,page:page.body});return page.body as Page;
+    };
+    for(const id of places)if(!done.has(id)){done.add(id);beside(id);}
+    // A small tree's first visit: the places of the asked kinds, found level by level in the pages themselves.
+    const first=main.body as Page;
+    const small=[...first.ancestors??[],...first.nodes??[]].some((row)=>row.id===orgId&&(row.folded as {small_tree?:boolean}|null|undefined)?.small_tree===true);
+    if(kinds.length>0&&small){
+      const placed=(page:Page)=>(page.nodes??[]).filter((row)=>!('content_hidden' in row&&row.content_hidden===true)&&kinds.includes(row.kind)).map((row)=>row.id);
+      const waiting=placed(first);let found=0;
+      while(waiting.length>0&&found<(first.page_size??Number.MAX_SAFE_INTEGER)){
+        const id=waiting.shift()!;if(done.has(id))continue;done.add(id);found+=1;
+        const page=beside(id);if(page!==null)waiting.push(...placed(page));
+      }
+    }
+    return {...main,body:{...(main.body as Record<string,unknown>),...(pages.length===0?{}:{open:pages})}};
+  }
+
+  private treePage(person: Person, orgId: string, since: number | null, query = new URLSearchParams(), memo: TreeMemo = {}): Answer {
     const tree=this.trees.get(orgId);
-    if(tree===undefined||!this.orgsOf(person).some((org)=>org.id===orgId))return refuse(404,'not_found','no such org');
+    if(tree===undefined)return refuse(404,'not_found','no such org');
     const parent=query.get('parent_id'),pathTo=query.get('path_to'),text=query.get('q'),kind=query.get('kind'),below=query.get('below_id'),sort=query.get('sort');
+    // The server asks no membership of the org for the way to a node: it asks that the caller may see the node itself
+    // (`require_path_target`, routes/nodes/tree.rs), so that somebody let into a thread below places they may not see reads
+    // the way to it. Every other read of a tree is the members'.
+    const member=this.orgsOf(person).some((org)=>org.id===orgId);
+    if(!member&&(pathTo===null||!this.places.rowsFor(person,[...tree.nodes.values()].filter((row)=>row.id===pathTo&&!row.deleted),null).some((row)=>row.id===pathTo)))return refuse(404,'not_found','no such org');
     const scoped=parent!==null||pathTo!==null||text!==null||kind!==null||below!==null||sort!==null||query.get('include_threads')==='false';
     if(since!==null&&(scoped||query.has('cursor')||query.has('limit')))return refuse(400,'request.invalid','since cannot be combined with a snapshot selector');
     const limit=Number(query.get('limit')??(scoped?50:5000));
@@ -1106,8 +1175,8 @@ export class World {
     let seq=tree.seq,after:TreeNode|null=null;
     const cursor=query.get('cursor');
     if(cursor!==null){const parts=cursor.split('|');if(parts.length!==5||parts[0]!==orgId||parts[1]!==person.me.id||!Number.isSafeInteger(Number(parts[2]))||Number(parts[2])<0||parts[3]!==scope||parts[4]===undefined)return refuse(400,'request.invalid','cursor is not of this tree');seq=Number(parts[2]);try{const key=object(JSON.parse(Buffer.from(parts[4],'base64url').toString('utf8')));const row=typeof key.id==='string'?tree.nodes.get(key.id):undefined;if(row===undefined||typeof key.name!=='string'||typeof key.seq!=='number')return refuse(400,'request.invalid','cursor is not of this tree');after={...row,name:key.name,tree_seq:key.seq,activity_at:typeof key.activity==='string'?key.activity:null};}catch{return refuse(400,'request.invalid','cursor is not of this tree');}}
-    const all=this.places.rowsFor(person,[...tree.nodes.values()],null).filter((row)=>!row.deleted);
-    const allowed=new Set(all.map((row)=>row.id));
+    const all=memo.all??=this.places.rowsFor(person,[...tree.nodes.values()],null).filter((row)=>!row.deleted);
+    const allowed=memo.allowed??=new Set(all.map((row)=>row.id));
     const candidates=[...tree.nodes.values()].filter((node)=>since===null?!node.deleted&&(after===null||compare(node,after)>0)&&allowed.has(node.id):node.tree_seq>since)
       .filter((node)=>parent===null||node.parent_id===parent).filter((node)=>pathTo===null||path(pathTo).some((ancestor)=>ancestor.id===node.id))
       .filter((node)=>query.get('include_threads')!=='false'||node.kind!=='thread').filter((node)=>kind===null||node.kind===kind).filter((node)=>below===null||path(node.id).some((ancestor)=>ancestor.id===below))
@@ -1120,21 +1189,30 @@ export class World {
     const result=new Set(page.map((row)=>row.id));
     const ancestorIds=new Set(scoped&&pathTo===null?[...page.flatMap((row)=>path(row.id).map((ancestor)=>ancestor.id)),...(parent===null?[]:path(parent).map((row)=>row.id))]:[]);
     const priority:NonNullable<TreeNode['folded']>['urgency'][]=['waiting_approval','blocked','failed','running','queued','held','finished'];
+    const subscription=(id:string)=>{
+      const known=memo.access?.get(id);if(known!==undefined)return known.effective_subscription;
+      const access=this.places.access(person,id);(memo.access??=new Map()).set(id,access);return access.effective_subscription;
+    };
     const withFacts=(node:TreeNode):TreeNode=>{
       if(!scoped)return node;
-      const inside=all.filter((child)=>child.id!==node.id&&path(child.id).some((ancestor)=>ancestor.id===node.id));
+      const done=memo.facts?.get(`${node.id}|${limit}`);if(done!==undefined)return done;
+      const inside=(memo.inside??=rowsBelow(all,path)).get(node.id)??[];
       const facts=(children:TreeNode[])=>{
         const states=children.flatMap((child)=>child.thread===null?[]:[child.thread.display.state]);
         const urgency=priority.find((state)=>state!==null&&states.includes(state));
         const unread=children.some((child)=>{
           if(child.thread===null)return false;
           const held=this.threads.thread(person,child).my_last_read_seq??null;
-          return held!==null?child.thread.activity_seq>held:child.thread.activity_seq>0&&this.places.access(person,child.id).effective_subscription!=='off';
+          return held!==null?child.thread.activity_seq>held:child.thread.activity_seq>0&&subscription(child.id)!=='off';
         });
-        return {has_children:children.some((child)=>child.parent_id===node.id),unread,mentions:0,waiting:children.reduce((sum,child)=>sum+(child.thread?.pending_approvals??0),0),urgency:urgency??null};
+        // The chat of a place adds to every row above it, not to its own (tree_fold.rs, `nodes`: the path without the row itself; the row's own chat is the page's glyph): unread, and the mentions that wait.
+        const chats=children.map((child)=>this.chats.foldedSignal(person.me.username,child.chat.id));
+        return {has_children:children.some((child)=>child.parent_id===node.id),unread:unread||chats.some((chat)=>chat.unread),mentions:chats.reduce((sum,chat)=>sum+chat.mentions,0),waiting:children.reduce((sum,child)=>sum+(child.thread?.pending_approvals??0),0),urgency:urgency??null};
       };
       const archived=inside.filter((child)=>child.archived);
-      return {...node,folded:{...facts(inside.filter((child)=>!child.archived)),...(node.id===orgId?{small_tree:inside.length<=limit}:{}),...(archived.length===0?{}:{archived:facts(archived)})}};
+      const folded={...node,folded:{...facts(inside.filter((child)=>!child.archived)),...(node.id===orgId?{small_tree:inside.length<=limit}:{}),...(archived.length===0?{}:{archived:facts(archived)})}};
+      (memo.facts??=new Map()).set(`${node.id}|${limit}`,folded);
+      return folded;
     };
     const rows=this.places.rowsFor(person,page,since).map(withFacts);
     const ancestors=all.filter((row)=>ancestorIds.has(row.id)&&!result.has(row.id)).map(withFacts);
@@ -1164,6 +1242,20 @@ export class World {
       const ancestors=(body.ancestors??[]).map((row)=>row.content_hidden||row.folded===null||row.folded===undefined?row:{...row,folded:{...row.folded,small_tree:undefined}});
       return [{hierarchy:{...body,nodes:rows,ancestors},window}];
     });
+  }
+
+  /**
+   * What the server does on read_state, continuation_read_state, subscription, chat_state, chat and the sidebar state of a person
+   * (realtime/sync.rs, `hierarchy_readers_changed`): the hierarchy rows they follow are cut again for them, so that the folded facts
+   * of a closed row (unread inside, waiting, running) follow what they have read and follow.
+   */
+  hierarchyReadersChanged(username:string,event:Record<string,unknown>):void {
+    const what=event.what;
+    if(!(what==='read_state'||what==='continuation_read_state'||what==='subscription'||what==='chat_state'||what==='chat'||(what==='state'&&event.key==='sidebar')))return;
+    for(const [socket,views] of this.hierarchyViews){
+      const reader=this.places.readerOf(socket);if(reader?.me.username!==username)continue;
+      for(const [id,view]of views)for(const data of this.hierarchySnapshot(reader,view.feed,view.queries))socket.send({op:'event',id,feed:view.feed,data});
+    }
   }
 
   openHierarchy(subscriber:Subscriber,id:number,feed:string):void {

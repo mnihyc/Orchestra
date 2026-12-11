@@ -89,6 +89,8 @@ use orch_api_contract::nodes::OrgTreeGetQuery;
 
 use orch_api_contract::nodes::OrgTreeGetReply;
 
+use orch_api_contract::nodes::OrgTreeOpenPage;
+
 use orch_api_contract::nodes::SharedList;
 
 use orch_api_contract::nodes::SharedListItem;
@@ -158,6 +160,8 @@ use std::collections::BTreeSet;
 use std::collections::HashMap;
 
 use std::collections::HashSet;
+
+use std::collections::VecDeque;
 /// Binds this module's requests.
 pub fn mount(registry: &mut Registry) {
     registry
@@ -310,8 +314,197 @@ async fn require_path_target(ctx: &Ctx, conn: &mut Conn, caller: &Caller, id: Id
     Err(ApiError::not_found())
 }
 
-/// One native producer for ordinary and bounded full/incremental tree openings.
+/// One native producer for ordinary and bounded full/incremental tree openings, with the first pages of the places a
+/// branch read names in `open` (`OrgTreeGetQuery::open`): each is produced as its own branch read would be, and its
+/// rows join this read's facts, so that a scoped key admits the whole answer or none of it.
 pub(super) async fn org_tree_in(
+    ctx: &Ctx,
+    conn: &mut Conn,
+    caller: &Caller,
+    query: &OrgTreeGetQuery,
+    opening: bool,
+) -> ApiResult<(PreparedTree, Vec<native::Facts<Source>>)> {
+    let open = open_places(query)?;
+    let kinds = open_kinds(ctx, query)?;
+    let own = OrgTreeGetQuery {
+        open: None,
+        open_kinds: None,
+        ..query.clone()
+    };
+    let (mut prepared, mut facts) = org_tree_page_in(ctx, conn, caller, &own, opening).await?;
+    let mut done = BTreeSet::from_iter(query.parent_id);
+    for id in open {
+        if done.insert(id) {
+            beside(ctx, conn, caller, &own, opening, id, &mut prepared, &mut facts).await?;
+        }
+    }
+    // A small tree's first visit: the places of the asked kinds, found level by level in the pages themselves, so that
+    // only readable places are read. Small means the root's readable tree fits one first page, which bounds this.
+    if !kinds.is_empty() && small(&prepared.reply, ctx.id("id")?) {
+        let mut waiting = VecDeque::from(placed_of(&prepared.reply, &kinds));
+        let mut found = 0;
+        while let Some(id) = waiting.pop_front() {
+            let bound = prepared.reply.page_size.unwrap_or(i64::MAX);
+            if found >= bound {
+                break;
+            }
+            if !done.insert(id) {
+                continue;
+            }
+            found += 1;
+            if let Some(page) =
+                beside(ctx, conn, caller, &own, opening, id, &mut prepared, &mut facts).await?
+            {
+                waiting.extend(placed_of(page, &kinds));
+            }
+        }
+    }
+    Ok((prepared, facts))
+}
+
+/// Reads the first page of `id` as its own branch read would, and adds it to `prepared` with its facts. A place this
+/// reader may not open, or that is gone, is left out: its own read says why.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one page read beside a branch takes that read's own context, query and opening, and the answer it joins"
+)]
+async fn beside<'a>(
+    ctx: &Ctx,
+    conn: &mut Conn,
+    caller: &Caller,
+    own: &OrgTreeGetQuery,
+    opening: bool,
+    id: Id,
+    prepared: &'a mut PreparedTree,
+    facts: &mut Vec<native::Facts<Source>>,
+) -> ApiResult<Option<&'a OrgTreeGetReply>> {
+    let branch = OrgTreeGetQuery {
+        parent_id: Some(id),
+        ..own.clone()
+    };
+    let (page, page_facts) = match Box::pin(org_tree_page_in(ctx, conn, caller, &branch, opening)).await {
+        Ok(read) => read,
+        Err(error)
+            if matches!(
+                error.code(),
+                orch_api_contract::common::ErrorCode::NotFound
+                    | orch_api_contract::common::ErrorCode::AuthzDenied
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    prepared.ids.extend(page.ids);
+    prepared.visible.extend(page.visible);
+    prepared.hidden.extend(page.hidden);
+    prepared.docs.extend(page.docs);
+    prepared.groups.extend(page.groups);
+    joined(facts, page_facts);
+    prepared.reply.open.push(OrgTreeOpenPage {
+        parent_id: id,
+        page: Box::new(page.reply),
+    });
+    Ok(prepared.reply.open.last().map(|open| &*open.page))
+}
+
+/// Whether the root's readable tree fits one first page, as the root's own fold says on its first page.
+fn small(reply: &OrgTreeGetReply, root: Id) -> bool {
+    reply
+        .ancestors
+        .iter()
+        .chain(&reply.nodes)
+        .filter_map(Listed::as_visible)
+        .any(|node| node.id == root && node.folded.as_ref().and_then(|fold| fold.small_tree) == Some(true))
+}
+
+/// The readable places of `kinds` a page holds.
+fn placed_of(reply: &OrgTreeGetReply, kinds: &[NodeKind]) -> Vec<Id> {
+    reply
+        .nodes
+        .iter()
+        .filter_map(Listed::as_visible)
+        .filter(|node| kinds.contains(&node.kind))
+        .map(|node| node.id)
+        .collect()
+}
+
+/// The kinds a root's first page asks to be opened with it (`open_kinds`), refused beside anything else.
+fn open_kinds(ctx: &Ctx, query: &OrgTreeGetQuery) -> ApiResult<Vec<NodeKind>> {
+    let Some(text) = query.open_kinds.as_deref() else {
+        return Ok(Vec::new());
+    };
+    if query.parent_id != Some(ctx.id("id")?) || query.since.is_some() || query.cursor.is_some() {
+        return Err(invalid(
+            "open_kinds",
+            "goes only with the root's first page (parent_id set to the root)",
+        ));
+    }
+    let mut kinds = Vec::new();
+    for part in text.split(',').map(str::trim).filter(|part| !part.is_empty()) {
+        let kind: NodeKind = word(part).ok_or_else(|| invalid("open_kinds", "names place kinds"))?;
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    Ok(kinds)
+}
+
+/// The places a branch read names in `open`, once each and in their order; refused beside anything but a branch's own
+/// first page.
+fn open_places(query: &OrgTreeGetQuery) -> ApiResult<Vec<Id>> {
+    let Some(text) = query.open.as_deref() else {
+        return Ok(Vec::new());
+    };
+    if query.parent_id.is_none()
+        || query.since.is_some()
+        || query.cursor.is_some()
+        || query.path_to.is_some()
+        || query.q.is_some()
+        || query.kind.is_some()
+        || query.below_id.is_some()
+    {
+        return Err(invalid(
+            "open",
+            "goes only with a branch's first page (parent_id)",
+        ));
+    }
+    let mut places = Vec::new();
+    for part in text.split(',').map(str::trim).filter(|part| !part.is_empty()) {
+        let id: Id = part
+            .parse()
+            .map_err(|_| invalid("open", "is a comma-separated list of place ids"))?;
+        if !places.contains(&id) {
+            places.push(id);
+        }
+    }
+    Ok(places)
+}
+
+/// Adds a page's facts to the facts of the answer it joins, each source once.
+fn joined(facts: &mut Vec<native::Facts<Source>>, page: Vec<native::Facts<Source>>) {
+    for fact in page {
+        let Some(held) = facts.iter_mut().find(|held| held.source == fact.source) else {
+            facts.push(fact);
+            continue;
+        };
+        for (family, targets) in fact.groups {
+            match held.groups.iter_mut().find(|(known, _)| *known == family) {
+                Some((_, known)) => {
+                    for target in targets {
+                        if !known.contains(&target) {
+                            known.push(target);
+                        }
+                    }
+                }
+                None => held.groups.push((family, targets)),
+            }
+        }
+    }
+}
+
+/// One branch's page, a full load or a change: what `org_tree_in` answers for the query alone.
+async fn org_tree_page_in(
     ctx: &Ctx,
     conn: &mut Conn,
     caller: &Caller,
@@ -461,6 +654,7 @@ pub(super) async fn org_tree_in(
                         complete: false,
                         next_cursor: None,
                         nodes: Vec::new(),
+                        open: Vec::new(),
                     },
                     ids: BTreeSet::new(),
                     visible: BTreeSet::new(),
@@ -917,6 +1111,7 @@ pub(super) async fn org_tree_in(
                 complete: next_cursor.is_none(),
                 next_cursor,
                 nodes,
+                open: Vec::new(),
             },
             ids: all_ids,
             visible,
@@ -1888,7 +2083,8 @@ pub(crate) async fn hierarchy_metadata(
     principal: &orch_authz::Principal,
     query: &OrgTreeGetQuery,
 ) -> ApiResult<OrgTreeGetReply> {
-    Ok(org_tree_in(ctx, conn, principal.caller(), query, false)
+    // A live page is one branch: the places a first read named in `open` have live pages of their own.
+    Ok(org_tree_page_in(ctx, conn, principal.caller(), query, false)
         .await?
         .0
         .reply)

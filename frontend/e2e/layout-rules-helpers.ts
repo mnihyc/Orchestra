@@ -2,6 +2,7 @@
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
 import { inspectLayout, prepareLayoutPointer, trackLayoutPointer, type LayoutPointer, type DuplicateAllowance, type LayoutFault, type LayoutInput, type LayoutResult } from './layout-rules-dom.ts';
 import { RAW_VALUES } from './layout-routes.ts';
+import { caption } from './capture/open.ts';
 
 /** No duplicate-text exceptions are currently needed. Any future exception must name exact sites and a reason. */
 export const DUPLICATE_ALLOW_LIST: DuplicateAllowance[] = [];
@@ -120,12 +121,25 @@ async function dismissTooltips(page: Page, selector?: string): Promise<{ x: numb
     const target = selector === undefined ? null : document.querySelector(selector);
     target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     const box = target?.getBoundingClientRect();
-    return { tooltips: document.querySelectorAll('[role="tooltip"]').length, x: box === undefined ? 0 : box.left + box.width / 2, y: box === undefined ? 0 : box.top + box.height / 2,
+    // What the page's hint stands in front of, by the page's own rule (`surfaceOpen`, src/ui/surfaces.ts): such a surface takes
+    // the Escape after the hint.
+    const surface = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'))
+      .some((element) => element.closest('[data-tooltip-content], [hidden], [inert]') === null && getComputedStyle(element).display !== 'none');
+    return { tooltips: document.querySelectorAll('[role="tooltip"]').length, surface, x: box === undefined ? 0 : box.left + box.width / 2, y: box === undefined ? 0 : box.top + box.height / 2,
       visible: selector === undefined || (target !== null && box !== undefined && box.width > 0 && box.height > 0 && getComputedStyle(target).visibility !== 'hidden') };
   }, selector);
   if (!state.visible) return false;
-  if (state.tooltips > 0) {
+  if (state.tooltips > 0 && !state.surface) {
+    // Nothing open beneath the hint: Escape is the hint's alone, and ends one that the keyboard holds as well as one under the pointer.
     await pressLayoutKey(page, 'Escape');
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+  } else if (state.tooltips > 0) {
+    // Leaving the control ends its hover hint. Escape would also go on to the open dialog, menu or list beneath and close it, taking
+    // every control of the walk with it, so here it is pressed only for a hint that stays after the pointer has left.
+    const rest = await restingPoint(page, selector);
+    await page.mouse.move(rest.x, rest.y);
+    const left = await page.waitForFunction(() => document.querySelectorAll('[role="tooltip"]').length === 0, null, { timeout: REVEAL_DEADLINE_MS }).then(() => true, () => false);
+    if (!left) await pressLayoutKey(page, 'Escape');
     await expect(page.getByRole('tooltip')).toHaveCount(0);
   } else expect(state.tooltips).toBe(0);
   return { x: state.x, y: state.y };
@@ -157,6 +171,14 @@ async function hoverMeasured(page: Page, point: { x: number; y: number }): Promi
 }
 
 /** Chrome's accessibility tree supplies the browser's real computed names, not an approximation from aria-label. */
+/** A section that crashed into its error boundary leaves nothing of itself to measure, wherever on the screen it sits. */
+export async function crashedSections(page: Page, locale: string): Promise<LayoutFault[]> {
+  const text = caption('@ui.error.partFailed', locale === 'zh-CN' ? 'zh-CN' : 'en');
+  const crashed = page.getByText(text, { exact: true });
+  const count = await crashed.count();
+  return count === 0 ? [] : [{ rule: 'crashed-section', text, selectors: [], detail: `${count} section(s) of the screen crashed and show their error boundary instead of their content.` }];
+}
+
 export async function duplicateAccessibleNames(page: Page): Promise<LayoutFault[]> {
   const session = await page.context().newCDPSession(page);
   try {

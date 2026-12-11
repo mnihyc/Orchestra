@@ -40,37 +40,27 @@ test('a person orders their tree for every device, and an admin makes that order
   await expect.poll(() => top(page)).toEqual(['Research', 'Infra', 'Payroll', 'Shop']);
 });
 
-test('a row dropped on another place opens Move to… with that place chosen, and nothing moves until it is confirmed', async ({ page }) => {
+test('a row dropped on another place moves there at once, and the notice takes it back with Undo', async ({ page }) => {
   await signIn(page);
   await page.goto('/org/acme');
   const row = (name: string) => tree(page).getByRole('treeitem', { name: new RegExp(`^${name}( |$)`) });
+  /** The rows of the tree in the order they stand, by name. */
+  const order = () => tree(page).locator('[role="treeitem"] a > span.truncate').allTextContents();
+  const between = async (name: string, after: string, before: string) => { const names = await order(); return names.indexOf(after) < names.indexOf(name) && names.indexOf(name) < names.indexOf(before); };
   await expect(row('Infra')).toBeVisible();
   // Web lies in Research: its topics show once both are open.
   await row('Research').press('ArrowRight');
   await expect(row('Web')).toBeVisible();
   await row('Web').press('ArrowRight');
   await expect(row('Upgrade deps')).toBeVisible();
+  await expect.poll(() => between('Upgrade deps', 'Web', 'Infra')).toBe(true);
 
   await row('Upgrade deps').getByRole('link').first().dragTo(row('Infra').getByRole('link').first());
-  const dialog = page.getByRole('dialog', { name: /^Move the topic Upgrade deps, in / });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('radio', { name: 'Infra' })).toBeChecked();
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(dialog).toHaveCount(0);
-  // Still where it was.
-  await expect(row('Upgrade deps')).toBeVisible();
-});
-
-test('a row dropped beside another of its parent stands there, in the reader’s own order from the one they saw', async ({ page }) => {
-  await signIn(page);
-  await page.goto('/org/acme');
-  const row = (name: string) => tree(page).getByRole('treeitem', { name: new RegExp(`^${name}( |$)`) });
-  await expect.poll(() => top(page)).toEqual(['Research', 'Infra', 'Payroll', 'Shop']);
-  // Dropped near the top edge of Infra: Shop stands before it.
-  await row('Shop').getByRole('link').first().dragTo(row('Infra').getByRole('link').first(), { targetPosition: { x: 12, y: 2 } });
-  await expect.poll(() => top(page)).toEqual(['Research', 'Shop', 'Infra', 'Payroll']);
-  await expect((await viewMenu(page)).getByRole('menuitemradio', { name: 'Custom' })).toHaveAttribute('aria-checked', 'true');
-  await page.keyboard.press('Escape');
-  await page.reload();
-  await expect.poll(() => top(page)).toEqual(['Research', 'Shop', 'Infra', 'Payroll']);
+  // No dialog stands between the drop and the move: the notice says where it went and offers the way back.
+  await expect(page.getByText('Upgrade deps moved to Acme / Infra', { exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(async () => { const names = await order(); return names.indexOf('Upgrade deps') > names.indexOf('Infra'); }).toBe(true);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  // Back where it was.
+  await expect.poll(() => between('Upgrade deps', 'Web', 'Infra')).toBe(true);
 });

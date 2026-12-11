@@ -75,6 +75,7 @@ export function HelpHint({ term, what, which, where, more, open: suppliedOpen, o
       type="button"
       aria-label={t('help.hint.label', { term })}
       aria-expanded={open}
+      data-help-hint=""
       data-help-guide={guide?.article}
       data-help-article={guide?.article}
       data-help-heading={guide?.heading ?? undefined}
