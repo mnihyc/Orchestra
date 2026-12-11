@@ -3,7 +3,7 @@
  * The requested environment audience is admitted in that same birth.
  */
 import { useMutation } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 
 import { ApiError } from '@/api/client';
@@ -13,8 +13,9 @@ import { createTopicAndThread } from '@/api/nodes';
 import { createThread } from '@/api/threads';
 import { generalAccessChange, type GeneralAccessPreset, indexCatalogue } from '@/features/access/model';
 import type { PlaceRef } from '@/features/navigation/places';
-import type { AgentAccessChoice, CreateThread, Thread, WorkspaceFileEdit } from '@/generated/api-types';
+import type { AgentAccessChoice, CreateThread, SandboxMode, Thread, WorkspaceFileEdit } from '@/generated/api-types';
 import { newActKey } from '@/lib/requests';
+import { prefetchScreenCode } from '@/shell/screenCode';
 import { i18n } from '@/i18n';
 
 import type { Resolved } from './choices';
@@ -48,6 +49,8 @@ export interface StartPlan {
   /** The exact reach and areas confirmed before creation and its first input. */
   agentAccess?: AgentAccessChoice;
   letIntoEnvironment?: boolean;
+  /** The tool access the person chose for a place that cannot enforce the one asked: set on the thread as it is made. */
+  toolAccess?: SandboxMode;
   /** What was typed: the first message. */
   message: string;
 }
@@ -65,6 +68,7 @@ export interface Starting {
 /** Makes what a thread needs and then the thread, and opens it. `onStarted` is told once the thread exists. */
 export function useStart(onStarted: (thread: Thread) => void): Starting {
   const navigate = useNavigate();
+  const router = useRouter();
   const keys = useRef(new Map<string, string>());
   const firstInput = useRef(newActKey());
   const [step, setStep] = useState<Step | null>(null);
@@ -101,7 +105,7 @@ export function useStart(onStarted: (thread: Thread) => void): Starting {
         effort: chosen.effort, arrangement: chosen.arrangement, environment: chosen.environment?.id ?? null,
         name: plan.name, directory: plan.directory, newEnvironment, temporary: plan.temporary, prepareSource: plan.prepareSource,
         privately: plan.privately, generalAccess: plan.generalAccess, agentAccess: plan.agentAccess,
-        letIntoEnvironment: plan.letIntoEnvironment, message: plan.message, workspaceEdits:plan.workspaceEdits });
+        letIntoEnvironment: plan.letIntoEnvironment, toolAccess: plan.toolAccess, message: plan.message, workspaceEdits:plan.workspaceEdits });
       let thread = accepted.current?.intent === intent ? accepted.current.thread : null;
       if (thread === null) {
         setStep('check');
@@ -122,6 +126,7 @@ export function useStart(onStarted: (thread: Thread) => void): Starting {
           ...(access === undefined ? {} : { access }),
           ...(plan.agentAccess === undefined ? {} : { agent_access: plan.agentAccess }),
           ...(plan.letIntoEnvironment === undefined ? {} : { let_into_environment: plan.letIntoEnvironment }),
+          ...(plan.toolAccess === undefined ? {} : { settings: { 'sandbox.mode': plan.toolAccess } }),
           ...(plan.message === '' ? {} : { first_input: { content: [{ type: 'text' as const, text: plan.message }], client_id: inputId } }),
         };
         const key = keyOf({ step: 'thread', place: place.id, body });
@@ -148,7 +153,10 @@ export function useStart(onStarted: (thread: Thread) => void): Starting {
   });
 
   return {
-    start: (plan) => run.mutate(plan),
+    // A started thread is opened as soon as it is made: the code of its screen is fetched while the creation is on its
+    // way (code only, as a link under the pointer fetches it; no data of any thread is read), so that the new page does
+    // not begin with a fetch of its own.
+    start: (plan) => { prefetchScreenCode(router, '/thread/new'); run.mutate(plan); },
     pending: run.isPending,
     step: run.isPending ? step : null,
     error: run.error,

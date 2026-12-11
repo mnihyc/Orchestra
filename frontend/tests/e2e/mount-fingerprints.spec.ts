@@ -1,9 +1,19 @@
 /** A requested mount comparison keeps its server time, never scans on ordinary plans, and fits the existing row. */
-import { expect, type Locator, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import type { EnvironmentMovePlan, ForkPlan, PlanMount } from '../../src/generated/api-types';
 import { id as fixtureId, KIND, RUNS_ON } from '../doubles/fixtures.ts';
 import { BUILD_HOST, change, conversation, openHistory, shot, wizard } from './change-support.ts';
-import { scenario, signIn } from './support.ts';
+import { mainArea, scenario, signIn } from './support.ts';
+
+/** Opens the menu of every act of the resource whose page is shown. The page keeps only its first act beside the name and
+ *  folds the others, with this menu, under Details (c6b932180c, "fold the remaining details"), so Details is opened first. */
+async function openResourceActs(page: Page, name: string): Promise<void> {
+  const header = mainArea(page).locator('header').filter({ has: page.getByRole('heading', { level: 1, name, exact: true }) });
+  const details = header.getByRole('button', { name: 'Details', exact: true });
+  if ((await details.getAttribute('aria-expanded')) !== 'true') await details.click();
+  await header.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+}
+
 
 test('a delayed check cannot recreate a plan after its destination changes', async ({ page }) => {
   await scenario();
@@ -24,7 +34,7 @@ test('a delayed check cannot recreate a plan after its destination changes', asy
   });
   await signIn(page);
   await page.goto(`/resources/environments/${RUNS_ON.sandbox}`);
-  await page.getByRole('button', { name: 'Actions for Sandbox' }).click();
+  await openResourceActs(page, 'Sandbox');
   await page.getByRole('menuitem', { name: 'Move to another machine…', exact: true }).click();
   const dialog = wizard(page, 'Move Sandbox');
   const row = dialog.getByRole('row').filter({ has: page.locator('[data-mount-fate="datasets"]') });
@@ -88,12 +98,13 @@ for (const width of [1280, 390]) for (const kind of ['move', 'fork'] as const) {
     if (kind === 'move') {
       await signIn(page);
       await page.goto(`/resources/environments/${RUNS_ON.sandbox}`);
-      await page.getByRole('button', { name: 'Actions for Sandbox' }).click();
+      await openResourceActs(page, 'Sandbox');
       await page.getByRole('menuitem', { name: 'Move to another machine…', exact: true }).click();
     } else {
       await openHistory(page);
       await conversation(page).getByText('The handler reads').first().click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Fork from here…' }).click();
+      await page.setViewportSize({ width, height: 520 });
     }
     const dialog = wizard(page, kind === 'move' ? 'Move Sandbox' : 'Fork “Main thread”');
     const row = dialog.getByRole('row').filter({ has: page.locator('[data-mount-fate="datasets"]') });
@@ -170,8 +181,9 @@ async function standAtFoot(button: Locator): Promise<void> {
 for (const width of [1280, 390]) for (const kind of ['move', 'fork'] as const) {
   test(`${kind} brings the outcome of a check into view when the Check stands at the foot of the dialog (${width}px)`, async ({ page }) => {
     await scenario();
-    // Low enough that the body of the dialog scrolls at both widths.
-    await page.setViewportSize({ width, height: 520 });
+    // Low enough that the body of the dialog scrolls at both widths. A conversation opens at its end, which a room this low
+    // shows as its last turn alone, so the fork is begun in a taller room and the dialog is then made low.
+    await page.setViewportSize({ width, height: kind === 'move' ? 520 : 900 });
     await change.host({ id: BUILD_HOST, schedulable: true });
     let fail = false;
     await page.route(kind === 'move' ? '**/moves/preflight' : '**/forks/preflight', async (route) => {
@@ -192,12 +204,13 @@ for (const width of [1280, 390]) for (const kind of ['move', 'fork'] as const) {
     if (kind === 'move') {
       await signIn(page);
       await page.goto(`/resources/environments/${RUNS_ON.sandbox}`);
-      await page.getByRole('button', { name: 'Actions for Sandbox' }).click();
+      await openResourceActs(page, 'Sandbox');
       await page.getByRole('menuitem', { name: 'Move to another machine…', exact: true }).click();
     } else {
       await openHistory(page);
       await conversation(page).getByText('The handler reads').first().click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Fork from here…' }).click();
+      await page.setViewportSize({ width, height: 520 });
     }
     const dialog = wizard(page, kind === 'move' ? 'Move Sandbox' : 'Fork “Main thread”');
     const row = dialog.getByRole('row').filter({ has: page.locator('[data-mount-fate="datasets"]') });
@@ -264,12 +277,13 @@ for (const width of [1280, 390]) for (const kind of ['move', 'fork'] as const) {
     if (kind === 'move') {
       await signIn(page);
       await page.goto(`/resources/environments/${RUNS_ON.sandbox}`);
-      await page.getByRole('button', { name: 'Actions for Sandbox' }).click();
+      await openResourceActs(page, 'Sandbox');
       await page.getByRole('menuitem', { name: 'Move to another machine…', exact: true }).click();
     } else {
       await openHistory(page);
       await conversation(page).getByText('The handler reads').first().click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Fork from here…' }).click();
+      await page.setViewportSize({ width, height: 520 });
     }
     const dialog = wizard(page, kind === 'move' ? 'Move Sandbox' : 'Fork “Main thread”');
     const row = dialog.getByRole('row').filter({ has: page.locator('[data-mount-fate="datasets"]') });

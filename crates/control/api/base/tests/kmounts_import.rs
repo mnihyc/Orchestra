@@ -234,6 +234,9 @@ async fn an_existing_archive_is_still_private_until_the_caller_has_a_completed_u
         .await
         .unwrap();
     drop(conn);
+    // The receipt of the store's write keeps the content from being retired until metadata has taken custody
+    // (it has: registered above); the import retires the archive after the host has had it, and waits for it.
+    drop(meta);
     let mut archive = body(c.acme, UnitKind::Environment);
     archive.format = "archive".into();
     archive.values = [("blob".into(), hash.to_string())].into();

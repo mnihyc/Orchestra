@@ -139,7 +139,7 @@ test('a name that is locked says which proof is closed, until when, and what els
   const rejected = arrived(page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/auth/login')));
   await page.getByRole('button', { name: 'Sign in' }).click();
 
-  const refusal = page.getByRole('alert').filter({ hasText: 'Too many wrong passwords for this name.' });
+  const refusal = page.getByRole('alert').filter({ hasText: 'Too many wrong passwords for this username.' });
   // The lock lasts three hours: the time alone when that is still today, with the date when the day turns in between.
   await expect(refusal).toContainText(/Try again at (?:[A-Z][a-z]{2} \d{1,2}, )?\d{2}:\d{2} [AP]M, sign in on a browser you have used before, or reset the password\./);
   await expect(refusal.getByRole('link', { name: 'Reset the password' })).toBeVisible();
@@ -163,7 +163,7 @@ test('eight wrong passwords lock a name, for a stranger as for its person', asyn
   await page.getByLabel('Password', { exact: true }).fill(PEOPLE.ada.password);
   await page.getByRole('button', { name: 'Sign in' }).click();
 
-  await expect(page.getByText('Too many wrong passwords for this name.')).toBeVisible();
+  await expect(page.getByText('Too many wrong passwords for this username.')).toBeVisible();
   await expect(page).toHaveURL(/\/login$/);
 });
 
