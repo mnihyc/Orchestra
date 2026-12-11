@@ -13,7 +13,9 @@
 //!    environment offers something the entry can work through; the thread takes the first offer of the
 //!    environment, in the environment's order, that an entry can work through, and nobody names it.
 //! 2. **Order**: the types the resolved `binding.prefer` lists come first, in its order, and the others
-//!    follow in the adapter's. Within `credential_shared` a form that lapses by itself comes before one
+//!    follow in the adapter's. An adapter declares `together` before `separated`: where the provider's
+//!    runtime and the environment are one machine and no earlier type is open, the harness runs in the
+//!    workspace with its own tools, and `separated` is what two machines come to. Within `credential_shared` a form that lapses by itself comes before one
 //!    that lasts.
 //! 3. **Permitted** ([`Permission`]): the provider's owner allows the type, and the entry the thread is
 //!    bound through, a scope's `binding.allowed`, and the machine that keeps the credential, each where it
@@ -925,6 +927,47 @@ mod tests {
                 Err(Incompatible::ArrangementNotAllowed { by })
             );
         }
+    }
+
+    #[test]
+    fn a_harness_that_declares_together_before_separated_runs_in_the_workspace_on_one_machine_and_apart_on_two()
+     {
+        let d = descriptor(
+            json!([
+                { "type": "together" },
+                { "type": "separated", "executor": "orch-exec", "executor_version": "*",
+                  "tool_sets": ["claude-code", "plain", "custom"] }
+            ]),
+            json!({ "forwarded_protocols": ["anthropic-messages"] }),
+        );
+        let p = api(&["anthropic-messages"]);
+        let mut e = place(
+            &["plain", "claude-code"],
+            vec![fact(
+                "orch-exec",
+                "0.1.0",
+                Some(&["claude-code", "plain", "custom"]),
+            )],
+        );
+        e.same_machine = true;
+        let got = choose(&d, &p, &e, &policy(), None).unwrap();
+        assert_eq!(got.kind, ArrangementType::Together);
+        assert_eq!(got.executor, None);
+        // Two machines: together is no candidate, and the way apart is what a thread comes to.
+        e.same_machine = false;
+        let got = choose(&d, &p, &e, &policy(), None).unwrap();
+        assert_eq!(got.kind, ArrangementType::Separated);
+        assert_eq!(got.executor.as_deref(), Some("orch-exec"));
+        // The way apart stays choosable on one machine, by naming it and by `binding.prefer`.
+        e.same_machine = true;
+        let named = choose(&d, &p, &e, &policy(), Some(ArrangementType::Separated)).unwrap();
+        assert_eq!(named.kind, ArrangementType::Separated);
+        let preferring_apart = Policy {
+            prefer: vec![ArrangementType::Separated],
+            ..policy()
+        };
+        let got = choose(&d, &p, &e, &preferring_apart, None).unwrap();
+        assert_eq!(got.kind, ArrangementType::Separated);
     }
 
     #[test]
