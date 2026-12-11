@@ -9,7 +9,7 @@ import { RUNS_ON } from '../doubles/fixtures.ts';
 import { bodySent, PEOPLE, scenario, signIn } from './support.ts';
 import { signInForManagement } from './admin-mode-support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** What the fake API's resource part does that no real system can: a machine that runs the command it was given. */
 async function resourceControl(path: string, body: unknown = {}): Promise<unknown> {
@@ -57,17 +57,15 @@ const KINDS = [
 const pathOf = (page: Page) => page.getByRole('navigation', { name: 'Where this is' });
 const kindsOf = (page: Page) => page.getByRole('navigation', { name: 'Kinds of resources' });
 const mainOf = (page: Page) => page.getByRole('main', { name: 'Main area', exact: true });
+/** A resource's one-row header shows its name, its state and its primary act; Edit and the menu are under its Details. */
+const headerDetails = (page: Page) => mainOf(page).locator('header').first().getByRole('button', { name: 'Details', exact: true });
 const currentResource = (page: Page, name: string) => page.getByRole('tablist', { name: 'Main area', exact: true }).getByRole('tab', { name, exact: true });
 const providerEndpoints = (page: Page) => page.getByRole('heading', { name: 'Endpoints', level: 2, exact: true }).locator('xpath=ancestor::section[1]');
 
+/** A part of what a machine has registered. Section lists are a list or a strip of links at every width (52b99743c9,
+ * 88884c2edd): no chooser stands in their place, so the part's link is pressed once the page has drawn it. */
 async function registeredPart(page: Page, name: string): Promise<void> {
-  const section = page.locator('[data-resource-section="registered"]:visible').last().locator('[data-resource-sections]').first();
-  const link = section.getByRole('link', { name, exact: true });
-  if (await link.isVisible()) await link.click();
-  else {
-    await section.getByRole('combobox').first().click();
-    await page.getByRole('option', { name, exact: true }).click();
-  }
+  await page.locator('[data-resource-section="registered"]:visible').last().getByRole('link', { name, exact: true }).click();
 }
 
 for (const entry of KINDS) {
@@ -146,7 +144,7 @@ test('a row has its act at its end, and the same menu by the menu button, the ri
 
   // The act most used shows when the row is pointed at, and is named by what it does and to what.
   const open_ = row.getByRole('button', { name: 'Open Claude Code' });
-  // Primary row actions stay visible at every width; menus contain the remaining actions once.
+  // Primary row actions stay visible at every width; menus name every act once, the visible one too.
   await expect(open_).toHaveCSS('opacity', '1');
   await row.hover();
   await expect(open_).toHaveCSS('opacity', '1');
@@ -157,7 +155,7 @@ test('a row has its act at its end, and the same menu by the menu button, the ri
   await expect(menu).toBeVisible();
   const byButton = await entriesOf(menu);
   // Profiles retain no stored content to clean up, and binding changes precede their field editors.
-  expect(byButton).toEqual(['Move…', 'Duplicate', 'Duplicate to…', 'Disable…', 'Switch its threads…', 'Edit…', 'Rename…', 'Share…', 'Copy link', 'Delete…']);
+  expect(byButton).toEqual(['Move…', 'Duplicate', 'Duplicate to…', 'Open', 'Disable…', 'Switch its threads…', 'Edit…', 'Rename…', 'Share…', 'Copy link', 'Delete…']);
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
 
@@ -204,7 +202,8 @@ test('a narrow resource row keeps its primary action and menu within the table',
   expect((end?.x ?? 0) + (end?.width ?? 0), 'the menu is inside the table').toBeLessThanOrEqual((table?.x ?? 0) + (table?.width ?? 0));
   await menu.click();
   const actions = page.getByRole('menu', { name: /^Actions for Claude Code(?: · .+)?$/ });
-  await expect(actions.getByRole('menuitem', { name: 'Open', exact: true })).toHaveCount(0);
+  // The menu names every act once, the one beside it too.
+  await expect(actions.getByRole('menuitem', { name: 'Open', exact: true })).toHaveCount(1);
   await expect(actions.getByRole('menuitem', { name: 'Rename…', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await row.getByRole('button', { name: 'Open Claude Code' }).click();
@@ -231,7 +230,8 @@ test('a reader sees why management is unavailable and cannot invoke it from the 
   await row.click({ button: 'right' });
   // She may use it: what is hers to do with it is to open it, to share what she holds of it (the page says how far) and to pass its address on.
   const rowMenu = page.getByRole('menu', { name: /^Actions for Team Anthropic(?: · .+)?$/ });
-  for (const label of ['Disable…', 'Rename…', 'Delete…']) await expect(rowMenu.getByRole('menuitem', { name: label, exact: true })).toHaveAttribute('aria-disabled', 'true');
+  // A provider's Disable is made at once from its menu, with Undo on its notice (852d3639c4), so its name asks nothing.
+  for (const label of ['Disable', 'Rename…', 'Delete…']) await expect(rowMenu.getByRole('menuitem', { name: label, exact: true })).toHaveAttribute('aria-disabled', 'true');
   for (const label of ['Share…', 'Copy link']) await expect(rowMenu.getByRole('menuitem', { name: label, exact: true })).not.toHaveAttribute('aria-disabled', 'true');
   await rowMenu.getByRole('menuitem', { name: 'Rename…', exact: true }).press('Enter');
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -290,19 +290,22 @@ test('an environment that Orch made is started from its row, and the row says it
   await expect(row.getByText('Stopped', { exact: true })).toBeVisible();
   await row.hover();
   await row.getByRole('button', { name: 'Start Sandbox' }).click();
-  // Within the moment it is asked: the button gives way to a sign that it is under way.
-  await expect(row.getByRole('status')).toBeVisible();
+  // Within the moment it is asked the row says what is under way, and the act at its end is the one that takes it back:
+  // a start that Orch itself is making can be stopped (64759cb09d), so no idle sign stands where the button was.
+  await expect(row.getByText('Being made', { exact: true })).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Stop Sandbox' })).toBeVisible();
   await expect(row.getByText('Running', { exact: true })).toBeVisible();
   await row.hover();
   await expect(row.getByRole('button', { name: 'Stop Sandbox' })).toBeVisible();
   // A directory on a person's machine has no unit to start, and its row says nothing of the kind.
   await rowOf(page, 'Environments', 'Workspace').getByRole('button', { name: /^Actions for Workspace(?: · .+)?$/ }).click();
-  expect(await entriesOf(page.getByRole('menu', { name: /^Actions for Workspace(?: · .+)?$/ }))).toEqual(['Move…', 'Duplicate', 'Duplicate to…', 'Disable…', 'Edit…', 'Rename…', 'Move to another machine…', 'Share…', 'Copy link', 'Delete…', 'Clean up…']);
+  expect(await entriesOf(page.getByRole('menu', { name: /^Actions for Workspace(?: · .+)?$/ }))).toEqual(['Move…', 'Duplicate', 'Duplicate to…', 'Open', 'Disable…', 'Edit…', 'Rename…', 'Move to another machine…', 'Share…', 'Copy link', 'Delete…', 'Clean up…']);
 });
 
 test('a template is edited: its name, its description and whether it is on change; its driver is shown, read only, with why', async ({ page }) => {
   await open(page, '/resources/templates');
   await rowOf(page, 'Templates', 'Node 22 dev').getByRole('link', { name: 'Node 22 dev', exact: true }).click();
+  await headerDetails(page).click();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit Node 22 dev' });
 
@@ -323,8 +326,8 @@ test('a template is edited: its name, its description and whether it is on chang
 
   // It is off now, and the page offers the opposite act at once.
   await page.getByRole('button', { name: /^Actions for Node 22 and pnpm(?: · .+)?$/ }).click();
-  // Enable is the primary page action, so the secondary menu no longer repeats it.
-  await expect(page.getByRole('menuitem', { name: 'Enable', exact: true })).toHaveCount(0);
+  // Enable is the primary page action; the menu names it once beside the other acts.
+  await expect(page.getByRole('menuitem', { name: 'Enable', exact: true })).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Enable', exact: true })).toBeVisible();
 });
@@ -335,7 +338,7 @@ test('an environment is edited: its name and its two switches change, where it r
   const dialog = page.getByRole('dialog', { name: 'Edit Workspace' });
   await expect(dialog.getByRole('textbox', { name: 'Runs' })).toHaveAttribute('readonly', '');
   await expect(dialog.getByText(/Where it runs is chosen when it is made/)).toBeVisible();
-  await expect(dialog.getByRole('button', { name: /^Take away / })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /^Remove / })).toBeVisible();
   await expect(dialog.getByText('Moving it to another place is not offered here yet.')).toHaveCount(0);
 
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Main workspace');
@@ -360,6 +363,8 @@ test('Host Edit uses its settings once; the other resource editors keep their gu
 
   await page.goto('/resources/hosts');
   await page.getByRole('link', { name: 'build-host', exact: true }).click();
+  // A resource's one-row header keeps Edit under its Details (c6b932180c).
+  await headerDetails(page).click();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'Settings', selected: true })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -372,6 +377,7 @@ test('Host Edit uses its settings once; the other resource editors keep their gu
 
   await page.goto('/resources/machines');
   await page.getByRole('link', { name: 'lab-box', exact: true }).click();
+  await headerDetails(page).click();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   let dialog = page.getByRole('dialog', { name: 'Edit lab-box' });
   await expect(dialog.getByRole('textbox', { name: 'System' })).toHaveAttribute('readonly', '');
@@ -381,6 +387,7 @@ test('Host Edit uses its settings once; the other resource editors keep their gu
   await expect(page.getByRole('heading', { name: 'lab-pc', level: 1 })).toBeVisible();
 
   await page.goto(`/resources/agents/${RUNS_ON.codexOnLaptop}`);
+  await headerDetails(page).click();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   dialog = page.getByRole('dialog', { name: 'Edit Codex on ada-laptop' });
   await expect(dialog.getByRole('textbox', { name: 'Agent program', exact: true })).toHaveAttribute('readonly', '');
@@ -393,6 +400,8 @@ test('Host Edit uses its settings once; the other resource editors keep their gu
 
   await page.goto(`/resources/providers/${RUNS_ON.openAiKey}`);
   // Providers no longer have a generic Edit form: Rename edits their name, and Sign-in and keys owns their endpoints.
+  await headerDetails(page).click();
+  await expect(page.getByRole('button', { name: 'Actions for OpenAI key', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Actions for OpenAI key', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Rename…', exact: true }).click();
@@ -409,6 +418,8 @@ test('Host Edit uses its settings once; the other resource editors keep their gu
 test('somebody who changed it first is not overwritten: the form says so and reads it again', async ({ page }) => {
   await open(page, `/resources/hosts`);
   await page.getByRole('link', { name: 'build-host', exact: true }).click();
+  // A resource's one-row header keeps Edit under its Details (c6b932180c).
+  await headerDetails(page).click();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'Settings', selected: true })).toBeVisible();
   const name = page.getByRole('textbox', { name: 'Name', exact: true });
@@ -674,6 +685,8 @@ test('standalone resource hints stay available and template fields share one gui
 
   await walk('edit-host', async (has) => {
     await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+    // A resource's one-row header keeps Edit under its Details (c6b932180c).
+    await headerDetails(page).click();
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     await expect(page.getByRole('tab', { name: 'Settings', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -694,6 +707,10 @@ test('standalone resource hints stay available and template fields share one gui
     await page.goto('/resources/machines');
     await page.getByRole('button', { name: 'Add machine' }).click();
     await expect(page.getByRole('dialog', { name: 'Add machine' })).toBeVisible();
+    // The first screen's own choices (what Orch finds and may open on the machine) each bring their help since
+    // ca3952e7d5 and 945cc2da93; the roles stay under Options.
+    for (const id of HINTED_FORMS['add-machine']) if (id !== 'machine-delegate') await has(id);
+    await page.getByRole('dialog', { name: 'Add machine' }).getByRole('button', { name: 'Options' }).click();
     await has('machine-delegate');
     await page.keyboard.press('Escape');
   });
@@ -710,6 +727,7 @@ test('standalone resource hints stay available and template fields share one gui
   await walk('edit-agent', async (has) => {
     // The Settings page already exposes these fields; its generic editor remains on Overview.
     await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await headerDetails(page).click();
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     await expect(page.getByRole('dialog', { name: /Edit Codex on ada-laptop/ })).toBeVisible();
     await has('agent-pin');
@@ -790,6 +808,8 @@ test('a machine whose certificate has ended is enrolled again from its row and f
 
 test('revocation names the connection certificate and a revoked machine can be enrolled again', async ({ page }) => {
   await open(page, `/resources/machines/${RUNS_ON.laptop}?tab=certificate`);
+  // A resource's one-row header keeps its menu under its Details (c6b932180c).
+  await headerDetails(page).click();
   await page.getByRole('button',{name:'Actions for ada-laptop',exact:true}).click();
   await page.getByRole('menuitem',{name:'Revoke…',exact:true}).click();
   const revoke=page.getByRole('alertdialog',{name:"Revoke ada-laptop's certificate?"});
@@ -805,6 +825,7 @@ test('revocation names the connection certificate and a revoked machine can be e
   await page.getByRole('link', { name: 'old-mac', exact: true }).click();
   await expect(page.getByText('old-mac was revoked')).toBeVisible();
   await page.getByRole('tab', { name: 'Software', exact: true }).click();
+  await headerDetails(page).click();
   await page.getByRole('button',{name:'Actions for old-mac',exact:true}).click();
   await expect(page.getByRole('menuitem',{name:'Revoke…',exact:true})).toBeDisabled();
   await page.keyboard.press('Escape');

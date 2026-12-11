@@ -1455,6 +1455,77 @@ async fn one_native_request_can_create_distinct_environment_slots_and_repreparin
     world.shutdown().await;
 }
 
+/// The every-default path of "Add environment": a person who already has an environment and names the next one
+/// nothing was answered "That name is taken already" for a name they never typed.
+#[tokio::test]
+async fn an_environment_named_nothing_takes_the_first_free_name_and_only_a_given_name_can_be_taken()
+{
+    use orch_engine::environments::{self, CreateError, Request};
+    let world = World::new().await;
+    serve(&world);
+    let _host = ScriptedHost::on(&world, "host", 16_384).await;
+    let template = template(&world).await;
+    let config = serde_json::json!({});
+    let named = |name: Option<&'static str>| {
+        let (world, config) = (&world, &config);
+        async move {
+            let mut tx = world.pool.begin().await.unwrap();
+            let now = world.clock.now();
+            let principal = orch_authz::Principal::load(
+                &mut tx,
+                orch_authz::Caller::session(world.ada),
+                orch_types::Time::new(now),
+            )
+            .await
+            .unwrap();
+            let made = environments::create(
+                &mut tx,
+                now,
+                &principal,
+                &Request {
+                    identity: None,
+                    owner: world.ada,
+                    name,
+                    home: world.topic,
+                    template: Some(template),
+                    host: None,
+                    config,
+                },
+            )
+            .await?;
+            let name: String = sqlx::query_scalar("SELECT name FROM environments WHERE id = $1")
+                .bind(made.id)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            Ok::<_, CreateError>((made.id, name))
+        }
+    };
+    let (first, name) = named(None).await.unwrap();
+    assert_eq!(name, "Main");
+    assert_eq!(named(None).await.unwrap().1, "Main 2");
+    // A name somebody gave is theirs, in whatever case: the numbering goes past it.
+    assert_eq!(named(Some("MAIN 3")).await.unwrap().1, "MAIN 3");
+    assert_eq!(named(None).await.unwrap().1, "Main 4");
+    // Only a name the person gave can be taken, and it names the environment that has it.
+    match named(Some("main")).await {
+        Err(CreateError::Taken(existing)) => assert_eq!(existing, Some(first)),
+        other => panic!(
+            "a given name that is taken is said: {:?}",
+            other.map(|made| made.1)
+        ),
+    }
+    // A name that was given up is free again.
+    sqlx::query("UPDATE environments SET deleted_at = now() WHERE id = $1")
+        .bind(first)
+        .execute(world.pool.pool())
+        .await
+        .unwrap();
+    assert_eq!(named(None).await.unwrap().1, "Main");
+    world.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_multiline_host_refusal_is_kept_once_in_the_failed_setup_log() {
     let world = World::new().await;
