@@ -198,8 +198,8 @@ async fn a_cwd_only_resume_changes_the_actual_process_once_and_preserves_the_nat
     actual_cwd(&events, &spec.settings.cwd);
     assert_eq!(
         rig.launcher.launched.lock().unwrap().len(),
-        launches + 2,
-        "the unchanged turn keeps only the existing local-file reread"
+        launches + 1,
+        "the unchanged turn keeps the process: nothing it read at its start changed"
     );
     assert_eq!(
         std::fs::read_to_string(rig.work.path().join("tool-count"))?,
@@ -318,7 +318,11 @@ async fn disabling_notes_on_resume_disables_real_native_memory_without_deleting_
     assert!(std::fs::read(&path)?.starts_with(&original));
     let events = run_config(&mut rig, "#!mock\nsay CONFIG-MEMORY-UNCHANGED\n").await?;
     assert_eq!(outcome(&events), TurnOutcome::Completed);
-    assert_eq!(rig.launcher.launched.lock().unwrap().len(), launches + 2);
+    assert_eq!(
+        rig.launcher.launched.lock().unwrap().len(),
+        launches + 1,
+        "the unchanged turn keeps the process"
+    );
     assert_eq!(std::fs::read(file)?, b"CONFIG-UNSEEN-NOTES-WHILE-OFF\n");
     assert!(
         !rig.work.path().join("AGENTS.md").exists() && !rig.work.path().join("CLAUDE.md").exists()

@@ -138,7 +138,7 @@ function OpenLinks() {
   const { t } = useTranslation();
   const choices = useSidebarPreferences();
   return <Section id="interface-opening" title={t('workbench.openLinks.label')}>
-    <Select size="sm" label={t('workbench.openLinks.label')} value={choices.openLinks ?? 'automatic'} onValueChange={choices.setOpenLinks}
+    <Select size="sm" hideLabel label={t('settings.compact.choiceFor', { name: t('workbench.openLinks.label') })} value={choices.openLinks ?? 'automatic'} onValueChange={choices.setOpenLinks}
       options={LINK_OPENINGS.map((value) => ({ value, name: t(`workbench.openLinks.${value}`) }))} />
   </Section>;
 }

@@ -14,12 +14,17 @@ async function fullTitle(heading: Locator) {
 async function selectedInside(list: Locator, selected: Locator) {
   await expect(selected).toHaveAttribute('aria-selected', 'true');
   await expect.poll(async () => {
-    const room = await list.boundingBox(), tab = await selected.boundingBox();
+    const room = await list.boundingBox();
+    if (room === null) return false;
+    // Every tab is whole inside the list, the chosen one among them, on one row or on the two a narrow pane takes.
     // One pixel admits fractional border rounding, as for the ordinary strip controls.
-    return room !== null && tab !== null && tab.x >= room.x - 1 && tab.x + tab.width <= room.x + room.width + 1;
+    for (const tab of await list.getByRole('tab').all()) {
+      const box = await tab.boundingBox();
+      if (box === null || box.x < room.x - 1 || box.x + box.width > room.x + room.width + 1 || box.y < room.y - 1 || box.y + box.height > room.y + room.height + 1) return false;
+    }
+    return true;
   }).toBe(true);
-  const tops = await list.getByRole('tab').evaluateAll((tabs) => tabs.map((tab) => tab.getBoundingClientRect().top));
-  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
+  await expect(list.getByRole('tab')).toHaveCount(7);
 }
 
 for (const theme of ['light', 'dark'] as const) for (const locale of ['en', 'zh-CN'] as const) {
@@ -70,6 +75,7 @@ for (const theme of ['light', 'dark'] as const) for (const locale of ['en', 'zh-
     await page.setViewportSize({ width: 1440, height: 900 }); await page.goto(`/topic/${ACME.fixLogin}?tab=activity`);
     const list = page.getByRole('tablist', { name: caption('@places.topic.sections', locale), exact: true });
     const activity = list.getByRole('tab', { name: caption('@places.topic.tabs.activity', locale), exact: true });
+    // Every tab stays in view, on a second row where the pane is narrow; the chosen one keeps its place.
     await expect(list.getByRole('tab')).toHaveCount(7); await selectedInside(list, activity);
     await border.press('End'); const wideTabs = await widthOf(list);
     await border.press('Home'); await expect.poll(() => widthOf(list)).toBeLessThan(wideTabs);

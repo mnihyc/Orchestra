@@ -107,6 +107,10 @@ for(const locale of ['en','zh-CN'] as const)for(const theme of ['light','dark'])
   await user.click(screen.getByRole('button',{name:i18n.t('providers.models.addAll')}));
   expect(acceptSuggestions).toHaveBeenCalledExactlyOnceWith(initial.id,['gpu-small','gpu-large']);
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  // While the request is out the button that was pressed shows the wait; the other one only stands still.
+  expect(screen.getByRole('button',{name:i18n.t('providers.models.addAll')})).toHaveAttribute('aria-busy','true');
+  const selected=screen.getByRole('button',{name:i18n.t('providers.models.addSelected')});
+  expect(selected).not.toHaveAttribute('aria-busy');expect(selected).toBeDisabled();
   const acknowledge=finish;if(acknowledge===undefined)throw new Error('model acceptance was not issued');
   await act(async()=>{await acknowledge();});
   await waitFor(()=>expect(screen.queryByRole('button',{name:i18n.t('providers.models.addAll')})).not.toBeInTheDocument());
