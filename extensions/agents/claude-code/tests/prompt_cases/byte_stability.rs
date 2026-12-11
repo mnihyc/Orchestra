@@ -93,7 +93,8 @@ async fn control_modes_and_capability_context_preserve_core_and_tool_bytes_and_m
     let mut previous_processes = None;
     for (index, (approval, sandbox)) in modes.into_iter().enumerate() {
         // These are ordinary turn controls on one opening, as the engine sends them. The local
-        // process independently resumes between turns to read workspace guidance again.
+        // process is kept between turns while no file it read at its start changes; entering and
+        // leaving Bypass is the one control here that a running process cannot take.
         let text = if index == 4 {
             "<orch>\nWhere you are\n- The environment has: kvm.\n</orch>\n\n#!mock\nsay capability-context-only\n".to_owned()
         } else {
@@ -127,10 +128,11 @@ async fn control_modes_and_capability_context_preserve_core_and_tool_bytes_and_m
         }
         let processes = launcher.names.lock().unwrap().len();
         if let Some(before) = previous_processes {
+            let restarted = usize::from(index == 2 || index == 3);
             assert_eq!(
                 processes,
-                before + 1,
-                "one local native resume refreshes files, without a new conversation"
+                before + restarted,
+                "a process is started again only for a control the running one cannot take (turn {index})"
             );
         }
         previous_processes = Some(processes);

@@ -36,7 +36,7 @@ export function EditMount({ mount, onClose, onCreated }: { mount?: Mount; onClos
     return mount === undefined ? createMount(body, actKey(body)) : updateMount(mount.id, { expected_revision: mount.revision, name: name.trim(), description, target, read_only: readOnly, enabled, default_fate: fate });
   },
     onSuccess: (row) => { if (mount === undefined) cache.setQueryData(mountKey(row.id), row); onCreated?.(row); onClose(); } });
-  return <EditDialog admin={adminSpec(mount, 'mount.manage')} title={mount === undefined ? t('resourceDetails.mount.add') : t('resources.edit.title', { name: mount.name })} changed={changed} valid={name.trim() !== '' && target.startsWith('/') && (mount !== undefined || home !== '')} pending={save.isPending} error={save.error} onSave={() => save.mutate()} onClose={onClose}>
+  return <EditDialog admin={adminSpec(mount, 'mount.manage')} title={mount === undefined ? t('resourceDetails.mount.add') : t('resources.edit.title', { name: mount.name })} changed={changed} valid={name.trim() !== '' && target.startsWith('/') && (mount !== undefined || home !== '')} waits={name.trim() === '' ? t('resources.edit.waitsName') : !target.startsWith('/') ? t('resourceDetails.mount.waitsTarget') : t('resources.edit.waitsHome')} pending={save.isPending} error={save.error} onSave={() => save.mutate()} onClose={onClose}>
     <Input label={t('resources.edit.name')} value={name} disabled={save.isPending} onChange={(event) => setName(event.target.value)} data-autofocus />
     <Textarea label={t('resources.listDescription')} value={description} disabled={save.isPending} onChange={(event) => setDescription(event.target.value)} />
     {mount === undefined && <HomePicker value={home} onChange={setHome} disabled={save.isPending} />}
