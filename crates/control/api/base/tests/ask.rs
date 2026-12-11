@@ -1234,6 +1234,7 @@ async fn native_thread_and_draft_doors_keep_the_conversations_root_governance() 
         .call(ThreadInputCreate, &[&made.conversation_id])
         .token(&s.ada.token)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             content: vec![ContentPart::Text {
                 text: "Must not be sent".into(),
             }],
@@ -3979,6 +3980,7 @@ async fn builtin_input_needs_the_original_keys_read_of_retained_history() {
         .await
         .unwrap();
         let input_body = ThreadInputCreateBody {
+            draft_sent: false,
             client_id: operation.into(),
             content: vec![ContentPart::Text {
                 text: "Do not disclose history".into(),
@@ -5438,6 +5440,7 @@ async fn a_native_attachment_reaches_ask_and_its_kept_history_without_an_environ
         .call(ThreadInputCreate, &[&kept.thread_id])
         .token(&s.ada.token)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             content: vec![ContentPart::Text {
                 text: "Continue with that image reference".into(),
             }],
@@ -5607,6 +5610,7 @@ async fn a_kept_builtin_thread_accepts_ordinary_input_as_its_current_sender() {
             .await;
     }
     let question = ThreadInputCreateBody {
+        draft_sent: false,
         content: vec![ContentPart::Text {
             text: "A question from somebody else".into(),
         }],
@@ -5771,6 +5775,7 @@ async fn ordinary_retry_rechecks_and_runs_a_builtin_question_as_the_actual_sende
         .call(ThreadInputCreate, &[&kept.thread_id])
         .token(&s.ada.token)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             client_id: "failed-program-question".into(),
             content: vec![ContentPart::Text {
                 text: "Retry this exact question".into(),
