@@ -29,6 +29,7 @@ orch-blob-contract.workspace = true
 orch-api-contract.workspace = true
 orch-build-info.workspace = true
 orch-config.workspace = true
+orch-heap.workspace = true
 orch-connector-core.workspace = true
 orch-driver-contract.workspace = true
 orch-driver-docker.workspace = true
@@ -52,6 +53,10 @@ orch-build-support.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { workspace = true, features = ["ioctl"] }
 rustix.workspace = true
+
+# The static Linux build's allocator (musl's own is slow under many threads and large heaps).
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc.workspace = true
 
 [dev-dependencies]
 orch-envhost.workspace = true

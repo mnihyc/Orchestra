@@ -11,9 +11,11 @@ use std::collections::BTreeSet;
 
 use chrono::Duration;
 use orch_access_contract::decisions::{ObjectRef, Scopes};
+use orch_access_contract::pages::Holder;
 use orch_access_contract::permissions::{ObjectKind, Permission, ResourceKind};
 use orch_access_contract::roles::Role;
 use orch_authz::engine::Frame;
+use orch_authz::holders;
 use orch_authz::resources;
 use orch_authz::usable::{self, Policies, Usable};
 use orch_authz::{Caller, Policy, TokenGrant};
@@ -335,9 +337,11 @@ impl Scene {
         uses
     }
 
+    /// An entry of one of the world's resources: not a default of a place, and not one of the system's own
+    /// shipped rows, which outnumber the resources' entries and name permissions no resource has.
     async fn some_entry(&mut self) -> Option<Id> {
         let entries: Vec<Id> = sqlx::query_scalar(
-            "SELECT id FROM permission_entries WHERE removed_at IS NULL AND permission <> 'access.own' AND object_kind <> 'node' ORDER BY id",
+            "SELECT id FROM permission_entries WHERE removed_at IS NULL AND permission <> 'access.own' AND object_kind NOT IN ('node', 'system') ORDER BY id",
         )
         .fetch_all(&self.w.db.pool)
         .await
@@ -347,8 +351,71 @@ impl Scene {
 }
 
 #[tokio::test]
+async fn the_people_behind_several_holders_asked_together_are_those_behind_each_asked_alone() {
+    let mut compared = 0_usize;
+    for seed in 0..WORLDS {
+        let scene = Scene::new(seed + 500).await;
+        let principal = scene.w.principal(Caller::session(scene.w.boss)).await;
+        for (kind, id) in &scene.things {
+            let object = ObjectRef {
+                kind: ObjectKind::from(*kind),
+                id: *id,
+            };
+            let permissions: Vec<Permission> = ObjectKind::from(*kind).permissions().collect();
+            let mut conn = scene.w.conn().await;
+            let (graph, _, site) = resources::site(&mut conn, object).await.unwrap();
+            let frame = Frame::load(
+                &mut conn,
+                &principal,
+                Policy::default(),
+                graph,
+                std::slice::from_ref(&site),
+                &permissions,
+            )
+            .await
+            .unwrap();
+            // Every holder that any row of the resource names, expired or not as the frame counts them.
+            let mut named: Vec<Holder> = Vec::new();
+            for permission in &permissions {
+                named.extend(
+                    frame
+                        .chain(&site, *permission)
+                        .holders(frame.now())
+                        .into_iter()
+                        .map(|named| named.entry.holder),
+                );
+            }
+            let mut alone: Vec<Id> = Vec::new();
+            for holder in &named {
+                alone.extend(
+                    holders::people_of(&mut conn, &frame, &site, holder)
+                        .await
+                        .unwrap(),
+                );
+            }
+            alone.sort_unstable();
+            alone.dedup();
+            let together = holders::people_of_all(&mut conn, &frame, &site, &named)
+                .await
+                .unwrap();
+            assert_eq!(
+                together, alone,
+                "seed {seed}: {kind:?} {id} names {named:?}"
+            );
+            compared += named.len();
+        }
+    }
+    assert!(
+        compared > 20,
+        "the worlds name holders on their resources: {compared}"
+    );
+}
+
+#[tokio::test]
 async fn nobodys_holding_or_use_of_a_resource_grows_when_an_entry_is_removed_or_expires() {
     let mut took_something_away = 0_usize;
+    // What each round took away, for the message of a run in which none took anything.
+    let mut tried: Vec<String> = Vec::new();
     for seed in 0..WORLDS {
         let mut scene = Scene::new(seed + 300).await;
         let held_before = scene.held(Caller::session).await;
@@ -362,6 +429,20 @@ async fn nobodys_holding_or_use_of_a_resource_grows_when_an_entry_is_removed_or_
                 break;
             };
             let now = scene.w.now.get();
+            let (object, permission, holder, role, expired): (
+                String,
+                String,
+                String,
+                Option<String>,
+                bool,
+            ) = sqlx::query_as(
+                "SELECT object_kind, permission, holder_kind, holder_role, COALESCE(expires_at <= $2, false) FROM permission_entries WHERE id = $1",
+            )
+            .bind(entry)
+            .bind(now)
+            .fetch_one(&scene.w.db.pool)
+            .await
+            .unwrap();
             if round % 2 == 0 {
                 let mut conn = scene.w.conn().await;
                 remove_entry(&mut conn, entry, scene.w.boss, now)
@@ -390,11 +471,20 @@ async fn nobodys_holding_or_use_of_a_resource_grows_when_an_entry_is_removed_or_
             took_something_away += usize::from(
                 held_after.len() < held_before.len() || uses_after.len() < uses_before.len(),
             );
+            tried.push(format!(
+                "seed {seed} round {round}: {permission} of a {object} for {holder}{}{}: held {} -> {}, uses {} -> {}",
+                role.map(|role| format!(" {role}")).unwrap_or_default(),
+                if expired { " (expired before)" } else { "" },
+                held_before.len(),
+                held_after.len(),
+                uses_before.len(),
+                uses_after.len(),
+            ));
         }
     }
     assert!(
         took_something_away > 0,
-        "the worlds are such that removing an entry sometimes takes something away"
+        "the worlds are such that removing an entry sometimes takes something away: {tried:#?}"
     );
 }
 
