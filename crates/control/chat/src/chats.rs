@@ -150,9 +150,13 @@ impl Loaded {
 pub async fn policy_of(conn: &mut Conn, chat: &ChatRow) -> Result<ChatPolicy, Error> {
     match chat.node_id {
         Some(node) => Ok(ChatPolicy {
-            enabled: orch_settings::get::<bool>(conn, Place::Node(node), "chat.enabled")
-                .await?
-                .unwrap_or(true),
+            enabled: match orch_settings::get::<bool>(conn, Place::Node(node), "chat.enabled").await
+            {
+                Ok(enabled) => enabled.unwrap_or(true),
+                // The place is gone (deleted, or one above it is), and its chat with it while it lies in the trash.
+                Err(orch_settings::Error::NotFound) => return Err(Error::NotFound),
+                Err(error) => return Err(error.into()),
+            },
             direct: true,
         }),
         None => Ok(ChatPolicy {

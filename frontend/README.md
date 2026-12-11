@@ -16,7 +16,7 @@ Use the Node version in `.nvmrc` and npm only. Run `npm ci`, then:
 | `npm run test` | The unit and component tests |
 | `npm run build` | The distributable application |
 | `npm run test:e2e` | Playwright against the built application, served by `vite preview`, with the fake API of `tests/doubles` behind it |
-| `node tests/doubles/server.ts` | The fake API by itself (`127.0.0.1:41871`), to use the application without a system behind it: run `ORCH_DEV_API=http://127.0.0.1:41871 npm run dev` and sign in as `ada` with `correct horse battery`. A second person, `dora`, in another browser sees what `ada` writes in the chats as it is written |
+| `node tests/doubles/server.ts` | The fake API by itself (`127.0.0.1:31871`), to use the application without a system behind it: run `ORCH_DEV_API=http://127.0.0.1:31871 npm run dev` and sign in as `ada` with `correct horse battery`. A second person, `dora`, in another browser sees what `ada` writes in the chats as it is written |
 
 `/dev/ui` shows every shared control in both themes, both densities and both languages. It exists in a development build only. `src/generated/` and `src/routeTree.gen.ts` are written by generators and are never edited by hand.
 
