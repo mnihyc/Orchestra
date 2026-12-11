@@ -1,6 +1,6 @@
 /** A row measured while the page has not yet been told where the reader is does not take the reader back to where they were. */
-import { expect, it } from 'vitest';
-import { compensatesMeasurement } from '@/ui/VirtualList';
+import { describe, expect, it } from 'vitest';
+import { browserKeepsRow, compensatesMeasurement } from '@/ui/VirtualList';
 
 const belief = (offset: number, more: Partial<{ adjustments: number; backward: boolean }> = {}) => ({ offset, adjustments: 0, backward: false, ...more });
 
@@ -21,4 +21,22 @@ it('waits while a late scroll event leaves the element somewhere else than the p
   expect(compensatesMeasurement({ start: 100, end: 400, first: true }, belief(2_000), 2_000.5)).toBe(true);
   // Without an element there is nothing to disagree with.
   expect(compensatesMeasurement({ start: 100, end: 400, first: true }, belief(2_000), null)).toBe(true);
+});
+
+describe('what is left to the browser when the virtualizer means to write a place', () => {
+  const rest = { follow: true, yielding: false, atEnd: false, asked: false, anchoring: true, top: 3000, adjustments: 612 };
+  it('leaves a reader who moved away from the end by hand and rests in the history where the browser keeps their row', () => {
+    expect(browserKeepsRow(rest)).toBe(true);
+  });
+  it('leaves a reader whose hand is moving the list now', () => {
+    expect(browserKeepsRow({ ...rest, yielding: true, atEnd: true, adjustments: 0 })).toBe(true);
+  });
+  it('still follows the end for a reader at the end, and writes what somebody asked for, at the very top, and where the browser does not anchor', () => {
+    expect(browserKeepsRow({ ...rest, atEnd: true })).toBe(false);
+    expect(browserKeepsRow({ ...rest, asked: true })).toBe(false);
+    expect(browserKeepsRow({ ...rest, top: 0 })).toBe(false);
+    expect(browserKeepsRow({ ...rest, anchoring: false })).toBe(false);
+    expect(browserKeepsRow({ ...rest, follow: false })).toBe(false);
+    expect(browserKeepsRow({ ...rest, adjustments: 0 })).toBe(false);
+  });
 });
