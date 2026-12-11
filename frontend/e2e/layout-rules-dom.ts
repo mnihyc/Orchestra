@@ -55,7 +55,11 @@ export async function inspectLayout(input: LayoutInput): Promise<LayoutResult> {
   if (input.pointerTarget !== undefined) {
     const target = document.querySelector(input.pointerTarget);
     const path = (globalThis as typeof globalThis & { __layoutPointer?: { targets: EventTarget[] } }).__layoutPointer?.targets;
-    if (target === null || path?.includes(target) !== true) throw new Error(`The pointer did not reach ${input.pointerTarget}`);
+    if (target === null || path?.includes(target) !== true) {
+      // Say what the pointer reached instead, so that a covered control is found from the report alone.
+      const reached = path?.[0] instanceof Element ? `${path[0].tagName.toLowerCase()}${path[0].getAttribute('class') === null ? '' : `.${String(path[0].getAttribute('class')).slice(0, 80)}`} "${(path[0].textContent ?? '').trim().slice(0, 40)}"` : 'nothing';
+      throw new Error(`The pointer did not reach ${input.pointerTarget}; it reached ${reached}`);
+    }
   }
   const faults: LayoutFault[] = [];
   const cuts: CutValue[] = [];

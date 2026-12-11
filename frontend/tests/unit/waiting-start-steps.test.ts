@@ -92,3 +92,19 @@ for (const locale of ['en', 'zh-CN'] as const) it(`uses only an actual attach pr
   expect(waitingWords(actual, i18n.t.bind(i18n))).toContain(i18n.t('placeFacts.environmentStages.attach'));
   await i18n.changeLanguage('en');
 });
+
+it('never shows the status of a provider as it is stored in the blocked row, but the sentences of the line above the composer', () => {
+  const blocked = (status: 'needs_setup' | 'error' | 'offline', kind: 'subscription' | 'api'): Thread => {
+    const base = failedStart().thread;
+    if (base.binding === null) throw new Error('the fixture is bound');
+    return { ...base, state: 'blocked', lock: null, blocked: { reason: 'provider_unavailable', detail: status, sandbox: null },
+      binding: { ...base.binding, provider: { ...base.binding.provider, name: 'Claude Code', kind, status } } };
+  };
+  expect(waitingWords(blocked('needs_setup', 'subscription'), t)).toBe(t('providerStanding.signedOutHere', { provider: 'Claude Code' }));
+  expect(waitingWords(blocked('error', 'subscription'), t)).toBe(t('providerStanding.refused', { provider: 'Claude Code' }));
+  for (const status of ['needs_setup', 'offline'] as const) {
+    const words = waitingWords(blocked(status, 'api'), t) ?? '';
+    expect(words).toBe(t('thread.blocked.provider_unavailable', { provider: 'Claude Code', detail: '' }));
+    expect(words).not.toContain(status);
+  }
+});
