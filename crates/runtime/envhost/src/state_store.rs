@@ -19,7 +19,7 @@ use orch_types::{Hash, Id, Time};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
-use crate::blobs::READ_CHUNK_BYTES;
+use crate::blobs::{READ_CHUNK_BYTES, scratch};
 use crate::error::{HostError, Result};
 use crate::manifest::{self, EntryKind, ManifestEntry};
 use crate::paths::{PathStyle, RelPath};
@@ -83,6 +83,10 @@ struct Operations {
 struct DeferredObjects {
     files: BTreeSet<PathBuf>,
     directories: BTreeMap<PathBuf, platform::Dir>,
+    /// The objects this process published or found whole. One that is published again without a flush of
+    /// its own (a tree of a directory that did not change) is not staged, compressed, verified and
+    /// flushed once more, as long as its file is still there.
+    known: std::collections::HashSet<String>,
 }
 
 #[derive(Debug, Default)]
@@ -1233,6 +1237,7 @@ impl ObjectStore {
                     // An unlinked object owes no file barrier. Its held directory barriers remain
                     // pending so collection does not lose durability of the removed name.
                     pending.files.remove(&path);
+                    pending.known.remove(&oid);
                 }
             }
         }
@@ -1322,7 +1327,21 @@ impl ObjectStore {
             pending.files.insert(path);
             self.written.fetch_add(1, Ordering::SeqCst);
         }
+        pending.known.insert(oid.to_owned());
         Ok(())
+    }
+
+    /// Whether this process published or verified the object before and its file is still where it was
+    /// put. Pruning removes files and never this memory, so the file is looked for each time.
+    fn published_here(&self, oid: &str) -> Result<bool> {
+        let known = self
+            .live
+            .1
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .known
+            .contains(oid);
+        Ok(known && self.object_path(oid)?.exists())
     }
 
     pub(crate) fn keep_end_patch(&self, bytes: &[u8]) -> Result<Hash> {
@@ -1502,7 +1521,7 @@ impl ObjectStore {
             .write_all(header.as_bytes())
             .map_err(|error| HostError::io("writing a blob header", error))?;
         let mut hash = Hash::hasher();
-        let mut buffer = vec![0u8; READ_CHUNK_BYTES];
+        let mut buffer = scratch(size, READ_CHUNK_BYTES);
         let mut read = 0u64;
         loop {
             let count = file
@@ -1566,18 +1585,23 @@ impl ObjectStore {
                 "only recorded blobs and trees are stored".to_owned(),
             ));
         }
-        let staged = tempfile::NamedTempFile::new_in(self.root.join("git/objects"))
-            .map_err(|error| HostError::io("staging a recorded object", error))?;
-        let mut encoder = ZlibEncoder::new(staged, Compression::default());
         let header = format!("{kind} {}\0", bytes.len());
         let mut hash = Sha1::new();
         hash.update(header.as_bytes());
         hash.update(bytes);
+        let oid = hex::encode(hash.finalize());
+        // A state that changed in one file names every tree of its directory again: all but the few on
+        // the way to that file are here already, each of them published or verified by this process.
+        if !durable && self.published_here(&oid)? {
+            return Ok(oid);
+        }
+        let staged = tempfile::NamedTempFile::new_in(self.root.join("git/objects"))
+            .map_err(|error| HostError::io("staging a recorded object", error))?;
+        let mut encoder = ZlibEncoder::new(staged, Compression::default());
         encoder
             .write_all(header.as_bytes())
             .and_then(|()| encoder.write_all(bytes))
             .map_err(|error| HostError::io("writing a recorded object", error))?;
-        let oid = hex::encode(hash.finalize());
         self.publish_object(
             encoder
                 .finish()
@@ -1687,7 +1711,24 @@ impl ObjectStore {
                 hash.update(format!("tree {}\0", body.len()).as_bytes());
                 hash.update(&body);
                 let oid = hex::encode(hash.finalize());
-                self.verify_object(&oid, "tree", Some(body.len() as i64), Some(Hash::of(&body)))?;
+                // A recorded state names thousands of trees, and one act loads a state several times: a tree
+                // this process wrote or found whole is not opened, inflated and hashed again, and its bytes,
+                // which nobody reads here, are not copied out.
+                if !self.published_here(&oid)? {
+                    self.verify_object_into(
+                        &oid,
+                        "tree",
+                        Some(body.len() as i64),
+                        Some(Hash::of(&body)),
+                        &mut std::io::sink(),
+                    )?;
+                    self.live
+                        .1
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .known
+                        .insert(oid.clone());
+                }
                 oid
             } else {
                 self.write_object_deferred("tree", &body)?
@@ -1971,7 +2012,7 @@ impl ObjectStore {
         let mut object_hash = Sha1::new();
         object_hash.update(&header);
         let mut content_hash = Hash::hasher();
-        let mut buffer = vec![0u8; READ_CHUNK_BYTES];
+        let mut buffer = scratch(u64::try_from(size).unwrap_or(0), READ_CHUNK_BYTES);
         let mut total = 0i64;
         loop {
             let count = source
