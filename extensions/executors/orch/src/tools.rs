@@ -97,11 +97,42 @@ impl ToolSet {
         }
     }
 
+    /// What the server lists for a session of this set in `directory`: the tools that take a path or run in
+    /// a directory say where relative paths are, since a sub-agent is sure to receive its tools' descriptions
+    /// and not the notes of the agent that started it.
+    #[must_use]
+    pub fn tools_in(self, directory: &str) -> Vec<Tool> {
+        let sentence = where_you_work(directory);
+        self.tools()
+            .iter()
+            .cloned()
+            .map(|mut tool| {
+                if PATH_TOOLS.contains(&&*tool.name) {
+                    let described = tool.description.take().unwrap_or_default();
+                    tool.description = Some(format!("{described} {sentence}").into());
+                }
+                tool
+            })
+            .collect()
+    }
+
     /// The tool called `name` in this set.
     #[must_use]
     pub fn tool(self, name: &str) -> Option<&'static Tool> {
         self.tools().iter().find(|tool| tool.name == name)
     }
+}
+
+/// The tools, of either set, that take a path or run a command in a directory.
+const PATH_TOOLS: [&str; 12] = [
+    "Bash", "Read", "Write", "Edit", "Glob", "Grep", "shell", "read", "write", "edit", "list",
+    "search",
+];
+
+/// The sentence that says where a session works: what its relative paths are relative to.
+#[must_use]
+pub fn where_you_work(directory: &str) -> String {
+    format!("Relative paths are in the workspace {directory}.")
 }
 
 /// What a tool answers when it succeeds.

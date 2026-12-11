@@ -1088,9 +1088,9 @@ pub async fn reaches(
     )
     .await?;
     let mut people: HashSet<Id> = HashSet::new();
-    for holder in named_for(&frame, &site, Permission::FilesView) {
-        people.extend(holders::people_of(conn, &frame, &site, &holder).await?);
-    }
+    // Only how many they are is said: the holders are asked together, not one after another.
+    let named = named_for(&frame, &site, Permission::FilesView);
+    people.extend(holders::people_of_all(conn, &frame, &site, &named).await?);
     people.extend(holders::owner_people(conn, &frame, site.id, site.root).await?);
     if let Some(source) = frame.ownership_source(&site) {
         let owners = holders::owner_people(conn, &frame, source.id, source.root).await?;
@@ -1152,13 +1152,11 @@ pub async fn reach(
             _ => None,
         })
         .collect();
-    let mut env_users: HashSet<Id> = HashSet::new();
-    for holder in use_holders
-        .iter()
-        .filter(|holder| !matches!(holder, Holder::Node { .. }))
-    {
-        env_users.extend(holders::people_of(conn, &frame, &env_site, holder).await?);
-    }
+    // The work in a place is no person that can be listed, and is left out by the lookup itself.
+    let mut env_users: HashSet<Id> = holders::people_of_all(conn, &frame, &env_site, &use_holders)
+        .await?
+        .into_iter()
+        .collect();
 
     // What each thing lets in: the holders its page names for the gate and the levels above it, and
     // its owners.
