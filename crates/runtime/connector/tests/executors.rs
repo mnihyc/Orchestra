@@ -53,6 +53,7 @@ fn scope(directory: &std::path::Path) -> ExecScope {
         tool_set: "claude-code".to_owned(),
         directory: directory.display().to_string(),
         cwd: None,
+        program_directory: None,
         sandbox_mode: SandboxMode::Workspace,
         mounts: Vec::new(),
         generation: None,
